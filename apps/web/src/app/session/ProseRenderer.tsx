@@ -6,6 +6,7 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -20,6 +21,9 @@ import {
   BLOCK_FLAGS,
   INLINE_STYLE,
   PROSE_FLAGS,
+  isProseWasmReady,
+  mathLayoutWasm,
+  onProseWasmReady,
   parseProseWasm,
   type DisplayBlock,
   type HeadingEntry,
@@ -66,15 +70,63 @@ import { VisualizationPreview } from './VisualizationPreview';
 
 export { isSafeWebUrl, safeImageSrc };
 
-const KATEX_OPTIONS = { throwOnError: false, strict: 'ignore', trust: false } as const;
+const KATEX_OPTIONS = { strict: 'ignore', trust: false } as const;
 const MATH_SERIF_FONT = 'Georgia, "Times New Roman", "STIX Two Math", serif';
 
-function katexHtml(katex: MathModules['katex'], tex: string, displayMode: boolean): string | undefined {
+function katexHtml(
+  katex: MathModules['katex'],
+  tex: string,
+  displayMode: boolean,
+  throwOnError: boolean,
+): string | undefined {
   try {
-    return katex.renderToString(tex, { ...KATEX_OPTIONS, displayMode });
+    return katex.renderToString(tex, { ...KATEX_OPTIONS, displayMode, throwOnError });
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The offline `riffet-prose` vector scene is the primary math renderer: it ships with the parser,
+ * needs no network or second chunk, and covers standard TeX. The engine flags formulas it cannot
+ * lay out (`supported: false`, e.g. exotic macros/environments); those — and any missing scene or
+ * unavailable WASM — fall back to KaTeX, and only the raw TeX remains when both are unavailable.
+ */
+type MathView =
+  | { kind: 'scene'; scene: MathScene }
+  | { kind: 'katex'; html: string }
+  | { kind: 'text' };
+
+function resolveMathView(
+  tex: string,
+  native: MathScene | undefined,
+  displayMode: boolean,
+  mathModules: MathModules | undefined,
+): MathView {
+  if (native && native.supported && sceneHasContent(native)) return { kind: 'scene', scene: native };
+  const nativeReadable = Boolean(native && sceneHasContent(native));
+  // When the engine already drew a readable fallback scene, ask KaTeX to throw on a parse error:
+  // a half-written formula while streaming then falls through to that scene instead of red
+  // `katex-error` HTML. With no native drawing at all, keep KaTeX's own error rendering.
+  const html = mathModules ? katexHtml(mathModules.katex, tex, displayMode, nativeReadable) : undefined;
+  if (html) return { kind: 'katex', html };
+  // KaTeX is absent or rejected the formula: keep the engine's readable fallback scene when it drew
+  // something, rather than dropping to the raw source while KaTeX loads.
+  if (nativeReadable && native) return { kind: 'scene', scene: native };
+  return { kind: 'text' };
+}
+
+/**
+ * The native scene for one formula, memoized independently of KaTeX's chunk state: KaTeX arriving
+ * must not rebuild the scene and invalidate `MathSceneSvg`, and a WASM module that finishes after
+ * first paint upgrades the formula once `wasmReady` flips.
+ */
+function useNativeMathScene(tex: string, scene: MathScene | undefined, displayMode: boolean): MathScene | undefined {
+  const wasmReady = useSyncExternalStore(onProseWasmReady, isProseWasmReady, () => false);
+  return useMemo(
+    () => scene ?? (wasmReady ? mathLayoutWasm(tex, displayMode) : null) ?? undefined,
+    [tex, scene, displayMode, wasmReady],
+  );
 }
 
 function glyphFontProps(style: MathGlyphStyle): { fontFamily: string; fontStyle: 'normal' | 'italic'; fontWeight: number } {
@@ -164,27 +216,35 @@ function sceneHasContent(scene: MathScene | undefined): scene is MathScene {
   return Boolean(scene && (scene.glyphs.length > 0 || scene.rules.length > 0 || scene.paths.length > 0));
 }
 
-function docHasMath(blocks: readonly DisplayBlock[]): boolean {
+/**
+ * Whether at least one formula is not already covered by a supported, non-empty native scene. A
+ * document where `riffet-prose` lays out every formula needs no KaTeX chunk at all.
+ */
+export function docNeedsKatexFallback(blocks: readonly DisplayBlock[]): boolean {
+  const sceneMissing = (scene: MathScene | undefined): boolean =>
+    !scene || !scene.supported || !sceneHasContent(scene);
   for (const b of blocks) {
-    if (b.kind === 'mathBlock') return true;
+    if (b.kind === 'mathBlock') {
+      if (sceneMissing(b.scene)) return true;
+    }
     if (b.kind === 'prose' || b.kind === 'heading' || b.kind === 'quoteChip') {
-      if (b.runs.some((r) => r.kind === 'mathInline')) return true;
+      if (b.runs.some((r) => r.kind === 'mathInline' && sceneMissing(r.scene))) return true;
     } else if (b.kind === 'table') {
       for (const row of b.rows) {
         for (const cell of row) {
-          if (cell.runs.some((r) => r.kind === 'mathInline')) return true;
+          if (cell.runs.some((r) => r.kind === 'mathInline' && sceneMissing(r.scene))) return true;
         }
       }
     } else if (b.kind === 'callout') {
-      if (docHasMath(b.blocks)) return true;
+      if (docNeedsKatexFallback(b.blocks)) return true;
     } else if (b.kind === 'details') {
-      if (b.summary.some((r) => r.kind === 'mathInline') || docHasMath(b.blocks)) return true;
+      if (b.summary.some((r) => r.kind === 'mathInline' && sceneMissing(r.scene)) || docNeedsKatexFallback(b.blocks)) return true;
     } else if (b.kind === 'tabs') {
-      if (b.tabs.some((tab) => docHasMath(tab.blocks))) return true;
+      if (b.tabs.some((tab) => docNeedsKatexFallback(tab.blocks))) return true;
     } else if (b.kind === 'steps') {
-      if (b.items.some((item) => item.detail.some((r) => r.kind === 'mathInline'))) return true;
+      if (b.items.some((item) => item.detail.some((r) => r.kind === 'mathInline' && sceneMissing(r.scene)))) return true;
     } else if (b.kind === 'footnoteSection') {
-      if (b.items.some((item) => item.runs.some((r) => r.kind === 'mathInline'))) return true;
+      if (b.items.some((item) => item.runs.some((r) => r.kind === 'mathInline' && sceneMissing(r.scene)))) return true;
     }
   }
   return false;
@@ -407,12 +467,13 @@ function ProseLinkRun({ run }: { run: Extract<InlineRun, { kind: 'link' }> }) {
 
 function ProseMathInlineRun({ run }: { run: Extract<InlineRun, { kind: 'mathInline' }> }) {
   const { mathModules } = useContext(ProseRenderContext);
-  const html = useMemo(
-    () => (mathModules ? katexHtml(mathModules.katex, run.tex, false) : undefined),
-    [mathModules, run.tex],
+  const native = useNativeMathScene(run.tex, run.scene, false);
+  const view = useMemo(
+    () => resolveMathView(run.tex, native, false, mathModules),
+    [run.tex, native, mathModules],
   );
-  if (html) return <span dangerouslySetInnerHTML={{ __html: html }} />;
-  if (sceneHasContent(run.scene)) return <MathSceneSvg scene={run.scene} display={false} tex={run.tex} />;
+  if (view.kind === 'katex') return <span dangerouslySetInnerHTML={{ __html: view.html }} />;
+  if (view.kind === 'scene') return <MathSceneSvg scene={view.scene} display={false} tex={run.tex} />;
   return <span className="text-[1.05em] italic">{run.tex}</span>;
 }
 
@@ -531,17 +592,18 @@ function ProseFootnoteRef({ label, index }: { label: string; index: number }) {
 
 function MathBlockView({ block }: { block: Extract<DisplayBlock, { kind: 'mathBlock' }> }) {
   const { mathModules } = useContext(ProseRenderContext);
-  const html = useMemo(
-    () => (mathModules ? katexHtml(mathModules.katex, block.tex, true) : undefined),
-    [mathModules, block.tex],
+  const native = useNativeMathScene(block.tex, block.scene, true);
+  const view = useMemo(
+    () => resolveMathView(block.tex, native, true, mathModules),
+    [block.tex, native, mathModules],
   );
-  if (html) {
-    return <div className="md-math-katex" dangerouslySetInnerHTML={{ __html: html }} />;
+  if (view.kind === 'katex') {
+    return <div className="md-math-katex" dangerouslySetInnerHTML={{ __html: view.html }} />;
   }
-  if (sceneHasContent(block.scene)) {
+  if (view.kind === 'scene') {
     return (
       <div className="md-math-block">
-        <MathSceneSvg scene={block.scene} display tex={block.tex} />
+        <MathSceneSvg scene={view.scene} display tex={block.tex} />
       </div>
     );
   }
@@ -861,7 +923,7 @@ export const ProseRenderer = memo(function ProseRenderer({
 }: ProseRendererProps) {
   const resources = useTranscriptResources();
   const needsMath = useMemo(
-    () => externalMathModules === undefined && docHasMath(doc.blocks),
+    () => externalMathModules === undefined && docNeedsKatexFallback(doc.blocks),
     [externalMathModules, doc.blocks],
   );
   const localMath = useMath(needsMath);

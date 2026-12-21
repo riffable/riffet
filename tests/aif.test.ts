@@ -25,6 +25,7 @@ import {
   summarizeUsageRetirement,
   tokens,
 } from '../scripts/aif.js';
+import { RIFFET_SESSION_ID_ENV, sessionIdEnv, withSessionIdEnv } from '../apps/server/src/session-identity.js';
 
 describe('aif size ratchet & generated source filter', () => {
   it('flags new files over limit as errors, baseline growth as warnings, and exempt overrun as errors', () => {
@@ -412,6 +413,21 @@ describe('aif 3.0 runtime telemetry, stale anchors & rule retirement', () => {
       resolveActiveSessionId({ RIFFET_MCP_CREDENTIAL_FILE: '/tmp/state/riffet-mcp/sess-from-mcp/credential.json' }),
     ).toBe('sess-from-mcp');
     expect(resolveActiveSessionId({})).toBeUndefined();
+  });
+
+  it('reads the RIFFET_SESSION_ID the server launch env builders write', () => {
+    // The server-side writer and the CLI resolver must agree on the variable name and value, so a
+    // launched agent's shell-spawned `aif` scopes to that conversation instead of the worktree.
+    expect(RIFFET_SESSION_ID_ENV).toBe('RIFFET_SESSION_ID');
+    expect(resolveActiveSessionId(sessionIdEnv('sess-wired'))).toBe('sess-wired');
+    expect(resolveActiveSessionId(withSessionIdEnv({ PATH: '/bin' }, 'sess-wired-2'))).toBe('sess-wired-2');
+    expect(resolveActiveSessionId(sessionIdEnv('   '))).toBeUndefined();
+    // An explicit id in the real process env still wins over the credential-file fallback.
+    const env = withSessionIdEnv(
+      { RIFFET_MCP_CREDENTIAL_FILE: '/tmp/state/riffet-mcp/sess-cred/credential.json' },
+      'sess-explicit-wins',
+    );
+    expect(resolveActiveSessionId(env)).toBe('sess-explicit-wins');
   });
 
   it('reads session edited files and first-edit tool metrics from workbench.db', () => {

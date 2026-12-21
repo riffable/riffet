@@ -135,16 +135,29 @@ function listForPlatform(rows: ParityRow[], platform: Platform): void {
   }
 }
 
-function scanCommits(days: number): void {
+export interface ParityScanCandidate {
+  sha: string;
+  date: string;
+  subject: string;
+  /** Client UIs the commit touched. */
+  platforms: Platform[];
+  /** Client UIs it did not touch (the likely sync gap). */
+  missing: Platform[];
+}
+
+/**
+ * Read-only parity scan: recent feat/perf commits that touched 1-3 client UIs without updating
+ * `docs/PARITY.md`. Shared by `pnpm parity scan` and `pnpm aif report` so the weekly report surfaces
+ * the same drift candidates. Never mutates anything.
+ */
+export function scanParityCandidates(days: number): ParityScanCandidate[] {
   const raw = execFileSync(
     'git',
     ['log', `--since=${days} days ago`, '--no-merges', '--name-only', '--format=COMMIT\t%h\t%ad\t%s', '--date=short'],
     { cwd: root, encoding: 'utf8', maxBuffer: 16 << 20 },
   );
 
-  type Candidate = { sha: string; date: string; subject: string; platforms: Platform[] };
-  const candidates: Candidate[] = [];
-
+  const candidates: ParityScanCandidate[] = [];
   let current: { sha: string; date: string; subject: string; files: string[] } | null = null;
   const flush = () => {
     if (!current) return;
@@ -152,7 +165,13 @@ function scanCommits(days: number): void {
       const touchedParity = current.files.includes(PARITY_DOC);
       const platforms = touchedUiPlatforms(current.files);
       if (!touchedParity && platforms.length >= 1 && platforms.length < PLATFORMS.length) {
-        candidates.push({ sha: current.sha, date: current.date, subject: current.subject, platforms });
+        candidates.push({
+          sha: current.sha,
+          date: current.date,
+          subject: current.subject,
+          platforms,
+          missing: PLATFORMS.filter((platform) => !platforms.includes(platform)),
+        });
       }
     }
   };
@@ -167,6 +186,11 @@ function scanCommits(days: number): void {
     }
   }
   flush();
+  return candidates;
+}
+
+function scanCommits(days: number): void {
+  const candidates = scanParityCandidates(days);
 
   if (!candidates.length) {
     console.log(`最近 ${days} 天没有只改部分端界面且未登记的 feat/perf 提交。`);
@@ -175,8 +199,7 @@ function scanCommits(days: number): void {
 
   console.log(`最近 ${days} 天只改了部分端界面、且未动 ${PARITY_DOC} 的提交（${candidates.length} 条）：`);
   for (const item of candidates) {
-    const missing = PLATFORMS.filter((p) => !item.platforms.includes(p));
-    console.log(`  ${item.sha}  ${item.date}  [改了 ${item.platforms.join(',')}｜未动 ${missing.join(',')}]  ${item.subject}`);
+    console.log(`  ${item.sha}  ${item.date}  [改了 ${item.platforms.join(',')}｜未动 ${item.missing.join(',')}]  ${item.subject}`);
   }
 }
 

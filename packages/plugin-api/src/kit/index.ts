@@ -3,6 +3,7 @@
 // the core run the same code and agree on it (`AppError` is one class, so `instanceof` holds across).
 // No file here may import the core: structural types stand in for its hosts and requests.
 export * from './activity.js';
+export * from './approval-surface.js';
 export * from './attachments.js';
 export * from './awake-clock.js';
 export * from './child-process.js';
@@ -26,6 +27,7 @@ export * from './query-directory.js';
 // The title policy is the core's; a plugin reads a provider's title through these rules and no more.
 export { PLACEHOLDER_TITLES, agentTitlePatch, firstHumanMessage, firstMessageTitlePatch, isPlaceholderTitle, nativeTitlePatch, providerTitlePatch } from './session-title.js';
 export * from './share-read.js';
+export * from './session-env.js';
 export * from './skill-files.js';
 export * from './slash-tokens.js';
 export * from './stats.js';

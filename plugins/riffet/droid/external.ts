@@ -77,8 +77,24 @@ function extractHumanPrompt(entry: Record<string, unknown>): string | undefined 
           })
           .join('\n')
       : '';
-  const stripped = raw.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+  const stripped = stripLeadingSystemReminders(raw);
   return stripped || undefined;
+}
+
+/**
+ * Remove only the harness-injected `<system-reminder>` wrapper blocks that prefix a prompt. The
+ * injection is a top-level leading wrapper; a person's own prose may quote the same tag anywhere
+ * (including after real context), and that text must survive. Stripping is therefore anchored to
+ * the start and repeated only for consecutive leading blocks, never applied globally.
+ */
+export function stripLeadingSystemReminders(value: string): string {
+  let rest = value;
+  for (;;) {
+    const match = /^\s*<system-reminder>[\s\S]*?<\/system-reminder>/.exec(rest);
+    if (!match) break;
+    rest = rest.slice(match[0].length);
+  }
+  return rest.trim();
 }
 
 async function readHeadLines(path: string, size: number): Promise<string[]> {

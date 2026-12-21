@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isAbsolute } from 'node:path';
+import type { ApprovalSurfaceSpec } from '@riffet/plugin-api/kit';
 import type { NativeInteraction, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { DialogScreen } from './interaction-screen.js';
 import { claudeComposerBounds } from '../adapters/cli/claude-code.js';
@@ -41,10 +42,10 @@ function onlyBlankLines(lines: string[], from: number): boolean {
 }
 
 /**
- * Every CLI marks its focused row with a leading glyph, and they are not the same glyph: Cursor uses
- * `→`/`▶`, Claude Code `❯`, Codex `›`. Both the row reader and the identity builder have to know the
- * whole set — the identity is what `NativeInteractions` checks while it moves that focus, so a glyph
- * it fails to strip makes every move look like the dialog changed underneath the reader.
+ * Every CLI marks its focused row with a leading glyph, and the glyphs differ between families
+ * (`→`/`▶`, `❯`, `›`). Both the row reader and the identity builder have to know the whole set — the
+ * identity is what `NativeInteractions` checks while it moves that focus, so a glyph it fails to
+ * strip makes every move look like the dialog changed underneath the reader.
  */
 const FOCUS_GLYPH_CLASS = '→|▶|❯|›';
 const FOCUS_PREFIX = new RegExp(`^(?:${FOCUS_GLYPH_CLASS})\\s+`);
@@ -115,20 +116,21 @@ function keyHintLine(raw: string): boolean {
   return clauses.length > 0 && clauses.every(clause => KEY_HINT_KEY.test(clause) && /^[\w+/↑↓←→ -]+$/u.test(clause));
 }
 
-const CURSOR_APPROVAL_TITLE = /^ *(?:Write to this file\?|Run this command(?: outside the sandbox)?\?) *$/m;
-const CURSOR_APPROVAL_BATCH = /^ *Approval \d+ of \d+ *$/m;
-const CURSOR_APPROVAL_SWITCH = '←/→ to switch approval';
-const CURSOR_REVIEW_FOOTER = 'ctrl+r to review changed files';
-const CURSOR_WRITE_PREVIEW = /^(.+?)\s+\+\d+\s+-\d+$/;
-
-export function hasCursorApprovalTitle(screen: string): boolean {
-  return CURSOR_APPROVAL_TITLE.test(screen);
+/** Whether [screenOrTitle] carries an approval title declared by [spec]. */
+export function hasApprovalTitle(screenOrTitle: string, spec: ApprovalSurfaceSpec | undefined): boolean {
+  return Boolean(spec?.approvalTitle?.test(screenOrTitle));
 }
 
-export function cursorApprovalNeedsHistory(screen: string, parsed: DialogScreen | undefined): boolean {
-  if (!parsed) return hasCursorApprovalTitle(screen);
-  return hasCursorApprovalTitle(parsed.interaction.title)
-    && screen.includes(CURSOR_APPROVAL_SWITCH) && !parsed.cursorApprovalBatch;
+/**
+ * A tall approval whose header scrolled out of the visible pane needs scrollback recovery when the
+ * visible parse lacks its batch label, or the title alone is visible together with the page-switch
+ * hint. The wording comes from the driver's declarative spec; the kernel knows no vendor.
+ */
+export function approvalNeedsHistory(screen: string, parsed: DialogScreen | undefined, spec: ApprovalSurfaceSpec | undefined): boolean {
+  if (!spec) return false;
+  if (!parsed) return hasApprovalTitle(screen, spec);
+  return hasApprovalTitle(parsed.interaction.title, spec)
+    && Boolean(spec.switchHint && screen.includes(spec.switchHint)) && !parsed.approvalBatchLabel;
 }
 
 const WIDE = /[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/;
@@ -248,9 +250,15 @@ function finish(
  * own focus one key at a time and re-reads the screen, so a row the user pressed is the row that
  * gets chosen even if this parser missed a sibling row entirely.
  */
-function parseDecisionSurface(screen: string, terminal: TerminalIdentity, lines: string[], visibleStart?: number): DialogScreen | undefined {
+function parseDecisionSurface(
+  screen: string,
+  terminal: TerminalIdentity,
+  lines: string[],
+  visibleStart?: number,
+  spec?: ApprovalSurfaceSpec,
+): DialogScreen | undefined {
   const last = lines.findLastIndex(line => textLine(line));
-  if (last >= 0 && textLine(lines[last]!) === CURSOR_REVIEW_FOOTER) lines = lines.slice(0, last);
+  if (last >= 0 && spec?.reviewFooter && textLine(lines[last]!) === spec.reviewFooter) lines = lines.slice(0, last);
   const boundary = lines.findLastIndex(horizontalRule);
   if (boundary < 0) return;
 
@@ -301,24 +309,24 @@ function parseDecisionSurface(screen: string, terminal: TerminalIdentity, lines:
   // preview only a path, and the CLI puts that above the rule, so pick it up from there too.
   const preview = [...lines.slice(boundary + 1, runStart).map(textLine).filter(Boolean), ...run.slice(0, titleIndex)].filter(line => !DASHED_RULE.test(line));
   const abovePreview = boundary > 0 && !horizontalRule(lines[boundary - 1]!) ? textLine(lines[boundary - 1]!) : '';
-  const cursorWrite = title === 'Write to this file?';
-  const cursorApproval = hasCursorApprovalTitle(title);
-  const writePath = cursorWrite ? CURSOR_WRITE_PREVIEW.exec(abovePreview)?.[1] ?? abovePreview : undefined;
-  const target = cursorWrite ? /^in (.+)$/.exec(run.slice(titleIndex + 1).join(''))?.[1] : undefined;
+  const isWriteTitle = Boolean(spec?.writeTitle && title === spec.writeTitle);
+  const isApprovalTitle = hasApprovalTitle(title, spec);
+  const writePath = isWriteTitle ? (spec?.writePreview?.exec(abovePreview)?.[1] ?? abovePreview) : undefined;
+  const target = isWriteTitle && spec?.writeTarget ? spec.writeTarget.exec(run.slice(titleIndex + 1).join(''))?.[1] : undefined;
   const suffix = writePath?.match(/^(?:…|\.\.\.)(.+)$/)?.[1];
   const matchingWritePath = target !== undefined && (target === writePath || Boolean(suffix && target.endsWith(suffix)));
   const batchIndex = matchingWritePath ? lines.findLastIndex((line, index) => index < boundary - 1 && Boolean(textLine(line))) : -1;
   const writeBatch = batchIndex > 0 && horizontalRule(lines[batchIndex - 1]!) ? textLine(lines[batchIndex]!) : undefined;
-  const batch = cursorWrite ? writeBatch : cursorApproval ? preview[0] : undefined;
-  const batchLabel = batch && CURSOR_APPROVAL_BATCH.test(batch) ? batch : undefined;
+  const batch = isWriteTitle ? writeBatch : isApprovalTitle ? preview[0] : undefined;
+  const batchLabel = batch && spec?.batchLabel?.test(batch) ? batch : undefined;
   if (visibleStart !== undefined) {
     // The live title and options must already be visible. Scrollback can supply their preview
     // only when the write header matches the target or the command starts at the approval rule.
-    if (!cursorApproval || runStart + titleIndex < visibleStart || preview.some(hasCursorApprovalTitle)) return;
-    if (cursorWrite ? !matchingWritePath : !/^\$\s+\S/.test(preview[batchLabel ? 1 : 0] ?? '')) return;
-    if (!batchLabel && lines.slice(parsed.end).some(line => textLine(line) === CURSOR_APPROVAL_SWITCH)) return;
+    if (!isApprovalTitle || runStart + titleIndex < visibleStart || preview.some(line => hasApprovalTitle(line, spec))) return;
+    if (isWriteTitle ? !matchingWritePath : !/^\$\s+\S/.test(preview[batchLabel ? 1 : 0] ?? '')) return;
+    if (!batchLabel && spec?.switchHint && lines.slice(parsed.end).some(line => textLine(line) === spec.switchHint)) return;
   }
-  if (abovePreview && (!cursorApproval || cursorWrite)) preview.unshift(abovePreview);
+  if (abovePreview && (!isApprovalTitle || isWriteTitle)) preview.unshift(abovePreview);
   if (!preview.length) return;
 
   const message = [...preview, ...run.slice(titleIndex + 1)].join('\n');
@@ -326,17 +334,17 @@ function parseDecisionSurface(screen: string, terminal: TerminalIdentity, lines:
   if (batchLabel) identityContext.unshift(batchLabel);
   const kind: NativeInteraction['kind'] = PLAN_TITLES.test(title) ? 'plan' : 'permission';
   const dialog = finish(terminal, screen, kind, title, message, parsed.rows, identityContext);
-  if (dialog && batchLabel) dialog.cursorApprovalBatch = batchLabel;
+  if (dialog && batchLabel) dialog.approvalBatchLabel = batchLabel;
   return dialog;
 }
 
-export function parseCursorApprovalHistory(screen: string, history: string, terminal: TerminalIdentity): DialogScreen | undefined {
+export function parseApprovalHistory(screen: string, history: string, terminal: TerminalIdentity, spec?: ApprovalSurfaceSpec): DialogScreen | undefined {
   const visible = linesOf(screen);
   const lines = linesOf(history);
   const start = lines.length - visible.length;
   // The two captures must agree on every visible row. Drag-resize and TUI repaint can split them.
   if (start <= 0 || !visible.every((line, index) => line === lines[start + index])) return;
-  return parseDecisionSurface(history, terminal, lines, start);
+  return parseDecisionSurface(history, terminal, lines, start, spec);
 }
 
 /**
@@ -582,12 +590,12 @@ export function isKnownBlockingTitle(title: string): boolean {
  * everything else is recognized by shape. Clipped frames and prompts without a visible focus glyph
  * still stay in the terminal.
  *
- * Order matters: the rule-and-question shape is tried before the hint-closed shape, so Cursor's
- * decision surfaces keep their richer title/message extraction. `parseHintedSelect` runs last and
+ * Order matters: the rule-and-question shape is tried before the hint-closed shape, so ruled
+ * approval surfaces keep their richer title/message extraction. `parseHintedSelect` runs last and
  * only claims screens that end on a CLI key hint. The ruled Claude panels are already scoped
  * to their own title, so they can use the select parser directly without borrowing a preview.
  */
-export function parseChoiceDialog(screen: string, terminal: TerminalIdentity): DialogScreen | undefined {
+export function parseChoiceDialog(screen: string, terminal: TerminalIdentity, spec?: ApprovalSurfaceSpec): DialogScreen | undefined {
   const lines = linesOf(screen);
   const panel = ruledSelectPanel(lines);
   if (panel) return parseHintedSelect(screen, terminal, panel, true);
@@ -596,6 +604,6 @@ export function parseChoiceDialog(screen: string, terminal: TerminalIdentity): D
   // finish reading is worse than answering it in the terminal, so the shape parser stays out.
   if (lines.some(line => textLine(line) === 'Suggested Plan')) return plan;
   return parseModal(screen, terminal, lines)
-    ?? parseDecisionSurface(screen, terminal, lines)
+    ?? parseDecisionSurface(screen, terminal, lines, undefined, spec)
     ?? parseHintedSelect(screen, terminal, lines);
 }

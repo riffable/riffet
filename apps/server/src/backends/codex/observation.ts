@@ -8,6 +8,7 @@ import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
 import { buildHookCommandPrefix, resolveNativeHookBinary } from '../shared/hook-command.js';
 import { NativeHookServer } from '../shared/hook-server.js';
+import { ModuleContextInjector } from '../shared/module-context.js';
 import { workspaceObserver, type WorkspaceObserver } from '../shared/workspace-observer.js';
 import { asArray, asRecord, str } from './util.js';
 
@@ -41,7 +42,180 @@ const HOOK_TIMEOUT_S = 30;
 const HOOK_CLI_TIMEOUT_MS = 25_000;
 /** How long a finished command's completion waits for its PostToolUse record: the observer's own limit for an end, and the hook's start. */
 const SETTLE_MS = 4_500;
-const MATCHER = '^Bash$';
+// Bash is the recorded shell tool (also used for redirect-based edits); apply_patch is Codex's structured edit tool.
+// PreToolUse matches both so an apply_patch target gets AIF context; PostToolUse stays Bash-only because
+// apply_patch completion is reported via fileChange notifications and its Post hook is a no-op here.
+export const PRE_TOOL_USE_MATCHER = '^(Bash|apply_patch)$';
+export const POST_TOOL_USE_MATCHER = '^Bash$';
+
+/** First file an `apply_patch` patch adds/updates/deletes, as the patch header names it (repo/cwd-relative). */
+export function firstPatchFile(patch: unknown): string | undefined {
+  if (typeof patch !== 'string' || !patch) return undefined;
+  for (const line of patch.split(/\r?\n/)) {
+    const match = /^\*\*\*\s+(?:Add|Update|Delete)\s+File:\s+(.+?)\s*$/.exec(line);
+    if (match?.[1]) return match[1].trim();
+  }
+  return undefined;
+}
+
+type QuoteState = '"' | "'" | null;
+
+/** Shell metacharacters that end a bare word. */
+const WORD_STOP_RE = /[\s;|&<>()]/;
+
+/** Read one shell word at `start`, honouring quotes/backslashes; returns the quote-stripped value and the index after it. */
+function readShellWord(command: string, start: number): { value: string; end: number } | undefined {
+  let i = start;
+  let value = '';
+  let quote: QuoteState = null;
+  let started = false;
+  while (i < command.length) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) { value += command[i + 1]; i += 2; continue; }
+      if (ch === quote) { quote = null; i += 1; continue; }
+      value += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; started = true; i += 1; continue; }
+    if (ch === '\\' && i + 1 < command.length) { value += command[i + 1]!; started = true; i += 2; continue; }
+    if (WORD_STOP_RE.test(ch)) break;
+    value += ch;
+    started = true;
+    i += 1;
+  }
+  return started ? { value, end: i } : undefined;
+}
+
+function skipSpaces(command: string, index: number): number {
+  let i = index;
+  while (i < command.length && (command[i] === ' ' || command[i] === '\t' || command[i] === '\n')) i += 1;
+  return i;
+}
+
+interface RedirectOp { end: number; kind: 'out' | 'err' | 'both' }
+
+/** Match a redirect operator at `i` (`>`, `>>`, `1>`, `2>>`, `&>`, `&>>`); the caller checks the boundary. */
+function matchRedirectOperator(command: string, i: number): RedirectOp | null {
+  if (command.startsWith('&>>', i)) return { end: i + 3, kind: 'both' };
+  if (command.startsWith('&>', i)) return { end: i + 2, kind: 'both' };
+  const ch = command[i]!;
+  if (ch >= '0' && ch <= '9') {
+    if (command[i + 1] !== '>') return null;
+    const append = command[i + 2] === '>';
+    return { end: i + (append ? 3 : 2), kind: ch === '2' ? 'err' : 'out' };
+  }
+  if (ch === '>') return { end: i + (command[i + 1] === '>' ? 2 : 1), kind: 'out' };
+  return null;
+}
+
+function atOperatorBoundary(command: string, i: number): boolean {
+  if (i === 0) return true;
+  return /[\s;|&()]/.test(command[i - 1]!);
+}
+
+/** First write redirect outside quoted arguments; `undefined` for read-only / unparseable commands. */
+function bashRedirectTarget(command: string): string | undefined {
+  let quote: QuoteState = null;
+  for (let i = 0; i < command.length; ) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) { i += 2; continue; }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; i += 1; continue; }
+    if (ch === '\\' && i + 1 < command.length) { i += 2; continue; }
+
+    const op = matchRedirectOperator(command, i);
+    if (op) {
+      // A digit-prefixed fd (`2>`) is only an operator at a token boundary, so `a1>b` is not `1>`;
+      // bare `>`/`&>` are shell metacharacters and need no preceding whitespace.
+      const fdPrefixed = ch >= '0' && ch <= '9';
+      if (fdPrefixed && !atOperatorBoundary(command, i)) { i += 1; continue; }
+      const word = readShellWord(command, skipSpaces(command, op.end));
+      i = word?.end ?? op.end;
+      quote = null;
+      // `2>` is stderr-only; fd duplication (`2>&1`) and `/dev/null` are not a write target.
+      if (op.kind === 'err') continue;
+      if (!word || !word.value) continue;
+      if (word.value.startsWith('&') || word.value === '/dev/null') continue;
+      return word.value;
+    }
+    i += 1;
+  }
+  return undefined;
+}
+
+/** First `tee` file target outside quoted arguments, accepting `-a`/`--append` and other flags. */
+function bashTeeTarget(command: string): string | undefined {
+  let quote: QuoteState = null;
+  for (let i = 0; i < command.length; ) {
+    const ch = command[i]!;
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < command.length) { i += 2; continue; }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; i += 1; continue; }
+    if (ch === '\\' && i + 1 < command.length) { i += 2; continue; }
+
+    const isTee = atOperatorBoundary(command, i)
+      && command.startsWith('tee', i)
+      && !/[A-Za-z0-9_]/.test(command[i + 3] ?? '');
+    if (isTee) {
+      let j = skipSpaces(command, i + 3);
+      // Consume leading options (`-a`, `--append`, `--output-error=warn`, …); a lone `-` is a file name.
+      for (;;) {
+        const option = readShellWord(command, j);
+        if (!option || option.value.length <= 1 || !option.value.startsWith('-')) break;
+        j = skipSpaces(command, option.end);
+      }
+      const target = readShellWord(command, j);
+      i = target?.end ?? i + 3;
+      quote = null;
+      if (target?.value && !target.value.startsWith('&') && target.value !== '/dev/null') return target.value;
+      continue;
+    }
+    i += 1;
+  }
+  return undefined;
+}
+
+/**
+ * The file a Bash command writes via an stdout redirect or `tee`, or `undefined` for read-only
+ * commands. Quote-aware: an operator or `tee` inside a quoted argument (e.g. `rg "a > mod/a.ts"`) is
+ * not treated as a write. Conservative: stderr-only (`2>`), descriptor targets (`&1`) and process
+ * substitutions are skipped; anything unparseable yields nothing rather than guessing.
+ */
+export function bashWriteTarget(command: string): string | undefined {
+  return bashRedirectTarget(command) ?? bashTeeTarget(command);
+}
+
+/**
+ * The write target a Codex PreToolUse call is about to modify, or `undefined` when the call is
+ * read-only or its target cannot be named. This is the strict write-tool guard for AIF context
+ * injection: plain reads and unmatched commands never reach the injector.
+ */
+export function codexPreToolTarget(payload: Record<string, unknown>): string | undefined {
+  const toolName = str(payload.tool_name) ?? '';
+  const input = asRecord(payload.tool_input);
+  if (toolName === 'apply_patch' || toolName === 'ApplyPatch') {
+    const patch = str(input?.patch) ?? str(input?.command) ?? str(input?.input)
+      ?? (typeof payload.tool_input === 'string' ? payload.tool_input : undefined);
+    return firstPatchFile(patch);
+  }
+  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_file', 'edit_file'].includes(toolName)) {
+    return str(input?.file_path) ?? str(input?.path) ?? str(input?.notebook_path);
+  }
+  if (toolName === 'Bash') {
+    return bashWriteTarget(str(input?.command) ?? '');
+  }
+  return undefined;
+}
 
 /** Whether observation is working: `unsupported` (this CLI has no hooks), `inactive` (not in the running server), `untrusted` (awaiting confirmation), or `active`. */
 export type CodexObservationState = 'unsupported' | 'inactive' | 'untrusted' | 'active';
@@ -91,6 +265,15 @@ function supportsHooks(executable: string): Promise<boolean> {
 
 const tomlString = (value: string): string => JSON.stringify(value);
 
+/** Build the Pre/Post `-c` hook registrations for one hook command; the two events use different matchers. */
+export function buildHookLaunchArgs(command: string): string[] {
+  const hook = (matcher: string): string => `[{matcher=${tomlString(matcher)},hooks=[{type="command",command=${tomlString(command)},timeout=${HOOK_TIMEOUT_S}}]}]`;
+  return [
+    '-c', `hooks.PreToolUse=${hook(PRE_TOOL_USE_MATCHER)}`,
+    '-c', `hooks.PostToolUse=${hook(POST_TOOL_USE_MATCHER)}`,
+  ];
+}
+
 export class CodexObservation {
   private readonly observer: WorkspaceObserver;
   private readonly descriptorPath: string;
@@ -99,23 +282,30 @@ export class CodexObservation {
   private readonly windows = new Map<string, Window>();
   /** In-flight `fileChange` edit keys per thread so `release()` clears abandoned edits. */
   private readonly activeEdits = new Map<string, Set<string>>();
+  private readonly moduleContext: ModuleContextInjector;
   private server?: NativeHookServer;
   private starting?: Promise<string | undefined>;
   private heartbeat?: NodeJS.Timeout;
   private writing: Promise<void> = Promise.resolve();
   private bootId = randomUUID();
 
-  constructor(private readonly stateDir: string) {
+  constructor(private readonly stateDir: string, deps: { moduleContext?: ModuleContextInjector } = {}) {
     this.observer = workspaceObserver(stateDir);
     this.descriptorPath = join(stateDir, DESCRIPTOR_NAME);
     this.scriptDir = join(stateDir, SCRIPT_DIR);
+    this.moduleContext = deps.moduleContext ?? new ModuleContextInjector();
   }
 
   /** Gives a conversation's commands to this observation; the returned function takes them back. */
   attach(sessionId: string, threadId: () => string | undefined): () => void {
     const route = { sessionId, threadId };
     this.routes.add(route);
-    return () => { this.routes.delete(route); };
+    return () => {
+      // Detaching (runtime disposal, a thread rotation that tears the runtime down, or a keepRunning
+      // hand-off) starts the next binding with fresh module-injection dedup for this session.
+      if (!this.routes.delete(route)) return;
+      this.moduleContext.resetSession(sessionId);
+    };
   }
 
   /** The `-c` arguments that register the hooks, or none when this CLI cannot run them. */
@@ -123,8 +313,7 @@ export class CodexObservation {
     if (!await supportsHooks(executable)) return [];
     const command = await this.ensure().catch(() => undefined);
     if (!command) return [];
-    const hook = `[{matcher=${tomlString(MATCHER)},hooks=[{type="command",command=${tomlString(command)},timeout=${HOOK_TIMEOUT_S}}]}]`;
-    return ['-c', `hooks.PreToolUse=${hook}`, '-c', `hooks.PostToolUse=${hook}`];
+    return buildHookLaunchArgs(command);
   }
 
   /** Reads back whether the connected server runs the hooks, which is what the user's confirmation decides. */
@@ -271,6 +460,9 @@ export class CodexObservation {
     this.server = undefined;
     this.starting = undefined;
     await server?.close();
+    // The observation is process-wide per stateDir; dropping its dedup/doc caches on shutdown keeps
+    // a later reused instance from serving stale module state.
+    this.moduleContext.clear();
   }
 
   private ensure(): Promise<string | undefined> {
@@ -321,10 +513,28 @@ export class CodexObservation {
     const id = str(payload.tool_use_id);
     const threadId = str(payload.session_id);
     const event = str(payload.hook_event_name);
-    if (!id || !threadId || payload.tool_name !== 'Bash') return {};
+    const toolName = str(payload.tool_name);
+    if (!id || !threadId) return {};
     const route = [...this.routes].find(candidate => candidate.threadId() === threadId);
     // The server hosts every thread, including ones this process does not manage.
     if (!route) return {};
+
+    // AIF module context on PreToolUse. Codex 0.179+ accepts `hookSpecificOutput.additionalContext`
+    // (verified against its bundled hook JSON schema); a lookup failure must never block the tool.
+    let contextReply: Record<string, unknown> | undefined;
+    if (event === 'PreToolUse') {
+      try {
+        const target = codexPreToolTarget(payload);
+        const injected = target
+          ? this.moduleContext.contextForTool(route.sessionId, target, str(payload.cwd), str(payload.agent_id) ?? undefined)
+          : undefined;
+        if (injected) contextReply = { hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: injected } };
+      } catch {
+        // Module context lookup must never delay or break tool execution.
+      }
+    }
+
+    if (toolName !== 'Bash') return contextReply ?? {};
     if (event === 'PreToolUse') {
       let settle!: () => void;
       const done = new Promise<void>(resolveWindow => { settle = resolveWindow; });
@@ -338,7 +548,7 @@ export class CodexObservation {
         if (diffs?.length) this.observer.record(route.sessionId, id, diffs);
       } finally { window?.settle(); }
     }
-    return {};
+    return contextReply ?? {};
   }
 }
 

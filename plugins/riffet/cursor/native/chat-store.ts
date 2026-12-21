@@ -813,6 +813,29 @@ export function taskNotification(message: ChatMessage): TaskNotification | undef
   return undefined;
 }
 
+/**
+ * Extract the prompt inside the outermost `<user_query>` wrapper. The CLI wraps a person's prompt
+ * once, but the prompt itself may quote `</user_query>` (a reproduction or markup discussion); a
+ * non-greedy first-closing-tag match would truncate it. The real wrapper opens at the first tag
+ * (a `<timestamp>` may precede it) and closes at the LAST tag, so content quoting the marker stays
+ * intact. Only the wire format's single newline on each side is removed.
+ */
+export function userQueryBody(text: string): string | undefined {
+  const open = /<user_query>/.exec(text);
+  if (!open) return undefined;
+  const bodyStart = open.index + open[0].length;
+  const closing = /<\/user_query>/g;
+  closing.lastIndex = bodyStart;
+  let lastClose: RegExpExecArray | undefined;
+  let match: RegExpExecArray | null;
+  while ((match = closing.exec(text))) lastClose = match;
+  if (!lastClose) return undefined;
+  let body = text.slice(bodyStart, lastClose.index);
+  if (body.startsWith('\n')) body = body.slice(1);
+  if (body.endsWith('\n')) body = body.slice(0, -1);
+  return body;
+}
+
 /** The visible part of a user turn. Context the CLI injects (`<user_info>`, reminders…) is dropped. */
 export function userQuery(message: ChatMessage): { text: string; at?: string } | undefined {
   // System task notifications are stored as user-role messages, but their trailing user_query is
@@ -823,11 +846,11 @@ export function userQuery(message: ChatMessage): { text: string; at?: string } |
     ? [message.content]
     : message.content.flatMap((part) => (part.type === 'text' && typeof part.text === 'string' ? [part.text] : []));
   for (const text of texts) {
-    const query = /<user_query>\n?([\s\S]*?)\n?<\/user_query>/.exec(text);
-    if (query) {
+    const query = userQueryBody(text);
+    if (query !== undefined) {
       const stamp = /<timestamp>([^<]*)<\/timestamp>/.exec(text);
       const at = stamp ? parsePromptTimestamp(stamp[1]!) : undefined;
-      return { text: withoutStandingMemberContext(query[1]!), ...(at ? { at } : {}) };
+      return { text: withoutStandingMemberContext(query), ...(at ? { at } : {}) };
     }
   }
   // A prompt the CLI took from a person carries its request id. Plain text without one is the agent

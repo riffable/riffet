@@ -4,7 +4,7 @@ import type { NativeContext, NativeInteraction, NativeInteractionResponse, Nativ
 import { AGENT_CALL_BUDGET, AGENT_PROCESS_BUDGET } from '@contracts';
 import {
   AppError, isCliMissing, KeyedTurnTrackers, nativeModelEffort, parseNativeModelSelection,
-  resolveCliExecutable, shellFunctionInvocation, type ActivityLedger, type RunMetricsTracker,
+  resolveCliExecutable, shellFunctionInvocation, withSessionIdEnv, type ActivityLedger, type RunMetricsTracker,
 } from '@riffet/plugin-api/kit';
 import { isDroidPrompt, type DroidAttachmentInfo } from './events.js';
 import type { DroidTranscript } from './history.js';
@@ -254,9 +254,9 @@ export function launchCommand(profile: AgentProfile): { command: string; args: s
   return { command: resolution.executable, args: [], configured };
 }
 
-export function droidEnvironment(profile: AgentProfile): NodeJS.ProcessEnv {
+export function droidEnvironment(profile: AgentProfile, sessionId?: string | null): NodeJS.ProcessEnv {
   const apiKey = str(profile.config.apiKey);
-  return { ...process.env, ...(apiKey ? { FACTORY_API_KEY: apiKey } : {}) };
+  return withSessionIdEnv({ ...process.env, ...(apiKey ? { FACTORY_API_KEY: apiKey } : {}) }, sessionId);
 }
 
 /** The process-only `--settings` overlay, when this launch needs one. */
@@ -278,11 +278,11 @@ export function droidSettingsOverlay(desired: Pick<DroidSettings, 'modelId' | 'c
   return Object.keys(overlay).length ? overlay : undefined;
 }
 
-export function spawnDroid(profile: AgentProfile, cwd: string, settingsFile?: string, detached = false): ChildProcess {
+export function spawnDroid(profile: AgentProfile, cwd: string, settingsFile?: string, detached = false, sessionId?: string | null): ChildProcess {
   const launch = launchCommand(profile);
   return spawn(launch.command, [...launch.args, 'exec', '--input-format', 'stream-jsonrpc', '--output-format', 'stream-jsonrpc', '--cwd', cwd, ...(settingsFile ? ['--settings', settingsFile] : [])], {
     cwd,
-    env: droidEnvironment(profile), detached,
+    env: droidEnvironment(profile, sessionId), detached,
     stdio: ['pipe', 'pipe', 'pipe'],
   });
 }

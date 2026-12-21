@@ -46,7 +46,7 @@ import {
   type ProseDocument,
   type ProseStreamHandle,
 } from '@/lib/prose';
-import { ProseRenderer } from './ProseRenderer';
+import { ProseRenderer, docNeedsKatexFallback } from './ProseRenderer';
 
 const MermaidDiagram = lazy(() => import('./MermaidDiagram'));
 const DiagramFrame = createContext<(language: string) => string | undefined>(() => undefined);
@@ -791,9 +791,25 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
       window.removeEventListener('blur', up);
     };
   }, [streaming, selecting, shown.proseReady]);
-  // Until KaTeX arrives, remark-math's nodes render as `PendingMath` (and ProseRenderer draws offline SVG).
-  const math = useMath(mayContainMath(shown.text));
   const streamRef = useRef<ProseStreamHandle | null>(null);
+  const proseText = useLiveText(shown.text, shown.proseReady && shown.streaming, selecting);
+  const proseDoc = useMemo<ProseDocument | null>(() => {
+    if (!shown.proseReady) return null;
+    if (shown.streaming) {
+      if (!streamRef.current) streamRef.current = createProseStreamWasm(PROSE_FLAGS.DEFAULT);
+      return streamRef.current?.update(proseText, true) ?? parseProseWasm(proseText, PROSE_FLAGS.DEFAULT | PROSE_FLAGS.STREAMING);
+    }
+    const cached = proseDocCache.get(proseText);
+    if (cached) return cached;
+    const settled = streamRef.current?.update(proseText, false) ?? parseProseWasm(proseText, PROSE_FLAGS.DEFAULT);
+    if (settled) proseDocCache.set(proseText, settled);
+    return settled;
+  }, [shown.proseReady, proseText, shown.streaming]);
+  // KaTeX is only worth its chunk when at least one formula lacks a supported non-empty native
+  // scene. Before the prose document exists (WASM still loading) fall back to the cheap text test.
+  const mathNeeded = proseDoc ? docNeedsKatexFallback(proseDoc.blocks) : mayContainMath(shown.text);
+  // Until KaTeX arrives, remark-math's nodes render as `PendingMath` (and ProseRenderer draws offline SVG).
+  const math = useMath(mathNeeded);
   useEffect(() => {
     if (!shown.proseReady || !shown.streaming) {
       const stale = streamRef.current;
@@ -814,19 +830,6 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
       }
     };
   }, [shown.proseReady, shown.streaming]);
-  const proseText = useLiveText(shown.text, shown.proseReady && shown.streaming, selecting);
-  const proseDoc = useMemo<ProseDocument | null>(() => {
-    if (!shown.proseReady) return null;
-    if (shown.streaming) {
-      if (!streamRef.current) streamRef.current = createProseStreamWasm(PROSE_FLAGS.DEFAULT);
-      return streamRef.current?.update(proseText, true) ?? parseProseWasm(proseText, PROSE_FLAGS.DEFAULT | PROSE_FLAGS.STREAMING);
-    }
-    const cached = proseDocCache.get(proseText);
-    if (cached) return cached;
-    const settled = streamRef.current?.update(proseText, false) ?? parseProseWasm(proseText, PROSE_FLAGS.DEFAULT);
-    if (settled) proseDocCache.set(proseText, settled);
-    return settled;
-  }, [shown.proseReady, proseText, shown.streaming]);
   const hasProseDoc = Boolean(proseDoc);
   proseActiveRef.current = hasProseDoc;
   useLayoutEffect(() => {
@@ -880,7 +883,7 @@ export const Markdown = memo(function Markdown({ text, className, resourceCompon
     });
   }, [proseDoc, preparedText]);
   return (
-    <div ref={body} data-print-pending={printing && mayContainMath(shown.text) && !math ? '' : undefined} className={cn('md', className)}>
+    <div ref={body} data-print-pending={printing && mathNeeded && !math ? '' : undefined} className={cn('md', className)}>
       {proseDoc ? (
         <ProseRenderer
           bare

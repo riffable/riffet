@@ -340,7 +340,7 @@ export class CodexConnection {
       }),
       onExit: error => gate.push(undefined, () => { if (live) ctx.onExit(error); }),
     };
-    const options = await conversationServerOptions(ctx.project, ctx.profile, ctx.flavor, ctx.observation, handlers);
+    const options = await conversationServerOptions(ctx.project, ctx.profile, ctx.flavor, ctx.observation, handlers, ctx.session().id);
     live = true;
     const threadId = ctx.threadId();
     const terminal = ctx.terminal();

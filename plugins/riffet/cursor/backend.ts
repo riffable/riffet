@@ -11,6 +11,7 @@ import {
   type AgentPrewarmResult, type AgentProfile, type AgentProjectConfigs, type AgentProjectView, type AgentReport, type AgentRunRef, type AgentSendRequest, type AgentSessionView, type AgentStopOptions,
   type AgentTerminalBehaviour, type AgentTraits, type AgentTranscriptSource,
 } from '@riffet/plugin-api/experimental/agent';
+import { CURSOR_APPROVAL_SURFACE } from './approval-surface.js';
 import { CURSOR_AGENT_BUSY_PATTERN, CURSOR_AGENT_READY_PATTERN, CURSOR_CLI_VERSIONS, cursorAgentStartupError } from './cli-adapter.js';
 import { CURSOR_LAUNCH_ENV, cursorCanReuseAccountLogin, cursorConfigDirectory, cursorLaunchProfileOf, cursorLaunchSpec, cursorUsesAccountLogin, redactCursorOutput, runCursor, withCursorConfigDir, type CursorLaunchProfile } from './cli-driver.js';
 import { cursorCapabilityReport, cursorNeedsLogin, describeCursorProfile, runCursorOperation } from './config.js';
@@ -206,6 +207,8 @@ export class CursorBackend implements AgentBackend {
   };
   /** Whether a screen that shows no dialog has the CLI back at its prompt, which completes a dialog answer at once. */
   readonly settledScreen = promptSettled;
+  /** Cursor's approval wording markers, declared here so the kernel parser carries no vendor patterns. */
+  readonly approvalSurface = CURSOR_APPROVAL_SURFACE;
   private built?: CursorParts;
   /** Set while the activation's parts are; every gateway launch profile resolved meanwhile gets its front. */
   private fronts?: CursorApiFronts;

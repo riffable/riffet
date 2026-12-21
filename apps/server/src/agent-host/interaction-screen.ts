@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { ApprovalSurfaceSpec } from '@riffet/plugin-api/kit';
 import { joinWrapped, parseChoiceDialog } from './interaction-choice.js';
 import type { NativeInteraction, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 
@@ -6,7 +7,8 @@ export interface DialogScreen {
   interaction: NativeInteraction;
   focus: number;
   rows: Array<{ id: string; label: string; selected: boolean; other: boolean }>;
-  cursorApprovalBatch?: string;
+  /** The driver-declared batch header (e.g. `Approval 1 of 6`) that scrolled above the viewport. */
+  approvalBatchLabel?: string;
   /** Visible Other text before rejoining wraps, whose boundary spaces the terminal cannot preserve. */
   otherValueLines?: string[];
 }
@@ -37,11 +39,11 @@ export function dialogLines(screen: string): string[] | undefined {
   return body.map(line => line.replace(/^\s*[│┃]\s?/, '').replace(/[│┃]\s*$/, '').trim());
 }
 
-export function parseDialog(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>): DialogScreen | undefined {
+export function parseDialog(screen: string, terminal: Pick<TerminalInfo, 'id' | 'epoch'>, spec?: ApprovalSurfaceSpec): DialogScreen | undefined {
   const lines = dialogLines(screen);
-  if (!lines) return parseChoiceDialog(screen, terminal);
+  if (!lines) return parseChoiceDialog(screen, terminal, spec);
   const marker = lines.findIndex(line => /^Question \d+ of \d+$/.test(line));
-  if (marker < 0) return parseChoiceDialog(screen, terminal);
+  if (marker < 0) return parseChoiceDialog(screen, terminal, spec);
   // On a narrow pane the key hint wraps over several lines at the bottom of the box.
   const tail = (from: number) => lines.slice(from).join(' ').replace(/\s+/g, ' ').trim();
   let hint = lines.length;

@@ -1,0 +1,13 @@
+{
+  "format": "droid-jsonrpc-frames",
+  "protocol": "droid-exec-jsonrpc",
+  "cli": "droid",
+  "cliVersion": "1.21.1",
+  "scenario": "answer",
+  "note": "Sanitized JSON-RPC notification frames modelled on droid exec traffic; ids and text are synthetic.",
+  "frames": [
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "u1", "role": "user", "seq": 1, "createdAt": 1796119201000, "content": [{ "type": "text", "text": "Summarize the rollout plan." }] } },
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "a1", "role": "assistant", "seq": 2, "createdAt": 1796119204000, "content": [{ "type": "text", "text": "The plan has three steps: instrument the parser, replay the fixtures, and verify the gates." }] } },
+    { "kind": "notification", "type": "agent_turn_completed", "turnId": "u1", "reason": "completed" }
+  ]
+}

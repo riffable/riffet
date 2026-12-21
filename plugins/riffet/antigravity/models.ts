@@ -3,7 +3,7 @@ import { devNull } from 'node:os';
 import { join } from 'node:path';
 import { parseSelection, type ModelConfigOption, type ModelInfo } from '@contracts';
 import type { AgentHost, AgentModelQuery, AgentProfile } from '@riffet/plugin-api/experimental/agent';
-import { runProcess } from '@riffet/plugin-api/kit';
+import { runProcess, withSessionIdEnv } from '@riffet/plugin-api/kit';
 import { AGY_EFFORTS, agyLaunchConfig, agyProfileEnvironment, parseAgyProfile, type AgyProfile, type AgySelection } from './config.js';
 import type { Hub } from './runtime.js';
 
@@ -34,11 +34,11 @@ export function parseAgyModels(stdout: string): AgyModel[] {
   });
 }
 
-export function agyProcessEnvironment(profile: AgyProfile): NodeJS.ProcessEnv {
+export function agyProcessEnvironment(profile: AgyProfile, sessionId?: string | null): NodeJS.ProcessEnv {
   const inherited = { ...process.env };
   for (const name of MANAGED_ENV) delete inherited[name];
   const { env, secretEnv } = agyProfileEnvironment(profile);
-  return { ...inherited, ...env, ...secretEnv };
+  return withSessionIdEnv({ ...inherited, ...env, ...secretEnv }, sessionId);
 }
 
 async function readNativeModels(hub: Hub, profile: AgyProfile): Promise<AgyModel[]> {

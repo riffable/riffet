@@ -38,6 +38,27 @@ const textsOf = (message: ChatMessage): string[] => (typeof message.content === 
 export const requestIdOf = (message: ChatMessage): string | undefined => str(message.providerOptions?.cursor?.requestId);
 
 /**
+ * Extract the prompt inside the outermost `<user_query>` wrapper. The prompt may quote the closing
+ * tag (markup discussion or a reproduction), so a non-greedy first-close match would truncate it;
+ * take from the first opening tag to the LAST closing tag and drop only the wire newline each side.
+ */
+function userQueryBody(text: string): string | undefined {
+  const open = /<user_query>/.exec(text);
+  if (!open) return undefined;
+  const bodyStart = open.index + open[0].length;
+  const closing = /<\/user_query>/g;
+  closing.lastIndex = bodyStart;
+  let lastClose: RegExpExecArray | undefined;
+  let match: RegExpExecArray | null;
+  while ((match = closing.exec(text))) lastClose = match;
+  if (!lastClose) return undefined;
+  let body = text.slice(bodyStart, lastClose.index);
+  if (body.startsWith('\n')) body = body.slice(1);
+  if (body.endsWith('\n')) body = body.slice(0, -1);
+  return body;
+}
+
+/**
  * The text of a prompt a person sent. Context the CLI injects (`<user_info>`, reminders) and the CLI's own messages
  * to the agent ("Your previous response was interrupted. Continue...", task notifications) are not prompts.
  */
@@ -46,8 +67,8 @@ export function userQuery(message: ChatMessage): { text: string } | undefined {
   const texts = textsOf(message);
   if (texts.some((text) => SYSTEM_NOTIFICATION.test(text))) return undefined;
   for (const text of texts) {
-    const query = /<user_query>\n?([\s\S]*?)\n?<\/user_query>/.exec(text);
-    if (query) return { text: query[1]!.replace(STANDING_MEMBER_TAG, '') };
+    const query = userQueryBody(text);
+    if (query !== undefined) return { text: query.replace(STANDING_MEMBER_TAG, '') };
   }
   if (!requestIdOf(message)) return undefined;
   const plain = texts.map((text) => text.replace(STANDING_MEMBER_TAG, '').trim()).filter((text) => text && !text.startsWith('<')).join('\n\n');

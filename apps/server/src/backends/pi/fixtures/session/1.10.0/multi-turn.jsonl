@@ -1,0 +1,5 @@
+{"type":"session","version":3,"id":"pi-rec-multi","timestamp":"2026-12-01T11:00:00.000Z","cwd":"/workspace/project"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-01T11:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"First question."}]}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-01T11:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"First answer."}],"stopReason":"stop","timestamp":1796122803000,"provider":"test","model":"test-model"}}
+{"type":"message","id":"u2","parentId":"a1","timestamp":"2026-12-01T11:01:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Second question."}]}}
+{"type":"message","id":"a2","parentId":"u2","timestamp":"2026-12-01T11:01:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Second answer."}],"stopReason":"stop","timestamp":1796123403000,"provider":"test","model":"test-model"}}

@@ -3,7 +3,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { AgentDiscussionRequest } from '@riffet/plugin-api/experimental/agent';
-import { discussionPrompt, redactSensitiveText } from '@riffet/plugin-api/kit';
+import { discussionPrompt, redactSensitiveText, sessionIdEnv } from '@riffet/plugin-api/kit';
 import { cursorCanReuseAccountLogin, cursorUsesAccountLogin, runCursor, withCursorConfigDir, type CursorLaunchProfile } from '../cli-driver.js';
 import { MODEL_ID } from '../native/model-list.js';
 
@@ -160,7 +160,7 @@ export async function streamCursorDiscussion(owner: CursorLaunchProfile, request
         ...(model ? ['--model', model] : []),
       ], {
         cwd, isolatedHome: home, signal: request.signal, timeoutMs: null,
-        env: { CURSOR_DATA_DIR: config, ...(!allowAccountState ? { AGENT_CLI_CREDENTIAL_STORE: 'memory' } : {}) },
+        env: { CURSOR_DATA_DIR: config, ...sessionIdEnv(request.sourceSessionId), ...(!allowAccountState ? { AGENT_CLI_CREDENTIAL_STORE: 'memory' } : {}) },
         input, onStdoutLine: reply.line,
       });
       return { reply, result };

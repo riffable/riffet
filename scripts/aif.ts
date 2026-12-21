@@ -78,7 +78,7 @@ import {
   type ScaffoldingItem,
   type SiblingDuplicate,
 } from './aif-signals.js';
-import { PLATFORMS, touchedUiPlatforms } from './parity.js';
+import { PLATFORMS, scanParityCandidates, touchedUiPlatforms } from './parity.js';
 
 export {
   BASELINE_GRACE,
@@ -1009,6 +1009,21 @@ function report(args: string[]) {
   for (const row of churn(days).sort((a, b) => b.changes * b.lines - a.changes * a.lines).slice(0, 20)) out.push(`| ${row.changes} | ${row.fixes} | ${row.lines} | ${row.file} |`);
   const couplings = couplingRows(days);
   out.push('', `## ${COUPLING_TITLE(days)}`, '', ...(couplings.length ? ['```', ...couplings.map(couplingLine), '```'] : ['（无）']), '', COUPLING_HINT);
+
+  // Cross-platform drift candidates (same read-only scan as `pnpm parity scan`): visible weekly, not a CI gate.
+  const parityCandidates = scanParityCandidates(days);
+  out.push('', '## 跨端同步漏报候选（parity scan）', '');
+  if (!parityCandidates.length) {
+    out.push(`近 ${days} 天没有只改部分端界面且未登记 docs/PARITY.md 的 feat/perf 提交。`);
+  } else {
+    out.push(`近 ${days} 天 ${parityCandidates.length} 个 feat/perf 提交只改了部分端界面且未登记 docs/PARITY.md${parityCandidates.length > 10 ? '；前 10 个：' : '：'}`, '');
+    out.push('| 提交 | 日期 | 已改端 | 未改端 | 主题 |', '|---|---|---|---|---|');
+    for (const item of parityCandidates.slice(0, 10)) {
+      out.push(`| \`${item.sha}\` | ${item.date} | ${item.platforms.join('/')} | ${item.missing.join('/')} | ${item.subject.replace(/\|/g, '\\|')} |`);
+    }
+    if (parityCandidates.length > 10) out.push('', `另有 ${parityCandidates.length - 10} 个；运行 \`pnpm parity scan --days ${days}\` 查看全部。`);
+  }
+
   out.push('', '## 录制数据', '');
   for (const module of modules.filter((m) => m.recordings)) out.push(`- ${module.id}：${recordingSummary(module) ?? '（无）'}`);
   out.push('', '## 豁免（复核原因是否仍成立）', '');

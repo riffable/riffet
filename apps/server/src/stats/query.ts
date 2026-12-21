@@ -28,15 +28,6 @@ export interface StatsLabels {
   backendLabel?(backendId: string): string | undefined;
 }
 
-export interface AifToolMetrics {
-  runsWithEdits: number;
-  medianCallsBeforeEdit: number | null;
-  avgCallsBeforeEdit: number | null;
-  totalCalls: number;
-  failedCalls: number;
-  callsWithPath: number;
-}
-
 /** Group keys standing in for NULL columns. Filters accept them too. */
 export const UNKNOWN_MODEL = '__unknown__';
 export const DEFAULT_PROFILE = 'default';
@@ -458,74 +449,6 @@ export class StatsQuery {
   /** Run rows for export, newest first. */
   exportRows(filter: ResolvedFilter, limit = 100_000): StatsRunRow[] {
     return this.runsPage(filter, undefined, limit).rows;
-  }
-
-  /** Deduplicated target paths edited in a session, ordered by latest edit timestamp descending. */
-  sessionEditedPaths(sessionId: string): string[] {
-    const rows = this.db.prepare(`
-      SELECT target_path
-      FROM tool_calls
-      WHERE session_id=? AND kind='edit' AND target_path IS NOT NULL AND target_path<>''
-      GROUP BY target_path
-      ORDER BY MAX(at) DESC, target_path ASC
-    `).all(sessionId) as Array<{ target_path: string }>;
-    return rows.map(row => row.target_path);
-  }
-
-  /** Tool-call metrics for AIF 3.0, including per-run tool calls strictly before the first edit call. */
-  aifToolMetrics(from: number, to: number, projectId?: string): AifToolMetrics {
-    const params: Array<string | number> = [from, to];
-    const projectClause = projectId ? 'AND s.project_id=?' : '';
-    if (projectId) params.push(projectId);
-    const rows = this.db.prepare(`
-      SELECT t.run_id, t.kind, t.failed, t.target_path
-      FROM tool_calls t
-      LEFT JOIN sessions s ON s.id=t.session_id
-      WHERE t.at>=? AND t.at<? ${projectClause}
-      ORDER BY t.at ASC, t.rowid ASC
-    `).all(...params) as Array<{ run_id: string | null; kind: string | null; failed: number; target_path: string | null }>;
-
-    let totalCalls = 0;
-    let failedCalls = 0;
-    let callsWithPath = 0;
-    const perRun = new Map<string, { beforeEdit: number; sawEdit: boolean }>();
-
-    for (const row of rows) {
-      totalCalls += 1;
-      if (row.failed === 1) failedCalls += 1;
-      if (row.target_path !== null && row.target_path !== '') callsWithPath += 1;
-      if (!row.run_id) continue;
-      let state = perRun.get(row.run_id);
-      if (!state) {
-        state = { beforeEdit: 0, sawEdit: false };
-        perRun.set(row.run_id, state);
-      }
-      if (state.sawEdit) continue;
-      if (row.kind === 'edit') {
-        state.sawEdit = true;
-      } else {
-        state.beforeEdit += 1;
-      }
-    }
-
-    const callsBeforeFirstEdit: number[] = [];
-    for (const state of perRun.values()) {
-      if (state.sawEdit) callsBeforeFirstEdit.push(state.beforeEdit);
-    }
-    const runsWithEdits = callsBeforeFirstEdit.length;
-    const medianCallsBeforeEdit = percentiles(callsBeforeFirstEdit)?.p50 ?? null;
-    const avgCallsBeforeEdit = runsWithEdits > 0
-      ? callsBeforeFirstEdit.reduce((sum, count) => sum + count, 0) / runsWithEdits
-      : null;
-
-    return {
-      runsWithEdits,
-      medianCallsBeforeEdit,
-      avgCallsBeforeEdit,
-      totalCalls,
-      failedCalls,
-      callsWithPath,
-    };
   }
 
   private totals(filter: ResolvedFilter, from: number, to: number): StatsTotals {

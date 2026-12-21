@@ -304,7 +304,8 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
     expect(bash).toEqual({});
   });
 
-  it('does not inject module context for non-Riffet projects even on Edit', async () => {
+  it('injects for any repository with module frontmatter, but stays silent without one', async () => {
+    // A non-Riffet external repository with an AIF module doc is now supported (docs/guide/aif.md §3.8/§5.5).
     const repo = mkdtempSync(join(tmpdir(), 'other-claude-aif-'));
     dirs.push(repo);
     const configDir = join(repo, '.claude');
@@ -317,7 +318,7 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
       'module: payments.core',
       '---',
       '## 不变量',
-      '- Should not inject outside Riffet.',
+      '- External repo rule applies.',
     ].join('\n'));
     const chargeFile = join(modDir, 'charge.ts');
     writeFileSync(chargeFile, 'export function createCharge() {}\n');
@@ -333,6 +334,31 @@ describe('ClaudeHookRoutes PreToolUse AIF module context injection', () => {
       tool_use_id: 'tool-ext-1',
       tool_input: { file_path: chargeFile },
     }, 'd-aif-ext-1', new AbortController().signal);
-    expect(reply).toEqual({});
+    expect(reply).toMatchObject({
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        additionalContext: expect.stringContaining('[AIF module: payments.core (src/payments/AGENTS.md)]'),
+      },
+    });
+
+    // A different external repository with no module: frontmatter stays 100% untouched.
+    const plainRepo = mkdtempSync(join(tmpdir(), 'plain-claude-aif-'));
+    dirs.push(plainRepo);
+    const plainConfig = join(plainRepo, '.claude');
+    mkdirSync(join(plainConfig, 'projects'), { recursive: true });
+    mkdirSync(join(plainRepo, 'src'), { recursive: true });
+    writeFileSync(join(plainRepo, 'AGENTS.md'), '# Notes\n');
+    const plainFile = join(plainRepo, 'src', 'thing.ts');
+    writeFileSync(plainFile, 'export const x = 1;\n');
+    const plainRoutes = createHookRoutes(plainConfig, '55555555-5555-5555-8555-555555555555', plainRepo).routes;
+    const plainReply = await plainRoutes.handleHook({
+      hook_event_name: 'PreToolUse',
+      session_id: '55555555-5555-5555-8555-555555555555',
+      cwd: plainRepo,
+      tool_name: 'Edit',
+      tool_use_id: 'tool-plain-1',
+      tool_input: { file_path: plainFile },
+    }, 'd-aif-plain-1', new AbortController().signal);
+    expect(plainReply).toEqual({});
   });
 });

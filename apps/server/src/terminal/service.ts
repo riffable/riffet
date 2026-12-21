@@ -10,6 +10,7 @@ import type {
 import { TERMINAL_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from '../../../../packages/plugin-api/src/kit/surface-grid.js';
 import { AppError, requireString } from '../errors.js';
+import { sessionIdEnv } from '../session-identity.js';
 import { snapshot, type ProcessRow } from '../process/index.js';
 import { stopInstances } from '../process/stop.js';
 import { assertTaskWorkspaceAvailable } from '../task-workspace-identity.js';
@@ -251,6 +252,10 @@ export class TerminalService {
     };
     this.prepareSocketDirectory();
     const { command, args, extraEnv, env: commandEnv } = this.commandFor(kind, input, profile);
+    // The conversation id lets the agent's own shell-spawned AIF tooling resolve this session
+    // (`scripts/aif-runtime.ts#resolveActiveSessionId`) instead of scanning the whole worktree.
+    const sessionEnv = input.sessionId ? sessionIdEnv(input.sessionId) : {};
+    const launchExtraEnv = Object.keys(sessionEnv).length ? { ...(extraEnv ?? {}), ...sessionEnv } : extraEnv;
     const secretEnv = kind === 'shell' ? {} : input.launchSpec?.secretEnv ?? {};
     for (const name of Object.keys(secretEnv)) this.seenLaunchEnv.secrets.add(name);
     const launchMarker = kind !== 'shell' && LAUNCH_MARKER.test(input.launchSpec?.launchMarker ?? '') ? input.launchSpec!.launchMarker : undefined;
@@ -264,7 +269,7 @@ export class TerminalService {
         cols,
         rows,
         commandEnv,
-        extraEnv,
+        extraEnv: launchExtraEnv,
         secretEnv,
         appearance,
         launchMarker,

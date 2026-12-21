@@ -191,6 +191,10 @@ jobs:
         run: pnpm test
       - name: Production build
         run: pnpm build
+      - name: No denied markers in build artifacts
+        # Marker-driven (excluded vendors / private words). Generic CI holds no list, so pass
+        # --allow-empty to skip; an explicitly configured but empty marker source still exits 2.
+        run: pnpm check:public-artifacts -- --allow-empty
       - name: The daemon starts with a bare PATH
         # The regression this repository learned the hard way: a service restarted without a login
         # shell has almost no PATH, and every backend CLI still has to resolve.

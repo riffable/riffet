@@ -1,9 +1,21 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { surfaceFrameFromString, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { surfaceFrameFromString, type ApprovalSurfaceSpec, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { CURSOR_APPROVAL_SCROLLBACK_ROWS, type NativeInteraction, type NativeInteractionResponse, type Session } from '../../../../packages/contracts/src/index.js';
 import type { TerminalInteractionControl, TerminalService } from '../terminal/service.js';
 import { NativeInteractions } from './interactions.js';
+
+/** Test-local approval markers; production supplies the same spec from the Cursor backend descriptor. */
+const cursorApprovalSurface: ApprovalSurfaceSpec = {
+  approvalTitle: /^ *(?:Write to this file\?|Run this command(?: outside the sandbox)?\?) *$/m,
+  writeTitle: 'Write to this file?',
+  writePreview: /^(.+?)\s+\+\d+\s+-\d+$/,
+  writeTarget: /^in (.+)$/,
+  batchLabel: /^ *Approval \d+ of \d+ *$/m,
+  switchHint: '←/→ to switch approval',
+  reviewFooter: 'ctrl+r to review changed files',
+  feedbackPrompt: /^\s*→\s*Tell the agent what to do instead\b/m,
+};
 
 const session: Session = {
   id: 'session-1', projectId: 'project-1', kind: 'native', title: 'Conversation', tags: [],
@@ -88,6 +100,7 @@ function harness(initial: string, steps: Step[], cursor?: { visibleRows: number 
   } as unknown as TerminalService;
   const interactions = new NativeInteractions(terminal, cursor && {
     recoverCursorApprovals: true,
+    approvalSurface: cursorApprovalSurface,
     settledScreen: text => text === '→ Add a follow-up',
   });
   return { interactions, calls, remaining, scrollback, repaint: (next: string) => { screen = next; } };
@@ -576,6 +589,7 @@ describe('NativeInteractions Cursor question execution', () => {
 
     const interactions = new NativeInteractions(terminal, {
       approvalDialogScrolls: true,
+      approvalSurface: cursorApprovalSurface,
       settledScreen: text => text === '→ Add a follow-up',
     });
 

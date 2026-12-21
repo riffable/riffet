@@ -1,0 +1,14 @@
+{
+  "format": "droid-jsonrpc-frames",
+  "protocol": "droid-exec-jsonrpc",
+  "cli": "droid",
+  "cliVersion": "1.21.1",
+  "scenario": "interrupt",
+  "note": "Sanitized frames for a turn the user stopped: the tool is cancelled and the turn ends cancelled.",
+  "frames": [
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "u1", "role": "user", "seq": 1, "createdAt": 1796121001000, "content": [{ "type": "text", "text": "Write the long migration." }] } },
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "a1", "role": "assistant", "seq": 2, "createdAt": 1796121002000, "content": [{ "type": "tool_use", "id": "toolu_2", "name": "ApplyPatch", "input": { "input": "*** Begin Patch\n*** Update File: /workspace/project/src/schema.ts\n@@\n+export const version = 2;\n*** End Patch" } }] } },
+    { "kind": "notification", "type": "tool_result", "toolUseId": "toolu_2", "messageId": "tr2", "content": "Error: Tool execution cancelled by user", "isError": true },
+    { "kind": "notification", "type": "agent_turn_completed", "turnId": "u1", "reason": "cancelled" }
+  ]
+}

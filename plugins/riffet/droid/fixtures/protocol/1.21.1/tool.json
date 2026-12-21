@@ -1,0 +1,15 @@
+{
+  "format": "droid-jsonrpc-frames",
+  "protocol": "droid-exec-jsonrpc",
+  "cli": "droid",
+  "cliVersion": "1.21.1",
+  "scenario": "tool",
+  "note": "Sanitized frames for an Execute tool call and its result.",
+  "frames": [
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "u1", "role": "user", "seq": 1, "createdAt": 1796119801000, "content": [{ "type": "text", "text": "Run the module tests." }] } },
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "a1", "role": "assistant", "seq": 2, "createdAt": 1796119802000, "content": [{ "type": "tool_use", "id": "toolu_1", "name": "Execute", "input": { "command": "pnpm exec vitest run packages/plugin-api" } }] } },
+    { "kind": "notification", "type": "tool_result", "toolUseId": "toolu_1", "messageId": "tr1", "content": "Test Files  1 passed\nTests  12 passed", "isError": false },
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "a2", "role": "assistant", "seq": 3, "createdAt": 1796119806000, "content": [{ "type": "text", "text": "All 12 tests passed." }] } },
+    { "kind": "notification", "type": "agent_turn_completed", "turnId": "u1", "reason": "completed" }
+  ]
+}

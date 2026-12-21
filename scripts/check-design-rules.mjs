@@ -16,6 +16,9 @@
 //                 radius    Mac and iPhone `cornerRadius: N` / `cornerRadius = N` — use `Radius.*` / `style.radii` / `RiffetMetrics`
 //                 fontSize  Mac `S(N)`, `.riffet(size: N)`, `style.font(N)` and Mac/iPhone `.system(size: N)` — use the
 //                           style's text sizes (`style.text`) / `riffetFont(_:)`
+//                 composeDp Android Compose `N.dp` in `shared/.../riffet/ui` — use the spacing/metrics tokens; the theme
+//                           token layer (`ui/theme`) and `ui/design` specimens are excluded, and `0.dp`/`1.dp` hairlines do not count
+//                 composeSp Android Compose `N.sp` — use the theme type scale (`RiffetTheme` typography)
 //   shadow      Mac and iPhone drop shadows come from the elevation tiers: SwiftUI `.elevation(_:)`, AppKit layers
 //               `Elevation.apply(to:dark:)` (Theme/AnchoredPopup.swift); the iPhone's from `RiffetMetrics`. Only the
 //               theme layer and files that draw content (a theme preview, an exported image) write their own.
@@ -236,6 +239,18 @@ const RATCHETS = {
     min: 0,
     hint: 'numeric text or icon sizes — use the style\'s text sizes (style.text) on the Mac, riffetFont(_:) on the iPhone',
   },
+  composeDp: {
+    patterns: [new RegExp(String.raw`\b(\d+(?:\.\d+)?)\s*[fF]?\.dp\b`, 'g')],
+    min: 1,
+    compose: true,
+    hint: 'hardcoded Compose dp — use the spacing/metrics tokens (theme spacing / RiffetMetrics) instead of a raw dp',
+  },
+  composeSp: {
+    patterns: [new RegExp(String.raw`\b(\d+(?:\.\d+)?)\s*[fF]?\.sp\b`, 'g')],
+    min: 1,
+    compose: true,
+    hint: 'hardcoded Compose sp — use the theme type scale (RiffetTheme typography) instead of a raw sp',
+  },
 };
 const SWIFTUI_SHADOW = /\.shadow\(\s*color:/;
 const LAYER_SHADOW = /\bshadow(?:Radius|Opacity)\s*=\s*\d/;
@@ -246,7 +261,7 @@ const shadowAllow = [
   'apps/macos/Riffet/Features/Share/ShareCard.swift',
   'apps/mobile/iosApp/Riffet/Design/RiffetDesign.swift',
 ];
-const GENERATED = /\.generated\.swift$|\/InterfaceStyles\.swift$/;
+const GENERATED = /\.generated\.(?:swift|kt)$|\/InterfaceStyles\.swift$/;
 const counts = Object.fromEntries(Object.keys(RATCHETS).map((kind) => [kind, {}]));
 for (const file of [...walk(macRoot, ['.swift']), ...walk(iosRoot, ['.swift'])]) {
   const path = rel(file);
@@ -257,7 +272,9 @@ for (const file of [...walk(macRoot, ['.swift']), ...walk(iosRoot, ['.swift'])])
   const animationHits = [];
   lines.forEach((line, index) => {
     if (allowed(lines, index)) return;
-    for (const [kind, { patterns, min }] of Object.entries(RATCHETS)) {
+    for (const [kind, rule] of Object.entries(RATCHETS)) {
+      if (rule.compose) continue; // Android Compose ratchets are counted by the dedicated scan below.
+      const { patterns, min } = rule;
       for (const pattern of patterns) {
         for (const match of line.matchAll(pattern)) if (Number(match[1]) > min) counts[kind][path] = (counts[kind][path] ?? 0) + 1;
       }
@@ -275,15 +292,57 @@ for (const file of [...walk(macRoot, ['.swift']), ...walk(iosRoot, ['.swift'])])
   }
 }
 
+// --- Android Compose dp/sp ratchets (KMP shared UI) -------------------------------------------------
+// Only the shared commonMain UI is gated; the theme token layer (`ui/theme`, where dp/sp are defined)
+// and the `ui/design` specimen/recipe gallery are excluded. Tests and generated sources are skipped.
+const composeRoot = join(root, 'apps/mobile/shared/src/commonMain/kotlin/riffet/ui');
+const COMPOSE_TEST = /(^|\/)(test|commonTest|androidTest|jvmTest|iosTest|macosTest)(\/|$)|Test\.kt$/;
+const composeKinds = Object.entries(RATCHETS).filter(([, rule]) => rule.compose);
+/** Remove a trailing `//` comment while respecting quotes (a `https://` inside a string is not a comment). */
+function stripTrailingLineComment(line) {
+  let quote = null;
+  for (let i = 0; i < line.length - 1; i += 1) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === '\\') { i += 1; continue; }
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+    } else if (ch === '/' && line[i + 1] === '/') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
+}
+for (const file of walk(composeRoot, ['.kt'])) {
+  const path = rel(file);
+  if (GENERATED.test(path) || COMPOSE_TEST.test(path)) continue;
+  if (/\/theme\//.test(path) || /\/design\//.test(path)) continue;
+  const lines = read(file);
+  lines.forEach((line, index) => {
+    if (allowed(lines, index) || commentOnly(line)) return;
+    // Comments may mention `320.dp`/`16.sp` as prose; only code carries a real token.
+    const code = stripTrailingLineComment(line);
+    for (const [kind, { patterns, min }] of composeKinds) {
+      for (const pattern of patterns) {
+        for (const match of code.matchAll(pattern)) if (Number(match[1]) > min) counts[kind][path] = (counts[kind][path] ?? 0) + 1;
+      }
+    }
+  });
+}
+
 const baseline = existsSync(baselinePath) ? JSON.parse(readFileSync(baselinePath, 'utf8')) : {};
 if (update) {
   const next = {};
   for (const kind of Object.keys(RATCHETS)) {
     const recorded = baseline[kind] ?? {};
+    // A ratchet brand-new to the baseline bootstraps at its exact current counts; existing rules stay
+    // min-only so `--update` can never raise a recorded count.
+    const bootstrap = !(kind in baseline);
     const kept = {};
     for (const [path, count] of Object.entries(counts[kind])) {
       if (path in recorded) kept[path] = Math.min(recorded[path], count);
-      else if (added.has(path)) kept[path] = count;
+      else if (bootstrap || added.has(path)) kept[path] = count;
     }
     next[kind] = Object.fromEntries(Object.entries(kept).sort(([a], [b]) => a.localeCompare(b)));
   }

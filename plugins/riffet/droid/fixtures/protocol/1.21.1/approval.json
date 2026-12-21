@@ -1,0 +1,15 @@
+{
+  "format": "droid-jsonrpc-frames",
+  "protocol": "droid-exec-jsonrpc",
+  "cli": "droid",
+  "cliVersion": "1.21.1",
+  "scenario": "approval",
+  "note": "Sanitized frames for a permission request the workbench presents and the resolution that follows.",
+  "frames": [
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "u1", "role": "user", "seq": 1, "createdAt": 1796120401000, "content": [{ "type": "text", "text": "Edit the build script." }] } },
+    { "kind": "request", "method": "droid.request_permission", "rpcId": "rpc-perm-1", "params": { "toolUses": [ { "confirmationType": "execute_command", "name": "Execute", "input": { "command": "pnpm build" } } ], "options": [ { "value": "proceed_once", "label": "Allow once" }, { "value": "proceed_always", "label": "Allow for session" }, { "value": "cancel", "label": "Deny" } ] } },
+    { "kind": "notification", "type": "permission_resolved", "requestId": "rpc-perm-1" },
+    { "kind": "notification", "type": "create_message", "requestId": "req-1", "message": { "id": "a1", "role": "assistant", "seq": 2, "createdAt": 1796120410000, "content": [{ "type": "text", "text": "Build script updated." }] } },
+    { "kind": "notification", "type": "agent_turn_completed", "turnId": "u1", "reason": "completed" }
+  ]
+}

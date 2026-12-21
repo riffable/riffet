@@ -1,0 +1,3 @@
+{"type":"session","version":3,"id":"pi-rec-answer","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/workspace/project"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-01T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Summarize the rollout plan."}]}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-01T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The plan has three steps: instrument the parser, replay the fixtures, and verify the gates."}],"stopReason":"stop","timestamp":1796119204000,"provider":"test","model":"test-model"}}

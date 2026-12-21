@@ -7,6 +7,10 @@
 //     unboundedChannel   Kotlin Channel.UNLIMITED: queue at most STREAM_QUEUE_FRAMES and resync on overflow (§3.2)
 //     byteLiteral        a hand-written megabyte size (`N * 1024 * 1024`, `N * MIB`, `N << 20`): take it from
 //                        packages/contracts/src/budgets.ts (§2)
+//     kibLiteral         a hand-written kilobyte size (`N * 1024`, `N << 10`): same budget source; a
+//                        `1024 * 1024` MiB shape or a bytes↔MiB display conversion is left to byteLiteral / formatting
+//     timeoutLiteral     a hardcoded millisecond timeout or duration (`N * 1000`, `N * 60_000`, `N * 60 * 1000`):
+//                        derive it from budgets.ts or name the budget; epoch `timeIntervalSince1970 * 1000` is unit math
 //     moduleCollection   Web/server module-level `new Map()` / `new Set()` that grows at runtime: bound it or clear it
 //                        when its owner goes (§3.1)
 //     staticDictionary   Swift `static var x = [:]`: the same, for Mac and iPhone
@@ -61,8 +65,10 @@ const SOURCES = [
   'packages/contracts/src', 'packages/timeline/src', 'packages/plugin-api/src', 'plugins',
 ];
 const SKIP_DIR = /(^|\/)(node_modules|build|dist|\.gradle|generated|test|commonTest|androidTest|jvmTest|iosTest|macosTest|RiffetTests)(\/|$)/;
-const SKIP_FILE = /(\.test\.tsx?|\.spec\.tsx?|Test\.kt|Tests\.swift|\.generated\.ts)$/;
+const SKIP_FILE = /(\.test\.tsx?|\.spec\.tsx?|Test\.kt|Tests\.swift|\.generated\.(?:ts|tsx|mjs|kt|swift))$/;
 const EXEMPT = new Set(['packages/contracts/src/budgets.ts']);
+// The Kotlin mirror of budgets.ts carries the same unit math and is the sanctioned source for Android.
+const EXEMPT_FILE = /(^|\/)Budgets\.kt$/;
 
 const RATCHETS = {
   unboundedChannel: {
@@ -74,6 +80,36 @@ const RATCHETS = {
     lang: /\.(tsx?|mjs|swift|kt)$/,
     test: (line) => /\b\d+(\.\d+)?\s*\*\s*1024\s*\*\s*1024\b|\b[\d_]+L?\s*\*\s*MIB\b|\b\d+\s*<<\s*20\b/.test(line),
     hint: 'hand-written megabyte size — take it from packages/contracts/src/budgets.ts (performance.md §2)',
+  },
+  kibLiteral: {
+    lang: /\.(tsx?|mjs|swift|kt)$/,
+    // A KiB budget is `N * 1024` (or `N << 10`) with a literal N. Strip the MiB chain (`N * 1024 * 1024`,
+    // byteLiteral's job) and the `1024 * 1024` bytes↔MiB pair (incl. Kotlin `L` and float `1024.0` display
+    // forms) first, so they are not read as KiB; division like `bytes / 1024` never matches a multiply.
+    test: (line) => {
+      // A line that is itself a block-comment line (`/* … */` or a ` * …` continuation) is prose;
+      // it may document a budget literal without being code.
+      if (/^\s*(?:\/\*|\*)/.test(line)) return false;
+      let code = line.replace(/\/\/.*$/, '');
+      code = code.replace(/\d[\d_]*(?:\.\d+)?[Ll]?\s*\*\s*1024(?:\.\d+)?[Ll]?\s*\*\s*1024(?:\.\d+)?[Ll]?/g, ' ');
+      code = code.replace(/1024(?:\.\d+)?[Ll]?\s*\*\s*1024(?:\.\d+)?[Ll]?/g, ' ');
+      const multiply = /\b\d[\d_]*(?:\.\d+)?[Ll]?\s*\*\s*1024(?![\d.])(?!\s*\*\s*1024)/.test(code);
+      const shift = /\b\d[\d_]*(?:\.\d+)?[Ll]?\s*<<\s*10\b/.test(code);
+      return multiply || shift;
+    },
+    hint: 'hand-written kilobyte size (`N * 1024` / `N << 10`) — take it from packages/contracts/src/budgets.ts (performance.md §2)',
+  },
+  timeoutLiteral: {
+    lang: /\.(tsx?|mjs|swift|kt)$/,
+    // Millisecond durations spelled as literal multiplications. The unit may sit directly (`N * 1000`,
+    // `N * 60_000`) or be chained (`N * 60 * 1000` matches on its `60 * 1000` tail). `timeIntervalSince1970
+    // * 1000` is the seconds→ms epoch conversion, not a timeout; `/ 1000` and `Date.now()` are unit math.
+    test: (line) => {
+      if (/^\s*(?:\/\*|\*)/.test(line)) return false;
+      const code = line.replace(/\/\/.*$/, '').replace(/1970\s*\*\s*(?:1000|1_000)\b/g, '');
+      return /\b\d[\d_]*(?:\.\d+)?[Ll]?\s*\*\s*(?:1000|1_000|60_000|60000)\b/.test(code);
+    },
+    hint: 'hardcoded millisecond timeout/duration (`N * 1000`, `N * 60_000`, `N * 60 * 1000`) — derive it from budgets.ts or document the budget with perf-rules: allow (performance.md §2)',
   },
   moduleCollection: {
     lang: /\.tsx?$/,
@@ -178,7 +214,7 @@ function* walk(dir) {
     if (SKIP_DIR.test(rel)) continue;
     const stat = statSync(path);
     if (stat.isDirectory()) yield* walk(path);
-    else if (/\.(tsx?|mjs|swift|kt)$/.test(name) && !SKIP_FILE.test(name) && !EXEMPT.has(rel)) yield rel;
+    else if (/\.(tsx?|mjs|swift|kt)$/.test(name) && !SKIP_FILE.test(name) && !EXEMPT.has(rel) && !EXEMPT_FILE.test(rel)) yield rel;
   }
 }
 
@@ -210,10 +246,13 @@ if (update) {
   const next = {};
   for (const kind of Object.keys(RATCHETS)) {
     const recorded = baseline[kind] ?? {};
+    // A rule brand-new to the baseline bootstraps at its exact current counts; existing rules stay
+    // min-only so `--update` can never raise a recorded count.
+    const bootstrap = !(kind in baseline);
     const kept = {};
     for (const [path, count] of Object.entries(counts[kind])) {
       if (path in recorded) kept[path] = Math.min(recorded[path], count);
-      else if (first || added.has(path)) kept[path] = count;
+      else if (bootstrap || first || added.has(path)) kept[path] = count;
     }
     next[kind] = Object.fromEntries(Object.entries(kept).sort(([a], [b]) => a.localeCompare(b)));
   }

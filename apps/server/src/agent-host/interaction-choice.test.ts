@@ -1,8 +1,24 @@
 import { describe, expect, it } from 'vitest';
+import type { ApprovalSurfaceSpec } from '@riffet/plugin-api/kit';
 import { parseChoiceDialog } from './interaction-choice.js';
 
 const terminal = { id: 'terminal-a', epoch: 1 };
 const rule = '  ──────────────────────────────────────────────────';
+
+/**
+ * Test-local declaration of the approval markers the parser used to hardcode. The kernel parser
+ * is vendor-neutral; a driver (the Cursor plugin in production) supplies this spec.
+ */
+const approvalSpec: ApprovalSurfaceSpec = {
+  approvalTitle: /^ *(?:Write to this file\?|Run this command(?: outside the sandbox)?\?) *$/m,
+  writeTitle: 'Write to this file?',
+  writePreview: /^(.+?)\s+\+\d+\s+-\d+$/,
+  writeTarget: /^in (.+)$/,
+  batchLabel: /^ *Approval \d+ of \d+ *$/m,
+  switchHint: '←/→ to switch approval',
+  reviewFooter: 'ctrl+r to review changed files',
+  feedbackPrompt: /^\s*→\s*Tell the agent what to do instead\b/m,
+};
 
 const writeOptions = [
   '   → Proceed (y)',
@@ -14,7 +30,7 @@ const writeOptions = [
 const writeLabels = ['Proceed', 'Reject & propose changes', 'Add Write(/home/me/proj/src/a.ts) to allowlist?', 'Run Everything'];
 
 function parse(lines: string[]) {
-  return parseChoiceDialog(lines.join('\n'), terminal);
+  return parseChoiceDialog(lines.join('\n'), terminal, approvalSpec);
 }
 
 function labelsOf(lines: string[]): string[] | undefined {

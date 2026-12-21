@@ -691,16 +691,75 @@ export function normalizeRichBlocksForFeishu(md: string): string {
   return normalizeFeishuSlashMath(normalizeFeishuRichBlocks(md));
 }
 
-/** `<font>` is an inline span: one that crosses a line break leaks its closing tag as text. */
-function keepFontOnOneLine(text: string): string {
-  if (!text.includes('<font')) return text;
-  return text.replace(/(<font\b[^>]*>)([\s\S]*?)<\/font>/gi, (whole, open: string, inner: string) => {
-    if (!inner.includes('\n')) return whole;
-    return inner.split('\n').map(line => (line.trim() ? `${open}${line}</font>` : line)).join('\n');
-  });
+/** Case-insensitive index of an ASCII tag literal, without lowercasing the whole text (which can change length for some Unicode). */
+function indexOfAsciiCi(text: string, needle: string, from: number): number {
+  for (let i = from; i + needle.length <= text.length; i += 1) {
+    let match = true;
+    for (let j = 0; j < needle.length; j += 1) {
+      const code = text.charCodeAt(i + j)!;
+      const folded = code >= 65 && code <= 90 ? code + 32 : code;
+      if (folded !== needle.charCodeAt(j)) { match = false; break; }
+    }
+    if (match) return i;
+  }
+  return -1;
 }
 
-const markdown = (content: string): CardElement => ({ tag: 'markdown', content: keepFontOnOneLine(content) });
+/**
+ * `<font>` is an inline span Feishu keeps on one line: a span that crosses a line break leaks its
+ * closing tag as literal text. Split every multi-line span into one single-line span per non-blank
+ * line before the card element is serialized.
+ *
+ * This is a deterministic line scan rather than a post-render regex patch: the opening tag is reused
+ * on each line, blank lines are left untouched, and angle brackets that are ordinary text are never
+ * touched. It mirrors the former regex patch's output exactly.
+ */
+export function splitFontSpansToLines(text: string): string {
+  if (indexOfAsciiCi(text, '<font', 0) < 0) return text;
+  let out = '';
+  let cursor = 0;
+  let searchFrom = 0;
+  for (;;) {
+    const openAt = indexOfAsciiCi(text, '<font', searchFrom);
+    if (openAt < 0) {
+      out += text.slice(cursor);
+      break;
+    }
+    const nameEnd = openAt + '<font'.length;
+    // The regex's `\b` after `font`: a word character means a different tag name (`<fontx>`).
+    const nextCode = text.charCodeAt(nameEnd) ?? 0;
+    const isWord = (nextCode >= 48 && nextCode <= 57) || (nextCode >= 65 && nextCode <= 90) || (nextCode >= 97 && nextCode <= 122) || nextCode === 95;
+    if (isWord) {
+      searchFrom = nameEnd;
+      continue;
+    }
+    const openEnd = text.indexOf('>', nameEnd);
+    if (openEnd < 0) {
+      out += text.slice(cursor);
+      break;
+    }
+    const openTagEnd = openEnd + 1;
+    const closeAt = indexOfAsciiCi(text, '</font>', openTagEnd);
+    if (closeAt < 0) {
+      out += text.slice(cursor);
+      break;
+    }
+    const closeEnd = closeAt + '</font>'.length;
+    out += text.slice(cursor, openAt);
+    const open = text.slice(openAt, openTagEnd);
+    const inner = text.slice(openTagEnd, closeAt);
+    if (!inner.includes('\n')) {
+      out += text.slice(openAt, closeEnd);
+    } else {
+      out += inner.split('\n').map(line => (line.trim() ? `${open}${line}</font>` : line)).join('\n');
+    }
+    cursor = closeEnd;
+    searchFrom = closeEnd;
+  }
+  return out;
+}
+
+const markdown = (content: string): CardElement => ({ tag: 'markdown', content: splitFontSpansToLines(content) });
 
 function descendantsOfType<T extends RootContent>(node: unknown, type: string, found: T[] = []): T[] {
   for (const child of ((node as Positioned).children ?? []) as Array<Positioned & { type: string }>) {

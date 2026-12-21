@@ -660,6 +660,18 @@ describe('transcript mapping', () => {
     expect(userQuery({ role: 'user', content: 'Your previous response was interrupted. Continue from where you left off.' })).toBeUndefined();
   });
 
+  it('keeps a user query that literally contains the closing user_query tag', () => {
+    const prompt = 'Explain why the snippet `</user_query>` is not a real boundary';
+    const wrapped = `<timestamp>Thursday, Oct 1, 2026, 12:14 AM (UTC+8)</timestamp>\n<user_query>\n${prompt}\n</user_query>`;
+    expect(userQuery({ role: 'user', content: wrapped })).toEqual({
+      text: prompt,
+      at: '2026-09-30T16:14:00.000Z',
+    });
+    // A literal opening tag inside the prompt must not move the wrapper start either.
+    const withOpen = '<user_query>\nCompare `<user_query>` and `</user_query>`\n</user_query>';
+    expect(userQuery({ role: 'user', content: withOpen })).toEqual({ text: 'Compare `<user_query>` and `</user_query>`' });
+  });
+
   it('keeps second-accurate live seenAt within a minute-rounded prompt timestamp', () => {
     const prompt: ChatMessage = { role: 'user', content: query('why apache'), providerOptions: { cursor: { requestId: 'req-1' } } };
     const reply: ChatMessage = { role: 'assistant', content: [{ type: 'text', text: 'Checking LICENSE.' }] };

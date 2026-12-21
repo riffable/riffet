@@ -329,7 +329,7 @@ Missed: context | co-change | external | invariant | cross-platform | logic
 
 ### 5.8 演进报告
 
-`pnpm aif report [--days 30] [--out 目录]` 汇总按模块的返工率与修复归因、§5.1.1 的 Review 信号、角色宿主的增长与「每个 feat 改动的宿主数」、§5.1.2 的复杂度与重复信号（同族重复函数候选、异步等待/轮询热点、只增不减 fix 热点、过渡脚手架留存）、热点、变更耦合、录制覆盖与豁免。输出写在 `~/.local/share/riffet/aif/`，不进仓库，因为仓库公开、会话数据属于个人。由团队成员「AIF 维护」每周运行并归类处理（见 §7 的 2.0 进展）。报告用于两件事：决定改造优先级；对比改造前后同一模块的变化。尚未包含：CLI 漂移（仍由 `pnpm record <后端> all --check` 单独运行）、首次编辑前调用数与验证失败数（要等 `tool_calls` 记录目标路径）、锚点复核与规则触发计数（§5.3、§5.7）。
+`pnpm aif report [--days 30] [--out 目录]` 汇总按模块的返工率与修复归因、§5.1.1 的 Review 信号、角色宿主的增长与「每个 feat 改动的宿主数」、§5.1.2 的复杂度与重复信号（同族重复函数候选、异步等待/轮询热点、只增不减 fix 热点、过渡脚手架留存）、热点、变更耦合、跨端同步漏报候选（复用 `pnpm parity scan` 的只读扫描，见 `docs/PARITY.md`）、录制覆盖与豁免。输出写在 `~/.local/share/riffet/aif/`，不进仓库，因为仓库公开、会话数据属于个人。由团队成员「AIF 维护」每周运行并归类处理（见 §7 的 2.0 进展）。报告用于两件事：决定改造优先级；对比改造前后同一模块的变化。尚未包含：CLI 漂移（仍由 `pnpm record <后端> all --check` 单独运行）、验证失败数（要等 `tool_calls` 记录目标路径）。首次编辑前调用数、锚点复核与规则触发计数（§5.3、§5.7）已包含。
 
 ## 6. 优先改造的模块
 
@@ -389,6 +389,14 @@ AIF 3.0 进展（2026-12-13，运行时反馈循环）：
   - **会话内主动注入（仅 Riffet 项目写操作）**：`apps/server/src/backends/shared/module-context.ts#ModuleContextInjector` 在服务端 `kit` 层（`apps/server/src/backends/shared/`）校验目标属于 Riffet 仓库（根目录 `package.json` 的 `name` 为 `riffet` 且存在 `scripts/aif.ts`）后，向上查找 `AGENTS.md`（含 `module:` frontmatter）、按文件相关性裁剪（≤ 500 token）、`(sessionId, agentId, module)` 去重与 mtime 缓存，已接入 `apps/server/src/backends/claude/hook-routes.ts` 的 `PreToolUse`（仅 `Write`/`Edit`/`MultiEdit`/`NotebookEdit`，不触发 `Read`；压缩 `SessionStart` 与 `SessionEnd` 自动重置，可通过 `RIFFET_DISABLE_AIF_HOOK_INJECT=1` 关闭）。
   - **锚点未复核与规则生命周期维护**：`aif context` 自动提示晚于模块文档改动的锚点文件（§5.3）；`aif context` / `verify` 在 `~/.local/share/riffet/aif/usage.json` 累计模块与同改规则触发次数，`aif report` 汇总高频同改规则与 180 天未触发退役候选（§5.7）。
 
+AIF 3.1 进展（2026-12-21，运行时缺口补齐）：
+- **注入改为仓库无关**：`ModuleContextInjector` 不再要求根 `package.json#name === 'riffet'` 且存在 `scripts/aif.ts`；任何仓库只要有带合法 `module:` frontmatter 的 `AGENTS.md` 就按原规则注入（写工具-only、`RIFFET_DISABLE_AIF_HOOK_INJECT=1` 关闭、≤500 token、mtime 缓存、`(sessionId, agentId, module)` 去重）。没有 `module:` frontmatter 的外部仓库仍完全不触发。根目录解析在给定 `workspaceRoot` 时以工作区为界，避免宿主 `/tmp` 等上层游离 `.git` 把仓库根放大。
+- **会话 ID 进启动环境**：新增 base 层 `session-identity.ts#withSessionIdEnv` / `RIFFET_SESSION_ID_ENV`；终端启动统一入口 `terminal/service.ts` 为带会话的 agent 终端注入 `RIFFET_SESSION_ID`，Codex app-server 会话启动（`codex/launch.ts#conversationServerOptions`、`connection.ts`）同样注入。`scripts/aif-runtime.ts#resolveActiveSessionId` 因而直接命中本会话，不再退回整工作区 `git status`。预热进程在会话确定前启动，拿不到该变量，冷启动/被会话接管的路径已覆盖；剩余后端专属启动文件由后续波次按需接线。
+- **Codex `PreToolUse` 接入**：`codex/observation.ts` 在 PreToolUse 把模块片段按 Codex 0.179 hook schema 的 `hookSpecificOutput.additionalContext` 返回（已从本机 codex-cli 0.179 二进制内嵌 JSON schema 核实该字段受支持）。matcher 从 `^Bash$` 扩到 `^(Bash|apply_patch)$`，并对 `apply_patch` 补丁头、`Write/Edit/MultiEdit/…` 的 `file_path`、Bash 的 stdout 重定向/`tee` 目标做严格写目标提取；只读命令与无法命名目标的调用不注入。
+- **Antigravity 核实结论**：agy 1.6.1 的 `PreToolUse` 输出契约只有 `decision` / `reason` / `permissionOverrides` / `overwrite`，没有 `additionalContext`/`hookSpecificOutput`，未知键对用户/工作区 hook 被忽略，因此无法经 PreToolUse 注入路径相关上下文；其 `PreInvocation` 的 `injectSteps` 是每次模型调用前的非路径作用域提醒，不适合 `ModuleContextInjector` 的按文件分发，本轮不接线。
+- **parity scan 进周报**：`scripts/parity.ts` 导出只读 `scanParityCandidates(days)`，`pnpm aif report` 新增 `## 跨端同步漏报候选（parity scan）`，给出窗口内候选数与前 10 个未登记 `docs/PARITY.md` 的单端 UI 提交；不阻塞 CI。
+- **去重与 CI/文档卫生**：删除从未接线、仅自测引用的 `StatsQuery.sessionEditedPaths` / `aifToolMetrics`（活的查询与仓库感知逻辑在 `scripts/aif-runtime.ts`）；`check:design` / `check:perf` 已下降基线用 `--update` 只降不升锁定；`check:public-artifacts` 在无 marker 时改为干净 skip（有 marker 仍按命中失败），并在 `verify.yml` 的 Production build 后接入；`multi-server.md` §3.2/§6 改为 `servers-baseline.json` 已清零、新增即失败。
+
 阶段 0 顺延的两项：rollout 文件里有完整的系统指令和用户自己的全局指令，入库前要按解析器实际读取的记录类型做白名单，不能只做文本替换；hook 通道由 `observation.ts` 在启动 CLI 时挂载，录制需要同时运行它的 hook 服务。两项都放到阶段 1。
 
 ## 8. 参考的开源实践
@@ -441,8 +449,10 @@ AIF 3.0 进展（2026-12-13，运行时反馈循环）：
 |---|---|
 | `AGENTS.md` | 已改：「命令」一节的对照表换成 `aif context` 与 `verify`；新增 fix 尾注要求；预热键的提醒改为指向 `SessionLaunchInput` |
 | `scripts/aif.ts`、`scripts/aif-context.ts`、`scripts/aif-signals.ts`、`scripts/aif-runtime.ts`、`scripts/aif-baseline.json`、`scripts/AGENTS.md` | 已加：模块、上下文打包、信号与上限评估、运行时指标与触发计数、验证、检查、提交归因与 `scripts/` 模块文档 |
-| `apps/server/src/stats/schema.ts`、`ledger.ts`、`query.ts` | 已改：`tool_calls` 增量加列 `kind` / `target_path`，提供会话改动文件列表与首次编辑前调用数查询 |
-| `apps/server/src/backends/shared/module-context.ts`、`apps/server/src/backends/claude/hook-routes.ts` | 已加/改：Riffet 项目模块上下文发现与写工具每会话单次自动注入（`PreToolUse`） |
+| `apps/server/src/stats/schema.ts`、`ledger.ts`、`query.ts` | 已改：`tool_calls` 增量加列 `kind` / `target_path`；会话改动文件列表与首次编辑前调用数的活查询在 `scripts/aif-runtime.ts`，`query.ts` 中从未接线的重复方法已删除 |
+| `apps/server/src/backends/shared/module-context.ts`、`claude/hook-routes.ts`、`codex/observation.ts` | 已加/改：仓库无关的模块上下文发现与写工具每会话单次自动注入（Claude `PreToolUse` 与 Codex `PreToolUse`） |
+| `apps/server/src/session-identity.ts`、`terminal/service.ts`、`backends/codex/launch.ts`、`connection.ts`、`packages/plugin-api/src/kit/session-env.ts` | 已加/改：向 agent 与插件子进程启动环境注入 `RIFFET_SESSION_ID` |
+| `scripts/parity.ts`、`scripts/aif.ts` | 已加：导出 `scanParityCandidates` 并在 `aif report` 输出 parity scan 漏报候选 |
 | `packages/plugin-api/src/kit/surface-release.ts` | 已加：跨后端/插件共用的防 TOCTOU 终端释放校验 `verifyTerminalInputRelease` |
 | `scripts/record.ts`、`apps/server/src/backends/codex/recording.ts` | 已加：录制入口、录制与回放 |
 | `apps/server/src/backends/codex/AGENTS.md`、`recordings.test.ts`、`fixtures/` | 已加：首个模块文档、回放测试与录制数据 |

@@ -52,7 +52,7 @@ export async function streamAgyDiscussion(hub: Hub, host: AgentHost, profile: Ag
     let completed = false;
     let emitted = false;
     const processResult = await runProcess(launch.executable, args, {
-      cwd, env: agyProcessEnvironment(launch), signal: request.signal, timeoutMs: null,
+      cwd, env: agyProcessEnvironment(launch, request.sourceSessionId), signal: request.signal, timeoutMs: null,
       input: Buffer.from(JSON.stringify({ event: 'user', message: { content: prompt } }) + '\n'),
       onStdoutLine(line) {
         if (!line.trim()) return;

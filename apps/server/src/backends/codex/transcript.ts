@@ -429,20 +429,56 @@ function toolStatus(value: unknown): string {
   const status = typeof value === 'string' ? value : str(asRecord(value)?.type) ?? '';
   return /progress|running|inProgress/i.test(status) ? 'in_progress' : /fail|error/i.test(status) ? 'failed' : 'completed';
 }
+/**
+ * Read one named field from the notification markup. Header fields (`task-id`, `status`, `summary`)
+ * use the FIRST closing tag: a later `<result>` may literally quote `</status>` or `</summary>`
+ * inside its report, and scanning to the last match of that name would swallow the rest of the
+ * envelope. Only `result` runs to the outermost (last) closing tag of its own name, because its
+ * report text may quote its own `</result>` and must not truncate the value.
+ */
+function taskNoticeField(text: string, name: string, close: 'first' | 'last' = 'first'): string | undefined {
+  const open = new RegExp(`<${name}(?:\\s[^>]*)?>`, 'i').exec(text);
+  if (!open) return undefined;
+  const valueStart = open.index + open[0].length;
+  const closeRe = new RegExp(`</${name}\\s*>`, 'gi');
+  closeRe.lastIndex = valueStart;
+  let firstClose: RegExpExecArray | undefined;
+  let lastClose: RegExpExecArray | undefined;
+  let match: RegExpExecArray | null;
+  while ((match = closeRe.exec(text))) {
+    if (!firstClose) firstClose = match;
+    lastClose = match;
+  }
+  const closing = close === 'last' ? lastClose : firstClose;
+  if (!closing) return undefined;
+  const value = text.slice(valueStart, closing.index).trim();
+  return value || undefined;
+}
+
+/**
+ * Collapse only the notification envelope's own structural tags to spaces for the fallback title.
+ * A global `<[^>]+>` strip would also eat angle brackets that are report text (TypeScript generics
+ * such as `Map<string, T>` or quoted HTML/XML), so the known schema tags are unwrapped by name and
+ * every other `<...>` token is preserved verbatim.
+ */
+function taskNoticePlainText(text: string): string {
+  return text.replace(/<\/?(?:task-notification|status|task-id|result|summary)(?:\s[^>]*)?>/gi, ' ');
+}
+
 /** A background-task notice, read from `<task-notification>` markup when the text carries it. */
 export function taskNotice(text: string): Record<string, unknown> | undefined {
   if (!text.trim()) return undefined;
-  const field = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}\\s*>`, 'i').exec(text)?.[1]?.trim() || undefined;
+  const field = (name: string, close: 'first' | 'last' = 'first') => taskNoticeField(text, name, close);
   const sourceStatus = field('status');
   const normalized = sourceStatus?.toLowerCase();
   const status = normalized === 'completed' || normalized === 'failed' || normalized === 'running' ? normalized
     : normalized === 'killed' || normalized === 'stopped' || normalized === 'cancelled' ? 'cancelled' : 'unknown';
   const taskId = field('task-id');
-  const result = field('result');
+  const result = field('result', 'last');
   return {
     kind: 'task', status,
     ...(sourceStatus ? { sourceStatus } : {}),
-    title: field('summary') ?? (firstLine(text.replace(/<[^>]+>/g, ' ')) || 'Background task'),
+    title: field('summary') ?? (firstLine(taskNoticePlainText(text)) || 'Background task'),
     ...(taskId ? { taskId } : {}),
     ...(result ? { detail: result } : {}),
   };

@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { canonicalPathSync, isWithinPath } from '@riffet/plugin-api/kit';
@@ -51,12 +52,6 @@ interface CachedDoc {
   mtimeMs: number;
   size: number;
   parsed: ParsedModuleDoc | null;
-}
-
-interface CachedProjectCheck {
-  mtimeMs: number;
-  size: number;
-  isRiffet: boolean;
 }
 
 /** Rough token count matching AIF CLI: CJK characters count 1 each, all other characters 1 per 4. */
@@ -359,7 +354,45 @@ function renderSnippet(sections: SnippetSections): string {
 }
 
 const MAX_MODULE_DOC_BYTES = 256 * 1024;
-const MAX_PACKAGE_JSON_BYTES = 64 * 1024;
+
+/**
+ * Pick the root that bounds the module-doc walk and anchors repo-relative co-change paths.
+ *
+ * The target's own nearest git root is authoritative whenever the target is outside the session
+ * workspace (a sibling worktree or a separate checkout): an unrelated `canonicalWorkspace` must
+ * never be substituted for it. When the target is inside the workspace, a git root above the
+ * workspace is the monorepo root of a subproject `cwd` (`workspaceRoot = /repo/apps/server`), so it
+ * wins; the one exception is a stray `.git` at the temp root (e.g. an empty `/tmp/.git` on a
+ * shared box), which is not a real repository boundary and must not swallow temp workspaces.
+ */
+export function resolveModuleRepoRoot(
+  canonicalTarget: string,
+  canonicalWorkspace: string | undefined,
+  gitRoot: string | undefined,
+): string | undefined {
+  if (!gitRoot) return canonicalWorkspace;
+  if (!canonicalWorkspace) return gitRoot;
+
+  const workspace = canonicalPathSync(canonicalWorkspace);
+  const git = canonicalPathSync(gitRoot);
+
+  // Target outside the workspace (sibling worktree / another repo): its own git root is the root.
+  if (!isWithinPath(workspace, canonicalTarget)) return git;
+
+  // Target inside the workspace. A git root at or below the workspace (nested worktree) is exact.
+  if (isWithinPath(workspace, git)) return git;
+
+  // Git root is above the workspace: a monorepo ancestor is correct, except for a stray temp-root `.git`.
+  if (isWithinPath(git, workspace) && !isStrayTempGitRoot(git)) return git;
+
+  return workspace;
+}
+
+/** A `.git` found directly at the OS temp root (or its parent) is usually a stray marker, not a repo. */
+function isStrayTempGitRoot(gitRoot: string): boolean {
+  const tempRoot = canonicalPathSync(tmpdir());
+  return gitRoot === tempRoot || gitRoot === dirname(tempRoot);
+}
 
 function findNearestGitRoot(startDir: string, maxDepth: number): string | undefined {
   let dir = startDir;
@@ -391,12 +424,13 @@ function lruSet<K, V>(map: Map<K, V>, key: K, value: V, capacity: number): void 
 }
 
 /**
- * In-memory AIF module context injector for Riffet repositories.
+ * In-memory AIF module context injector for any repository.
  *
- * Only activates when the target file belongs to a Riffet repository (root `package.json` with
- * `"name": "riffet"` and `scripts/aif.ts`), resolves the deepest enclosing `AGENTS.md` with YAML
- * `module:` frontmatter, builds a compact snippet (<= `maxTokens`), and deduplicates per
- * `(sessionId, agentId, module)` until the session ends or compacts.
+ * Activates for any repository that contains an `AGENTS.md` with valid YAML `module:` frontmatter:
+ * it resolves the deepest enclosing such doc, builds a compact snippet (<= `maxTokens`), and
+ * deduplicates per `(sessionId, agentId, module)` until the session ends or compacts. Repositories
+ * with no `module:` frontmatter (including ordinary external repos) resolve no doc and stay
+ * untouched. The mechanism is repo-agnostic per docs/guide/aif.md §3.8 / §5.5.
  */
 export class ModuleContextInjector {
   private readonly maxSessions: number;
@@ -407,7 +441,6 @@ export class ModuleContextInjector {
 
   private readonly injectedByScope = new Map<string, Set<string>>();
   private readonly docCache = new Map<string, CachedDoc>();
-  private readonly projectCache = new Map<string, CachedProjectCheck>();
 
   constructor(options: ModuleContextInjectorOptions = {}) {
     this.maxSessions = Math.max(1, options.maxSessions ?? DEFAULT_MAX_SESSIONS);
@@ -419,8 +452,7 @@ export class ModuleContextInjector {
 
   /**
    * Return compact module context for a tool targeting `targetPath`, or `undefined` when disabled,
-   * outside a Riffet project, no enclosing AIF module exists, or this module was already injected
-   * for the current session scope.
+   * no enclosing AIF module doc exists, or this module was already injected for the current session scope.
    */
   contextForTool(
     sessionId: string,
@@ -450,12 +482,11 @@ export class ModuleContextInjector {
     const canonicalWorkspace = workspaceRoot && workspaceRoot.trim().length > 0
       ? canonicalPathSync(resolve(workspaceRoot))
       : undefined;
-    const stopDir = canonicalWorkspace && isWithinPath(canonicalWorkspace, canonicalTarget)
-      ? canonicalWorkspace
-      : undefined;
 
-    const repoRoot = findNearestGitRoot(startDir, this.maxAncestorDepth) ?? stopDir;
-    if (!repoRoot || !this.isRiffetProject(repoRoot)) return undefined;
+    // The git root bounds the upward walk for repo-relative anchors; a module doc itself is what
+    // activates injection, so a non-Riffet repository with `module:` frontmatter works too.
+    const gitRoot = findNearestGitRoot(startDir, this.maxAncestorDepth);
+    const repoRoot = resolveModuleRepoRoot(canonicalTarget, canonicalWorkspace, gitRoot);
 
     const found = this.findDeepestModuleDoc(startDir, repoRoot);
     if (!found) return undefined;
@@ -487,39 +518,6 @@ export class ModuleContextInjector {
   clear(): void {
     this.injectedByScope.clear();
     this.docCache.clear();
-    this.projectCache.clear();
-  }
-
-  private isRiffetProject(repoRoot: string): boolean {
-    const pkgPath = join(repoRoot, 'package.json');
-    const aifScriptPath = join(repoRoot, 'scripts', 'aif.ts');
-    let pkgStat;
-    let aifStat;
-    try {
-      pkgStat = statSync(pkgPath);
-      aifStat = statSync(aifScriptPath);
-    } catch {
-      this.projectCache.delete(repoRoot);
-      return false;
-    }
-    if (!pkgStat.isFile() || !aifStat.isFile()) return false;
-
-    const cached = lruGet(this.projectCache, repoRoot);
-    if (cached && cached.mtimeMs === pkgStat.mtimeMs && cached.size === pkgStat.size) {
-      return cached.isRiffet;
-    }
-
-    let isRiffet = false;
-    if (pkgStat.size <= MAX_PACKAGE_JSON_BYTES) {
-      try {
-        const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { name?: unknown };
-        isRiffet = parsed?.name === 'riffet';
-      } catch {
-        isRiffet = false;
-      }
-    }
-    lruSet(this.projectCache, repoRoot, { mtimeMs: pkgStat.mtimeMs, size: pkgStat.size, isRiffet }, this.maxDocCache);
-    return isRiffet;
   }
 
   private resolveStartDirectory(canonicalTarget: string): string | undefined {

@@ -1,5 +1,6 @@
 ---
 module: plugins.droid
+recordings: fixtures
 verify:
   - pnpm check:plugins
   - npx vitest run plugins/riffet/droid tests/droid-transcript.test.ts
@@ -37,6 +38,7 @@ Riffet 官方 Factory Droid 后端。用 `droid exec` 的 JSON-RPC 运行会话�
 - 新建或继续会话报后端不可用时，在该服务器的插件管理中开启 Droid。
 - 启动 RPC 报未授权时，有 `FACTORY_API_KEY` 就检查提供商凭据，否则先在终端登录或设置密钥。
 - 历史与增量转录出错时，运行本模块验证和[跨层转录测试](../../../tests/droid-transcript.test.ts)。用 `scripts/probe-droid.ts` 录制协议，并在保存前脱敏。
+- 核心协议帧的脱敏录制在 `fixtures/protocol/<cliVersion>/`（answer、tool、approval、interrupt），由 `recordings.test.ts` 经 `events.ts` 的解析与投影回放；改协议读取须同步补录制。
 
 ### 多服务器
 

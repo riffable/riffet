@@ -18,6 +18,26 @@ import { isNativeBackendId, type NativeBackendId, type NativeRunDetails, type Ru
 /** The backend of every stored row and legacy request that names none. This is identity, not the default of a new conversation (`defaultBackendForClient`). */
 export const LEGACY_DEFAULT_BACKEND_ID = 'cursor' as const satisfies NativeBackendId;
 
+/**
+ * Environment variable carrying the Riffet conversation id into a launched agent CLI and the shell
+ * commands it spawns. Local AIF tooling (`scripts/aif-runtime.ts#resolveActiveSessionId`) scopes
+ * `pnpm aif context`/`report` to that conversation instead of the whole worktree. Set at process
+ * launch; a warm process started before its conversation has no value until a cold relaunch.
+ */
+export const RIFFET_SESSION_ID_ENV = 'RIFFET_SESSION_ID' as const;
+
+/** Return `env` with `RIFFET_SESSION_ID` set to the trimmed `sessionId`; an empty id leaves it untouched. */
+export function withSessionIdEnv(env: NodeJS.ProcessEnv, sessionId: string | undefined | null): NodeJS.ProcessEnv {
+  const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+  return id ? { ...env, [RIFFET_SESSION_ID_ENV]: id } : env;
+}
+
+/** A standalone env record carrying only the session identity, for launch specs built from scratch. */
+export function sessionIdEnv(sessionId: string | undefined | null): Record<string, string> {
+  const id = typeof sessionId === 'string' ? sessionId.trim() : '';
+  return id ? { [RIFFET_SESSION_ID_ENV]: id } : {};
+}
+
 export const NATIVE_MODEL_LIMIT = 200;
 
 /** Side chats prepend the backend and profile to the parent's native model selector. Only the selector uses the 200-character model budget. */

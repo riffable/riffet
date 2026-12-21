@@ -717,6 +717,7 @@ export class PluginBackendDriver implements NativeBackendDriver {
     const interactions = this.interactions ??= new NativeInteractions(native.terminal, {
       ...(this.backend.settledScreen ? { settledScreen: screen => this.backend.settledScreen!(screen) } : {}),
       approvalDialogScrolls: this.backend.traits?.approvalDialogScrolls === true,
+      ...(this.backend.approvalSurface ? { approvalSurface: this.backend.approvalSurface } : {}),
     });
     const lock = <T>(sessionId: string, operation: () => Promise<T> | T, options?: { detached?: boolean }): Promise<T> => {
       own(sessionId);

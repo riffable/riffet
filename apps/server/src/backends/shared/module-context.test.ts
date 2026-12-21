@@ -2,7 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ModuleContextInjector, estimateTokens } from './module-context.js';
+import { canonicalPathSync } from '@riffet/plugin-api/kit';
+import { ModuleContextInjector, estimateTokens, resolveModuleRepoRoot } from './module-context.js';
 
 const tempDirs: string[] = [];
 
@@ -331,7 +332,61 @@ describe('ModuleContextInjector', () => {
     expect(snippet).toContain('Keep a and b aligned.');
   });
 
-  it('ignores non-Riffet repositories even when they contain AGENTS.md with module frontmatter', () => {
+  it('prefers the monorepo git root when the workspace is a subproject cwd', () => {
+    const root = createTempDir('monorepo-root-');
+    mkdirSync(join(root, '.git'), { recursive: true });
+    const workspace = join(root, 'apps', 'server');
+    mkdirSync(join(workspace, 'src'), { recursive: true });
+    writeFileSync(join(workspace, 'AGENTS.md'), [
+      '---',
+      'module: mono.server',
+      'co-change:',
+      '  - when: apps/server/src/a.ts#fn',
+      '    with: [apps/server/src/b.ts]',
+      '    reason: Monorepo root anchors are repo-relative.',
+      '---',
+      '## 不变量',
+      '- Monorepo invariant.',
+    ].join('\n'));
+    const target = join(workspace, 'src', 'a.ts');
+    writeFileSync(target, 'export function fn() {}\n');
+
+    const injector = new ModuleContextInjector();
+    const snippet = injector.contextForTool('s-mono', target, workspace);
+    expect(snippet).toContain('[AIF module: mono.server (apps/server/AGENTS.md)]');
+    expect(snippet).toContain('Monorepo root anchors are repo-relative.');
+  });
+
+  it('uses the target sibling repo git root instead of an unrelated workspace', () => {
+    const base = createTempDir('sibling-base-');
+    const workspace = join(base, 'workspace');
+    mkdirSync(workspace, { recursive: true });
+    const sibling = join(base, 'sibling-repo');
+    mkdirSync(join(sibling, '.git'), { recursive: true });
+    mkdirSync(join(sibling, 'packages', 'core', 'src'), { recursive: true });
+    writeFileSync(join(sibling, 'packages', 'core', 'AGENTS.md'), [
+      '---',
+      'module: sibling.core',
+      'co-change:',
+      '  - when: packages/core/src/a.ts#fn',
+      '    with: [packages/core/src/b.ts]',
+      '    reason: Sibling repo owns its anchors.',
+      '---',
+      '## 不变量',
+      '- Sibling invariant.',
+    ].join('\n'));
+    const target = join(sibling, 'packages', 'core', 'src', 'a.ts');
+    writeFileSync(target, 'export function fn() {}\n');
+
+    const injector = new ModuleContextInjector();
+    const snippet = injector.contextForTool('s-sib', target, workspace);
+    expect(snippet).toContain('[AIF module: sibling.core (packages/core/AGENTS.md)]');
+    expect(snippet).toContain('Sibling repo owns its anchors.');
+  });
+
+  it('activates for any repository with module frontmatter, not only riffet; repos without it stay untouched', () => {
+    // An external repository (no riffet package.json, no scripts/aif.ts) with a valid module doc now
+    // receives context: AIF is repo-agnostic (docs/guide/aif.md §3.8 / §5.5).
     const otherRepo = createTempDir('other-repo-');
     mkdirSync(join(otherRepo, '.git'), { recursive: true });
     mkdirSync(join(otherRepo, 'src'), { recursive: true });
@@ -341,16 +396,59 @@ describe('ModuleContextInjector', () => {
       'module: acme.core',
       '---',
       '## 不变量',
-      '- External repo rule must not be injected.',
+      '- External repo rule is injected.',
     ].join('\n'));
     const target = join(otherRepo, 'src', 'index.ts');
     writeFileSync(target, 'export const ok = true;\n');
 
     const injector = new ModuleContextInjector();
-    expect(injector.contextForTool('sess-ext', target, otherRepo)).toBeUndefined();
+    const snippet = injector.contextForTool('sess-ext', target, otherRepo);
+    expect(snippet).toContain('[AIF module: acme.core (src/AGENTS.md)]');
+    expect(snippet).toContain('External repo rule is injected.');
 
-    // Even a package named "riffet" without scripts/aif.ts is ignored.
-    writeFileSync(join(otherRepo, 'package.json'), JSON.stringify({ name: 'riffet' }));
-    expect(injector.contextForTool('sess-ext', target, otherRepo)).toBeUndefined();
+    // A repository with no module: frontmatter anywhere stays 100% untouched even if it has AGENTS.md.
+    const plainRepo = createTempDir('plain-repo-');
+    mkdirSync(join(plainRepo, '.git'), { recursive: true });
+    mkdirSync(join(plainRepo, 'src'), { recursive: true });
+    writeFileSync(join(plainRepo, 'AGENTS.md'), '# General notes\n\nNo frontmatter.\n');
+    writeFileSync(join(plainRepo, 'src', 'AGENTS.md'), '# Team notes\n');
+    const plainTarget = join(plainRepo, 'src', 'index.ts');
+    writeFileSync(plainTarget, 'export const ok = true;\n');
+    expect(injector.contextForTool('sess-plain', plainTarget, plainRepo)).toBeUndefined();
+
+    // A package named "riffet" without scripts/aif.ts is no longer special either: the module doc is the key.
+    const fakeRiffet = createTempDir('fake-riffet-');
+    mkdirSync(join(fakeRiffet, '.git'), { recursive: true });
+    writeFileSync(join(fakeRiffet, 'package.json'), JSON.stringify({ name: 'riffet' }));
+    const fakeTarget = join(fakeRiffet, 'index.ts');
+    writeFileSync(fakeTarget, 'export const ok = true;\n');
+    expect(injector.contextForTool('sess-fake', fakeTarget, fakeRiffet)).toBeUndefined();
+  });
+});
+
+describe('resolveModuleRepoRoot', () => {
+  it('uses the monorepo git root above a subproject workspace (workspaceRoot = /repo/apps/server)', () => {
+    expect(resolveModuleRepoRoot('/repo/apps/server/src/a.ts', '/repo/apps/server', '/repo')).toBe('/repo');
+  });
+
+  it('uses the target git root when the target is a sibling repo outside the workspace', () => {
+    expect(resolveModuleRepoRoot('/sibling-repo/src/a.ts', '/repo/apps/server', '/sibling-repo')).toBe('/sibling-repo');
+  });
+
+  it('uses a nested worktree git root inside the workspace', () => {
+    const wt = '/repo/.claude/worktrees/wt';
+    expect(resolveModuleRepoRoot(`${wt}/apps/web/src/a.ts`, '/repo', wt)).toBe(wt);
+  });
+
+  it('falls back to the workspace when no git root is found', () => {
+    expect(resolveModuleRepoRoot('/repo/apps/server/a.ts', '/repo/apps/server', undefined)).toBe('/repo/apps/server');
+  });
+
+  it('does not let a stray temp-root .git become the root of a temp workspace', () => {
+    const tempRoot = tmpdir();
+    const workspace = join(tempRoot, 'riffet-workspace');
+    const target = join(workspace, 'mod', 'a.ts');
+    expect(resolveModuleRepoRoot(target, workspace, tempRoot)).toBe(canonicalPathSync(workspace));
+    expect(resolveModuleRepoRoot(target, workspace, tempRoot)).not.toBe(canonicalPathSync(tempRoot));
   });
 });

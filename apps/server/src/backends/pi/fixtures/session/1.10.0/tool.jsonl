@@ -1,0 +1,5 @@
+{"type":"session","version":3,"id":"pi-rec-tool","timestamp":"2026-12-01T10:10:00.000Z","cwd":"/workspace/project"}
+{"type":"message","id":"u1","parentId":null,"timestamp":"2026-12-01T10:10:01.000Z","message":{"role":"user","content":[{"type":"text","text":"Open the main entry and tell me what it exports."}]}}
+{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-12-01T10:10:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"tc1","name":"read","arguments":{"path":"/workspace/project/src/index.ts"}}],"stopReason":"toolUse","timestamp":1796119802000,"provider":"test","model":"test-model"}}
+{"type":"message","id":"tr1","parentId":"a1","timestamp":"2026-12-01T10:10:03.000Z","message":{"role":"toolResult","toolCallId":"tc1","toolName":"read","content":[{"type":"text","text":"export function main() {}\n"}],"isError":false}}
+{"type":"message","id":"a2","parentId":"tr1","timestamp":"2026-12-01T10:10:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"The entry exports a single `main` function."}],"stopReason":"stop","timestamp":1796119805000,"provider":"test","model":"test-model"}}

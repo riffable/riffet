@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, realpath, symlink } from 'node:fs/promises';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { chmod, mkdtemp, realpath, symlink } from 'node:fs/promises';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClaudeKit, createClaudeRoot, removeClaudeRoot, randomUUID, execFile, mkdir, readFile, writeFile, join, fetchGatewayModels, provideModelSources, STUB_CLI, commitPick, pick, appendRows, rows, startBackgroundAgent, finishBackgroundAgent, flagValue } from '../../../../../tests/helpers/claude-backend-harness.js';
 import type { ModelSourceProvider, FakeHarness } from '../../../../../tests/helpers/claude-backend-harness.js';
 
@@ -453,6 +453,19 @@ describe('Claude gateway-declared context windows', () => {
  * collector through `--settings`, and a reader who had a status line of their own keeps it.
  */
 describe('Claude context meter from the status line', () => {
+  // The command prefix chooses the native `riffet-mux statusline` binary whenever one is built or
+  // installed, so the JS collector assertions pin `RIFFET_NATIVE_HOOK=0` explicitly instead of
+  // depending on whether `bin/mux` happens to exist on the machine running the suite.
+  const previousNativeHook = process.env.RIFFET_NATIVE_HOOK;
+  const previousMux = process.env.RIFFET_MUX;
+  beforeEach(() => { process.env.RIFFET_NATIVE_HOOK = '0'; delete process.env.RIFFET_MUX; });
+  afterEach(() => {
+    if (previousNativeHook === undefined) delete process.env.RIFFET_NATIVE_HOOK;
+    else process.env.RIFFET_NATIVE_HOOK = previousNativeHook;
+    if (previousMux === undefined) delete process.env.RIFFET_MUX;
+    else process.env.RIFFET_MUX = previousMux;
+  });
+
   it('publishes the window the CLI states and forwards a status line the reader already had', async () => {
     const h = await makeHarness();
     await writeFile(join(h.profile.config.configDir as string, 'settings.json'), JSON.stringify({ statusLine: { type: 'command', command: '~/.claude/scripts/statusline.py' } }));
@@ -492,6 +505,20 @@ describe('Claude context meter from the status line', () => {
     const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { statusLine?: { command?: string } };
     expect(overlay.statusLine?.command).toMatch(/(?:statusline-cli\.mjs|\bstatusline\b)/);
     expect(overlay.statusLine?.command).not.toContain('--forward');
+  });
+
+  it('uses the native mux statusline prefix when the native hook is enabled and a mux is resolvable', async () => {
+    // A tiny executable stands in for `riffet-mux`; only command-prefix resolution is under test.
+    const fakeMux = join(root, `fake-riffet-mux-${randomUUID()}`);
+    await writeFile(fakeMux, '#!/bin/sh\nexit 0\n');
+    await chmod(fakeMux, 0o755);
+    process.env.RIFFET_NATIVE_HOOK = '1';
+    process.env.RIFFET_MUX = fakeMux;
+    const h = await makeHarness();
+    await h.open();
+    const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { statusLine?: { command?: string } };
+    expect(overlay.statusLine?.command).toContain(`'${fakeMux}' statusline`);
+    expect(overlay.statusLine?.command).not.toContain('statusline-cli.mjs');
   });
 
   it('prefers the status line of the project over the one in the reader’s own settings', async () => {

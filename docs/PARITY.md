@@ -35,3 +35,17 @@
 | 分享会话弹窗内按次选择发布插件 | done | done | todo | todo | `apps/web/src/app/shares/ShareDialog.tsx` | 2026-12-19 |
 | 统一邮箱工作台与 `mailProviders` 插件原生页面 | done | web | todo | done | `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/mail/MailScreen.kt` | 2026-12-19 |
 | 统一代码托管工作台（`/code`）与 `codeHostingProviders` 扩展点 | done | web | todo | todo | `apps/web/src/app/code/CodePage.tsx` | 2026-12-20 |
+| 会话视图部件开关：处理中状态、回复脚注、稍后发送与模型按钮 | done | done | todo | todo | `apps/web/src/app/settings/SessionViewSection.tsx` | 2026-12-21 |
+| 团队成员导出/导入为成员分享包（记忆勾选、导入预览、密钥脱敏） | done | todo | todo | todo | `docs/MEMBER-PACKAGES.md` | 2026-12-21 |
+| 成员后台运行在会话侧栏的运行列表与完成报告面板 | done | todo | todo | todo | `apps/web/src/app/session/MemberBackgroundRuns.tsx` | 2026-12-21 |
+| 跨会话来信显示发送方气泡、可跳转来源会话且不显示协议首行 | done | todo | todo | todo | `docs/SESSION-MESSAGES.md` | 2026-12-21 |
+| 图片预览内 OCR 识别、文字选择与复制 | done | todo | todo | todo | `apps/web/src/app/session/ImageOcrLayer.tsx` | 2026-12-21 |
+| 进行中回合在速度旁显示本回合输出 token 数 | done | done | todo | todo | `apps/web/src/app/session/TimelineBlocks.tsx` | 2026-12-21 |
+| 文件面板浏览项目外只读目录并能返回项目 | done | done | todo | todo | `apps/web/src/app/panels/FilesPanel.tsx` | 2026-12-21 |
+| 任务前置依赖等待与跨 Agent 核验结论在移动端的原生展示（Mac 任务看板走 Web） | done | web | todo | todo | `apps/web/src/app/work-items/WorkItemPanel.tsx` | 2026-12-21 |
+| 已保存密钥掩码显示并可按需揭示、复制 | done | todo | todo | todo | `apps/web/src/components/ui/secret-input.tsx` | 2026-12-21 |
+| 跨 Agent 对话规则可编辑，规则在上下文压缩后重新注入 | done | web | todo | todo | `apps/web/src/app/settings/ConversationRulesSection.tsx` | 2026-12-21 |
+| 收藏标记分享为排版图片（摘录节选与自适应尺寸） | done | done | todo | todo | `apps/web/src/app/marks/ShareImage.tsx` | 2026-12-21 |
+| IM 机器人按机器人与会话规则把消息交给 Agent 或成员，并回读该会话 | done | web | todo | todo | `apps/web/src/app/settings/channels/ChatRules.tsx` | 2026-12-21 |
+| 斜杠命令的结构化结果卡片（`/context` 用量分类、`/cost` 成本）在会话内联展示 | done | done | todo | todo | `apps/web/src/app/session/CommandResults.tsx` | 2026-12-21 |
+| 新建会话的项目列表把同一主项目的 worktree 折叠在主项目下 | done | done | todo | todo | `apps/web/src/lib/project-family.ts` | 2026-12-21 |

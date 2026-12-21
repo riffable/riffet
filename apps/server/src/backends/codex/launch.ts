@@ -6,6 +6,7 @@ import type { Project, Session } from '../../../../../packages/contracts/src/ind
 import type { CodexAppServerClient, CodexAppServerFactory, CodexAppServerOptions } from '../shared/codex-app-server.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, NativeRiffetMcpHost } from '../types.js';
 import { codexTrustArgs } from '../shared/cli-trust.js';
+import { withSessionIdEnv } from '../../session-identity.js';
 import { nativeModelEffort, nativeModelFast, parseNativeModelSelection, type NativeModelSelection } from '../shared/model-selection.js';
 import { fastServiceTier, modelBackendVariant, resolveModelSelection } from './catalog.js';
 import { credentialDirFor, executableOf, permissionOf, permissionParamsOf, probeAppServer, providerEnv, riffetMcpOverride, runtimeFingerprintFor } from './config.js';
@@ -22,13 +23,16 @@ export type ThreadStart = { thread: RpcThread } & Record<string, unknown>;
 /** The app-server a conversation of this project runs on, its messages going to `handlers`. */
 export async function conversationServerOptions(
   project: Project, profile: NativeBackendProfileConfig, flavor: CodexFlavor, observation: CodexObservation | undefined, handlers: Handlers,
+  sessionId?: string,
 ): Promise<CodexAppServerOptions> {
   const executable = executableOf(profile, flavor);
   return {
     executable,
     args: [...flavor.args(profile.config), ...codexTrustArgs(project.cwd), ...await observation?.launchArgs(executable) ?? []],
     cwd: project.cwd,
-    env: providerEnv(profile, flavor),
+    // The app-server spawns the CLI's shell commands, which inherit this environment; the id lets
+    // local AIF tooling resolve the conversation instead of scanning the whole worktree.
+    env: withSessionIdEnv(providerEnv(profile, flavor), sessionId),
     credentialDir: credentialDirFor(flavor),
     requiredHumanApproval: flavor.id === 'codex',
     ...handlers,

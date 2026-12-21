@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { NativeWorkbenchEvent } from '../../../../../packages/contracts/src/index.js';
 import { toolFoldedDetail } from '../../../../../packages/timeline/src/findText.js';
 import { toolDataKind, toolTitleOf } from '../../../../../packages/timeline/src/toolTitle.js';
-import { projectCompletedTool, projectStartedTool, projectToolItem } from './transcript.js';
+import { projectCompletedTool, projectStartedTool, projectToolItem, taskNotice } from './transcript.js';
 import type { RpcItem } from './types.js';
 
 const createdAt = '2026-10-15T00:00:00Z';
@@ -293,5 +293,61 @@ describe('Codex tool item projection', () => {
     expect((shareGenericResult?.data.content as unknown[] | undefined)?.[1]).toMatchObject({ type: 'content', content: { type: 'image', omitted: true, mimeType: 'image/jpeg' } });
     const [, journalGenericResult] = projectToolItem(genericMcpCall, event, 'thread:turn:mcp-device', undefined, undefined, { captureImages: true });
     expect((journalGenericResult?.data.content as unknown[] | undefined)?.[1]).toEqual({ type: 'content', content: { type: 'image', data: largeBase64, mimeType: 'image/jpeg' } });
+  });
+});
+
+describe('Codex taskNotice markup', () => {
+  it('reads structured fields and maps the status', () => {
+    const notice = [
+      '<task-notification>',
+      '<task-id>task-7</task-id>',
+      '<status>completed</status>',
+      '<summary>Build finished</summary>',
+      '<result>all tests passed</result>',
+      '</task-notification>',
+    ].join('\n');
+    expect(taskNotice(notice)).toMatchObject({
+      kind: 'task', status: 'completed', sourceStatus: 'completed',
+      title: 'Build finished', taskId: 'task-7', detail: 'all tests passed',
+    });
+  });
+
+  it('keeps TypeScript generics and angle brackets in the fallback title', () => {
+    const notice = '<task-notification><status>failed</status><summary>Type Map<string, number> broke</summary></task-notification>';
+    expect(taskNotice(notice)?.title).toBe('Type Map<string, number> broke');
+
+    // Without a summary the broad tag strip must not eat user angle brackets.
+    const fallback = '<task-notification><status>running</status>Report: use List<T> here</task-notification>';
+    const parsed = taskNotice(fallback);
+    expect(parsed?.title).toBe('running Report: use List<T> here');
+    expect(parsed?.title).not.toContain('task-notification');
+    expect(parsed?.title).not.toContain('status');
+  });
+
+  it('does not truncate a field whose report quotes its own closing tag', () => {
+    const notice = '<task-notification><status>completed</status><result>see </result> marker</result></task-notification>';
+    expect(taskNotice(notice)?.detail).toBe('see </result> marker');
+  });
+
+  it('uses the first close for header fields when result quotes their closing tags', () => {
+    const notice = [
+      '<task-notification>',
+      '<task-id>task-9</task-id>',
+      '<status>completed</status>',
+      '<summary>All done</summary>',
+      '<result>Output mentions </status> and </summary> literally here</result>',
+      '</task-notification>',
+    ].join('\n');
+    const parsed = taskNotice(notice);
+    expect(parsed?.status).toBe('completed');
+    expect(parsed?.sourceStatus).toBe('completed');
+    expect(parsed?.title).toBe('All done');
+    expect(parsed?.taskId).toBe('task-9');
+    expect(parsed?.detail).toBe('Output mentions </status> and </summary> literally here');
+  });
+
+  it('returns undefined for blank text and a safe default title for empty markup', () => {
+    expect(taskNotice('   ')).toBeUndefined();
+    expect(taskNotice('<task-notification></task-notification>')?.title).toBe('Background task');
   });
 });

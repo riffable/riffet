@@ -17,8 +17,22 @@ import { fileURLToPath } from 'node:url';
 import { loadMarkers, markerPattern } from './privacy-words.mjs';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
-const targets = (process.argv.length > 2 ? process.argv.slice(2) : [join(root, 'dist')])
+const argv = process.argv.slice(2);
+const allowEmpty = argv.includes('--allow-empty');
+const positional = argv.filter(arg => !arg.startsWith('--'));
+const targets = (positional.length ? positional : [join(root, 'dist')])
   .map(target => resolve(target));
+
+// Marker sources that are explicitly configured through the environment. An explicit source that
+// yields no marker is a misconfiguration (an empty vendor list / missing word file), not "nothing
+// to scan": it must fail rather than silently pass.
+const MARKER_ENV_KEYS = [
+  'RIFFET_EXCLUDED_VENDORS',
+  'RIFFET_ARTIFACT_DENYLIST',
+  'RIFFET_ARTIFACT_DENYLIST_FILE',
+  'RIFFET_PRIVATE_WORDS_FILE',
+];
+const markerEnvConfigured = MARKER_ENV_KEYS.some(key => Object.prototype.hasOwnProperty.call(process.env, key));
 
 let markers;
 try { markers = loadMarkers(); } catch (error) {
@@ -26,7 +40,16 @@ try { markers = loadMarkers(); } catch (error) {
   process.exit(2);
 }
 if (!markers.length) {
-  console.error('No markers: set RIFFET_EXCLUDED_VENDORS, RIFFET_ARTIFACT_DENYLIST or RIFFET_ARTIFACT_DENYLIST_FILE.');
+  // Strict by default: a release scan with no configured marker is suspicious. The generic CI build
+  // passes `--allow-empty` because it holds no private-word list; that skip is only honoured when no
+  // marker environment variable was set, so a configured-but-empty release scan still exits 2.
+  if (allowEmpty && !markerEnvConfigured) {
+    console.log('No artifact markers configured (RIFFET_EXCLUDED_VENDORS / RIFFET_ARTIFACT_DENYLIST / private-words.txt); skipping public-artifact scan.');
+    process.exit(0);
+  }
+  console.error(markerEnvConfigured
+    ? 'No artifact markers loaded although a marker environment variable is set; check the vendor/denylist configuration.'
+    : 'No artifact markers configured (RIFFET_EXCLUDED_VENDORS / RIFFET_ARTIFACT_DENYLIST / RIFFET_ARTIFACT_DENYLIST_FILE / RIFFET_PRIVATE_WORDS_FILE or ~/.config/riffet/private-words.txt). Pass --allow-empty to skip this check.');
   process.exit(2);
 }
 const patterns = markers.map(marker => ({ marker, pattern: markerPattern(marker) }));

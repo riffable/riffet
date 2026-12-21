@@ -514,7 +514,7 @@ export class DroidRuntime {
       if (settingsDirectory) await rm(settingsDirectory, { recursive: true, force: true });
       throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The Droid runtime is closing', 503);
     }
-    const child = spawnDroid(state.profile, cwd, settingsFile, process.platform !== 'win32');
+    const child = spawnDroid(state.profile, cwd, settingsFile, process.platform !== 'win32', state.workbenchSessionId);
     const eventHost = this.eventHost();
     const proc: DroidProcess = {
       child,

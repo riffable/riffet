@@ -88,6 +88,12 @@ export function parsePsOutput(stdout: string): ProcessEntry[] {
  * Lists running processes via the registered native process-table provider when available,
  * falling back to `ps -axwwo pid=,ppid=,args=` on POSIX platforms.
  * Returns an empty list on Windows or if `ps` fails or times out.
+ *
+ * The `ps` fallback is not redundant: `setProcessTableProvider` is called only by the server
+ * process (`apps/server/src/process/index.ts`) when its N-API addon loads. Isolated installed
+ * plugins run in the `plugins-host` child runtime, where that registration never happens, and
+ * servers without the addon also leave it unset; both still need process discovery for external
+ * session matching.
  */
 export async function listProcesses(timeoutMs = DEFAULT_PS_TIMEOUT_MS): Promise<ProcessEntry[]> {
   if (nativeProvider) {

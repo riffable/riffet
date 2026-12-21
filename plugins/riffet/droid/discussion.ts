@@ -29,7 +29,7 @@ export async function streamDroidDiscussion(profile: AgentProfile, request: Agen
     }), { mode: 0o600 });
     request.signal.throwIfAborted();
     const group = process.platform !== 'win32';
-    const child = spawnDroid(profile, cwd, settingsFile, group);
+    const child = spawnDroid(profile, cwd, settingsFile, group, request.sourceSessionId);
     child.stderr!.resume();
     let complete!: () => void;
     let fail!: (error: unknown) => void;

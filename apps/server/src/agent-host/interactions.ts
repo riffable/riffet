@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { isAfterWriteReceipt, type CellGridRow, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
+import { isAfterWriteReceipt, type ApprovalSurfaceSpec, type CellGridRow, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import { CURSOR_APPROVAL_SCROLLBACK_ROWS } from '../../../../packages/contracts/src/index.js';
 import type { NativeInteraction, NativeInteractionResponse, NativeInteractionResult, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { TerminalService } from '../terminal/service.js';
-import { cursorApprovalNeedsHistory, hasCursorApprovalTitle, parseCursorApprovalHistory } from './interaction-choice.js';
+import { approvalNeedsHistory, hasApprovalTitle, parseApprovalHistory } from './interaction-choice.js';
 import { matchesOtherValue, parseDialog, type DialogScreen } from './interaction-screen.js';
 
 type Control = Parameters<Parameters<TerminalService['withInteraction']>[1]>[0];
@@ -13,8 +13,6 @@ export type DialogTerminal = Pick<TerminalService, 'get' | 'screen' | 'withInter
 /** Re-evaluated at the mutation boundary; protocol/policy changes do not take the terminal lock. */
 export type NativeInteractionGuard = (interaction: NativeInteraction) => boolean | Promise<boolean>;
 export type ScreenAnswerFollowup = (screen: string, terminal: TerminalInfo) => NativeInteractionResult | undefined;
-/** The feedback box Cursor opens after "Skip & tell the agent what to do instead"; Enter with nothing typed skips. */
-const CURSOR_FEEDBACK_PROMPT = /^\s*→\s*Tell the agent what to do instead\b/m;
 const pause = (waitWake?: () => Promise<void>) => waitWake ? waitWake() : new Promise<void>(resolve => setTimeout(resolve, 40));
 const stale = () => new AppError('NATIVE_INTERACTION_STALE', 'The CLI prompt changed; sync and try again', 409);
 const joinOverscan = (rows: readonly CellGridRow[], screen: string) => `${rows.map(row => row.text).join('\n')}\n${screen}`;
@@ -40,10 +38,15 @@ export interface NativeInteractionsOptions {
   recoverCursorApprovals?: boolean;
   /**
    * Optional predicate matching a post-reject feedback box that an empty Enter dismisses.
-   * Defaults to the scrolling-approval feedback prompt only when `approvalDialogScrolls` /
+   * Defaults to the scrolling-approval spec's `feedbackPrompt` only when `approvalDialogScrolls` /
    * `recoverCursorApprovals` is enabled.
    */
   dismissFeedbackPrompt?: (screen: string) => boolean;
+  /**
+   * The driver-declared wording markers for its tall/batched approval surfaces. Supplied by the
+   * backend descriptor; the kernel keeps no vendor title or hint of its own.
+   */
+  approvalSurface?: ApprovalSurfaceSpec;
   /**
    * Whether a screen that shows no dialog has the CLI back at its own prompt, which completes an
    * answer at once instead of after several empty reads. Only a backend with a recognisable status
@@ -68,6 +71,10 @@ export class NativeInteractions {
     return Boolean(this.options.approvalDialogScrolls || this.options.recoverCursorApprovals);
   }
 
+  private get approvalSurface(): ApprovalSurfaceSpec | undefined {
+    return this.options.approvalSurface;
+  }
+
   private hasSurfaceFrame(control?: Control): boolean {
     return Boolean(control ? control.surfaceFrame : this.terminal.surfaceFrame);
   }
@@ -88,7 +95,7 @@ export class NativeInteractions {
   }
 
   observe(screen: string | undefined, info: Pick<TerminalInfo, 'id' | 'epoch'>): DialogScreen | undefined {
-    return this.record(screen === undefined ? undefined : parseDialog(screen, info), info.id);
+    return this.record(screen === undefined ? undefined : parseDialog(screen, info, this.approvalSurface), info.id);
   }
 
   /**
@@ -99,10 +106,10 @@ export class NativeInteractions {
     if (frame.passwordInput) return this.record(undefined, info.id);
     if (!this.isUsableFrame(frame, info)) return undefined;
     const screen = frame.grid.plainText();
-    let parsed = parseDialog(screen, info);
-    if (this.scrollsApprovalDialogs && cursorApprovalNeedsHistory(screen, parsed)) {
+    let parsed = parseDialog(screen, info, this.approvalSurface);
+    if (this.scrollsApprovalDialogs && approvalNeedsHistory(screen, parsed, this.approvalSurface)) {
       parsed = frame.overscanAboveRows?.length
-        ? parseCursorApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info)
+        ? parseApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info, this.approvalSurface)
         : undefined;
     }
     return this.record(parsed, info.id, frame);
@@ -115,13 +122,13 @@ export class NativeInteractions {
   ): Promise<{ parsed: DialogScreen | undefined; screen?: string; frame?: TerminalSurfaceFrame; passwordInput?: boolean }> {
     let { screen, frame } = surface;
     if (screen === undefined) return { parsed: undefined, frame };
-    let parsed = parseDialog(screen, info);
-    if (!this.scrollsApprovalDialogs || !cursorApprovalNeedsHistory(screen, parsed)) {
+    let parsed = parseDialog(screen, info, this.approvalSurface);
+    if (!this.scrollsApprovalDialogs || !approvalNeedsHistory(screen, parsed, this.approvalSurface)) {
       return { parsed, screen, frame };
     }
     let triedOverscan = false;
     if (frame?.overscanAboveRows?.length) {
-      const recovered = parseCursorApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info);
+      const recovered = parseApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info, this.approvalSurface);
       if (recovered) return { parsed: recovered, screen, frame };
       if (frame.overscanAbove === undefined || frame.overscanAbove >= CURSOR_APPROVAL_SCROLLBACK_ROWS) {
         triedOverscan = true;
@@ -136,18 +143,18 @@ export class NativeInteractions {
         screen = withOverscan.screen;
         frame = withOverscan.frame;
         if (frame.overscanAboveRows?.length) {
-          const recovered = parseCursorApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info);
+          const recovered = parseApprovalHistory(screen, joinOverscan(frame.overscanAboveRows, screen), info, this.approvalSurface);
           return { parsed: recovered, screen, frame };
         }
         if ((frame.overscanAbove ?? 0) >= CURSOR_APPROVAL_SCROLLBACK_ROWS) {
-          const reparsed = parseDialog(screen, info);
-          return { parsed: cursorApprovalNeedsHistory(screen, reparsed) ? undefined : reparsed, screen, frame };
+          const reparsed = parseDialog(screen, info, this.approvalSurface);
+          return { parsed: approvalNeedsHistory(screen, reparsed, this.approvalSurface) ? undefined : reparsed, screen, frame };
         }
       }
     }
     if (!triedOverscan) {
       const history = await this.terminal.screen(info.id, { scrollback: CURSOR_APPROVAL_SCROLLBACK_ROWS });
-      parsed = history === undefined ? undefined : parseCursorApprovalHistory(screen, history, info);
+      parsed = history === undefined ? undefined : parseApprovalHistory(screen, history, info, this.approvalSurface);
       return { parsed, screen, frame };
     }
     return { parsed: undefined, screen, frame };
@@ -313,10 +320,11 @@ export class NativeInteractions {
         if (!current || current.interaction.id !== input.interactionId || current.interaction.revision !== input.revision) throw stale();
         if (!current.interaction.actions.some(action => action.id === input.action)) throw new AppError('INVALID_INTERACTION_ACTION', 'The current interaction does not support this action');
         const identity = current.interaction.id;
-        const cursorApproval = this.scrollsApprovalDialogs && hasCursorApprovalTitle(current.interaction.title);
+        const approvalSurface = this.approvalSurface;
+        const approvalDialog = this.scrollsApprovalDialogs && hasApprovalTitle(current.interaction.title, approvalSurface);
         const shouldDismissFeedback = (screen: string): boolean => {
           if (this.options.dismissFeedbackPrompt) return this.options.dismissFeedbackPrompt(screen);
-          return cursorApproval && CURSOR_FEEDBACK_PROMPT.test(screen);
+          return approvalDialog && Boolean(approvalSurface?.feedbackPrompt?.test(screen));
         };
         const optionId = input.action.startsWith('option:') ? input.action.slice('option:'.length) : undefined;
         let wrote = false;
@@ -481,8 +489,8 @@ export class NativeInteractions {
                 goneSince = 0;
                 continue;
               }
-              if (cursorApproval) {
-                if (!hasCursorApprovalTitle(screen) && this.options.settledScreen?.(screen)) return { status: 'completed' };
+              if (approvalDialog) {
+                if (!hasApprovalTitle(screen, approvalSurface) && this.options.settledScreen?.(screen)) return { status: 'completed' };
                 if (pushBacked && now >= confirmDeadline) break;
                 continue;
               }

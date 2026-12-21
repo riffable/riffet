@@ -1,8 +1,11 @@
 name: CLI compatibility
 
 # Verifies Agent CLI releases newer than the versions Riffet was tested through (docs/guide/cli-compat.md §5.2).
-# Started by hand until the suite has passed on the Linux runner; the daily schedule is added after that.
+# Runs by hand for a specific backend/version and every Monday 02:00 UTC (10:00 Beijing, matching the weekly
+# drift cadence in docs/guide/aif.md §7); the scheduled run verifies every installable backend ahead of testedThrough.
 on:
+  schedule:
+    - cron: '0 2 * * 1'
   workflow_dispatch:
     inputs:
       backend:
@@ -42,8 +45,9 @@ jobs:
       - name: Releases ahead of testedThrough
         id: pick
         env:
-          BACKEND: ${{ inputs.backend }}
-          VERSION: ${{ inputs.version }}
+          # schedule has no inputs: github.event.inputs is absent, so fall back to '' and scan every ahead backend.
+          BACKEND: ${{ github.event.inputs.backend || '' }}
+          VERSION: ${{ github.event.inputs.version || '' }}
         run: |
           # Exit 10 means a release is ahead and 1 that a channel failed; both still list what could be read.
           pnpm -s cli:compat upstream --json > "$RUNNER_TEMP/upstream.json" || { code=$?; [ "$code" -eq 10 ] || [ "$code" -eq 1 ]; }
