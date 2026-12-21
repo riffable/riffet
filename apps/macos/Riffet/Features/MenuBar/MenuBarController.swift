@@ -11,6 +11,7 @@ final class MenuBarController: NSObject {
 
     private var item: NSStatusItem?
     private var panel: MenuBarWindow?
+    private var host: NSHostingController<MenuBarRoot>?
     private var monitors: [Any] = []
     private var ticker: Timer?
     private var defaultsObserver: NSObjectProtocol?
@@ -110,6 +111,12 @@ final class MenuBarController: NSObject {
         guard let button = item?.button, let anchor = button.window else { return }
         let panel = self.panel ?? makePanel()
         self.panel = panel
+        // A manually sized host has no intrinsic fittingSize. Measure before clamping
+        // the first opening to the right edge, and after changes while hidden.
+        if let host, let screen = anchor.screen ?? NSScreen.main {
+            let size = host.sizeThatFits(in: screen.visibleFrame.size)
+            if size.width > 0, size.height > 0 { panel.setContentSize(CGSize(width: ceil(size.width), height: ceil(size.height))) }
+        }
         place(panel, under: anchor.frame)
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
@@ -138,12 +145,12 @@ final class MenuBarController: NSObject {
 
     private func makePanel() -> MenuBarWindow {
         let panel = MenuBarWindow()
-        let host = NSHostingView(rootView: MenuBarRoot(inset: Self.inset) { [weak self] size in
+        let host = NSHostingController(rootView: MenuBarRoot(inset: Self.inset) { [weak self] size in
             self?.resize(to: size)
         })
         host.sizingOptions = []
-        panel.installManuallySizedContent(host)
-        panel.setContentSize(host.fittingSize)
+        self.host = host
+        panel.installManuallySizedContent(host.view)
         return panel
     }
 
@@ -157,8 +164,10 @@ final class MenuBarController: NSObject {
     }
 
     /// The content grew or shrank: the top stays under the menu bar.
-    private func resize(to size: CGSize) {
-        guard let panel, size.width > 0, size.height > 0, panel.frame.size != size else { return }
+    private func resize(to measured: CGSize) {
+        // A 1px divider can leave half a point. Compare the same whole points AppKit stores.
+        let size = CGSize(width: ceil(measured.width), height: ceil(measured.height))
+        guard let panel, panel.isVisible, size.width > 0, size.height > 0, panel.frame.size != size else { return }
         let top = panel.frame.maxY
         panel.setFrame(NSRect(x: panel.frame.minX, y: top - size.height, width: size.width, height: size.height), display: true)
     }
@@ -230,13 +239,12 @@ private struct MenuBarRoot: View {
     var body: some View {
         MenuBarPanel()
             .environment(AppModel.shared)
-            .environment(\.palette, theme.palette)
             .tint(theme.palette.accent)
             .disclosureGroupStyle(.riffet)
-            .floatingSurface(cornerRadius: DisplayPreferences.shared.style.radii.menu)
+            .floatingSurface(cornerRadius: Radius.menu, frosted: DisplayPreferences.shared.material != .solid)
+            .environment(\.palette, theme.palette)
             .padding(inset)
             .fixedSize()
             .onGeometryChange(for: CGSize.self) { $0.size } action: { resized($0) }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

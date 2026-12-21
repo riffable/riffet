@@ -51,7 +51,7 @@ struct InteractionCardView: View {
     var onOpenDetails: (() -> Void)?
     var onInteractionChange: ((NativeInteraction?) -> Void)?
     /// The conversation a summary belongs to, shown on its first line where the summary stands alone (the menu bar).
-    var summaryContext: (title: String, open: () -> Void)?
+    var summaryContext: (session: Session, open: () -> Void)?
     @Environment(\.palette) private var palette
     @State private var showingDetails = false
     /// Extending the deadline failed; the platform's own action, outside the shared state machine.
@@ -166,8 +166,9 @@ struct InteractionCardView: View {
             if let context = summaryContext {
                 Button(action: context.open) {
                     HStack(spacing: Space.xs) {
-                        Circle().fill(palette.warning).frame(width: 6, height: 6)
-                        Text(context.title.ifEmpty(String(localized: "新会话"))).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1)
+                        SessionAgentMark(backend: context.session.agent)
+                        Text(context.session.shownTitle.ifEmpty(String(localized: "新会话")))
+                            .font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .contentShape(Rectangle())
@@ -175,7 +176,7 @@ struct InteractionCardView: View {
                 .buttonStyle(.plain)
                 .tip("打开会话")
             }
-            if summaryContext?.title != title {
+            if summaryContext?.session.shownTitle != title {
                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                     Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)

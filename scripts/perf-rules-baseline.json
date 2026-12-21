@@ -24,7 +24,6 @@
     "apps/macos/Riffet/Features/Inspector/PluginWebHost.swift": 1,
     "apps/macos/Riffet/Features/Inspector/ReviewComments.swift": 1,
     "apps/macos/Riffet/Features/Orchestration/Attempts.swift": 1,
-    "apps/macos/Riffet/Features/Sidebar/SessionHoverCard.swift": 1,
     "apps/macos/Riffet/Features/Transcript/TranscriptStyle.swift": 2,
     "apps/macos/Riffet/Features/Transcript/TranscriptViews.swift": 2,
     "apps/macos/Riffet/Features/Window/WindowScope.swift": 1,

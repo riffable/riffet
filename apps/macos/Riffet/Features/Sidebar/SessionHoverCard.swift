@@ -139,24 +139,6 @@ final class SessionHoverCardController {
     private var guardMonitor: Any?
     private var menuTracking = 0
 
-    /// A stretchable rounded-rect mask so the effect view's corners match the card's radius, one per
-    /// radius the interface styles use.
-    private static var roundedCardMasks: [CGFloat: NSImage] = [:]
-
-    private static func roundedCardMask(_ radius: CGFloat) -> NSImage {
-        if let mask = roundedCardMasks[radius] { return mask }
-        let edge = radius * 2 + 2
-        let image = NSImage(size: NSSize(width: edge, height: edge))
-        image.lockFocus()
-        NSColor.black.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: edge, height: edge), xRadius: radius, yRadius: radius).fill()
-        image.unlockFocus()
-        image.capInsets = NSEdgeInsets(top: radius + 1, left: radius + 1, bottom: radius + 1, right: radius + 1)
-        image.resizingMode = .stretch
-        roundedCardMasks[radius] = image
-        return image
-    }
-
     func schedule(info: SessionHoverInfo, palette: Palette, anchor: NSView) {
         installGuardsIfNeeded()
         currentAnchor = anchor
@@ -305,12 +287,7 @@ final class SessionHoverCardController {
             glass.cornerRadius = SessionHoverCardView.radius
             view = glass
         case .frosted:
-            let effect = NSVisualEffectView()
-            effect.material = .popover
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            effect.maskImage = Self.roundedCardMask(SessionHoverCardView.radius)
-            view = effect
+            view = NSVisualEffectView.frostedPanel(.popover, radius: SessionHoverCardView.radius)
         }
         view.frame = container.bounds
         view.autoresizingMask = [.width, .height]

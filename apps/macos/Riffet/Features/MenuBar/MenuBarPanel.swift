@@ -7,7 +7,6 @@ import RiffetKit
 struct MenuBarPanel: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var approvalSession: Session?
     @State private var approvalInteraction: NativeInteraction?
 
@@ -22,8 +21,9 @@ struct MenuBarPanel: View {
                     .padding(.bottom, Space.xs)
                 if let workbench = model.workbench {
                     inboxList(workbench)
-                } else {
-                    Text(phaseText)
+                } else if case let .failed(message) = model.phase, model.serviceAlert == nil {
+                    Text(message)
+                        .lineLimit(3)
                         .font(RiffetFont.label)
                         .foregroundStyle(palette.fg3)
                         .frame(maxWidth: .infinity)
@@ -32,94 +32,122 @@ struct MenuBarPanel: View {
                 footer
             }
         }
-        .padding(Space.xs)
-        .frame(width: 340)
+        .padding(Space.sm)
+        .frame(width: 360)
     }
 
-    /// The server's state only when it needs attention; a healthy one keeps its manager and port in the tooltip.
     private var header: some View {
-        HStack(spacing: Space.sm) {
-            HStack(spacing: Space.sm) {
-                BrandMark(front: palette.fg, back: palette.accent)
-                    .frame(width: Space.lg, height: Space.lg)
-                Text("Riffet")
-                    .font(RiffetFont.text(RiffetTextSize.sm, weight: .semibold))
-                    .foregroundStyle(palette.fg)
-            }
-            .tip(serverDetail ?? "")
-            Spacer(minLength: Space.sm)
-            if let serverText {
-                HStack(spacing: Space.xs + Space.xxs) {
-                    Circle().fill(serverColor).frame(width: 6, height: 6)
-                    Text(serverText).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+        let status = connectionStatus
+        return HStack(spacing: Space.sm) {
+            Button { navigate { WindowRouter.shared.showMain() } } label: {
+                HStack(spacing: Space.sm) {
+                    Image(nsImage: AppIconVariant.named(DisplayPreferences.shared.appIcon).image ?? NSApp.applicationIconImage)
+                        .resizable().scaledToFit()
+                        .frame(width: Space.xxl + Space.sm, height: Space.xxl + Space.sm)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Space.xxs) {
+                        Text("Riffet")
+                            .font(RiffetFont.text(RiffetTextSize.lg, weight: .semibold))
+                            .foregroundStyle(palette.fg)
+                        HStack(spacing: Space.xs + Space.xxs) {
+                            Circle().fill(status.color).frame(width: Space.xs + Space.xxs, height: Space.xs + Space.xxs)
+                            Text(status.text).font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1)
+                        }
+                    }
                 }
+                .padding(Space.xs)
+                .contentShape(Rectangle())
             }
-            HStack(spacing: 0) {
+            .buttonStyle(HoverRowStyle())
+            .tip(serverDetail ?? "")
+            Spacer(minLength: Space.xs)
+            HStack(spacing: Space.xxs) {
                 Button { navigate { WindowRouter.shared.showSettings() } } label: {
-                    Image(icon: "gearshape").font(RiffetFont.text(RiffetTextSize.sm))
+                    Image(icon: "gearshape").font(RiffetFont.body).foregroundStyle(palette.fg2)
                 }
                 .tip("设置")
                 .accessibilityLabel(Text("设置"))
                 Button { NSApp.terminate(nil) } label: {
-                    Image(icon: "power").font(RiffetFont.text(RiffetTextSize.sm))
+                    Image(icon: "power").font(RiffetFont.body).foregroundStyle(palette.fg2)
                 }
                 .tip("退出 Riffet（服务器继续运行）")
                 .accessibilityLabel(Text("退出 Riffet（服务器继续运行）"))
             }
             .buttonStyle(IconButtonStyle())
         }
-        .padding(.leading, Space.sm)
-        .frame(height: Space.xxl + Space.xs)
+        .padding(.trailing, Space.xs)
     }
 
-    /// The panel sizes to its content: rows fade in and out as items arrive and finish, and past a
-    /// screenful the list scrolls instead of the panel growing down the screen. The shared
-    /// `InboxSnapshot` is the single count/order authority (docs/guide/mac-scope.md §5 item 5).
+    /// Preserve InboxSnapshot's ordering within each section. A review belongs to the task
+    /// board, where the evidence is available, and can have many sessions for one task.
+    @ViewBuilder
     private func inboxList(_ workbench: Workbench) -> some View {
         let snapshot = workbench.inbox.snapshot(list: workbench.list)
-        let running = workbench.activeSessions.filter { $0.state != .waiting }
-        let hasInbox = !snapshot.isEmpty
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                if let error = workbench.inbox.state.error {
-                    inboxError(error, retry: { workbench.inbox.refresh() })
-                }
-                if !hasInbox && running.isEmpty {
-                    Text("没有待处理事项")
-                        .font(RiffetFont.label)
-                        .foregroundStyle(palette.fg3)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, Space.lg)
-                }
-                ForEach(snapshot.actionItems, id: \.key) { item in
-                    actionItemRow(item, workbench: workbench)
-                        .transition(.opacity)
-                }
-                if !snapshot.updateItems.isEmpty {
-                    if !snapshot.actionItems.isEmpty {
-                        PanelRule().padding(.vertical, Space.xs)
-                    }
-                    ForEach(snapshot.updateItems, id: \.key) { item in
-                        updateItemRow(item, workbench: workbench)
-                            .transition(.opacity)
-                    }
-                }
-                if !running.isEmpty {
-                    if hasInbox {
-                        PanelRule().padding(.vertical, Space.xs)
-                    }
-                    ForEach(running, id: \.id) { session in
-                        runningRow(workbench, session)
-                            .transition(.opacity)
-                    }
-                }
-            }
+        let actions = snapshot.actionItems.filter {
+            $0 is InboxEntry_Approval || $0 is InboxEntry_WaitingSession || $0 is InboxEntry_Question
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxHeight: 420)
-        .fixedSize(horizontal: false, vertical: true)
-        .animation(reduceMotion ? nil : Motion.standard,
-                   value: snapshot.actionItems.map(\.key) + snapshot.updateItems.map(\.key) + running.map(\.id))
+        let running = workbench.activeSessions.filter { $0.state != .waiting }
+        let updates = snapshot.updateItems.filter { $0 is InboxEntry_Notice || $0 is InboxEntry_FailedSession }
+        let completed = snapshot.updateItems.compactMap { $0 as? InboxEntry_CompletedSession }
+        if !actions.isEmpty || !running.isEmpty || !updates.isEmpty || !completed.isEmpty || workbench.inbox.state.error != nil {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let error = workbench.inbox.state.error {
+                        inboxError(error, retry: { workbench.inbox.refresh() })
+                    }
+                    if !actions.isEmpty {
+                        sectionTitle("待处理", count: actions.count)
+                        ForEach(actions, id: \.key) { item in
+                            actionItemRow(item, workbench: workbench)
+                        }
+                    }
+                    if !running.isEmpty {
+                        sectionTitle("运行中", count: running.count)
+                        ForEach(running, id: \.id) { session in
+                            runningRow(workbench, session)
+                        }
+                    }
+                    if !updates.isEmpty {
+                        sectionTitle("通知", count: updates.count)
+                        ForEach(updates, id: \.key) { item in
+                            updateItemRow(item, workbench: workbench)
+                        }
+                    }
+                    if !completed.isEmpty {
+                        DisclosureGroup {
+                            VStack(spacing: 0) {
+                                ForEach(completed, id: \.key) { item in
+                                    let session = item.entry.session
+                                    sessionRow(workbench, session) {
+                                        if let date = ServerTime.date(item.timestamp) {
+                                            Text(date, style: .relative).font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            sectionTitle("已完成", count: completed.count)
+                        }
+                    }
+                }
+                .padding(.bottom, Space.xs)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: 420)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func sectionTitle(_ title: LocalizedStringResource, count: Int) -> some View {
+        HStack(spacing: Space.xs + Space.xxs) {
+            Text(title).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+            Text(verbatim: String(count)).font(RiffetFont.caption.monospacedDigit())
+        }
+        .foregroundStyle(palette.fg3)
+        .padding(.horizontal, Space.sm)
+        .padding(.vertical, Space.xs + Space.xxs)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func inboxError(_ message: String, retry: @escaping () -> Void) -> some View {
@@ -145,12 +173,6 @@ struct MenuBarPanel: View {
             }
         } else if let question = item as? InboxEntry_Question {
             MenuBarQuestionRow(item: question) { openSessionID(workbench, question.question.sessionId) }
-        } else if let review = item as? InboxEntry_ReviewSession {
-            MenuBarSessionBadgeRow(session: review.entry.session,
-                                    project: workbench.project(review.entry.session.projectId)?.name,
-                                    badge: String(localized: "待验收"), badgeColor: palette.warning) {
-                open(workbench, review.entry.session)
-            }
         }
     }
 
@@ -161,17 +183,10 @@ struct MenuBarPanel: View {
                              open: { openSessionID(workbench, notice.notice.sessionId) })
         } else if let failed = item as? InboxEntry_FailedSession {
             let interrupted = failed.entry.session.state == .interrupted
-            MenuBarSessionBadgeRow(
-                session: failed.entry.session,
-                project: workbench.project(failed.entry.session.projectId)?.name,
-                badge: interrupted ? String(localized: "已中断") : String(localized: "失败"),
-                badgeColor: interrupted ? palette.warning : palette.danger
-            ) { open(workbench, failed.entry.session) }
-        } else if let done = item as? InboxEntry_CompletedSession {
-            MenuBarSessionBadgeRow(session: done.entry.session,
-                                  project: workbench.project(done.entry.session.projectId)?.name,
-                                  badge: String(localized: "已完成"), badgeColor: palette.fg3) {
-                open(workbench, done.entry.session)
+            sessionRow(workbench, failed.entry.session) {
+                Text(interrupted ? String(localized: "已中断") : String(localized: "失败"))
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(interrupted ? palette.warning : palette.danger)
             }
         }
     }
@@ -184,23 +199,27 @@ struct MenuBarPanel: View {
         }
     }
 
-    /// A conversation as the sidebar shows it: its state mark, title and project, and how long it has run.
-    private func runningRow(_ workbench: Workbench, _ session: Session) -> some View {
+    private func sessionRow<Trailing: View>(_ workbench: Workbench, _ session: Session,
+                                             @ViewBuilder trailing: () -> Trailing) -> some View {
         Button { open(workbench, session) } label: {
-            MenuBarSessionRow(session: session, project: workbench.project(session.projectId)?.name) {
-                if let since = ServerTime.date(session.activeSince) {
-                    Text(since, style: .timer)
-                        .font(RiffetFont.caption.monospacedDigit())
-                        .foregroundStyle(palette.fg4)
-                        .fixedSize()
-                }
-            }
+            MenuBarSessionRow(session: session, project: workbench.project(session.projectId)?.name, trailing: trailing)
         }
         .buttonStyle(HoverRowStyle())
     }
 
+    private func runningRow(_ workbench: Workbench, _ session: Session) -> some View {
+        sessionRow(workbench, session) {
+            if let since = ServerTime.date(session.activeSince) {
+                Text(since, style: .timer)
+                    .font(RiffetFont.caption.monospacedDigit())
+                    .foregroundStyle(palette.fg2)
+            }
+        }
+    }
+
     /// New task and quick chat, side by side under the list.
-    private var footer: some View {
+    @ViewBuilder private var footer: some View {
+        PanelRule().padding(.vertical, Space.sm)
         HStack(spacing: Space.sm) {
             Button {
                 navigate {
@@ -216,7 +235,6 @@ struct MenuBarPanel: View {
         }
         .buttonStyle(SolidButtonStyle(kind: .secondary))
         .padding(.horizontal, Space.xs)
-        .padding(.top, Space.sm)
         .padding(.bottom, Space.xs)
     }
 
@@ -273,23 +291,28 @@ struct MenuBarPanel: View {
         action()
     }
 
-    private var phaseText: String {
-        switch model.phase {
-        case .needsServer: String(localized: "本机服务器没有运行")
-        case let .failed(message): message
-        default: String(localized: "正在连接…")
+    private var connectionStatus: (text: String, color: Color) {
+        if model.target == .local {
+            switch model.server.state {
+            case .running: break
+            case .starting: return (String(localized: "正在启动"), palette.fg3)
+            case .stopped: return (String(localized: "本机服务器没有运行"), palette.warning)
+            case .checking: return (String(localized: "检测中"), palette.fg3)
+            case .failed: return (String(localized: "异常"), palette.danger)
+            }
         }
-    }
-
-    /// Nil while the local server runs or the remote one is connected.
-    private var serverText: String? {
-        if model.target != .local { return model.phase == .ready ? nil : String(localized: "远程服务器") }
-        switch model.server.state {
-        case .running: return nil
-        case .starting: return String(localized: "正在启动")
-        case .stopped: return String(localized: "未运行")
-        case .checking: return String(localized: "检测中")
-        case .failed: return String(localized: "异常")
+        if model.workbench?.list.unreachable == true { return (String(localized: "离线"), palette.warning) }
+        switch model.phase {
+        case .ready:
+            let name: String
+            switch model.target {
+            case .local: name = String(localized: "本机")
+            case let .remote(url):
+                name = model.servers.first { $0.base == SavedServer.base(of: url) }?.name ?? url.host ?? String(localized: "远程服务器")
+            }
+            return (String(localized: "已连接 · \(name)"), palette.success)
+        case .launching, .connecting: return (String(localized: "连接中"), palette.fg3)
+        case .failed, .needsServer: return (String(localized: "未连接"), palette.warning)
         }
     }
 
@@ -298,18 +321,27 @@ struct MenuBarPanel: View {
         guard case let .running(server) = model.server.state else { return nil }
         return "\(server.manager.label) · :\(server.record.port)"
     }
+}
 
-    private var serverColor: Color {
-        if model.target != .local { return model.phase == .ready ? palette.success : palette.warning }
-        switch model.server.state {
-        case .running: return palette.success
-        case .failed: return palette.danger
-        default: return palette.warning
+private struct MenuBarAgentMark: View {
+    let agent: String?
+    let fallback: String
+    let tint: Color
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        Group {
+            if let agent, !agent.isEmpty {
+                AgentIcon(id: agent, size: Space.lg + Space.xs, color: agentMarkColor(agent, palette) ?? palette.fg2)
+            } else {
+                Image(icon: fallback).font(RiffetFont.body).foregroundStyle(tint)
+            }
         }
+        .frame(width: Space.xl, height: Space.xl)
     }
 }
 
-/// One conversation in the panel: the sidebar's state mark, the title over its project, and a trailing note.
+/// A session keeps the same leading mark across waiting, running and completed groups.
 private struct MenuBarSessionRow<Trailing: View>: View {
     let session: Session
     let project: String?
@@ -317,19 +349,21 @@ private struct MenuBarSessionRow<Trailing: View>: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        HStack(spacing: Space.sm) {
-            SessionStateMark(state: session.state).frame(width: Space.lg)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(session.shownTitle.ifEmpty(String(localized: "新会话")))
+        HStack(spacing: Space.md) {
+            MenuBarAgentMark(agent: session.agent, fallback: "bubble.left", tint: palette.fg3)
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(verbatim: session.shownTitle.ifEmpty(String(localized: "新会话")))
                     .font(RiffetFont.label)
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
-                if let project {
-                    Text(project).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                let detail = [project, session.agent.map(backendTitle)].compactMap { $0 }.filter { !$0.isEmpty }
+                if !detail.isEmpty {
+                    Text(verbatim: detail.joined(separator: " · "))
+                        .font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            trailing
+            trailing.fixedSize()
         }
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.xs + Space.xxs)
@@ -351,7 +385,7 @@ struct WaitingRow: View {
         Group {
             if let interaction {
                 InteractionCardView(workbench: workbench, interaction: interaction, sessionID: session.id, summaryOnly: true,
-                                    onOpenDetails: { showDetails(interaction) }, summaryContext: (session.shownTitle, open))
+                                    onOpenDetails: { showDetails(interaction) }, summaryContext: (session, open))
                     .padding(.bottom, Space.xs)
             } else {
                 Button(action: open) {
@@ -364,7 +398,9 @@ struct WaitingRow: View {
         }
         .animation(reduceMotion ? nil : Motion.standard, value: interaction?.id)
         .task(id: session.updatedAt) {
-            interaction = try? await workbench.store.currentInteraction(sessionId: session.id)
+            let fresh = try? await workbench.store.currentInteraction(sessionId: session.id)
+            guard !Task.isCancelled else { return }
+            interaction = fresh
         }
     }
 }
@@ -397,11 +433,11 @@ private struct MenuBarApprovalRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            HStack(alignment: .top, spacing: Space.sm) {
+            HStack(alignment: .top, spacing: Space.md) {
                 Image(icon: "checkmark.shield")
                     .font(RiffetFont.text(RiffetTextSize.sm))
                     .foregroundStyle(palette.warning)
-                    .frame(width: Space.lg, height: Space.lg)
+                    .frame(width: Space.xl, height: Space.xl)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(source.isEmpty ? String(localized: "插件审批") : source)
                         .font(RiffetFont.label)
@@ -425,7 +461,7 @@ private struct MenuBarApprovalRow: View {
                     .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg3)
                     .lineLimit(2)
-                    .padding(.leading, Space.lg + Space.sm)
+                    .padding(.leading, Space.xl + Space.md)
             }
             HStack(spacing: Space.xs) {
                 ForEach(approval.actions, id: \.id) { action in
@@ -439,13 +475,13 @@ private struct MenuBarApprovalRow: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.leading, Space.lg + Space.sm)
+            .padding(.leading, Space.xl + Space.md)
             if let error {
                 Text(error)
                     .font(RiffetFont.caption)
                     .foregroundStyle(palette.danger)
                     .lineLimit(2)
-                    .padding(.leading, Space.lg + Space.sm)
+                    .padding(.leading, Space.xl + Space.md)
             }
         }
         .padding(.horizontal, Space.sm)
@@ -480,11 +516,8 @@ private struct MenuBarQuestionRow: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(alignment: .top, spacing: Space.sm) {
-                Image(icon: "questionmark.bubble")
-                    .font(RiffetFont.text(RiffetTextSize.sm))
-                    .foregroundStyle(palette.warning)
-                    .frame(width: Space.lg, height: Space.lg)
+            HStack(alignment: .top, spacing: Space.md) {
+                MenuBarAgentMark(agent: item.agent, fallback: "questionmark.bubble", tint: palette.warning)
                 VStack(alignment: .leading, spacing: Space.xxs) {
                     HStack(spacing: Space.xs) {
                         Text(sender)
@@ -513,28 +546,6 @@ private struct MenuBarQuestionRow: View {
         }
         .buttonStyle(HoverRowStyle())
         .accessibilityLabel(Text("\(sender)：\(item.question.text)"))
-    }
-}
-
-/// A session row carrying one status word (待验收 / 失败 / 已中断 / 已完成).
-private struct MenuBarSessionBadgeRow: View {
-    let session: Session
-    let project: String?
-    let badge: String
-    let badgeColor: Color
-    let open: () -> Void
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        Button(action: open) {
-            MenuBarSessionRow(session: session, project: project) {
-                Text(badge)
-                    .font(RiffetFont.caption)
-                    .foregroundStyle(badgeColor)
-                    .fixedSize()
-            }
-        }
-        .buttonStyle(HoverRowStyle())
     }
 }
 
@@ -574,11 +585,9 @@ private struct MenuBarNoticeRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: Space.xxs) {
             Button(action: tapRow) {
-                HStack(alignment: .top, spacing: Space.sm) {
-                    Image(icon: symbol)
-                        .font(RiffetFont.text(RiffetTextSize.sm))
-                        .foregroundStyle(unread ? palette.warning : palette.fg3)
-                        .frame(width: Space.lg, height: Space.lg)
+                HStack(alignment: .top, spacing: Space.md) {
+                    MenuBarAgentMark(agent: symbol == "bell" ? item.agent : nil, fallback: symbol,
+                                     tint: unread ? palette.warning : palette.fg3)
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         HStack(spacing: Space.xs) {
                             Text(who)
@@ -608,6 +617,8 @@ private struct MenuBarNoticeRow: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.horizontal, Space.sm)
+                .padding(.vertical, Space.xs + Space.xxs)
                 .contentShape(Rectangle())
             }
             .buttonStyle(HoverRowStyle())
@@ -624,13 +635,11 @@ private struct MenuBarNoticeRow: View {
                 }
                 .buttonStyle(IconButtonStyle())
                 .disabled(busy)
-                .padding(.top, Space.xxs)
+                .padding(.top, Space.sm)
                 .tip("标记已读")
                 .accessibilityLabel(Text("标记已读"))
             }
         }
-        .padding(.horizontal, Space.sm)
-        .padding(.vertical, Space.xs + Space.xxs)
     }
 
     private func tapRow() {

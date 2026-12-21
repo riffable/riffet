@@ -143,6 +143,10 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 - 不用系统的 `.confirmationDialog`、`.alert` 和 `NSAlert`。没有 SwiftUI 视图可附着的 AppKit 流程用 `DrawnDialog`（`confirm`、`choose`、`notice`、`prompt`），像 `runModal` 一样同步返回。
 - 菜单栏图标的面板是应用的浮层（`Features/MenuBar/MenuBarController.swift`），不用 `MenuBarExtra`。屏幕顶部菜单栏的每一项配 SF Symbol，开关类的项按将要做的事命名（「隐藏侧栏」「显示侧栏」）。
 
+菜单栏面板宽 360，使用菜单圆角、单条细边和 `.pop` 阴影。磨砂和玻璃偏好下，窗口后方用一层菜单材质，覆盖 25% 的 `bgPopover`。不透明或系统降低透明度时保留实底。标题区是应用图标、名称和连接状态，点名称回到主窗口。设置与退出在右侧。
+
+列表按待处理、运行中、通知和折叠的已完成分组，空组不占位。会话行首是 20pt Agent 标志，下行写项目和 Agent，行尾写时间或状态。待验收留在任务看板与收件箱。底部保留新建任务和快速对话。
+
 ### 4.2 弹窗（sheet）
 
 `SheetScaffold`（`Theme/SheetScaffold.swift`）统一给出标题、正文、页脚和键盘操作，调用处只填内容和按钮。

@@ -26322,16 +26322,6 @@
         }
       }
     },
-    "没有待处理事项" : {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No pending items"
-          }
-        }
-      }
-    },
     "插件审批" : {
       "localizations": {
         "en": {

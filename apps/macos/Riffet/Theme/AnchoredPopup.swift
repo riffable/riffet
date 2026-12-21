@@ -15,6 +15,36 @@ extension NSPanel {
     }
 }
 
+extension NSVisualEffectView {
+    static func frostedPanel(_ material: Material, radius: CGFloat) -> NSVisualEffectView {
+        let effect = NSVisualEffectView()
+        effect.material = material
+        effect.blendingMode = .behindWindow
+        effect.state = .active
+        effect.maskImage = roundedCardMask(radius)
+        return effect
+    }
+
+    /// The effect owns its stretchable mask for the lifetime of the panel.
+    private static func roundedCardMask(_ radius: CGFloat) -> NSImage {
+        let edge = radius * 2 + 2
+        let image = NSImage(size: NSSize(width: edge, height: edge))
+        image.lockFocus()
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: edge, height: edge), xRadius: radius, yRadius: radius).fill()
+        image.unlockFocus()
+        image.capInsets = NSEdgeInsets(top: radius + 1, left: radius + 1, bottom: radius + 1, right: radius + 1)
+        image.resizingMode = .stretch
+        return image
+    }
+}
+
+private struct MenuBackdrop: NSViewRepresentable {
+    let radius: CGFloat
+    func makeNSView(context: Context) -> NSVisualEffectView { .frostedPanel(.menu, radius: radius) }
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
 private struct PopupAvailableSizeKey: EnvironmentKey {
     static let defaultValue = CGSize(width: 420, height: 800)
 }
@@ -98,18 +128,22 @@ struct PopoverSurface<Content: View>: View {
 /// The floating card shared by drawn menus and toasts: popover fill, hairline and shadow, following the theme.
 private struct FloatingSurface: ViewModifier {
     let cornerRadius: CGFloat
+    let frosted: Bool
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         content
-            .background(palette.bgPopover, in: shape)
+            .background(palette.bgPopover.opacity(frosted ? 0.25 : 1), in: shape)
             .clipShape(shape)
             // One edge, the same in both appearances (DECISIONS 2026-12-12): a top highlight on top of
             // it read as a second, brighter rim in dark mode.
             .overlay(shape.strokeBorder(palette.lineStrong, lineWidth: 0.5))
             .modifier(ElevationShadow(tier: .pop, dark: scheme == .dark))
+            .background {
+                if frosted { MenuBackdrop(radius: cornerRadius).allowsHitTesting(false) }
+            }
     }
 }
 
@@ -165,7 +199,9 @@ private struct EnvironmentElevation: ViewModifier {
 }
 
 extension View {
-    func floatingSurface(cornerRadius: CGFloat) -> some View { modifier(FloatingSurface(cornerRadius: cornerRadius)) }
+    func floatingSurface(cornerRadius: CGFloat, frosted: Bool = false) -> some View {
+        modifier(FloatingSurface(cornerRadius: cornerRadius, frosted: frosted))
+    }
 }
 
 private struct PopupAnchor<Content: View>: NSViewRepresentable {
