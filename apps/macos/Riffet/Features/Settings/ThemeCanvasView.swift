@@ -432,7 +432,7 @@ struct ThemeWindowPreview: View {
                 Text("主题画板").font(.riffet(size: S(11), weight: .medium))
                 Spacer(minLength: 0)
                 Circle().fill(colors.agentClaude).frame(width: 5, height: 5)
-                Text(verbatim: "Claude").foregroundStyle(colors.fg3)
+                Text(verbatim: "Claude Code").foregroundStyle(colors.fg3)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -488,7 +488,7 @@ struct ThemeWindowPreview: View {
             HStack(spacing: 8) {
                 Image(icon: "plus").font(.riffet(size: S(10))).foregroundStyle(colors.fg3)
                 Spacer(minLength: 0)
-                Text(verbatim: "Claude").foregroundStyle(colors.fg3)
+                Text(verbatim: "Claude Code").foregroundStyle(colors.fg3)
                 Image(icon: "arrow.up")
                     .font(.riffet(size: S(9), weight: .bold))
                     .foregroundStyle(colors.primaryFg)

@@ -94,7 +94,7 @@ private struct ExternalAgentChips: View {
             return entry.label
         }
         switch id {
-        case "claude": return "Claude"
+        case "claude": return "Claude Code"
         case "codex": return "Codex"
         case "cursor": return "Cursor"
         case "antigravity": return "Antigravity"

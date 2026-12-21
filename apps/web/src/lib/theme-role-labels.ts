@@ -80,7 +80,7 @@ export const THEME_ROLE_LABELS: Record<ThemeRole, string> = translatedRecord({
   'toast-danger': msg`危险提示`,
   'agent-cursor': 'Cursor',
   'agent-codex': 'Codex',
-  'agent-claude': 'Claude',
+  'agent-claude': 'Claude Code',
   'agent-dsh': 'DSH',
   'chart-1': msg`图表 1`,
   'chart-2': msg`图表 2`,

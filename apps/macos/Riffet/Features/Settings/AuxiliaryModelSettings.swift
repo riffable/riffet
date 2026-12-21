@@ -97,7 +97,7 @@ private struct AuxiliaryModelSection: View {
         let settings = workbench.settings
         Section {
             if state.options?.isEmpty == true {
-                SettingsHint("先在 Claude、DeepSeek 或 Codex 下添加一个自定义 API 提供商。")
+                SettingsHint("先在 Claude Code、DeepSeek 或 Codex 下添加一个自定义 API 提供商。")
             }
             ForEach(AuxiliaryPurpose.allCases, id: \.self) { purpose in
                 SettingsRow(purpose.title) {

@@ -12,7 +12,7 @@ class SteerRulesTest {
         compactCommand: String? = "compact",
     ) = NativeBackendCapabilities(
         backendId = NativeBackendId.CLAUDE,
-        label = "Claude",
+        label = "Claude Code",
         interactionTransport = NativeInteractionTransport.BOTH,
         supportsResume = true,
         supportsInterrupt = true,

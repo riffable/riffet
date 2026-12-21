@@ -50,7 +50,7 @@ private val backendOrder = listOf(
 internal fun backendLabel(id: NativeBackendId): String = when (id) {
     NativeBackendId.CURSOR -> "Cursor"
     NativeBackendId.CODEX -> "Codex"
-    NativeBackendId.CLAUDE -> "Claude"
+    NativeBackendId.CLAUDE -> "Claude Code"
     NativeBackendId.DSH -> "DeepSeek"
     NativeBackendId.DROID -> "Droid"
     NativeBackendId.TRAEX -> "TRAE CLI"

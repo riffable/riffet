@@ -217,7 +217,7 @@ private val STATS_DASHBOARD_FIXTURE = """
     "backends": [
       {"key": "cursor", "label": "Cursor", "backendId": "cursor"},
       {"key": "codex", "label": "Codex", "backendId": "codex"},
-      {"key": "claude", "label": "Claude", "backendId": "claude"},
+      {"key": "claude", "label": "Claude Code", "backendId": "claude"},
       {"key": "dsh", "label": "DeepSeek", "backendId": "dsh"}
     ],
     "models": [{"key": "gpt-5", "label": "GPT-5"}],

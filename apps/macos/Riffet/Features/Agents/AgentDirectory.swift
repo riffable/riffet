@@ -47,7 +47,7 @@ final class AgentDirectory {
         return builtinAgentNames[id]?.label ?? catalogLabels[id] ?? declared(id).map { localizedText($0.title, fallback: id) } ?? fallbackAgentName(id)
     }
 
-    /// The Agent's short name, such as `Claude`.
+    /// The Agent's short name, such as `DeepSeek`.
     func title(_ id: String) -> String {
         builtinAgentNames[id]?.title ?? label(id)
     }
@@ -69,7 +69,7 @@ final class AgentDirectory {
 /// Built-in Agents whose long and short names differ from the catalog's label.
 private let builtinAgentNames: [String: (title: String, label: String)] = [
     "codex": ("Codex", "Codex"),
-    "claude": ("Claude", "Claude Code"),
+    "claude": ("Claude Code", "Claude Code"),
     "dsh": ("DeepSeek", "DeepSeek Harness"),
     "droid": ("Droid", "Droid"),
     "traex": ("Trae", "TRAE CLI"),

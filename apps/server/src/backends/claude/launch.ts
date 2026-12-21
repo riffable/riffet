@@ -34,7 +34,7 @@ export const CLAUDE_CLI_VERSIONS: CliVersionRange = { minimum: '2.1.200', tested
 export const STANDING_ISOLATION = ['--setting-sources', 'project,local', '--strict-mcp-config'];
 
 export const CLAUDE_PERMISSIONS = [
-  { id: 'default', label: 'Claude default', shortLabel: 'Default' },
+  { id: 'default', label: 'Claude Code default', shortLabel: 'Default' },
   { id: 'manual', label: 'Ask before each permission', shortLabel: 'Ask' },
   { id: 'acceptEdits', label: 'Accept edits automatically', shortLabel: 'Accept edits' },
   { id: 'plan', label: 'Plan mode (read only)', shortLabel: 'Plan' },

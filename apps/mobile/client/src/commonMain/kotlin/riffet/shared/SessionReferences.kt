@@ -41,7 +41,7 @@ fun mergeRestoredReferences(current: List<PromptContextReference>, restored: Lis
 
 /** Search uses list metadata only; opening the picker never reads or resumes a source session. */
 private fun referenceAgentName(session: Session): String = when (session.backendId) {
-    riffet.contracts.NativeBackendId.CLAUDE -> "Claude"
+    riffet.contracts.NativeBackendId.CLAUDE -> "Claude Code"
     riffet.contracts.NativeBackendId.CODEX -> "Codex"
     riffet.contracts.NativeBackendId.CURSOR -> "Cursor"
     riffet.contracts.NativeBackendId.DSH -> "DSH"

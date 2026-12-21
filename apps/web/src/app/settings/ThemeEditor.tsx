@@ -633,7 +633,7 @@ function Preview({ draft, mode }: { draft: Draft; mode: Mode }) {
       <div className="my-1.5 mr-1.5 flex min-w-0 flex-1 flex-col overflow-hidden rounded-container bg-card">
         <div className="flex items-center gap-2 border-b border-line-soft px-3 py-2">
           <span className="truncate font-medium"><Trans>主题画板</Trans></span>
-          <span className="ml-auto flex shrink-0 items-center gap-1 text-fg-3"><span className="size-1.5 rounded-full bg-[var(--agent-claude)]" />Claude</span>
+          <span className="ml-auto flex shrink-0 items-center gap-1 text-fg-3"><span className="size-1.5 rounded-full bg-[var(--agent-claude)]" />Claude Code</span>
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 py-3">
           <div className="max-w-[80%] self-end rounded-bubble bg-bubble px-2.5 py-1.5"><Trans>把配色改成画板</Trans></div>
@@ -650,7 +650,7 @@ function Preview({ draft, mode }: { draft: Draft; mode: Mode }) {
           <div className="text-fg-4"><Trans>继续描述…</Trans></div>
           <div className="mt-2 flex items-center gap-2 text-fg-3">
             <IconPlus className="size-3" />
-            <span className="ml-auto">Claude</span>
+            <span className="ml-auto">Claude Code</span>
             <span className="flex size-5 items-center justify-center rounded-full bg-primary text-primary-fg"><IconArrowUp className="size-3" /></span>
           </div>
         </div>

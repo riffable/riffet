@@ -869,7 +869,7 @@ private enum ThemeEditorRoles {
         "diff-del-strong": String(localized: "删除强调"),
         "agent-cursor": "Cursor",
         "agent-codex": "Codex",
-        "agent-claude": "Claude",
+        "agent-claude": "Claude Code",
         "agent-dsh": "DSH",
         "chart-1": String(localized: "图表 1"),
         "chart-2": String(localized: "图表 2"),

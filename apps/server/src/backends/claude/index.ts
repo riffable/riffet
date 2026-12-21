@@ -172,7 +172,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   repeatableStop: true,
   detachedSubagents: true,
   cachesModels: true,
-  terminalName: 'Claude',
+  terminalName: 'Claude Code',
   resumesByNativeId: true,
   riffetTools: true,
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
@@ -213,7 +213,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     },
   };
   readonly id = backendId;
-  readonly label = 'Claude';
+  readonly label = 'Claude Code';
   readonly traits = CLAUDE_TRAITS;
   readonly cliVersions = CLAUDE_CLI_VERSIONS;
   /** One loopback endpoint for every runtime of this process; see `ClaudeHookBridge`. */

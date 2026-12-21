@@ -127,7 +127,7 @@ fun metricLabel(metric: StatsSeriesMetric): String = when (metric) {
 
 /** The built-in agents, used before the dashboard has reported its own option list. */
 fun defaultAgentOptions(): List<StatsKeyInfo> = listOf(
-    StatsKeyInfo("claude", "Claude", NativeBackendId.CLAUDE),
+    StatsKeyInfo("claude", "Claude Code", NativeBackendId.CLAUDE),
     StatsKeyInfo("codex", "Codex", NativeBackendId.CODEX),
     StatsKeyInfo("antigravity", "Antigravity", NativeBackendId.ANTIGRAVITY),
     StatsKeyInfo("cursor", "Cursor", NativeBackendId.CURSOR),

@@ -30,7 +30,7 @@ export function ContentChapter() {
   const terms: Array<{ label: ReactNode; cells: ReactNode[] }> = [
     { label: t`中文`, cells: [<span key="a" className="text-sm text-fg">{t`会话 · 项目 · 插件 · 收藏 · 产出 · 审批 · 终端`}</span>] },
     { label: t`技能与工具`, cells: [<span key="a" className="text-sm text-fg">{t`输入框里的入口；其中的条目写 Skill、MCP`}</span>] },
-    { label: t`保留英文`, cells: [<span key="a" className="text-sm text-fg">Agent · Skill · MCP · Worktree · token · Codex · Claude</span>] },
+    { label: t`保留英文`, cells: [<span key="a" className="text-sm text-fg">Agent · Skill · MCP · Worktree · token · Codex · Claude Code</span>] },
     { label: t`模型与工具名`, cells: [<span key="a" className="font-mono text-sm text-fg">gpt-5 · Read · Bash</span>] },
     { label: 'Git', cells: [<span key="a" className="text-sm text-fg">{t`面板内整块英文：branch、commit、1 file / 2 files`}</span>] },
   ];

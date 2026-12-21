@@ -21756,12 +21756,12 @@
         }
       }
     },
-    "先在 Claude、DeepSeek 或 Codex 下添加一个自定义 API 提供商。": {
+    "先在 Claude Code、DeepSeek 或 Codex 下添加一个自定义 API 提供商。": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Add a custom API provider under Claude, DeepSeek or Codex first."
+            "value": "Add a custom API provider under Claude Code, DeepSeek or Codex first."
           }
         }
       }

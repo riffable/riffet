@@ -240,7 +240,7 @@ describe('assistant background runs', () => {
     second.settings.setSettings({ workItems: { supervisor: coordinator.id } });
     const supervised = second.assistantRuns!.enqueue('supervise', `supervise:${task.id}:${taskSession.updatedAt}`, {
       number: task.number, title: task.title, status: 'review', criteria: 'Check the deployment', submission: '',
-      sessionId: taskSession.id, agent: 'Claude', state: taskSession.state, stopNote: '', messages: '',
+      sessionId: taskSession.id, agent: 'Claude Code', state: taskSession.state, stopNote: '', messages: '',
     }, task.id, coordinator.id);
     await settled(() => {
       const sessionId = restored.assistantRuns!.get(supervised.id)?.sessionId;

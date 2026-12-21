@@ -6,7 +6,7 @@ import { Chapter, Frame, Plate, Reveal } from '../specimen';
 import { Pair } from './parts';
 
 const AGENTS = ['claude', 'codex', 'dsh', 'droid', 'pi', 'traex', 'cursor', 'antigravity'];
-const NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', dsh: 'DeepSeek', droid: 'Droid', pi: 'pi', traex: 'TRAE CLI', cursor: 'Cursor', antigravity: 'Antigravity' };
+const NAMES: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', dsh: 'DeepSeek', droid: 'Droid', pi: 'pi', traex: 'TRAE CLI', cursor: 'Cursor', antigravity: 'Antigravity' };
 
 /** The choice table: what is being chosen, how many options, and the control. */
 function Choices() {

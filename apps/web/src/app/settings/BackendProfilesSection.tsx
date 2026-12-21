@@ -136,9 +136,8 @@ function changedFields(profile: NativeBackendProfileSettings, draft: Draft): Dra
 /** Cursor's built-in provider is stored in `cursor-cli.json`, which keeps neither a name nor a model selection, and stays. */
 const cursorBuiltin = (provider: NativeBackendProfileSettings) => provider.backendId === 'cursor' && provider.id === 'default';
 
-/** The name the Agent switch and the provider lines use, shorter than the full one for two CLIs. */
+/** The name the Agent switch and the provider lines use, shorter than the full one for DeepSeek Harness. */
 function shortLabel(id: NativeBackendId): string {
-  if (id === 'claude') return 'Claude';
   if (id === 'dsh') return 'DeepSeek';
   return backendLabel(id);
 }

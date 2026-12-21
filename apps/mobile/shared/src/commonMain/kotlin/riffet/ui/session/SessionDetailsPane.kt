@@ -990,7 +990,7 @@ private fun stateLabel(state: SessionState): Pair<String?, Boolean> = when (stat
 @Composable
 internal fun backendName(id: NativeBackendId?): String = when (id) {
     NativeBackendId.CODEX -> "Codex"
-    NativeBackendId.CLAUDE -> "Claude"
+    NativeBackendId.CLAUDE -> "Claude Code"
     NativeBackendId.DSH -> "DSH"
     NativeBackendId.DROID -> "Droid"
     NativeBackendId.TRAEX -> "TRAE"
