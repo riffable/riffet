@@ -101,7 +101,6 @@ struct SubagentSplitPane: View {
                 transcriptBody
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.bg)
         }
         .environment(\.conversationProjectId, session.projectId)
         .onAppear {
@@ -605,7 +604,6 @@ private struct SubagentTranscriptPane: View {
                             .foregroundStyle(palette.fg3)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(palette.bg)
                 }
             }
         }

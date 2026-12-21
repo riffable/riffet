@@ -299,6 +299,9 @@ struct ConversationView: View {
                     Color.clear.frame(width: splitColumnWidth)
                 }
             }
+            // Both transcripts share the workbench backdrop. Hide the covered
+            // conversation without tearing down its scroll position or draft.
+            .opacity(subagentPage ? 0 : 1)
             .allowsHitTesting(!subagentPage)
             .accessibilityHidden(subagentPage)
 
