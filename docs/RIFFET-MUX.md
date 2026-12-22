@@ -97,6 +97,8 @@
    - 从首字节启用有界 `CONTINUATION_MAX_BYTES`；订阅时若 `VT_GROUND` 为 `false`（解析器正处于半个 UTF-8 字符、CSI、OSC 或 DCS 中间），将自上次 ground 以来的未完成原始字节附在 `seed` 末尾，使客户端解析器状态与后续 `seq + 1` 字节完全对齐；若单条未完成序列超出上限，则等待至下一个安全边界（带硬超时截止）。
 5. **外部协议兼容**：面向浏览器与移动端的 WebSocket 保留 `protocol=4/5` 二进制帧与 raw-deflate 压缩、按字符 `ack` 积压保护与 `TERMINAL_KEPT_ROWS` 预算；历史遗留的 `protocol=1/2`、`GET /api/terminals/:id/history` 与 `cells-v1` 在过渡期仍保留于 `apps/server/src/routes/terminals.ts`、`apps/server/src/terminal/stream.ts` 与 `apps/server/src/terminal/terminal-host.ts`，待 P4 统一退场。
 
+Web 打开终端时，在 WebSocket 查询里带 `initialClaim=1`，第一条 `claim` 可以附上测得的 `cols`、`rows`。连接立即接收状态和退出通知。终端所属服务器按原有权限认领并调整网格，尺寸变化时将首帧与调整后的快照合并。已有独占操作或认领失败时先显示只读画面。旧客户端连接后立即订阅，旧服务器忽略新增字段，Web 获得控制权后仍会核对实际尺寸。
+
 ## 5. 终端查询唯一应答（`protocol=5` 与旧客户端兼容）
 
 早期实现中，Web（`apps/web/src/app/terminal/TerminalView.tsx`）与移动端（`apps/mobile/client/src/commonMain/kotlin/riffet/shared/TerminalConnection.kt`）在持有键盘租约时会把前端终端模拟器的解析器应答当作普通 `input` 发回服务端，存在与宿主双重应答的风险。目前两端均已升至 `protocol=5`，在客户端过滤解析器查询应答，仅放行 DECSET `?1004` 焦点上报（`ESC[I` / `ESC[O`）。

@@ -343,10 +343,6 @@ msgstr ""
 msgid "可用命令"
 msgstr ""
 
-#: src/app/terminal/TerminalChrome.tsx
-msgid "可输入"
-msgstr ""
-
 #: src/app/terminal/TerminalView.tsx
 msgid "右"
 msgstr ""
@@ -530,6 +526,7 @@ msgstr ""
 msgid "已连接"
 msgstr ""
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "已退出"
 msgstr ""
@@ -758,10 +755,6 @@ msgstr ""
 msgid "暂时无法读取当前会话的 MCP 状态"
 msgstr ""
 
-#: src/app/terminal/TerminalChrome.tsx
-msgid "更多操作"
-msgstr ""
-
 #: src/app/terminal/NativeSession.tsx
 msgid "未命名会话"
 msgstr ""
@@ -842,10 +835,6 @@ msgstr ""
 
 #: src/app/terminal/TerminalChrome.tsx
 msgid "正在接管"
-msgstr ""
-
-#: src/app/terminal/TerminalChrome.tsx
-msgid "正在检查控制权"
 msgstr ""
 
 #: src/app/terminal/TerminalChrome.tsx
@@ -968,6 +957,7 @@ msgstr ""
 msgid "终端控制权或输入位置已变更，请重新粘贴。"
 msgstr ""
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalPane.tsx
 msgid "终端操作"
 msgstr ""
@@ -1237,6 +1227,7 @@ msgstr ""
 msgid "附件"
 msgstr ""
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "附件正在上传"
 msgstr ""

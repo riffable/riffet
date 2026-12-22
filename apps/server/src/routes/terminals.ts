@@ -144,7 +144,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
     }
     await terminal.stop(request.params.id);return terminal.get(request.params.id);
   });
-  app.get<{Params:{id:string};Querystring:{protocol?:string;streamMode?:string;paceMs?:string;maxScrollbackRows?:string}}>('/api/terminals/:id/ws',{websocket:true},guardWebSocket('terminal-ws',(socket,request)=>{
+  app.get<{Params:{id:string};Querystring:{protocol?:string;streamMode?:string;paceMs?:string;maxScrollbackRows?:string;initialClaim?:string}}>('/api/terminals/:id/ws',{websocket:true},guardWebSocket('terminal-ws',(socket,request)=>{
     const id=request.params.id;store.getTerminal(id);
     // This machine's own windows open terminals all day; one from elsewhere is worth a line (docs/TRANSPORT-SECURITY.md §7).
     if(!localRequest(request))deps.recordSecurity(request,'terminal-opened',{subjectId:id,once:id});
@@ -169,6 +169,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
     const maxScrollbackRows=rawMaxScrollbackRows!==undefined&&Number.isInteger(rawMaxScrollbackRows)&&rawMaxScrollbackRows>=0&&rawMaxScrollbackRows<=TERMINAL_SCROLLBACK_ROWS
       ? rawMaxScrollbackRows
       : undefined;
+    let initialClaim=request.query.initialClaim==='1';
     let heartbeatTimer:NodeJS.Timeout|undefined;
     let heartbeatTimeout:NodeJS.Timeout|undefined;
     const clearHeartbeatTimeout=()=>{if(heartbeatTimeout){clearTimeout(heartbeatTimeout);heartbeatTimeout=undefined;}};
@@ -202,6 +203,7 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
     },{
       protocol,
       streamMode,
+      initialClaim,
       ...(paceMs!==undefined?{paceMs}:{}),
       ...(maxScrollbackRows!==undefined?{maxScrollbackRows}:{}),
       ...(binaryProtocol?{
@@ -239,8 +241,21 @@ export function registerTerminalRoutes(app: FastifyInstance, deps: RouteDeps): v
         const message=parsed??JSON.parse(raw.toString()) as TerminalClientMessage;
         requestType=message.type;
         if(message.type==='claim'){
-          const info=await terminal.claim(id,requireString(message.clientId,'clientId',200),Boolean(message.takeover));clientId=message.clientId;epoch=info.epoch;
-          if(closed)await terminal.release(id,clientId,epoch).catch(()=>undefined);
+          const opening=initialClaim;
+          initialClaim=false;
+          try{
+            const info=await terminal.claim(id,requireString(message.clientId,'clientId',200),Boolean(message.takeover),opening?()=>closed:undefined);
+            clientId=message.clientId;
+            epoch=info.epoch;
+            if(closed){await terminal.release(id,clientId,epoch).catch(()=>undefined);return;}
+            if(opening&&message.cols!==undefined&&message.rows!==undefined){
+              requestType='resize';
+              await terminal.resize(id,clientId,epoch,message.cols,message.rows);
+            }
+          }finally{
+            // A rejected claim still gets a read-only snapshot.
+            if(opening)unsubscribe.claimSettled();
+          }
         }
         else if(message.type==='input'){
           if(message.clientId!==clientId||message.epoch!==epoch)throw new AppError('TERMINAL_LEASE_REQUIRED','Claim terminal control before sending input',409);

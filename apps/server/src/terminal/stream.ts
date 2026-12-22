@@ -122,6 +122,8 @@ export class TerminalStream {
       ...(options.streamMode ? { streamMode: options.streamMode } : {}),
       ...(options.paceMs !== undefined ? { paceMs: options.paceMs } : {}),
       ...(options.maxScrollbackRows !== undefined ? { maxScrollbackRows: options.maxScrollbackRows } : {}),
+      // Existing interactions can hold the lease for seconds. Show their output while waiting.
+      waitingFor: options.initialClaim && !this.deps.hasExclusiveOperation(id) ? 'claim' : undefined,
       ...(protocol < TERMINAL_NO_REPLIES_PROTOCOL ? { stripper: new QueryStripper() } : {}),
       unacked: 0,
       seedChars: 0,
@@ -169,6 +171,11 @@ export class TerminalStream {
       }
     };
     return Object.assign(unsubscribe, {
+      claimSettled: () => {
+        if (viewer.closed || viewer.waitingFor !== 'claim') return;
+        viewer.waitingFor = 'resize';
+        if (viewer.seeding && !viewer.seedInFlight) this.seedViewers(id, [viewer]);
+      },
       ack: (chars: number) => {
         if (!Number.isFinite(chars) || chars <= 0) return;
         viewer.unacked = Math.max(0, viewer.unacked - chars);
@@ -229,18 +236,25 @@ export class TerminalStream {
   /** Bring viewers to the pane's present state with one seed from `riffet-mux`. */
   seedViewers(id: string, viewers: Iterable<Viewer>, options: { attempt?: number } = {}): void {
     const runtime = this.deps.runtime.get(id);
-    const targets = [...viewers].filter(viewer => !viewer.closed);
+    const resizePending = this.deps.snapshotTimers.has(id);
+    const canSeed = (viewer: Viewer) => !viewer.closed && viewer.waitingFor !== 'claim' && !(resizePending && viewer.waitingFor === 'resize');
+    const targets = [...viewers].filter(canSeed);
     if (!runtime || !targets.length || this.deps.isShuttingDown()) return;
     if (runtime.muxStreamMode === 'sync_paced') {
       const targetSet = new Set(targets);
       for (const active of this.deps.listeners.get(id) ?? []) {
-        if (!active.closed && !targetSet.has(active)) {
+        if (canSeed(active) && !targetSet.has(active)) {
           targetSet.add(active);
           targets.push(active);
         }
       }
     }
-    const tickets = new Map(targets.map(viewer => { viewer.seeding = true; viewer.seedInFlight = true; return [viewer, ++viewer.seedTicket] as const; }));
+    const tickets = new Map(targets.map(viewer => {
+      viewer.waitingFor = undefined;
+      viewer.seeding = true;
+      viewer.seedInFlight = true;
+      return [viewer, ++viewer.seedTicket] as const;
+    }));
     const current = (viewer: Viewer) => !viewer.closed && viewer.seedTicket === tickets.get(viewer);
     const retry = (pending: Viewer[]) => {
       const waiting = pending.filter(current);

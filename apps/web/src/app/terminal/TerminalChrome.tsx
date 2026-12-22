@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import {
-  IconDownload, IconEllipsis, IconHand, IconLock, IconOctagonX,
-  IconRefreshCw, IconSearch, IconUnlock, IconX,
+  IconDownload, IconHand, IconLock, IconOctagonX,
+  IconRefreshCw, IconSearch, IconSquareTerminal, IconUnlock, IconX,
 } from '@/components/icons';
 import type { TerminalInfo } from '@contracts';
 import { Button } from '@/components/ui/button';
@@ -37,61 +37,62 @@ interface Props {
   onClose?: () => void;
 }
 
-/**
- * Progressive-disclosure chrome for Agent / standalone terminals (`toolbar={true}`).
- *
- * When a desktop Agent terminal is in its normal steady state (`connected` + `control` with no
- * `leading` slot), it avoids painting a full-width 36px empty bar across the top of the canvas.
- * Actionable states (readonly, other device, reconnecting, password prompt, progress, exit error)
- * surface as a compact floating status capsule, while search and lease controls stay one click
- * away in a quiet floating pill at top-right.
- */
 export function TerminalChrome({
   terminal, connection, connectionLabel, leaseMessage, hasControl, uploading,
   searchOpen, lastExitCode, showTitle, displayTitle, leading, actions,
   onClaim, onRelease, onReconnect, onInterrupt, onToggleSearch, onExportDiagnostics, onClose,
 }: Props) {
   const { t } = useLingui();
-  const tone = connection === 'connected' ? 'success' : connection === 'closed' ? 'idle' : 'warning';
-  const leaseText = typeof leaseMessage === 'string'
-    ? leaseMessage === 'checking' ? t`正在检查控制权`
-      : leaseMessage === 'control' ? t`可输入`
-        : leaseMessage === 'other-device' ? t`其他设备正在控制`
-          : leaseMessage === 'takeover' ? t`正在接管`
-            : leaseMessage === 'requesting' ? t`正在申请`
-              : t`只读`
-    : leaseMessage.text;
-
-  const canClaimQuietly = (leaseMessage === 'readonly' || leaseMessage === 'requesting') && !terminal.ownerId && terminal.state !== 'exited';
-  const steadyControl = !leading && !showTitle && connection === 'connected' && leaseMessage === 'control'
-    && !uploading && !terminal.passwordInput && !terminal.progress && !(lastExitCode !== null && lastExitCode !== 0);
+  const exited = connection === 'closed' || terminal.state === 'exited';
+  const reconnecting = !exited && connection === 'reconnecting';
+  const leaseAvailable = !exited && connection === 'connected' && leaseMessage !== 'checking';
+  const requesting = leaseMessage === 'requesting';
+  const takeoverPending = leaseMessage === 'takeover';
+  const otherDevice = leaseMessage === 'other-device';
+  const leaseError = typeof leaseMessage === 'object' ? leaseMessage.text : undefined;
+  const takeover = otherDevice || takeoverPending || Boolean(leaseError && terminal.ownerId);
+  const leaseText = otherDevice ? t`其他设备正在控制` : takeoverPending ? t`正在接管` : leaseError;
 
   const menu = (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button size="icon-xs" variant="quiet" aria-label={t`更多操作`} className="no-hover:size-11"><IconEllipsis /></Button>
-      </DropdownMenuTrigger>
+      <Tip label={t`终端操作`}>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-sm" variant="quiet" aria-label={t`终端操作`} className="no-hover:size-11"><IconSquareTerminal /></Button>
+        </DropdownMenuTrigger>
+      </Tip>
       <DropdownMenuContent align="end">
-        {hasControl
-          ? <DropdownMenuItem onSelect={onRelease}><IconUnlock />{t`释放控制权`}</DropdownMenuItem>
-          : <DropdownMenuItem onSelect={() => onClaim(Boolean(terminal.ownerId))}><IconHand />{terminal.ownerId ? t`接管` : t`获取控制权`}</DropdownMenuItem>}
-        <DropdownMenuItem disabled={terminal.state === 'exited'} onSelect={onReconnect}><IconRefreshCw />{t`重新连接`}</DropdownMenuItem>
+        {!exited && (hasControl
+          ? <DropdownMenuItem disabled={!leaseAvailable} onSelect={onRelease}><IconUnlock />{t`释放控制权`}</DropdownMenuItem>
+          : <DropdownMenuItem disabled={!leaseAvailable || requesting || takeoverPending} onSelect={() => onClaim(takeover)}><IconHand />{takeover ? t`接管` : t`获取控制权`}</DropdownMenuItem>)}
+        <DropdownMenuItem disabled={exited} onSelect={onReconnect}><IconRefreshCw />{t`重新连接`}</DropdownMenuItem>
         {import.meta.env.DEV && <DropdownMenuItem onSelect={onExportDiagnostics}><IconDownload />{t`导出终端布局诊断`}</DropdownMenuItem>}
-        {terminal.state === 'running' && <DropdownMenuItem onSelect={onInterrupt}><IconOctagonX />{t`中断进程 (SIGINT)`}</DropdownMenuItem>}
+        {!exited && terminal.state === 'running' && <DropdownMenuItem onSelect={onInterrupt}><IconOctagonX />{t`中断进程 (SIGINT)`}</DropdownMenuItem>}
         {onClose && <DropdownMenuItem onSelect={onClose}><IconX />{t`关闭终端`}</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 
-  const statusContent = (
-    <>
-      <Tip label={connectionLabel}>
-        <span className="grid size-4 place-items-center"><StatusDot tone={tone} pulse={connection === 'reconnecting'} /></span>
-      </Tip>
-      {uploading && <Spinner className="size-3.5" />}
+  return (
+    <div className={cn(
+      'flex min-w-0 items-center gap-2',
+      (leading || showTitle) && 'min-h-10 shrink-0 edge-b px-3 max-md:flex-wrap max-md:px-2',
+    )}>
+      {leading}
+      {showTitle && <Tip label={terminal.cwd ?? displayTitle}><span className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span></Tip>}
+      {(reconnecting || exited) && (
+        <span role="status" className="flex shrink-0 items-center gap-1.5 text-xs text-fg-3">
+          <StatusDot tone={reconnecting ? 'warning' : 'idle'} pulse={reconnecting} />
+          {exited ? t`已退出` : connectionLabel}
+        </span>
+      )}
+      {uploading && (
+        <Tip label={t`附件正在上传`}>
+          <span role="status" aria-label={t`附件正在上传`} className="inline-flex shrink-0"><Spinner className="size-3.5" /></span>
+        </Tip>
+      )}
       {terminal.passwordInput && (
         <Tip label={t`密码输入中`}>
-          <span className="inline-flex items-center text-warning" aria-label={t`密码输入中`}>
+          <span role="status" className="inline-flex shrink-0 items-center text-warning" aria-label={t`密码输入中`}>
             <IconLock className="size-3.5" />
           </span>
         </Tip>
@@ -127,7 +128,6 @@ export function TerminalChrome({
           </Tip>
         )
       )}
-      {showTitle && <Tip label={terminal.cwd ?? displayTitle}><span className="min-w-0 truncate text-sm font-medium text-fg">{displayTitle}</span></Tip>}
       {lastExitCode !== null && lastExitCode !== 0 && (
         <Tip label={t`上一条命令退出码`}>
           <span className="rounded-sm bg-danger/10 px-1.5 py-0.5 font-mono text-2xs tabular-nums text-danger">
@@ -135,50 +135,25 @@ export function TerminalChrome({
           </span>
         </Tip>
       )}
-      {canClaimQuietly
-        ? <StatusPill label={leaseMessage === 'requesting' ? t`正在申请` : t`只读`} actionLabel={t`获取控制权`} busy={leaseMessage === 'requesting'} disabled={connection !== 'connected'} onAction={() => onClaim(false)} />
-        : (!steadyControl && <span className="min-w-0 truncate text-xs text-fg-3">{leaseText}</span>)}
-    </>
-  );
-
-  // Full bar only when a caller supplies `leading` (e.g. mobile drawer back slot) or asks for a title bar.
-  if (leading || showTitle) {
-    return (
-      <div className={cn('flex shrink-0 items-center gap-2 edge-b px-3 max-md:h-auto max-md:min-h-12 max-md:flex-wrap max-md:px-2 max-md:py-1', leading ? 'h-10' : 'h-9')}>
-        {leading}
-        {statusContent}
-        <div className="ml-auto flex max-w-full flex-wrap items-center gap-0.5 md:shrink-0 md:flex-nowrap">
-          {actions}
-          <Tip label={t`查找`} kbd="⌘F">
-            <Button size="icon-xs" variant={searchOpen ? 'secondary' : 'quiet'} aria-label={t`在终端中查找`} aria-pressed={searchOpen} className="no-hover:size-11" onClick={onToggleSearch}>
-              <IconSearch />
-            </Button>
-          </Tip>
-          {menu}
-        </div>
+      {leaseAvailable && (leaseMessage === 'readonly' || requesting) && (
+        <span role="status" className="shrink-0">
+          <StatusPill label={requesting ? t`正在申请` : t`只读`} actionLabel={t`获取控制权`} busy={requesting} className="min-h-6 no-hover:min-h-11" onAction={() => onClaim(false)} />
+        </span>
+      )}
+      {leaseAvailable && leaseText && (
+        <Tip label={leaseText}>
+          <span role="status" className="min-w-0 max-w-32 truncate text-xs text-fg-3">{leaseText}</span>
+        </Tip>
+      )}
+      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+        {actions}
+        <Tip label={t`查找`} kbd="⌘F">
+          <Button size="icon-sm" variant="quiet" aria-label={t`在终端中查找`} aria-pressed={searchOpen} className={cn('no-hover:size-11', searchOpen && 'bg-active text-fg')} onClick={onToggleSearch}>
+            <IconSearch />
+          </Button>
+        </Tip>
+        {menu}
       </div>
-    );
-  }
-
-  // Borderless floating mode for desktop/fullscreen Agent terminals (NativeSession).
-  return (
-    <>
-      {!steadyControl && (
-        <div className="absolute top-2 left-3 z-10 flex max-w-[calc(100%-7rem)] items-center gap-2 rounded-container border border-line bg-elevated/90 px-2.5 py-1 shadow-soft backdrop-blur-md">
-          {statusContent}
-        </div>
-      )}
-      {!searchOpen && (
-        <div className="absolute top-2 right-3 z-10 flex items-center gap-0.5 rounded-container border border-line/70 bg-elevated/85 p-0.5 opacity-65 shadow-soft backdrop-blur-md transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100 max-md:opacity-100">
-          {actions}
-          <Tip label={t`查找`} kbd="⌘F">
-            <Button size="icon-xs" variant="quiet" aria-label={t`在终端中查找`} aria-pressed={searchOpen} className="no-hover:size-11" onClick={onToggleSearch}>
-              <IconSearch />
-            </Button>
-          </Tip>
-          {menu}
-        </div>
-      )}
-    </>
+    </div>
   );
 }

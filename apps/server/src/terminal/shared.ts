@@ -143,6 +143,8 @@ export interface TerminalSubscribeOptions {
   streamMode?: 'raw' | 'sync_paced';
   paceMs?: number;
   maxScrollbackRows?: number;
+  /** Register immediately for exit and state, but wait for the opening claim before seeding. */
+  initialClaim?: boolean;
 }
 
 export interface TerminalInteractionControl {
@@ -281,6 +283,7 @@ export interface Viewer {
   streamMode?: 'raw' | 'sync_paced';
   paceMs?: number;
   maxScrollbackRows?: number;
+  waitingFor?: 'claim' | 'resize';
   /** Outbound allowlist query stripper enabled for clients on protocol 3/4 (`protocol < 5`). */
   stripper?: QueryStripper;
   /** Drops `EVT_OUTPUT` frames at or before the viewer's seed sequence. */
@@ -296,7 +299,7 @@ export interface Viewer {
   closed: boolean;
 }
 
-export type TerminalSubscription = (() => void) & { ack(chars: number): void };
+export type TerminalSubscription = (() => void) & { ack(chars: number): void; claimSettled(): void };
 
 /** A process found in a native terminal's pane, running in the terminal's own project directory. */
 export interface PaneProcess {

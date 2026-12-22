@@ -554,14 +554,17 @@ export class TerminalService {
     return overlayRuntimeTerminalState(info, this.runtime.get(info.id));
   }
 
-  async claim(id: string, clientId: string, takeover = false): Promise<TerminalInfo> {
+  async claim(id: string, clientId: string, takeover = false, openingSocketClosed?: () => boolean): Promise<TerminalInfo> {
     await this.ensureRestored(id);
     requireString(clientId, 'clientId', 200);
     await this.locks.waitUntilFree(id);
+    if (openingSocketClosed?.()) throw new AppError('TERMINAL_CONTROL_STALE', 'Terminal connection closed before claiming control', 409);
     const info = this.store.getTerminal(id);
     if (info.state !== 'running') throw new AppError('TERMINAL_NOT_RUNNING', 'This terminal is not running', 409);
     if (info.ownerId && info.ownerId !== clientId && !takeover) throw new AppError('TERMINAL_CONTROLLED', 'Another browser currently controls this terminal', 409, { ownerId: info.ownerId, epoch: info.epoch });
-    if (info.ownerId === clientId) return this.withRuntime(info);
+    // A reconnect keeps the browser's client id. An old socket closing later must
+    // release only its own epoch. Repeated claims on the same socket stay idempotent.
+    if (info.ownerId === clientId && !openingSocketClosed) return this.withRuntime(info);
     const updated = this.store.updateTerminal(id, { ownerId: clientId, epoch: info.epoch + 1 });
     this.streams.emit(id, { type: 'state', terminal: updated });
     return this.withRuntime(updated);
@@ -913,20 +916,17 @@ export class TerminalService {
     if (expectedEpoch !== undefined && info.epoch !== expectedEpoch) throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The terminal lease changed before shutdown', 409);
     if (this.stopping.has(id)) throw interactionBusyError();
     this.stopping.add(id);
-    const pendingSnapshot = this.snapshotTimers.get(id);
-    if (pendingSnapshot) { clearTimeout(pendingSnapshot); this.snapshotTimers.delete(id); }
     this.streams.cancelIdleDetach(id);
     const attached = this.runtime.get(id);
-    if (attached) {
-      attached.snapshotGeneration += 1;
-      this.streams.cancelProcessProbe(attached);
-    }
+    if (attached) this.streams.cancelProcessProbe(attached);
     this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     try {
       const force = expectedEpoch !== undefined;
       const detached = force ? await this.detachedDescendants(id) : [];
       await this.host.kill(id, force);
       if (detached.length) await stopInstances(detached, { force: true }).catch(() => undefined);
+      const pendingSnapshot = this.snapshotTimers.get(id);
+      if (pendingSnapshot) { clearTimeout(pendingSnapshot); this.snapshotTimers.delete(id); }
       const currentRuntime = this.runtime.get(id);
       if (currentRuntime) {
         this.runtime.delete(id);

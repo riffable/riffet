@@ -38,6 +38,7 @@ co-change:
 - 终端流经 WebSocket 与服务端 `apps/server/src/terminal/` 通信；会话流经 `apps/web/src/app/session/useSessionSync.ts` 消费同步协议 v3。
 - Shell 调整大小时按距底行数恢复阅读位置。上一条命令输出使用实时 OSC 133 边界配对命令块，服务端回看只读滚出屏幕的整行。缺少边界时提示无可用输出。
 - `BlockageNotice.tsx` 从 `SessionControlSnapshot.blockage` 展示配置、停止和交还输入权。过期动作刷新会话流；提示带结束会话进程时，未知结果的检查并入提示（核对可继续时在提示内直接切为「继续发送 / 继续对话」，不可继续时弹提示），否则留在消息下方并由 `useNativeQueue.tsx` 保留队列里的「等待上一条消息确认」跳转。配置延后时关闭选择器，`ComposerDock` 按阻塞的 Run 说明排队原因。
+- Web 首次认领带可见网格尺寸，控制权和 epoch 以当前连接的 state 为准。首帧在历史解析并绘制后显示。普通滚动保留行内像素，底部补画下一行，鼠标接管和备用屏幕仍由程序处理。
 
 ## 排障
 

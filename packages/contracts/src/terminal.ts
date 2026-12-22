@@ -128,7 +128,8 @@ export const TERMINAL_SCROLLBACK_ROWS = 10_000;
 /** A client acks written output in steps of this many characters. */
 export const TERMINAL_ACK_CHARS = 5_000;
 export type TerminalClientMessage =
-  | { type: 'claim'; clientId: string; takeover?: boolean }
+  /** Both dimensions can accompany the first claim on an `initialClaim=1` socket. */
+  | { type: 'claim'; clientId: string; takeover?: boolean; cols?: number; rows?: number }
   | { type: 'input'; clientId: string; epoch: number; data: string }
   | { type: 'resize'; clientId: string; epoch: number; cols: number; rows: number }
   | { type: 'release'; clientId: string; epoch: number }

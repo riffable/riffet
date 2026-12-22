@@ -84,6 +84,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     documentElement: { dataset: {}, style: { setProperty: vi.fn(), removeProperty: vi.fn() } },
   });
   vi.stubGlobal('WebSocket', WorkbenchSocket);
+  const { defaultDisplaySettings } = await import('./display-settings');
   const { connectWorkbenchAppearance, needsWorkbenchDocumentReload, workbenchAppearanceConnection } = await import('./workbench-appearance');
   const listSettingsSections = () => [{ id: 'terminal', label: 'Terminal' }];
   const dispose = connectWorkbenchAppearance(listSettingsSections);
@@ -128,7 +129,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(finalReceipt).toMatchObject({ callId: 'read-again', result: { themeId: 'kiln', mode: 'dark' } });
     expect(finalReceipt).not.toHaveProperty('result.activePaletteId');
     expect(finalReceipt).toMatchObject({ result: {
-      display: { textSize: 'standard', density: 'standard', cornerStyle: 'compact', terminalFontSize: 12.5 },
+      display: { textSize: 'standard', density: 'standard', cornerStyle: 'compact', terminalFontSize: defaultDisplaySettings.terminalFontSize },
       displayOptions: {
         textSize: ['small', 'standard', 'large', 'extra-large'],
         cornerStyle: ['square', 'sharp', 'compact', 'standard', 'soft'],
@@ -141,7 +142,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     expect(call('mixed', { textSize: 'large', mode: 'system' })).toEqual({ callId: 'mixed', error: 'unsupported' });
     expect(call('bad-corner', { cornerStyle: 'roundest' })).toEqual({ callId: 'bad-corner', error: 'unsupported' });
     expect(call('bad-padding', { terminalPaddingVertical: 33 })).toEqual({ callId: 'bad-padding', error: 'unsupported' });
-    expect(call('bad-font-size', { terminalFontSize: 13 })).toEqual({ callId: 'bad-font-size', error: 'unsupported' });
+    expect(call('bad-font-size', { terminalFontSize: 13.5 })).toEqual({ callId: 'bad-font-size', error: 'unsupported' });
     expect(call('missing-custom', { codeTheme: 'custom-unavailable' })).toEqual({ callId: 'missing-custom', error: 'unsupported' });
     expect(values.has('riffet.display')).toBe(false);
     deniedKey = 'riffet.display';
@@ -158,7 +159,7 @@ it('waits for an assistant send, then acknowledges only supported and persisted 
     const currentDisplay = JSON.parse(values.get('riffet.display')!);
     values.set('riffet.display', JSON.stringify({ ...currentDisplay, density: 'relaxed' }));
     expect(call('undo', { undo: true })).toMatchObject({
-      callId: 'undo', result: { undone: true, display: { textSize: 'standard', cornerStyle: 'compact', terminalFontSize: 12.5, density: 'relaxed', codeTheme: 'auto' } },
+      callId: 'undo', result: { undone: true, display: { textSize: 'standard', cornerStyle: 'compact', terminalFontSize: defaultDisplaySettings.terminalFontSize, density: 'relaxed', codeTheme: 'auto' } },
     });
     expect(call('again', { undo: true })).toEqual({ callId: 'again', error: 'unsupported' });
     call('mode', { mode: 'system' });

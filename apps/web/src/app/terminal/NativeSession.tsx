@@ -35,7 +35,7 @@ import { useSessionTranscript } from '../session/useSessionTranscript';
 import { SessionAside } from '../session/SessionAside';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { MemberRunDetailDialog, runIsActive, useMemberBackgroundRuns } from '../session/MemberBackgroundRuns';
-import { ContentColumn, SESSION_SPLIT_READING_MIN, useComposerOverlayHeight, useSessionLayout } from '../session/sessionLayout';
+import { ASSEMBLY_MS, ContentColumn, SESSION_SPLIT_READING_MIN, useLingering, useComposerOverlayHeight, useSessionLayout } from '../session/sessionLayout';
 import { ShareDialog } from '../shares/ShareDialog';
 import { SessionMarksContext, useSessionMarks } from '../session/marks';
 import { useSessionReturn } from '../session/useSessionReturn';
@@ -89,6 +89,13 @@ import { useTerminalDrawer } from './useTerminalDrawer';
 import { holdsUnconfirmed, isInFlight, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
 
 const TerminalView = lazy(() => import('./TerminalView').then((module) => ({ default: module.TerminalView })));
+
+function TerminalLoading() {
+  const waiting = useLingering(true, ASSEMBLY_MS);
+  return <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3">
+    {waiting && <><Spinner /><Trans>正在加载终端…</Trans></>}
+  </div>;
+}
 
 interface Props {
   session: Session;
@@ -520,11 +527,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   });
   const turnAction = useTurnAction({ sessionId: session.id, working, serverOffline, actionDisabledReason: serverAvailability.actionDisabledReason, onLaunched, onError });
 
-  const terminalLoading = <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-fg-3"><Spinner /><Trans>正在加载终端…</Trans></div>;
+  const terminalLoading = <TerminalLoading />;
   const terminalPane = (className: string, actions?: ReactNode, leading?: ReactNode, floatingDots = false) => terminalStarting
     ? terminalLoading
     : terminal
-      ? <Suspense fallback={terminalLoading}><TerminalView key={terminal.id} terminal={terminal} active showTitle={false} autoFocus={!mobileViewport} floatingDots={floatingDots} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
+      ? <Suspense fallback={terminalLoading}><TerminalView key={terminal.id} terminal={terminal} active toolbarSlot={view === 'terminal' && !mobileViewport ? terminalActions : undefined} showTitle={false} autoFocus={!mobileViewport} floatingDots={floatingDots} onChanged={onTerminalChanged} onError={onError} className={className} actions={actions} leading={leading} /></Suspense>
       : null;
 
   const { historyLoad, feedbackScope, banners, standingNotices, transientNotices, startupNotice, infoNotice } = useNativeSessionNotices({
@@ -632,7 +639,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const switcher = !mobileViewport && !subagentPage && views.length > 1;
   const viewsKey = viewIds.join();
   useViewShortcuts(viewIds, changeView, switcher && paneActive);
-  const header = useNativeSessionHeader({
+  const { header, terminalActions } = useNativeSessionHeader({
     renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
     silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction: Boolean(knownRequiredAction), recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal,
     approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, switchView, setDialog,
@@ -752,7 +759,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   };
 
   if (view !== 'chat') {
-    // The terminal's toolbar leaves the switcher's place free, so they read as one bar.
     const plugin = view === 'terminal' ? undefined : offered.find((entry) => entry.id === view);
     const pane = view === 'terminal' && terminalPane('min-h-0 flex-1', mobileViewport ? (
       <Tip label={t`切换对话视图`}><Button size="icon-xs" variant="quiet" aria-label={t`切换对话视图`} className="no-hover:size-11" onClick={switchNativeView}><IconMessagesSquare /></Button></Tip>

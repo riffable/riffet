@@ -1120,6 +1120,7 @@ export function terminalSocketUrl(id: string): string {
   url.searchParams.set('features', CLIENT_FEATURES);
   url.searchParams.set('protocol', String(TERMINAL_NO_REPLIES_PROTOCOL));
   url.searchParams.set('streamMode', 'sync_paced');
+  url.searchParams.set('initialClaim', '1');
   return url.toString();
 }
 

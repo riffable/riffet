@@ -1,4 +1,4 @@
-import { useContext, useMemo, type ReactNode } from 'react';
+import { useContext, useMemo, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowRightLeft, IconBookmarkPlus, IconFileText, IconInfo, IconMessagesSquare, IconPlay, IconPuzzle, IconRotateCw, IconSleep, IconSquareArrowOutUpRight, IconSquareTerminal } from '@/components/icons';
 import type { AssistantRunSummary, NativeActivity, NativeBackendCapabilities, NativeRuntimeAction, NativeStatus, Session } from '@contracts';
@@ -191,6 +191,7 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
   // A different alert is a new arrival; the same one re-rendering is not.
   const alertsKey = `${showHeaderOutputPill ? 'outputs' : ''}|${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
   const modelFallback = native.control?.modelFallback ?? native.status.modelFallback;
+  const [terminalActions, setTerminalActions] = useState<HTMLDivElement | null>(null);
   const header = useMemo(() => renderHeader({
     views: switcher && placement === 'header' ? <ViewSwitch views={viewsKey.split(',').flatMap((id) => offered.filter((entry) => entry.id === id))} value={view} onChange={changeView} /> : undefined,
     usage: native.context,
@@ -209,6 +210,7 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
           />
         )}
         {tabbedAlert ? <>{runtimeAlert()}{statusSlot()}</> : runtimeAlert()}
+        {view === 'terminal' && !mobileViewport && <div ref={setTerminalActions} className="flex min-w-0 items-center" />}
       </>
     ),
     alertsKey,
@@ -269,5 +271,5 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
       ]),
     ],
   }), [assistant, working, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, onOpenCall, discussionAllowed, native.status.profilePending, session.configPending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, modelFallback, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, t]);
-  return header;
+  return { header, terminalActions };
 }

@@ -42,7 +42,7 @@ export function TerminalDesktopPreviewCard({
       <div className="mb-1 flex h-7 items-center justify-between">
         <span className="text-xs font-medium text-fg-3"><Trans>实时预览</Trans></span>
         <span className="font-mono text-2xs text-fg-4">
-          {display.terminalRenderer === 'dom' ? 'DOM' : 'WebGL'} · {display.terminalFontSize.toFixed(1)}px
+          {display.terminalFontSize.toFixed(1)}px
         </span>
       </div>
       <div className="overflow-hidden rounded-xl border border-line bg-canvas shadow-sm">

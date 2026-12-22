@@ -7,12 +7,6 @@ import { findTerminalColorScheme, type CustomTerminalColorScheme, type TerminalC
 
 const DEFAULT_CJK_FALLBACK = '"PingFang SC", "Noto Sans Mono CJK SC", "Microsoft YaHei"';
 
-export const terminalFont = {
-  fontFamily: `"JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Monaco, Consolas, ${DEFAULT_CJK_FALLBACK}, monospace`,
-  fontSize: 12.5,
-  lineHeight: 1.4,
-};
-
 /** Whether the resolved terminal palette is dark (accounts for independent color schemes). */
 export function isTerminalThemeDark(
   schemeId: TerminalColorSchemeId,
@@ -72,7 +66,8 @@ function chromeColors(foreground: string, dark: boolean, selection?: string, acc
     scrollbarSliderBackground: tint(foreground, dark ? 0.14 : 0.12),
     scrollbarSliderHoverBackground: tint(foreground, dark ? 0.28 : 0.24),
     scrollbarSliderActiveBackground: tint(foreground, dark ? 0.4 : 0.34),
-    overviewRulerBorder: 'transparent',
+    // xterm's named-color parser rejects transparent and falls back to white.
+    overviewRulerBorder: tint(foreground, 0),
   };
 }
 

@@ -45,7 +45,6 @@ describe('terminal color schemes and typography', () => {
     expect(theme.cursor).toBe('#f7768e');
     expect(theme.selectionInactiveBackground).toBeTruthy();
     expect(theme.scrollbarSliderBackground).toBeTruthy();
-    expect(theme.overviewRulerBorder).toBe('transparent');
   });
 
   it('rejects incomplete theme files and invalid persisted custom schemes', () => {

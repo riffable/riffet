@@ -1,4 +1,4 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyInstance } from 'fastify';
 import websocket from '@fastify/websocket';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TerminalInfo, TerminalProcessSummary, TerminalRecordingStatus, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
+import type { TerminalClientMessage, TerminalInfo, TerminalProcessSummary, TerminalRecordingStatus, TerminalServerMessage } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { GitService } from '../git/index.js';
 import { canTerminateInstance, probe, processDiagnostics } from '../process/index.js';
@@ -15,6 +15,7 @@ import { muxExecutable } from '../terminal/mux-bin.js';
 import { TerminalService } from '../terminal/service.js';
 import { prepareShellLaunch } from '../terminal/shell-integration.js';
 import type { TerminalEvent } from '../terminal/shared.js';
+import { decodeServerBinaryFrame } from '../terminal/wire.js';
 import type { RouteDeps } from './deps.js';
 import { registerGitRoutes } from './git.js';
 import { registerTerminalRoutes } from './terminals.js';
@@ -41,7 +42,10 @@ async function harness(onTerminalNotice?: ConstructorParameters<typeof TerminalS
   const app = Fastify();
   await app.register(websocket);
   app.setErrorHandler((error, _request, reply) => reply.code(error instanceof AppError ? error.statusCode : 500).send({ code: error instanceof AppError ? error.code : 'ERROR' }));
-  const deps = { store, terminal, git: new GitService({ stateDir: dir }), dispatch: { reserveWorkspace: () => () => {} } } as unknown as RouteDeps;
+  const deps = {
+    store, terminal, git: new GitService({ stateDir: dir }), dispatch: { reserveWorkspace: () => () => {} },
+    auth: { onRevoke: () => () => {}, authenticate: () => {} }, recordSecurity: () => {},
+  } as unknown as RouteDeps;
   registerTerminalRoutes(app, deps);
   registerGitRoutes(app, deps);
   cleanups.push(() => store.close(), () => terminal.closeAll(), () => app.close());
@@ -49,6 +53,24 @@ async function harness(onTerminalNotice?: ConstructorParameters<typeof TerminalS
     app.inject({ method, url: `/api/terminals/${id}${suffix}`, payload });
   const shell = (target = project) => terminal.create(target, { profileId: 'test' });
   return { dir, store, terminal, project, app, call, shell };
+}
+
+async function watchTerminal(app: FastifyInstance, id: string, claim?: Extract<TerminalClientMessage, { type: 'claim' }> | 'pending') {
+  await app.ready();
+  const messages: TerminalServerMessage[] = [];
+  const socket = await app.injectWS(`/api/terminals/${id}/ws?protocol=5&streamMode=sync_paced${claim ? '&initialClaim=1' : ''}`, {}, {
+    onInit: ws => ws.on('message', (raw, binary) => {
+      if (!binary) {
+        messages.push(JSON.parse(raw.toString()) as TerminalServerMessage);
+        return;
+      }
+      const frame = decodeServerBinaryFrame(raw as Buffer);
+      if (frame?.type === 'snapshot' || frame?.type === 'output') messages.push(frame);
+    }),
+  });
+  cleanups.push(() => socket.terminate());
+  if (claim && claim !== 'pending') socket.send(JSON.stringify(claim));
+  return { socket, messages, snapshots: () => messages.filter(message => message.type === 'snapshot') };
 }
 
 it('prepares valid Bash login wrappers without changing home files or opt-out launches', async () => {
@@ -82,6 +104,88 @@ it('prepares valid Bash login wrappers without changing home files or opt-out la
 });
 
 describe.skipIf(!hasMux)('terminal routes with a real mux host', () => {
+  it('delivers the last screen and exit while the opening claim is pending', async () => {
+    const h = await harness();
+    const shell = await h.shell();
+    const opening = await watchTerminal(h.app, shell.id, 'pending');
+    await vi.waitFor(() => expect(opening.messages.some(m => m.type === 'state')).toBe(true));
+    expect(opening.snapshots()).toHaveLength(0);
+    await h.terminal.paste(shell.id, "printf '%s-%s\\n' final screen; exit 7", true);
+    await vi.waitFor(() => expect(opening.messages).toContainEqual({ type: 'exit', exitCode: 7 }), { timeout: 5000 });
+    expect(opening.snapshots().at(-1)?.data).toContain('final-screen');
+  });
+
+  it('shows the screen while another interaction holds the input lock', async () => {
+    const h = await harness();
+    const shell = await h.shell();
+    await h.terminal.withInteraction(shell.id, async () => {
+      const opening = await watchTerminal(h.app, shell.id, { type: 'claim', clientId: 'waiting' });
+      await vi.waitFor(() => expect(opening.snapshots()).toHaveLength(1));
+      expect(h.store.getTerminal(shell.id).ownerId).toBeUndefined();
+    });
+    await vi.waitFor(() => expect(h.store.getTerminal(shell.id).ownerId).toBe('waiting'));
+  });
+
+  it('keeps a reconnected viewer in control when the previous socket closes', async () => {
+    const h = await harness();
+    const shell = await h.shell();
+    const claim = { type: 'claim', clientId: 'reconnecting' } as const;
+    const first = await watchTerminal(h.app, shell.id, claim);
+    await vi.waitFor(() => expect(first.snapshots()).toHaveLength(1));
+    const epoch = h.store.getTerminal(shell.id).epoch;
+    const next = await watchTerminal(h.app, shell.id, claim);
+    await vi.waitFor(() => expect(next.snapshots()).toHaveLength(1));
+    expect(h.store.getTerminal(shell.id).epoch).toBeGreaterThan(epoch);
+    const release = vi.spyOn(h.terminal, 'release');
+    first.socket.terminate();
+    await vi.waitFor(() => expect(release).toHaveBeenCalledWith(shell.id, claim.clientId, epoch));
+    await expect(release.mock.results[0]!.value).rejects.toMatchObject({ code: 'TERMINAL_CONTROL_STALE' });
+    expect(h.store.getTerminal(shell.id).ownerId).toBe(claim.clientId);
+  });
+
+  it('shares the first resized snapshot with the current viewer and continues live output', async () => {
+    const h = await harness();
+    const shell = await h.shell();
+    await h.terminal.paste(shell.id, "printf '%s-%s\\n' first-snapshot history", true);
+    await vi.waitFor(async () => {
+      expect(await h.terminal.screen(shell.id, { fresh: true })).toContain('first-snapshot-history');
+    });
+
+    const existing = await watchTerminal(h.app, shell.id);
+    await vi.waitFor(() => expect(existing.snapshots()).toMatchObject([{ cols: shell.cols, rows: shell.rows }]));
+    const cols = shell.cols + 20;
+    const rows = shell.rows + 4;
+    const opening = await watchTerminal(h.app, shell.id, { type: 'claim', clientId: 'opening', cols, rows });
+    await vi.waitFor(() => {
+      expect(existing.snapshots()).toMatchObject([{ cols: shell.cols, rows: shell.rows }, { cols, rows }]);
+      expect(opening.snapshots()).toMatchObject([{ cols, rows, data: expect.stringContaining('first-snapshot-history') }]);
+    }, { timeout: 5_000 });
+    expect(opening.messages).toContainEqual(expect.objectContaining({
+      type: 'state', terminal: expect.objectContaining({ cols, rows, ownerId: 'opening' }),
+    }));
+
+    await h.terminal.paste(shell.id, "printf '%s-%s\\n' first-snapshot live", true);
+    await vi.waitFor(() => {
+      expect(opening.messages).toContainEqual(expect.objectContaining({ type: 'output', data: expect.stringContaining('first-snapshot-live') }));
+      expect(existing.messages).toContainEqual(expect.objectContaining({ type: 'output', data: expect.stringContaining('first-snapshot-live') }));
+    });
+    expect(opening.snapshots()).toHaveLength(1);
+  });
+
+  it.each([
+    { label: 'a refused claim', claimed: false, cols: 100, code: 'TERMINAL_CONTROLLED', request: 'claim' },
+    { label: 'an invalid size', claimed: true, cols: 1, code: 'INVALID_TERMINAL_SIZE', request: 'resize' },
+  ])('still seeds the viewer after $label', async ({ claimed, cols, code, request }) => {
+    const h = await harness();
+    const shell = await h.shell();
+    if (!claimed) await h.terminal.claim(shell.id, 'other-viewer');
+    const opening = await watchTerminal(h.app, shell.id, { type: 'claim', clientId: 'opening', cols, rows: shell.rows });
+    await vi.waitFor(() => {
+      expect(opening.messages).toContainEqual(expect.objectContaining({ type: 'error', code, request }));
+      expect(opening.snapshots()).toMatchObject([{ cols: shell.cols, rows: shell.rows }]);
+    });
+  });
+
   it('persists shell settings, broadcasts the patch and rejects non-shell changes', async () => {
     const h = await harness();
     const shell = await h.shell();

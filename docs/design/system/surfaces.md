@@ -297,6 +297,10 @@ Android、iPhone、手机浏览器同一套（[决定](../DECISIONS.md) 2026-11-
 - Android 的 `compact` 单行仍是 44 高（`ui/composer/Composer.kt` 的 `allowCompact`），未按 2026-11-22 加到 52。
 - `@` 菜单的顺序只在 Web 按上表实现。iPhone 固定为成员、Agent、会话、文件，组内只筛不排（`Features/Conversation/ConversationPickers.swift`）；Android 固定为成员、Agent、会话，没有文件（`ui/composer/Composer.kt`）；Mac 没有成员和 Agent，文件排在会话前（`Features/Composer/ComposerMenu.swift`）。
 
+### 1.9 Web 会话终端
+
+桌面端把查找和终端菜单放在会话页头，抽屉和手机把操作放在网格上方。连接期间隐藏暂时的控制权状态。普通输出按像素滚动，停手保持阅读位置，离开底部超过一行才显示「回到实时」。读取鼠标的程序和备用屏幕沿用程序自己的滚动行为。
+
 ## 2. 新会话
 
 新会话页就是项目主页：选好项目后在这里写第一条消息。输入框居中，是 [模式](patterns.md) §1.2「内容列」的例外：内容列宽跟随输入框，不取文档宽度。

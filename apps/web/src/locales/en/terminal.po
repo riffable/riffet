@@ -343,10 +343,6 @@ msgstr "Read-only"
 msgid "可用命令"
 msgstr "Available commands"
 
-#: src/app/terminal/TerminalChrome.tsx
-msgid "可输入"
-msgstr "Writable"
-
 #: src/app/terminal/TerminalView.tsx
 msgid "右"
 msgstr "Right"
@@ -530,6 +526,7 @@ msgstr "Plan mode on"
 msgid "已连接"
 msgstr "Connected"
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "已退出"
 msgstr "Exited"
@@ -758,10 +755,6 @@ msgstr "Cannot continue yet; check terminal or force stop"
 msgid "暂时无法读取当前会话的 MCP 状态"
 msgstr "MCP status is temporarily unavailable for this session"
 
-#: src/app/terminal/TerminalChrome.tsx
-msgid "更多操作"
-msgstr "More actions"
-
 #: src/app/terminal/NativeSession.tsx
 msgid "未命名会话"
 msgstr "Untitled session"
@@ -843,10 +836,6 @@ msgstr "Applying new settings…"
 #: src/app/terminal/TerminalChrome.tsx
 msgid "正在接管"
 msgstr "Taking over"
-
-#: src/app/terminal/TerminalChrome.tsx
-msgid "正在检查控制权"
-msgstr "Checking control status"
 
 #: src/app/terminal/TerminalChrome.tsx
 msgid "正在申请"
@@ -968,6 +957,7 @@ msgstr "Terminal exited"
 msgid "终端控制权或输入位置已变更，请重新粘贴。"
 msgstr "Terminal control or input position changed. Paste again."
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalPane.tsx
 msgid "终端操作"
 msgstr "Terminal actions"
@@ -1237,6 +1227,7 @@ msgstr "Reconnecting"
 msgid "附件"
 msgstr "Attachment"
 
+#: src/app/terminal/TerminalChrome.tsx
 #: src/app/terminal/TerminalView.tsx
 msgid "附件正在上传"
 msgstr "Uploading attachments"

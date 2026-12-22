@@ -10,7 +10,7 @@ export const WEB_DISPLAY_OPTIONS = {
   textSize: ['small', 'standard', 'large', 'extra-large'],
   density: ['compact', 'standard', 'relaxed'],
   cornerStyle: CORNER_STYLE_IDS,
-  terminalFontSize: [11, 12.5, 14, 16],
+  terminalFontSize: [11, 12.5, 13, 14, 16],
   minTerminalFontSize: 8,
   maxTerminalFontSize: 24,
   maxHorizontalPadding: 48,

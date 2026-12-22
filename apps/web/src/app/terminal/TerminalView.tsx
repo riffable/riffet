@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createPortal } from 'react-dom';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
@@ -9,13 +10,13 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
-import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalInfo, type TerminalServerMessage } from '@contracts';
+import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalClientMessage as ClientMessage, type TerminalInfo, type TerminalServerMessage } from '@contracts';
 import { Spinner } from '@/components/ui/controls';
 import { api, HttpError, openWebSocket, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
 import { sameRecord } from '@/lib/reconcile';
 import { confirmDialog } from '@/lib/dialogs';
-import { isTerminalThemeDark, pageTerminalAppearance, resolveTerminalContrastRatio, resolveTerminalFontFamily, terminalFont, terminalTheme } from '@/lib/terminal-theme';
+import { isTerminalThemeDark, pageTerminalAppearance, resolveTerminalContrastRatio, resolveTerminalFontFamily, terminalTheme } from '@/lib/terminal-theme';
 import { customThemeAnsi } from '@/lib/theme-library';
 import { useTheme } from '@/lib/theme';
 import { defaultDisplaySettings, getDisplaySettings, MAX_TERMINAL_FONT_SIZE, MIN_TERMINAL_FONT_SIZE, setDisplaySettings, useDisplaySettings, type TerminalMobileKeyId } from '@/lib/display-settings';
@@ -25,6 +26,7 @@ import { textOf } from '@/lib/errors';
 import { useStores } from '../state/stores';
 import { clipboardFiles, readUploadData, uploadName } from '../session/image-upload';
 import { attachmentMimeType, planIntake } from '../session/composerAttachmentIntake';
+import { canUseWebgl, disposeWebgl, trackTerminalPaint } from './terminal-renderer';
 import { attachSmoothScroll } from './smooth-scroll';
 import { trackCommandDecorations } from './command-decorations';
 import { trackCommandOutput, type ReadCommandOutput } from './command-output';
@@ -34,6 +36,7 @@ import { TerminalChrome, type TerminalConnectionState, type TerminalLeaseMessage
 import { computeSelectionAnchor, TerminalSelectionBar, type SelectionAnchor } from './TerminalSelectionBar';
 import { TerminalSearchBar, useTerminalSearch } from './TerminalSearchBar';
 import { decodeServerBinaryFrame, encodeInputFrame, encodePingFrame, encodePongFrame } from './wire';
+import { ASSEMBLY_MS, useLingering } from '../session/sessionLayout';
 import { matches } from '../shortcuts';
 
 async function handleClipboard(message: Extract<TerminalServerMessage, { type: 'clipboard' }>, isActive: () => boolean) {
@@ -74,14 +77,6 @@ function playTerminalBell(): void {
   } catch { /* Audio blocked or unsupported */ }
 }
 
-type ClientMessage =
-  | { type: 'claim'; clientId: string; takeover?: boolean }
-  | { type: 'input'; clientId: string; epoch: number; data: string }
-  | { type: 'paste'; clientId: string; epoch: number; data: string }
-  | { type: 'resize'; clientId: string; epoch: number; cols: number; rows: number }
-  | { type: 'ack'; chars: number }
-  | { type: 'release'; clientId: string; epoch: number };
-
 const createClientId = () => `web-${crypto.randomUUID?.() ?? Math.random().toString(36).slice(2)}`;
 /** Above the server's 2M allowance, so a client whose parser lags is reseeded by the server first. */
 const MAX_PENDING_TERMINAL_CHARS = TERMINAL_BUDGET.webPendingWriteChars;
@@ -92,17 +87,6 @@ const SOCKET_AWAY_MS = 20_000;
 
 /** How many conversations' last requested colours are remembered. */
 const REQUESTED_APPEARANCE_LIMIT = 6;
-/**
- * Capability-based WebGL2 check across desktop Chromium, Firefox, and Safari.
- * Touch / mobile WebViews keep the DOM renderer to respect tight GPU context limits and battery.
- */
-const useWebgl = () => !/CriOS|FxiOS|Android|Mobile/.test(navigator.userAgent)
-  && !window.matchMedia('(pointer: coarse)').matches
-  && typeof WebGL2RenderingContext !== 'undefined';
-
-function disposeWebgl(addon: WebglAddon): void {
-  try { addon.dispose(); } catch { /* xterm may already have disposed a lost renderer */ }
-}
 
 /**
  * xterm.js emits DECSET ?1004 focus-in (`ESC[I`) and focus-out (`ESC[O`) reports through `onData`
@@ -126,6 +110,7 @@ interface Props {
   onClose?: (terminal: TerminalInfo) => void;
   onError: (message: string) => void;
   toolbar?: boolean;
+  toolbarSlot?: HTMLElement | null;
   showTitle?: boolean;
   /** Leave the touch keyboard closed until the user interacts with the terminal surface. */
   autoFocus?: boolean;
@@ -140,7 +125,7 @@ interface Props {
   commandOutputRef?: Ref<ReadCommandOutput>;
 }
 
-export function TerminalView({ terminal, active, visible = true, onChanged, onClose, onError, toolbar = true, showTitle = true, autoFocus = true, floatingDots = false, className, actions, leading, onQuoteToChat, commandOutputRef }: Props) {
+export function TerminalView({ terminal, active, visible = true, onChanged, onClose, onError, toolbar = true, toolbarSlot, showTitle = true, autoFocus = true, floatingDots = false, className, actions, leading, onQuoteToChat, commandOutputRef }: Props) {
   const { t } = useLingui();
   // Key names are UI labels for the on-screen keyboard; the key data stays exactly as xterm expects.
   const space = t`空格`;
@@ -265,6 +250,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       setLastExitCode(terminal.lastExitCode);
     }
   }, [terminal.id, terminal.lastExitCode]);
+  // Only this socket knows which epoch it claimed. List updates can arrive out of order.
   const epochRef = useRef(terminal.epoch);
   const terminalStateRef = useRef(terminal.state);
   terminalStateRef.current = terminal.state;
@@ -282,7 +268,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const viewGenerationRef = useRef(0);
   const activeRef = useRef(active);
   activeRef.current = active;
-  const [atBottom, setAtBottom] = useState(true);
+  const [showBackToLive, setShowBackToLive] = useState(false);
   const [scrolledFromTop, setScrolledFromTop] = useState(false);
   const [verticalSlackShift, setVerticalSlackShift] = useState(0);
   const verticalPaddingRef = useRef(terminalPaddingVertical);
@@ -298,6 +284,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const [connection, setConnection] = useState<TerminalConnectionState>('connecting');
   const [leaseMessage, setLeaseMessage] = useState<TerminalLeaseMessage>('checking');
   const [hasControl, setHasControl] = useState(false);
+  const [painted, setPainted] = useState(false);
+  const loading = useLingering(!painted && terminal.state !== 'exited' && connection !== 'closed' && connection !== 'reconnecting', ASSEMBLY_MS);
   // Compare requests against the pane's own stream: the list copy can lag behind a colour change.
   const [streamAppearance, setStreamAppearance] = useState<{ value: TerminalInfo['appearance'] }>();
   const [agentPaneTitle, setAgentPaneTitle] = useState<{ id: string; title?: string }>();
@@ -334,9 +322,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     });
   }, [active, connection, terminal.id, terminal.state, appearance?.foreground, appearance?.background, themeId, resolved, revision, terminalColorScheme, terminalCustomScheme]);
 
-  useEffect(() => { epochRef.current = terminal.epoch; }, [terminal.epoch]);
   useEffect(() => { onChangedRef.current = onChanged; onErrorRef.current = onError; }, [onChanged, onError]);
-  useEffect(() => { controlRef.current = hasControl; }, [hasControl]);
   // Updating xterm's theme repaints in place, preserving the socket and scrollback.
   useEffect(() => {
     if (termRef.current) termRef.current.options.theme = palette;
@@ -484,7 +470,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       customGlyphs: true,
       rescaleOverlappingGlyphs: true,
       drawBoldTextInBrightColors: initial.drawBoldInBrightColors,
-      overviewRuler: { width: 8 },
+      overviewRuler: { width: 6 },
       macOptionIsMeta: initial.macOptionIsMeta,
       scrollOnUserInput: initial.scrollOnInput,
       cols: remoteSizeRef.current.cols,
@@ -564,7 +550,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         clearPromptMarkers();
         commandOutput.current?.reset();
         term.clear();
-        setAtBottom(true);
+        setShowBackToLive(false);
         setScrolledFromTop(false);
         return false;
       }
@@ -634,7 +620,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     });
     const syncScroll = () => {
       const { viewportY, baseY } = term.buffer.active;
-      setAtBottom(viewportY >= baseY);
+      setShowBackToLive(baseY - viewportY > 1);
       setScrolledFromTop(viewportY > 0);
       if (term.hasSelection()) syncSelection();
     };
@@ -665,7 +651,6 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     const host = hostRef.current;
     const resizeObserver = new ResizeObserver(() => fitCallbackRef.current());
     resizeObserver.observe(host);
-    requestAnimationFrame(() => fitCallbackRef.current());
     return () => {
       window.clearTimeout(copyTimer);
       window.clearTimeout(bellTimerRef.current);
@@ -779,21 +764,21 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       return cancelRefresh;
     }
     const ensureWebgl = () => {
-      if (!webglRef.current && useWebgl()) {
-        let webgl: WebglAddon | undefined;
-        try {
-          const addon = new WebglAddon();
-          webgl = addon;
-          addon.onContextLoss(() => {
-            if (webglRef.current !== addon) return;
-            detach();
-            if (visible) scheduleRefresh();
-          });
-          term.loadAddon(addon);
-          webglRef.current = addon;
-        } catch {
-          if (webgl) disposeWebgl(webgl);
-        }
+      if (webglRef.current) return;
+      let webgl: WebglAddon | undefined;
+      try {
+        if (!canUseWebgl()) return;
+        const addon = new WebglAddon();
+        webgl = addon;
+        addon.onContextLoss(() => {
+          if (webglRef.current !== addon) return;
+          detach();
+          if (visible) scheduleRefresh();
+        });
+        term.loadAddon(addon);
+        webglRef.current = addon;
+      } catch {
+        if (webgl) disposeWebgl(webgl);
       }
     };
     const onVisibilityChange = () => {
@@ -822,6 +807,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     viewGenerationRef.current += 1;
     let closed = false;
     let connectedOnce = false;
+    const paint = trackTerminalPaint(() => setPainted(true));
     let exited = terminalStateRef.current === 'exited';
     let socket: WebSocket | null = null;
     let watchdogTimer: number | undefined;
@@ -857,6 +843,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       const retiredStreams = new Set<string>();
       let sequence = -1;
       let listedState: TerminalInfo | undefined;
+      let initialClaim = true;
       socket = openWebSocket(terminalSocketUrl(terminal.id));
       socket.binaryType = 'arraybuffer';
       socketRef.current = socket;
@@ -879,7 +866,9 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         }
         pendingWriteCharsRef.current += data.length;
         if (seed) seedPending += data.length;
-        term.write(data, () => {
+        const tail = seed ? paint.queueHistory(term, data) : data;
+        term.write(tail, () => {
+          if (closed || termRef.current !== term) return;
           pendingWriteCharsRef.current = Math.max(0, pendingWriteCharsRef.current - data.length);
           if (seed) {
             seedPending -= data.length;
@@ -887,10 +876,11 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
               reseed = undefined;
               fitCallbackRef.current();
               if (seed.rowsFromBottom > 0) term.scrollToLine(Math.max(0, term.buffer.active.baseY - seed.rowsFromBottom));
-              setAtBottom(term.buffer.active.viewportY >= term.buffer.active.baseY);
+              setShowBackToLive(term.buffer.active.baseY - term.buffer.active.viewportY > 1);
               setScrolledFromTop(term.buffer.active.viewportY > 0);
             }
           } else if (terminalOptionsRef.current.scrollOnOutput) term.scrollToBottom();
+          if (!reseed) paint.complete(term);
           unacked += data.length;
           if (unacked >= TERMINAL_ACK_CHARS && socket?.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({ type: 'ack', chars: unacked } satisfies ClientMessage));
@@ -904,6 +894,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         streamId = nextStreamId;
         sequence = nextSeq;
         ready = true;
+        retryCount.current = 0;
         remoteSizeRef.current = { cols, rows };
         const term = termRef.current;
         if (term) {
@@ -926,13 +917,16 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         writeOutput(data);
       };
       socket.onopen = () => {
-        retryCount.current = 0;
         setConnection('connected');
         // Opening a terminal takes it over from a device left open elsewhere; a reconnect does not steal it back.
         userClaimRef.current = false;
-        socket?.send(JSON.stringify({ type: 'claim', clientId, ...(connectedOnce ? {} : { takeover: true }) } satisfies ClientMessage));
+        setLeaseMessage('checking');
+        // Include the measured grid before the server captures history. Older peers still
+        // report their original grid and get the usual resize after granting the lease.
+        const size = activeRef.current && hostRef.current?.clientWidth ? fitRef.current?.proposeDimensions() : undefined;
+        const grid = size && size.cols >= 2 && size.rows >= 2 && size.cols <= 1000 && size.rows <= 1000 ? size : undefined;
+        socket?.send(JSON.stringify({ type: 'claim', clientId, ...grid, ...(connectedOnce ? {} : { takeover: true }) } satisfies ClientMessage));
         connectedOnce = true;
-        requestAnimationFrame(() => fitCallbackRef.current());
       };
       socket.onmessage = (event) => {
         if (event.data instanceof ArrayBuffer) {
@@ -967,8 +961,10 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           setStreamAppearance(current => current && current.value?.foreground === next.appearance?.foreground && current.value?.background === next.appearance?.background
             ? current : { value: next.appearance });
           remoteSizeRef.current = { cols: next.cols, rows: next.rows };
-          if (next.kind === 'shell') onChangedRef.current(next);
-          else {
+          if (next.kind === 'shell') {
+            listedState = next;
+            onChangedRef.current(next);
+          } else {
             const { paneTitle, ...listed } = next;
             setAgentPaneTitle(current => current?.id === next.id && current.title === paneTitle ? current : { id: next.id, title: paneTitle });
             if (!listedState || !sameRecord(listedState, listed)) {
@@ -977,7 +973,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             }
           }
           const ownsControl = next.ownerId === clientId;
-          if (controlRef.current !== ownsControl) lastResizeRef.current = undefined;
+          if (controlRef.current !== ownsControl) lastResizeRef.current = ownsControl ? remoteSizeRef.current : undefined;
           controlRef.current = ownsControl;
           if (ownsControl) {
             const waiter = leaseWaiterRef.current;
@@ -989,9 +985,16 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             for (const item of pending) send({ type: item.paste ? 'paste' : 'input', clientId, epoch: next.epoch, data: item.data });
           }
           setHasControl(ownsControl);
-          setLeaseMessage(ownsControl ? 'control' : next.ownerId ? 'other-device' : 'readonly');
+          if (ownsControl) initialClaim = false;
+          if (!initialClaim) setLeaseMessage(ownsControl ? 'control' : next.ownerId ? 'other-device' : 'readonly');
           requestAnimationFrame(() => fitCallbackRef.current());
         } else if (message.type === 'error') {
+          // An opening failure can leave the socket alive without a stream to paint.
+          // A rejected claim, in contrast, still gets a read-only snapshot.
+          if (!ready && !listedState && !message.request) {
+            socket?.close();
+            return;
+          }
           // Only what the user did reports a failure (patterns §5.1). Resizes and the claim made on connecting
           // also fail while a terminal is being replaced; the next state, or the replacement, says what holds.
           const ownAction = message.request === 'input' || message.request === 'paste' || message.request === 'release'
@@ -1002,6 +1005,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           // A paste waiting for this claim reports the failure itself.
           const waiter = answersClaim ? leaseWaiterRef.current : undefined;
           if (answersClaim) {
+            initialClaim = false;
+            if (!ownAction) setLeaseMessage(listedState?.ownerId || message.code === 'TERMINAL_CONTROLLED' ? 'other-device' : 'readonly');
             userClaimRef.current = false;
             claimingRef.current = false;
             pendingInputRef.current = [];
@@ -1015,6 +1020,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           exited = true;
           clearWatchdog();
           setConnection('closed');
+          if (!ready) setPainted(true);
           const label = message.exitCode === undefined ? i18n._(msg`[进程已退出]`) : i18n._(msg`[进程已退出，退出码 ${message.exitCode}]`);
           termRef.current?.write(`\r\n\x1b[90m${label}\x1b[0m\r\n`);
         }
@@ -1080,6 +1086,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
     connect();
     return () => {
       closed = true;
+      paint.dispose();
       viewGenerationRef.current += 1;
       const waiter = leaseWaiterRef.current;
       if (waiter) { window.clearTimeout(waiter.timer); leaseWaiterRef.current = undefined; waiter.reject(new Error(i18n._(msg`终端已关闭`))); }
@@ -1141,7 +1148,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const backToLive = () => {
     const term = termRef.current;
     term?.scrollToBottom();
-    setAtBottom(true);
+    setShowBackToLive(false);
     setScrolledFromTop(Boolean(term && term.buffer.active.viewportY > 0));
   };
   const exportGridDiagnostics = async () => {
@@ -1168,8 +1175,6 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const displayTitle = paneTitle || terminal.foregroundCommand || terminal.title;
   const connectionLabel = { connecting: t`连接中`, connected: t`已连接`, reconnecting: t`重连中`, closed: t`已退出` }[connection];
   const appliedVerticalShift = Math.min(terminalPaddingVertical, verticalSlackShift);
-  const chromeInBar = toolbar && Boolean(leading || showTitle);
-  const chromeFloating = toolbar && !chromeInBar;
   const chromeElement = toolbar ? (
     <TerminalChrome
       terminal={terminal}
@@ -1213,7 +1218,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       }}
       className={cn('flex min-h-0 flex-1 flex-col bg-bg', className)} aria-label={t`${terminal.title} 终端`}
     >
-      {chromeInBar && chromeElement}
+      {toolbarSlot ? createPortal(chromeElement, toolbarSlot) : chromeElement}
       <div
         ref={surfaceRef}
         className={cn('relative min-h-0 flex-1 transition-shadow duration-150', bellFlash && 'ring-2 ring-inset ring-accent')}
@@ -1226,6 +1231,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           paddingRight: `${terminalPaddingHorizontal}px`,
         }}
       >
+        {loading && <div role="status" className="pointer-events-none absolute inset-0 grid place-items-center"><Spinner /></div>}
         {scrolledFromTop && (
           <div
             aria-hidden
@@ -1233,7 +1239,6 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             style={{ background: `linear-gradient(to bottom, ${palette.background}, transparent)` }}
           />
         )}
-        {chromeFloating && chromeElement}
         {searchOpen && visible && <TerminalSearchBar terminalId={terminal.id} {...searchBar} />}
         {selectionAnchor && active && visible && !searchOpen && !terminal.passwordInput && (
           <TerminalSelectionBar
@@ -1254,7 +1259,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             larger than this view); a one-finger vertical swipe is handled by the touch listeners above. */}
         <div className="h-full touch-pan-x overflow-auto overscroll-contain">
           <div
-            className={cn("h-full no-hover:[&_.xterm]:pointer-events-none", !hasControl && "min-w-max")}
+            className={cn("h-full no-hover:[&_.xterm]:pointer-events-none", !hasControl && leaseMessage !== 'checking' && "min-w-max")}
             onClick={() => termRef.current?.focus()}
             onContextMenu={(event) => {
               const term = termRef.current;
@@ -1271,7 +1276,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
               }
             }}
           >
-            <div ref={hostRef} className="h-full w-full" />
+            <div ref={hostRef} className={cn("h-full w-full", !painted && "opacity-0")} />
           </div>
         </div>
         {/* Without the toolbar, only states that need the reader's patience surface, over the grid. */}
@@ -1289,7 +1294,7 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
             {connection !== 'reconnecting' && terminal.passwordInput && <IconLock className="size-3.5 text-warning" />}
           </span>
         )}
-        {!atBottom && (
+        {showBackToLive && (
           <button
             type="button"
             onClick={backToLive}
