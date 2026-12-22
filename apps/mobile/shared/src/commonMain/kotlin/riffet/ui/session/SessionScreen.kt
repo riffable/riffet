@@ -384,7 +384,7 @@ fun SessionScreen(
     val presentation = rememberScrollSnapshot(
         listState = listState,
         scopeKey = listOf(presenter, current.id, activeFocus, findLanding?.request, latestJump, sendState.interrupting),
-        latest = { presentationFeed.value?.takeIf { it.sessionId == current.id }?.also { previous.presentation = it } ?: previous.presentation },
+        latest = { previous.retain(presentationFeed.value?.takeIf { it.sessionId == current.id }, cached = cachedAt != null) },
         publishWhileScrolling = { shown, next ->
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
@@ -1508,9 +1508,27 @@ private const val SLOW_TRANSCRIPT_MILLIS = 400L
  */
 internal class PreviousTimeline {
     var presentation: riffet.ui.timeline.TimelinePresentation? = null
+    var presentationLive: Boolean = false
     var grouping: TimelineGrouping? = null
     var layout: TimelineLayout? = null
     var ticks: List<TurnTick> = emptyList()
+
+    /**
+     * Keeps the last rendered snapshot while a session is covered or re-subscribing after popping
+     * back from a drilled-down session, preventing empty-loading flashes and stale-cache refolds.
+     */
+    fun retain(
+        incoming: riffet.ui.timeline.TimelinePresentation?,
+        cached: Boolean,
+    ): riffet.ui.timeline.TimelinePresentation? {
+        val prior = presentation
+        if (incoming == null) return prior
+        val hasPriorRows = prior != null && prior.loaded && prior.grouping.items.isNotEmpty()
+        if (hasPriorRows && (!incoming.loaded || (presentationLive && cached))) return prior
+        presentation = incoming
+        if (incoming.loaded && !cached) presentationLive = true
+        return incoming
+    }
 }
 
 /**
