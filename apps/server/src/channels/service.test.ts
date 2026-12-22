@@ -603,4 +603,74 @@ describe('channel core', () => {
     expect(withThought.answer).toBe('最终答复');
     expect(withThought.steps.some(step => step.kind === 'narration')).toBe(false);
   });
+
+  it('routes prefixes to separate session slots, continues active session on unprefixed follow-ups, and resets via /new', async () => {
+    const { store, project, team, channels, account, inbound, bind, message } = await boot();
+    const opsMember = await team.create({
+      name: '主机管家',
+      description: 'Host steward',
+      scope: { kind: 'project', projectIds: [project.id] },
+      target: { backendId: 'claude' },
+    });
+    await channels.updateAccount(account.id, {
+      rules: {
+        projectId: project.id,
+        handler: { kind: 'agent', backendId: 'claude' },
+        sessions: 'chat',
+        routes: [
+          { prefix: '/dev', handler: { kind: 'agent', backendId: 'codex' } },
+          { prefix: '/ops', handler: { kind: 'member', memberId: opsMember.id } },
+        ],
+      },
+    });
+    await bind();
+    const addr = { account: account.id, chatId: 'oc_route', chatType: 'p2p' as const, threadKey: 'root' };
+    const p2p = (id: string, text: string) => ({ ...message(id, text, 'ou_owner'), address: addr });
+
+    // 1. /dev opens a codex session and becomes active.
+    inbound(p2p('m1', '/dev 查这个 bug'));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const devSession = store.listSessions()[0]!;
+    expect(devSession.backendId).toBe('codex');
+    expect(store.listRuns(devSession.id)[0]?.prompt).toBe('查这个 bug');
+
+    // 2. Unprefixed follow-up continues the active /dev session instead of jumping back to default.
+    inbound(p2p('m2', '再看下日志'));
+    await vi.waitFor(() => expect(store.listRuns(devSession.id)).toHaveLength(2));
+    expect(store.listSessions()).toHaveLength(1);
+
+    // 3. /ops switches to a separate member session slot and becomes active.
+    inbound(p2p('m3', '/ops 看磁盘'));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(2));
+    const opsSession = store.listSessions().find(item => item.id !== devSession.id)!;
+    expect(opsSession.agentMemberId).toBe(opsMember.id);
+    expect(store.listRuns(opsSession.id)[0]?.prompt).toBe('看磁盘');
+
+    // 4. Unprefixed follow-up now continues /ops.
+    inbound(p2p('m4', '清理 /tmp'));
+    await vi.waitFor(() => expect(store.listRuns(opsSession.id)).toHaveLength(2));
+
+    // 5. /dev resumes its original session slot and activates it again.
+    inbound(p2p('m5', '/dev 修好了吗'));
+    await vi.waitFor(() => expect(store.listRuns(devSession.id)).toHaveLength(3));
+    expect(store.listSessions()).toHaveLength(2);
+
+    // 6. Plain /new clears the active (/dev) session; next unprefixed message starts fresh on default (claude),
+    // while /ops keeps its own slot intact.
+    inbound(p2p('m6', '/new'));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    inbound(p2p('m7', '默认问候'));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(3));
+    const defaultSession = store.listSessions().find(item => item.id !== devSession.id && item.id !== opsSession.id)!;
+    expect(defaultSession.backendId).toBe('claude');
+    expect(defaultSession.agentMemberId ?? null).toBeNull();
+
+    // 7. /ops still resumes its prior slot, and /ops /new resets only /ops.
+    inbound(p2p('m8', '/ops 再查一次'));
+    await vi.waitFor(() => expect(store.listRuns(opsSession.id)).toHaveLength(3));
+    inbound(p2p('m9', '/ops /new'));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    inbound(p2p('m10', '/ops 新排查'));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(4));
+  });
 });

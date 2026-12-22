@@ -45,19 +45,25 @@ const QUICK_BUTTONS = [
   { action: 'new', label: '新会话' },
 ] as const;
 
+export interface HelpRouteEntry { usage: string; description: string }
+
 /** The panel's content. */
-export function panelContent(): { sections: Array<{ title: string; commands: Array<{ usage: string; description: string }> }>; quick: Array<{ action: string; label: string }>; note: string } {
-  const sections = (['会话', '设置', '其他'] as const).map(title => ({
+export function panelContent(routes?: readonly HelpRouteEntry[]): { sections: Array<{ title: string; commands: Array<{ usage: string; description: string }> }>; quick: Array<{ action: string; label: string }>; note: string } {
+  const sections: Array<{ title: string; commands: Array<{ usage: string; description: string }> }> = (['会话', '设置', '其他'] as const).map(title => ({
     title,
     commands: COMMANDS.filter(command => command.section === title).map(({ usage, description }) => ({ usage, description })),
   }));
+  if (routes?.length) {
+    sections.unshift({ title: '触发路由', commands: routes.map(({ usage, description }) => ({ usage, description })) });
+  }
   return { sections, quick: QUICK_BUTTONS.map(button => ({ ...button })), note: PASS_THROUGH_NOTE };
 }
 
 /** A quick button's `action` as a command; anything else is not one. */
 export const commandOfAction = (action: string): ChannelCommand | undefined => QUICK_BUTTONS.find(button => button.action === action) ? { name: QUICK_BUTTONS.find(button => button.action === action)!.action } : undefined;
 
-export const helpText = (): string => [
+export const helpText = (routes?: readonly HelpRouteEntry[]): string => [
+  ...(routes?.length ? ['触发路由：', ...routes.map(route => `- \`${route.usage}\` ${route.description}`), ''] : []),
   ...COMMANDS.map(command => `- \`${command.usage}\` ${command.description}`),
   '',
   PASS_THROUGH_NOTE,

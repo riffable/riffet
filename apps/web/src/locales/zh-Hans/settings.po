@@ -160,6 +160,11 @@ msgstr "{0} 条"
 msgid "{0} 条生效"
 msgstr "{0} 条生效"
 
+#. placeholder {0}: rules.routes.length
+#: src/app/settings/channels/RulesFields.tsx
+msgid "{0} 条路由"
+msgstr "{0} 条路由"
+
 #. placeholder {0}: endpoint?.name
 #: src/app/settings/WebhooksSection.tsx
 msgid "{0} 的投递记录"
@@ -244,6 +249,10 @@ msgstr "{name} · 每日"
 #: src/app/settings/PreferencesSections.tsx
 msgid "{newlineKey} 换行；仅影响物理键盘，手机软键盘始终换行。"
 msgstr "{newlineKey} 换行；仅影响物理键盘，手机软键盘始终换行。"
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "{prefix} 为内置命令，请换一个前缀"
+msgstr "{prefix} 为内置命令，请换一个前缀"
 
 #: src/app/settings/VoiceInputSection.tsx
 msgid "{recognizer} · 不可用"
@@ -2671,6 +2680,18 @@ msgstr "前一个命令已占用"
 msgid "前往开启"
 msgstr "前往开启"
 
+#: src/app/settings/channels/RouteRules.tsx
+msgid "前缀 {prefix} 已存在"
+msgstr "前缀 {prefix} 已存在"
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "前缀不能包含空格"
+msgstr "前缀不能包含空格"
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "前缀最多 32 个字符"
+msgstr "前缀最多 32 个字符"
+
 #: src/app/settings/ConversationRulesSection.tsx
 msgid "副本"
 msgstr "副本"
@@ -3506,7 +3527,6 @@ msgid "团队只有两名前端"
 msgstr "团队只有两名前端"
 
 #: src/app/design/engineering/PluginsChapter.tsx
-#: src/app/settings/AgentModelField.tsx
 #: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/RuleConditionFields.tsx
 msgid "团队成员"
@@ -8072,6 +8092,7 @@ msgstr "混排、标点、截断、换行"
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/channels/RouteRules.tsx
 #: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/ProviderModelList.tsx
@@ -8757,6 +8778,11 @@ msgstr "移除后需要重新配对，这个浏览器会退出登录"
 #: src/app/settings/PushKeySection.tsx
 msgid "移除推送密钥？"
 msgstr "移除推送密钥？"
+
+#. placeholder {0}: route.prefix
+#: src/app/settings/channels/RouteRules.tsx
+msgid "移除路由 {0}"
+msgstr "移除路由 {0}"
 
 #: src/app/settings/ThemeCanvas.tsx
 msgid "移除颜色"
@@ -9685,6 +9711,10 @@ msgstr "解绑 {name}？"
 msgid "触发一次动作的控件。名称由文字或 Tip 给出，状态通过同一组参数表达。"
 msgstr "触发一次动作的控件。名称由文字或 Tip 给出，状态通过同一组参数表达。"
 
+#: src/app/settings/channels/RouteRules.tsx
+msgid "触发前缀"
+msgstr "触发前缀"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "触发时机"
 msgstr "触发时机"
@@ -9692,6 +9722,10 @@ msgstr "触发时机"
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "触发时机与 Prompt"
 msgstr "触发时机与 Prompt"
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "触发路由"
+msgstr "触发路由"
 
 #: src/app/design/android/ComponentChapter.tsx
 msgid "触摸屏上改用菜单或底部面板"
@@ -9982,6 +10016,10 @@ msgstr "请求被拒绝"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "请求速率"
 msgstr "请求速率"
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "请选择执行者"
+msgstr "请选择执行者"
 
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/surfaces/SessionChapter.tsx
@@ -10706,6 +10744,10 @@ msgstr "选择"
 #: src/app/settings/PushKeySection.tsx
 msgid "选择 .p8 文件"
 msgstr "选择 .p8 文件"
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "选择执行者"
+msgstr "选择执行者"
 
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "选择控件的选用"
@@ -11621,6 +11663,7 @@ msgstr "默认 14 像素、次级文字色；在按钮里用 text-current。"
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/channels/RouteRules.tsx
 #: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "默认 Agent"

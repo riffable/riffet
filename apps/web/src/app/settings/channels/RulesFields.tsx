@@ -11,6 +11,7 @@ import { DefaultApprovalSetting } from '../DefaultApprovalSetting';
 import { AgentModelField } from '../AgentModelField';
 import type { AgentModelValue } from '../../session/agentModelChoice';
 import { SettingsRow } from '../SettingsLayout';
+import { RouteRules } from './RouteRules';
 
 type Overrides = Partial<ChannelRules>;
 type Option<T extends string> = { value: T; label: string };
@@ -54,6 +55,7 @@ export function useChatSummary() {
     return [
       rules.projectId && (projects.find((item) => item.id === rules.projectId)?.name ?? rules.projectId),
       handlerLabel,
+      rules.routes?.length && t`${rules.routes.length} 条路由`,
       chat.chatType === 'group' && rules.trigger && label(labels.trigger, rules.trigger),
       rules.sessions && label(labels.sessions, rules.sessions),
       chat.chatType === 'p2p' && rules.access && access(rules.access),
@@ -173,6 +175,15 @@ export function RulesFields({ rules, inherited, chatType, busy, onPatch }: {
         onPatch({ handler: value ? { ...rest, permissionMode: value } : rest });
       }}
     />}
+    <RouteRules
+      routes={rules.routes}
+      inherited={inherited?.routes}
+      projectId={projectId}
+      backends={backends}
+      members={members}
+      busy={busy}
+      onSave={(routes) => onPatch({ routes })}
+    />
     {group && pick(t`群里何时回复`, 'trigger', labels.trigger)}
     {pick(t`会话`, 'sessions', labels.sessions)}
     {private_ && pick(t`私聊谁能用`, 'access', labels.access)}

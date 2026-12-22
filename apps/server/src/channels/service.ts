@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { AgentMember, NativeBackendCatalogEntry, NativeInteraction, NativeSessionInput, Project, Run } from '../../../../packages/contracts/src/index.js';
 import type {
-  ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRules, ChannelRulesPatch,
+  ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRoute, ChannelRules, ChannelRulesPatch,
   ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
 } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
@@ -9,7 +9,8 @@ import { resolveNativeSessionInput } from '../native/session-input.js';
 import { taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
 import { ChannelAccessRequests } from './access.js';
 import { ChannelBindings, accountRules, addressKeys, chatKey, effectiveRules, type StoredRules } from './bindings.js';
-import { commandOfAction, GUEST_COMMANDS, helpText, panelContent, parseCommand, REPLY, type ChannelCommand } from './commands.js';
+import { commandOfAction, GUEST_COMMANDS, helpText, panelContent, parseCommand, REPLY, type ChannelCommand, type HelpRouteEntry } from './commands.js';
+import { matchChannelRoute, routeSlotKey } from './routing.js';
 import { applyRulesPatch, ChannelRuleChecks } from './rules.js';
 import { ChannelIdentities } from './identity.js';
 import { isTerminalRun } from './projector.js';
@@ -279,11 +280,13 @@ export class ChannelService {
       if (!key.startsWith(`${account}:`) || (onlyKey && key !== onlyKey)) continue;
       if (Date.now() - entry.at >= HOLD_MS) { this.held.delete(key); continue; }
       const chat = this.bindings.chat(key);
-      if (!chat || !connection || 'problem' in this.resolve(entry.message, chat)) continue;
+      if (!chat || !connection) continue;
+      const routed = matchChannelRoute(entry.message.text, this.rulesOf(chat).routes);
+      if ('problem' in this.resolve(entry.message, chat, routed?.route)) continue;
       this.held.delete(key);
       // The rules that named a project may also have closed the chat to the person who wrote.
       if (!this.mayUse(account, entry.message.sender.id, chat)) continue;
-      void this.submit(entry.message, connection);
+      void this.submit(entry.message, connection, routed);
     }
   }
 
@@ -382,20 +385,26 @@ export class ChannelService {
     const guest = !this.identities.isBound(m.account, m.sender.id);
     // An approved request is replayed later; the chat may have been closed to guests since.
     if (guest && !this.mayUse(m.account, m.sender.id, chat)) return;
-    const conversation = this.bindings.conversation(m.address, this.rulesOf(chat).sessions === 'chat');
-    const parsed = parseCommand(m.text);
+    const rules = this.rulesOf(chat);
+    const flat = rules.sessions === 'chat';
+    const routed = matchChannelRoute(m.text, rules.routes);
+    const slot = routed ? routeSlotKey(routed.route) : undefined;
+    const conversation = this.bindings.conversation(m.address, flat, slot);
+    const textForCommand = routed ? routed.rest : m.text;
+    const parsed = textForCommand ? parseCommand(textForCommand) : undefined;
     const command = parsed && (!guest || GUEST_COMMANDS.has(parsed.name)) ? parsed : undefined;
-    if (command) { await this.command(command, m, chat, conversation?.sessionId, connection); return; }
-    if (!m.text.trim() && !m.attachments.length && !m.nested) return;
+    if (command) { await this.command(command, m, chat, conversation?.sessionId, connection, routed?.route); return; }
+    const effectiveText = routed ? routed.rest : m.text;
+    if (!effectiveText.trim() && !m.attachments.length && !m.nested) return;
     void connection.acknowledge(m.anchor, 'received').catch(() => undefined);
-    await this.submit(m, connection);
+    await this.submit(m, connection, routed);
   }
 
-  private async command(command: ChannelCommand, m: InboundMessage, chat: ChannelChat, sessionId: string | undefined, connection: ChannelConnection): Promise<void> {
+  private async command(command: ChannelCommand, m: InboundMessage, chat: ChannelChat, sessionId: string | undefined, connection: ChannelConnection, route?: ChannelRoute): Promise<void> {
     switch (command.name) {
       case 'bind': await this.reply(connection, m.address, m.anchor, REPLY.bound); return;
       case 'new': {
-        this.bindings.unbind(m.address, this.rulesOf(chat).sessions === 'chat');
+        this.bindings.unbind(m.address, this.rulesOf(chat).sessions === 'chat', route ? routeSlotKey(route) : undefined);
         await this.reply(connection, m.address, m.anchor, REPLY.newSession);
         return;
       }
@@ -405,21 +414,37 @@ export class ChannelService {
         catch (error) { await this.reply(connection, m.address, m.anchor, REPLY.failed(errorMessage(error))); }
         return;
       }
-      case 'status': await this.reply(connection, m.address, m.anchor, this.statusText(m, chat, sessionId)); return;
+      case 'status': await this.reply(connection, m.address, m.anchor, this.statusText(m, chat, sessionId, route)); return;
       case 'model': await this.models.askModel(m, sessionId, connection); return;
-      case 'help': await this.showHelp(m, connection); return;
+      case 'help': await this.showHelp(m, chat, connection); return;
     }
   }
 
-  private async showHelp(m: InboundMessage, connection: ChannelConnection): Promise<void> {
+  private helpRoutes(chat: ChannelChat): HelpRouteEntry[] {
+    return (this.rulesOf(chat).routes ?? []).map(route => ({
+      usage: route.prefix,
+      description: this.handlerLabel(route.handler),
+    }));
+  }
+
+  private handlerLabel(handler: ChannelHandler): string {
+    if (handler.kind === 'member') {
+      const member = this.deps.team?.()?.find(handler.memberId);
+      return member?.name ?? '成员不可用';
+    }
+    return handler.backendId ?? '默认 Agent';
+  }
+
+  private async showHelp(m: InboundMessage, chat: ChannelChat, connection: ChannelConnection): Promise<void> {
+    const routes = this.helpRoutes(chat);
     if (this.runtimes.get(m.account)?.provider?.capabilities.actions === 'none') {
-      await this.reply(connection, m.address, m.anchor, helpText());
+      await this.reply(connection, m.address, m.anchor, helpText(routes));
       return;
     }
     try {
       const ref = this.addRef({ kind: 'panel', account: m.account, address: m.address, anchor: m.anchor, at: Date.now() });
-      await connection.showPanel(m.address, { kind: 'command-panel', ref, ...panelContent() }, m.anchor);
-    } catch { await this.reply(connection, m.address, m.anchor, helpText()); }
+      await connection.showPanel(m.address, { kind: 'command-panel', ref, ...panelContent(routes) }, m.anchor);
+    } catch { await this.reply(connection, m.address, m.anchor, helpText(routes)); }
   }
 
   private pressCommand(a: InboundAction, entry: Extract<RefEntry, { kind: 'panel' }>): ActionReply {
@@ -436,13 +461,13 @@ export class ChannelService {
     return {};
   }
 
-  private statusText(m: InboundMessage, chat: ChannelChat, sessionId: string | undefined): string {
+  private statusText(m: InboundMessage, chat: ChannelChat, sessionId: string | undefined, route?: ChannelRoute): string {
     const lines: string[] = [];
     const rules = this.rulesOf(chat);
-    const plan = this.resolve(m, chat);
-    const member = rules.handler.kind === 'member' ? this.deps.team?.()?.find(rules.handler.memberId) : undefined;
-    lines.push(`承接：${rules.handler.kind === 'member' ? member?.name ?? '成员不可用' : rules.handler.backendId ?? '默认 Agent'}`);
-    const projectId = 'problem' in plan ? rules.projectId : plan.projectId;
+    const plan = this.resolve(m, chat, route);
+    const handler = route?.handler ?? rules.handler;
+    lines.push(`${route ? `路由 ${route.prefix} 承接` : '承接'}：${this.handlerLabel(handler)}`);
+    const projectId = 'problem' in plan ? (route?.projectId ?? rules.projectId) : plan.projectId;
     lines.push(`项目：${(projectId ? this.projectOf(projectId)?.name : undefined) ?? (!('problem' in plan) && plan.kind === 'member' && plan.workspace ? '新建任务目录' : '未选择')}`);
     if (sessionId) {
       try {
@@ -452,26 +477,28 @@ export class ChannelService {
         lines.push(`会话：${session.displayTitle ?? session.title}`, `状态：${phase === 'busy' ? '进行中' : phase === 'attention' ? '等待回答' : '空闲'}`, `模型：${[session.backendId, readableModel].filter(Boolean).join(' · ') || '默认'}`);
       } catch { lines.push('会话：已不存在'); }
     } else lines.push('会话：新消息会开新会话');
+    if (!route && rules.routes?.length) lines.push(`触发路由：${rules.routes.map(item => `${item.prefix}→${this.handlerLabel(item.handler)}`).join('，')}`);
     if (chat.chatType === 'group') lines.push(rules.sessions === 'chat' ? '整群共用一个会话' : '按话题分会话');
     return lines.join('\n');
   }
 
   private projectOf(id: string): Project | undefined { try { return this.deps.store.getProject(id); } catch { return undefined; } }
 
-  /** Where this message runs and who takes it, by the chat's rules; `problem` says what is missing. */
-  private resolve(m: InboundMessage, chat: ChannelChat): Resolution {
+  /** Where this message runs and who takes it, by the chat's rules (or a matched trigger route); `problem` says what is missing. */
+  private resolve(m: InboundMessage, chat: ChannelChat, route?: ChannelRoute): Resolution {
     const rules = this.rulesOf(chat);
-    if (rules.handler.kind === 'agent') {
-      const project = rules.projectId ? this.projectOf(rules.projectId) : undefined;
-      return project && !project.archivedAt && !project.system ? { kind: 'agent', projectId: project.id, handler: rules.handler } : { problem: 'project' };
+    const handler = route?.handler ?? rules.handler;
+    const ruleProjectId = route?.projectId ?? rules.projectId;
+    if (handler.kind === 'agent') {
+      const project = ruleProjectId ? this.projectOf(ruleProjectId) : undefined;
+      return project && !project.archivedAt && !project.system ? { kind: 'agent', projectId: project.id, handler } : { problem: 'project' };
     }
-    const handler = rules.handler;
     const member = this.deps.team?.()?.find(handler.memberId);
     if (!member || member.archivedAt) return { problem: 'handler' };
     // Only the bound person's own private chat is a private context; a group, or anyone else, sees none of the member's memory.
     const priv = m.address.chatType === 'p2p' && this.identities.isBound(m.account, m.sender.id);
     if (member.scope.kind === 'project') {
-      const projectId = rules.projectId && this.checks.inScope(member.scope.projectIds ?? [], rules.projectId) ? rules.projectId : member.projectId;
+      const projectId = ruleProjectId && this.checks.inScope(member.scope.projectIds ?? [], ruleProjectId) ? ruleProjectId : member.projectId;
       const project = this.projectOf(projectId);
       return project && !project.archivedAt ? { kind: 'member', member, handler, projectId, workspace: false, private: priv } : { problem: 'project' };
     }
@@ -480,10 +507,10 @@ export class ChannelService {
     return home && !home.archivedAt ? { kind: 'member', member, handler, projectId: home.id, workspace: false, private: true } : { problem: 'handler' };
   }
 
-  private submit(m: InboundMessage, connection: ChannelConnection): Promise<void> {
+  private submit(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }): Promise<void> {
     const chat = this.bindings.chat(chatKey(m.account, m.address.chatId));
     const key = addressKeys(m.address, chat ? this.rulesOf(chat).sessions === 'chat' : false)[0]!;
-    const next = (this.submits.get(key) ?? Promise.resolve()).then(() => this.submitNow(m, connection));
+    const next = (this.submits.get(key) ?? Promise.resolve()).then(() => this.submitNow(m, connection, routed));
     this.submits.set(key, next);
     void next.finally(() => { if (this.submits.get(key) === next) this.submits.delete(key); });
     return next;
@@ -509,15 +536,16 @@ export class ChannelService {
     );
   }
 
-  private async submitNow(m: InboundMessage, connection: ChannelConnection): Promise<void> {
+  private async submitNow(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }): Promise<void> {
     const { store, dispatch, nativeBackends, sessionCommands, taskWorkspaces } = this.deps;
     let created: string | undefined;
     let flat = false;
+    const slot = routed ? routeSlotKey(routed.route) : undefined;
     try {
       const chat = this.bindings.chat(chatKey(m.account, m.address.chatId))!;
       flat = this.rulesOf(chat).sessions === 'chat';
-      const plan = this.resolve(m, chat);
-      const existing = this.bindings.conversation(m.address, flat);
+      const plan = this.resolve(m, chat, routed?.route);
+      const existing = this.bindings.conversation(m.address, flat, slot);
       let session = existing ? (() => { try { return store.getSession(existing.sessionId); } catch { return undefined; } })() : undefined;
       // The last message the conversation admitted, read before this one becomes the anchor.
       let previous = session && existing?.anchorMessageId ? { id: existing.anchorMessageId, ...(existing.anchorAt ? { at: existing.anchorAt } : {}) } : undefined;
@@ -528,7 +556,8 @@ export class ChannelService {
       const projectId = session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined);
       // The sender's own attachments must all arrive; a file read from the chat is left out if it fails.
       const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
-      const input = { text: promptOf(m.text, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [] };
+      const bodyText = routed ? routed.rest : m.text;
+      const input = { text: promptOf(bodyText, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [] };
       this.anchors.set(m.messageId, m.anchor);
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');
@@ -536,7 +565,7 @@ export class ChannelService {
         // Only the bound person's own private chat is private; anywhere else others read the replies or write the prompts.
         const shared = !(m.address.chatType === 'p2p' && this.identities.isBound(m.account, m.sender.id));
         const origin = { kind: 'channel' as const, channel: { kind: this.accounts.account(m.account).kind, account: m.account, chatId: m.address.chatId, ...(shared ? { audience: 'public' as const } : {}) } };
-        this.bindings.bind(m.address, flat, sessionId, anchor);
+        this.bindings.bind(m.address, flat, sessionId, anchor, slot);
         created = sessionId;
         let run: Run;
         if (plan.kind === 'member' && plan.workspace) {
@@ -552,7 +581,9 @@ export class ChannelService {
         dispatch.kick();
         this.turnTracker.track(run);
       } else {
-        this.bindings.setAnchor(session.id, m.address.chatId, anchor);
+        // Switching via a route prefix also activates that route's session for subsequent unprefixed follow-ups.
+        if (slot) this.bindings.bind(m.address, flat, session.id, anchor, slot);
+        else this.bindings.setAnchor(session.id, m.address.chatId, anchor);
         const found = store.findRunByCommand(session.id, m.messageId);
         const run = found ? store.acceptNativeRun(session.id, m.messageId, input, found.native!.config) : (() => {
           sessionCommands.admit(session!);
@@ -565,7 +596,7 @@ export class ChannelService {
       this.changed();
     } catch (error) {
       this.anchors.delete(m.messageId);
-      if (created) this.bindings.unbind(m.address, flat);
+      if (created) this.bindings.unbind(m.address, flat, slot);
       void connection.acknowledge(m.anchor, 'failed').catch(() => undefined);
       await this.reply(connection, m.address, m.anchor, REPLY.failed(error instanceof AppError && error.statusCode < 500 ? error.message : '服务暂时不可用'));
     }

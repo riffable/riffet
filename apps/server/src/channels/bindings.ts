@@ -1,6 +1,7 @@
 import type { ChannelCardOptions, ChannelChat, ChannelGrant, ChannelHandler, ChannelKind, ChannelRules } from '../../../../packages/contracts/src/channels.js';
 import type { Project } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { mergeChannelRoutes } from './routing.js';
 import type { ChannelAddress, SurfaceState } from './types.js';
 
 /*
@@ -58,11 +59,12 @@ export function accountRules(account: Pick<StoredAccount, 'rules' | 'card' | 'de
   return { ...baseRules(), ...definedOnly(rest), card: mergeCard(card) };
 }
 
-/** The rules of a chat of this bot: the chat's overrides over the bot's; the card field by field. */
+/** The rules of a chat of this bot: the chat's overrides over the bot's; the card field by field, routes merged by prefix. */
 export function effectiveRules(account: Pick<StoredAccount, 'rules' | 'card' | 'defaultProjectId'>, chat?: Pick<ChannelChat, 'rules'>): ChannelRules {
   const base = accountRules(account);
-  const { card, ...rest } = (chat?.rules ?? {}) as StoredRules;
-  return { ...base, ...definedOnly(rest), card: mergeCard(accountStoredRules(account).card, card) };
+  const { card, routes: chatRoutes, ...rest } = (chat?.rules ?? {}) as StoredRules;
+  const routes = mergeChannelRoutes(base.routes, chatRoutes);
+  return { ...base, ...definedOnly(rest), ...(routes.length ? { routes } : {}), card: mergeCard(accountStoredRules(account).card, card) };
 }
 
 export interface StoredAccount {
@@ -133,10 +135,11 @@ export const channelKind = (kind: string): ChannelKind => Object.hasOwn(LEGACY_K
 export const chatKey = (account: string, chatId: string) => `${account}:${chatId}`;
 
 /** The keys one conversation is known by: its address, and every alias the platform may name the thread by. */
-export function addressKeys(address: ChannelAddress, flat: boolean): string[] {
+export function addressKeys(address: ChannelAddress, flat: boolean, slot?: string): string[] {
   const base = chatKey(address.account, address.chatId);
-  if (flat) return [`${base}:*`];
-  return [...new Set([address.threadKey ?? '*', ...(address.aliases ?? [])])].map(key => `${base}:${key}`);
+  const suffix = slot ? `:route:${slot}` : '';
+  if (flat) return [`${base}:*${suffix}`];
+  return [...new Set([address.threadKey ?? '*', ...(address.aliases ?? [])])].map(key => `${base}:${key}${suffix}`);
 }
 
 export class ChannelBindings {
@@ -296,18 +299,21 @@ export class ChannelBindings {
 
   conversations(): StoredConversation[] { return Object.values(this.read<StoredConversation>('conversations')); }
   /** The conversation any key of the address names; the keys it was missing are written, so the next lookup hits either. */
-  conversation(address: ChannelAddress, flat: boolean): StoredConversation | undefined {
-    const keys = addressKeys(address, flat);
+  conversation(address: ChannelAddress, flat: boolean, slot?: string): StoredConversation | undefined {
+    const keys = addressKeys(address, flat, slot);
     const all = this.read<StoredConversation>('conversations');
     const hit = keys.map(key => all[key]).find(value => value !== undefined);
     if (hit && keys.some(key => all[key] === undefined)) { for (const key of keys) all[key] ??= hit; this.write('conversations', all); }
     return hit;
   }
-  bind(address: ChannelAddress, flat: boolean, sessionId: string, anchor?: AnchorInput): void {
+  bind(address: ChannelAddress, flat: boolean, sessionId: string, anchor?: AnchorInput, slot?: string): void {
     const all = this.read<StoredConversation>('conversations');
     const { aliases: _aliases, chatName: _chatName, ...primary } = address;
     const kept = anchor ? { anchorMessageId: anchor.messageId, ...(anchor.at ? { anchorAt: anchor.at } : {}), ...(anchor.threadId ? { threadId: anchor.threadId } : {}) } : {};
-    for (const key of addressKeys(address, flat)) all[key] = { sessionId, address: primary, ...kept };
+    const entry: StoredConversation = { sessionId, address: primary, ...kept };
+    // Always point the active conversation slot here so unprefixed follow-ups continue this session.
+    for (const key of addressKeys(address, flat)) all[key] = entry;
+    if (slot) for (const key of addressKeys(address, flat, slot)) all[key] = entry;
     this.write('conversations', all);
   }
   /**
@@ -327,11 +333,11 @@ export class ChannelBindings {
     }
     if (changed) this.write('conversations', all);
   }
-  unbind(address: ChannelAddress, flat: boolean): void {
+  unbind(address: ChannelAddress, flat: boolean, slot?: string): void {
     const all = this.read<StoredConversation>('conversations');
-    const hit = this.conversation(address, flat);
-    for (const key of addressKeys(address, flat)) delete all[key];
-    // The aliases a later turn added under another key still name the same conversation.
+    const hit = this.conversation(address, flat, slot);
+    for (const key of addressKeys(address, flat, slot)) delete all[key];
+    // The aliases and matching route/active slot pointing to the same conversation in this chat are cleared together.
     if (hit) for (const [key, value] of Object.entries(all)) if (value.sessionId === hit.sessionId && value.address.chatId === address.chatId) delete all[key];
     this.write('conversations', all);
   }

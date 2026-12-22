@@ -1,7 +1,8 @@
-import type { ChannelAccess, ChannelAgentChoice, ChannelChat, ChannelHandler, ChannelRulesPatch, ChannelSessions, ChannelTrigger } from '../../../../packages/contracts/src/channels.js';
+import type { ChannelAccess, ChannelAgentChoice, ChannelChat, ChannelHandler, ChannelRoute, ChannelRulesPatch, ChannelSessions, ChannelTrigger } from '../../../../packages/contracts/src/channels.js';
 import { isNativeBackendId } from '../backends/registry.js';
 import { AppError } from '../errors.js';
 import { effectiveRules, mergeCardPatch, type CardPatch, type StoredAccount, type StoredRules } from './bindings.js';
+import { MAX_CHANNEL_ROUTES, routePrefixKey, validateRoutePrefix } from './routing.js';
 import type { ChannelSharedState } from './shared.js';
 
 /*
@@ -33,7 +34,7 @@ export function validCard(value: unknown): CardPatch {
 const TRIGGERS: readonly ChannelTrigger[] = ['mention', 'topic', 'ambient', 'all'];
 const SESSIONS: readonly ChannelSessions[] = ['topic', 'chat'];
 const ACCESS: readonly ChannelAccess[] = ['owners', 'request', 'open'];
-const RULE_KEYS = ['projectId', 'handler', 'trigger', 'sessions', 'access', 'groupAccess', 'card'] as const;
+const RULE_KEYS = ['projectId', 'handler', 'routes', 'trigger', 'sessions', 'access', 'groupAccess', 'card'] as const;
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], name: string): T {
   if (typeof value !== 'string' || !allowed.includes(value as T)) throw new AppError('INVALID_CHANNEL_RULES', `${name} is invalid`);
@@ -68,6 +69,25 @@ function readChoice(item: Record<string, unknown>): ChannelAgentChoice {
   return out;
 }
 
+function readRoutes(value: unknown): ChannelRoute[] | undefined {
+  if (!Array.isArray(value)) throw new AppError('INVALID_CHANNEL_RULES', 'routes must be an array');
+  if (value.length > MAX_CHANNEL_ROUTES) throw new AppError('INVALID_CHANNEL_RULES', `Use at most ${MAX_CHANNEL_ROUTES} trigger routes`);
+  const seen = new Set<string>();
+  const out: ChannelRoute[] = [];
+  for (const raw of value) {
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new AppError('INVALID_CHANNEL_RULES', 'route is invalid');
+    const item = raw as Record<string, unknown>;
+    const prefix = validateRoutePrefix(item.prefix);
+    const key = routePrefixKey(prefix);
+    if (seen.has(key)) throw new AppError('INVALID_CHANNEL_RULES', `Duplicate route prefix "${prefix}"`);
+    seen.add(key);
+    const handler = readHandler(item.handler);
+    const projectId = optionalText(item.projectId, 'route.projectId');
+    out.push({ prefix, handler, ...(projectId ? { projectId } : {}) });
+  }
+  return out.length ? out : undefined;
+}
+
 /** `current` with `patch` applied; `null` puts a key back (a bot: its default, a chat: the bot's value). Nothing is checked against the store here. */
 export function applyRulesPatch(current: StoredRules, patch: ChannelRulesPatch | undefined): { next: StoredRules; touched: Set<string> } {
   const touched = new Set<string>();
@@ -79,10 +99,15 @@ export function applyRulesPatch(current: StoredRules, patch: ChannelRulesPatch |
     const value = (patch as Record<string, unknown>)[key];
     if (value === undefined) return;
     touched.add(key);
-    if (value === null || value === '') delete next[key]; else next[key] = read(value);
+    if (value === null || value === '') delete next[key];
+    else {
+      const parsed = read(value);
+      if (parsed === undefined) delete next[key]; else next[key] = parsed;
+    }
   };
   put('projectId', value => optionalText(value, 'projectId'));
   put('handler', readHandler);
+  put('routes', readRoutes);
   put('trigger', value => oneOf(value, TRIGGERS, 'trigger'));
   put('sessions', value => oneOf(value, SESSIONS, 'sessions'));
   put('access', value => oneOf(value, ACCESS, 'access'));
@@ -110,12 +135,20 @@ export class ChannelRuleChecks {
   /** Checks what a save of `next` names; only what the patch touched is checked, so an old rule that went stale does not block an unrelated edit. */
   validate(next: StoredRules, touched: ReadonlySet<string>): void {
     if (touched.has('projectId') && next.projectId) this.requireProject(next.projectId);
-    if (!touched.has('handler') && !touched.has('projectId')) return;
-    const handler = next.handler;
+    if (touched.has('handler') || touched.has('projectId')) this.validateHandler(next.handler, next.projectId);
+    if (touched.has('routes')) {
+      for (const route of next.routes ?? []) {
+        if (route.projectId) this.requireProject(route.projectId);
+        this.validateHandler(route.handler, route.projectId ?? next.projectId);
+      }
+    }
+  }
+
+  private validateHandler(handler: ChannelHandler | undefined, projectId: string | undefined): void {
     if (handler?.kind !== 'member') return;
     const member = this.state.deps.team?.()?.find(handler.memberId);
     if (!member || member.archivedAt) throw new AppError('TEAM_MEMBER_NOT_FOUND', 'Choose a team member who is not archived', 409);
-    if (member.scope.kind === 'project' && next.projectId && !this.inScope(member.scope.projectIds ?? [], next.projectId)) {
+    if (member.scope.kind === 'project' && projectId && !this.inScope(member.scope.projectIds ?? [], projectId)) {
       throw new AppError('INVALID_PROJECT', "Project is outside this team member's scope", 409);
     }
   }

@@ -158,6 +158,11 @@ msgstr ""
 msgid "{0} 条生效"
 msgstr ""
 
+#. placeholder {0}: rules.routes.length
+#: src/app/settings/channels/RulesFields.tsx
+msgid "{0} 条路由"
+msgstr ""
+
 #. placeholder {0}: endpoint?.name
 #: src/app/settings/WebhooksSection.tsx
 msgid "{0} 的投递记录"
@@ -241,6 +246,10 @@ msgstr ""
 
 #: src/app/settings/PreferencesSections.tsx
 msgid "{newlineKey} 换行；仅影响物理键盘，手机软键盘始终换行。"
+msgstr ""
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "{prefix} 为内置命令，请换一个前缀"
 msgstr ""
 
 #: src/app/settings/VoiceInputSection.tsx
@@ -2669,6 +2678,18 @@ msgstr ""
 msgid "前往开启"
 msgstr ""
 
+#: src/app/settings/channels/RouteRules.tsx
+msgid "前缀 {prefix} 已存在"
+msgstr ""
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "前缀不能包含空格"
+msgstr ""
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "前缀最多 32 个字符"
+msgstr ""
+
 #: src/app/settings/ConversationRulesSection.tsx
 msgid "副本"
 msgstr ""
@@ -3504,7 +3525,6 @@ msgid "团队只有两名前端"
 msgstr ""
 
 #: src/app/design/engineering/PluginsChapter.tsx
-#: src/app/settings/AgentModelField.tsx
 #: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/RuleConditionFields.tsx
 msgid "团队成员"
@@ -8068,6 +8088,7 @@ msgstr ""
 #: src/app/design/surfaces/SessionChapter.tsx
 #: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/channels/BotDetail.tsx
+#: src/app/settings/channels/RouteRules.tsx
 #: src/app/settings/ChannelsSection.tsx
 #: src/app/settings/ConversationRulesSection.tsx
 #: src/app/settings/ProviderModelList.tsx
@@ -8752,6 +8773,11 @@ msgstr ""
 
 #: src/app/settings/PushKeySection.tsx
 msgid "移除推送密钥？"
+msgstr ""
+
+#. placeholder {0}: route.prefix
+#: src/app/settings/channels/RouteRules.tsx
+msgid "移除路由 {0}"
 msgstr ""
 
 #: src/app/settings/ThemeCanvas.tsx
@@ -9681,12 +9707,20 @@ msgstr ""
 msgid "触发一次动作的控件。名称由文字或 Tip 给出，状态通过同一组参数表达。"
 msgstr ""
 
+#: src/app/settings/channels/RouteRules.tsx
+msgid "触发前缀"
+msgstr ""
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "触发时机"
 msgstr ""
 
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "触发时机与 Prompt"
+msgstr ""
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "触发路由"
 msgstr ""
 
 #: src/app/design/android/ComponentChapter.tsx
@@ -9977,6 +10011,10 @@ msgstr ""
 
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "请求速率"
+msgstr ""
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "请选择执行者"
 msgstr ""
 
 #: src/app/design/foundations/ContentChapter.tsx
@@ -10701,6 +10739,10 @@ msgstr ""
 
 #: src/app/settings/PushKeySection.tsx
 msgid "选择 .p8 文件"
+msgstr ""
+
+#: src/app/settings/channels/RouteRules.tsx
+msgid "选择执行者"
 msgstr ""
 
 #: src/app/design/patterns/SelectionChapter.tsx
@@ -11617,6 +11659,7 @@ msgstr ""
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 #: src/app/settings/AgentSettingsSection.tsx
+#: src/app/settings/channels/RouteRules.tsx
 #: src/app/settings/channels/RulesFields.tsx
 #: src/app/settings/WorkItemSettingsSection.tsx
 msgid "默认 Agent"

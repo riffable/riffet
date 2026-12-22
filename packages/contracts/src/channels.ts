@@ -100,6 +100,14 @@ export type ChannelHandler =
   | ({ kind: 'agent' } & ChannelAgentChoice)
   | ({ kind: 'member'; memberId: string } & ChannelAgentChoice);
 
+/** A prefix-triggered route: messages starting with `prefix` go to `handler` (and optional `projectId`). */
+export interface ChannelRoute {
+  prefix: string;
+  handler: ChannelHandler;
+  /** Optional project override; when omitted, inherits the chat or bot default project. */
+  projectId?: string;
+}
+
 /**
  * How a bot handles a chat. The bot holds a complete set (`ChannelAccountInfo.rules`); a chat overrides some
  * (`ChannelChat.rules`), the rest follows the bot. A conversation keeps what was resolved when it was created.
@@ -108,6 +116,8 @@ export interface ChannelRules {
   /** Where the conversation runs; not needed when the handler is a personal or global member. */
   projectId?: string;
   handler: ChannelHandler;
+  /** Prefix-triggered routes; chat routes merge over the bot's by normalized prefix. */
+  routes?: ChannelRoute[];
   /** Groups only. */
   trigger: ChannelTrigger;
   sessions: ChannelSessions;
