@@ -1,5 +1,6 @@
 import type { Attachment, CapabilityReport, CommandResult, ConfigFile, ExtensionActionRequest, ExtensionActionResult, ExtensionCreateTarget, ExtensionItem, ExtensionKind, ExtensionManagementCapabilities, ExtensionRuntimeReport, ExternalSessionSource, GatewayProtocol, LoadedExtensions, ModelInfo, NativeActivity, NativeBackendCapabilities, NativeBackendId, NativeBackendUsage, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeJob, NativeModelApiProtocol, NativeRunConfig, NativeRunInput, NativeRuntimeActionRequest, NativeSlashItem, NativeStatus, NativeStopRequest, NativeStreamMessage, NativeTurnTarget, NativeWorkbenchEvent, Project, RunMetrics, Session, ShareModelInfo, ShareSelection, ShareTurn, SyncLane, TerminalAppearance, TerminalInfo, TextParams } from '@riffet/contracts';
 import type { RecordedUsageObservation, UsageObservation } from './kit/stats.js';
+import type { ApprovalSurfaceSpec } from './kit/approval-surface.js';
 import type { SurfaceReading } from './kit/surface.js';
 import type { TerminalSurfaceFrame, TerminalWriteReceipt } from './kit/surface-grid.js';
 import type { SurfaceWatchOptions } from './kit/surface-session.js';
@@ -775,6 +776,13 @@ export interface AgentBackend {
     releasePrewarm?(host: AgentHost, claimId: string): Promise<void>;
     /** Whether a screen that shows no dialog has the Agent back at its own prompt, which completes a dialog answer (`host.dialogs`) at once. */
     settledScreen?(screen: string): boolean;
+    /**
+     * Declarative wording markers for this family's tall/batched approval surfaces. The kernel's
+     * shape parser stays vendor-neutral; the driver supplies its own titles, batch header and hints
+     * so scrollback recovery and post-answer handling read this Agent's cards. Absent for backends
+     * whose decision surfaces need only the generic shape parser.
+     */
+    approvalSurface?: ApprovalSurfaceSpec;
     /** Whether a dialog recognised on the Agent's screen is backed by something it waits on; every dialog is accepted when absent. */
     endorsesScreenDialog?(host: AgentHost, context: AgentContext, dialog: NativeInteraction): boolean;
     /** The session's status now, read synchronously at every publish; the last one `emit` carried when absent. */
