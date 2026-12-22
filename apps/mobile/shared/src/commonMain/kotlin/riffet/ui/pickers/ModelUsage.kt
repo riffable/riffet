@@ -46,12 +46,13 @@ import riffet.ui.timeline.platformUtcOffsetMillis
 
 /** A model's quota and load, as short figures after its name; nothing when neither was reported. */
 @Composable
-internal fun ModelStatusTags(status: ModelStatus?) {
+internal fun ModelStatusTags(status: ModelStatus?, catalogRate: Double? = null) {
     val metrics = LocalInterfaceStyle.current.metrics
-    if (status == null) return
+    val rate = formatCostMultiplier(status?.costMultiplier) ?: formatCostMultiplier(catalogRate)
+    if (status == null && rate == null) return
     val colors = LocalRiffetColors.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 2)) {
-        status.quota?.let { quota ->
+        status?.quota?.let { quota ->
             QuotaTag(quotaLabel(quota), when {
                 quota.depleted -> colors.danger
                 quota.remaining == null && remainingPercent(quota.usedPercent) < LOW_QUOTA_LEFT -> colors.warning
@@ -60,18 +61,19 @@ internal fun ModelStatusTags(status: ModelStatus?) {
         }
         // The daily allowance is its own window: a depleted daily quota lowers priority while the
         // shared weekly quota above can still have room.
-        status.dailyQuota?.let { daily ->
+        status?.dailyQuota?.let { daily ->
             QuotaTag(dailyQuotaLabel(daily), colors.fg3)
             if (daily.depleted) QuotaTag(dailyQuotaLowPriorityLabel(), colors.fg3)
         }
-        if (quotaUnavailable(status)) QuotaTag(quotaUnavailableLabel(), colors.fg3)
-        status.loadPercent?.let { load ->
+        if (status != null && quotaUnavailable(status)) QuotaTag(quotaUnavailableLabel(), colors.fg3)
+        status?.loadPercent?.let { load ->
             QuotaTag("Load $load%", when (loadTone(load)) {
                 LoadTone.DANGER -> colors.danger
                 LoadTone.WARNING -> colors.warning
                 LoadTone.MUTED -> colors.fg3
             })
         }
+        if (rate != null) QuotaTag(rate, colors.fg3)
     }
 }
 
@@ -82,8 +84,8 @@ private fun QuotaTag(text: String, color: androidx.compose.ui.graphics.Color) {
 
 /**
  * The account's quota as one weak surface over the panel's parameters: one row per metered window
- * showing name, reset time and remaining share; credits are shown only when no metered window is
- * reported. Fixed at the bottom, not with the models: it belongs to the provider as a whole.
+ * showing name, reset time and remaining share, with the provider's amount and supplemental
+ * balance when known. Fixed at the bottom with the provider's settings.
  */
 @Composable
 internal fun AccountQuotaStrip(account: AccountUsage, modifier: Modifier = Modifier) {
@@ -132,6 +134,19 @@ internal fun AccountQuotaStrip(account: AccountUsage, modifier: Modifier = Modif
                         textAlign = TextAlign.End,
                         modifier = Modifier.widthIn(min = 34.dp),
                     )
+                }
+                formatWindowAmount(window.amount)?.let {
+                    Text(it, style = typography.caption.copy(fontFeatureSettings = "tnum"), color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            accountCreditsLabel(account)?.let { label ->
+                Row(
+                    Modifier.fillMaxWidth().semantics(mergeDescendants = true) {},
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(stringResource(Res.string.pmodel_balance), style = typography.caption, color = colors.fg3, maxLines = 1)
+                    Text(label, style = typography.caption.copy(fontFeatureSettings = "tnum"), color = colors.fg2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

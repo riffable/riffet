@@ -11,7 +11,7 @@ import { invalidateMuxProbe, probeMux } from '../terminal/mux-bin.js';
 import { fixedProtocolMessage, type NativeProfileSettingsRules, sameNativeProfileKeyTarget, validateNativeModelApiProtocol, validateNativeModelSource, validateNativeProfileEndpoint } from '../settings/index.js';
 import { piProviderModels } from './pi/provider.js';
 import { fetchGatewayModels } from './shared/gateway-models.js';
-import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, modelSourceSupportsProtocols, prepareSource, resolveSource, sourceCatalog, sourceUsage, usageRoute } from './shared/model-source.js';
+import { catalogCheckProfile, modelSourceOf, modelSourceProvider, modelSourceRole, modelSourceSupportsProtocols, prepareSource, resolveSource, sourceCatalog, sourceUsage, sourceUsageCacheKey, usageRoute } from './shared/model-source.js';
 import { modelFamily, parseNativeModelSelection } from './shared/model-selection.js';
 import { NativeBackendRegistry, isNativeBackendId } from './registry.js';
 import { FreshCache } from './shared/fresh-cache.js';
@@ -821,21 +821,14 @@ export class BackendCatalog {
     // Account-wide reads use the current saved login, not a live session retaining a previous profile.
     const account = !source && driver.accountUsageProfile?.(profile) && this.registry.isCore(backendId);
     const usageProject = account ? undefined : project;
-    const key = source
-      ? createHash('sha256').update(JSON.stringify([
-        'source',
-        source,
-        typeof profile.config.apiEndpoint === 'string' ? profile.config.apiEndpoint.trim() : '',
-        typeof profile.config.apiKey === 'string' ? profile.config.apiKey.trim() : '',
-      ])).digest('hex')
-      : driverUsageKey(profile, usageProject);
+    const key = source ? await sourceUsageCacheKey(source, profile) : driverUsageKey(profile, usageProject);
     const projectUsage = (reading: BackendUsageReading | undefined) => {
       if (!reading) return;
       const usage: NativeBackendUsage = { ...(reading.account ? { account: reading.account } : {}), models: reading.models, fetchedAt: reading.fetchedAt };
       return { backendId: driver.id, profileId: profile.id, usage, details: account ? reading.accountDetails : undefined,
         actionRef: account && !read?.acting ? reading.accountAction?.ref : undefined };
     };
-    let read = this.usageReads.get(key);
+    let read = key ? this.usageReads.get(key) : undefined;
     if (read?.acting) {
       if (options.refresh) throw new AppError('ACCOUNT_ACTION_PENDING', 'Account action in progress', 409);
       return projectUsage(read.value);
@@ -845,13 +838,17 @@ export class BackendCatalog {
     const stale = !refresh && !options.wait && read?.value && read.freshUntil - USAGE_FRESH_MS + USAGE_STALE_MS > Date.now() ? read.value : undefined;
     if (!read) {
       read = { freshUntil: 0, ...(account ? { account: { backendId, profileId: profile.id } } : {}) };
-      this.usageReads.set(key, read);
+      if (key) this.usageReads.set(key, read);
       if (this.usageReads.size > MAX_MODEL_LISTINGS) this.usageReads.delete(this.usageReads.keys().next().value!);
     }
     const entry = read;
+    const joining = Boolean(entry.request);
     entry.request ??= (source ? sourceUsage(source, profile) : driver.usage!(this.host, usageProject, profile, account ? undefined : session))
-      .then(value => {
-        if (account && this.usageReads.get(key) !== entry) throw new AppError('NATIVE_PROFILE_CHANGED', 'Account changed during refresh', 409);
+      .then(async value => {
+        const changed = source && key && await sourceUsageCacheKey(source, profile) !== key;
+        if (changed || (key && (account || source) && this.usageReads.get(key) !== entry)) {
+          throw new AppError('NATIVE_PROFILE_CHANGED', 'Account changed during refresh', 409);
+        }
         entry.value = value;
         entry.freshUntil = value ? Date.now() + USAGE_FRESH_MS : 0;
         return value;
@@ -863,7 +860,12 @@ export class BackendCatalog {
       })
       .finally(() => { entry.request = undefined; });
     if (stale) { entry.request.catch(() => undefined); return projectUsage(stale); }
-    return projectUsage(await entry.request);
+    const reading = await entry.request;
+    // Another source may have started this read. Check the waiting profile's own account as well.
+    if (joining && source && key && await sourceUsageCacheKey(source, profile) !== key) {
+      throw new AppError('NATIVE_PROFILE_CHANGED', 'Account changed during refresh', 409);
+    }
+    return projectUsage(reading);
   }
 
   /**

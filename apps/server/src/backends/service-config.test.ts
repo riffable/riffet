@@ -620,6 +620,38 @@ it('keeps session MCP observations out of the project launch cache, including an
   expect(loaded).toHaveBeenCalledOnce();
 });
 
+it('shares a seat only inside its plugin and drops late or anonymous readings on account changes', async () => {
+  const { service, driver } = harness();
+  let seat: string | undefined = 'one';
+  const ids = ['first', 'second', 'unrelated'];
+  driver.profiles = () => ids.map(id => ({ id, backendId: 'dsh', name: id, config: { modelSource: id } }));
+  const usage = vi.fn(async () => ({ models: {}, fetchedAt: 'current' }));
+  let secondSeat: string | undefined;
+  const sources = ids.map(id => ({ id, label: id, resolve: () => ({}), catalog: async () => [], usage, usageKey: () => id === 'second' ? secondSeat ?? seat : seat }));
+  provideModelSources(() => sources, undefined, undefined, {
+    owner: id => id === 'unrelated' ? 'other' : 'first-party',
+    declaration: () => undefined, savedConfig: (_, id) => ({ modelSource: id }),
+    currentEndpoint: () => undefined, backendProtocols: () => [], serverPorts: () => [],
+  });
+  const read = (id: string) => service.catalog.usage('dsh', undefined, id);
+  await Promise.all(ids.map(read));
+  expect(usage).toHaveBeenCalledTimes(2);
+  seat = 'two';
+  usage.mockImplementationOnce(async () => { seat = 'three'; return { models: {}, fetchedAt: 'stale' }; });
+  await expect(read('second')).rejects.toMatchObject({ code: 'NATIVE_PROFILE_CHANGED' });
+  expect((await read('first'))?.fetchedAt).toBe('current');
+  seat = undefined;
+  await read('first');
+  await read('first');
+  expect(usage).toHaveBeenCalledTimes(6);
+  seat = 'shared';
+  usage.mockImplementationOnce(async () => { secondSeat = 'switched'; return { models: {}, fetchedAt: 'shared' }; });
+  const [first, second] = await Promise.allSettled([read('first'), read('second')]);
+  expect(first).toMatchObject({ status: 'fulfilled', value: { fetchedAt: 'shared' } });
+  expect(second).toMatchObject({ status: 'rejected', reason: { code: 'NATIVE_PROFILE_CHANGED' } });
+  expect(usage).toHaveBeenCalledTimes(7);
+});
+
 it('reads quota from the selected model source with isolated credentials and no CLI account fallback', async () => {
   const { service, driver } = harness();
   const calls: unknown[] = [];

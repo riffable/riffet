@@ -10,7 +10,7 @@ final class ConfigurationSelectionTests: XCTestCase {
                 supportsResume: true, supportsInterrupt: true, supportsHistory: true, supportsModelSelection: true,
                 supportsModeSelection: false, supportsPermissionSelection: false, supportsTerminal: nil, requiresLiveTerminal: nil, supportsPrewarm: nil,
                 supportsInitialPromptArgs: nil, slashCommands: nil, compactCommand: nil, inlineSkills: nil, supportsSteer: false, steerCapabilities: nil, supportsRecovery: nil, supportsTargetedStop: nil, consumesProtocols: nil, agentId: nil, supportsSessionReferences: nil, supportsRiffetTools: false, extensionToggles: nil, supportsStandingMember: nil, profileFields: nil, supportsDiscussion: nil, supportsUsage: nil, supportsMcpQuery: nil, slashPolicy: nil),
-            models: [ModelInfo(value: "model-one", name: "Model One", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil)], defaultModel: "model-one", needsLogin: nil, agentId: nil, continuations: [])
+            models: [ModelInfo(value: "model-one", name: "Model One", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil, costMultiplier: nil)], defaultModel: "model-one", needsLogin: nil, agentId: nil, continuations: [])
     }
     private func status(approval: String? = nil, permission: String? = nil) -> NativeStatus {
         NativeStatus(phase: .idle, profilePending: nil, model: nil, modelFallback: nil, permission: permission, approval: approval, transcript: nil, notice: nil, noticeLevel: nil, interaction: nil, outputRate: nil, activeTurnId: nil, activeTurn: nil, connection: nil, history: nil, activity: nil, runtimeControl: nil, queue: nil, requiredAction: nil, turnProgress: nil, modeFallback: nil, approvalWarning: nil)

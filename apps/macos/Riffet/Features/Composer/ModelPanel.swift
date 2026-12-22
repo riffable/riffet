@@ -179,7 +179,7 @@ struct ModelPanel: View {
         if let provider = shownProvider {
             let list = provider.models ?? []
             if list.isEmpty, hasAgentColumn, provider.available, provider.models != nil {
-                let placeholder = ModelInfo(value: "", name: String(localized: "默认模型"), configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil)
+                let placeholder = ModelInfo(value: "", name: String(localized: "默认模型"), configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil, costMultiplier: nil)
                 return [ModelEntry(
                     id: "\(provider.id)\u{0000}__default__",
                     info: placeholder,
@@ -608,6 +608,7 @@ struct ModelPanel: View {
         let isCurrent = isSelectedEntry(entry)
         let showsUsage = isActiveEntry(entry)
         let status = showsUsage ? modelUsageStatus(usage: loaded, info: entry.info, selectedEffort: selectedEffort, isSelected: isCurrent) : nil
+        let multiplier = formatCostMultiplier(value: status?.costMultiplier ?? entry.info.costMultiplier)
         return Button {
             commit(entry)
         } label: {
@@ -620,6 +621,11 @@ struct ModelPanel: View {
                 Spacer(minLength: Space.sm)
                 if let status {
                     ModelStatusTags(status: status)
+                }
+                if let multiplier {
+                    Text(verbatim: multiplier).font(RiffetFont.footnote).monospacedDigit().foregroundStyle(palette.fg3)
+                        .lineLimit(1)
+                        .tip(String(localized: "消耗倍率"))
                 }
                 Image(icon: "checkmark")
                     .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))

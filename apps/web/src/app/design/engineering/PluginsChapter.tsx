@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils';
 import { capabilityLabel } from '../../plugins/PluginGrantDialog';
 import { PageItem, TextItem, type PageNavigation } from '../../plugins/PluginPageView';
 import { ModelPicker } from '../../session/ModelPicker';
+import { QuotaDetails } from '../../settings/ProviderUsage';
 import { SettingsGroup, SettingsRow } from '../../settings/SettingsLayout';
 import { MemberAvatar } from '../../team/MemberAvatar';
 import { Chapter, Frame, Matrix, Plate, Token, Value } from '../specimen';
@@ -159,7 +160,7 @@ function Kit() {
   );
 }
 
-const PLUGIN_PAGE_MODELS = [{ id: 'opus', label: 'Claude Opus' }];
+const PLUGIN_PAGE_MODELS = [{ id: 'standard', label: 'Standard', costMultiplier: 1 }, { id: 'fast', label: 'Fast', costMultiplier: 0.6 }];
 const SAMPLE_NAVIGATION: PageNavigation = { open: () => undefined, openSession: () => undefined, canOpen: true };
 
 function Page() {
@@ -208,6 +209,11 @@ function Page() {
           {pendingItems.map(item => <PageItem key={item.kind === 'buttons' ? 'buttons' : 'id' in item ? item.id : item.key} item={item} locked={false} set={() => undefined} press={() => undefined} reveal={async () => ''} navigation={SAMPLE_NAVIGATION} />)}
         </SettingsGroup>
         <SettingsGroup>
+          <QuotaDetails usage={{
+            account: { windows: [{ windowMinutes: 43200, usedPercent: 35, amount: { remaining: '65', limit: '100', unit: 'USD' } }],
+              credits: { balance: 12.5, unit: 'USD' } },
+            models: {}, fetchedAt: '2026-01-01T00:00:00Z',
+          }} />
           <SettingsRow title={t`Agent 与模型`}>
             <div className="flex items-center gap-2">
               <ModelPicker side="bottom" align="end" models={PLUGIN_PAGE_MODELS} value={target.model} alternateChoices={alternateChoices}

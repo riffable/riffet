@@ -45,7 +45,7 @@ export function useAccountUsageSummary(usage?: NativeBackendUsage, target?: Usag
   if (details && local && plugins && !installed) return undefined;
 
   const items: SummaryItem[] = [];
-  const credits = usage.account?.windows.length ? usage.account.credits : undefined;
+  const credits = usage.account?.windows.length && !usage.account.credits?.unit ? usage.account.credits : undefined;
   const summaryItems = Array.isArray(summary.items) ? summary.items.slice(0, MODEL_PICKER_BUDGET.summaryItems) : [];
   for (const item of summaryItems) {
     if (item?.kind === 'credits' && credits) {

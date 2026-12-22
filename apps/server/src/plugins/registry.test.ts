@@ -50,6 +50,33 @@ describe('on-demand plugin execution', () => {
     } finally { await registry.close(); }
   });
 
+  it('opens a page-only view on demand and reports each source independently of plugin readiness', async () => {
+    const activate = vi.fn((): Contributions => ({
+      status: async () => ({ state: 'ready' }),
+      page: { read: () => ({ sections: [] }) },
+      modelSources: [
+        { ...source('one'), status: () => ({ state: 'configured' }) },
+        { ...source('two'), status: async () => ({ state: 'unconfigured' }) },
+        { ...source('three'), status: () => { throw new Error('sensitive'); } },
+      ],
+    }));
+    const value = custom('acme.page', activate, {
+      activation: ['view', 'model-source'],
+      contributes: { page: {}, modelSources: ['one', 'two', 'three'].map(id => ({ id, title: { en: id }, backends: ['codex'] })) },
+    });
+    const registry = new PluginRegistry({ stateDir: await stateDir(), plugins: [value], developmentPackages: [] });
+    try {
+      await registry.refresh();
+      expect((await byId(registry, 'acme.page')).active).toBe(false);
+      await registry.page('acme.page', 'en');
+      expect(activate).toHaveBeenCalledOnce();
+      const description = await byId(registry, 'acme.page');
+      expect(description.contributes.modelSources?.map(item => item.status)).toEqual([
+        { state: 'configured' }, { state: 'unconfigured' }, { state: 'unavailable' },
+      ]);
+    } finally { await registry.close(); }
+  });
+
   it('reloads a rebuilt development entry and its transitive modules from a fresh content path', async () => {
     const directory = await stateDir();
     await writeFile(join(directory, 'riffet-plugin.json'), JSON.stringify({ id: 'acme.reload', vendor: 'Acme', name: 'Reload', apiVersion: 1, defaultEnabled: true, entries: { server: 'index.mjs' } }));

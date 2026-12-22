@@ -143,6 +143,7 @@ function describedByChild(raw: unknown): ChildContributions {
       || !optional(item.role, value => value === 'source' || value === 'adapter')
       || !optional(item.defaultEndpoint, httpUrl) || !optional(item.overridable, value => Array.isArray(value) && value.every(key => key === 'apiEndpoint' || key === 'apiKey'))
       || !optional(item.loginAction, value => text(value, 64)) || !optional(item.hint, hint)
+      || !optional(item.status, value => typeof value === 'boolean') || !optional(item.usageKey, value => typeof value === 'boolean')
       || !optional(item.usage, value => typeof value === 'boolean')) throw malformed('a model source');
   }
   for (const item of list(raw.taskProviders, 'a task provider')) if (!isRecord(item) || !text(item.id, 200) || typeof item.diagnostics !== 'boolean') throw malformed('a task provider');
@@ -167,12 +168,19 @@ const nonnegativeInt = (value: unknown): value is number => nonnegative(value) &
 const timestamp = (value: unknown): value is string => text(value, 64) && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
 
 /** Quota is data from an installed package, not trusted host state; only the public contract crosses back to clients. */
+function usageAmount(raw: unknown): NonNullable<UsageWindow['amount']> {
+  const decimal = (v: unknown): v is string => text(v, 64) && /^\d+(?:\.\d+)?$/.test(v);
+  if (!isRecord(raw) || !decimal(raw.remaining) || !decimal(raw.limit) || !text(raw.unit, 32)) throw malformed('a quota amount');
+  return { remaining: raw.remaining, limit: raw.limit, unit: raw.unit };
+}
+
 function usageWindowFromChild(raw: unknown): UsageWindow {
   if (!isRecord(raw) || !nonnegativeInt(raw.usedPercent)
     || !optional(raw.windowMinutes, value => nonnegativeInt(value) && value > 0)
     || !optional(raw.resetsAt, timestamp)) throw malformed('a usage window');
   return {
     usedPercent: raw.usedPercent,
+    ...(raw.amount !== undefined ? { amount: usageAmount(raw.amount) } : {}),
     ...(raw.windowMinutes !== undefined ? { windowMinutes: raw.windowMinutes as number } : {}),
     ...(raw.resetsAt !== undefined ? { resetsAt: new Date(raw.resetsAt as string).toISOString() } : {}),
   };
@@ -201,8 +209,9 @@ function usageFromChild(raw: unknown): NativeBackendUsage {
     let credits: NonNullable<NativeBackendUsage['account']>['credits'];
     if (value.credits !== undefined) {
       const credit = value.credits;
-      if (!isRecord(credit) || !optional(credit.balance, finite) || !optional(credit.unlimited, item => typeof item === 'boolean')) throw malformed('the account credits');
+      if (!isRecord(credit) || !optional(credit.balance, finite) || !optional(credit.unit, unit => text(unit, 32)) || !optional(credit.unlimited, item => typeof item === 'boolean')) throw malformed('the account credits');
       credits = {
+        ...(credit.unit !== undefined ? { unit: credit.unit as string } : {}),
         ...(credit.balance !== undefined ? { balance: credit.balance as number } : {}),
         ...(credit.unlimited !== undefined ? { unlimited: credit.unlimited as boolean } : {}),
       };
@@ -215,12 +224,13 @@ function usageFromChild(raw: unknown): NativeBackendUsage {
     };
   }
   const models = Object.fromEntries(Object.entries(raw.models).map(([id, value]): [string, ModelStatus] => {
-    if (!text(id, 512) || !isRecord(value) || !optional(value.loadPercent, nonnegativeInt)
+    if (!text(id, 512) || !isRecord(value) || !optional(value.loadPercent, nonnegativeInt) || !optional(value.costMultiplier, nonnegative)
       || !optional(value.quotaLimited, item => typeof item === 'boolean') || !optional(value.dailyQuotaKey, item => text(item, 256))) throw malformed('a model usage');
     const quota = value.quota === undefined ? undefined : modelQuotaFromChild(value.quota);
     const daily = value.dailyQuota === undefined ? undefined : modelQuotaFromChild(value.dailyQuota, nonnegative);
     if (daily && (daily.remaining === undefined || daily.limit === undefined)) throw malformed('a daily model quota');
     return [id, {
+      ...(value.costMultiplier !== undefined ? { costMultiplier: value.costMultiplier as number } : {}),
       ...(value.loadPercent !== undefined ? { loadPercent: value.loadPercent as number } : {}),
       ...(quota !== undefined ? { quota } : {}),
       ...(value.quotaLimited !== undefined ? { quotaLimited: value.quotaLimited as boolean } : {}),
@@ -292,6 +302,8 @@ class RemoteModelSource implements ModelSourceProvider {
   readonly overridable?: ReadonlyArray<keyof SourceOverrides>;
   readonly loginAction?: string;
   readonly hint?: { text: string; command?: string };
+  readonly status?: ModelSourceProvider['status'];
+  readonly usageKey?: ModelSourceProvider['usageKey'];
   readonly usage?: ModelSourceProvider['usage'];
   private readonly resolved = new Map<string, PreparedSource>();
   private readonly preparing = new Map<string, Promise<PreparedSource>>();
@@ -309,6 +321,8 @@ class RemoteModelSource implements ModelSourceProvider {
     if (description.overridable) this.overridable = description.overridable;
     if (description.loginAction) this.loginAction = description.loginAction;
     if (description.hint) this.hint = description.hint;
+    if (description.status) this.status = () => this.call('modelSource.status', { id: this.id }, TIMEOUTS.status);
+    if (description.usageKey) this.usageKey = async () => (await this.call('modelSource.usageKey', { id: this.id }, TIMEOUTS.status)) ?? undefined;
     if (description.usage) this.usage = async overrides => {
       const checked = this.canUseSharedKey(overrides) ? await this.gatewayOverrides(overrides) : overrides;
       return usageFromChild(await this.addresses.during(checked, () => this.service.withGateway(checked, gatewayCall =>
@@ -402,8 +416,10 @@ class RemoteModelSource implements ModelSourceProvider {
     let checked = overrides;
     if (this.canUseSharedKey(overrides)) checked = await this.gatewayOverrides(overrides);
     else await this.prepare(overrides).catch(() => undefined);
-    return this.addresses.during(checked, () => this.service.withGateway(checked, gatewayCall =>
+    const models = await this.addresses.during(checked, () => this.service.withGateway(checked, gatewayCall =>
       this.call('modelSource.catalog', { id: this.id, ...(backend ? { backend } : {}), overrides: checked, protocol, gatewayCall }, TIMEOUTS.catalog)));
+    if (!Array.isArray(models) || models.some(model => !optional(model?.costMultiplier, nonnegative))) throw malformed('a model catalog');
+    return models;
   }
 }
 

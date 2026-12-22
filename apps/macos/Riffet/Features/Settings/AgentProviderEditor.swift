@@ -584,7 +584,7 @@ struct AgentProviderEditor: View {
         var rows = catalog
         for id in draft.enabledModels ?? [] where !seen.contains(id) {
             seen.insert(id)
-            rows.append(ModelInfo(value: id, name: id, configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil))
+            rows.append(ModelInfo(value: id, name: id, configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil, costMultiplier: nil))
         }
         return rows
     }

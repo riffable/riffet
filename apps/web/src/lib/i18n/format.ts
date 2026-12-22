@@ -51,7 +51,7 @@ function cached<T extends Intl.NumberFormat | Intl.DateTimeFormat | Intl.Collato
   return format;
 }
 
-export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
+export function formatNumber(value: number | `${number}`, options?: Intl.NumberFormatOptions): string {
   return cached('number', options, () => new Intl.NumberFormat(intl, options)).format(value);
 }
 

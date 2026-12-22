@@ -28046,6 +28046,26 @@
         }
       }
     },
+    "补充余额": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supplemental balance"
+          }
+        }
+      }
+    },
+    "消耗倍率": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cost multiplier"
+          }
+        }
+      }
+    },
     "Set as Comparison Base": {
       "localizations": {
         "en": {

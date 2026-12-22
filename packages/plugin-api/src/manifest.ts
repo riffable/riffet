@@ -604,7 +604,7 @@ export function checkPackageFields(manifest: PluginManifest): string | undefined
     if (new Set(raw.activation).size !== raw.activation.length) return 'activation repeats a kind';
     const declarations = manifest.contributes;
     const declared = { command: declarations?.commands?.length ? declarations.commands : declarations?.actions, 'model-source': declarations?.modelSources, task: declarations?.tasks, view: declarations?.views };
-    for (const kind of raw.activation) if (kind !== 'startup' && !declared[kind as keyof typeof declared]?.length) return `activation ${String(kind)} needs a matching static contribution`;
+    for (const kind of raw.activation) if (kind !== 'startup' && !(kind === 'view' && declarations?.page) && !declared[kind as keyof typeof declared]?.length) return `activation ${String(kind)} needs a matching static contribution`;
     if (raw.activation.includes('model-source') && declarations?.modelSources?.some(source => !source.protocols?.length && !source.backends?.length)) return 'on-demand model sources must declare protocols or backends';
   }
   return undefined;
@@ -712,7 +712,7 @@ export function loadableManifest(manifest: PluginManifest): LoadedManifest {
     const emptied = (event: string, before: number, after: number | undefined, extra = 0) => before > 0 && !(after ?? 0) && !extra && known.includes(event);
     const lost = [
       ...(emptied('command', commandsBefore, commands?.length, list(declarations?.actions)?.length ?? 0) ? ['command'] : []),
-      ...(emptied('view', viewsBefore, views?.length) ? ['view'] : []),
+      ...(emptied('view', viewsBefore, views?.length, declarations?.page ? 1 : 0) ? ['view'] : []),
     ];
     for (const event of lost) notes.push(`activation event "${event}" dropped: all its contributions were skipped`);
     const kept = known.filter(event => !lost.includes(event as string));

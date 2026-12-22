@@ -1,4 +1,4 @@
-import type { Contributions, DoctorCheck, PluginManifest } from '@riffet/plugin-api';
+import type { ModelSourceProvider, ModelSourceStatus, Contributions, DoctorCheck, PluginManifest } from '@riffet/plugin-api';
 import { protocolBackends, sourceProtocols } from '@riffet/plugin-api/kit';
 import { AGENT_PROTOCOL_VERSION } from '@riffet/plugin-api/experimental/agent';
 import { PLUGIN_PAGE_BUDGET, secretHint, type InstalledPluginInfo, type ModelSourceDescriptor, type PluginDescriptor, type PluginEnablement, type PluginStatus } from '../../../../packages/contracts/src/index.js';
@@ -154,6 +154,20 @@ async function statusOf(ctx: RegistryContext, activation: Activation): Promise<P
   finally { clearTimeout(timer); }
 }
 
+// Configuration and authentication belong to an individual source, even for a ready plugin.
+async function sourceStatus(ctx: RegistryContext, id: string, source: ModelSourceProvider): Promise<ModelSourceStatus | undefined> {
+  if (!source.status) return;
+  try {
+    let result: ModelSourceStatus | undefined;
+    await bounded(async () => {
+      const { state, message } = await source.status!();
+      if (!['configured', 'signed-in', 'sign-in-required', 'unconfigured', 'unavailable'].includes(state)) return;
+      result = { state, ...(typeof message === 'string' && message ? { message: ctx.journal.redact(id, message).slice(0, 500) } : {}) };
+    }, ctx.statusTimeoutMs);
+    return result ?? { state: 'unavailable' };
+  } catch { return { state: 'unavailable' }; }
+}
+
 export async function describeEntry(ctx: RegistryContext, entry: Entry): Promise<PluginDescriptor> {
   const { manifest } = entry.plugin;
   let item: PluginItem | undefined;
@@ -174,7 +188,8 @@ export async function describeEntry(ctx: RegistryContext, entry: Entry): Promise
   const sourceProviders = contributions?.modelSources
     ?? (isAvailable ? ctx.modelSources().filter(source => declaredSources.some(declared => declared.id === source.id)) : undefined)
     ?? declaredSources.map(source => ({ ...source, label: source.title.en ?? Object.values(source.title)[0] ?? source.id }));
-  const sources = sourceProviders.map((source): ModelSourceDescriptor => ({
+  const sources = await Promise.all(sourceProviders.map(async (source): Promise<ModelSourceDescriptor> => ({
+    ...('resolve' in source && source.status ? { status: await sourceStatus(ctx, manifest.id, source) } : {}),
     id: source.id, label: source.label,
     ...(source.role ? { role: source.role } : {}),
     ...(source.usage || declaredSources.find(declared => declared.id === source.id)?.usage ? { usage: true } : {}),
@@ -183,7 +198,7 @@ export async function describeEntry(ctx: RegistryContext, entry: Entry): Promise
     overridable: [...(source.overridable ?? ['apiEndpoint', 'apiKey'])],
     ...(source.loginAction && (contributions?.actions && Object.hasOwn(contributions.actions, source.loginAction) || manifest.contributes?.actions?.some(action => action.id === source.loginAction)) ? { loginAction: source.loginAction } : {}),
     ...(source.hint ? { hint: { text: source.hint.text, ...(source.hint.command ? { command: source.hint.command } : {}) } } : {}),
-  }));
+  })));
   const publisher = contributions?.sharePublisher;
   const declared = knownDeclarations(manifest.contributes);
   const installed = entry.source === 'installed' ? await installedInfo(ctx, manifest.id) : undefined;

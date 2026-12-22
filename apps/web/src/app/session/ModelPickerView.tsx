@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useLingui } from '@lingui/react/macro';
 import type { ModelStatus, NativeBackendUsage, NativeModelFallback } from '@contracts';
 import { IconCheck, IconChevronDown, IconRotateCw, IconSearch, IconServer, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -11,7 +12,7 @@ export { selectionTags };
 import { cn } from '@/lib/utils';
 import type { UsageTarget } from '@/lib/usage-store';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
-import { accountFigures, loadHint, loadTone, statusQuotaTags } from '@/lib/usage';
+import { accountFigures, formatCostMultiplier, loadHint, loadTone, statusQuotaTags } from '@/lib/usage';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useAccountUsageSummary } from '../AccountUsageSummary';
 import type { Choice } from './model';
@@ -399,6 +400,8 @@ interface PickerHost {
 }
 
 export function ModelPickerView({ labelText, host, models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, providerSwitchNote, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel, selectionDetail, modelFallback }: ModelPickerProps & { labelText: string; host?: PickerHost }) {
+  const { t } = useLingui();
+  const multiplierLabel = t`消耗倍率`;
   const shownPlaceholder = placeholder ?? labelText;
   const { usage, usageLoading, reloadUsage, waited, failure, failureHint, failureDetail, presentIssue } = host ?? {};
   const [openState, setOpenState] = useState(false);
@@ -583,6 +586,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
    */
   const windowFigures = usageFigures.filter((figure) => figure.kind === 'window');
   const fallbackFigures = usageFigures.filter((figure) => figure.kind !== 'window');
+  const creditFigure = usageFigures.find((figure) => figure.kind === 'credit');
   const limitFigure = usageFigures.find((figure) => figure.kind === 'limit');
   const accountRow = usageFigures.length > 0 ? (
     windowFigures.length > 0 ? (
@@ -598,7 +602,10 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
           {windowFigures.map((figure, index) => (
             <Tip key={`${figure.name ?? ''}:${index}`} label={figure.hint} side="top">
               <div className="flex min-h-5 items-baseline justify-between gap-3 text-xs tabular-nums">
-                <span className="min-w-0 truncate text-fg-3">{figure.name}</span>
+                <span className="flex min-w-0 flex-col text-fg-3">
+                  <span className="truncate">{figure.name}</span>
+                  {figure.amount && <span className="break-words text-2xs">{figure.amount}</span>}
+                </span>
                 <span className="flex shrink-0 items-baseline gap-2.5">
                   {figure.reset && <span className="text-2xs text-fg-4">{figure.reset}</span>}
                   <span className={cn('min-w-9 text-right font-medium', figureToneClass[figure.tone])}>{figure.value}</span>
@@ -606,6 +613,12 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
               </div>
             </Tip>
           ))}
+          {creditFigure && (
+            <div className="flex min-h-5 items-baseline justify-between gap-3 text-xs tabular-nums">
+              <span className="text-fg-3">{t`补充余额`}</span>
+              <span className="min-w-0 break-words text-right font-medium text-fg-2">{creditFigure.value}</span>
+            </div>
+          )}
         </div>
       </div>
     ) : (
@@ -666,6 +679,8 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
           {section.models.map((model, offset) => {
             const index = section.start + offset;
             const selected = model.id === (model.alternate ? alternateValue : value);
+            const status = !model.alternate && previewIsActive ? modelUsageStatus(usage, model, activeProviderId, selectedEffort, selected) : undefined;
+            const multiplier = model.alternate ? undefined : formatCostMultiplier(status?.costMultiplier ?? model.costMultiplier);
             return (
               <button
                 key={model.id}
@@ -683,7 +698,8 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
                 {model.icon}
                 <span className="min-w-0 flex-1 truncate">{model.label}</span>
                 {model.alternate && model.description && <span className="max-w-28 truncate text-2xs text-fg-3">{model.description}</span>}
-                {!model.alternate && previewIsActive && <ModelStatusTags status={modelUsageStatus(usage, model, activeProviderId, selectedEffort, selected)} />}
+                <ModelStatusTags status={status} />
+                {multiplier && <Tip label={multiplierLabel}><span className="max-w-20 shrink-0 truncate text-2xs tabular-nums text-fg-3">{multiplier}</span></Tip>}
                 {selected && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
               </button>
             );

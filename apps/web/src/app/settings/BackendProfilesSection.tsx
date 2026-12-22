@@ -21,7 +21,7 @@ import { SecretInput } from '@/components/ui/secret-input';
 import { api, type ProjectRecord } from '@/lib/api';
 import { backendLabel, backendSelection } from '@/lib/backends';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
-import { loadPlugins, modelSourcesFor, usePlugins, type ModelSourceEntry } from '@/lib/plugins';
+import { loadPlugins, modelSourcesFor, reloadPlugins, usePlugins, type ModelSourceEntry } from '@/lib/plugins';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { catalogParams, catalogSelection, parseSelection } from '@/lib/models';
 import { isLoopbackHost } from '@/lib/platform';
@@ -36,6 +36,7 @@ import { useCatalog, useNav, useStores } from '../state/stores';
 import type { ProviderSettingsTarget } from '../state/uiStore';
 import { PluginFlowDialog } from '../plugins/PluginFlowDialog';
 import { ProviderModelList } from './ProviderModelList';
+import { useProviderModelProbe } from './useProviderModelProbe';
 import { SettingsGroup, SettingsLinkRow, SettingsRow } from './SettingsLayout';
 import { ProviderUsage } from './ProviderUsage';
 import { Tip } from '@/components/ui/tooltip';
@@ -70,6 +71,8 @@ const extras: Partial<Record<NativeBackendId, { endpoint?: false }>> = {
 type EndpointHints = Partial<Record<NativeBackendId, { placeholder: string; hint: string }>>;
 
 type Draft = NativeBackendProfileSettingsUpdate;
+type AddDraft = { name?: string; source: SourceChoice; apiEndpoint: string; apiKey: string; apiProtocol?: NativeModelApiProtocol };
+const PROVIDER_NAME_LENGTH = 80;
 type Status =
   | { kind: 'idle' }
   | { kind: 'loading' }
@@ -157,6 +160,18 @@ function endpointHost(endpoint: string): string {
   try { return new URL(endpoint).host || endpoint; } catch { return endpoint.replace(/^https?:\/\//i, '').replace(/\/+$/, ''); }
 }
 
+/** The suggested name can go into the saved profile. The address may still be incomplete while typing. */
+function defaultProviderName(label: string | undefined, endpoint?: string): string {
+  let host = '';
+  if (!label && endpoint) {
+    try {
+      const url = new URL(endpoint);
+      if (url.protocol === 'http:' || url.protocol === 'https:') host = url.host;
+    } catch { /* An incomplete address has no name yet. */ }
+  }
+  return cleanLabel((label || host).replace(/\0/g, '')).slice(0, PROVIDER_NAME_LENGTH).replace(/[\uD800-\uDBFF]$/, '').trim();
+}
+
 function endpointDescription(endpoint: string | null | undefined, hint?: string) {
   if (!endpoint) return hint;
   let url: URL;
@@ -231,7 +246,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const [source, setSource] = useState<SourceChoice>('login');
   const [apiKey, setApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
-  const [adding, setAdding] = useState<{ name: string; source: SourceChoice; apiEndpoint: string; apiKey: string; apiProtocol?: NativeModelApiProtocol }>();
+  const [adding, setAdding] = useState<AddDraft>();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [profilesRequest, setProfilesRequest] = useState(0);
@@ -268,6 +283,10 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   }, [saving, onBusyChange]);
   // Once per visit: the sources come from the plugins, which the settings dialog also reads on opening.
   useEffect(() => { void loadPlugins().catch((error) => onError(errorMessage(error, t`无法读取插件`))); }, []);
+  const statusSource = adding?.source ?? (open ? source : undefined);
+  useEffect(() => {
+    if (statusSource && statusSource !== 'login' && statusSource !== 'custom') void loadPlugins().catch(() => undefined);
+  }, [backendId, statusSource]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -316,7 +335,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
       const availableSources = modelSourcesFor(plugins!, backendId, consumes);
       if (!availableSources.some((entry) => entry.source.id === initialTarget.modelSource)) return;
       nav.updateVisit({ settingsProviderBackend: backendId });
-      setAdding({ name: '', source: initialTarget.modelSource, apiEndpoint: '', apiKey: '' });
+      setAdding({ source: initialTarget.modelSource, apiEndpoint: '', apiKey: '' });
     }
   }, [initialTarget, backendId, loading, ownPages, loadedBackendId, providers, plugins, consumes, onTargetHandled, nav]);
 
@@ -391,22 +410,14 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   };
 
   const create = async () => {
-    if (!adding || busy) return;
-    const name = adding.name.trim();
-    const choice: SourceChoice = adding.source;
-    if (!name || (isApi(choice) && !adding.apiEndpoint.trim())) return;
-    const custom = choice === 'custom';
+    if (!adding || busy || !canCreate) return;
     const intent = nav.beginNavigationIntent();
     let created: NativeBackendProfileSettings | undefined;
     setSaving(true);
     try {
       created = await api.createBackendProfile(backendId, {
-        name,
-        ...(choice !== 'login' && adding.apiEndpoint.trim() ? { apiEndpoint: adding.apiEndpoint.trim() } : {}),
-        ...(choice !== 'login' && adding.apiKey ? { apiKey: adding.apiKey } : {}),
-        ...(choosesApi && custom && defaultApi ? { apiProtocol: adding.apiProtocol ?? defaultApi } : {}),
-        ...(backendId === 'antigravity' && custom ? { apiProtocol: 'google-generative-ai' as const } : {}),
-        ...(choice !== 'login' && !custom ? { modelSource: choice } : {}),
+        name: addingName.trim(),
+        ...addingConnection,
       });
       void onRefresh();
     } catch (error) { onError(errorMessage(error, t`无法添加提供商`)); }
@@ -481,7 +492,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
   const sources = plugins ? modelSourcesFor(plugins, backendId, consumes) : undefined;
   const connectableSources = (sources ?? []).filter((entry) => entry.source.role !== 'adapter');
   const canAddProvider = allowsCustomApi || connectableSources.length > 0;
-  const startAdding = () => setAdding({ name: '', source: allowsCustomApi ? 'custom' : connectableSources[0]?.source.id ?? 'login', apiEndpoint: '', apiKey: '' });
+  const startAdding = () => setAdding({ source: allowsCustomApi ? 'custom' : connectableSources[0]?.source.id ?? 'login', apiEndpoint: '', apiKey: '' });
   const canConfigureSource = canAddProvider || Boolean(open?.modelSource);
   const sourceEntry = (choice: SourceChoice) => sources?.find((entry) => entry.source.id === choice);
   const knownSource = (choice: SourceChoice) => plugins?.flatMap((plugin) => plugin.contributes.modelSources ?? []).find((item) => item.id === choice);
@@ -523,34 +534,65 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     setLogin({ pluginId: entry.pluginId, action: entry.login });
     setLoginOpen(true);
   };
-  /** How to sign in to a source: reflects the plugin's live status when already signed in. */
-  const loginRow = (entry: ModelSourceEntry | undefined) => {
-    if (!entry?.login && !entry?.source.hint) return null;
-    const ready = entry.status?.state === 'ready';
-    if (ready) {
-      return (
-        <SettingsRow title={t`登录`}>
-          <div className="flex min-w-0 items-center justify-end gap-3">
-            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-2">
-              <StatusDot tone="success" className="shrink-0" />
-              <span className="truncate">{entry.status?.message ?? t`已登录`}</span>
-            </span>
-            {entry.login && <Button size="sm" variant="ghost" disabled={busy} onClick={() => startLogin(entry)}><Trans>重新登录</Trans></Button>}
-          </div>
-        </SettingsRow>
-      );
-    }
+  /** Keep the model source's status and sign-in action together. */
+  const sourceStatusRow = (entry: ModelSourceEntry | undefined) => {
+    if (!entry) return null;
+    const { status, hint } = entry.source;
+    if (!entry.login && !hint && !status) return null;
+    const state = status?.state;
+    const ready = state === 'configured' || state === 'signed-in';
+    const needsSignIn = state === 'sign-in-required';
+    const labels = {
+      configured: t`已配置`, 'signed-in': t`已登录`, 'sign-in-required': t`未登录`,
+      unconfigured: t`未配置`, unavailable: t`当前不可用`,
+    };
+    const signIn = Boolean(entry.login || state === 'signed-in' || needsSignIn);
+    const description = status?.message || (!ready ? hint?.text : undefined);
     return (
-      <SettingsRow title={t`登录`} description={entry.source.hint?.text}>
-        <div className="flex items-center gap-2">
-          {entry.source.hint?.command && <span className="select-all font-mono text-xs text-fg-2">{entry.source.hint.command}</span>}
-          {entry.login && <Button size="sm" variant="secondary" disabled={busy} onClick={() => startLogin(entry)}>{entry.login.label}</Button>}
+      <SettingsRow title={signIn ? t`登录` : t`配置状态`} description={description}>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {state && (
+            <span role="status" className="inline-flex items-center gap-1.5 text-xs text-fg-2">
+              <StatusDot tone={ready ? 'success' : state === 'unavailable' ? 'danger' : 'warning'} className="shrink-0" />
+              {labels[state]}
+            </span>
+          )}
+          {!ready && hint?.command && <span className="select-all font-mono text-xs text-fg-2">{hint.command}</span>}
+          {entry.login && <Button size="sm" variant={state === 'signed-in' ? 'ghost' : 'secondary'} disabled={busy} onClick={() => startLogin(entry)}>{state === 'signed-in' ? t`重新登录` : entry.login.label}</Button>}
         </div>
       </SettingsRow>
     );
   };
   const addingEntry = adding ? sourceEntry(adding.source) : undefined;
   const addingOverridable = adding ? overridable(adding.source) : [];
+  const suggestedName = defaultProviderName(
+    addingEntry?.source.label ?? (adding?.source === 'login' ? shortLabel(backendId) : undefined),
+    adding?.apiEndpoint,
+  );
+  const addingName = adding?.name ?? (suggestedName || (adding?.source === 'custom' ? 'API' : ''));
+  const addingEndpoint = adding?.apiEndpoint.trim();
+  const addingUsesApi = Boolean(adding && isApi(adding.source));
+  let addingApi: NativeModelApiProtocol | undefined;
+  if (adding?.source === 'custom') {
+    if (backendId === 'antigravity') addingApi = 'google-generative-ai';
+    else if (choosesApi) addingApi = adding.apiProtocol ?? defaultApi;
+  }
+  const addingConnection = adding && adding.source !== 'login' ? {
+    ...(addingEndpoint ? { apiEndpoint: addingEndpoint } : {}),
+    ...(adding.apiKey ? { apiKey: adding.apiKey } : {}),
+    ...(addingApi ? { apiProtocol: addingApi } : {}),
+    ...(adding.source !== 'custom' ? { modelSource: adding.source } : {}),
+  } : undefined;
+  const canCreate = Boolean(adding && addingName.trim() && (!addingUsesApi || addingEndpoint));
+  const canProbe = Boolean(addingConnection && (addingUsesApi ? backendId !== 'cursor' && addingEndpoint : addingEntry));
+  const { reading: checked, probe } = useProviderModelProbe(backendId, canProbe ? addingConnection : undefined, reload);
+  const probeAddingModels = async () => {
+    if (await probe() && addingEntry) void loadPlugins().catch(() => undefined);
+  };
+  const probeStatus: Status = checked.loading ? { kind: 'loading' }
+    : checked.error !== undefined ? { kind: 'error', text: checked.error || t`检测失败` }
+      : checked.models?.length === 0 ? { kind: 'warn', text: t`未返回模型` }
+        : checked.models ? { kind: 'ok', count: checked.models.length } : { kind: 'idle' };
 
   return (
     <div className="flex flex-col gap-6">
@@ -627,7 +669,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                             options={apiChoices.map((protocol) => ({ value: protocol.value, label: protocol.label }))} />
                         </SettingsRow>
                       )}
-                      {canConfigureSource && loginRow(namedEntry)}
+                      {canConfigureSource && sourceStatusRow(namedEntry)}
                       {canConfigureSource && openOverridable.includes('apiEndpoint') && (
                         <SettingsRow title={t`服务地址`} description={endpointDescription(draft.apiEndpoint, sourceHint)}>
                           <Input aria-label={t`服务地址`} className="h-8 w-64 font-mono max-md:h-11 max-md:w-full" value={draft.apiEndpoint ?? ''} disabled={busy} placeholder={!isApi(source) && named ? namedEntry?.source.defaultEndpoint ?? t`使用来源默认地址` : hint?.placeholder} onChange={(event) => setDraft((current) => ({ ...current, apiEndpoint: event.target.value }))} />
@@ -757,7 +799,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                     onChange={(value) => setAdding((current) => current && { ...current, source: value })} />
                 </SettingsRow>}
                 <SettingsRow title={t`名称`}>
-                  <Input autoFocus aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={adding.name} disabled={busy} placeholder={isApi(adding.source) ? t`例如 公司网关` : shortLabel(backendId)} onChange={(event) => setAdding((current) => current && { ...current, name: event.target.value })} />
+                  <Input autoFocus aria-label={t`名称`} className="h-8 w-64 max-md:h-11 max-md:w-full" value={addingName} maxLength={PROVIDER_NAME_LENGTH} disabled={busy} onChange={(event) => setAdding((current) => current && { ...current, name: event.target.value })} />
                 </SettingsRow>
                 {choosesApi && adding.source === 'custom' && (
                   <SettingsRow title="API">
@@ -776,9 +818,19 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
                     <SecretInput aria-label="API Key" className="w-64 max-md:w-full" inputClassName="max-md:h-11" value={adding.apiKey} disabled={busy} onChange={(next) => setAdding((current) => current && { ...current, apiKey: next })} />
                   </SettingsRow>
                 )}
-                {loginRow(addingEntry)}
+                {sourceStatusRow(addingEntry)}
+                {canProbe && (
+                  <SettingsRow title={t`模型`}>
+                    <div className="flex w-64 min-w-0 flex-wrap items-center gap-2 max-md:w-full">
+                      {probeStatus.kind !== 'loading' && <StatusLine status={probeStatus} />}
+                      <Button size="sm" variant="secondary" disabled={busy} busy={checked.loading} onClick={() => void probeAddingModels()}>
+                        <IconRefreshCw /><Trans>获取模型列表</Trans>
+                      </Button>
+                    </div>
+                  </SettingsRow>
+                )}
                 <div className="flex items-center gap-2 py-3">
-                  <Button size="sm" variant="primary" disabled={loading || !adding.name.trim() || (isApi(adding.source) && !adding.apiEndpoint.trim())} onClick={() => void create()} busy={saving}><IconPlus /><Trans>添加</Trans></Button>
+                  <Button size="sm" variant="primary" disabled={loading || !canCreate} onClick={() => void create()} busy={saving}><IconPlus /><Trans>添加</Trans></Button>
                   <Button size="sm" variant="ghost" disabled={busy} onClick={() => void leave().then((ok) => { if (ok) setAdding(undefined); })}><Trans context="settings-cancel-action">取消</Trans></Button>
                 </div>
               </div>
@@ -793,7 +845,7 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
         action={login?.action}
         open={loginOpen}
         onOpenChange={setLoginOpen}
-        onDone={() => { toast.success(t`已登录`); invalidateModelUsage({ serverId: '' }); setReload((value) => value + 1); void loadPlugins().catch(() => undefined); }}
+        onDone={() => { toast.success(t`已登录`); invalidateModelUsage({ serverId: '' }); setReload((value) => value + 1); void reloadPlugins().catch(() => undefined); }}
       />
     </div>
   );

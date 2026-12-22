@@ -1636,10 +1636,6 @@ msgstr "Use the source's default address"
 msgid "例"
 msgstr "Example"
 
-#: src/app/settings/BackendProfilesSection.tsx
-msgid "例如 公司网关"
-msgstr "e.g. Company gateway"
-
 #: src/app/settings/LinksSection.tsx
 msgid "例如：iOS 构建机"
 msgstr "e.g. iOS build Mac"
@@ -4740,6 +4736,10 @@ msgstr "{0} selected"
 msgid "已选 {0} 个提供商"
 msgstr "{0} providers selected"
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "已配置"
+msgstr "Configured"
+
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "市场"
 msgstr "Marketplace"
@@ -7115,6 +7115,7 @@ msgid "未检测到"
 msgstr "Not detected"
 
 #: src/app/design/components/InputsChapter.tsx
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "未登录"
 msgstr "Not signed in"
 
@@ -7125,11 +7126,16 @@ msgstr "Not signed in"
 msgid "未设置"
 msgstr "Not set"
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "未返回模型"
+msgstr "No models returned"
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "未选"
 msgstr "Unchecked"
 
 #: src/app/settings/AuxiliaryInspectDialog.tsx
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "未配置"
 msgstr "Not set"
 
@@ -9470,6 +9476,7 @@ msgstr "Scope"
 msgid "草稿无法保存到浏览器"
 msgstr "Draft could not be saved to the browser"
 
+#: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ProviderModelList.tsx
 msgid "获取模型列表"
 msgstr "Fetch model list"
@@ -10827,6 +10834,10 @@ msgstr "Recipe"
 #: src/app/design/android/StylesChapter.tsx
 msgid "配方写在 ThemePresets.kt，这张表按它誊写。组件只读这些字段，不判断风格名。"
 msgstr "Recipes live in ThemePresets.kt; this table is copied from it. Components read only these fields and never check a style's name."
+
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "配置状态"
+msgstr "Configuration"
 
 #: src/app/design/components/NavigationChapter.tsx
 #: src/app/design/patterns/FormsChapter.tsx

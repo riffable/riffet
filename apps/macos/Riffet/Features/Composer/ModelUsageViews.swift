@@ -151,7 +151,7 @@ struct ModelUsageSupplement: View {
 }
 
 /// Compact account quota rows tucked inside the model panel's parameter footer (DECISIONS 2026-11-16).
-/// Never shows plan name alone; puts reset time in the hover tip and inline only when <20% or depleted.
+/// Keeps reset time in the hover tip and shows it inline beside absolute amounts or a low quota.
 struct ModelAccountUsage: View {
     static func hasContent(account: AccountUsage) -> Bool {
         !account.windows.isEmpty || account.limitReached || account.credits.flatMap(ModelUsageCopy.creditsValue) != nil
@@ -184,6 +184,16 @@ struct ModelAccountUsage: View {
                         ForEach(Array(account.windows.enumerated()), id: \.offset) { _, window in
                             usageWindowView(window)
                         }
+                        if hasSupplementalCredits(credits: account.credits), let value = accountCreditsLabel(account: account) {
+                            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                                Text("补充余额").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                                Spacer(minLength: Space.sm)
+                                Text(verbatim: value)
+                                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                                    .monospacedDigit().foregroundStyle(palette.fg2)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
                     }
                 }
             } else if account.limitReached {
@@ -201,7 +211,7 @@ struct ModelAccountUsage: View {
                         .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                         .foregroundStyle(palette.danger)
                 }
-            } else if let credits = account.credits.flatMap(ModelUsageCopy.creditsValue) {
+            } else if let credits = account.credits, let value = standaloneCredits(credits) {
                 HStack(spacing: Space.sm) {
                     HStack(alignment: .firstTextBaseline, spacing: Space.xs + Space.xxs) {
                         Text(verbatim: "Quota left")
@@ -212,7 +222,7 @@ struct ModelAccountUsage: View {
                             .foregroundStyle(palette.fg3)
                     }
                     Spacer()
-                    Text(verbatim: "\(credits) credits")
+                    Text(verbatim: value)
                         .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(palette.fg2)
@@ -230,29 +240,40 @@ struct ModelAccountUsage: View {
         let title = ModelUsageCopy.window(window.windowMinutes?.intValue)
         let reset = ModelUsageCopy.reset(window.resetsAt)
         let exact = ModelUsageCopy.exactReset(window.resetsAt)
-        return HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-            Text(verbatim: title)
-                .font(RiffetFont.caption)
-                .foregroundStyle(palette.fg3)
-                .fixedSize()
-            Spacer(minLength: Space.sm)
-            if urgent, let reset {
-                Text(verbatim: reset)
-                    .font(RiffetFont.footnote)
-                    .foregroundStyle(palette.fg4)
+        let amount = formatWindowAmount(amount: window.amount)
+        return VStack(alignment: .leading, spacing: Space.xxs) {
+            HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
+                Text(verbatim: title)
+                    .font(RiffetFont.caption)
+                    .foregroundStyle(palette.fg3)
                     .fixedSize()
+                Spacer(minLength: Space.sm)
+                if urgent || amount != nil, let reset {
+                    Text(verbatim: reset)
+                        .font(RiffetFont.footnote)
+                        .foregroundStyle(palette.fg4)
+                        .lineLimit(1)
+                }
+                Text(verbatim: "\(left)%")
+                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(tone)
+                    .frame(minWidth: Space.xxl, alignment: .trailing)
             }
-            Text(verbatim: "\(left)%")
-                .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(tone)
-                .frame(minWidth: Space.xxl, alignment: .trailing)
+            .frame(height: Space.lg + Space.xs)
+            if let amount {
+                Text(verbatim: amount).font(RiffetFont.footnote).monospacedDigit().foregroundStyle(palette.fg3)
+            }
         }
-        .frame(height: Space.lg + Space.xs)
         .contentShape(Rectangle())
         .tip(["\(title): \(left)% left", exact].compactMap { $0 }.joined(separator: " · "))
         .accessibilityElement(children: .combine)
         .accessibilityValue(reset ?? "")
+    }
+
+    private func standaloneCredits(_ credits: UsageCredits) -> String? {
+        if credits.unit != nil { return accountCreditsLabel(account: account) }
+        return ModelUsageCopy.creditsValue(credits).map { "\($0) credits" }
     }
 }
 

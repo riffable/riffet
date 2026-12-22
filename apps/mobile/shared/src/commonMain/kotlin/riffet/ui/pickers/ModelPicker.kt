@@ -406,6 +406,7 @@ internal fun ModelPickerPages(
                         }
                         else -> items(models, key = { "${shownGroup?.profileId.orEmpty()}:${it.value}" }) { model ->
                             val profileId = shownGroup?.profileId
+                            val modelStatus = shownUsage?.models?.get(model.value)
                             OptionRow(
                                 label = cleanLabel(model.name.ifEmpty { model.value }),
                                 selected = current && model.value == parsed.model,
@@ -416,7 +417,9 @@ internal fun ModelPickerPages(
                                     dismiss()
                                 },
                                 disabledReason = disabledReason ?: if (shownGroup?.available == false) "" else null,
-                                annotation = if (current) usage?.models?.get(model.value)?.let { status -> { ModelStatusTags(status) } } else null,
+                                annotation = if (modelStatus != null || model.costMultiplier != null) {
+                                    { ModelStatusTags(modelStatus, model.costMultiplier) }
+                                } else null,
                             )
                         }
                     }

@@ -1,10 +1,10 @@
-import type { AccountUsageSummary, UsageWindow, ActionStep, PluginDescriptor, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, DeviceInfo, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams } from '@riffet/contracts';
+import type { AccountUsageSummary, UsageWindow, ModelSourceStatus, ActionStep, PluginDescriptor, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, LocalizedText, ModelConfigOption, ModelInfo, CommandMessage, CommandSelection, DeviceInfo, LinkInfo, LinkJoinRequest, LinkUpdateRequest, NativeBackendId, NativeBackendUsage, NativeRuntimeControl, PluginCommandResult, PluginDeclarations, PluginRequirement, ServerInfo, ShareCapability, Task, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams, TextParams } from '@riffet/contracts';
 import type { AgentBackend, AgentProfile } from './agent.js';
 import type { ImChannelProvider } from './im-channel.js';
 import type { MailProvider } from './mail-provider.js';
 import type { CodeHostingProvider } from './code-hosting-provider.js';
 import type { BranchInfo, CodeDefinitions, CodeIndexStatus, CodeOutline, CodeReferences, CodeSymbolResults, FileEntry, GatewayProtocol, GitDiff, GitHead, GitStatus, PluginApprovalRequest, PluginApprovalResult, SearchResults } from '@riffet/contracts';
-export type { ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
+export type { ModelSourceStatus, ActionStep, PluginField, PluginPage, PluginPageButton, PluginPageItem, PluginPageOption, PluginPageRef, PluginPageSection, PluginPageTone, PluginStatus, TaskActionPresentation, TaskDiagnostic, TaskParamField, TaskParams };
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
 export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
@@ -1065,6 +1065,14 @@ export interface ResolvedSource {
     reason?: string;
 }
 export interface ModelSourceProvider {
+    /** Cheap local check of this source only. Never sign in, start a relay, prepare or contact a gateway. */
+    status?(): ModelSourceStatus | Promise<ModelSourceStatus>;
+    /**
+     * Opaque, non-secret identity of a complete usage report shared by sources of this plugin.
+     * Read local state only. Return undefined when signed out or uncertain to bypass caching.
+     * Omit the method for the default per-source cache. Never used for overridden connections.
+     */
+    usageKey?(): string | undefined | Promise<string | undefined>;
     /** A source supplies a connection; an adapter adds gateway behavior to a profile's existing API connection. Omitted means source. */
     role?: 'source' | 'adapter';
     /** Stored in a profile's `modelSource`: `/^[a-z0-9][a-z0-9.-]{0,63}$/`, unique across integrations. */

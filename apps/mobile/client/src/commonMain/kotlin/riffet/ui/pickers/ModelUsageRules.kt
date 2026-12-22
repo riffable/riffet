@@ -4,6 +4,8 @@ import riffet.contracts.AccountUsage
 import riffet.contracts.ModelDailyQuota
 import riffet.contracts.ModelQuota
 import riffet.contracts.ModelStatus
+import riffet.contracts.UsageAmount
+import riffet.contracts.UsageCredits
 import riffet.contracts.UsageWindow
 import riffet.i18n.L10n
 import riffet.ui.timeline.platformNowMillis
@@ -77,6 +79,28 @@ fun formatQuotaAmount(value: Double): String {
     return if (value < 0) "-$text" else text
 }
 
+fun formatCostMultiplier(value: Double?): String? {
+    if (value == null || !value.isFinite() || value < 0) return null
+    return "${quotaFigure(value)}×"
+}
+
+private val USAGE_DECIMAL = Regex("""\d+(?:\.\d+)?""")
+private fun quotaFigure(value: Double, text: String = value.toString()): String =
+    if (value == 0.0 || value >= 0.01 && value < 1e13) formatQuotaAmount(value) else text
+
+/** Keep the wire values exact. Round ordinary figures for display and keep the text at the extremes. */
+fun formatWindowAmount(amount: UsageAmount?): String? {
+    if (amount == null || amount.unit.isBlank()) return null
+    fun figure(raw: String): String? {
+        if (!USAGE_DECIMAL.matches(raw)) return null
+        val number = raw.toDoubleOrNull() ?: return raw
+        return quotaFigure(number, raw)
+    }
+    val remaining = figure(amount.remaining) ?: return null
+    val limit = figure(amount.limit) ?: return null
+    return "$remaining / $limit ${amount.unit}"
+}
+
 /** A daily allowance reads separately from the shared weekly quota beside it. */
 fun dailyQuotaLabel(quota: ModelDailyQuota): String =
     "Daily ${formatQuotaAmount(quota.remaining)}/${formatQuotaAmount(quota.limit)} left"
@@ -91,12 +115,18 @@ fun quotaUnavailable(status: ModelStatus): Boolean =
 
 fun quotaUnavailableLabel(): String = "Quota unavailable"
 
-/** Fallback credit figure when an account reports no metered windows. */
+/** A unit-bearing balance is separate from the metered allowance. */
+fun hasSupplementalCredits(credits: UsageCredits?): Boolean =
+    credits != null && !credits.unit.isNullOrBlank() && (credits.unlimited || credits.balance?.let { it.isFinite() && it > 0 } == true)
+
+/** Credit text for a windowless account or an explicit supplemental balance. */
 fun accountCreditsLabel(account: AccountUsage): String? {
-    if (account.windows.isNotEmpty()) return null
-    val balance = account.credits?.balance
+    val credits = account.credits ?: return null
+    if (account.windows.isNotEmpty() && !hasSupplementalCredits(credits)) return null
+    val balance = credits.balance?.takeIf { it.isFinite() }
     return when {
-        account.credits?.unlimited == true -> "Unlimited credits"
+        credits.unlimited -> "Unlimited credits"
+        balance != null && !credits.unit.isNullOrBlank() -> "${quotaFigure(balance)} ${credits.unit}"
         balance != null -> "${groupThousands(balance.toLong())} credits"
         else -> null
     }
@@ -130,19 +160,20 @@ fun windowLeftLabel(window: UsageWindow): String {
 /** Below this share left, a window turns to warning; at none it is danger. */
 const val LOW_QUOTA_LEFT = 20
 
-/** One line for provider settings: plan, each metered window, limit status, or fallback credits when windowless. */
+/** One line for provider settings: plan, metered windows, limit status and credit balance. */
 fun accountSummary(account: AccountUsage, now: Long = platformNowMillis(), offsetOf: (Long) -> Long = ::platformUtcOffsetMillis): String {
     val plan = planName(account)
     val windows = account.windows.map { windowSummary(it, now, offsetOf) }
     val hasZeroWindow = account.windows.any { remainingPercent(it.usedPercent) <= 0 }
     val limit = if (account.limitReached && !hasZeroWindow) "Limit reached" else null
-    val credits = if (limit == null) accountCreditsLabel(account) else null
+    val credits = if (limit == null || hasSupplementalCredits(account.credits)) accountCreditsLabel(account) else null
     return (listOfNotNull(plan) + windows + listOfNotNull(limit, credits)).joinToString(" · ")
 }
 
 private fun windowSummary(window: UsageWindow, now: Long, offsetOf: (Long) -> Long): String =
     listOfNotNull(
         L10n.uiText("usage.windowSummary", windowName(window.windowMinutes), remainingPercent(window.usedPercent)),
+        formatWindowAmount(window.amount),
         resetLabel(window.resetsAt, now, offsetOf),
     ).joinToString(" · ")
 
@@ -157,7 +188,7 @@ data class UsageSupplementItem(val label: String, val value: String)
 fun usageSupplement(usage: riffet.contracts.NativeBackendUsage?, creditsValue: (riffet.contracts.UsageCredits) -> String?): List<UsageSupplementItem> =
     usage?.summary?.items.orEmpty().mapNotNull { item ->
         when (item.kind) {
-            "credits" -> usage?.account?.takeIf { it.windows.isNotEmpty() || it.limitReached }?.credits?.let(creditsValue)
+            "credits" -> usage?.account?.takeIf { it.windows.isNotEmpty() || it.limitReached }?.credits?.takeIf { it.unit.isNullOrBlank() }?.let(creditsValue)
                 ?.let { UsageSupplementItem("Credits", it) }
             "count" -> {
                 val label = riffet.shared.localizedPluginText(item.label, L10n.locale)?.takeIf { it.isNotBlank() }

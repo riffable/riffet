@@ -565,6 +565,7 @@ export async function createApp(options: AppOptions = {}) {
   const appearance=new AppearanceService(plugins);
   provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source),{
     declaration:source=>plugins.modelSourceDeclaration(source),
+    owner:source=>plugins.modelSourceOwner(source),
     savedConfig:(backendId,id)=>settings.getNativeBackendProfileConfig(backendId,id),
     currentEndpoint:(backendId,id)=>nativeBackends.catalog.validateProfile(backendId,id).config.apiEndpoint,
     backendProtocols:id=>nativeBackends.catalog.consumesProtocols(id),

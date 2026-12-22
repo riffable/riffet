@@ -123,6 +123,12 @@ Because model source IDs are stored in profiles alongside API keys, sandboxed pa
 
 Model sources may implement `usage(overrides): Promise<NativeBackendUsage>` to read account quota and model status matching the profile's endpoint and credentials. The host activates and prepares the model source first, then passes the same `apiEndpoint` / `apiKey` overrides as `resolve` and `catalog`; the plugin implements read-only gateway calls, requiring `network` for network access. Return values reuse `NativeBackendUsage` from `@riffet/contracts`: account windows go under `account.windows`, model-specific quotas go under `models` keyed by catalog ID, and `usedPercent` is 0–100. Profiles with a selected model source do not fall back to reading CLI sign-in account quotas; when a source does not implement `usage`, no quota is shown. The host coalesces concurrent reads and caches them for 30 seconds, invalidating the cache when plugin settings, credentials, or enablement change. Sandboxed packages read through the same RPC with field validation; existing plugins do not need to implement this method.
 
+An active source can implement a local `status()` returning `{ state, message? }`. Use `configured`, `unconfigured`, `signed-in`, `sign-in-required`, or `unavailable`. Keep credentials out of messages. Avoid network calls and process launches. A declarative page alone qualifies for on-demand `view` activation.
+
+A usage window may include `amount: { remaining, limit, unit }`. Use nonnegative decimal strings and a currency code or provider unit. Set `credits.unit` for a separate balance alongside windows. A nonnegative `costMultiplier` in `usage.models` takes precedence over the catalog rate.
+
+Sources sharing an entire usage report within one plugin may return the same non-secret account identifier from `usageKey()`. Return `undefined` to skip caching when identity is unknown. Explicit endpoint or key overrides remain isolated by connection.
+
 For cross-client compatibility, percentages, `windowMinutes`, and `quota.remaining/limit` must be non-negative Int32 integers, with `windowMinutes` strictly positive; `dailyQuota.remaining/limit` may be non-negative finite decimals, and balances may be finite decimals. Timestamps must be UTC ISO 8601 (`Z`), though the isolated host also accepts offset timestamps and normalizes them to UTC. Incompatible values fail the read rather than being silently rounded.
 
 ## Declarations

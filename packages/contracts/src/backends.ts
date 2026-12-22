@@ -48,6 +48,8 @@ export interface MachineReport {
 export interface ModelConfigOption { id: string; name: string; description?: string; category?: string; type: 'select'; currentValue: string; options: Array<{ value: string; name: string; description?: string }>; }
 export interface NativeModelVariant { value: string; name: string; }
 export interface ModelInfo {
+  /** Relative consumption against the provider's base rate. */
+  costMultiplier?: number;
   value: string; name: string; configOptions: ModelConfigOption[];
   /** Provider-declared identities for this model, including selectors saved before a rename. */
   aliases?: string[];
@@ -64,6 +66,8 @@ export interface ModelInfo {
 
 /** One metered usage window, as the share of it already used. */
 export interface UsageWindow {
+  /** Nonnegative decimal strings, plus a currency code or provider unit. */
+  amount?: { remaining: string; limit: string; unit: string };
   usedPercent: number;
   /** Length of the window (300 is five hours, 10080 a week); absent when the provider does not say. */
   windowMinutes?: number;
@@ -78,6 +82,8 @@ export interface ModelDailyQuota extends UsageWindow {
 }
 /** A model's live standing at its provider. Every field is absent when the provider did not report it. */
 export interface ModelStatus {
+  /** A current rate takes precedence over the catalog rate. */
+  costMultiplier?: number;
   /** Load as the provider measures it; above 100 means requests wait in the provider's queue. */
   loadPercent?: number;
   /** A metered quota this model draws from; several models may share one. */
@@ -98,7 +104,13 @@ export interface AccountUsageSummary {
 /** What the signed-in account may still use with a backend, and how busy each of its models is. */
 export interface NativeBackendUsage {
   summary?: AccountUsageSummary;
-  account?: { plan?: string; windows: UsageWindow[]; credits?: { balance?: number; unlimited?: boolean }; limitReached?: boolean };
+  account?: {
+    plan?: string;
+    windows: UsageWindow[];
+    /** With windows, an explicit unit identifies a separate supplemental balance. */
+    credits?: { balance?: number; unlimited?: boolean; unit?: string };
+    limitReached?: boolean;
+  };
   /** Keyed by `ModelInfo.value`; provider aliases also resolve older cached catalogs. */
   models: Record<string, ModelStatus>;
   fetchedAt: string;

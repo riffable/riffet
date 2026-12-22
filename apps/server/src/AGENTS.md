@@ -24,6 +24,8 @@ verify:
 
 ## 外部行为
 
+- 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。
+
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
 - 插件错误参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限；隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。
 - 插件更新由 Web 打开工作台时请求 `GET /api/integrations/updates`，`apps/server/src/plugins/update-check.ts` 按安装来源存 24h 检查结果；清单定期读取，勿把检查挂到 `GET /api/integrations`。

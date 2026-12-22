@@ -309,9 +309,13 @@ export class PluginRegistry {
     }));
   }
 
+  modelSourceOwner(id: string): string | undefined {
+    return this.declared.get(MODEL_SOURCE_CLAIM + id);
+  }
+
   /** The validated declaration, including when its owner is disabled; never runs plugin code. */
   modelSourceDeclaration(id: string): NonNullable<PluginDeclarations['modelSources']>[number] | undefined {
-    const owner = this.declared.get(MODEL_SOURCE_CLAIM + id);
+    const owner = this.modelSourceOwner(id);
     return owner ? this.entries.get(owner)?.plugin.manifest.contributes?.modelSources?.find(source => source.id === id) : undefined;
   }
 

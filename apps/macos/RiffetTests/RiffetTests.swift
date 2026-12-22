@@ -320,8 +320,8 @@ final class RiffetTests: XCTestCase {
 
     func testDisplayModelLabelAndFallbackSummary() {
         let catalog = [
-            ModelInfo(value: "claude-opus-5-5", name: "Claude Opus 5.5", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil),
-            ModelInfo(value: "claude-sonnet-5-5", name: "Sonnet 5.5", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil),
+            ModelInfo(value: "claude-opus-5-5", name: "Claude Opus 5.5", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil, costMultiplier: nil),
+            ModelInfo(value: "claude-sonnet-5-5", name: "Sonnet 5.5", configOptions: [], nativeVariants: nil, contextWindow: nil, aliases: nil, costMultiplier: nil),
         ]
         XCTAssertEqual(displayModelLabel("claude-opus-5-5[1m]", catalog: catalog), "Claude Opus 5.5")
         XCTAssertEqual(displayModelLabel("claude-haiku-5-5-20261001"), "Haiku 5.5")

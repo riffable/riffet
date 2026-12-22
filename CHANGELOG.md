@@ -4,10 +4,14 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Workbench
+
+- Web provider setup now suggests an editable name and can fetch models before saving. Model menus can show remaining amounts, supplemental balances, and cost multipliers when a provider reports them.
+
 ### Fixes
 
 - Plugin market entries now serve localized `README.<tag>.md` files matching your client language (falling back to `README.md`), and both the plugin overview tab and market dialog hide trailing developer sections while placing plugin action buttons and feature badges above the README.
-- Model provider forms now display the plugin's live signed-in status with a secondary "Sign in again" button instead of always showing a sign-in prompt.
+- Web provider forms now distinguish local configuration from sign-in for each model source. Sources in the same plugin can report different states.
 
 ## 0.16.0 - 2026-12-22
 

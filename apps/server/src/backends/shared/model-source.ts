@@ -6,6 +6,7 @@
 // a saved name plus the profile's own overrides into wire facts, so the Claude and Codex drivers read
 // `ResolvedSource` and never grow a branch per source.
 
+import { createHash } from 'node:crypto';
 import { type GatewayProtocol, type ModelSourceBackend, type ModelSourceProvider, type ResolvedSource, type SourceCredential, type SourceOverrides } from '@riffet/plugin-api';
 import { protocolBackend, sourceEndpoint, sourceProtocols } from '@riffet/plugin-api/kit';
 import type { ModelInfo, NativeBackendId, NativeBackendUsage, NativeModelSource, PluginDeclarations } from '../../../../../packages/contracts/src/index.js';
@@ -26,6 +27,7 @@ type CatalogProfile = Pick<NativeBackendProfileConfig, 'id' | 'backendId' | 'con
 type CatalogInput = CatalogProfile | { form: Record<string, unknown> };
 
 interface CatalogSettings {
+  owner?(source: string): string | undefined;
   declaration(source: string): NonNullable<PluginDeclarations['modelSources']>[number] | undefined;
   savedConfig(backendId: NativeBackendId, profileId: string): Record<string, unknown> | undefined;
   currentEndpoint(backendId: NativeBackendId, profileId: string): unknown;
@@ -246,6 +248,27 @@ export function usageRoute(driver: NativeBackendDriver, profile: CatalogProfile)
     }
   }
   if (driver.usage) return { source: undefined, supported: true };
+}
+
+/**
+ * A declared account may share a complete reading only within its owning plugin.
+ * An explicit connection always has its own key. Unknown account identity bypasses the cache.
+ */
+export async function sourceUsageCacheKey(source: string, input: CatalogProfile): Promise<string | undefined> {
+  const overrides = readOverrides(source, input, 'usage');
+  const hash = (parts: string[]) => createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  if (!overrides.apiEndpoint && !overrides.apiKey) {
+    if (!modelSourceProvider(source)?.usage) await activate(source);
+    const provider = modelSourceProvider(source);
+    if (provider?.usageKey) {
+      let identity: string | undefined;
+      try { identity = await provider.usageKey(); } catch { return; }
+      if (typeof identity !== 'string' || !identity.trim() || identity.length > 512) return;
+      const owner = catalogSettings?.owner?.(source);
+      return hash(owner ? ['plugin', owner, identity] : ['source-account', source, identity]);
+    }
+  }
+  return hash(['source', source, overrides.apiEndpoint ?? '', overrides.apiKey ?? '']);
 }
 
 /** Quota belongs to the selected source's credentials, independently of the CLI's own login. */

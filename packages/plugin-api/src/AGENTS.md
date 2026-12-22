@@ -38,6 +38,8 @@ co-change:
 
 ## 外部行为
 
+- 只有声明式页面的插件也能用 `view` 激活。模型源 `status` 和 `usageKey` 只读本地状态，隔离进程经独立 RPC 调用。
+
 - `kit/surface-submit.ts#submitExclusive` 在独占内确认空白后写正文。清空、逐段粘贴和提交仅在宿主明确拒绝入队且画面版本推进时复核该步。已确认草稿消失或改变优先于重绘等待。`writeComplete: false` 立即停止。旧插件的非独占调用保留原契约。
 
 - `PluginHost.error` 和 `AgentHost.error` 的第四个参数可提供用于文案插值的字符串和数字。隔离插件只可为自己的错码提供参数。诊断消息和参数中的凭据会在宿主侧脱敏。

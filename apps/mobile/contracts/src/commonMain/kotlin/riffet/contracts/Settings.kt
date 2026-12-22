@@ -66,7 +66,13 @@ data class ModelInfo(
     val contextWindow: Long? = null,
     /** Provider-declared identities, including selectors saved before a rename. */
     val aliases: List<String>? = null,
+    /** Relative consumption against the provider's base rate. */
+    val costMultiplier: Double? = null,
 )
+
+/** A provider's nonnegative decimal strings and their currency code or unit. */
+@Serializable
+data class UsageAmount(val remaining: String, val limit: String, val unit: String)
 
 /** One metered usage window, as the share of it already used. */
 @Serializable
@@ -76,6 +82,7 @@ data class UsageWindow(
     val windowMinutes: Int? = null,
     /** ISO time the window resets. */
     val resetsAt: String? = null,
+    val amount: UsageAmount? = null,
 )
 
 @Serializable
@@ -108,10 +115,12 @@ data class ModelStatus(
     val quotaLimited: Boolean? = null,
     val dailyQuotaKey: String? = null,
     val dailyQuota: ModelDailyQuota? = null,
+    /** A current rate takes precedence over the catalog rate. */
+    val costMultiplier: Double? = null,
 )
 
 @Serializable
-data class UsageCredits(val balance: Double? = null, val unlimited: Boolean = false)
+data class UsageCredits(val balance: Double? = null, val unlimited: Boolean = false, val unit: String? = null)
 
 @Serializable
 data class AccountUsage(

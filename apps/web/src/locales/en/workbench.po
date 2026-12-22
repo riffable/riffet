@@ -2829,6 +2829,10 @@ msgstr "Light"
 msgid "浏览…"
 msgstr "Browse…"
 
+#: src/app/plugins/PluginModelSourceProviders.tsx
+msgid "消耗倍率 {multiplier}"
+msgstr "Cost multiplier {multiplier}"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "深色"
 msgstr "Dark"

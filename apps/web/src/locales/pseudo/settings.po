@@ -1634,10 +1634,6 @@ msgstr ""
 msgid "例"
 msgstr ""
 
-#: src/app/settings/BackendProfilesSection.tsx
-msgid "例如 公司网关"
-msgstr ""
-
 #: src/app/settings/LinksSection.tsx
 msgid "例如：iOS 构建机"
 msgstr ""
@@ -4738,6 +4734,10 @@ msgstr ""
 msgid "已选 {0} 个提供商"
 msgstr ""
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "已配置"
+msgstr ""
+
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "市场"
 msgstr ""
@@ -7113,6 +7113,7 @@ msgid "未检测到"
 msgstr ""
 
 #: src/app/design/components/InputsChapter.tsx
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "未登录"
 msgstr ""
 
@@ -7123,11 +7124,16 @@ msgstr ""
 msgid "未设置"
 msgstr ""
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "未返回模型"
+msgstr ""
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "未选"
 msgstr ""
 
 #: src/app/settings/AuxiliaryInspectDialog.tsx
+#: src/app/settings/BackendProfilesSection.tsx
 msgid "未配置"
 msgstr ""
 
@@ -9466,6 +9472,7 @@ msgstr ""
 msgid "草稿无法保存到浏览器"
 msgstr ""
 
+#: src/app/settings/BackendProfilesSection.tsx
 #: src/app/settings/ProviderModelList.tsx
 msgid "获取模型列表"
 msgstr ""
@@ -10822,6 +10829,10 @@ msgstr ""
 
 #: src/app/design/android/StylesChapter.tsx
 msgid "配方写在 ThemePresets.kt，这张表按它誊写。组件只读这些字段，不判断风格名。"
+msgstr ""
+
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "配置状态"
 msgstr ""
 
 #: src/app/design/components/NavigationChapter.tsx

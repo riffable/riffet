@@ -34,6 +34,8 @@ verify:
 
 ## 外部行为
 
+- 模型源额度写入缓存前复核账号键，切换账号后拒绝旧请求结果。
+
 - 普通发送复用 `service-dispatch.ts` 的 `driver.send`；协议驱动直绑原生会话。TUI 驱动仅在 `replaceInput === true` 时可替换旧输入，自动任务和引导不能借用此权限。
 - 插件 Agent 取模型源时 `plugin-backend.ts` 的 `modelSources.resolve` 带 `required` 报告脱敏原因；适配器停用且档案有自有地址时 `profileView` 只传普通 API 配置；目录读取失败时 `catalog.ts#entry` 保留手填模型并返回原因。
 - `accountUsageProfile` 指定账号按当前已存提供商读取，项目/会话/插件页共用账号缓存；带旧登录态的会话不提供读数；返回前只投影基础字段和当前插件摘要，插件停用后缓存命中也不附摘要。

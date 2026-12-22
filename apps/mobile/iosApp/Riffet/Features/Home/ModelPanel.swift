@@ -116,7 +116,7 @@ private struct ModelPanel: View {
                 ForEach(group.models, id: \.value) { model in
                     Button { pick(group, model) } label: {
                         ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: model.value == current,
-                                               trailing: modelUsageLabel(group.usage?.models[model.value]), compact: true)
+                                               trailing: modelUsageLabel(group.usage?.models[model.value], costMultiplier: model.costMultiplier), compact: true)
                     }
                     .foregroundStyle(palette.fg).disabled(!enabled || group.unavailable != nil)
                     .buttonStyle(RiffetRowPressStyle.rounded)
@@ -181,6 +181,39 @@ private struct ModelPanel: View {
             }
         }
     }
+}
+
+// MARK: - Model usage
+
+/// The server's reported quota, load and cost multiplier for one model.
+func modelUsageLabel(_ status: ModelStatus?, costMultiplier: KotlinDouble? = nil) -> String? {
+    let multiplier = formatCostMultiplier(value: status?.costMultiplier ?? costMultiplier)
+    guard let status else { return multiplier }
+    var parts: [String] = []
+    if let quota = status.quota {
+        if quota.depleted {
+            parts.append(String(localized: "额度已用完", bundle: .riffet))
+        } else if let left = quota.remaining?.intValue, let limit = quota.limit?.intValue {
+            let amount = String(left), total = String(limit)
+            parts.append(String(localized: "剩余 \(amount) / \(total)", bundle: .riffet))
+        } else {
+            let value = (Double(remainingPercent(used: quota.usedPercent)) / 100)
+                .formatted(.percent.locale(AppLocalization.shared.locale))
+            parts.append(String(localized: "剩余 \(value)", bundle: .riffet))
+        }
+    }
+    if let daily = status.dailyQuota {
+        let left = formatQuotaAmount(value: daily.remaining), limit = formatQuotaAmount(value: daily.limit)
+        parts.append(String(localized: "每日剩余 \(left) / \(limit)", bundle: .riffet))
+        if daily.depleted { parts.append(String(localized: "低优先级", bundle: .riffet)) }
+    }
+    if quotaUnavailable(status: status) { parts.append(String(localized: "额度不可用", bundle: .riffet)) }
+    if let load = status.loadPercent {
+        let value = (Double(load.intValue) / 100).formatted(.percent.locale(AppLocalization.shared.locale))
+        parts.append(String(localized: "负载 \(value)", bundle: .riffet))
+    }
+    if let multiplier { parts.append(multiplier) }
+    return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
 // MARK: - New task

@@ -123,6 +123,12 @@ Cursor 的流计量在 CLI 报告回合结束后写入状态目录的 `cursor-us
 
 模型源可提供 `usage(overrides): Promise<NativeBackendUsage>`，读取与该 profile 地址、凭据对应的账号额度和模型状态。宿主先激活并准备模型源，再传入与 `resolve`、`catalog` 相同的 `apiEndpoint` / `apiKey` 覆盖；插件自行实现网关的只读接口，网络请求需要 `network`。返回值复用 `@riffet/contracts` 的 `NativeBackendUsage`：账号窗口用 `account.windows`，模型专属额度按目录 ID 写入 `models`，`usedPercent` 为 0–100。已选择模型源的 profile 不回退读取 CLI 登录账号的额度；源未提供 `usage` 时不显示额度。宿主合并同时到达的读取并缓存 30 秒，插件设置、凭据或启停变化时清除缓存。隔离安装包通过同一 RPC 读取并校验返回字段；旧插件无需实现此方法。
 
+已激活的模型源可以实现轻量的 `status()`，返回 `{ state, message? }`。状态可选 `configured`、`unconfigured`、`signed-in`、`sign-in-required`、`unavailable`。只读本地状态，不启动 CLI 或访问网络。消息里不要包含凭据。仅提供声明式插件页时也可使用 `view` 按需激活。
+
+额度窗口可提供 `amount: { remaining, limit, unit }`，前两项用非负十进制字符串，单位使用币种代码或计量单位。和窗口同时返回的独立余额要指定 `credits.unit`。模型目录和 `usage.models` 都可返回非负的 `costMultiplier`，动态值优先。
+
+同一插件的多个来源若共用整份额度数据，可用 `usageKey()` 返回不含凭据的相同账号标识。身份不明返回 `undefined`，宿主跳过缓存。手填地址或密钥时仍按连接隔离。
+
 为兼容各端，百分比、`windowMinutes`、`quota.remaining/limit` 必须是非负 Int32 整数，`windowMinutes` 必须大于零；`dailyQuota.remaining/limit` 可为非负有限小数，余额可为有限小数。时间须为 UTC ISO 8601（`Z`），隔离宿主也接受带时区偏移的时间并转为 UTC；不兼容的数值会使读取失败，不会静默取整。
 
 ## 声明

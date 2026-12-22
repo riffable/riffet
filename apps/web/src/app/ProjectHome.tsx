@@ -19,7 +19,7 @@ import { catalogEntry, catalogParams, catalogSelection, parseSelection, pickedSe
 import { backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
 import { isAssistantProject } from '@/lib/project-family';
-import { cleanLabel, cn, relativeTime } from '@/lib/utils';
+import { cn, relativeTime } from '@/lib/utils';
 import { sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { ApprovalPicker, ApprovalSummary } from './session/ApprovalPicker';
 import { PROJECTLESS_PICK_SCOPE, ToolsPicker, lastToolGroups, offersExtensionToggles, offersRiffetTools, phoneGroup, rememberToolGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from './session/ToolsPicker';
@@ -36,7 +36,7 @@ import { failureSettings, presentSendFailure } from './session/failurePresentati
 import { FailureNotice } from './session/TimelineBlocks';
 import { useServerAvailability } from './state/serverAvailability';
 import type { ModelProviderChoices } from './session/ModelPicker';
-import { modelUsageAliases, type Choice } from './session/model';
+import { catalogModelChoice, type Choice } from './session/model';
 import { nativeSlashRoutes } from './session/slashRouting';
 import { leadingSlashCommand } from './session/slashMenu';
 import { useSlashCatalog } from './session/useSlashCatalog';
@@ -316,8 +316,8 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
   // models, while the single-profile catalog is still a request behind.
   const activeCatalog = grouped?.find((entry) => entry.profile.id === activeProfileId)?.models ?? catalog;
   const models: Choice[] = useMemo(() => grouped
-    ? grouped.flatMap(({ profile, models: list }) => list.map((item) => ({ id: composeChoice(profile.id, item.value), label: cleanLabel(item.name), group: profile.name, aliases: modelUsageAliases(item) })))
-    : catalog.map((item) => ({ id: item.value, label: cleanLabel(item.name), aliases: modelUsageAliases(item) })), [grouped, catalog]);
+    ? grouped.flatMap(({ profile, models: list }) => list.map((item) => catalogModelChoice(item, composeChoice(profile.id, item.value), profile.name)))
+    : catalog.map((item) => catalogModelChoice(item)), [grouped, catalog]);
   const rememberedModelName = (targetBackend: NativeBackendId, targetProfile: string | undefined, targetCatalog: ModelInfo[]): string => {
     const scope = `${activeServerId ? `${activeServerId}${CHOICE_SEPARATOR}` : ''}${assistant ? `assistant${CHOICE_SEPARATOR}` : ''}${targetBackend}${CHOICE_SEPARATOR}${targetProfile ?? ''}`;
     const previous = choices.current.get(scope);
@@ -350,7 +350,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         label: profile.name,
         models: entry?.available && !list.length
           ? [{ id: composeChoice(profile.id, ''), label: t`默认模型` }]
-          : list.map((item) => ({ id: composeChoice(profile.id, item.value), label: cleanLabel(item.name), aliases: modelUsageAliases(item) })),
+          : list.map((item) => catalogModelChoice(item, composeChoice(profile.id, item.value))),
         loading: !entry,
         ...(entry?.available === false ? { issue: entry.reason?.trim() || t`${label(backendId)} 不可用` } : {}),
         preferred: profile.id === saved,
@@ -418,7 +418,7 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         ...(remembered ? { rememberedModelId: otherChoice(entry.backendId, profile?.id, remembered) } : {}),
         models: fallback
           ? [{ id: otherChoice(entry.backendId, profile?.id, ''), label: t`默认模型` }]
-          : (list ?? []).map((item) => ({ id: otherChoice(entry.backendId, profile?.id, item.value), label: cleanLabel(item.name), aliases: modelUsageAliases(item) })),
+          : (list ?? []).map((item) => catalogModelChoice(item, otherChoice(entry.backendId, profile?.id, item.value))),
         loading,
         ...(issue ? { issue } : {}),
       };

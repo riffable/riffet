@@ -5,7 +5,7 @@
 
 import type { ActionOutcome, AvatarStyleRequest, GatewayProtocol, GatewayTextRequest, GatewayTextResponse, ModelSourceBackend, ResolvedSource, SourceOverrides, TaskActionSpec, TaskDiagnostic, TaskPlan } from '../index.js';
 import type { DoctorCheck, GatewayModelsRequest, PluginStatus } from '../index.js';
-import type { CommandMessage, CommandSelection, ModelInfo, NativeBackendUsage, PluginCommandResult, Task, TaskParams, TextParams } from '@riffet/contracts';
+import type { CommandMessage, CommandSelection, ModelInfo, ModelSourceStatus, NativeBackendUsage, PluginCommandResult, Task, TaskParams, TextParams } from '@riffet/contracts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1;
 
@@ -34,7 +34,7 @@ export type ChildToHost = {
 };
 
 export interface ChildContributions {
-  modelSources: Array<{ id: string; role?: 'source' | 'adapter'; label: string; /** The protocols it serves, or the older `backends` they stand for: at least one of the two. */ protocols?: GatewayProtocol[]; backends?: ModelSourceBackend[]; defaultEndpoint?: string; overridable?: Array<keyof SourceOverrides>; loginAction?: string; hint?: { text: string; command?: string }; usage?: boolean }>;
+  modelSources: Array<{ id: string; role?: 'source' | 'adapter'; label: string; /** The protocols it serves, or the older `backends` they stand for: at least one of the two. */ protocols?: GatewayProtocol[]; backends?: ModelSourceBackend[]; defaultEndpoint?: string; overridable?: Array<keyof SourceOverrides>; loginAction?: string; hint?: { text: string; command?: string }; usage?: boolean; status?: boolean; usageKey?: boolean }>;
   taskProviders: Array<{ id: string; diagnostics: boolean }>;
   actions: Array<{ id: string; label: string; kind: 'run' | 'device-flow' }>;
   /** The ids of the commands it handles (`Contributions.commands`); the server checks each against the manifest. */
@@ -82,6 +82,8 @@ export type HostToChild = {
   /** `gatewayCall` identifies the active call authorizing the configured gateway. Older hosts omit it. */
   'modelSource.catalog': { params: { id: string; backend?: ModelSourceBackend; overrides: SourceOverrides; protocol?: GatewayProtocol; gatewayCall?: string }; result: ModelInfo[] };
   'modelSource.prepare': { params: { id: string; overrides: SourceOverrides }; result: ResolvedSource };
+  'modelSource.status': { params: { id: string }; result: ModelSourceStatus };
+  'modelSource.usageKey': { params: { id: string }; result: string | null };
   'modelSource.usage': { params: { id: string; overrides: SourceOverrides; gatewayCall?: string }; result: NativeBackendUsage };
   'task.detect': { params: { provider: string; project: ProjectCall }; result: boolean };
   'task.actions': { params: { provider: string; project: ProjectCall }; result: TaskActionSpec[] };

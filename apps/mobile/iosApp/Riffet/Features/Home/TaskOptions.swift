@@ -237,7 +237,7 @@ struct NewTaskModelPicker: View {
                                 guard catalog.available else { return }
                                 choose(catalog, key.isEmpty ? nil : key, pickedSelection(catalog: catalog.models, model: model.value, currentSelection: selection, remembered: workbench.settings?.defaultsFor(agent: agent)?.profileModels?[key])); dismiss()
                             } label: {
-                                ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: key == effectiveProfile && resolveModelSelection(catalog: catalog.models, selection: selection ?? catalog.defaultModel).model == model.value, trailing: modelUsageLabel(reader.usage(key)?.models[model.value]))
+                                ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: key == effectiveProfile && resolveModelSelection(catalog: catalog.models, selection: selection ?? catalog.defaultModel).model == model.value, trailing: modelUsageLabel(reader.usage(key)?.models[model.value], costMultiplier: model.costMultiplier))
                             }.foregroundStyle(palette.fg).disabled(!catalog.available).accessibilityIdentifier("modelChoice.\(key).\(model.value)")
                         }
                         if models.isEmpty { Text(query.isEmpty ? String(localized: "没有可用的模型", bundle: .riffet) : String(localized: "没有匹配的模型", bundle: .riffet)).foregroundStyle(palette.fg2) }
@@ -730,12 +730,25 @@ struct ModelAccountUsageSummary: View {
                         })
                         let tone = left <= 0 ? palette.danger : left < 20 ? palette.warning : palette.fg2
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: windowName(minutes: window.windowMinutes)).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(verbatim: windowName(minutes: window.windowMinutes)).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                                if let amount = formatWindowAmount(amount: window.amount) {
+                                    Text(verbatim: amount).riffetFont(.caption).monospacedDigit().foregroundStyle(palette.fg3)
+                                }
+                            }
                             Spacer(minLength: 8)
                             if let reset { Text(verbatim: reset).riffetFont(.caption).foregroundStyle(palette.fg4).lineLimit(1) }
                             Text(verbatim: "\(left)%").riffetFont(.caption, weight: .medium).monospacedDigit().foregroundStyle(tone)
                                 .lineLimit(1).fixedSize(horizontal: true, vertical: false)
                                 .frame(minWidth: 36, alignment: .trailing)
+                        }
+                        .accessibilityElement(children: .combine)
+                    }
+                    if hasSupplementalCredits(credits: account.credits), let value = localizedUsageCredits(account) {
+                        HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
+                            Text(String(localized: "补充余额", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
+                            Spacer(minLength: RiffetMetrics.floatingGap)
+                            Text(verbatim: value).riffetFont(.caption, weight: .medium).monospacedDigit().foregroundStyle(palette.fg2)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -759,8 +772,11 @@ struct ModelAccountUsageSummary: View {
 
 private func localizedUsageCredits(_ account: AccountUsage) -> String? {
     guard let credits = account.credits else { return nil }
-    if credits.unlimited { return String(localized: "不限点数", bundle: .riffet) }
-    guard let balance = credits.balance?.doubleValue else { return nil }
+    if credits.unlimited {
+        return credits.unit == nil ? String(localized: "不限点数", bundle: .riffet) : String(localized: "不限", bundle: .riffet)
+    }
+    guard let balance = credits.balance?.doubleValue, balance.isFinite else { return nil }
+    if credits.unit != nil { return accountCreditsLabel(account: account) }
     let value = formatQuotaAmount(value: balance.rounded(.towardZero))
     return String(localized: "\(value) 点", bundle: .riffet)
 }
@@ -816,35 +832,6 @@ struct ModelUsageSupplement: View {
         let format = FloatingPointFormatStyle<Double>.number.locale(AppLocalization.shared.locale).precision(.fractionLength(0...2))
         return balance > 0 && balance < 0.01 ? "<\((0.01).formatted(format))" : balance.formatted(format)
     }
-}
-
-/// Exact model IDs and the server's reported quota and load values.
-func modelUsageLabel(_ status: ModelStatus?) -> String? {
-    guard let status else { return nil }
-    var parts: [String] = []
-    if let quota = status.quota {
-        if quota.depleted {
-            parts.append(String(localized: "额度已用完", bundle: .riffet))
-        } else if let left = quota.remaining?.intValue, let limit = quota.limit?.intValue {
-            let amount = String(left), total = String(limit)
-            parts.append(String(localized: "剩余 \(amount) / \(total)", bundle: .riffet))
-        } else {
-            let value = (Double(remainingPercent(used: quota.usedPercent)) / 100)
-                .formatted(.percent.locale(AppLocalization.shared.locale))
-            parts.append(String(localized: "剩余 \(value)", bundle: .riffet))
-        }
-    }
-    if let daily = status.dailyQuota {
-        let left = formatQuotaAmount(value: daily.remaining), limit = formatQuotaAmount(value: daily.limit)
-        parts.append(String(localized: "每日剩余 \(left) / \(limit)", bundle: .riffet))
-        if daily.depleted { parts.append(String(localized: "低优先级", bundle: .riffet)) }
-    }
-    if quotaUnavailable(status: status) { parts.append(String(localized: "额度不可用", bundle: .riffet)) }
-    if let load = status.loadPercent {
-        let value = (Double(load.intValue) / 100).formatted(.percent.locale(AppLocalization.shared.locale))
-        parts.append(String(localized: "负载 \(value)", bundle: .riffet))
-    }
-    return parts.isEmpty ? nil : parts.joined(separator: " · ")
 }
 
 private struct ModelOptions: View {
@@ -924,7 +911,7 @@ private struct ProviderModelRows: View {
                 if provider.isCurrent { choose(value) } else { switchTo(provider.id, value) }
                 dismiss()
             } label: {
-                ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: provider.isCurrent && resolveModelSelection(catalog: provider.models, selection: selection).model == model.value, trailing: modelUsageLabel(usage?.models[model.value]))
+                ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: provider.isCurrent && resolveModelSelection(catalog: provider.models, selection: selection).model == model.value, trailing: modelUsageLabel(usage?.models[model.value], costMultiplier: model.costMultiplier))
             }.foregroundStyle(palette.fg).accessibilityIdentifier("sessionModelChoice.\(provider.id).\(model.value)")
         }
     }

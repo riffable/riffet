@@ -9,6 +9,7 @@
     <string name="pmodel_unavailable">不可用</string>
     <string name="pmodel_load_failed">无法加载模型：%1$s</string>
     <string name="pmodel_limit_reached">已达用量上限</string>
+    <string name="pmodel_balance">余额</string>
     <string name="pmodel_context">上下文</string>
     <string name="pmodel_param_chip">%1$s · %2$s</string>
 </resources>

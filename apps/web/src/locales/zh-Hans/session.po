@@ -2729,6 +2729,10 @@ msgstr "消息可能已执行，无法恢复为新消息"
 msgid "消息导航"
 msgstr "消息导航"
 
+#: src/app/session/ModelPickerView.tsx
+msgid "消耗倍率"
+msgstr "消耗倍率"
+
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "添加"
 msgstr "添加"
@@ -3152,6 +3156,10 @@ msgstr "蓝色"
 #: src/app/session/Timeline.tsx
 msgid "补充"
 msgstr "补充"
+
+#: src/app/session/ModelPickerView.tsx
+msgid "补充余额"
+msgstr "补充余额"
 
 #: src/app/session/ComposerControls.tsx
 #: src/app/session/ComposerDock.tsx

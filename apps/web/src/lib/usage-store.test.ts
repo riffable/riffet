@@ -103,4 +103,7 @@ it('bounds cached readings and keeps a successful reading through a failed refre
   expect(usageStore.read(last)).toMatchObject({ usage: { fetchedAt: 'saved' }, loading: false, error: expect.any(Error) });
   expect(usageStore.read({ ...local, profileId: '0' }).usage).toBeUndefined();
   expect(JSON.parse(values.get('riffet.modelUsage')!)).toHaveLength(MODEL_PICKER_BUDGET.storedScopes);
+  fetcher.mockResolvedValueOnce(Response.json({ error: { code: 'NATIVE_PROFILE_CHANGED', message: 'Account changed' } }, { status: 409 }));
+  await usageStore.load(last, true);
+  expect(usageStore.read(last).usage).toBeUndefined();
 });

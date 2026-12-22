@@ -7,7 +7,7 @@ import { backendSelection, useBackendLabel } from '@/lib/backends';
 import { cleanLabel } from '@/lib/utils';
 import { useAgentModels } from './agentModels';
 import { sourceTitle, type ModelProviderChoices } from './ModelPicker';
-import { modelUsageAliases, type Choice } from './model';
+import { catalogModelChoice, type Choice } from './model';
 
 /** An agent, its provider and a model: what a model menu picks. `model` carries the composer's parameters (`model[effort=high]`). */
 export interface AgentModelValue { backendId: NativeBackendId; profileId?: string; model?: string; /** The member it runs, when the menu lists members (`members`). */ memberId?: string }
@@ -85,7 +85,8 @@ export function useAgentModelChoice({ projectId, serverId, backends, choice, age
   const sourceId = (id: NativeBackendId, profileId?: string, member?: string) => agents ? sourceOf(id, profileId, member) : profileId ?? '';
   const choiceId = (id: NativeBackendId, profileId: string | undefined, model: string, member?: string) => agents ? choiceOf(id, profileId, model, member) : compose(profileId, model);
   const defaultOption = (id: NativeBackendId, profileId?: string, member?: string): Choice => ({ id: choiceId(id, profileId, '', member), label: t`默认模型` });
-  const rawListed = (id: NativeBackendId, profileId?: string, member?: string): Choice[] => (agentModels.read(id, profileId) ?? []).map((item) => ({ id: choiceId(id, profileId, item.value, member), label: cleanLabel(item.name), aliases: modelUsageAliases(item) }));
+  const rawListed = (id: NativeBackendId, profileId?: string, member?: string): Choice[] => (agentModels.read(id, profileId) ?? [])
+    .map((item) => catalogModelChoice(item, choiceId(id, profileId, item.value, member)));
   const listed = (id: NativeBackendId, profileId?: string): Choice[] => {
     const items = rawListed(id, profileId);
     return allowDefault && items.length ? [defaultOption(id, profileId), ...items] : items;

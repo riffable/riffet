@@ -2729,6 +2729,10 @@ msgstr ""
 msgid "消息导航"
 msgstr ""
 
+#: src/app/session/ModelPickerView.tsx
+msgid "消耗倍率"
+msgstr ""
+
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "添加"
 msgstr ""
@@ -3151,6 +3155,10 @@ msgstr ""
 
 #: src/app/session/Timeline.tsx
 msgid "补充"
+msgstr ""
+
+#: src/app/session/ModelPickerView.tsx
+msgid "补充余额"
 msgstr ""
 
 #: src/app/session/ComposerControls.tsx

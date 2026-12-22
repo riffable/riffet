@@ -6,10 +6,10 @@ import { api } from '@/lib/api';
 import { serverOfObject } from '@/lib/server-routing';
 import { catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
 import { localizedText } from '@/lib/plugins';
-import { cleanLabel, errorMessage } from '@/lib/utils';
+import { errorMessage } from '@/lib/utils';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { backendSelection, launchSelection, sessionBackend } from '@/lib/backends';
-import { modelUsageAliases, type Choice } from '../session/model';
+import { catalogModelChoice, type Choice } from '../session/model';
 import { ModelPicker, type ModelProviderChoices } from '../session/ModelPicker';
 import { ApprovalPicker, ApprovalSummary } from '../session/ApprovalPicker';
 import { PROJECTLESS_PICK_SCOPE, ToolsPicker, offersExtensionToggles, offersRiffetTools, rememberServerGroups, serverGroups, useControllablePhones, useExtensionsOffered, useLinkableServers, usePluginToolGroups } from '../session/ToolsPicker';
@@ -87,7 +87,7 @@ export function sessionProviders(
     entries.push({
       id: item.profile.id,
       label: item.profile.name,
-      models: item.models.map((model) => ({ id: composeChoice(item.profile.id, model.value), label: cleanLabel(model.name), aliases: modelUsageAliases(model), group: item.profile.name })),
+      models: item.models.map((model) => catalogModelChoice(model, composeChoice(item.profile.id, model.value), item.profile.name)),
     });
   }
   const order = new Map(profiles.map((profile, index) => [profile.id, index]));
@@ -133,7 +133,9 @@ function NativeModelPicker({ open, setOpen, changeModel, session, serverId, cata
   const usageProfileId = profileId ?? session.nativeRuntime?.profileId;
   const otherContinuations = useMemo(() => otherContinuationsOf(profileId, continuations), [profileId, continuations]);
   const grouped = Boolean(profileId && otherContinuations.length);
-  const currentModels: Choice[] = useMemo(() => catalog.map((item) => ({ id: grouped ? composeChoice(profileId!, item.value) : item.value, label: cleanLabel(item.name), aliases: modelUsageAliases(item), ...(grouped && providerLabel ? { group: providerLabel } : {}) })), [catalog, grouped, profileId, providerLabel]);
+  const currentModels: Choice[] = useMemo(() => catalog.map((item) => catalogModelChoice(
+    item, grouped ? composeChoice(profileId!, item.value) : item.value, grouped ? providerLabel : undefined,
+  )), [catalog, grouped, profileId, providerLabel]);
   // The current provider first in the settings' order with the others, each with its own models.
   const providers = useMemo<ModelProviderChoices[] | undefined>(
     () => (grouped ? sessionProviders(profileId, providerLabel, currentModels, otherContinuations, profiles) : undefined),

@@ -12,7 +12,7 @@ verify:
 
 ## 职责
 
-Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用原生界面。
+Android 的 Compose Material 3 界面与平台适配。
 
 ## 入口
 
@@ -20,13 +20,13 @@ Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用�
 - 新增返回手势处理 → `src/commonMain/kotlin/riffet/ui/page/PageBackDispatcher.kt#PageBackDispatcher`，不在页面里各自拦截返回。
 - 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
 - 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。
-- 新增只在某平台可用的能力 → 在 commonMain 声明 `expect`，各平台源集写 `actual`，不在 commonMain 里判断平台。
+- 平台差异用 `expect` / `actual`，commonMain 不判断平台。
 
 ## 不变量
 
 - 设计组件和主题只接收状态、值和回调。设备外观绑定、配对身份、资源请求与跨端加载在 `ui/app`，`ui/theme` 负责解析、选择和显示。
 - 界面是 `:client` 状态的只读投影；排序、重试、命令 ID 与时间线投影不在这里重算。
-- 页面结构、重组与帧预算受 `pnpm check:compose` 与 `pnpm check:perf` 约束；新页面按页面类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 的控件，不写一次性控件。
+- 页面按类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 控件。执行 `pnpm check:compose` 和 `pnpm check:perf`。
 - 底栏用 `RiffetRetainedTabPager` 非对称常驻。`LocalPageVisibility` 和 `collectAsStateWhileShown()` 隔离切 Tab 重组。
 - 非主流程视觉增强与重型次级子树（实时毛玻璃 `LIVE_MATERIAL`、后台预热 `BACKGROUND_WARMUP`、未水合页签首次滑入 `DEFERRED_CONTENT`）走 `src/commonMain/kotlin/riffet/ui/design/DeferredCapability.kt#TempoCapabilities` / `TempoDeferred` 门控；材质修饰符隔离在 `RiffetMaterialBackdrop` 等独立叶子内，禁止挂在 `SubcomposeLayout` 或整屏根作用域上。
 - `LiveBrandMark` 环境态单周期归零 0Hz，仅显式 `LiveBrandStyle.Run` 循环；静置页面不得持续 120Hz 绘制或 `Buffer Stuffing`。
@@ -35,6 +35,7 @@ Android 的 Compose Material 3 界面与平台适配。iPhone 和 macOS 各用�
 
 ## 外部行为
 
+- 模型菜单按提供商显示金额和比例，补充余额单列。实时倍率优先于目录倍率。
 - 终端宽度取显示帧列数，断线仍可横滑。
 - 成员配置、资料和可绑定项目都在入口服务器。未改绑定时保留全部项目。
 - 压缩命令改写后仍按原文清草稿。

@@ -8,16 +8,16 @@
  * A provider that cannot be interrogated is not a dead end: the failure is shown above the rows,
  * and ids typed by hand become the list on their own.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { ModelContextWindows, ModelInfo, ModelInputModalities, ModelInputModality, NativeBackendId, NativeModelApiProtocol, NativeModelSource } from '@contracts';
 import { IconPlus, IconRefreshCw, IconTrash2 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input, Select } from '@/components/ui/controls';
-import { api } from '@/lib/api';
 import { formatTokens } from '@/lib/stats-format';
-import { cleanLabel, errorMessage } from '@/lib/utils';
+import { cleanLabel } from '@/lib/utils';
+import { useProviderModelProbe } from './useProviderModelProbe';
 
 /** The two types DSH's own model editor offers, in the order it shows them. */
 const INPUT_TYPES: ModelInputModality[] = ['text', 'image'];
@@ -61,19 +61,15 @@ export function ProviderModelList({ backendId, profileId, apiEndpoint, apiKey, c
 }) {
   const { t } = useLingui();
   const INPUT_LABELS: Record<ModelInputModality, string> = { text: t`文本`, image: t({ message: '图片', context: 'settings-image-modality' }) };
-  const [fetched, setFetched] = useState<ModelInfo[]>();
-  const [probing, setProbing] = useState(false);
-  const [failure, setFailure] = useState('');
   const [manual, setManual] = useState('');
   const [filter, setFilter] = useState('');
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => {
-    request.current?.abort();
-    setFetched(undefined);
-    setFailure('');
-    setProbing(false);
-    return () => request.current?.abort();
-  }, [backendId, profileId, apiEndpoint, apiKey, clearKey, modelSource, apiProtocol, catalog]);
+  const endpoint = apiEndpoint.trim();
+  const canRead = canProbe && Boolean(endpoint || modelSource);
+  const { reading: { models: fetched, loading: probing, error }, probe } = useProviderModelProbe(backendId, canRead ? {
+    apiEndpoint: endpoint || undefined, apiKey: apiKey || clearKey ? apiKey : undefined, modelSource, apiProtocol, profileId,
+  } : undefined, catalog);
+  const failure = error !== undefined ? error || t`读取失败，可以在下方手动填写模型 ID。`
+    : fetched?.length === 0 ? t`这个地址没有返回任何模型，可以在下方手动填写模型 ID。` : undefined;
 
   const listed = fetched ?? catalog;
   const known = new Map(listed.map((model) => [model.value, model]));
@@ -126,32 +122,10 @@ export function ProviderModelList({ backendId, profileId, apiEndpoint, apiKey, c
     return t`默认（${size}）`;
   };
 
-  const probe = async () => {
-    if (!apiEndpoint.trim() && !modelSource) return;
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setProbing(true);
-    setFailure('');
-    try {
-      const result = await api.probeBackendModels(backendId, {
-        ...(apiEndpoint.trim() ? { apiEndpoint: apiEndpoint.trim() } : {}),
-        ...(apiKey || clearKey ? { apiKey } : {}),
-        ...(modelSource ? { modelSource } : {}),
-        ...(apiProtocol ? { apiProtocol } : {}),
-        ...(profileId ? { profileId } : {}),
-      }, controller.signal);
-      if (controller.signal.aborted) return;
-      setFetched(result.models);
-      if (!result.models.length) setFailure(t`这个地址没有返回任何模型，可以在下方手动填写模型 ID。`);
-    } catch (error) { if (!controller.signal.aborted) setFailure(errorMessage(error, t`读取失败，可以在下方手动填写模型 ID。`)); }
-    finally { if (!controller.signal.aborted) setProbing(false); }
-  };
-
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        {canProbe && (apiEndpoint.trim() || modelSource) && (
+        {canRead && (
           <Button size="xs" variant="secondary" disabled={disabled} onClick={() => void probe()} busy={probing}><IconRefreshCw /><Trans>获取模型列表</Trans></Button>
         )}
         <span className="text-xs text-fg-3">{value === null ? t`全部 ${candidates.length} 个` : t`已选 ${value.length} / ${candidates.length} 个`}</span>
@@ -160,7 +134,7 @@ export function ProviderModelList({ backendId, profileId, apiEndpoint, apiKey, c
           <Button size="xs" variant="ghost" disabled={disabled || value?.length === 0} onClick={() => onChange([])}><Trans>全不选</Trans></Button>
         </div>
       </div>
-      {failure && <p className="rounded-lg bg-warning-soft px-2.5 py-1.5 text-xs text-warning">{failure}</p>}
+      {failure && <p role="status" className="rounded-lg bg-warning-soft px-2.5 py-1.5 text-xs text-warning">{failure}</p>}
       {candidates.length > 8 && (
         <Input aria-label={t`筛选模型`} className="h-8 max-md:h-11" value={filter} disabled={disabled} placeholder={t({ message: '筛选', context: 'settings-model-filter' })} onChange={(event) => setFilter(event.target.value)} />
       )}

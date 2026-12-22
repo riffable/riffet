@@ -195,7 +195,7 @@ export function usePlugins(): PluginDescriptor[] | undefined {
 export const currentPlugins = (): PluginDescriptor[] | undefined => store.get().list;
 
 /** A model source with the plugin that provides it, and the action that signs in to it. */
-export interface ModelSourceEntry { pluginId: string; source: ModelSourceDescriptor; login?: PluginAction; status?: PluginDescriptor['status'] }
+export interface ModelSourceEntry { pluginId: string; source: ModelSourceDescriptor; login?: PluginAction }
 
 /**
  * The sources a CLI can name, in plugin order and then each plugin's own order. A source is offered when it serves
@@ -208,7 +208,6 @@ export function modelSourcesFor(list: PluginDescriptor[] | undefined, backendId:
       pluginId: plugin.id,
       source,
       login: source.loginAction ? plugin.actions.find((action) => action.id === source.loginAction) : undefined,
-      status: plugin.status,
     })));
 }
 

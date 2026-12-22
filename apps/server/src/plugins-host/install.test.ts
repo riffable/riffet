@@ -460,13 +460,15 @@ describe('running an installed package', () => {
 
   it('reads optional model-source usage with profile overrides and rejects malformed quota reports', async () => {
     const { registry: reg } = await registry();
-    const served = entry().replace('catalog: async () =>', `usage: async overrides => {
+    const served = entry().replace('catalog: async () =>', `status: () => ({ state: 'signed-in' }), usageKey: () => 'account', usage: async overrides => {
       const report = {
-        account: { plan: 'Pro', windows: [{ usedPercent: overrides.apiKey === 'k2' ? 75 : 25, windowMinutes: 300, resetsAt: '2026-11-13T03:30:00+08:00' }], credits: { balance: 10 }, limitReached: false, credential: 'not-public' },
-        models: { m1: { loadPercent: overrides.apiEndpoint === 'https://second.example' ? 90 : 10, quota: { usedPercent: 40, remaining: 6, limit: 10, depleted: false }, dailyQuota: { usedPercent: 25, remaining: 0.75, limit: 1 } } },
+        account: { plan: 'Pro', windows: [{ usedPercent: overrides.apiKey === 'k2' ? 75 : 25, amount: { remaining: '12.50', limit: '50', unit: 'USD', private: 'secret' }, windowMinutes: 300, resetsAt: '2026-11-13T03:30:00+08:00' }], credits: { balance: 10, unit: 'USD' }, limitReached: false, credential: 'not-public' },
+        models: { m1: { costMultiplier: 0.6, loadPercent: overrides.apiEndpoint === 'https://second.example' ? 90 : 10, quota: { usedPercent: 40, remaining: 6, limit: 10, depleted: false }, dailyQuota: { usedPercent: 25, remaining: 0.75, limit: 1 } } },
         fetchedAt: '2026-11-12T23:36:00+08:00',
         credential: 'not-public',
       };
+      if (overrides.apiKey === 'bad-amount') report.account.windows[0].amount.remaining = '-2';
+      if (overrides.apiKey === 'bad-rate') report.models.m1.costMultiplier = -1;
       if (overrides.apiKey === 'bad-percentage') report.account.windows[0].usedPercent = '25';
       if (overrides.apiKey === 'bad-time') report.fetchedAt = 'yesterday';
       if (overrides.apiKey === 'bad-models') report.models = [];
@@ -481,13 +483,15 @@ describe('running an installed package', () => {
     await install(reg, pack({ 'riffet-plugin.json': manifest('acme.usage', '1.0.0', { capabilities: ['models.provide'] }), 'server/index.mjs': served }));
     const [source] = reg.modelSources();
     expect(source!.usage).toBeTypeOf('function');
+    expect(await source!.status!()).toEqual({ state: 'signed-in' });
+    expect(await source!.usageKey!()).toBe('account');
     expect(await source!.usage!({ apiKey: 'k1', apiEndpoint: 'https://first.example' })).toEqual({
-      account: { plan: 'Pro', windows: [{ usedPercent: 25, windowMinutes: 300, resetsAt: '2026-11-12T19:30:00.000Z' }], credits: { balance: 10 }, limitReached: false },
-      models: { m1: { loadPercent: 10, quota: { usedPercent: 40, remaining: 6, limit: 10, depleted: false }, dailyQuota: { usedPercent: 25, remaining: 0.75, limit: 1 } } },
+      account: { plan: 'Pro', windows: [{ usedPercent: 25, amount: { remaining: '12.50', limit: '50', unit: 'USD' }, windowMinutes: 300, resetsAt: '2026-11-12T19:30:00.000Z' }], credits: { balance: 10, unit: 'USD' }, limitReached: false },
+      models: { m1: { costMultiplier: 0.6, loadPercent: 10, quota: { usedPercent: 40, remaining: 6, limit: 10, depleted: false }, dailyQuota: { usedPercent: 25, remaining: 0.75, limit: 1 } } },
       fetchedAt: '2026-11-12T15:36:00.000Z',
     });
     expect(await source!.usage!({ apiKey: 'k2', apiEndpoint: 'https://second.example' })).toMatchObject({ account: { windows: [{ usedPercent: 75 }] }, models: { m1: { loadPercent: 90 } } });
-    for (const apiKey of ['bad-percentage', 'bad-time', 'bad-models', 'fractional-percentage', 'overflow-window', 'fractional-load', 'fractional-count', 'overflow-count', 'fractional-daily-percentage']) {
+    for (const apiKey of ['bad-amount', 'bad-rate', 'bad-percentage', 'bad-time', 'bad-models', 'fractional-percentage', 'overflow-window', 'fractional-load', 'fractional-count', 'overflow-count', 'fractional-daily-percentage']) {
       await expect(source!.usage!({ apiKey })).rejects.toThrow('malformed');
     }
   });

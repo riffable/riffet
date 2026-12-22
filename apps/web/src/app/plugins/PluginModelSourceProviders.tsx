@@ -21,6 +21,7 @@ import { backendLabel } from '@/lib/backends';
 import { compareText, formatNumber } from '@/lib/i18n/format';
 import { localizedText } from '@/lib/plugins';
 import { formatTokens } from '@/lib/stats-format';
+import { formatCostMultiplier } from '@/lib/usage';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
 import { usePageVisit } from '../PageScaffold';
 import { SettingsGroup, SettingsLinkRow } from '../settings/SettingsLayout';
@@ -324,6 +325,7 @@ function ProviderModelsSubpage({ provider, pluginEnabled, onBack }: {
             const effort = effortRange(model);
             const contextText = model.contextWindow ? t`上下文 ${formatTokens(model.contextWindow)}` : undefined;
             const effortText = effort ? t`推理 ${effort}` : undefined;
+            const multiplier = formatCostMultiplier(status?.costMultiplier ?? model.costMultiplier);
             const modelQuotas = [status?.quota, status?.dailyQuota].filter((q): q is NonNullable<typeof q> => Boolean(q));
             const quotaLeft = modelQuotas.length
               ? Math.min(...modelQuotas.map((q) => q.depleted ? 0 : remainingPercent(q.usedPercent)))
@@ -341,6 +343,7 @@ function ProviderModelsSubpage({ provider, pluginEnabled, onBack }: {
                     </span>
                     {contextText && <span>· {contextText}</span>}
                     {effortText && <span>· {effortText}</span>}
+                    {multiplier && <span>· <Trans>消耗倍率 {multiplier}</Trans></span>}
                   </div>
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5 max-md:justify-start">

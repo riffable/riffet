@@ -2729,6 +2729,10 @@ msgstr "The message may have run, so it can't be restored as a new message."
 msgid "消息导航"
 msgstr "Message navigation"
 
+#: src/app/session/ModelPickerView.tsx
+msgid "消耗倍率"
+msgstr "Cost multiplier"
+
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "添加"
 msgstr "Add"
@@ -3152,6 +3156,10 @@ msgstr "Blue"
 #: src/app/session/Timeline.tsx
 msgid "补充"
 msgstr "Follow-up"
+
+#: src/app/session/ModelPickerView.tsx
+msgid "补充余额"
+msgstr "Supplemental balance"
 
 #: src/app/session/ComposerControls.tsx
 #: src/app/session/ComposerDock.tsx

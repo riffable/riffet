@@ -1,6 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { MODEL_PICKER_BUDGET, type NativeBackendId, type NativeBackendUsage } from '@contracts';
-import { apiFor } from './api';
+import { apiFor, HttpError } from './api';
 import { registerCache } from './cache-registry';
 import { storedReadings } from './catalog-cache';
 import { createStore, useStore } from './store';
@@ -65,6 +65,10 @@ function load(target: UsageTarget, refresh = false): Promise<void> {
       }, signal);
       if (read.request === request) readings.write(key, usage);
     } catch (error) {
+      // A temporary outage may keep the last figure. A different account must not inherit it.
+      if (read.request === request && error instanceof HttpError && error.code === 'NATIVE_PROFILE_CHANGED') {
+        readings.remove((storedKey) => storedKey === key);
+      }
       failure = { key, error };
     } finally {
       // A manual refresh or an invalidation may have taken ownership while this read was pending.

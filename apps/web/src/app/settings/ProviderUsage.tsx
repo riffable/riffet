@@ -8,7 +8,7 @@ import { Spinner } from '@/components/ui/controls';
 import { Progress, type ProgressTone } from '@/components/ui/progress';
 import { useUsage, type UsageTarget } from '@/lib/usage-store';
 import { formatDate, formatDateTime, formatNumber, formatTime, isJustNow, timeAgo } from '@/lib/i18n/format';
-import { formatQuotaAmount } from '@/lib/usage';
+import { formatCreditBalance, formatQuotaAmount, formatWindowAmount, hasSupplementalCredits } from '@/lib/usage';
 import { cleanLabel, cn, errorMessage } from '@/lib/utils';
 import { UsageRefreshButton, useAccountUsageSummary } from '../AccountUsageSummary';
 
@@ -78,14 +78,14 @@ export function summarizeUsage(usage: NativeBackendUsage | undefined): UsageSumm
   const windows = account?.windows ?? [];
   if (windows.length > 0) {
     const lowest = Math.min(...windows.map((w) => remainingPercent(w.usedPercent)));
-    if (lowest <= 0 || account?.limitReached) return { text: i18n._(msg`已用尽`), tone: 'danger' };
+    if (account?.limitReached || (lowest <= 0 && !hasSupplementalCredits(account?.credits))) return { text: i18n._(msg`已用尽`), tone: 'danger' };
     const remaining = formatNumber(lowest);
     if (lowest < 20) return { text: i18n._(msg`剩余 ${remaining}%`), tone: 'warning' };
     return { text: i18n._(msg`剩余 ${remaining}%`), tone: 'muted' };
   }
   if (account?.limitReached) return { text: i18n._(msg`已用尽`), tone: 'danger' };
   if (account?.credits?.unlimited) return { text: i18n._(msg`不限额`), tone: 'muted' };
-  if (account?.credits?.balance !== undefined) return { text: formatNumber(account.credits.balance), tone: 'muted' };
+  if (account?.credits?.balance !== undefined) return { text: formatCreditBalance(account.credits.balance, account.credits.unit), tone: 'muted' };
   const modelLefts: number[] = [];
   for (const status of Object.values(usage.models)) {
     if (status.quota) modelLefts.push(status.quota.depleted ? 0 : remainingPercent(status.quota.usedPercent));
@@ -139,11 +139,12 @@ export function dedicatedModelQuotas(usage: NativeBackendUsage): ModelQuotaEntry
   return entries.sort((a, b) => a.leftPercent - b.leftPercent || a.label.localeCompare(b.label));
 }
 
-export function QuotaMeterBar({ label, usedPercent, leftPercent, figure, resetsAt }: {
+export function QuotaMeterBar({ label, usedPercent, leftPercent, figure, amount, resetsAt }: {
   label: string;
   usedPercent: number;
   leftPercent?: number;
   figure?: string;
+  amount?: string;
   resetsAt?: string;
 }) {
   const { t } = useLingui();
@@ -156,11 +157,15 @@ export function QuotaMeterBar({ label, usedPercent, leftPercent, figure, resetsA
       <div className="flex items-baseline justify-between gap-4">
         <span className="min-w-0 truncate text-xs font-medium text-fg">{label}</span>
         <div className="flex shrink-0 items-baseline gap-2.5 text-xs tabular-nums">
-          {reset && <span className="text-fg-3">{reset}</span>}
+          {!amount && reset && <span className="text-fg-3">{reset}</span>}
           <span className={cn('font-medium', quotaTextClass(left))}>{text}</span>
         </div>
       </div>
       <Progress value={left / 100} tone={quotaTone(left)} role="meter" label={label} />
+      {amount && <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs tabular-nums text-fg-3">
+        <span className="min-w-0 break-words">{amount}</span>
+        {reset && <span>{reset}</span>}
+      </div>}
     </div>
   );
 }
@@ -170,6 +175,7 @@ function formatPlanLabel(plan: string): string {
 }
 
 function hasAccountCredits(account: NativeBackendUsage['account']): boolean {
+  if (account?.windows.length) return hasSupplementalCredits(account.credits);
   return Boolean(account?.credits?.unlimited || account?.credits?.balance !== undefined);
 }
 
@@ -178,7 +184,7 @@ export function hasUsageContent(usage: NativeBackendUsage | undefined, showPlan 
   if (!usage) return false;
   const account = usage.account;
   const windows = account?.windows ?? [];
-  const showCredits = windows.length === 0 && hasAccountCredits(account);
+  const showCredits = hasAccountCredits(account);
   return Boolean((showPlan && account?.plan) || windows.length || showCredits || account?.limitReached || dedicatedModelQuotas(usage).length);
 }
 
@@ -198,7 +204,7 @@ export function QuotaDetails({ usage, maxModelMeters, showPlan = false, suppleme
   const modelQuotas = dedicatedModelQuotas(usage);
   const shownModels = maxModelMeters !== undefined ? modelQuotas.slice(0, maxModelMeters) : modelQuotas;
   const hasZeroWindow = windows.some((w) => remainingPercent(w.usedPercent) <= 0);
-  const showCredits = windows.length === 0 && hasAccountCredits(account);
+  const showCredits = hasAccountCredits(account);
   const hasContent = Boolean((showPlan && account?.plan) || windows.length || showCredits || account?.limitReached || shownModels.length || supplement);
 
   if (!hasContent) {
@@ -223,6 +229,7 @@ export function QuotaDetails({ usage, maxModelMeters, showPlan = false, suppleme
           key={`${window.windowMinutes ?? 'w'}-${index}`}
           label={windowLabel(window.windowMinutes)}
           usedPercent={window.usedPercent}
+          amount={formatWindowAmount(window.amount)}
           resetsAt={window.resetsAt}
         />
       ))}
@@ -230,7 +237,7 @@ export function QuotaDetails({ usage, maxModelMeters, showPlan = false, suppleme
         <div className="flex items-center justify-between gap-4 py-2.5 text-xs">
           <span className="font-medium text-fg"><Trans>余额</Trans></span>
           <span className="font-medium tabular-nums text-fg-2">
-            {account.credits.unlimited ? <Trans>不限额</Trans> : account.credits.balance === undefined ? '—' : formatNumber(account.credits.balance)}
+            {account.credits.unlimited ? <Trans>不限额</Trans> : account.credits.balance === undefined ? '—' : formatCreditBalance(account.credits.balance, account.credits.unit)}
           </span>
         </div>
       )}

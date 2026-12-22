@@ -87,6 +87,44 @@ export function formatQuotaAmount(value: number): string {
   return formatNumber(value, { maximumFractionDigits: 2 });
 }
 
+const currencies = new Set(Intl.supportedValuesOf('currency'));
+
+function formatUsageAmount(value: number | `${number}`, unit: string): string {
+  const approximate = Number(value);
+  const precision = approximate > 0 && approximate < 0.01
+    ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 };
+  return currencies.has(unit)
+    ? formatNumber(value, { ...precision, style: 'currency', currency: unit })
+    : formatNumber(value, precision);
+}
+
+/** Format the provider's decimal strings without losing precision through a number conversion. */
+export function formatWindowAmount(amount: UsageWindow['amount']): string | undefined {
+  if (!amount) return undefined;
+  const { remaining, limit, unit } = amount;
+  const valid = (value: string): value is `${number}` => /^\d+(?:\.\d+)?$/.test(value);
+  if (!valid(remaining) || !valid(limit)) return undefined;
+  const figure = `${formatUsageAmount(remaining, unit)} / ${formatUsageAmount(limit, unit)}`;
+  return currencies.has(unit) ? figure : `${figure} ${unit}`;
+}
+
+export function formatCreditBalance(balance: number, unit?: string): string {
+  if (!unit) return formatNumber(balance);
+  const figure = formatUsageAmount(balance, unit);
+  return currencies.has(unit) ? figure : `${figure} ${unit}`;
+}
+
+/** Unit-bearing credits are an independent balance. Unlabelled credits keep their legacy fallback. */
+export function hasSupplementalCredits(credits: NonNullable<NativeBackendUsage['account']>['credits']): boolean {
+  const balance = credits?.balance;
+  return Boolean(credits?.unit?.trim() && (credits.unlimited || (balance !== undefined && Number.isFinite(balance) && balance > 0)));
+}
+
+export function formatCostMultiplier(value: number | undefined): string | undefined {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return undefined;
+  return `${formatNumber(value, value > 0 && value < 0.01 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 2 })}×`;
+}
+
 /** A daily allowance reads separately from the shared weekly quota beside it. */
 export function dailyQuotaLabel(quota: ModelDailyQuota): string {
   return `Daily ${formatQuotaAmount(quota.remaining)}/${formatQuotaAmount(quota.limit)} left`;
@@ -128,15 +166,15 @@ export interface AccountFigure {
   kind: 'window' | 'credit' | 'limit';
   name?: string;
   value: string;
+  amount?: string;
   tone: 'danger' | 'warning' | 'muted';
   reset?: string;
   hint?: string;
 }
 
 /**
- * The account quota entries: every metered window shows what is left and when it resets. Credits
- * are shown only as a fallback when no metered window is reported (pure credit-based accounts),
- * since subscription credits alongside timed windows carry little actionable signal.
+ * Every account window shows what is left and when it resets. An independent balance with
+ * an explicit unit can accompany the windows. Legacy credits are a fallback.
  */
 export function accountFigures(account: NonNullable<NativeBackendUsage['account']>, now = Date.now()): AccountFigure[] {
   const figures: AccountFigure[] = account.windows.map((window) => {
@@ -146,14 +184,21 @@ export function accountFigures(account: NonNullable<NativeBackendUsage['account'
       kind: 'window',
       name: windowName(window.windowMinutes),
       value: `${left}%`,
+      amount: formatWindowAmount(window.amount),
       tone,
       reset: resetLabel(window.resetsAt, now),
       hint: windowSummary(window),
     };
   });
-  if (account.windows.length === 0 && !account.limitReached) {
-    if (account.credits?.unlimited) figures.push({ kind: 'credit', value: 'Unlimited credits', tone: 'muted' });
-    else if (account.credits?.balance !== undefined) figures.push({ kind: 'credit', value: `${formatNumber(Math.floor(account.credits.balance))} credits`, tone: 'muted' });
+  const { credits } = account;
+  if (credits && (hasSupplementalCredits(credits) || (account.windows.length === 0 && !account.limitReached))) {
+    if (credits.unlimited) figures.push({ kind: 'credit', value: 'Unlimited credits', tone: 'muted' });
+    else if (credits.balance !== undefined) {
+      const value = credits.unit
+        ? formatCreditBalance(credits.balance, credits.unit)
+        : `${formatNumber(Math.floor(credits.balance))} credits`;
+      figures.push({ kind: 'credit', value, tone: 'muted' });
+    }
   }
   // A provider can stop the account without any window reading full.
   if (account.limitReached && !figures.some((figure) => figure.tone === 'danger')) figures.push({ kind: 'limit', value: 'Limit reached', tone: 'danger' });

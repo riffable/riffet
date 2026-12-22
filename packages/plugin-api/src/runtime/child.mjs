@@ -236,6 +236,8 @@ const handlers = {
         ...(source.overridable ? { overridable: [...source.overridable] } : {}),
         ...(source.loginAction ? { loginAction: source.loginAction } : {}),
         ...(source.hint ? { hint: { text: source.hint.text, ...(source.hint.command ? { command: source.hint.command } : {}) } } : {}),
+        ...(typeof source.status === 'function' ? { status: true } : {}),
+        ...(typeof source.usageKey === 'function' ? { usageKey: true } : {}),
         ...(typeof source.usage === 'function' ? { usage: true } : {}),
       })),
       taskProviders: (contributions.taskProviders ?? []).map(provider => ({ id: provider.id, diagnostics: typeof provider.diagnostics === 'function' })),
@@ -309,6 +311,8 @@ const handlers = {
     await source.prepare?.(overrides);
     return JSON.parse(JSON.stringify(source.resolve(overrides) ?? {}));
   },
+  'modelSource.status'({ id }) { return sourceOf(id).status(); },
+  async 'modelSource.usageKey'({ id }) { return (await sourceOf(id).usageKey()) ?? null; },
   'modelSource.usage'({ id, overrides, gatewayCall }) {
     const source = sourceOf(id);
     if (!source || typeof source.usage !== 'function') throw new Error(`no usage provider for model source ${id}`);

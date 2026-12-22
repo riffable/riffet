@@ -6,6 +6,7 @@ import type { Activation, Entry } from './entry.js';
 
 /** What one call into in-process plugin code may take before its caller stops waiting; an isolated package's proxy has its own limits (`TIMEOUTS`). */
 const CALL_LIMITS_MS = {
+  'modelSource.usageKey': TIMEOUTS.status,
   'modelSource.prepare': TIMEOUTS.prepare, 'modelSource.catalog': TIMEOUTS.catalog, 'modelSource.usage': 30_000,
   'runtimeHook.prepare': 30_000, 'runtimeHook.recover': 30_000, 'runtimeAttachment.bindNative': 10_000, 'runtimeAttachment.stop': 10_000, 'runtimeAttachment.act': 30_000,
   'sharePublisher.capability': 30_000, 'sharePublisher.deploy': 600_000, 'sharePublisher.find': 60_000, 'sharePublisher.remove': 60_000, 'sharePublisher.verify': 60_000,
@@ -126,6 +127,7 @@ export class CallGuard {
           catch (error) { throw failure(error, args[operation === 'modelSource.catalog' ? 1 : 0] ?? {}); }
         });
       replaced.modelSources = contributions.modelSources.map(source => intercepting(source, {
+        usageKey: timed('modelSource.usageKey'),
         prepare: read('modelSource.prepare'), catalog: read('modelSource.catalog'), usage: read('modelSource.usage'),
         resolve: original => sync('modelSource.resolve')((overrides: SourceOverrides = {}) => {
           let result: ResolvedSource;

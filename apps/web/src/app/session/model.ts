@@ -1,4 +1,5 @@
 import type { ModelInfo, NativeContext, NativeSlashItem, Run } from '@contracts';
+import { cleanLabel } from '@/lib/utils';
 import { runAllows } from '../../../../../packages/timeline/src/standing';
 
 /*
@@ -11,7 +12,14 @@ export type { ReasoningChannel, TaskNotificationResult, TaskNotificationStatus, 
 export { chunkText, nativeEventIds, nativeSourceIds, timelineItemTime, type TimelineItem } from '../../../../../packages/timeline/src/model';
 
 /** `group` heads a run of adjacent choices, e.g. the provider a batch of models came from. */
-export interface Choice { id: string; label: string; description?: string; group?: string; aliases?: readonly string[]; }
+export interface Choice {
+  id: string;
+  label: string;
+  description?: string;
+  group?: string;
+  aliases?: readonly string[];
+  costMultiplier?: number;
+}
 
 export function modelUsageAliases(item: Pick<ModelInfo, 'value' | 'aliases' | 'nativeVariants' | 'configOptions'>): string[] | undefined {
   const candidates = new Set<string>();
@@ -25,6 +33,14 @@ export function modelUsageAliases(item: Pick<ModelInfo, 'value' | 'aliases' | 'n
   }
   return candidates.size > 0 ? [...candidates] : undefined;
 }
+
+export function catalogModelChoice(model: ModelInfo, id = model.value, group?: string): Choice {
+  return {
+    id, label: cleanLabel(model.name), group,
+    aliases: modelUsageAliases(model), costMultiplier: model.costMultiplier,
+  };
+}
+
 /** A `/` menu entry. `kind` absent means a command, which only works as the message's first token. */
 export type SlashCommand = Omit<NativeSlashItem, 'kind'> & { kind?: NativeSlashItem['kind'] };
 

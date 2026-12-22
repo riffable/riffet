@@ -40,7 +40,14 @@ export interface PluginAction { id: string; label: string; kind: 'run' | 'device
  */
 export type GatewayProtocol = 'anthropic-messages' | 'openai-responses' | 'openai-chat' | (string & {});
 
+export interface ModelSourceStatus {
+  state: 'configured' | 'signed-in' | 'sign-in-required' | 'unconfigured' | 'unavailable';
+  message?: string;
+}
+
 export interface ModelSourceDescriptor {
+  /** Local state of this source only. Omitted when idle or not reported. */
+  status?: ModelSourceStatus;
   /** Omitted by older plugins: source supplies a connection, adapter uses the profile's own connection. */
   role?: 'source' | 'adapter';
   /** Whether this contribution can read quota for the selected connection. */

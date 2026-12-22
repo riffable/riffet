@@ -2488,6 +2488,11 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Quota left" } }
       }
     },
+    "补充余额" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Supplemental balance" } }
+      }
+    },
     "这台 iPad" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "This iPad" } }
