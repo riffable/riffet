@@ -70,7 +70,7 @@ export function agentDefaultsRead(service: Settings, catalog: Catalog, source: D
       if (!backendId && (profileId || afterProfileId || afterModelId)) throw new AppError('INVALID_ARGUMENT', 'Select a backendId before requesting its providers or models.');
       const saved = service.getSettings();
       const offered = source.offeredBackendIds();
-      const entries = (await catalog.listBackends()).filter(entry => entry.backendId !== 'chat');
+      const entries = (await catalog.listBackends({ installation: 'cached', staleOk: true })).filter(entry => entry.backendId !== 'chat');
       const backends = entries.map(entry => {
         const id = entry.backendId;
         const defaults = saved.nativeBackendDefaults?.[id];

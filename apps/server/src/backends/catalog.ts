@@ -29,6 +29,7 @@ const USAGE_FRESH_MS = 30_000;
 const USAGE_STALE_MS = 5 * 60_000;
 /** Availability probes spawn a CLI; this is short enough to notice an install and long enough to poll. */
 const AVAILABILITY_FRESH_MS = 30_000;
+const AVAILABILITY_PROBE_DEADLINE_MS = 8_000;
 const MAX_AVAILABILITY_ENTRIES = 32;
 
 /** Skills change when someone edits a file, so a listing is short-lived; a stale one still answers at once. */
@@ -557,11 +558,13 @@ export class BackendCatalog {
   }
 
   private async checkAvailability(driver: NativeBackendDriver, profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability> {
-    // A source backed by another process can only resolve after prepare completes.
+    // A source backed by another process can only resolve after prepare completes; a wedged CLI probe must not stall every caller.
     const check = catalogCheckProfile(profile);
-    await prepareSource(check.config).catch(() => undefined);
-    return driver.available(this.host, check)
-      .catch(error => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' }));
+    return withDeadline(
+      prepareSource(check.config).catch(() => undefined).then(() => driver.available(this.host, check)),
+      AVAILABILITY_PROBE_DEADLINE_MS,
+      `${driver.label} availability check timed out`,
+    ).catch(error => ({ available: false, reason: error instanceof Error ? error.message : 'Backend is unavailable' }));
   }
 
   private async otherProfilesMissing(driver: NativeBackendDriver, profiles: NativeBackendProfileConfig[], defaultProfile: NativeBackendProfileConfig): Promise<boolean> {

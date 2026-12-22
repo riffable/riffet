@@ -263,7 +263,7 @@ export function createPluginAgentHostFactory(deps: {
 }): (pluginId: PluginManifest['id']) => PluginAgentHost {
   const { store, settings, nativeBackends, auth, team, memberMain, sessionCommands } = deps;
   return (pluginId) => ({
-    listBackends: async () => (await nativeBackends.catalog.listBackends()).map((entry) => ({
+    listBackends: async () => (await nativeBackends.catalog.listBackends({ installation: 'cached', staleOk: true })).map((entry) => ({
       id: entry.backendId,
       label: entry.label,
       available: entry.available,

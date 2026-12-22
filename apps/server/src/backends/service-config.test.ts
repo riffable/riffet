@@ -110,6 +110,22 @@ it('shares the picker installation scan without evicting the default availabilit
   expect(probe).toHaveBeenCalledTimes(profiles.length);
 });
 
+it('bounds a hanging driver availability probe instead of stalling listBackends', async () => {
+  vi.useFakeTimers();
+  try {
+    const { service, driver } = harness();
+    driver.available = () => new Promise(() => undefined);
+    const pending = service.catalog.listBackends({ installation: 'cached', staleOk: true });
+    await vi.advanceTimersByTimeAsync(8_000);
+    const entries = await pending;
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.available).toBe(false);
+    expect(entries[0]?.reason).toContain('timed out');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 describe('NativeBackendService.models', () => {
   it('uses saved model settings for a bound session without replacing its launch credentials', async () => {
     const apiEndpoint = 'https://gateway.example/v1';

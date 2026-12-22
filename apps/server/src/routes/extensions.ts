@@ -53,7 +53,7 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
   };
   const riffetSnapshot = async (headers: import('node:http').IncomingHttpHeaders) => {
     const [allBackends, plugins] = await Promise.all([
-      deps.nativeBackends.catalog.listBackends(),
+      deps.nativeBackends.catalog.listBackends({ installation: 'cached', staleOk: true }),
       deps.plugins.descriptors(),
     ]);
     const backends = visibleBackendsForClient(headers, allBackends).filter(entry => !deps.nativeBackends.isModelChat(entry.backendId));

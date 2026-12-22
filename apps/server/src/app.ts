@@ -821,15 +821,15 @@ export async function createApp(options: AppOptions = {}) {
         return (await orchestration.open({projectId,agentMemberId:member.id,title:target.title},text,attach)).id;
       }
       // A provider removed since the task was planned: the agent's default, and its model with it.
-      const kept=!target.backendProfileId||(await nativeBackends.catalog.listBackends()).find(entry=>entry.backendId===target.backendId)?.profiles.some(profile=>profile.id===target.backendProfileId);
+      const kept=!target.backendProfileId||(await nativeBackends.catalog.listBackends({installation:'cached',staleOk:true})).find(entry=>entry.backendId===target.backendId)?.profiles.some(profile=>profile.id===target.backendProfileId);
       const {backendProfileId:_profile,model:_model,...rest}=target;
       return (await orchestration.open({...(kept?target:rest),projectId:target.projectId!},text,attach)).id;
     },
   }), (id) => nativeBackends.isModelChat(id), changes, ownerLocale);
   workItemsRef=workItems;
-  assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends());},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
+  assistantRef=new AssistantBoard({store,workItems,member:ref=>team.list({includeArchived:true}).find(member=>member.id===ref||member.name===ref.replace(/^member\//,'')||`member/${member.id}`===ref),workItemChoice:async named=>{const saved=settings.getSettings();if(named&&named!==saved.workItems?.backendId)return undefined;return workItemAgentChoice({...saved,defaultBackendId:await defaultBackendForClient(undefined,saved.defaultBackendId,nativeBackends)},await nativeBackends.catalog.listBackends({installation:'cached',staleOk:true}));},defaultBackend:()=>defaultBackendForClient(undefined,settings.getSettings().defaultBackendId,nativeBackends),
     search:assistantSearch,transcript:id=>nativeBackends.contextTranscript(id,CONTEXT_LIMITS.bytes,AbortSignal.timeout(CONTEXT_LIMITS.timeoutMs)),
-    runtimeSessionIds:()=>nativeBackends.runtimeSessionIds(),runtimeStatus:id=>nativeBackends.hasRuntime(id)?nativeBackends.status(id):undefined,backends:onAvailability=>nativeBackends.catalog.listBackends({onAvailability}),automations:()=>{
+    runtimeSessionIds:()=>nativeBackends.runtimeSessionIds(),runtimeStatus:id=>nativeBackends.hasRuntime(id)?nativeBackends.status(id):undefined,backends:onAvailability=>nativeBackends.catalog.listBackends({onAvailability,installation:'cached',staleOk:true}),automations:()=>{
       if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);
       return orchestrationRef.automations();
     },work:()=>assistantWork,dispatch:memberId=>(memberId?team.find(memberId)?.dispatch:undefined)??'edits',isModelChat:id=>nativeBackends.isModelChat(id)});
@@ -879,7 +879,7 @@ export async function createApp(options: AppOptions = {}) {
   registerShareRoutes(app,deps,shares);
   const agentCalls=new AgentCallService({store,timeline,orchestration,
     team:()=>team,
-    agents:()=>nativeBackends.catalog.listBackends(),
+    agents:()=>nativeBackends.catalog.listBackends({installation:'cached',staleOk:true}),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
     callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,
     // What the composer's model menu reads for the same project and provider: its models, and the account's quota.
@@ -914,7 +914,7 @@ export async function createApp(options: AppOptions = {}) {
   const room=new RoomService({
     store, timeline, orchestration, summaries:turnSummaries,
     team:()=>team,
-    agents:async()=>(await nativeBackends.catalog.listBackends()).filter(entry=>entry.backendId!==chatAdapter.id),
+    agents:async()=>(await nativeBackends.catalog.listBackends({installation:'cached',staleOk:true})).filter(entry=>entry.backendId!==chatAdapter.id),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
     cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
@@ -1046,7 +1046,7 @@ export async function createApp(options: AppOptions = {}) {
   let addingForRun=false;
   // Made below: a queued run asks it whether it is still wanted.
   let supervision:Supervision|undefined;
-  const runs=new AssistantRuns({store,settings:()=>settings.getSettings(),backends:()=>nativeBackends.catalog.listBackends(),
+  const runs=new AssistantRuns({store,settings:()=>settings.getSettings(),backends:()=>nativeBackends.catalog.listBackends({installation:'cached',staleOk:true}),
     resolveMember:(memberId,backends)=>{
       const member=team.find(memberId);
       if(!member||member.archivedAt)return undefined;

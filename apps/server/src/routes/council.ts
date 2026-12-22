@@ -15,7 +15,7 @@ export function registerCouncilRoutes(app: FastifyInstance, deps: RouteDeps): vo
   app.get('/api/council', async () => ({ items: council.list() }));
 
   // What a seat can run on: every Agent the catalog offers this client, quick chat included (the Agents list leaves it out).
-  app.get('/api/council/agents', async (request) => visibleBackendsForClient(request.headers, await nativeBackends.catalog.listBackends()));
+  app.get('/api/council/agents', async (request) => visibleBackendsForClient(request.headers, await nativeBackends.catalog.listBackends({ installation: 'cached', staleOk: true })));
 
   app.get<{ Params: { id: string } }>('/api/council/:id', async (request) => council.get(request.params.id));
 
