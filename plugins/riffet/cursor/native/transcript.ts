@@ -201,6 +201,12 @@ export function sameStep(pending: ChatMessage, committed: ChatMessage | undefine
 }
 
 /**
+ * How long a newly created `store.db` may exist without its `meta` table or row `0` before we
+ * classify the store as `unparsed` rather than mid-initialization.
+ */
+const UNINITIALIZED_META_GRACE_MS = 5_000;
+
+/**
  * One chat store being followed (the parent conversation or one subagent), for what the CLI watcher
  * learns from it: whether a turn is still owed a step, its subagents and jobs, context and output speed.
  * Clients read the conversation from the session journal, not from here. `generation` changes whenever
@@ -223,6 +229,7 @@ export class Transcript {
   private eventBytes = 0;
   private initialized = false;
   private rootReady = false;
+  private uninitializedSince: number | undefined;
   /** Whether this chat's store actually decodes; `undefined` before the first attempt. */
   status: 'ok' | 'unavailable' | 'unparsed' | undefined;
   /** When the store last grew while being followed; the baseline load does not count. */
@@ -244,12 +251,32 @@ export class Transcript {
   }
 
   /** Returns what changed since the last call, or undefined when nothing did. */
-  refresh(): { reset: boolean; activity: boolean; events: NativeWorkbenchEvent[]; draftChanged: boolean; meta: ChatMeta; context?: NativeContext } | undefined {
+  refresh(now = Date.now()): { reset: boolean; activity: boolean; events: NativeWorkbenchEvent[]; draftChanged: boolean; meta: ChatMeta; context?: NativeContext } | undefined {
     // The store is the CLI's private format, so "cannot read it" is a real state we have to
     // report: a missing file and an undecodable one look identical to a user otherwise.
-    if (!this.reader.available()) { this.status = 'unavailable'; return undefined; }
-    const meta = this.reader.meta();
-    if (!meta) { this.status = 'unparsed'; return undefined; }
+    if (!this.reader.available()) {
+      this.uninitializedSince = undefined;
+      this.status = 'unavailable';
+      return undefined;
+    }
+    const metaRead = this.reader.readMeta();
+    if (metaRead.status !== 'ok') {
+      if (metaRead.status === 'missing') {
+        this.uninitializedSince = undefined;
+        this.status = 'unavailable';
+      } else if (metaRead.status === 'busy') {
+        // A 50ms busy timeout hit a concurrent writer; keep the last known status and retry next tick.
+      } else if (metaRead.status === 'uninitialized') {
+        this.uninitializedSince ??= now;
+        if (now - this.uninitializedSince >= UNINITIALIZED_META_GRACE_MS) this.status = 'unparsed';
+      } else {
+        this.uninitializedSince = undefined;
+        this.status = 'unparsed';
+      }
+      return undefined;
+    }
+    this.uninitializedSince = undefined;
+    const { meta } = metaRead;
     this.status = 'ok';
     if (this.initialized && this.rootReady && meta.latestRootBlobId === this.rootId) {
       // A root can point at a blob before SQLite commits it. Keep retrying just that suffix, but

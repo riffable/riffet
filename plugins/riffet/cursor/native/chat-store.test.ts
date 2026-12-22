@@ -1,6 +1,6 @@
 import { readSurface, surfaceFrameFromString } from '@riffet/plugin-api/kit';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, mkdirSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -339,6 +339,92 @@ describe('chat store', () => {
       const chat = new Transcript('chat-1', path, 'session-1');
       chat.refresh();
       expect(chat.draft.map((event) => event.type)).toEqual(['agent_message_chunk', 'tool_call']);
+    });
+  });
+
+  describe('transient meta reads vs unparsed stores', () => {
+    it('tolerates newly created empty/uninitialized stores during startup and degrades after the grace window', () => {
+      dir = mkdtempSync(join(tmpdir(), 'chat-store-'));
+      const path = join(dir, 'store.db');
+      const chat = new Transcript('chat-1', path, 'session-1');
+      try {
+        chat.refresh(1_000);
+        expect(chat.status).toBe('unavailable');
+
+        // 0-byte file just created by cursor-agent before schema creation.
+        writeFileSync(path, '');
+        expect(chat.reader.readMeta()).toEqual({ status: 'uninitialized' });
+        chat.refresh(1_100);
+        expect(chat.status).toBe('unavailable');
+
+        // Schema exists, but meta row '0' has not been committed yet.
+        const initDb = new DatabaseSync(path);
+        initDb.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);');
+        initDb.close();
+        expect(chat.reader.readMeta()).toEqual({ status: 'uninitialized' });
+        chat.refresh(3_000);
+        expect(chat.status).toBe('unavailable');
+
+        // If a store stays without meta row '0' past the grace window, report unparsed.
+        chat.refresh(6_200);
+        expect(chat.status).toBe('unparsed');
+
+        // Once meta row '0' lands, the transcript recovers cleanly.
+        writeChat(path, conversation);
+        expect(chat.refresh(6_300)).toBeDefined();
+        expect(chat.status).toBe('ok');
+      } finally {
+        chat.close();
+      }
+    });
+
+    it('keeps the previous transcript status on SQLITE_BUSY contention instead of reporting unparsed', () => {
+      dir = mkdtempSync(join(tmpdir(), 'chat-store-'));
+      const path = join(dir, 'store.db');
+      writeChat(path, conversation);
+      const chat = new Transcript('chat-1', path, 'session-1');
+      const locker = new DatabaseSync(path);
+      try {
+        expect(chat.refresh(1_000)).toBeDefined();
+        expect(chat.status).toBe('ok');
+
+        locker.exec('BEGIN EXCLUSIVE');
+        expect(chat.reader.readMeta()).toEqual({ status: 'busy' });
+        expect(chat.refresh(1_100)).toBeUndefined();
+        expect(chat.status).toBe('ok');
+      } finally {
+        try { locker.exec('ROLLBACK'); } catch { /* ignore */ }
+        locker.close();
+        chat.close();
+      }
+    });
+
+    it('reports unparsed immediately for non-SQLite files or malformed meta row 0', () => {
+      dir = mkdtempSync(join(tmpdir(), 'chat-store-'));
+      const garbagePath = join(dir, 'garbage.db');
+      writeFileSync(garbagePath, 'this is not a sqlite database');
+      const garbageChat = new Transcript('chat-garbage', garbagePath, 'session-1');
+      try {
+        expect(garbageChat.reader.readMeta()).toEqual({ status: 'unparsed' });
+        garbageChat.refresh(1_000);
+        expect(garbageChat.status).toBe('unparsed');
+      } finally {
+        garbageChat.close();
+      }
+
+      const malformedPath = join(dir, 'malformed.db');
+      const db = new DatabaseSync(malformedPath);
+      db.exec('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);');
+      db.prepare("INSERT INTO meta VALUES ('0', ?)").run(Buffer.from('{"notAgentId":true}').toString('hex'));
+      db.close();
+      const malformedChat = new Transcript('chat-malformed', malformedPath, 'session-1');
+      try {
+        expect(malformedChat.reader.readMeta()).toEqual({ status: 'unparsed' });
+        malformedChat.refresh(1_000);
+        expect(malformedChat.status).toBe('unparsed');
+      } finally {
+        malformedChat.close();
+      }
     });
   });
 });

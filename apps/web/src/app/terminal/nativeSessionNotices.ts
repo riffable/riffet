@@ -12,6 +12,16 @@ import type { SessionView } from '../state/navStore';
 type NativeSync = ReturnType<typeof useSessionSync>;
 type TurnProgress = NonNullable<SessionControlSnapshot['activeTurn']>['progress'];
 
+/** Whether an unparsed transcript status should surface as a history sync warning (matches iOS/macOS startup gating). */
+export function isTranscriptUnparsedDegraded({ status, statusKnown, starting, sendingInitial }: {
+  status: NativeStatus;
+  statusKnown: boolean;
+  starting: boolean;
+  sendingInitial: boolean | undefined;
+}): boolean {
+  return !status.history && status.transcript === 'unparsed' && statusKnown && !starting && !sendingInitial;
+}
+
 /**
  * Where each piece of the conversation's feedback is said, once: the standing rows above the composer
  * (connection, launch failure), the floating ones over the transcript, the history's own error, and the
@@ -51,7 +61,7 @@ export function useNativeSessionNotices({ native, sessionError, sessionId, proje
   // A reason in English is the CLI's or the server's diagnostic: the row says what happened, the reason sits behind 详情.
   const failureMessage = failureNotice === undefined ? undefined
     : HAN.test(failureNotice) ? { text: failureNotice } : { text: t`${backendLabel} 无法启动`, detail: failureNotice };
-  const degraded = !native.status.history && native.status.transcript === 'unparsed'
+  const degraded = isTranscriptUnparsedDegraded({ status: native.status, statusKnown: native.statusKnown, starting, sendingInitial })
     ? t`无法解析 ${backendLabel} 的会话存储，请查看后端版本与诊断信息。`
     : undefined;
   const historyLoad = native.historyLoad.state !== 'error' && degraded ? { state: 'error' as const, message: degraded } : native.historyLoad;

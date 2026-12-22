@@ -273,17 +273,41 @@ function touchSharedChatDb(entry: SharedChatDb): void {
   entry.idleTimer.unref();
 }
 
-function acquireSharedChatDb(path: string, reader: ChatReader): SharedChatDb | undefined {
+export type ChatMetaRead =
+  | { status: 'ok'; meta: ChatMeta }
+  | { status: 'missing' | 'busy' | 'uninitialized' | 'unparsed' };
+
+type AcquiredChatDb =
+  | { ok: true; entry: SharedChatDb }
+  | { ok: false; reason: 'missing' | 'busy' | 'error' };
+
+/** True for SQLite busy/locked errors, including extended result codes (e.g. SQLITE_BUSY_RECOVERY). */
+function isBusyError(error: unknown): boolean {
+  const code = (error as { errcode?: number } | undefined)?.errcode;
+  if (typeof code !== 'number') return false;
+  const primary = code & 0xff;
+  return primary === 5 || primary === 6;
+}
+
+function isMissingMetaTableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /no such table:\s*meta\b/i.test(message);
+}
+
+function acquireSharedChatDb(path: string, reader: ChatReader): AcquiredChatDb {
   const existing = sharedChatDbs.get(path);
   if (existing) {
     existing.refs.add(reader);
     touchSharedChatDb(existing);
-    return existing;
+    return { ok: true, entry: existing };
   }
-  if (!existsSync(path)) return undefined;
+  if (!existsSync(path)) return { ok: false, reason: 'missing' };
   let db: DatabaseSync;
   try { db = new DatabaseSync(path, { readOnly: true, timeout: CURSOR_CHAT_CACHE_BUDGET.busyTimeoutMs }); }
-  catch { return undefined; }
+  catch (error) {
+    if (isBusyError(error)) return { ok: false, reason: 'busy' };
+    return { ok: false, reason: existsSync(path) ? 'error' : 'missing' };
+  }
   try {
     const entry: SharedChatDb = {
       path,
@@ -295,17 +319,16 @@ function acquireSharedChatDb(path: string, reader: ChatReader): SharedChatDb | u
     };
     sharedChatDbs.set(path, entry);
     touchSharedChatDb(entry);
-    return entry;
+    return { ok: true, entry };
   } catch {
     try { db.close(); } catch { /* already closed */ }
-    return undefined;
+    return { ok: false, reason: 'error' };
   }
 }
 
 /** A busy or locked read leaves the handle sound; the caller sees "not read" and the next poll retries it. */
 function dropUnlessBusy(entry: SharedChatDb, error: unknown): void {
-  const code = (error as { errcode?: number } | undefined)?.errcode;
-  if (code !== 5 && code !== 6) dropSharedChatDb(entry);
+  if (!isBusyError(error)) dropSharedChatDb(entry);
 }
 
 /**
@@ -335,13 +358,19 @@ export class ChatReader {
     if (this.shared === entry) this.shared = undefined;
   }
 
-  private open(): SharedChatDb | undefined {
+  private openResult(): AcquiredChatDb {
     if (this.shared) {
       touchSharedChatDb(this.shared);
-      return this.shared;
+      return { ok: true, entry: this.shared };
     }
-    this.shared = acquireSharedChatDb(this.path, this);
-    return this.shared;
+    const result = acquireSharedChatDb(this.path, this);
+    if (result.ok) this.shared = result.entry;
+    return result;
+  }
+
+  private open(): SharedChatDb | undefined {
+    const result = this.openResult();
+    return result.ok ? result.entry : undefined;
   }
 
   /** Whether the CLI has created this chat's store at all (it may not exist before the first turn). */
@@ -349,20 +378,39 @@ export class ChatReader {
     return existsSync(this.path);
   }
 
-  meta(): ChatMeta | undefined {
-    const entry = this.open();
-    if (!entry) return undefined;
+  /**
+   * Reads `meta` row `0` while distinguishing transient lock/startup states (`busy`, `uninitialized`)
+   * from a genuinely unreadable or incompatible store (`unparsed`).
+   */
+  readMeta(): ChatMetaRead {
+    const opened = this.openResult();
+    if (!opened.ok) {
+      return { status: opened.reason === 'error' ? 'unparsed' : opened.reason };
+    }
+    const { entry } = opened;
     try {
       entry.metaStmt ??= entry.db.prepare("SELECT value FROM meta WHERE key='0'");
-      const row = entry.metaStmt.get() as { value?: string } | undefined;
-      if (!row?.value) return undefined;
+      const row = entry.metaStmt.get() as { value?: unknown } | undefined;
+      if (!row) return { status: 'uninitialized' };
+      if (typeof row.value !== 'string' || !row.value) return { status: 'unparsed' };
       const text = /^[0-9a-f]+$/i.test(row.value) ? Buffer.from(row.value, 'hex').toString('utf8') : row.value;
-      const parsed = JSON.parse(text) as ChatMeta;
-      return typeof parsed.agentId === 'string' ? parsed : undefined;
+      let parsed: unknown;
+      try { parsed = JSON.parse(text); } catch { return { status: 'unparsed' }; }
+      return typeof parsed === 'object' && parsed !== null && typeof (parsed as ChatMeta).agentId === 'string'
+        ? { status: 'ok', meta: parsed as ChatMeta }
+        : { status: 'unparsed' };
     } catch (error) {
       dropUnlessBusy(entry, error);
-      return undefined;
+      if (isBusyError(error)) return { status: 'busy' };
+      if (isMissingMetaTableError(error)) return { status: 'uninitialized' };
+      if (!existsSync(this.path)) return { status: 'missing' };
+      return { status: 'unparsed' };
     }
+  }
+
+  meta(): ChatMeta | undefined {
+    const result = this.readMeta();
+    return result.status === 'ok' ? result.meta : undefined;
   }
 
   snapshot(meta = this.meta()): ChatSnapshot | undefined {

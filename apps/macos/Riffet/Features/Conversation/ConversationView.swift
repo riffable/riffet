@@ -1097,7 +1097,7 @@ struct ConversationState {
         var historyWarning: String?
         if native?.history?.state == "error" {
             historyWarning = native?.history?.message ?? String(localized: "历史同步失败")
-        } else if native?.history == nil, native?.transcript == "unparsed" {
+        } else if native?.history == nil, native?.transcript == "unparsed", !status.starting, !status.syncing {
             historyWarning = String(localized: "无法解析 \(label) 的会话存储，请查看后端版本与诊断信息。")
         }
         // A new thread may already have its native id while its first record has not been written.
