@@ -45,7 +45,7 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 - 主会话 `/new` 空话题直结；`/clear` 新 ID 取 `SessionStart(source=clear)` 并交接回执/释放旧 `uncertain`，2.1.332 写新文件认领 `/new` 命令行。
 - 版面见 `live/screen.ts#CLAUDE_SCREEN_LAYOUT` 与 `fixtures/screens/`；`live/markdown.ts#drawnTables` 还原框线/记录表；新版先 `pnpm record claude frames` 过测试再提 `launch.ts#CLAUDE_CLI_VERSIONS`。
 - 转写与 Hook 录制在 `fixtures/transcript-hooks/`（`pnpm record claude <场景|all> [--check]`，`recordings.test.ts`）；分叉按 `Session.inheritedHistory` 偏移起读（`share-read.ts` 等）并控磁盘预算；`Read` 图片经 `image-snapshots.ts#readClaudeImage` 读、`transcript-repairs.ts#repairReadImages` 补旧会话。
-- Hook 经 `hook-bridge.ts#ClaudeHookBridge` → `hook-routes.ts#ClaudeHookRoutes` 分发；`PermissionRequest` 缺 `tool_use_id` 追平转写接唯一 `AskUserQuestion`；已验证 CLI 由 `interactions.ts#permissionForDialog` 核对唯一调用后取终端整张审批卡。
+- Hook：`hook-bridge.ts#ClaudeHookBridge` → `hook-routes.ts#ClaudeHookRoutes`；缺 id 追平转写接唯一 `AskUserQuestion`；`interactions.ts#permissionForDialog` 取整卡；主线程权限放行后见 `composer` 即由 `interactions.ts#confirmPermissionFromScreen` 确认。
 - 流中途断流（`truncatedAfterOutput`）由错误行接替草稿 id 保正文；子 agent 后台通知未由主会话发起则跳过（`activity.ts#notified`），缺终态 meta 由 `transcript-source.ts#children` 按父车道收口，子压缩只在 `row-mapper.ts#MapperState` 建活动。
 - 队列与回执共用 `rows.ts#ClaudeInputQueue`（`queueTranscriptOnly` 不开回合），多行粘贴经 `rows.ts#stripPastedContent` 解包并走 `rows.ts#claudeSamePrompt`（`queueReleasedAt` 退出无标认领）；`screen-watch.ts#canReleaseAfterLaterTurn` 仅在栅栏后有显式结束的已完成回合且空闲无接管时放行 `uncertain`。
 - 后台 Bash 标题取 `activity.ts#noticeInfo`、退出码取 summary 末处写 `jobResult`；测速 `step-meter.ts#ClaudeStepMeter` 仅认 `api-request`/`user`/`assistant`；恢复占位行由 `rows.ts#isClaudeSyntheticPlaceholder` 跳过。

@@ -229,6 +229,7 @@ export class ClaudeScreenWatch {
       if (!this.pollDormant && this.needsScreenHeartbeat()) {
         const currentSurface = this.deps.surface();
         const staleBlocked = this.watchRefreshPending || this.deps.hasQueuedRun()
+          || this.deps.interactions.delivered().length > 0
           || currentSurface === undefined || currentSurface.foreground !== 'ready'
           || currentSurface.keyboard !== 'main_composer';
         void this.refreshScreenState({ fresh: staleBlocked }).catch(() => undefined);
@@ -433,6 +434,15 @@ export class ClaudeScreenWatch {
           this.mainTurnScreen = undefined;
           if (delivered.some(item => Date.now() - item.candidate!.deliveredAt < REPROMPT_SETTLE_MS)) return true;
           for (const item of delivered) this.deps.interactions.confirmProviderInteraction(item, 'Claude Code asked again in its terminal dialog.', 'uncertain');
+        } else if (surface.kind === 'composer') {
+          // Claude emits no hook when an allowed tool begins executing, so a composer without a
+          // dialog confirms the CLI accepted the decision (leaving plans, questions, and subagent
+          // requests to their own receipts).
+          for (const item of delivered) {
+            if (item.interaction.kind !== 'permission' || item.mainThread === false) continue;
+            if (!candidate || candidate.capturedAt < item.candidate!.deliveredAt) continue;
+            this.deps.interactions.confirmPermissionFromScreen(item);
+          }
         }
         return false;
       };

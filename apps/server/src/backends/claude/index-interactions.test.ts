@@ -252,6 +252,52 @@ describe('Claude protocol interaction acknowledgement', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('confirms a delivered main-thread permission on a clear composer without confirming subagent requests', async () => {
+    const h = await start();
+    const busyScreen = IDLE_SCREEN.replace(/^.*$/m, '✽ Running…');
+    h.terminals.screens.set(h.getSession().terminalId!, busyScreen);
+    const terminal = await h.terminals.get(h.getSession().terminalId!);
+    const runtime = (h.adapter as unknown as {
+      runtimes: Map<string, {
+        refreshScreenState(): Promise<void>;
+        screenDialogTask?: Promise<void>;
+        surfaceReader: { capture(t: typeof terminal): Promise<{ capturedAt: number } | undefined> };
+        watch: { refreshScreenState(opts?: { pushedFrame?: unknown }): Promise<void> };
+      }>;
+    }).runtimes.get(h.getSession().id)!;
+    const readScreen = async () => { while (runtime.screenDialogTask) await runtime.screenDialogTask; await runtime.refreshScreenState(); };
+    const preDeliveryFrame = (await runtime.surfaceReader.capture(terminal))!;
+    const toolInput = { command: 'sleep 8' };
+    const ask = async (toolUseId: string, extra: Record<string, unknown> = {}) => {
+      await appendRows(h, { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: toolUseId, name: 'Bash', input: toolInput }], stop_reason: 'tool_use' } });
+      const hook = h.deliver({ hook_event_name: 'PermissionRequest', session_id: h.getSession().nativeSessionId, tool_name: 'Bash', tool_use_id: toolUseId, tool_input: toolInput, ...extra });
+      const card = await waitFor(() => {
+        const current = h.adapter.interaction(h.host, h.getSession());
+        return current?.requestId === toolUseId ? current : undefined;
+      });
+      return { hook, card, response: { interactionId: card.id, revision: card.revision, requestId: `web-${toolUseId}`, action: 'allow' } };
+    };
+
+    const main = await ask('slow-bash-1');
+    const responding = h.adapter.respond(h.host, h.getSession(), h.profile, main.response);
+    expect(await main.hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
+    // A frame captured before the decision was delivered cannot confirm it.
+    await runtime.watch.refreshScreenState({ pushedFrame: { ...preDeliveryFrame, capturedAt: preDeliveryFrame.capturedAt - 1 } });
+    expect(h.adapter.interaction(h.host, h.getSession())?.id).toBe(main.card.id);
+    await readScreen();
+    expect(await responding).toEqual({ status: 'completed', message: 'Claude accepted the permission decision.' });
+    expect(h.adapter.interaction(h.host, h.getSession())).toBeUndefined();
+    expect(h.adapter.status(h.host, h.getSession())).toMatchObject({ phase: 'busy' });
+
+    const sub = await ask('child-bash-1', { agent_id: 'child-agent' });
+    const subResponding = h.adapter.respond(h.host, h.getSession(), h.profile, sub.response);
+    await sub.hook;
+    await readScreen();
+    expect(h.adapter.interaction(h.host, h.getSession())?.id).toBe(sub.card.id);
+    await h.deliver({ hook_event_name: 'PostToolUse', session_id: h.getSession().nativeSessionId, agent_id: 'child-agent', tool_name: 'Bash', tool_use_id: 'child-bash-1', tool_input: toolInput, tool_response: { stdout: '' } });
+    expect((await subResponding).status).toBe('completed');
+  });
+
   it.each(['PostToolUse', 'PostToolUseFailure'])('does not clear the next question when %s arrives late', async event => {
     const h = await start();
     const p = await permission(h, 'old-plan');

@@ -619,6 +619,11 @@ export class ClaudeInteractions {
     }
   }
 
+  confirmPermissionFromScreen(pending: PendingInteraction): void {
+    const decision = asRecord(asRecord(pending.candidate?.output.hookSpecificOutput)?.decision);
+    this.confirmProviderInteraction(pending, decision?.behavior === 'deny' ? 'Claude confirmed the denial.' : 'Claude accepted the permission decision.');
+  }
+
   confirmProviderInteraction(pending: PendingInteraction, message: string, status: 'completed' | 'uncertain' = 'completed', quiet = false): void {
     if (!pending.candidate || pending.providerResult) return;
     const result: NativeInteractionResult = { status, message };

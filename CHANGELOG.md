@@ -13,6 +13,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - The Web terminal opens with less flicker, keeps your exact scroll position when you stop, and moves search and terminal actions into the conversation header so the first line stays visible.
 - Plugin market entries now serve localized `README.<tag>.md` files matching your client language (falling back to `README.md`), and both the plugin overview tab and market dialog hide trailing developer sections while placing plugin action buttons and feature badges above the README.
 - Web provider forms now distinguish local configuration from sign-in for each model source. Sources in the same plugin can report different states.
+- Fixed Claude Code permission approvals for long-running tools falsely warning that the response could not be confirmed before closing the card.
 
 ## 0.16.0 - 2026-12-22
 
