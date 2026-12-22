@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { Compartment, EditorSelection, EditorState, StateEffect, StateField, type Extension, type Range } from '@codemirror/state';
 import { Decoration, EditorView, highlightActiveLine, keymap, lineNumbers, type DecorationSet } from '@codemirror/view';
 import { copyLineDown, deleteLine, historyField, moveLineDown, moveLineUp, redo, redoDepth, toggleComment, undo, undoDepth } from '@codemirror/commands';
-import { highlightSelectionMatches, openSearchPanel, search, searchKeymap, selectNextOccurrence } from '@codemirror/search';
+import {
+  SearchQuery, getSearchQuery, highlightSelectionMatches, openSearchPanel, search, searchKeymap, searchPanelOpen,
+  selectNextOccurrence, setSearchQuery,
+} from '@codemirror/search';
 import { unifiedMergeView } from '@codemirror/merge';
 import { bracketMatching, foldAll, foldCode, foldedRanges, foldState, unfoldAll, unfoldCode } from '@codemirror/language';
 import type { FilePreview } from '@contracts';
@@ -12,6 +15,7 @@ import { codeTokens } from '@/lib/code-tokens';
 import { blameGutter, changeGutter, type BlameView } from './codeGutters';
 import { codeFoldingExtension } from './codeFolding';
 import { detectIndent, ideEditingExtensions, indentExtension, type CodeIndent } from './codeEditing';
+import { CodeSearchBar, SEARCH_SCROLL_MARGIN, codeSearchTheme, countSearchMatches, type CodeSearchSnapshot } from './CodeSearchBar';
 import { editorSessions } from './editorSessions';
 import { fileDrafts } from './fileDrafts';
 import { isApplePlatform } from '@/lib/platform';
@@ -195,6 +199,42 @@ export function CodeView({
   const stores = useOptionalStores();
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | undefined>(undefined);
+  const [searchUi, setSearchUi] = useState<{ view: EditorView; snapshot: CodeSearchSnapshot } | null>(null);
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [searchFocus, setSearchFocus] = useState<{ target: 'find' | 'replace'; token: number }>({ target: 'find', token: 0 });
+  const searchFocusCounter = useRef(0);
+  const openCodeSearch = (targetView: EditorView, withReplace: boolean): boolean => {
+    const main = targetView.state.selection.main;
+    const selected = !main.empty && main.to - main.from <= 200
+      ? targetView.state.sliceDoc(main.from, main.to)
+      : '';
+    const singleLine = selected && !selected.includes('\n') ? selected : '';
+    const wasOpen = searchPanelOpen(targetView.state);
+    if (!wasOpen) openSearchPanel(targetView);
+    const afterOpen = getSearchQuery(targetView.state);
+    if (singleLine || !afterOpen.literal) {
+      const next = new SearchQuery({
+        search: singleLine || afterOpen.search,
+        replace: afterOpen.replace,
+        caseSensitive: afterOpen.caseSensitive,
+        wholeWord: afterOpen.wholeWord,
+        regexp: afterOpen.regexp,
+        literal: true,
+      });
+      if (!next.eq(afterOpen)) targetView.dispatch({ effects: setSearchQuery.of(next) });
+    }
+    const showReplace = withReplace && !targetView.state.readOnly;
+    if (showReplace) setReplaceOpen(true);
+    const latestQuery = getSearchQuery(targetView.state);
+    setSearchUi({
+      view: targetView,
+      snapshot: { query: latestQuery, summary: countSearchMatches(targetView.state, latestQuery) },
+    });
+    searchFocusCounter.current += 1;
+    setSearchFocus({ target: showReplace && latestQuery.search ? 'replace' : 'find', token: searchFocusCounter.current });
+    return true;
+  };
+
   const { resolved } = useTheme();
   const dark = resolved === 'dark';
   const darkRef = useRef(dark);
@@ -428,6 +468,24 @@ export function CodeView({
       EditorView.updateListener.of((update) => {
         if (update.docChanged) scheduleTokens(update.view);
         if (fontLayoutPending) refreshFontLayout(update.view);
+        const wasSearchOpen = searchPanelOpen(update.startState);
+        const isSearchOpen = searchPanelOpen(update.state);
+        if (wasSearchOpen && !isSearchOpen) {
+          setSearchUi(null);
+        } else if (isSearchOpen) {
+          const queryChanged = !getSearchQuery(update.startState).eq(getSearchQuery(update.state));
+          if (!wasSearchOpen || queryChanged || update.docChanged || update.selectionSet) {
+            const currentQuery = getSearchQuery(update.state);
+            setSearchUi({
+              view: update.view,
+              snapshot: { query: currentQuery, summary: countSearchMatches(update.state, currentQuery) },
+            });
+            if (!wasSearchOpen) {
+              searchFocusCounter.current += 1;
+              setSearchFocus({ target: 'find', token: searchFocusCounter.current });
+            }
+          }
+        }
       }),
     ];
 
@@ -439,11 +497,34 @@ export function CodeView({
       themeCompartment.of(EditorView.theme({}, { dark: darkRef.current })),
       EditorState.allowMultipleSelections.of(true),
       EditorView.contentAttributes.of({ tabindex: '0', 'aria-label': preview.path }),
-      highlightActiveLine(), readingCompartment.of(readingExtension()), search({ top: true }), keymap.of(searchKeymap), syntax, link, flash,
+      highlightActiveLine(),
+      readingCompartment.of(readingExtension()),
+      search({
+        top: true,
+        literal: true,
+        createPanel: () => {
+          const dom = document.createElement('div');
+          dom.className = 'cm-search-sentinel';
+          dom.setAttribute('aria-hidden', 'true');
+          return { dom };
+        },
+        scrollToMatch: (range) => EditorView.scrollIntoView(range, { y: 'nearest', yMargin: SEARCH_SCROLL_MARGIN }),
+      }),
+      keymap.of([
+        { key: 'Mod-f', preventDefault: true, run: (targetView) => openCodeSearch(targetView, false) },
+        {
+          key: isApplePlatform ? 'Mod-Alt-f' : 'Ctrl-h',
+          preventDefault: true,
+          run: (targetView) => openCodeSearch(targetView, !targetView.state.readOnly),
+        },
+        ...searchKeymap,
+      ]),
+      syntax, link, flash,
       blameCompartment.of(blameExtension(blameRef.current)),
       handlersExtension(),
       changesCompartment.of(changeGutter(baselineRef.current)),
       foldingCompartment.of(foldingExtension()),
+      codeSearchTheme,
       EditorView.theme({
         '&': { height: '100%', color: 'var(--fg)', backgroundColor: 'transparent', fontSize: '12px' },
         '.cm-scroller': { overflow: 'auto', fontFamily: 'var(--font-mono)', lineHeight: '20px' },
@@ -503,7 +584,11 @@ export function CodeView({
       },
     });
     editor.current = view;
-    rebuild.current = (next) => { view.setState(EditorState.create({ doc: next, extensions: extensions() })); tokenize(view); };
+    rebuild.current = (next) => {
+      view.setState(EditorState.create({ doc: next, extensions: extensions() }));
+      setSearchUi(null);
+      tokenize(view);
+    };
     appliedDark.current = darkRef.current;
     if (restored) {
       view.scrollDOM.scrollTop = restored.scrollTop;
@@ -572,6 +657,8 @@ export function CodeView({
       }
       editor.current = undefined;
       rebuild.current = undefined;
+      setSearchUi(null);
+      setReplaceOpen(false);
       view.destroy();
     };
   }, [preview.path, stateKey, stores]);
@@ -650,7 +737,7 @@ export function CodeView({
     const view = editor.current;
     if (!view || !command) return;
     const run = {
-      find: openSearchPanel,
+      find: (targetView: EditorView) => openCodeSearch(targetView, false),
       fold: foldCode,
       unfold: unfoldCode,
       foldAll,
@@ -666,7 +753,7 @@ export function CodeView({
       selectNextOccurrence,
     }[command.name];
     run(view);
-    view.focus();
+    if (command.name !== 'find') view.focus();
   }, [command?.token]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -676,8 +763,18 @@ export function CodeView({
     appliedDark.current = dark;
   }, [dark]);
 
-  return <div className="flex min-h-0 flex-1 flex-col">
+  return <div className="relative flex min-h-0 flex-1 flex-col">
     {/* The diff palette of `MergeDiff`, while the document is shown against another. */}
     <div ref={host} className={cn('min-h-0 flex-1 overflow-hidden', original !== undefined && 'cm-host')} />
+    {searchUi && (
+      <CodeSearchBar
+        view={searchUi.view}
+        editable={editing}
+        snapshot={searchUi.snapshot}
+        replaceOpen={replaceOpen}
+        onReplaceOpenChange={setReplaceOpen}
+        focusRequest={searchFocus}
+      />
+    )}
   </div>;
 }

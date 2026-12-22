@@ -925,9 +925,17 @@ msgstr "Worktree created"
 msgid "Worktrees"
 msgstr "Worktrees"
 
+#: src/app/panels/CodeSearchBar.tsx
+msgid "上一个匹配"
+msgstr "上一个匹配"
+
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "上一页"
 msgstr "上一页"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "下一个匹配"
+msgstr "下一个匹配"
 
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "下一页"
@@ -1024,6 +1032,14 @@ msgstr "停靠在右侧"
 msgid "全屏"
 msgstr "全屏"
 
+#: src/app/panels/CodeSearchBar.tsx
+msgid "全词匹配"
+msgstr "全词匹配"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "全部"
+msgstr "全部"
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabs.tsx
 #: src/app/panels/PanelChrome.tsx
@@ -1038,6 +1054,10 @@ msgstr "关闭（有未保存的修改）"
 #: src/app/panels/ContextPanel.tsx
 msgid "关闭{0}"
 msgstr "关闭{0}"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "关闭查找"
+msgstr "关闭查找"
 
 #: src/app/panels/PanelChrome.tsx
 msgid "关闭面板"
@@ -1090,6 +1110,10 @@ msgstr "加载中…"
 msgid "加载更多"
 msgstr "加载更多"
 
+#: src/app/panels/CodeSearchBar.tsx
+msgid "区分大小写"
+msgstr "区分大小写"
+
 #: src/app/panels/ByteViews.tsx
 msgid "十六进制"
 msgstr "十六进制"
@@ -1140,6 +1164,10 @@ msgstr "图片无法加载"
 #: src/app/panels/FilesPanel.tsx
 msgid "在 Finder 中显示"
 msgstr "在 Finder 中显示"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "在文件中查找"
+msgstr "在文件中查找"
 
 #: src/app/panels/QuickOpen.tsx
 msgid "在文件内容中搜索「{needle}」"
@@ -1203,6 +1231,10 @@ msgstr "对比范围"
 #: src/app/panels/CodeView.tsx
 msgid "展开"
 msgstr "展开"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "展开替换"
+msgstr "展开替换"
 
 #: src/app/panels/FileDiffDialog.tsx
 msgid "工作区"
@@ -1405,6 +1437,10 @@ msgstr "收藏此文件夹"
 msgid "收藏的文件夹"
 msgstr "收藏的文件夹"
 
+#: src/app/panels/CodeSearchBar.tsx
+msgid "收起替换"
+msgstr "收起替换"
+
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
 msgid "收起比较"
@@ -1587,6 +1623,22 @@ msgstr "更多操作"
 msgid "更早版本"
 msgstr "更早版本"
 
+#: src/app/panels/CodeSearchBar.tsx
+msgid "替换"
+msgstr "替换"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "替换为"
+msgstr "替换为"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "替换全部匹配"
+msgstr "替换全部匹配"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "替换当前匹配"
+msgstr "替换当前匹配"
+
 #: src/app/panels/FileHistoryDialog.tsx
 msgid "期间可能缺少中间版本"
 msgstr "期间可能缺少中间版本"
@@ -1617,6 +1669,10 @@ msgstr "本会话"
 msgid "本次修改"
 msgstr "本次修改"
 
+#: src/app/panels/CodeSearchBar.tsx
+msgid "查找"
+msgstr "查找"
+
 #: src/app/panels/FilesPanel.tsx
 msgid "查找用法"
 msgstr "查找用法"
@@ -1629,6 +1685,10 @@ msgstr "查找用法失败"
 #: src/app/panels/FileTabView.tsx
 msgid "查看末尾"
 msgstr "查看末尾"
+
+#: src/app/panels/CodeSearchBar.tsx
+msgid "正则表达式"
+msgstr "正则表达式"
 
 #: src/app/panels/FilesPanel.tsx
 #: src/app/panels/FileTabView.tsx
