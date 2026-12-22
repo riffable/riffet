@@ -77,7 +77,7 @@ struct PluginFlowSheet: View {
             if let userCode = code.userCode {
                 Text(userCode).font(RiffetFont.mono(RiffetTextSize.xl.size)).textSelection(.enabled)
             }
-            if let url = URL(string: code.verificationUri) { Link("打开授权页", destination: url).buttonStyle(.riffetLink) }
+            if let raw = code.verificationUri, let url = URL(string: raw) { Link("打开授权页", destination: url).buttonStyle(.riffetLink) }
             HStack { Spinner(size: .small); Text("等待授权…").foregroundStyle(palette.fg3) }
         case let .hint(text, command):
             PluginHintRow(text: text, command: command)

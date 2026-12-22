@@ -277,7 +277,7 @@ const handlers = {
     if (outcome?.kind !== 'device-flow') return outcome;
     const flow = `${nextId++}`;
     flows.set(flow, outcome);
-    return { kind: 'device-flow', verificationUri: outcome.verificationUri, ...(outcome.qrText !== undefined ? { qrText: outcome.qrText } : {}), ...(outcome.userCode ? { userCode: outcome.userCode } : {}), intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt, flow };
+    return { kind: 'device-flow', ...(outcome.verificationUri !== undefined ? { verificationUri: outcome.verificationUri } : {}), ...(outcome.qrText !== undefined ? { qrText: outcome.qrText } : {}), ...(outcome.userCode ? { userCode: outcome.userCode } : {}), intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt, flow };
   },
   async 'flow.poll'({ flow }) {
     const started = flows.get(flow);

@@ -1094,7 +1094,8 @@ export type ActionOutcome = Exclude<ActionStep, { kind: 'show-code' }>;
  */
 export interface DeviceFlow {
   kind: 'device-flow';
-  verificationUri: string;
+  /** Optional browser authorization URL. Omit for QR-only sign-in flows that supply `qrText`. */
+  verificationUri?: string;
   /** Optional payload encoded into the QR code instead of `verificationUri` (e.g. app-scanned login tokens). */
   qrText?: string;
   userCode?: string;

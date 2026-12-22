@@ -631,7 +631,7 @@ data class CommandDeclaration(
 @Serializable
 data class PluginRequirement(val id: String, val optional: Boolean = false)
 
-/** [state] is `ready`, `attention` or `unavailable`. */
+/** [state] is `ready`, `setup`, `attention` or `unavailable`. */
 @Serializable
 data class PluginStatus(val state: String, val message: String? = null)
 
@@ -690,12 +690,12 @@ data class ModelSourceHint(val text: String, val command: String? = null)
 sealed interface ActionStep {
     data object Done : ActionStep
 
-    /** [expiresAt] is epoch milliseconds. [qrSvg] encodes [verificationUri]. */
+    /** [expiresAt] is epoch milliseconds. [qrSvg] encodes [verificationUri] or an app-scanned QR payload. */
     @Serializable
     data class ShowCode(
         val flowId: String,
         val userCode: String? = null,
-        val verificationUri: String,
+        val verificationUri: String? = null,
         val qrSvg: String? = null,
         val intervalMs: Long,
         val expiresAt: Long,

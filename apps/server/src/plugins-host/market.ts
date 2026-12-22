@@ -214,27 +214,47 @@ export function checkMarketSource(record: { selected: string; versions: Readonly
   throw new AppError('PLUGIN_SOURCE_CONFLICT', `${id} is installed ${origin}, not from source ${wanted.sourceId}; uninstall it first (its settings and data are kept)`, 409);
 }
 
-async function readSource(source: MarketSource, options: { ports?: readonly number[]; signal?: AbortSignal; fresh?: boolean }): Promise<IndexDocument> {
+async function readSource(source: MarketSource, options: { ports?: readonly number[]; signal?: AbortSignal; fresh?: boolean; staleWhileRevalidate?: boolean }): Promise<IndexDocument> {
   const key = cacheKey(source);
   const kept = cache.get(key);
-  if (kept?.pending) return kept.pending;
+  if (kept?.pending) {
+    if (!options.fresh && options.staleWhileRevalidate && kept.document) return kept.document;
+    return kept.pending;
+  }
+  const age = kept ? Date.now() - kept.at : Infinity;
   // A failed read is remembered as long as a good one, so a source that hangs costs one wait a minute, not one per listing.
-  if (!options.fresh && kept && Date.now() - kept.at < PLUGIN_MARKET_BUDGET.cacheMs) {
+  if (!options.fresh && kept && age < PLUGIN_MARKET_BUDGET.cacheMs) {
     if (kept.document) return kept.document;
     throw kept.error;
+  }
+  // When browsing with a stale cached index, serve it immediately and refresh in the background so
+  // reopening the Plugins page never stalls on remote hosts; explicit refresh still awaits fresh data.
+  if (!options.fresh && options.staleWhileRevalidate && kept?.document) {
+    const stale = kept.document;
+    const pending = readIndex(source, { ports: options.ports });
+    cache.set(key, { at: kept.at, document: stale, pending });
+    void pending.then(
+      document => { if (cache.get(key)?.pending === pending) cache.set(key, { at: Date.now(), document }); },
+      () => { if (cache.get(key)?.pending === pending) cache.set(key, { at: Date.now(), document: stale }); },
+    );
+    return stale;
   }
   // A refresh bypasses completed reads but joins a request already on the wire. Forgetting a
   // source also detaches that request, so a late response cannot repopulate the cache.
   const pending = readIndex(source, options);
-  cache.set(key, { at: Date.now(), pending });
+  cache.set(key, { at: Date.now(), ...(kept?.document ? { document: kept.document } : {}), pending });
   try {
     const document = await pending;
     if (cache.get(key)?.pending === pending) cache.set(key, { at: Date.now(), document });
     return document;
   } catch (error) {
     if (cache.get(key)?.pending === pending) {
-      if (options.signal?.aborted) cache.delete(key);
-      else cache.set(key, { at: Date.now(), error });
+      if (options.signal?.aborted) {
+        if (kept?.document) cache.set(key, { at: kept.at, document: kept.document });
+        else cache.delete(key);
+      } else {
+        cache.set(key, { at: Date.now(), error });
+      }
     }
     throw error;
   }
@@ -343,7 +363,7 @@ export async function listMarket(options: MarketOptions, selection?: {
   const wanted = selection?.only;
   const read = new Map(await limited(wanted ? enabled.filter(source => wanted.has(source.id)) : enabled, async (source): Promise<[string, { document?: IndexDocument; error?: string }]> => {
     if (deadline.aborted && !cache.has(cacheKey(source))) return [source.id, { error: 'not read in time; refresh to try again' }];
-    try { return [source.id, { document: await readSource(source, { ...options, signal }) }]; }
+    try { return [source.id, { document: await readSource(source, { ...options, signal, staleWhileRevalidate: !options.fresh }) }]; }
     catch (error) { return [source.id, { error: deadline.aborted && !options.signal?.aborted ? 'not read in time; refresh to try again' : reason(error) }]; }
   }));
   const plugins: PluginMarketEntry[] = [];

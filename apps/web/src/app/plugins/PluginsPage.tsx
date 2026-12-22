@@ -16,7 +16,7 @@ import { syncAppearance } from '@/lib/appearance';
 import { invalidateModelUsage } from '@/lib/usage-store';
 import { confirmDialog, useDiscardGuard } from '@/lib/dialogs';
 import { HttpError } from '@/lib/errors';
-import { localizedText, loadPlugins, refreshPlugins, reloadPlugins, replacePlugin, replacePlugins, pluginMarketSource, setPluginUpdates, usePluginUpdateIds, usePlugins, usePluginRecovery } from '@/lib/plugins';
+import { localizedText, loadPlugins, refreshPlugins, reloadPlugins, replacePlugin, replacePlugins, pluginMarketSource, setCachedPluginMarket, setPluginUpdates, usePluginMarket, usePluginUpdateIds, usePlugins, usePluginRecovery } from '@/lib/plugins';
 import { cn, errorMessage } from '@/lib/utils';
 import { isApplePlatform } from '@/lib/platform';
 import { keybindingCaps } from '../pluginKeybindings';
@@ -103,7 +103,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const [busy, setBusy] = useState(false);
   const [reachable, setReachable] = useState(navigator.onLine);
   const [grant, setGrant] = useState<{ source: InstallSource; request: PluginGrantRequired }>();
-  const [market, setMarket] = useState<PluginMarketList>();
+  const market = usePluginMarket();
   const [marketError, setMarketError] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [addingSource, setAddingSource] = useState(false);
@@ -181,7 +181,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   const configurationUnavailable = unavailable || !currentSelected?.enabled || !livePage || livePage.unavailable;
   const pageService = useMemo(() => ({ setDirty: setCustomDirty, setBusy: setCustomBusy }), []);
   const label = (p: PluginDescriptor) => localizedText(p.title, [i18n.locale]) ?? p.name;
-  const status = (p: PluginDescriptor) => p.stopping ? t({ message: '等待任务结束' }) : p.status?.state === 'unavailable' || p.rejected ? t({ message: '不可用' }) : p.status?.state === 'attention' ? t({ message: '异常' }) : p.enabled ? t({ message: '已启用' }) : t({ message: '已停用' });
+  const status = (p: PluginDescriptor) => p.stopping ? t({ message: '等待任务结束' }) : p.status?.state === 'unavailable' || p.rejected ? t({ message: '不可用' }) : p.status?.state === 'attention' ? t({ message: '异常' }) : p.status?.state === 'setup' ? t({ message: '待配置' }) : p.enabled ? t({ message: '已启用' }) : t({ message: '已停用' });
   const source = (p: PluginDescriptor) => {
     if (p.source !== 'installed') return p.source === 'development' ? t`开发包` : t`内置`;
     const id = pluginMarketSource(p);
@@ -189,7 +189,8 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     const origin = market?.sources.find(item => item.id === id);
     return origin ? sourceName(origin) : id === PLUGIN_SOURCE_BUILTIN ? 'Riffet' : t`插件源`;
   };
-  const attention = (p: PluginDescriptor) => Boolean(p.rejected || p.stopping || p.status && p.status.state !== 'ready');
+  const needsSetup = (p: PluginDescriptor) => Boolean(!p.rejected && !p.stopping && p.status?.state === 'setup');
+  const attention = (p: PluginDescriptor) => Boolean(p.rejected || (!p.stopping && (p.status?.state === 'attention' || p.status?.state === 'unavailable')));
   // An update is offered only by the source a package was installed from.
   const offers = new Map((marketError ? [] : market?.plugins ?? []).filter(entry => entry.installed?.sameSource && entry.update).map(entry => [entry.id, entry]));
   const updateOf = (p: PluginDescriptor) => {
@@ -197,7 +198,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     return entry && pluginMarketSource(p) === entry.sourceId && entry.installed?.version === p.installed?.selected ? entry : undefined;
   };
   const hasUpdate = (p: PluginDescriptor) => p.source === 'installed' && (updateIds.has(p.id) || Boolean(updateOf(p)));
-  const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || [label(p), p.id, p.vendor, source(p), localizedText(p.description, [i18n.locale])].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? hasUpdate(p) : scope === 'attention' ? attention(p) : true));
+  const visible = (list ?? []).filter(p => (p === selected && (dirty || working)) || (!query || [label(p), p.id, p.vendor, source(p), localizedText(p.description, [i18n.locale])].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())) && (scope === 'updates' ? hasUpdate(p) : scope === 'setup' ? needsSetup(p) : scope === 'attention' ? attention(p) : true));
   const changed = async () => { await reloadPlugins(); if (alive.current) setReachable(true); await syncAppearance(); };
   const failed = (e: unknown) => { if (alive.current) { if (!(e instanceof HttpError)) setReachable(false); setError(errorMessage(e, t({ message: '操作失败' }))); } };
   const run = async (action: () => Promise<unknown>) => {
@@ -265,7 +266,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     marketRead.current?.abort();
     setRefreshing(false);
     if (value.updates) setPluginUpdates(value.updates);
-    setMarket(value);
+    setCachedPluginMarket(value);
     setMarketError('');
   };
   const loadMarket = async (refresh = false) => {
@@ -364,7 +365,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       : selected.description && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{localizedText(selected.description, [i18n.locale])}</p>}
   </div>;
   const deviceFlowActions = pluginActions.filter(action => action.kind === 'device-flow');
-  const statusTone = selected?.status?.state === 'unavailable' ? 'danger' : selected?.status?.state === 'attention' ? 'warning' : 'success';
+  const statusTone = selected?.status?.state === 'unavailable' ? 'danger' : selected?.status?.state === 'attention' ? 'warning' : selected?.status?.state === 'setup' ? 'idle' : 'success';
   const selectedModelSources = pluginModelSources(selected);
   const showDisabledStatus = Boolean(selected && !selected.enabled && !missing && (selectedHasModelSources || selectedHasHostBlock));
   const showStatusGroup = Boolean(selected && (selectedHasStatus || showDisabledStatus));
@@ -569,13 +570,13 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     : sources.some(value => sourceScope(value.id) === scope) ? scope : several ? ALL_SOURCES : sourceScope((enabledSources[0] ?? sources[0])?.id ?? 'all');
   const scopeSource = shownScope.startsWith('source:') ? sources?.find(value => sourceScope(value.id) === shownScope) : undefined;
   const browsing = shownScope.startsWith('source:');
-  const counts = { installed: list?.length, updates: (list ?? []).filter(hasUpdate).length, attention: (list ?? []).filter(attention).length, available: market?.plugins.length, bySource: (market?.plugins ?? []).reduce((counted, entry) => counted.set(entry.sourceId, (counted.get(entry.sourceId) ?? 0) + 1), new Map<string, number>()) };
+  const counts = { installed: list?.length, updates: (list ?? []).filter(hasUpdate).length, setup: (list ?? []).filter(needsSetup).length, attention: (list ?? []).filter(attention).length, available: market?.plugins.length, bySource: (market?.plugins ?? []).reduce((counted, entry) => counted.set(entry.sourceId, (counted.get(entry.sourceId) ?? 0) + 1), new Map<string, number>()) };
   const chooseScope = (next: PluginScope) => { if (!dirty && !working) { setScope(next); onSelect(''); } };
-  const scopeTitle = scopeSource ? sourceName(scopeSource) : shownScope === 'updates' ? t({ message: '有更新' }) : shownScope === 'attention' ? t({ message: '异常' }) : browsing ? t({ message: '全部插件源' }) : t({ message: '已安装' });
+  const scopeTitle = scopeSource ? sourceName(scopeSource) : shownScope === 'updates' ? t({ message: '有更新' }) : shownScope === 'setup' ? t({ message: '待配置' }) : shownScope === 'attention' ? t({ message: '异常' }) : browsing ? t({ message: '全部插件源' }) : t({ message: '已安装' });
   const navProps = { sources, counts, scope: shownScope, disabled: dirty || working, onScope: chooseScope, onAddSource: () => setAddingSource(true) };
   const installedTile = (plugin: PluginDescriptor) => {
     const offer = updateOf(plugin);
-    const trouble = attention(plugin);
+    const showStatus = Boolean(plugin.stopping) || attention(plugin) || needsSetup(plugin);
     const pending = switching.get(keyOf(plugin));
     const on = pending ?? plugin.enabled;
     return <Tile
@@ -584,7 +585,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       media={<PluginMark card plugin={plugin} name={label(plugin)} />}
       meta={<PluginMeta source={source(plugin)} version={plugin.installed?.selected ?? plugin.version} />}
       title={label(plugin)}
-      description={trouble ? <span className={plugin.stopping ? undefined : plugin.rejected || plugin.status?.state === 'unavailable' ? 'text-danger' : 'text-warning'}>{(!plugin.stopping && plugin.status?.message) || status(plugin)}</span> : plugin.description && localizedText(plugin.description, [i18n.locale])}
+      description={showStatus ? <span className={plugin.stopping ? undefined : plugin.rejected || plugin.status?.state === 'unavailable' ? 'text-danger' : plugin.status?.state === 'attention' ? 'text-warning' : 'text-fg-3'}>{(!plugin.stopping && plugin.status?.message) || status(plugin)}</span> : plugin.description && localizedText(plugin.description, [i18n.locale])}
       actions={<>
         {offer && <Button size="sm" variant="secondary" disabled={working || dirty || !reachable} onClick={() => installFromMarket(offer)}><Trans>更新</Trans></Button>}
         {/* On is the usual state: its switch shows on hover, focus or touch. A plugin that is off keeps its switch in sight. */}

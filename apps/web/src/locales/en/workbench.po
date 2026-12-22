@@ -1514,6 +1514,11 @@ msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr "Pending"
 
+#: src/app/plugins/PluginsNav.tsx
+#: src/app/plugins/PluginsPage.tsx
+msgid "待配置"
+msgstr "Needs setup"
+
 #: src/app/team/MemberMemory.tsx
 msgid "忘掉"
 msgstr "Forget"

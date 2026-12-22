@@ -2598,6 +2598,11 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn't load the plugin page" } }
       }
     },
+    "待配置" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Needs setup" } }
+      }
+    },
     "需要处理" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Needs attention" } }

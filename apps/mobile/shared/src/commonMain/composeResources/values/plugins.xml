@@ -3,6 +3,7 @@
     <string name="plugins_title">插件中心</string>
     <string name="plugins_empty_title">没有插件</string>
     <string name="plugins_empty">插件在 Web 上安装</string>
+    <string name="plugin_status_setup">待配置</string>
     <string name="plugin_status_attention">需要处理</string>
     <string name="plugin_status_unavailable">不可用</string>
     <string name="plugin_requires">需要「%1$s」</string>
@@ -13,7 +14,7 @@
     <string name="plugin_meter_left">剩余 %1$s</string>
     <string name="plugin_copied">已复制</string>
     <string name="plugin_flow_waiting">等待授权</string>
-    <string name="plugin_flow_expired">验证码已过期</string>
+    <string name="plugin_flow_expired">登录已过期</string>
     <string name="plugin_flow_open">去授权</string>
     <string name="plugin_approval_done">已处理</string>
     <string name="plugin_approval_gone">已处理或已过期</string>

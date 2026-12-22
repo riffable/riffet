@@ -38,7 +38,8 @@ struct PluginsPage: View {
             case "enabled": return item.enabled
             case "disabled": return !item.enabled
             case "updates": return store.update(for: item) != nil
-            case "attention": return item.rejected || item.stopping != nil || item.status?.state == "unavailable" || item.status?.state == "attention"
+            case "setup": return !item.rejected && item.stopping == nil && item.status?.state == "setup"
+            case "attention": return item.rejected || (item.stopping == nil && (item.status?.state == "unavailable" || item.status?.state == "attention"))
             default: return true
             }
         }
@@ -129,7 +130,7 @@ struct PluginsPage: View {
             }
             if !visible.isEmpty {
                 PluginCatalog(entries: visible, key: \.managementKey, group: { $0.placement },
-                              scope: [store.filter, store.query], categories: store.filter != "updates" && store.filter != "attention") { item in
+                              scope: [store.filter, store.query], categories: store.filter != "updates" && store.filter != "setup" && store.filter != "attention") { item in
                     installedTile(item)
                 }
                 if let host = serverName {
@@ -143,11 +144,16 @@ struct PluginsPage: View {
     private func installedTile(_ item: PluginDescriptor) -> some View {
         let switching = store.switching[item.managementKey]
         let enabled = switching ?? item.enabled
-        let problem = item.rejected || item.stopping != nil || item.status?.state == "unavailable" || item.status?.state == "attention"
+        let showStatus = item.rejected || item.stopping != nil || (item.status != nil && item.status?.state != "ready")
         let detail = item.status?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tone: PluginTile.StatusTone = item.stopping != nil ? .quiet
+            : item.rejected || item.status?.state == "unavailable" ? .danger
+            : item.status?.state == "attention" ? .warning
+            : .quiet
         return PluginTile(title: item.displayTitle, source: source(item), version: item.installed?.selected ?? item.version,
                           summary: localizedText(item.description_, fallback: ""), installed: item, api: store.client,
-                          enabled: enabled, problem: problem ? (detail?.isEmpty == false ? detail : status(item)) : nil,
+                          enabled: enabled, problem: showStatus ? (item.stopping == nil && detail?.isEmpty == false ? detail : status(item)) : nil,
+                          problemTone: tone,
                           open: { if switching == nil { select(item, tab: item.enabled && Self.hasPage(item) ? "page" : "overview") } }) { reveal in
             if let update = store.update(for: item) { marketAction(update).disabled(switching != nil) }
             if !item.rejected {
@@ -350,7 +356,8 @@ struct PluginsPage: View {
         }
         let options: [(String, String)] = [
             ("all", String(localized: "全部")), ("enabled", String(localized: "已启用")),
-            ("disabled", String(localized: "已停用")), ("updates", String(localized: "有更新")), ("attention", String(localized: "异常")),
+            ("disabled", String(localized: "已停用")), ("updates", String(localized: "有更新")),
+            ("setup", String(localized: "待配置")), ("attention", String(localized: "异常")),
         ]
         for (value, title) in options {
             let item = MenuAction.item(title) { store.filter = value; store.collapse() }
@@ -870,6 +877,7 @@ struct PluginsPage: View {
         if item.stopping != nil { return String(localized: "等待任务结束") }
         if item.rejected || item.status?.state == "unavailable" { return String(localized: "不可用") }
         if item.status?.state == "attention" { return String(localized: "异常") }
+        if item.status?.state == "setup" { return String(localized: "待配置") }
         return item.enabled ? String(localized: "已启用") : String(localized: "已停用")
     }
     /// Where a model source sends requests and the key: the hosts every source declares, otherwise any address it names.

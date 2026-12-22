@@ -2,18 +2,18 @@
 import type { ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { PluginSource } from '@contracts';
-import { IconArrowUp, IconChevronDown, IconCircleAlert, IconGlobe, IconLayers, IconPackage, IconPlus, IconTriangleAlert } from '@/components/icons';
+import { IconArrowUp, IconChevronDown, IconCircleAlert, IconGlobe, IconLayers, IconPackage, IconPlus, IconSettings2, IconTriangleAlert } from '@/components/icons';
 import { ListRow } from '@/components/ui/list-row';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
 import { sourceName } from './PluginMarket';
 
-/** `installed`, its `updates` and `attention` subsets, or `source:<id>` (`source:all` is every enabled source). */
-export type PluginScope = 'installed' | 'updates' | 'attention' | `source:${string}`;
+/** `installed`, its `updates`, `setup` and `attention` subsets, or `source:<id>` (`source:all` is every enabled source). */
+export type PluginScope = 'installed' | 'updates' | 'setup' | 'attention' | `source:${string}`;
 export const ALL_SOURCES: PluginScope = 'source:all';
 export const sourceScope = (id: string): PluginScope => `source:${id}`;
 
-export interface PluginNavCounts { installed?: number; updates: number; attention: number; available?: number; /** Listed entries per source id. */ bySource: Map<string, number> }
+export interface PluginNavCounts { installed?: number; updates: number; setup: number; attention: number; available?: number; /** Listed entries per source id. */ bySource: Map<string, number> }
 
 interface Item { scope: PluginScope; icon: ReactNode; label: string; count?: number; muted?: boolean; danger?: boolean }
 
@@ -23,6 +23,7 @@ function useItems(sources: PluginSource[] | undefined, counts: PluginNavCounts, 
     { scope: 'installed', icon: <IconPackage />, label: t({ message: '已安装' }), count: counts.installed },
     // The subsets appear when they have something in them, or while one is open.
     ...(counts.updates || scope === 'updates' ? [{ scope: 'updates' as const, icon: <IconArrowUp />, label: t({ message: '有更新' }), count: counts.updates }] : []),
+    ...(counts.setup || scope === 'setup' ? [{ scope: 'setup' as const, icon: <IconSettings2 />, label: t({ message: '待配置' }), count: counts.setup }] : []),
     ...(counts.attention || scope === 'attention' ? [{ scope: 'attention' as const, icon: <IconCircleAlert />, label: t({ message: '异常' }), count: counts.attention }] : []),
   ];
   const several = (sources ?? []).filter(source => source.enabled).length > 1;

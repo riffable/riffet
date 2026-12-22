@@ -3,6 +3,7 @@
     <string name="plugins_title">Plugins</string>
     <string name="plugins_empty_title">No plugins</string>
     <string name="plugins_empty">Plugins are installed on Web</string>
+    <string name="plugin_status_setup">Needs setup</string>
     <string name="plugin_status_attention">Needs attention</string>
     <string name="plugin_status_unavailable">Unavailable</string>
     <string name="plugin_requires">Requires %1$s</string>
@@ -13,7 +14,7 @@
     <string name="plugin_meter_left">%1$s left</string>
     <string name="plugin_copied">Copied</string>
     <string name="plugin_flow_waiting">Waiting for authorization</string>
-    <string name="plugin_flow_expired">The code has expired</string>
+    <string name="plugin_flow_expired">Sign-in expired</string>
     <string name="plugin_flow_open">Authorize</string>
     <string name="plugin_approval_done">Done</string>
     <string name="plugin_approval_gone">Already handled or expired</string>

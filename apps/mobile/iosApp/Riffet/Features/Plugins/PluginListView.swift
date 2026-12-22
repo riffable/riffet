@@ -131,6 +131,7 @@ struct PluginStateWord {
     init?(_ plugin: PluginDescriptor) {
         guard plugin.enabled else { return nil }
         switch plugin.status?.state {
+        case "setup": text = String(localized: "待配置", bundle: .riffet); tone = .quiet
         case "attention": text = String(localized: "需要处理", bundle: .riffet); tone = .warning
         case "unavailable": text = String(localized: "不可用", bundle: .riffet); tone = .danger
         default: return nil
@@ -226,6 +227,7 @@ final class PluginIconImages: NSObject, WKNavigationDelegate, WKScriptMessageHan
         let key: String
         let data: Data
         let scale: CGFloat
+        let points: CGFloat
     }
 
     private var waiting: [String: [UUID: CheckedContinuation<UIImage?, Never>]] = [:]
@@ -238,21 +240,21 @@ final class PluginIconImages: NSObject, WKNavigationDelegate, WKScriptMessageHan
 
     static func clearCache() { cache.removeAllObjects() }
 
-    static func image(key: String, data: Data, scale: CGFloat) async -> UIImage? {
+    static func image(key: String, data: Data, scale: CGFloat, points: CGFloat = renderPoints) async -> UIImage? {
         guard !data.isEmpty, data.count <= Int(BudgetsKt.PLUGIN_PACKAGE_BUDGET_ICON_BYTES) else { return nil }
-        let cacheKey = "\(key)|\(Int(scale.rounded(.up)))"
+        let cacheKey = "\(key)|\(Int(points.rounded(.up)))|\(Int(scale.rounded(.up)))"
         if let cached = cache.object(forKey: cacheKey as NSString) { return cached }
-        return await shared.render(key: cacheKey, data: data, scale: max(1, min(scale, 4)))
+        return await shared.render(key: cacheKey, data: data, scale: max(1, min(scale, 4)), points: max(16, min(points, 320)))
     }
 
-    private func render(key: String, data: Data, scale: CGFloat) async -> UIImage? {
+    private func render(key: String, data: Data, scale: CGFloat, points: CGFloat) async -> UIImage? {
         guard !Task.isCancelled else { return nil }
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let exists = waiting[key] != nil
                 waiting[key, default: [:]][id] = continuation
-                if !exists { queue.append(Job(key: key, data: data, scale: scale)) }
+                if !exists { queue.append(Job(key: key, data: data, scale: scale, points: points)) }
                 pump()
             }
         } onCancel: {
@@ -281,7 +283,7 @@ final class PluginIconImages: NSObject, WKNavigationDelegate, WKScriptMessageHan
             self.finish(nil)
         }
         let view = ensureWebView()
-        let box = Self.renderPoints
+        let box = job.points
         view.frame = CGRect(x: 0, y: 0, width: box, height: box)
         let b64 = job.data.base64EncodedString()
         let html = """

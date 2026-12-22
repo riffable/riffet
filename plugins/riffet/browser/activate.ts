@@ -185,9 +185,9 @@ export async function activate(host: PluginHost, scope: ActivationScope): Promis
           : progress && progress.percent > 0
             ? `Downloading the browser… (${progress.percent}%)`
             : 'Downloading the browser…';
-        return { state: 'attention', message };
+        return { state: 'setup', message };
       }
-      return browsers.installed() ? { state: 'ready', message: describeChoice(choice) } : { state: 'attention', message: choice.kind === 'bundled' ? 'Download the browser to use it' : `${describeChoice(choice)} was not found` };
+      return browsers.installed() ? { state: 'ready', message: describeChoice(choice) } : { state: 'setup', message: choice.kind === 'bundled' ? 'Download the browser to use it' : `${describeChoice(choice)} was not found` };
     },
     async doctorChecks() {
       const choice = browsers.choice;

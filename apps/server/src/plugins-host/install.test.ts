@@ -161,6 +161,15 @@ describe('installing a package', () => {
     expect(await readdir(join(stateDir, 'plugins/.staging')).catch(() => [])).toEqual([]);
   });
 
+  it('accepts setup status from an isolated plugin child', async () => {
+    const { registry: reg } = await registry();
+    const archive = pkg('acme.setup', '1.0.0', {}, '', {
+      'server/index.mjs': entry().replace("{ state: 'ready', message: 'up' }", "{ state: 'setup', message: 'Sign in to continue' }"),
+    });
+    const installed = await install(reg, archive);
+    expect(installed.status).toEqual({ state: 'setup', message: 'Sign in to continue' });
+  });
+
   it('needs a grant equal to the requested capabilities, and records it per version', async () => {
     const { registry: reg } = await registry();
     const request = { id: 'acme.grants', version: '1.0.0', capabilities: ['models.provide', 'network'] };

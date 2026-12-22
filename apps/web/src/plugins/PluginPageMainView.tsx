@@ -7,7 +7,7 @@ import { PluginMark } from '../app/plugins/PluginMark';
 import { PluginPageView } from '../app/plugins/PluginPageView';
 import type { DeclarativeViewProps } from './catalog';
 
-const TONES = { ready: 'success', attention: 'warning', unavailable: 'danger' } as const;
+const TONES = { ready: 'success', setup: 'idle', attention: 'warning', unavailable: 'danger' } as const;
 
 /**
  * A plugin's page (`contributes.page`) as a workbench page (`renderer: { kind: 'page' }`, docs/design/system/plugins.md §1):

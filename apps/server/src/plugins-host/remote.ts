@@ -158,7 +158,7 @@ function describedByChild(raw: unknown): ChildContributions {
 }
 
 function statusFromChild(raw: unknown): PluginStatus {
-  if (!isRecord(raw) || !['ready', 'attention', 'unavailable'].includes(raw.state as string) || !optional(raw.message, value => typeof value === 'string')) throw malformed('the status');
+  if (!isRecord(raw) || !['ready', 'setup', 'attention', 'unavailable'].includes(raw.state as string) || !optional(raw.message, value => typeof value === 'string')) throw malformed('the status');
   return { state: raw.state as PluginStatus['state'], ...(raw.message ? { message: (raw.message as string).slice(0, 2000) } : {}) };
 }
 
@@ -540,9 +540,9 @@ export function remotePlugin(options: RemoteOptions): Plugin {
             const outcome: unknown = await call('action.run', { id: item.id }, TIMEOUTS.action);
             if (!isRecord(outcome) || outcome.kind !== 'device-flow') return outcomeFromChild(outcome);
             const started = outcome as unknown as ChildDeviceFlow;
-            if (!text(started.verificationUri, 2048) || !optional(started.qrText, value => typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= 2048) || !optional(started.userCode, value => text(value, 200)) || !Number.isFinite(started.intervalMs) || !Number.isFinite(started.expiresAt) || !text(started.flow, 64)) throw malformed('a sign-in');
+            if (!optional(started.verificationUri, value => text(value, 2048)) || !optional(started.qrText, value => typeof value === 'string' && value.length > 0 && Buffer.byteLength(value, 'utf8') <= 2048) || (started.verificationUri === undefined && started.qrText === undefined) || !optional(started.userCode, value => text(value, 200)) || !Number.isFinite(started.intervalMs) || !Number.isFinite(started.expiresAt) || !text(started.flow, 64)) throw malformed('a sign-in');
             return {
-              kind: 'device-flow', verificationUri: started.verificationUri, ...(started.qrText ? { qrText: started.qrText } : {}), ...(started.userCode ? { userCode: started.userCode } : {}), intervalMs: started.intervalMs, expiresAt: started.expiresAt,
+              kind: 'device-flow', ...(started.verificationUri !== undefined ? { verificationUri: started.verificationUri } : {}), ...(started.qrText ? { qrText: started.qrText } : {}), ...(started.userCode ? { userCode: started.userCode } : {}), intervalMs: started.intervalMs, expiresAt: started.expiresAt,
               poll: async () => outcomeFromChild(await call('flow.poll', { flow: started.flow }, TIMEOUTS.poll)),
             };
           },

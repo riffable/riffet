@@ -437,6 +437,44 @@ describe('the public plugin index', () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
+  it('serves a stale cached market index immediately when browsing and refreshes it in the background', async () => {
+    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const url = await index(packed, packed.archive);
+    const { call } = await boot();
+    const id = 'example.graphite-theme';
+    let version = '1.0.0';
+    let releaseSecond!: () => void;
+    let calls = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      expect(String(input)).toBe(url);
+      calls += 1;
+      if (calls === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
+      return Response.json({
+        name: 'Slow Source',
+        plugins: [{ id, versions: [{ version, archive: 'a.tgz', integrity: packed.integrity }] }],
+      });
+    });
+
+    const first = (await call('GET', '/api/integrations/market')).json();
+    expect(first.plugins[0]).toMatchObject({ id, version: '1.0.0' });
+    expect(calls).toBe(1);
+
+    let now = Date.now() + PLUGIN_MARKET_BUDGET.cacheMs + 1_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    version = '1.1.0';
+    // Browsing past cacheMs returns the stale snapshot immediately without waiting for the slow refresh.
+    const stale = (await call('GET', '/api/integrations/market')).json();
+    expect(stale.plugins[0]).toMatchObject({ id, version: '1.0.0' });
+    expect(calls).toBe(2);
+
+    releaseSecond();
+    await vi.waitFor(async () => {
+      const refreshed = (await call('GET', '/api/integrations/market')).json();
+      expect(refreshed.plugins[0]).toMatchObject({ id, version: '1.1.0' });
+    });
+    expect(calls).toBe(2);
+  });
+
   it('checks every redirect hop of a download before requesting it', async () => {
     const packed = await packPlugin(join(examples, 'graphite-theme'));
     await index(packed, packed.archive, 'http://download.example/graphite.tgz');

@@ -11695,6 +11695,16 @@
         }
       }
     },
+    "待配置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs setup"
+          }
+        }
+      }
+    },
     "异常": {
       "localizations": {
         "en": {

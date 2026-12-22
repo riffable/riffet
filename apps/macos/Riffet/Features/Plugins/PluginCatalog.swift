@@ -93,8 +93,10 @@ struct PluginTile<Actions: View>: View {
     var installed: PluginDescriptor?
     var api: RiffetApi?
     var svg: String?
+    enum StatusTone { case quiet, warning, danger }
     var enabled = true
     var problem: String?
+    var problemTone: StatusTone = .danger
     let open: () -> Void
     @ViewBuilder let actions: (Bool) -> Actions
     @Environment(\.palette) private var palette
@@ -127,7 +129,7 @@ struct PluginTile<Actions: View>: View {
             Text(verbatim: problem ?? summary)
                 .font(RiffetFont.caption)
                 .riffetLineHeight(RiffetTextSize.xs)
-                .foregroundStyle(problem == nil ? palette.fg2 : palette.danger)
+                .foregroundStyle(problem == nil ? palette.fg2 : problemTone == .danger ? palette.danger : problemTone == .warning ? palette.warning : palette.fg3)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, minHeight: S(RiffetTextSize.xs.lineHeight) * 2, alignment: .topLeading)
                 .allowsHitTesting(false)

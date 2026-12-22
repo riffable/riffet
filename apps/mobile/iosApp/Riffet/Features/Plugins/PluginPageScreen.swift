@@ -195,7 +195,7 @@ struct PluginPageScreen: View {
                 Section {
                     if let status = plugin.status {
                         HStack(spacing: 10) {
-                            RiffetStatusDot(state: status.state == "ready" ? .ok : status.state == "attention" ? .waiting : .failed)
+                            RiffetStatusDot(state: status.state == "ready" ? .ok : status.state == "setup" ? .idle : status.state == "attention" ? .waiting : .failed)
                             Text(status.message ?? statusWord(status.state)).riffetFont(.body).foregroundStyle(palette.fg)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -211,6 +211,7 @@ struct PluginPageScreen: View {
     private func statusWord(_ state: String) -> String {
         switch state {
         case "ready": String(localized: "可以使用", bundle: .riffet)
+        case "setup": String(localized: "待配置", bundle: .riffet)
         case "attention": String(localized: "需要处理", bundle: .riffet)
         default: String(localized: "不可用", bundle: .riffet)
         }
@@ -719,6 +720,8 @@ private struct PluginFlowSheet: View {
     @Environment(\.palette) private var palette
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var displayScale
+    @State private var qrImage: UIImage?
 
     var body: some View {
         NavigationStack {
@@ -731,6 +734,13 @@ private struct PluginFlowSheet: View {
                 }
         }
         .presentationDetents([.medium, .large])
+        .task(id: flow.qrSvg) {
+            guard let svg = flow.qrSvg, !svg.isEmpty, let data = svg.data(using: .utf8) else {
+                qrImage = nil
+                return
+            }
+            qrImage = await PluginIconImages.image(key: "qr:\(flow.actionId):\(svg.hashValue)", data: data, scale: displayScale, points: 176)
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -739,6 +749,18 @@ private struct PluginFlowSheet: View {
             Section { HStack { Spacer(); ProgressView(); Spacer() } }
         case .showCode:
             Section {
+                if let qrImage {
+                    HStack {
+                        Spacer()
+                        Image(uiImage: qrImage)
+                            .interpolation(.none)
+                            .resizable()
+                            .frame(width: 176, height: 176)
+                            .padding(RiffetMetrics.floatingGap)
+                            .background(Color.white, in: RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous))
+                        Spacer()
+                    }
+                }
                 if let code = flow.userCode {
                     HStack {
                         Text(code).riffetFont(.mono).foregroundStyle(palette.fg).textSelection(.enabled)

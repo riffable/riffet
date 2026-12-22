@@ -7,7 +7,14 @@ import type { LocalizedText, PluginDeclarations, PluginGroup, PluginRequirement 
 /** The user's choice. `auto` leaves it to the plugin's default or its detection. */
 export type PluginEnablement = 'auto' | 'on' | 'off';
 
-export interface PluginStatus { state: 'ready' | 'attention' | 'unavailable'; message?: string }
+/**
+ * A plugin's live operational state:
+ * - `ready`: configured and running normally.
+ * - `setup`: healthy, waiting on user setup (sign-in, key, local asset download).
+ * - `attention`: running with a warning or degraded condition.
+ * - `unavailable`: cannot run (activation failure, crash, missing dependency).
+ */
+export interface PluginStatus { state: 'ready' | 'setup' | 'attention' | 'unavailable'; message?: string }
 
 export interface PluginLogEntry {
   pluginId: string;
@@ -138,7 +145,7 @@ export interface PluginUpdate { configRevision?: string; enablement?: PluginEnab
  */
 export type ActionStep =
   | { kind: 'done' }
-  | { kind: 'show-code'; flowId: string; userCode?: string; verificationUri: string; qrSvg?: string; intervalMs: number; expiresAt: number }
+  | { kind: 'show-code'; flowId: string; userCode?: string; verificationUri?: string; qrSvg?: string; intervalMs: number; expiresAt: number }
   | { kind: 'pending' }
   | { kind: 'slow_down' }
   | { kind: 'failed'; message: string }

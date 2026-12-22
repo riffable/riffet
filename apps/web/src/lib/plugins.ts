@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { AGENT_ICON_ROUTE, PLUGIN_SOURCE_BUILTIN, type PluginUpdatesResponse, isPluginAgentId, resolveLocalizedText, type CommandRunRequest, type PluginAction, type PluginDescriptor, type LocalizedText, type ModelSourceDescriptor, type NativeBackendId, type PluginCommandResult } from '@contracts';
+import { AGENT_ICON_ROUTE, PLUGIN_MARKET_BUDGET, PLUGIN_SOURCE_BUILTIN, type PluginMarketList, type PluginUpdatesResponse, isPluginAgentId, resolveLocalizedText, type CommandRunRequest, type PluginAction, type PluginDescriptor, type LocalizedText, type ModelSourceDescriptor, type NativeBackendId, type PluginCommandResult } from '@contracts';
 import { i18n } from '@lingui/core';
 import { api, HttpError, pluginCommandUrl, readSseStream, request, requestResponse } from './api';
 import { registerCache } from './cache-registry';
@@ -18,7 +18,9 @@ import { readStored, writeStored } from './utils';
  */
 // Retained across the Plugin source rename, as are the HTTP and SSE names.
 const CACHE_KEY = 'riffet.integrations.v1:';
+const MARKET_CACHE_KEY = 'riffet.plugin-market.v1:';
 const cacheKey = () => CACHE_KEY + (globalThis.location?.origin ?? '');
+const marketCacheKey = () => MARKET_CACHE_KEY + (globalThis.location?.origin ?? '');
 
 function isDescriptor(value: unknown): value is PluginDescriptor {
   const item = value as Partial<PluginDescriptor> | null;
@@ -34,6 +36,29 @@ function readCache(): PluginDescriptor[] | undefined {
   } catch { return undefined; }
 }
 
+function isMarketList(value: unknown): value is PluginMarketList {
+  const item = value as Partial<PluginMarketList> | null;
+  return Boolean(item && Array.isArray(item.sources) && Array.isArray(item.plugins)
+    && item.sources.every(source => Boolean(source && typeof source.id === 'string' && typeof source.url === 'string' && typeof source.enabled === 'boolean')));
+}
+
+function readMarketCache(): PluginMarketList | undefined {
+  try {
+    const raw = readStored(marketCacheKey());
+    const parsed: unknown = raw ? JSON.parse(raw) : undefined;
+    return isMarketList(parsed) ? parsed : undefined;
+  } catch { return undefined; }
+}
+
+function compactMarket(value: PluginMarketList): PluginMarketList {
+  // Keep sources and lightweight entries for instant first-frame nav/counts; omit large inline READMEs and SVGs.
+  return {
+    sources: value.sources,
+    plugins: value.plugins.map(({ readme: _readme, iconSvg: _iconSvg, ...entry }) => entry),
+    trustedAllowed: value.trustedAllowed,
+  };
+}
+
 /** The list is a server-wide fact, but a sign-out takes it with the rest of what this browser kept. */
 export function clearCachedPlugins(): void {
   generation += 1;
@@ -41,12 +66,25 @@ export function clearCachedPlugins(): void {
   initialRead?.abort();
   initialRead = undefined;
   preloadedAgentIcons.clear();
-  store.set({ list: undefined, recovery: false, updates: undefined });
+  store.set({ list: undefined, recovery: false, updates: undefined, market: undefined });
   writeStored(cacheKey(), undefined);
+  writeStored(marketCacheKey(), undefined);
 }
 
-const store = createStore<{ list?: PluginDescriptor[]; recovery: boolean; updates?: PluginUpdatesResponse['updates'] }>({ list: readCache(), recovery: false });
+const store = createStore<{ list?: PluginDescriptor[]; recovery: boolean; updates?: PluginUpdatesResponse['updates']; market?: PluginMarketList }>({
+  list: readCache(),
+  recovery: false,
+  market: readMarketCache(),
+});
 export const usePluginRecovery = () => useStore(store, value => value.recovery);
+export const usePluginMarket = () => useStore(store, value => value.market);
+export function setCachedPluginMarket(value: PluginMarketList): void {
+  store.set({ market: value });
+  try {
+    const serialized = JSON.stringify(compactMarket(value));
+    if (serialized.length <= PLUGIN_MARKET_BUDGET.updateCheckBytes) writeStored(marketCacheKey(), serialized);
+  } catch { /* storage quota or private mode */ }
+}
 let loading: Promise<PluginDescriptor[]> | undefined;
 let reread = false;
 let generation = 0;

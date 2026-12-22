@@ -3,6 +3,7 @@ package riffet.ui.plugins
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -50,6 +51,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.plugin_status_attention
+import riffet_mobile.shared.generated.resources.plugin_status_setup
 import riffet_mobile.shared.generated.resources.plugin_status_unavailable
 
 /*
@@ -81,20 +83,23 @@ internal val PluginDescriptor.statusException: Boolean
 @Composable
 internal fun pluginStatusText(plugin: PluginDescriptor): String? {
     val status = plugin.status ?: return null
+    val setup = stringResource(Res.string.plugin_status_setup)
     val attention = stringResource(Res.string.plugin_status_attention)
     val unavailable = stringResource(Res.string.plugin_status_unavailable)
     return status.message?.takeIf { it.isNotBlank() } ?: when (status.state) {
+        "setup" -> setup
         "attention" -> attention
         "unavailable" -> unavailable
         else -> null
     }
 }
 
-/** A status's tone: `attention` warns, `unavailable` is the danger colour, `ready` the success one. */
+/** A status's tone: `setup` is quiet, `attention` warns, `unavailable` is the danger colour, `ready` the success one. */
 @Composable
 internal fun pluginStatusTone(state: String?): Color {
     val colors = LocalRiffetColors.current
     return when (state) {
+        "setup" -> colors.fg3
         "attention" -> colors.warning
         "unavailable" -> colors.danger
         "ready" -> colors.success
@@ -205,5 +210,39 @@ internal fun PluginMark(plugin: PluginDescriptor?, size: Dp, tint: Color = Local
                 )
             }
         }
+    }
+}
+
+/** Renders a server-generated sign-in QR SVG inside a quiet white square so cameras can scan it in dark or light mode. */
+@Composable
+internal fun PluginQrImage(svg: String, size: Dp, modifier: Modifier = Modifier) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val metrics = LocalInterfaceStyle.current.metrics
+    val sizePx = with(density) { size.roundToPx().coerceAtLeast(1) }
+    val request = remember(context, svg, sizePx) {
+        val bytes = svg.encodeToByteArray()
+        ImageRequest.Builder(context)
+            .data(bytes)
+            .decoderFactory(SvgDecoder.Factory())
+            .size(sizePx, sizePx)
+            .scale(Scale.FIT)
+            .precision(Precision.EXACT)
+            .memoryCachePolicy(CachePolicy.DISABLED)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = rememberRiffetImageLoader(),
+        contentScale = ContentScale.Fit,
+    )
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(metrics.iconTileRadius))
+            .background(Color.White)
+            .padding(metrics.controlInset),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(painter = painter, contentDescription = null, modifier = Modifier.size(size), contentScale = ContentScale.Fit)
     }
 }

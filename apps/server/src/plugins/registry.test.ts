@@ -612,6 +612,8 @@ describe('integration registry', () => {
       login: { label: 'Sign in', kind: 'device-flow', run: async () => ({ kind: 'device-flow', verificationUri: 'https://sso.example/device?code=ABCD', userCode: 'ABCD', intervalMs: 5000, expiresAt: Date.now() + 60_000, poll }) },
       sameUri: { label: 'Plain URI', kind: 'device-flow', run: async () => ({ kind: 'device-flow', verificationUri: 'https://sso.example/login', intervalMs: 2000, expiresAt: Date.now() + 60_000, poll: async () => ({ kind: 'done' }) }) },
       qr: { label: 'QR Sign in', kind: 'device-flow', run: async () => ({ kind: 'device-flow', verificationUri: 'https://sso.example/login', qrText: '{"token":"xyz"}', intervalMs: 2000, expiresAt: Date.now() + 60_000, poll: async () => ({ kind: 'done' }) }) },
+      qrOnly: { label: 'QR Only', kind: 'device-flow', run: async () => ({ kind: 'device-flow', qrText: '{"qrlogin":{"token":"abc"}}', intervalMs: 2000, expiresAt: Date.now() + 60_000, poll: async () => ({ kind: 'done' }) }) },
+      emptyFlow: { label: 'Empty', kind: 'device-flow', run: async () => ({ kind: 'device-flow', intervalMs: 2000, expiresAt: Date.now() + 60_000, poll: async () => ({ kind: 'done' }) }) },
       tooBigQr: { label: 'Huge QR', kind: 'device-flow', run: async () => ({ kind: 'device-flow', verificationUri: 'https://sso.example/login', qrText: '中'.repeat(1700), intervalMs: 2000, expiresAt: Date.now() + 60_000, poll: async () => ({ kind: 'done' }) }) },
     } } });
     const registry = new PluginRegistry({ stateDir: await stateDir(), plugins: [value] });
@@ -625,6 +627,11 @@ describe('integration registry', () => {
     expect(shownQr.verificationUri).toBe('https://sso.example/login');
     expect(shownQr.qrSvg).toContain('<svg');
     expect(shownQr.qrSvg).not.toBe(shownSameUri.qrSvg);
+    const shownQrOnly = await registry.runAction('acme.login', 'qrOnly');
+    if (shownQrOnly.kind !== 'show-code') throw new Error('unexpected qrOnly outcome');
+    expect(shownQrOnly.verificationUri).toBeUndefined();
+    expect(shownQrOnly.qrSvg).toContain('<svg');
+    await expect(registry.runAction('acme.login', 'emptyFlow')).rejects.toMatchObject({ statusCode: 502 });
     await expect(registry.runAction('acme.login', 'tooBigQr')).rejects.toMatchObject({ statusCode: 502 });
     await expect(registry.pollFlow('acme.other', shown.flowId)).rejects.toMatchObject({ statusCode: 404 });
     const first = registry.pollFlow('acme.login', shown.flowId);

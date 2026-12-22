@@ -46,12 +46,17 @@ export class Flows {
     // Turned off while the login was starting: no flow is registered for an activation that ended.
     if (entry.active !== activation) throw new AppError('INTEGRATION_DISABLED', 'This plugin was turned off', 409);
     let uri: URL | undefined;
-    try { uri = new URL(outcome.verificationUri); } catch { /* rejected below */ }
-    if (!uri || (uri.protocol !== 'https:' && uri.protocol !== 'http:')) throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned an invalid verification address', 502);
+    if (outcome.verificationUri !== undefined) {
+      try { uri = new URL(outcome.verificationUri); } catch { /* rejected below */ }
+      if (!uri || (uri.protocol !== 'https:' && uri.protocol !== 'http:')) throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned an invalid verification address', 502);
+    }
     if (outcome.qrText !== undefined && (typeof outcome.qrText !== 'string' || !outcome.qrText.length || Buffer.byteLength(outcome.qrText, 'utf8') > 2048)) {
       throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned an invalid QR payload', 502);
     }
-    const qrPayload = outcome.qrText !== undefined ? outcome.qrText : outcome.verificationUri;
+    if (!uri && outcome.qrText === undefined) {
+      throw new AppError('INTEGRATION_ACTION_FAILED', 'The plugin returned neither a verification address nor a QR payload', 502);
+    }
+    const qrPayload = outcome.qrText !== undefined ? outcome.qrText : outcome.verificationUri!;
     let qrSvg: string;
     try {
       qrSvg = await QRCode.toString(qrPayload, { type: 'svg' });
@@ -64,7 +69,7 @@ export class Flows {
     const flowId = randomBytes(16).toString('hex');
     this.flows.set(flowId, { pluginId: id, flow: outcome, polling: false, activation });
     return {
-      kind: 'show-code', flowId, verificationUri: outcome.verificationUri, ...(outcome.userCode ? { userCode: outcome.userCode } : {}),
+      kind: 'show-code', flowId, ...(outcome.verificationUri ? { verificationUri: outcome.verificationUri } : {}), ...(outcome.userCode ? { userCode: outcome.userCode } : {}),
       qrSvg, intervalMs: outcome.intervalMs, expiresAt: outcome.expiresAt,
     };
   }
@@ -79,7 +84,7 @@ export class Flows {
     }
     if (Date.now() >= record.flow.expiresAt) {
       this.flows.delete(flowId);
-      return { kind: 'failed', message: '验证码已过期，请重新发起' };
+      return { kind: 'failed', message: '登录已过期，请重新发起' };
     }
     if (record.polling) return { kind: 'pending' };
     record.polling = true;

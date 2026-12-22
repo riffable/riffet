@@ -107,10 +107,10 @@ export function PluginFlowDialog({ pluginId, action, open, onOpenChange, onDone 
             <p aria-hidden className="invisible text-xs">{'\u00a0'}</p>
           </>}
           {phase.kind === 'show-code' && <>
-            {/* The server renders the SVG; it is a QR of the verification URL, not user content. */}
+            {/* The server renders the SVG; it is a QR of the verification URL or app scan payload, not user content. */}
             {phase.qrSvg && <div className="size-44 rounded-lg bg-white p-2 [&_svg]:size-full" dangerouslySetInnerHTML={{ __html: phase.qrSvg }} />}
             {phase.userCode && <p className="font-mono text-sm text-fg">{phase.userCode}</p>}
-            <a className="text-xs text-accent underline" href={phase.verificationUri} target="_blank" rel="noreferrer"><Trans>在浏览器中打开授权页</Trans></a>
+            {phase.verificationUri && <a className="text-xs text-accent underline" href={phase.verificationUri} target="_blank" rel="noreferrer"><Trans>在浏览器中打开授权页</Trans></a>}
             <p className="inline-flex items-center gap-1.5 text-xs text-fg-3"><Spinner /><Trans>等待授权…</Trans></p>
           </>}
           {phase.kind === 'hint' && <>

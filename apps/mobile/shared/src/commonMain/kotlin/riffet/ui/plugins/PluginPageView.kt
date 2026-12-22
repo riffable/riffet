@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -635,6 +636,11 @@ private fun PluginFlowDialog(flow: PluginFlowState, plugin: PluginDescriptor?, c
                 when (flow.phase) {
                     PluginFlowPhase.STARTING -> Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(size = metrics.iconSize) }
                     PluginFlowPhase.SHOW_CODE -> {
+                        flow.qrSvg?.takeIf { it.isNotBlank() }?.let { svg ->
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                PluginQrImage(svg = svg, size = 176.dp) // design-rules: allow fixed QR code scan target size
+                            }
+                        }
                         flow.userCode?.let { code ->
                             Text(code, style = type.title.copy(fontFamily = type.monoFamily), color = colors.fg,
                                 modifier = Modifier.clickable(role = Role.Button, onClickLabel = stringResource(Res.string.timeline_copy)) {
