@@ -1,0 +1,10 @@
+{
+  "id": "riffet.github",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/github",
+  "license": "Apache-2.0",
+  "releases": {
+    "repository": "riffable/riffet-plugins",
+    "tag": "github",
+    "readme": "plugins/github/README.md"
+  }
+}
