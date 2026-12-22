@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { parseSelection, PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection, type PluginClientName } from '@contracts';
+import { PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type PluginPage, type PluginPageButton, type PluginPageChange, type PluginPageItem, type PluginPageOption, type PluginPageSection, type PluginClientName } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconChevronRight, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,6 @@ import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
 import { RadioGroup } from '@/components/ui/radio-group';
 import { api } from '@/lib/api';
-import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { invalidateModelUsage } from '@/lib/usage-store';
@@ -311,20 +310,37 @@ function AgentItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind
   const { t } = useLingui();
   const backends = useCatalog((state) => state.backends);
   const members = useLists((state) => item.includeMembers ? state.teamMembers : undefined);
-  const backendLabel = useBackendLabel();
   const selection = useMemo(() => parseAgentValue(item.value, item.includeMembers), [item.value, item.includeMembers]);
   const member = selection && 'memberId' in selection ? selection : undefined;
-  const choice = selection && !('memberId' in selection) ? selection : undefined;
-  // A saved member may carry an Agent and model of its own; its line shows those rather than the member's.
-  const describe = useCallback((entry: AgentMember) => {
-    const selected = entry.id === member?.memberId ? member : undefined;
-    const backend = selected?.backendId ?? entry.target?.backendId;
-    const memberModel = backend === entry.target?.backendId ? entry.target?.model : undefined;
-    const { model } = parseSelection(selected?.model ?? memberModel);
-    return [backend && backendLabel(backend), model].filter(Boolean).join(' · ') || undefined;
-  }, [member, backendLabel]);
+  const choice: AgentModelValue | undefined = selection?.backendId
+    ? {
+      backendId: selection.backendId,
+      ...(selection.profileId ? { profileId: selection.profileId } : {}),
+      ...(selection.model ? { model: selection.model } : {}),
+    }
+    : undefined;
+  const defaultProfile = (backendId: string) => backends.find((entry) => entry.backendId === backendId)?.profiles.find((profile) => profile.isDefault)?.id;
+  /** Picking a member's own Agent and model stores that member on its own defaults. */
+  const isMemberOwn = (picked: AgentModelValue, target: AgentMember['target']) => Boolean(target?.backendId)
+    && target!.backendId === picked.backendId
+    && (target!.profileId ?? defaultProfile(picked.backendId)) === (picked.profileId ?? defaultProfile(picked.backendId))
+    && (target!.model ?? '') === (picked.model ?? '');
   const save = (next: AgentModelValue) => {
     if (locked) return;
+    if (next.memberId) {
+      const target = members?.find((entry) => entry.id === next.memberId)?.target;
+      set(item.key, JSON.stringify(
+        isMemberOwn(next, target)
+          ? { memberId: next.memberId }
+          : {
+            memberId: next.memberId,
+            backendId: next.backendId,
+            ...(next.profileId ? { profileId: next.profileId } : {}),
+            ...(next.model ? { model: next.model } : {}),
+          },
+      ));
+      return;
+    }
     set(item.key, JSON.stringify({
       backendId: next.backendId,
       ...(next.profileId ? { profileId: next.profileId } : {}),
@@ -341,7 +357,7 @@ function AgentItem({ item, locked, set }: { item: Extract<PluginPageItem, { kind
         allowDefault
         disabled={locked}
         placeholder={choice ? t`默认模型` : item.placeholder ?? t`默认 Agent`}
-        {...(members ? { members: { list: members, ...(member ? { value: member.memberId } : {}), describe, onChange: (id: string) => { if (!locked) set(item.key, JSON.stringify({ memberId: id })); } } } : {})}
+        {...(members ? { team: { list: members, ...(member ? { value: member.memberId } : {}) } } : {})}
         onChange={save}
       />
       {selection && <Button type="button" size="xs" variant="secondary" disabled={locked} onClick={() => set(item.key, null)}><Trans>清除</Trans></Button>}
