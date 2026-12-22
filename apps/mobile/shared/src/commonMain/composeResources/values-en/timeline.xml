@@ -142,6 +142,9 @@
     <string name="terminal_url_handoff_title">Terminal wants to open a link</string>
     <string name="terminal_url_handoff_open">Open</string>
     <string name="terminal_url_handoff_copy">Copy link</string>
+    <string name="terminal_device_auth_title">Device authorization code</string>
+    <string name="terminal_device_auth_copy">Copy code</string>
+    <string name="terminal_device_auth_open">Open verification page</string>
     <string name="timeline_terminal_quick_keys_active">Active keys</string>
     <string name="timeline_terminal_quick_keys_available">Available keys</string>
     <string name="timeline_terminal_quick_keys_reset">Reset</string>

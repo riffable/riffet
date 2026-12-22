@@ -156,7 +156,13 @@ export type TerminalServerMessage =
    * never opens host-side browsers for these. `truncated` means the OSC payload
    * hit the mux sequence cap and the URL may be incomplete.
    */
-  | { type: 'urlHandoff'; url: string; truncated?: boolean };
+  | { type: 'urlHandoff'; url: string; truncated?: boolean }
+  /**
+   * A CLI printed an OAuth device-authorization code (e.g. `gh auth refresh`).
+   * The client offers copy/open actions. The code is ephemeral and must not be
+   * persisted or logged by the server.
+   */
+  | { type: 'deviceAuth'; code: string; verificationUri?: string; provider?: 'github' | 'microsoft' | 'google' | 'generic' };
 /** A user paste into an existing terminal; preparation never submits a new conversation turn. */
 export interface TerminalAttachmentPaste {
   clientId: string; epoch: number; requestId: string; attachmentIds: string[]; text?: string;

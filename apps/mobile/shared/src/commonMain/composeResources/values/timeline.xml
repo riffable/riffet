@@ -142,6 +142,9 @@
     <string name="terminal_url_handoff_title">终端请求打开链接</string>
     <string name="terminal_url_handoff_open">打开</string>
     <string name="terminal_url_handoff_copy">复制链接</string>
+    <string name="terminal_device_auth_title">设备授权码</string>
+    <string name="terminal_device_auth_copy">复制码</string>
+    <string name="terminal_device_auth_open">打开授权页</string>
     <string name="timeline_terminal_quick_keys_active">当前按键</string>
     <string name="timeline_terminal_quick_keys_available">可选按键</string>
     <string name="timeline_terminal_quick_keys_reset">恢复默认</string>

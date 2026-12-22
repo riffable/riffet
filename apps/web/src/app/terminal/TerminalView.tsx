@@ -16,6 +16,7 @@ import { api, HttpError, openWebSocket, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
 import { sameRecord } from '@/lib/reconcile';
 import { confirmDialog } from '@/lib/dialogs';
+import { handleTerminalDeviceAuth, handleTerminalUrlHandoff } from './terminal-external-intents';
 import { isTerminalThemeDark, pageTerminalAppearance, resolveTerminalContrastRatio, resolveTerminalFontFamily, terminalTheme } from '@/lib/terminal-theme';
 import { customThemeAnsi } from '@/lib/theme-library';
 import { useTheme } from '@/lib/theme';
@@ -55,19 +56,6 @@ async function handleClipboard(message: Extract<TerminalServerMessage, { type: '
     if (!allowed || !isActive() || getDisplaySettings().terminalOsc52Policy === 'deny') return;
   }
   await navigator.clipboard.writeText(message.text).catch(() => undefined);
-}
-
-async function handleUrlHandoff(message: Extract<TerminalServerMessage, { type: 'urlHandoff' }>, isActive: () => boolean) {
-  if (!isActive()) return;
-  const allowed = await confirmDialog({
-    title: i18n._(msg`终端请求打开链接`),
-    detail: message.url,
-    confirmLabel: i18n._(msg`打开`),
-    ifIdle: true,
-  });
-  if (!allowed || !isActive()) return;
-  // Resolved from the dialog's confirm click, so transient activation allows the popup.
-  window.open(message.url, '_blank', 'noopener,noreferrer');
 }
 
 let audioContext: AudioContext | null = null;
@@ -969,7 +957,9 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
         } else if (message.type === 'clipboard') {
           void handleClipboard(message, () => !closed && !exited && activeRef.current && document.visibilityState === 'visible');
         } else if (message.type === 'urlHandoff') {
-          void handleUrlHandoff(message, () => !closed && !exited && activeRef.current && document.visibilityState === 'visible');
+          void handleTerminalUrlHandoff(message, () => !closed && !exited && activeRef.current && document.visibilityState === 'visible');
+        } else if (message.type === 'deviceAuth') {
+          void handleTerminalDeviceAuth(message, () => !closed && !exited && activeRef.current && document.visibilityState === 'visible');
         } else if (message.type === 'state') {
           const next = message.terminal;
           epochRef.current = next.epoch;

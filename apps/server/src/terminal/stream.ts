@@ -25,6 +25,7 @@ import {
 import { QueryStripper } from './query-stripper.js';
 import { probeTerminalListeningPorts } from './process-inspector.js';
 import { parseBrowserHandoffContent } from './browser-handoff.js';
+import { DeviceCodeScanner } from './device-code.js';
 import type { TerminalHost } from './terminal-host.js';
 import {
   ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
@@ -87,6 +88,8 @@ export interface TerminalStreamDeps {
 export class TerminalStream {
   private readonly eventListeners = new Map<string, Set<(event: TerminalEvent) => void>>();
   private readonly lastNoticeAt = new Map<string, number>();
+  /** Streaming OAuth device-code detector per runtime (ephemeral; WeakMap frees with the runtime). */
+  private readonly deviceCodeScanners = new WeakMap<TerminalRuntime, { scanner: DeviceCodeScanner; decoder: TextDecoder }>();
   constructor(private readonly deps: TerminalStreamDeps) {}
 
   subscribeEvents(id: string, listener: (event: TerminalEvent) => void): () => void {
@@ -787,6 +790,28 @@ export class TerminalStream {
     }
     flushMuxOutput(id, runtime, chunks, flushCarry, this.deps.listeners.get(id), this.deps.observers,
       viewer => this.seedViewers(id, [viewer]));
+    this.scanDeviceCodes(id, runtime, chunks.map(chunk => chunk.data));
+  }
+
+  /** Best-effort OAuth device-code detection on raw output; never throws into the output path. */
+  private scanDeviceCodes(id: string, runtime: TerminalRuntime, chunks: Buffer[]): void {
+    if (chunks.length === 0) return;
+    try {
+      let state = this.deviceCodeScanners.get(runtime);
+      if (!state) {
+        state = { scanner: new DeviceCodeScanner(), decoder: new TextDecoder('utf-8') };
+        this.deviceCodeScanners.set(runtime, state);
+      }
+      const text = state.decoder.decode(Buffer.concat(chunks), { stream: true });
+      for (const candidate of state.scanner.feed(text)) {
+        this.emit(id, {
+          type: 'deviceAuth',
+          code: candidate.code,
+          provider: candidate.provider ?? 'generic',
+          ...(candidate.verificationUri ? { verificationUri: candidate.verificationUri } : {}),
+        });
+      }
+    } catch { /* detection is advisory */ }
   }
 
   private async onAttachExit(id: string, runtime: TerminalRuntime): Promise<void> {

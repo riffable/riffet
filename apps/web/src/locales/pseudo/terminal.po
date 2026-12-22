@@ -435,6 +435,14 @@ msgstr ""
 msgid "复制上一条命令输出"
 msgstr ""
 
+#: src/app/terminal/terminal-external-intents.ts
+msgid "复制代码"
+msgstr ""
+
+#: src/app/terminal/terminal-external-intents.ts
+msgid "复制并打开授权页"
+msgstr ""
+
 #: src/app/terminal/TerminalProcessesDialog.tsx
 msgid "子进程树"
 msgstr ""
@@ -622,7 +630,7 @@ msgid "所有子进程会立即退出，未保存的数据可能丢失。"
 msgstr ""
 
 #: src/app/terminal/nativeSessionLineage.tsx
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/terminal-external-intents.ts
 msgid "打开"
 msgstr ""
 
@@ -975,7 +983,7 @@ msgstr ""
 msgid "终端正在重连，请稍后再试。"
 msgstr ""
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/terminal-external-intents.ts
 msgid "终端请求打开链接"
 msgstr ""
 
@@ -1037,6 +1045,10 @@ msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
 msgid "补充当前任务…"
+msgstr ""
+
+#: src/app/terminal/terminal-external-intents.ts
+msgid "设备授权码"
 msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts

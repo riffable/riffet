@@ -435,6 +435,14 @@ msgstr "复制 {copy}"
 msgid "复制上一条命令输出"
 msgstr "复制上一条命令输出"
 
+#: src/app/terminal/terminal-external-intents.ts
+msgid "复制代码"
+msgstr "复制代码"
+
+#: src/app/terminal/terminal-external-intents.ts
+msgid "复制并打开授权页"
+msgstr "复制并打开授权页"
+
 #: src/app/terminal/TerminalProcessesDialog.tsx
 msgid "子进程树"
 msgstr "子进程树"
@@ -622,7 +630,7 @@ msgid "所有子进程会立即退出，未保存的数据可能丢失。"
 msgstr "所有子进程会立即退出，未保存的数据可能丢失。"
 
 #: src/app/terminal/nativeSessionLineage.tsx
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/terminal-external-intents.ts
 msgid "打开"
 msgstr "打开"
 
@@ -975,7 +983,7 @@ msgstr "终端未在运行"
 msgid "终端正在重连，请稍后再试。"
 msgstr "终端正在重连，请稍后再试。"
 
-#: src/app/terminal/TerminalView.tsx
+#: src/app/terminal/terminal-external-intents.ts
 msgid "终端请求打开链接"
 msgstr "终端请求打开链接"
 
@@ -1038,6 +1046,10 @@ msgstr "获取控制权"
 #: src/app/terminal/NativeSession.tsx
 msgid "补充当前任务…"
 msgstr "补充当前任务…"
+
+#: src/app/terminal/terminal-external-intents.ts
+msgid "设备授权码"
+msgstr "设备授权码"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "请先切换到计划模式，再单独发送命令"

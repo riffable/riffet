@@ -156,6 +156,7 @@ internal fun TerminalScreen(
     val scroll = remember(surface) { TerminalScrollState { surface.screen } }
     val clipboardWrites = remember(replies) { Channel<TerminalClipboardWrite>(Channel.CONFLATED) }
     val urlHandoffs = remember(replies) { Channel<String>(Channel.CONFLATED) }
+    val deviceAuths = remember(replies) { Channel<Pair<String, String?>>(Channel.CONFLATED) }
     val connection = remember(replies) {
         TerminalConnection(api, terminalId, clientId, workerScope, onOutput = { data, fresh ->
             // On the worker. Each snapshot is a complete seed with its scrollback; start over from it.
@@ -171,7 +172,8 @@ internal fun TerminalScreen(
             val emulator = surface.emulator
             emulator.resize(cols, rows, emulator.getCellWidthPixels(), emulator.getCellHeightPixels())
         }, maxScrollbackRows = TERMINAL_KEPT_ROWS_PHONE, onClipboardWrite = { clipboardWrites.trySend(it) },
-            onUrlHandoff = { url, _ -> urlHandoffs.trySend(url) })
+            onUrlHandoff = { url, _ -> urlHandoffs.trySend(url) },
+            onDeviceAuth = { code, uri -> deviceAuths.trySend(code to uri) })
     }
     val input = remember(connection) { TerminalInputController(connection) { surface.screen } }
     val focusRequester = remember { FocusRequester() }
@@ -190,6 +192,7 @@ internal fun TerminalScreen(
     val uriHandler = LocalUriHandler.current
     var clipboardRequest by remember(connection) { mutableStateOf<TerminalClipboardWrite?>(null) }
     var urlRequest by remember(connection) { mutableStateOf<String?>(null) }
+    var deviceAuthRequest by remember(connection) { mutableStateOf<Pair<String, String?>?>(null) }
     LaunchedEffect(connection, clipboard) {
         for (write in clipboardWrites) {
             when (displaySettings.terminalOsc52Policy) {
@@ -203,6 +206,11 @@ internal fun TerminalScreen(
         for (url in urlHandoffs) {
             // Only surface the latest request; the shell opener is user-initiated and rare.
             urlRequest = url
+        }
+    }
+    LaunchedEffect(connection) {
+        for (auth in deviceAuths) {
+            deviceAuthRequest = auth
         }
     }
     var attachmentError by remember(terminalId) { mutableStateOf<String?>(null) }
@@ -360,6 +368,48 @@ internal fun TerminalScreen(
                         Text(stringResource(Res.string.terminal_url_handoff_copy))
                     }
                     RiffetTextButton(onClick = { urlRequest = null }) {
+                        Text(stringResource(Res.string.settings_cancel))
+                    }
+                }
+            },
+        )
+    }
+
+    deviceAuthRequest?.let { (code, verificationUri) ->
+        AlertDialog(
+            onDismissRequest = { deviceAuthRequest = null },
+            title = { Text(stringResource(Res.string.terminal_device_auth_title)) },
+            text = {
+                Column {
+                    Text(
+                        code,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        style = typography.dialogTitle,
+                    )
+                    verificationUri?.let { uri ->
+                        Text(uri, style = typography.dialogBody)
+                    }
+                }
+            },
+            confirmButton = {
+                RiffetTextButton(
+                    enabled = verificationUri != null,
+                    onClick = {
+                        if (verificationUri != null && runCatching { uriHandler.openUri(verificationUri) }.isSuccess) {
+                            deviceAuthRequest = null
+                        }
+                    },
+                ) { Text(stringResource(Res.string.terminal_device_auth_open)) }
+            },
+            dismissButton = {
+                Row {
+                    RiffetTextButton(onClick = {
+                        clipboard.setText(AnnotatedString(code))
+                        deviceAuthRequest = null
+                    }) {
+                        Text(stringResource(Res.string.terminal_device_auth_copy))
+                    }
+                    RiffetTextButton(onClick = { deviceAuthRequest = null }) {
                         Text(stringResource(Res.string.settings_cancel))
                     }
                 }

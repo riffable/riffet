@@ -62,6 +62,7 @@ class TerminalFrameTest {
             )),
             "clipboard" to TerminalServerMessage.Clipboard(text = "hi", byteLen = 2),
             "urlHandoff" to TerminalServerMessage.UrlHandoff(url = "https://github.com/login/device"),
+            "deviceAuth" to TerminalServerMessage.DeviceAuth(code = "3A09-3929", verificationUri = "https://github.com/login/device", provider = "github"),
         )
         for ((name, sample) in samples) {
             val encoded = json.encodeToString(TerminalServerMessage.serializer(), sample)
