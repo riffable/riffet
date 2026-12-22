@@ -13,6 +13,21 @@ import { PluginMark } from './PluginMark';
 import { PluginGrid, PluginMeta } from './PluginGrid';
 import { Tile } from '@/components/ui/tile';
 
+const DEV_README_HEADING = /^##\s+(?:开发(?:与打包|验证|联调)?|Development)\s*$/i;
+
+export function userReadme(text: string): string {
+  const lines = text.split('\n');
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
+    if (!fenced && DEV_README_HEADING.test(line.trim())) {
+      return lines.slice(0, i).join('\n').trimEnd();
+    }
+  }
+  return text;
+}
+
 /** The index's own name, else its address's host; the public index is Riffet. */
 export function sourceName(source: PluginSource): string {
   if (source.name) return source.name;
@@ -82,7 +97,7 @@ export function PluginMarket({ market, error, query, busy, onInstall, onRetry, s
               {open.capabilities.includes('models.provide') && <ModelSourceNote sources={open.modelSources} />}
               {open.capabilities.includes('process.exec') && <ExecutableNote names={open.executables} />}
             </section>
-            {open.readme && <Markdown className="min-w-0 border-t border-line pt-5 text-sm" text={open.readme} />}
+            {open.readme && <Markdown className="min-w-0 border-t border-line pt-5 text-sm" text={userReadme(open.readme)} />}
           </DialogBody>
           <DialogFooter>
             <div className="mr-auto flex flex-wrap gap-1">

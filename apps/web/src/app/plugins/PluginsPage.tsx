@@ -31,7 +31,7 @@ import { useNav, useStores } from '../state/stores';
 import { ExecutableNote, ModelSourceNote, PluginGrantDialog, capabilityLabel } from './PluginGrantDialog';
 import { PluginVersionsDialog } from './PluginVersionsDialog';
 import { PluginFlowDialog } from './PluginFlowDialog';
-import { PluginMarket, sourceName } from './PluginMarket';
+import { PluginMarket, sourceName, userReadme } from './PluginMarket';
 import { AddPluginSourceDialog, EnablePluginSource, PluginSourceMenu } from './PluginSources';
 import { PluginMark, installedGroup } from './PluginMark';
 import { PluginGrid, PluginMeta } from './PluginGrid';
@@ -273,7 +273,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     const request = marketRead.current = new AbortController();
     setRefreshing(refresh);
     try {
-      const value = await api.marketPlugins(refresh, request.signal);
+      const value = await api.marketPlugins(refresh, request.signal, i18n.locale);
       if (request.signal.aborted) return;
       marketRead.current = undefined;
       applyMarket(value);
@@ -283,8 +283,8 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
       setMarketError(errorMessage(e, t`无法读取插件目录`));
     }
   };
-  // Read on arrival: the contents count each source's plugins and the installed ones with updates.
-  useEffect(() => { void loadMarket(); return () => marketRead.current?.abort(); }, []);
+  // Read on arrival and when the UI language changes, so market READMEs follow the active locale.
+  useEffect(() => { void loadMarket(); return () => marketRead.current?.abort(); }, [i18n.locale]);
   // The market marks what is installed as of its read: a change to the installed list reads it again.
   const installedKey = (list ?? []).map(plugin => `${pluginMarketSource(plugin) ?? ''}/${plugin.id}@${plugin.installed?.selected ?? plugin.version ?? ''}`).sort().join('\n');
   // The first list to arrive is the one the read on arrival already reflects.
@@ -344,22 +344,24 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     { title: t({ message: '任务', context: 'plugin-feature' }), names: declarations?.tasks?.map(value => localizedText(value.title, [i18n.locale]) ?? value.id) ?? [] },
     { title: t({ message: '分享', context: 'plugin-feature' }), names: declarations?.sharePublisher ? [localizedText(declarations.sharePublisher.title, [i18n.locale]) ?? selected!.name] : selected?.contributes.sharePublisher ? [selected.contributes.sharePublisher.label] : [] },
   ].filter(group => group.names.length > 0);
-  const hasFeatureActions = Boolean(declarations?.views?.some(view => !view.locations.includes('settings')) || declarations?.commands?.length || declarations?.appearance || pluginActions.some(action => action.kind !== 'device-flow'));
+  const hasModelsOrAgents = Boolean((declarations?.modelSources?.length ?? selected?.contributes.modelSources?.length) || declarations?.agentBackends?.length);
+  const hasFeatureActions = Boolean(declarations?.views?.some(view => !view.locations.includes('settings')) || declarations?.commands?.length || hasModelsOrAgents || declarations?.appearance || pluginActions.some(action => action.kind !== 'device-flow'));
+  const displayReadme = readmeText ? userReadme(readmeText) : undefined;
   const overview = selected && <div className="flex min-w-0 flex-col gap-5">
-    {readmeText ? <Markdown className="min-w-0 text-sm" text={readmeText} />
-      : readmeLoading ? <div className="flex justify-center p-6"><Spinner /></div>
-      : selected.description && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{localizedText(selected.description, [i18n.locale])}</p>}
-    {featureGroups.map(group => <section key={group.title} className="flex flex-col gap-2">
-      <h3 className="text-xs font-medium text-fg-3">{group.title}</h3>
-      <div className="flex flex-wrap gap-2">{group.names.map((name, index) => <Badge key={index} className="h-auto min-h-5 whitespace-normal py-1">{name}</Badge>)}</div>
-    </section>)}
     {hasFeatureActions && <div className="flex flex-wrap gap-2">
       {declarations?.views?.filter(view => !view.locations.includes('settings')).map(view => <Button key={view.id} size="sm" variant="secondary" disabled={missing || !selected.enabled || Boolean(selected.stopping) || !availableViewIds.includes(view.id) || view.instances === 'per-session' && !sessionId || view.instances === 'per-project' && !projectId} onClick={() => onOpenFeature(view)}>{localizedText(view.title, [i18n.locale])}<IconSquareArrowOutUpRight /></Button>)}
       {declarations?.commands?.map(command => <Button key={command.id} size="sm" variant="secondary" disabled={missing || !commandActions.some(action => action.id === 'plugin:' + command.id) || working} onClick={() => commandActions.find(action => action.id === 'plugin:' + command.id)?.run()}>{localizedText(command.title, [i18n.locale])}{command.keybinding && <Tip label={rejectedKeybindings.has(command.id) ? t`快捷键未生效` : ''}><span className={cn('flex items-center gap-0.5', rejectedKeybindings.has(command.id) && 'opacity-50 line-through')}>{keybindingCaps(command.keybinding, isApplePlatform).map(cap => <Kbd key={cap}>{cap}</Kbd>)}</span></Tip>}</Button>)}
-      {((declarations?.modelSources?.length ?? selected.contributes.modelSources?.length) || declarations?.agentBackends?.length) ? <Button size="sm" variant="secondary" disabled={missing} onClick={onOpenModels}><Trans>模型与 Agent</Trans><IconSquareArrowOutUpRight /></Button> : null}
+      {hasModelsOrAgents ? <Button size="sm" variant="secondary" disabled={missing} onClick={onOpenModels}><Trans>模型与 Agent</Trans><IconSquareArrowOutUpRight /></Button> : null}
       {declarations?.appearance && <Button size="sm" variant="secondary" disabled={missing} onClick={onOpenAppearance}><Trans>选择外观</Trans><IconSquareArrowOutUpRight /></Button>}
       {pluginActions.filter(action => action.kind !== 'device-flow').map(action => <Button key={action.id} size="sm" variant="secondary" disabled={missing || working || !selected.enabled || Boolean(selected.stopping) || !selected.actions.some(value => value.id === action.id)} onClick={() => setFlow({ pluginId: selected.id, action })}>{action.label}</Button>)}
     </div>}
+    {featureGroups.length > 0 && <div className="flex flex-wrap gap-4">{featureGroups.map(group => <section key={group.title} className="flex flex-col gap-1.5">
+      <h3 className="text-xs font-medium text-fg-3">{group.title}</h3>
+      <div className="flex flex-wrap gap-2">{group.names.map((name, index) => <Badge key={index} className="h-auto min-h-5 whitespace-normal py-1">{name}</Badge>)}</div>
+    </section>)}</div>}
+    {displayReadme ? <Markdown className="min-w-0 text-sm" text={displayReadme} />
+      : readmeLoading ? <div className="flex justify-center p-6"><Spinner /></div>
+      : selected.description && <p className="whitespace-pre-wrap break-words text-sm text-fg-2">{localizedText(selected.description, [i18n.locale])}</p>}
   </div>;
   const deviceFlowActions = pluginActions.filter(action => action.kind === 'device-flow');
   const statusTone = selected?.status?.state === 'unavailable' ? 'danger' : selected?.status?.state === 'attention' ? 'warning' : 'success';

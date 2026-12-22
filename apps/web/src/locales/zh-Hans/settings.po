@@ -10917,6 +10917,10 @@ msgstr "重新检测"
 msgid "重新生成"
 msgstr "重新生成"
 
+#: src/app/settings/BackendProfilesSection.tsx
+msgid "重新登录"
+msgstr "重新登录"
+
 #: src/app/settings/StorageSection.tsx
 msgid "重新统计"
 msgstr "重新统计"

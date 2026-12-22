@@ -4,6 +4,11 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Fixes
+
+- Plugin market entries now serve localized `README.<tag>.md` files matching your client language (falling back to `README.md`), and both the plugin overview tab and market dialog hide trailing developer sections while placing plugin action buttons and feature badges above the README.
+- Model provider forms now display the plugin's live signed-in status with a secondary "Sign in again" button instead of always showing a sign-in prompt.
+
 ## 0.16.0 - 2026-12-22
 
 ### Workbench

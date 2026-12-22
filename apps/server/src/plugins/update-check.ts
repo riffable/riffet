@@ -49,7 +49,7 @@ export class PluginUpdateChecks {
       .finally(() => { this.pending = undefined; });
   }
 
-  async list(mode: 'browse' | 'refresh' | 'automatic') {
+  async list(mode: 'browse' | 'refresh' | 'automatic', locale?: string) {
     const options = this.current();
     const keys = pinnedSources(options);
     const live = new Set(keys.values());
@@ -72,7 +72,7 @@ export class PluginUpdateChecks {
 
     const automatic = mode === 'automatic';
     const result = automatic && !due.size ? { sources: [], plugins: [] }
-      : await listMarket({ ...options, signal: this.lifetime.signal, fresh: mode !== 'browse' }, {
+      : await listMarket({ ...options, ...(locale ? { locale } : {}), signal: this.lifetime.signal, fresh: mode !== 'browse' }, {
         current: this.current, ...(automatic ? { only: new Set(due.keys()) } : {}),
       });
     const current = this.current();

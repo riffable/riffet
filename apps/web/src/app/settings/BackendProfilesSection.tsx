@@ -523,15 +523,32 @@ export function BackendProfilesSection({ settings, project, initialTarget, onTar
     setLogin({ pluginId: entry.pluginId, action: entry.login });
     setLoginOpen(true);
   };
-  /** How to sign in to a source: its plugin's action, a command to run elsewhere, or both. */
-  const loginRow = (entry: ModelSourceEntry | undefined) => (entry?.login || entry?.source.hint) && (
-    <SettingsRow title={t`登录`} description={entry.source.hint?.text}>
-      <div className="flex items-center gap-2">
-        {entry.source.hint?.command && <span className="select-all font-mono text-xs text-fg-2">{entry.source.hint.command}</span>}
-        {entry.login && <Button size="sm" variant="secondary" disabled={busy} onClick={() => startLogin(entry)}>{entry.login.label}</Button>}
-      </div>
-    </SettingsRow>
-  );
+  /** How to sign in to a source: reflects the plugin's live status when already signed in. */
+  const loginRow = (entry: ModelSourceEntry | undefined) => {
+    if (!entry?.login && !entry?.source.hint) return null;
+    const ready = entry.status?.state === 'ready';
+    if (ready) {
+      return (
+        <SettingsRow title={t`登录`}>
+          <div className="flex min-w-0 items-center justify-end gap-3">
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-fg-2">
+              <StatusDot tone="success" className="shrink-0" />
+              <span className="truncate">{entry.status?.message ?? t`已登录`}</span>
+            </span>
+            {entry.login && <Button size="sm" variant="ghost" disabled={busy} onClick={() => startLogin(entry)}><Trans>重新登录</Trans></Button>}
+          </div>
+        </SettingsRow>
+      );
+    }
+    return (
+      <SettingsRow title={t`登录`} description={entry.source.hint?.text}>
+        <div className="flex items-center gap-2">
+          {entry.source.hint?.command && <span className="select-all font-mono text-xs text-fg-2">{entry.source.hint.command}</span>}
+          {entry.login && <Button size="sm" variant="secondary" disabled={busy} onClick={() => startLogin(entry)}>{entry.login.label}</Button>}
+        </div>
+      </SettingsRow>
+    );
+  };
   const addingEntry = adding ? sourceEntry(adding.source) : undefined;
   const addingOverridable = adding ? overridable(adding.source) : [];
 

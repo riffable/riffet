@@ -47,8 +47,8 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   const checks = new PluginUpdateChecks(join(plugins.packages.root, 'update-check.json'), marketOptions);
   const unregister = caches?.register(checks);
   app.addHook('onClose', async () => { unregister?.(); checks.close(); });
-  const marketList = async (request: FastifyRequest, fresh = false): Promise<PluginMarketList> => ({
-    ...await checks.list(fresh ? 'refresh' : 'browse'), trustedAllowed: canManageTrusted(request),
+  const marketList = async (request: FastifyRequest, fresh = false, locale?: string): Promise<PluginMarketList> => ({
+    ...await checks.list(fresh ? 'refresh' : 'browse', locale), trustedAllowed: canManageTrusted(request),
   });
   app.get('/api/integrations/updates', () => checks.check());
   // The last evaluation: only `refresh` detects again.
@@ -88,7 +88,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   });
 
   // The plugin indexes (docs/PLUGINS.md「插件市场」): what can be installed from them, and one release before installing it.
-  app.get<{ Querystring: { refresh?: string } }>('/api/integrations/market', async (request): Promise<PluginMarketList> => marketList(request, request.query.refresh === '1'));
+  app.get<{ Querystring: { refresh?: string; locale?: string } }>('/api/integrations/market', async (request): Promise<PluginMarketList> => marketList(request, request.query.refresh === '1', request.query.locale || undefined));
   app.get<{ Params: { id: string }; Querystring: { version?: string; source?: string } }>('/api/integrations/market/:id', async request => {
     const found = await resolveMarketPackage(checkMarketReference({ id: request.params.id, version: request.query.version || undefined, source: request.query.source || undefined }), marketOptions());
     return { ...marketOffer(found), ...(found.trustedRequired ? { trustedAllowed: canManageTrusted(request) } : {}) };

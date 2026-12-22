@@ -19,7 +19,7 @@ import { parseMarketReference } from './market.js';
 
 export type Manifest = Record<string, any>;
 export interface IndexRelease { version: string; date: string; archive?: string; size?: number; integrity?: string; capabilities?: string[]; hostApi?: Manifest; trusted?: boolean }
-export interface IndexEntry { id: string; origin: 'registry' | 'builtin'; source?: string; license: string; manifest: Manifest; readme?: string; iconSvg?: string; readmeHtml?: string; assets: Record<string, unknown>; versions: IndexRelease[] }
+export interface IndexEntry { id: string; origin: 'registry' | 'builtin'; source?: string; license: string; manifest: Manifest; readme?: string; readmes?: Record<string, string>; iconSvg?: string; readmeHtml?: string; assets: Record<string, unknown>; versions: IndexRelease[] }
 
 export interface PathRecord { path: string; license?: string; source?: string; date?: string }
 export interface ExternalRecord { id: string; source: string; readme?: string; license?: string; versions: Array<{ version: string; date: string; archive: string; integrity: string }> }
@@ -162,6 +162,20 @@ async function carried(out: string, entry: IndexEntry, published: Published): Pr
   return kept;
 }
 
+const LOCALIZED_README = /^README\.([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)\.md$/i;
+
+async function readLocalizedReadmes(directory: string, base?: string): Promise<Record<string, string> | undefined> {
+  const entries = await readdir(directory).catch(() => [] as string[]);
+  const readmes: Record<string, string> = {};
+  for (const name of entries.sort()) {
+    const match = LOCALIZED_README.exec(name);
+    if (!match) continue;
+    const text = normalizeReadme(await readFile(join(directory, name), 'utf8').catch(() => ''), base);
+    if (text) readmes[match[1]!] = text;
+  }
+  return Object.keys(readmes).length ? readmes : undefined;
+}
+
 async function local(options: BuildOptions, name: string, record: PathRecord): Promise<IndexEntry> {
   if (typeof record.path !== 'string' || !record.path) fail(name, 'path must be text');
   const directory = options.directory?.(record, name) ?? resolve(options.registry, record.path);
@@ -174,9 +188,11 @@ async function local(options: BuildOptions, name: string, record: PathRecord): P
   const place = options.describe?.(record, directory) ?? {};
   const source = place.source ?? record.source;
   const readme = normalizeReadme(await readFile(join(directory, 'README.md'), 'utf8').catch(() => ''), place.readmeBase);
+  const readmes = await readLocalizedReadmes(directory, place.readmeBase);
   return {
     id: manifest.id, origin: 'registry', ...(source ? { source } : {}), license: record.license ?? 'Apache-2.0', manifest,
     ...(readme ? { readme, ...(options.html ? { readmeHtml: options.html(readme) } : {}) } : {}),
+    ...(readmes ? { readmes } : {}),
     ...(inspected.iconSvg ? { iconSvg: inspected.iconSvg } : {}),
     assets: await assetsOf(options.out, manifest, inspected.file),
     versions: [release(manifest, inspected, place.date ?? record.date ?? today(), `packages/${file}`, packed.archive.length)],

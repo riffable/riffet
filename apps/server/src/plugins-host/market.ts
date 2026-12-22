@@ -43,6 +43,7 @@ export interface MarketOptions {
   /** The loopback ports this server answers on: no source or archive may point at them. */
   ports?: readonly number[];
   installed?: InstalledPackages;
+  locale?: string;
   signal?: AbortSignal;
   fresh?: boolean;
 }
@@ -50,7 +51,7 @@ export interface MarketOptions {
 /** One release as the index lists it, newest first. Built-in entries list versions without an archive. */
 interface IndexRelease { version: string; date?: string; archive?: string; integrity?: string; size?: number; capabilities?: string[]; hostApi?: { server?: string; agent?: string; web?: string }; trusted?: boolean }
 interface IndexManifest { vendor?: string; name?: string; title?: Record<string, string>; description?: Record<string, string>; contributes?: Record<string, unknown>; executables?: unknown }
-interface IndexEntry { id: string; origin?: string; source?: string; license?: string; readme?: string; iconSvg?: string; manifest?: IndexManifest; versions?: IndexRelease[] }
+interface IndexEntry { id: string; origin?: string; source?: string; license?: string; readme?: string; readmes?: Record<string, string>; iconSvg?: string; manifest?: IndexManifest; versions?: IndexRelease[] }
 
 /** A release chosen from the index, ready to download. */
 export interface MarketPackage extends PluginMarketOffer { integrity: string; archive: URL }
@@ -269,14 +270,31 @@ async function limited<T, R>(items: readonly T[], run: (item: T) => Promise<R>):
 
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function entriesOf(source: MarketSource, document: IndexDocument, installed?: InstalledPackages): PluginMarketEntry[] {
+function pickMarketReadme(fallback: unknown, readmes: unknown, locale: string | undefined): string | undefined {
+  if (locale && isObject(readmes)) {
+    const parts = locale.replaceAll('_', '-').split('-').filter(Boolean);
+    const nearest = parts.map((_, index) => parts.slice(0, parts.length - index).join('-'));
+    if (nearest.at(-1)?.toLowerCase() === 'zh' && !nearest.some(tag => tag.toLowerCase() === 'zh-hans')) nearest.splice(-1, 0, 'zh-Hans');
+    const byLower = new Map<string, string>();
+    for (const [tag, value] of Object.entries(readmes)) {
+      if (typeof value === 'string' && value) byLower.set(tag.toLowerCase(), value);
+    }
+    for (const tag of nearest) {
+      const matched = byLower.get(tag.toLowerCase());
+      if (matched) return matched;
+    }
+  }
+  return typeof fallback === 'string' && fallback ? fallback : undefined;
+}
+
+function entriesOf(source: MarketSource, document: IndexDocument, installed?: InstalledPackages, locale?: string): PluginMarketEntry[] {
   return document.entries.flatMap(entry => {
-    try { return entryOf(source, document, entry, installed); }
+    try { return entryOf(source, document, entry, installed, locale); }
     catch { return []; } // One entry this server cannot read leaves the rest of its source listed.
   });
 }
 
-function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntry, installed?: InstalledPackages): PluginMarketEntry[] {
+function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntry, installed?: InstalledPackages, locale?: string): PluginMarketEntry[] {
   const releases = installable(entry);
   const release = releases.find(runs) ?? releases[0];
   if (entry.origin === 'builtin' || !release) return [];
@@ -287,6 +305,7 @@ function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntr
   const was = installed?.get(entry.id);
   const sameSource = was ? parseMarketRecord(was.source)?.sourceId === source.id : false;
   const update = sameSource && was !== undefined && runs(release) && satisfies(release.version, `>${was.version}`);
+  const readme = pickMarketReadme(entry.readme, entry.readmes, locale);
   return [{
     sourceId: source.id,
     ...(was ? { installed: { version: was.version, sameSource } } : {}), ...(update ? { update: true } : {}),
@@ -298,7 +317,7 @@ function entryOf(source: MarketSource, document: IndexDocument, entry: IndexEntr
     ...(typeof entry.license === 'string' && entry.license ? { license: entry.license } : {}),
     ...(typeof entry.source === 'string' && entry.source.startsWith('https://') ? { source: entry.source } : {}),
     ...(icon && hasSvgHeader(icon) ? { iconSvg: icon.toString('utf8') } : {}),
-    ...(typeof entry.readme === 'string' && entry.readme ? { readme: entry.readme } : {}),
+    ...(readme ? { readme } : {}),
     ...(document.page ? { page: `${document.page.href.split('#')[0]}#/${encodeURIComponent(entry.id)}` } : {}),
     contributes: isObject(manifest.contributes) ? Object.keys(manifest.contributes).sort() : [],
     group: pluginGroupOf(manifest.contributes),
@@ -333,7 +352,7 @@ export async function listMarket(options: MarketOptions, selection?: {
   const sources = current.sources.map((source): PluginSource => {
     const result = source.enabled && live.has(cacheKey(source)) ? read.get(source.id) : undefined;
     const document = result?.document;
-    const entries = document ? entriesOf(source, document, current.installed) : [];
+    const entries = document ? entriesOf(source, document, current.installed, options.locale) : [];
     plugins.push(...entries);
     return {
       id: source.id, url: source.url, ...(document?.name ? { name: document.name } : {}),

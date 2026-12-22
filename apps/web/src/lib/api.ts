@@ -657,7 +657,13 @@ export const api = {
   },
   /** The plugin index as the server reads it (docs/PLUGINS.md「插件市场」); `refresh` skips its cache. */
   pluginUpdates: (signal?: AbortSignal) => request<PluginUpdatesResponse>('/api/integrations/updates', { signal }),
-  marketPlugins: (refresh = false, signal?: AbortSignal) => request<PluginMarketList>(`/api/integrations/market${refresh ? '?refresh=1' : ''}`, { signal }),
+  marketPlugins: (refresh = false, signal?: AbortSignal, locale?: string) => {
+    const query = new URLSearchParams();
+    if (refresh) query.set('refresh', '1');
+    if (locale) query.set('locale', locale);
+    const suffix = query.toString();
+    return request<PluginMarketList>(`/api/integrations/market${suffix ? `?${suffix}` : ''}`, { signal });
+  },
   installMarketPlugin: (source: string, id: string, version: string, grant: string[], trusted = false) =>
     request<PluginDescriptor>('/api/integrations/install', json('POST', { market: { source, id, version }, grant, ...(trusted ? { trusted: true } : {}) })),
   addPluginSource: (url: string) => request<PluginMarketList>('/api/integrations/sources', json('POST', { url })),
