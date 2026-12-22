@@ -124,6 +124,7 @@ export class TerminalService {
     this.host = new MuxTerminalHost({
       muxHost: this.muxHost,
       processEnv: extra => this.processEnv(extra),
+      stateDir: this.stateDir,
     });
     this.inspector = new PaneInspector({
       store,

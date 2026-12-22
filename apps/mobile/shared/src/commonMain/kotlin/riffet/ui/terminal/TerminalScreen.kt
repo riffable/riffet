@@ -3,10 +3,12 @@ package riffet.ui.terminal
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.theme.appearancePageBackground
 
+import riffet.ui.design.AlertDialog
 import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.JumpToLatest
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.RiffetTextButton
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
@@ -20,6 +22,7 @@ import riffet.contracts.TerminalKind
 import riffet.contracts.TerminalState
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.focus.FocusRequester
@@ -152,6 +155,7 @@ internal fun TerminalScreen(
     val surface = remember(replies) { TerminalSurfaceState(TerminalEmulator(replies, 100, 40, 10, 20, TERMINAL_KEPT_ROWS_PHONE, null), workerScope) }
     val scroll = remember(surface) { TerminalScrollState { surface.screen } }
     val clipboardWrites = remember(replies) { Channel<TerminalClipboardWrite>(Channel.CONFLATED) }
+    val urlHandoffs = remember(replies) { Channel<String>(Channel.CONFLATED) }
     val connection = remember(replies) {
         TerminalConnection(api, terminalId, clientId, workerScope, onOutput = { data, fresh ->
             // On the worker. Each snapshot is a complete seed with its scrollback; start over from it.
@@ -166,7 +170,8 @@ internal fun TerminalScreen(
         }, onSnapshotGrid = { cols, rows ->
             val emulator = surface.emulator
             emulator.resize(cols, rows, emulator.getCellWidthPixels(), emulator.getCellHeightPixels())
-        }, maxScrollbackRows = TERMINAL_KEPT_ROWS_PHONE, onClipboardWrite = { clipboardWrites.trySend(it) })
+        }, maxScrollbackRows = TERMINAL_KEPT_ROWS_PHONE, onClipboardWrite = { clipboardWrites.trySend(it) },
+            onUrlHandoff = { url, _ -> urlHandoffs.trySend(url) })
     }
     val input = remember(connection) { TerminalInputController(connection) { surface.screen } }
     val focusRequester = remember { FocusRequester() }
@@ -182,7 +187,9 @@ internal fun TerminalScreen(
     var userFontScale by remember(terminalId) { mutableFloatStateOf(1f) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     var clipboardRequest by remember(connection) { mutableStateOf<TerminalClipboardWrite?>(null) }
+    var urlRequest by remember(connection) { mutableStateOf<String?>(null) }
     LaunchedEffect(connection, clipboard) {
         for (write in clipboardWrites) {
             when (displaySettings.terminalOsc52Policy) {
@@ -190,6 +197,12 @@ internal fun TerminalScreen(
                 TerminalOsc52Policy.ALLOW -> clipboard.setText(AnnotatedString(write.text))
                 TerminalOsc52Policy.DENY -> Unit
             }
+        }
+    }
+    LaunchedEffect(connection) {
+        for (url in urlHandoffs) {
+            // Only surface the latest request; the shell opener is user-initiated and rare.
+            urlRequest = url
         }
     }
     var attachmentError by remember(terminalId) { mutableStateOf<String?>(null) }
@@ -324,6 +337,33 @@ internal fun TerminalScreen(
                 clipboardRequest = null
             },
             onDismiss = { clipboardRequest = null },
+        )
+    }
+
+    urlRequest?.let { url ->
+        AlertDialog(
+            onDismissRequest = { urlRequest = null },
+            title = { Text(stringResource(Res.string.terminal_url_handoff_title)) },
+            text = { Text(url) },
+            confirmButton = {
+                RiffetTextButton(onClick = {
+                    // Keep the dialog on failure so Copy remains available.
+                    if (runCatching { uriHandler.openUri(url) }.isSuccess) urlRequest = null
+                }) { Text(stringResource(Res.string.terminal_url_handoff_open)) }
+            },
+            dismissButton = {
+                Row {
+                    RiffetTextButton(onClick = {
+                        clipboard.setText(AnnotatedString(url))
+                        urlRequest = null
+                    }) {
+                        Text(stringResource(Res.string.terminal_url_handoff_copy))
+                    }
+                    RiffetTextButton(onClick = { urlRequest = null }) {
+                        Text(stringResource(Res.string.settings_cancel))
+                    }
+                }
+            },
         )
     }
 

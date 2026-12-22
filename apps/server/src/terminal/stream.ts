@@ -24,6 +24,7 @@ import {
 } from './mux-host.js';
 import { QueryStripper } from './query-stripper.js';
 import { probeTerminalListeningPorts } from './process-inspector.js';
+import { parseBrowserHandoffContent } from './browser-handoff.js';
 import type { TerminalHost } from './terminal-host.js';
 import {
   ATTACH_STABLE_MS, BACKGROUND_COLS, BACKGROUND_RESIZE_DELAY_MS, BACKGROUND_ROWS,
@@ -485,6 +486,21 @@ export class TerminalStream {
               byteLen,
               ...(evt.truncated ? { truncated: true } : {}),
             });
+          }
+          return;
+        }
+        if (evt.event === 'unknown_sequence') {
+          // Riffet browser handoff shim emits OSC 7777;riffet-open;<url>.
+          // Other unknown sequences are intentionally ignored (no terminal noise).
+          if (evt.kind === 'osc' && typeof evt.content === 'string') {
+            const url = parseBrowserHandoffContent(evt.content);
+            if (url) {
+              this.emit(info.id, {
+                type: 'urlHandoff',
+                url,
+                ...(evt.truncated ? { truncated: true } : {}),
+              });
+            }
           }
           return;
         }

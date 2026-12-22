@@ -61,6 +61,7 @@ class TerminalFrameTest {
                 id = 1, cwd = "/work", status = "running", startedAtMs = 1,
             )),
             "clipboard" to TerminalServerMessage.Clipboard(text = "hi", byteLen = 2),
+            "urlHandoff" to TerminalServerMessage.UrlHandoff(url = "https://github.com/login/device"),
         )
         for ((name, sample) in samples) {
             val encoded = json.encodeToString(TerminalServerMessage.serializer(), sample)

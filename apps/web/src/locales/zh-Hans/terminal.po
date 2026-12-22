@@ -622,6 +622,7 @@ msgid "所有子进程会立即退出，未保存的数据可能丢失。"
 msgstr "所有子进程会立即退出，未保存的数据可能丢失。"
 
 #: src/app/terminal/nativeSessionLineage.tsx
+#: src/app/terminal/TerminalView.tsx
 msgid "打开"
 msgstr "打开"
 
@@ -973,6 +974,10 @@ msgstr "终端未在运行"
 #: src/app/terminal/TerminalView.tsx
 msgid "终端正在重连，请稍后再试。"
 msgstr "终端正在重连，请稍后再试。"
+
+#: src/app/terminal/TerminalView.tsx
+msgid "终端请求打开链接"
+msgstr "终端请求打开链接"
 
 #: src/app/terminal/BlockageNotice.tsx
 #: src/app/terminal/NativeSession.tsx

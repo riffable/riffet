@@ -199,6 +199,13 @@ sealed interface TerminalServerMessage {
         val byteLen: Long,
         val truncated: Boolean? = null,
     ) : TerminalServerMessage
+
+    @Serializable
+    @SerialName("urlHandoff")
+    data class UrlHandoff(
+        val url: String,
+        val truncated: Boolean? = null,
+    ) : TerminalServerMessage
 }
 
 object TerminalServerMessageSerializer : KSerializer<TerminalServerMessage> {
@@ -211,6 +218,7 @@ object TerminalServerMessageSerializer : KSerializer<TerminalServerMessage> {
         "exit" to TerminalServerMessage.Exit.serializer(),
         "commandBlock" to TerminalServerMessage.CommandBlock.serializer(),
         "clipboard" to TerminalServerMessage.Clipboard.serializer(),
+        "urlHandoff" to TerminalServerMessage.UrlHandoff.serializer(),
     )
 
     private fun wireName(value: TerminalServerMessage): String = when (value) {
@@ -221,6 +229,7 @@ object TerminalServerMessageSerializer : KSerializer<TerminalServerMessage> {
         is TerminalServerMessage.Exit -> "exit"
         is TerminalServerMessage.CommandBlock -> "commandBlock"
         is TerminalServerMessage.Clipboard -> "clipboard"
+        is TerminalServerMessage.UrlHandoff -> "urlHandoff"
     }
 
     override val descriptor = buildClassSerialDescriptor("riffet.contracts.TerminalServerMessage") {

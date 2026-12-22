@@ -6,6 +6,7 @@ import type {
 } from '../../../../packages/contracts/src/index.js';
 import { terminalEnvironment } from '../environment.js';
 import { AppError } from '../errors.js';
+import { ensureBrowserHandoffShim } from './browser-handoff.js';
 import { terminalColorFgBg } from './appearance.js';
 import { muxExecutable } from './mux-bin.js';
 import type { MuxInputLease } from './mux-client.js';
@@ -117,6 +118,8 @@ export interface TerminalHost {
 export interface MuxTerminalHostDeps {
   muxHost: MuxHost;
   processEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv;
+  /** Server state dir; when set, shell URL-open calls are handed to the viewer. */
+  stateDir?: string;
 }
 
 /** `TerminalHost` adapter backed by per-terminal `riffet-mux` daemons. */
@@ -142,6 +145,15 @@ export class MuxTerminalHost implements TerminalHost {
     delete muxEnv.TMUX_PANE;
     for (const [k, v] of Object.entries({ ...terminalEnvironment(), ...(colorFgBg ? { COLORFGBG: colorFgBg } : {}), ...(options.extraEnv ?? {}) })) {
       muxEnv[k] = v;
+    }
+    if (this.deps.stateDir) {
+      // Point BROWSER/xdg-open at the Riffet handoff shim so URL opens in a
+      // headless terminal reach the viewing client instead of a text browser.
+      // Best-effort: a shim write failure must never block terminal creation.
+      try {
+        const shim = ensureBrowserHandoffShim(this.deps.stateDir, muxEnv.PATH);
+        for (const [k, v] of Object.entries(shim.env)) muxEnv[k] = v;
+      } catch { /* handoff unavailable; shells keep their normal opener */ }
     }
     const secretNames = Object.keys(options.secretEnv);
     await this.deps.muxHost.create({

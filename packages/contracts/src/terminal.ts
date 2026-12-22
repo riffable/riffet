@@ -149,7 +149,14 @@ export type TerminalServerMessage =
   | { type: 'error'; code: string; message: string; request?: TerminalClientMessage['type'] }
   | { type: 'exit'; exitCode?: number }
   | { type: 'commandBlock'; block: TerminalCommandBlock }
-  | { type: 'clipboard'; location: 'standard' | 'selection' | 'primary'; mime: string; text: string; byteLen: number; truncated?: boolean };
+  | { type: 'clipboard'; location: 'standard' | 'selection' | 'primary'; mime: string; text: string; byteLen: number; truncated?: boolean }
+  /**
+   * A shell process asked to open an http(s) URL (via the Riffet BROWSER/xdg-open
+   * shim). The viewing client offers to open it on the user's device; the server
+   * never opens host-side browsers for these. `truncated` means the OSC payload
+   * hit the mux sequence cap and the URL may be incomplete.
+   */
+  | { type: 'urlHandoff'; url: string; truncated?: boolean };
 /** A user paste into an existing terminal; preparation never submits a new conversation turn. */
 export interface TerminalAttachmentPaste {
   clientId: string; epoch: number; requestId: string; attachmentIds: string[]; text?: string;

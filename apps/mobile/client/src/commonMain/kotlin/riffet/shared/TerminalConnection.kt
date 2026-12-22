@@ -138,6 +138,7 @@ class TerminalConnection(
     private val onSnapshotGrid: ((Int, Int) -> Unit)? = null,
     private val maxScrollbackRows: Int? = null,
     private val onClipboardWrite: ((TerminalClipboardWrite) -> Unit)? = null,
+    private val onUrlHandoff: ((url: String, truncated: Boolean) -> Unit)? = null,
 ) {
     private val _link = MutableStateFlow<TerminalLink>(TerminalLink.Connecting)
     val link: StateFlow<TerminalLink> = _link.asStateFlow()
@@ -473,6 +474,8 @@ class TerminalConnection(
                                                     ))
                                                 }
                                             }
+                                            is TerminalServerMessage.UrlHandoff ->
+                                                onUrlHandoff?.invoke(message.url, message.truncated == true)
                                             is TerminalServerMessage.State -> {
                                                 val previousOwner = _info.value?.ownerId
                                                 _info.value = message.terminal

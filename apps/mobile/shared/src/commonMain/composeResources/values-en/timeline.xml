@@ -139,6 +139,9 @@
     <string name="terminal_clipboard_ask">Ask every time</string>
     <string name="terminal_clipboard_allow">Allow</string>
     <string name="terminal_clipboard_deny">Deny</string>
+    <string name="terminal_url_handoff_title">Terminal wants to open a link</string>
+    <string name="terminal_url_handoff_open">Open</string>
+    <string name="terminal_url_handoff_copy">Copy link</string>
     <string name="timeline_terminal_quick_keys_active">Active keys</string>
     <string name="timeline_terminal_quick_keys_available">Available keys</string>
     <string name="timeline_terminal_quick_keys_reset">Reset</string>

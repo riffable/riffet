@@ -228,7 +228,7 @@ export function emitViewers(viewers: ReadonlySet<Viewer> | undefined, message: T
       try { viewer.send(outgoing); } catch { /* Disconnected browsers do not own the terminal process. */ }
       continue;
     }
-    if (message.type === 'commandBlock' || message.type === 'clipboard') {
+    if (message.type === 'commandBlock' || message.type === 'clipboard' || message.type === 'urlHandoff') {
       if (viewer.seeding) continue;
       try { viewer.send(message); } catch { /* Disconnected browsers do not own the terminal process. */ }
       continue;

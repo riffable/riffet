@@ -57,6 +57,19 @@ async function handleClipboard(message: Extract<TerminalServerMessage, { type: '
   await navigator.clipboard.writeText(message.text).catch(() => undefined);
 }
 
+async function handleUrlHandoff(message: Extract<TerminalServerMessage, { type: 'urlHandoff' }>, isActive: () => boolean) {
+  if (!isActive()) return;
+  const allowed = await confirmDialog({
+    title: i18n._(msg`终端请求打开链接`),
+    detail: message.url,
+    confirmLabel: i18n._(msg`打开`),
+    ifIdle: true,
+  });
+  if (!allowed || !isActive()) return;
+  // Resolved from the dialog's confirm click, so transient activation allows the popup.
+  window.open(message.url, '_blank', 'noopener,noreferrer');
+}
+
 let audioContext: AudioContext | null = null;
 function playTerminalBell(): void {
   try {
@@ -955,6 +968,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
           commandOutput.current?.onCommandBlock(message.block);
         } else if (message.type === 'clipboard') {
           void handleClipboard(message, () => !closed && !exited && activeRef.current && document.visibilityState === 'visible');
+        } else if (message.type === 'urlHandoff') {
+          void handleUrlHandoff(message, () => !closed && !exited && activeRef.current && document.visibilityState === 'visible');
         } else if (message.type === 'state') {
           const next = message.terminal;
           epochRef.current = next.epoch;
