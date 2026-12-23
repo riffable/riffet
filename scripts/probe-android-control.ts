@@ -398,7 +398,7 @@ try {
   await server.app.listen({ host: '127.0.0.1', port: 0 });
   const address = server.app.server.address();
   if (!address || typeof address === 'string') throw Error('Missing TCP port');
-  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | find <model> <goal> | find-warm <model> | journey <model> <goal> | inspect <package> <model> <goal> | task <model|local> <goal> | read <package> <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
+  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | find <model> <goal> | find-warm <model> | draft <model> <goal> | journey <model> <goal> | inspect <package> <model> <goal> | task <model|local> <goal> | read <package> <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
   for await (const line of input) {
     const [name, parameter, ...args] = line.trim().split(/\s+/);
     const mode = parameter ?? 'batch';
@@ -407,7 +407,7 @@ try {
     pendingRoute = undefined;
     if (name === 'quit') break;
     const find = name === 'find' || name === 'find-warm' || name === 'journey';
-    if (name === 'inspect' || find || name === 'task' || name === 'read' || name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
+    if (name === 'draft' || name === 'inspect' || find || name === 'task' || name === 'read' || name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
       const controller = new AbortController();
       currentTask = controller;
       const stop = () => controller.abort();
@@ -415,14 +415,17 @@ try {
       const cwd = await mkdtemp(join(tmpdir(), 'riffet-vision-'));
       try {
         await connect();
-        if ((find || name === 'task' || name === 'transfer') && !phones()[0]?.capabilities.includes('screen.act.conditional')) {
+        if ((name === 'draft' || find || name === 'task' || name === 'transfer') && !phones()[0]?.capabilities.includes('screen.act.conditional')) {
           throw Error('This probe needs Android conditional actions');
         }
         const scope = {
           devices: createPluginDevicesHost(server), sessionId: binding!.sessionId, deviceId: binding!.id,
           cwd, signal: controller.signal,
         };
-        if (find || name === 'inspect') {
+        if (name === 'draft') {
+          const { runDraft } = await import('./probe-android-workflow.js');
+          console.log(JSON.stringify(await runDraft({ ...scope, request, model: mode, goal: args.join(' ') })));
+        } else if (find || name === 'inspect') {
           const { findAndroidValue } = await import('./probe-android-navigate.js');
           const [model, ...words] = name === 'inspect' ? args : [parameter, ...args];
           if (!model) throw Error('Missing lookup model');

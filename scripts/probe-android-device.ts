@@ -13,10 +13,16 @@ interface Screen {
   observation?: Screen; base?: string; diff?: unknown;
   package?: string; snapshotId?: string; foreground?: boolean; stoppedAt?: number;
   windows?: { id?: number; title?: string; type: string; package?: string; active?: boolean; nodes: ScreenNode[] }[];
-  steps?: { ok: boolean; stable?: boolean; code?: string }[];
+  steps?: { ok: boolean; verified?: string; stable?: boolean; code?: string }[];
 }
 
 export type NavigationStep = { action: 'tap'; ref: string } | { action: 'scroll'; ref: string; direction: 'up' | 'down' };
+
+type Target = { resourceId: string; label: string };
+type ConditionalStep =
+  | { action: 'tap_when'; target: { resourceId: string; label?: string }; guard: Target }
+  | { action: 'type_when'; target: { resourceId: string; focused: true }; guard: Target; text: string }
+  | { action: 'wait_for'; target: Target };
 
 export interface ProbeDevice {
   deviceId: string;
@@ -114,9 +120,17 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
   }
 
   async function navigate(pkg: string, snapshotId: string, step: NavigationStep) {
-    const receipt = await call('device_act', { snapshotId, steps: [step], observe: true });
-    if (receipt.steps?.length !== 1 || !receipt.steps[0]?.ok) {
-      throw new DeviceStop('INCOMPLETE_BATCH', 'Missing navigation receipt');
+    return act(pkg, snapshotId, [step]);
+  }
+
+  async function act(pkg: string, snapshotId: string, steps: [NavigationStep] | ConditionalStep[]) {
+    if (!steps.length) throw new DeviceStop('INVALID_PLAN', 'Empty action');
+    const receipt = await call('device_act', { snapshotId, steps, observe: true });
+    if (receipt.steps?.length !== steps.length || !receipt.steps.every(s => s.ok)) {
+      throw new DeviceStop('INCOMPLETE_BATCH', 'Missing action receipt');
+    }
+    if (steps.some((step, i) => step.action === 'type_when' && receipt.steps?.[i]?.verified !== 'match')) {
+      throw new DeviceStop('INPUT_UNVERIFIED', 'Text entry was not verified');
     }
     const next = receipt.observation;
     if (receipt.package !== pkg || next?.package !== pkg || !next.snapshotId || next.snapshotId === snapshotId ||
@@ -196,7 +210,7 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
     return { formula, result: expected, launchMs, keypadMs };
   }
 
-  return { observeSettings, calculate, enter, observe, navigate };
+  return { observeSettings, calculate, enter, observe, navigate, act };
 }
 
 export type ObservedPage = Awaited<ReturnType<ReturnType<typeof probeDevice>['observe']>>;
