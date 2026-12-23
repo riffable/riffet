@@ -48,11 +48,18 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
     val steps = raw.mapIndexed { index, item ->
         require(item is JsonObject)
         val action = requireNotNull(item.stringField("action", 16))
-        if (action == "tap" && index == 0 && raw.size > 1) {
-            require(item.keys.all { it == "action" || it == "ref" || it == "method" })
-            require("method" !in item || item["method"] == JsonPrimitive("gesture"))
+        if (index == 0 && (action == "tap" || action == "scroll")) {
+            if (raw.size == 1) require(args["observe"] == JsonPrimitive(true))
             val ref = requireNotNull(item.stringField("ref", 8))
             require(ref.startsWith("@e") && ref.length > 2 && ref.drop(2).all { it in '0'..'9' })
+            if (action == "scroll") {
+                require(raw.size == 1 && item.keys == setOf("action", "ref", "direction"))
+                val direction = item.stringField("direction", 4)
+                require(direction == "up" || direction == "down")
+                return@mapIndexed ScreenStep(action, ref = ref, direction = direction, conditional = true)
+            }
+            require(item.keys.all { it == "action" || it == "ref" || it == "method" })
+            require("method" !in item || (raw.size > 1 && item["method"] == JsonPrimitive("gesture")))
             return@mapIndexed ScreenStep(action, ref = ref, conditional = true)
         }
         val input = action == "type_when"
@@ -204,6 +211,26 @@ internal class ScreenTarget(
         }
         throw ConditionFailure("TARGET_TIMEOUT", "The target was not ready before the deadline")
     }
+}
+
+internal fun checkedScrollArea(origin: ScreenSnapshot, current: ScreenSnapshot, step: ScreenStep): ScreenElement {
+    val pkg = origin.foreground ?: throw ConditionFailure("SCREEN_CHANGED", "Missing foreground app")
+    fun area(screen: ScreenSnapshot): ScreenElement {
+        val window = screen.checkedWindow(pkg)
+        val node = screen.elements.singleOrNull { it.windowId == window && it.scrollable }
+        if (node == null || node.ref != step.ref || node.packageName != pkg || node.secret || node.editable ||
+            !node.node.enabled || node.node.checkable) {
+            throw ConditionFailure("SCREEN_CHANGED", "Expected one available scroll container")
+        }
+        return node
+    }
+    val seen = area(origin)
+    val now = area(current)
+    if (now.key != seen.key || now.windowId != seen.windowId || now.bounds != seen.bounds ||
+        now.node.text != seen.node.text || now.node.desc != seen.node.desc) {
+        throw ConditionFailure("SCREEN_CHANGED", "The observed scroll container changed")
+    }
+    return now
 }
 
 internal fun checkEntry(origin: ScreenSnapshot, current: ScreenSnapshot, step: ScreenStep) {

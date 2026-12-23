@@ -175,6 +175,49 @@ class ScreenConditionsTest {
     }
 
     @Test
+    fun standaloneRefsRequireObservationAndCannotInvokeGestures() {
+        val button = ScreenNode(text = "Next", clickable = true)
+        val origin = screen(window(root = button))
+        val tap = """{"action":"tap","ref":"@e1"}"""
+        val scroll = """{"action":"scroll","ref":"@e1","direction":"down"}"""
+        val step = decode(origin, tap).single()
+        assertTrue(step.conditional)
+        checkEntry(origin, origin, step)
+        assertFailsWith<ConditionFailure> { checkEntry(origin, screen(window(root = button.copy(text = "Send"))), step) }
+        for (action in listOf(tap, scroll)) {
+            val args = Json.parseToJsonElement("""{"snapshotId":"id","steps":[$action]}""").jsonObject
+            assertFailsWith<IllegalArgumentException> { conditionalSteps(args, args.getValue("steps").jsonArray, origin) }
+            for (extra in listOf(""""method":"gesture"""", """"x":20,"y":10""", """"timeoutMs":10""")) {
+                assertFailsWith<IllegalArgumentException> { decode(origin, action.dropLast(1) + ",$extra}") }
+            }
+        }
+        assertFailsWith<IllegalArgumentException> { decode(origin, scroll.replace("down", "left")) }
+        assertFailsWith<IllegalArgumentException> { decode(origin, """$scroll,{"action":"wait_for","target":{"label":"Next"}}""") }
+    }
+
+    @Test
+    fun scrollRequiresTheSameUniqueContainerInCompleteActiveWindows() {
+        val list = ScreenNode(resourceId = "$pkg:id/list", scrollable = true)
+        val initial = window(root = list)
+        val origin = screen(initial)
+        val step = decode(origin, """{"action":"scroll","ref":"@e1","direction":"up"}""").single()
+        assertTrue(step.conditional)
+        val fresh = screen(initial)
+        assertTrue(checkedScrollArea(origin, fresh, step) === fresh.elements.single())
+        for (other in listOf(
+            initial.copy(id = 2), initial.copy(active = false), initial.copy(packageName = "other"),
+            initial.copy(truncated = true), window(root = list.copy(children = listOf(list))),
+            window(root = list.copy(enabled = false)), window(root = list.copy(scrollable = false)),
+            window(root = list.copy(password = true)), window(root = list.copy(editable = true)),
+            window(root = list.copy(resourceId = "other")), window(root = list.copy(text = "Changed")),
+        )) {
+            val changed = screen(other)
+            assertFailsWith<ConditionFailure> { checkedScrollArea(origin, changed, step) }
+            assertFailsWith<ConditionFailure> { checkedScrollArea(changed, origin, step) }
+        }
+    }
+
+    @Test
     fun aGestureIsBoundToTheFollowingInputBeforeAnyTap() {
         fun decode(tail: String): List<ScreenStep> {
             val args = Json.parseToJsonElement(

@@ -255,7 +255,7 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
   - `back`、`home`：系统全局动作。
   - `wait_stable`：等界面安静（500 ms 无变化），`timeoutMs` 默认 3000，最多 10000。
 - 条件操作只在活动窗口的控件树读取完整时判断目标是否唯一。条件发送要求能核对唯一的非密码草稿，最长 5000 字符。输入框身份、完整原文或空白字符变化都会停止发送。
-- **Android 主屏条件批次**。同一个 `device_act` 带最近一次观察的 `snapshotId`。可用一次 `tap(ref)` 开头，随后只能是 `wait_for`、`tap_when`、`type_when` 或 `wait_change`，整批最多 20 步。`target` 按已知的 `resourceId` 或控件标签 `label` 精确匹配，可加 `focused: true`。每步 `timeoutMs` 默认 3000，范围 1–10000。
+- **Android 主屏条件批次**。同一个 `device_act` 带最近一次观察的 `snapshotId`。单步导航带 `observe: true`，只传一个 `tap(ref)` 或 `scroll(ref, direction)`。手机在执行前重新核对活动窗口和控件。滚动只接受唯一可滚动容器和 up、down 两个方向，失败即停。旧端拒绝时不要改用普通手势。多步操作可用一次 `tap(ref)` 开头，随后只能是 `wait_for`、`tap_when`、`type_when` 或 `wait_change`，整批最多 20 步。`target` 按已知的 `resourceId` 或控件标签 `label` 精确匹配，可加 `focused: true`。每步 `timeoutMs` 默认 3000，范围 1–10000。
   - `wait_change` 只放在批末，要求 `observe: true` 和 `target: {resourceId}`。资源 ID 在最近观察的活动窗口中必须唯一。手机等这个窗口内该 ID 的文字或描述变成不同的非空标签，再返回观察。
   - `tap_when` 和 `type_when` 可以带 `guard: {resourceId, label}`，要求 `observe: true`。两项都取自最近观察中唯一的控件。等待时和提交前都核对。控件消失、重复或标签变化时返回 `GUARD_CHANGED`，从返回的观察重新决定；若观察被屏蔽则先处理限制。前面已完成的步骤不回滚。
   - 仅 `tap_when` 的 `guard.label` 可以传空字符串 `""`，要求原观察和点击前的控件文本与描述都为空。空格不算空，旧版手机会在执行前拒绝该批次。

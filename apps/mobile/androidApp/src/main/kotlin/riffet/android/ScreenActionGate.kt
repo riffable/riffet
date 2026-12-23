@@ -201,6 +201,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         val raw = call.args["steps"] as? JsonArray ?: return invalid("steps is required")
         if (raw.size !in 1..MAX_STEPS) return invalid("steps must list 1 to $MAX_STEPS steps")
         val conditional = call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL
+        if (!conditional && "snapshotId" in call.args) return invalid("Conditional capability required")
         val since = refs.sentId
         val origin = if (conditional) refs.sent else null
         if (conditional && (origin == null || since != call.string("snapshotId"))) {
@@ -256,7 +257,8 @@ internal class ScreenActionGate(private val rawContext: Context) {
             progress.results += failed(steps.getOrNull(progress.results.size)?.action ?: "", DeviceErrorCode.STOPPED, message)
         }
         val observation = if (call.bool("observe") == true && !stopped) {
-            val (fresh, blocked) = if (conditional && stoppedAt == null && steps.last().action in setOf("wait_for", "wait_change")) {
+            val (fresh, blocked) = if (conditional && stoppedAt == null &&
+                (steps.last().target == null || steps.last().action in setOf("wait_for", "wait_change"))) {
                 progress.screen to false
             } else read(service, refs)
             if (blocked || (conditional && (fresh.foreground != origin?.foreground || locked() || DeviceStop.active() ||
@@ -293,6 +295,21 @@ internal class ScreenActionGate(private val rawContext: Context) {
         val target = step.target
         if (target == null) {
             progress.screen = readCurrent()
+            if (step.action == "scroll") {
+                val area = checkedScrollArea(origin, progress.screen, step)
+                val live = area.node.handle as? AccessibilityNodeInfo
+                if (live == null || !area.matchesLiveNode() || !live.isEnabled || !live.isScrollable || live.isCheckable ||
+                    live.className?.toString() != area.node.className) {
+                    throw ConditionFailure("SCREEN_CHANGED", "The scroll container is no longer available")
+                }
+                checkControl(service, pkg)
+                currentCoroutineContext().ensureActive()
+                if (!scrollAction(area, requireNotNull(step.direction), conditional = true)) {
+                    throw ConditionFailure(DeviceErrorCode.FAILED, "The control did not accept the scroll")
+                }
+                return settled(service, refs, step.action, progress.screen)
+            }
+            if ((call.args["steps"] as JsonArray).size == 1) checkEntry(origin, origin, step)
             return tap(service, refs, call, index, step, progress.screen)
         }
         val deadline = (progress.submittedAt ?: SystemClock.uptimeMillis()) + requireNotNull(step.timeoutMs)
@@ -422,7 +439,8 @@ internal class ScreenActionGate(private val rawContext: Context) {
             service.tap(pixel(gx, screen.width).toFloat(), pixel(gy, screen.height).toFloat(), if (long) LONG_PRESS_MILLIS else TAP_MILLIS)
         }
         if (!done) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The system did not deliver the tap", label, category), false, null)
-        return settled(service, refs, step.action, screen, if (step.conditional) SystemClock.uptimeMillis() else null) {
+        val hasNextCondition = step.conditional && index < (call.args["steps"] as JsonArray).lastIndex
+        return settled(service, refs, step.action, screen, if (hasNextCondition) SystemClock.uptimeMillis() else null) {
             label?.let { put("target", it) }
             category?.let { put("category", it.wire) }
             gate.authorizedBy?.let { put("authorizedBy", it) }
@@ -553,7 +571,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         return settled(service, refs, step.action, before)
     }
 
-    private fun scrollAction(element: ScreenElement, direction: String): Boolean {
+    private fun scrollAction(element: ScreenElement, direction: String, conditional: Boolean = false): Boolean {
         val node = element.node.handle as? AccessibilityNodeInfo ?: return false
         val directional = when (direction) {
             "down" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
@@ -561,8 +579,12 @@ internal class ScreenActionGate(private val rawContext: Context) {
             "left" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
             else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT
         }
-        if (node.actionList.any { it.id == directional.id } && node.performAction(directional.id)) return true
+        if (node.actionList.any { it.id == directional.id }) {
+            val accepted = node.performAction(directional.id)
+            if (accepted || conditional) return accepted
+        }
         val generic = if (direction == "down" || direction == "right") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        if (conditional && node.actionList.none { it.id == generic }) return false
         return node.performAction(generic)
     }
 

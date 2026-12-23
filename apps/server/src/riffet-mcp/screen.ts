@@ -100,6 +100,13 @@ function checkFields(input: Record<string, unknown>, at: string, fields: readonl
 function conditionalStep(input: Record<string, unknown>, index: number, batch: Record<string, unknown>[]): Record<string, unknown> {
   const at = `steps[${index}]`;
   const action = input.action;
+  if (action === 'scroll' && batch.length === 1) {
+    checkFields(input, at, ['action', 'ref', 'direction']);
+    if (!input.ref || (input.direction !== 'up' && input.direction !== 'down')) {
+      throw invalid('A conditional scroll requires a ref and direction up or down');
+    }
+    return step(input, index);
+  }
   if (action === 'tap' && index === 0) {
     checkFields(input, at, ['action', 'ref', 'method']);
     const { method, ...tap } = input;
@@ -220,7 +227,7 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
   },
   {
     name: 'device_act', capability: 'screen.act', wait: { initial: 90, max: 300 }, audit: 'act',
-    description: 'Run 1–20 UI steps on the phone in order. The first failure stops the batch (`stoppedAt`). Conditional batches require the latest snapshotId and allow wait_for, tap_when, type_when, wait_change, and one optional opening tap with ref. A tap_when requires a subsequent conditional step. Put wait_change last to observe a changed label for a known resourceId. wait_change and guarded actions require observe: true. Use wait_stable after launching or navigating when you do not know the next target. Set `observe: true` to return the screen afterwards. Prefer refs over x/y. Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
+    description: 'Run 1–20 UI steps on the phone in order. The first failure stops the batch (`stoppedAt`). Conditional batches require the latest snapshotId and allow wait_for, tap_when, type_when, wait_change, and one optional opening tap with ref. With snapshotId and observe: true, a single tap or vertical scroll by ref also rechecks the observed target. A tap_when requires a subsequent conditional step. Put wait_change last to observe a changed label for a known resourceId. wait_change and guarded actions require observe: true. Use wait_stable after launching or navigating when you do not know the next target. Set `observe: true` to return the screen afterwards. Prefer refs over x/y. Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
     properties: {
       steps: { type: 'array', minItems: 1, maxItems: MAX_STEPS, items: { anyOf: [STEP_SCHEMA, GESTURE_TAP_SCHEMA, ...CONDITIONAL_STEP_SCHEMAS] } },
       snapshotId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'The latest observation snapshotId. Required for a conditional batch.' },
@@ -233,13 +240,14 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
       const batch = steps.map((raw, index) => objectAt(raw, `steps[${index}]`));
       const observe = bool(input.observe, 'observe');
       const observation = observe === undefined ? {} : { observe };
-      if (!batch.some(({ action }) => CONDITIONAL_ACTIONS.some(conditional => action === conditional))) {
-        if (Object.hasOwn(input, 'snapshotId')) throw invalid('snapshotId requires a conditional step');
+      const single = batch.length === 1 && (batch[0]!.action === 'tap' || batch[0]!.action === 'scroll');
+      if (!Object.hasOwn(input, 'snapshotId') && !batch.some(({ action }) => CONDITIONAL_ACTIONS.some(conditional => action === conditional))) {
         return { steps: batch.map(step), ...observation };
       }
       checkFields(input, 'arguments', ['device', 'timeoutSeconds', 'steps', 'snapshotId', 'observe']);
       const snapshotId = str(input.snapshotId, 'snapshotId', SNAPSHOT_CHARS);
       if (!snapshotId?.trim()) throw invalid('snapshotId is required for a conditional batch');
+      if (single && !observe) throw invalid('A single conditional tap or scroll requires observe: true');
       const validated = batch.map(conditionalStep);
       if (observe !== true && validated.some(step => step.action === 'wait_change' || Object.hasOwn(step, 'guard'))) {
         throw invalid('observe: true is required for wait_change and guarded actions');

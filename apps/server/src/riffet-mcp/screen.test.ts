@@ -173,6 +173,11 @@ describe('screen tools (T1)', () => {
       expect(result.content[0].text).toMatch(/^GUARD_CHANGED/);
       expect(result.content[0].text).toContain('"observation":{"snapshotId":"s2"}');
       expect(phone.calls).toEqual([expect.objectContaining({ capability: 'screen.act.conditional', args: batch })]);
+      for (const step of [{ action: 'tap', ref: '@e1' }, { action: 'scroll', ref: '@e2', direction: 'down' }]) {
+        const single = { snapshotId: 's2', steps: [step], observe: true };
+        await rpc('tools/call', { name: 'device_act', arguments: single });
+        expect(phone.calls.at(-1)).toMatchObject({ capability: 'screen.act.conditional', args: single });
+      }
     } finally { await booted.close(); }
   });
 
@@ -187,7 +192,15 @@ describe('screen tools (T1)', () => {
       const tapWhen = { ...wait, action: 'tap_when' };
       const waitChange = { action: 'wait_change', target: { resourceId: 'status' } };
       const guard = { resourceId: 'status', label: 'Ready' };
+      const scroll = { action: 'scroll', ref: '@e7', direction: 'down' };
       const invalidBatches = [
+        { ...withSteps(tap), observe: false },
+        { ...withSteps(scroll), observe: undefined },
+        withSteps({ action: 'scroll', direction: 'down' }),
+        withSteps({ ...scroll, direction: 'right' }),
+        withSteps({ ...scroll, x: 3 }),
+        withSteps(scroll, wait),
+        withSteps(gesture),
         { steps: [gesture] },
         { ...withSteps(waitChange), observe: false },
         withSteps(waitChange, wait),

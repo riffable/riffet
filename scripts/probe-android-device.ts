@@ -1,18 +1,21 @@
-/** Device authority for the offline Settings and calculator probes. No model-supplied device calls. */
+/** Device authority for the offline Android probes. No model-supplied device calls. */
 
 export const settings = 'com.android.settings';
 export const calculator = 'com.darkempire78.opencalculator';
 
-interface Node {
+interface ScreenNode {
+  desc?: string; editable?: boolean; scrollable?: boolean; checked?: boolean;
   ref?: string; in?: string;
   resourceId?: string; text?: string; clickable?: boolean; disabled?: boolean; secret?: boolean;
   bounds: [number, number, number, number];
 }
 interface Screen {
   package?: string; snapshotId?: string; foreground?: boolean; stoppedAt?: number;
-  windows?: { id?: number; type: string; package?: string; active?: boolean; nodes: Node[] }[];
+  windows?: { id?: number; title?: string; type: string; package?: string; active?: boolean; nodes: ScreenNode[] }[];
   steps?: { ok: boolean; stable?: boolean; code?: string }[];
 }
+
+export type NavigationStep = { action: 'tap'; ref: string } | { action: 'scroll'; ref: string; direction: 'up' | 'down' };
 
 export interface ProbeDevice {
   deviceId: string;
@@ -35,11 +38,11 @@ function activeWindow(screen: Screen, pkg: string) {
   if (screen.package !== pkg || !screen.snapshotId) throw new DeviceStop('SCREEN_CHANGED', 'Wrong foreground or missing snapshot');
   const window = one((screen.windows ?? []).filter(w => w.active && w.type === 'app' && w.package === pkg));
   if (!Number.isInteger(window.id)) throw new DeviceStop('MISSING_REFERENCE', 'Missing window identity');
-  return { id: window.id, nodes: window.nodes.filter(n => !n.disabled && !n.secret) };
+  return { id: window.id, title: window.title, nodes: window.nodes.filter(n => !n.disabled && !n.secret) };
 }
 
 // OpenCalc displays the minus key as U+2212, but appends ASCII "-" to the expression.
-function blankCalculator(list: Node[], formula: string) {
+function blankCalculator(list: ScreenNode[], formula: string) {
   // ScreenRefs omits empty passive text nodes. The editable input must be present;
   // the preview must be empty if present and becomes mandatory in the final readback.
   const input = one(list.filter(n => n.resourceId === 'input'));
@@ -76,6 +79,34 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
       throw new DeviceStop(code, 'Device stopped or unexpected receipt', at);
     }
     return result;
+  }
+
+  async function launch(pkg: string) {
+    const result = await call('device_launch_app', { package: pkg });
+    if (result.package !== pkg || !result.foreground) throw new DeviceStop('LAUNCH_BLOCKED', 'App not in front');
+  }
+
+  function page(pkg: string, screen: Screen) {
+    return { ...activeWindow(screen, pkg), snapshotId: screen.snapshotId! };
+  }
+
+  async function observe(pkg: string) {
+    return page(pkg, await call('device_observe'));
+  }
+
+  // Only entry may switch apps. Later observations must match the selected app.
+  async function enter(pkg: string) {
+    const screen = await call('device_observe');
+    if (!screen.package || screen.package === pkg) return { first: page(pkg, screen), launched: false };
+    await launch(pkg);
+    return { first: await observe(pkg), launched: true };
+  }
+
+  async function navigate(snapshotId: string, step: NavigationStep) {
+    const receipt = await call('device_act', { snapshotId, steps: [step], observe: true });
+    if (receipt.steps?.length !== 1 || !receipt.steps[0]?.ok) {
+      throw new DeviceStop('INCOMPLETE_BATCH', 'Missing navigation receipt');
+    }
   }
 
   async function observeSettings() {
@@ -119,8 +150,7 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
     if (!Number.isInteger(result) || result < 0 || result > 999) throw new DeviceStop('UNSUPPORTED_RESULT', 'Unsupported result format');
     const formula = String(left) + (op === '−' ? '-' : op) + right;
     const expected = String(result);
-    const launch = await call('device_launch_app', { package: calculator });
-    if (launch.package !== calculator || !launch.foreground) throw new DeviceStop('LAUNCH_BLOCKED', 'Calculator not in front');
+    await launch(calculator);
     const launchMs = Math.round(performance.now() - start);
     if (checkKeys) {
       const settled = await call('device_act', { steps: [{ action: 'wait_stable', timeoutMs: 3000 }] });
@@ -146,5 +176,7 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
     return { formula, result: expected, launchMs, keypadMs };
   }
 
-  return { observeSettings, calculate };
+  return { observeSettings, calculate, enter, observe, navigate };
 }
+
+export type ObservedPage = Awaited<ReturnType<ReturnType<typeof probeDevice>['observe']>>;
