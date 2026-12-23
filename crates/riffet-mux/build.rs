@@ -234,6 +234,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", patch.display());
     println!("cargo:rerun-if-env-changed=RIFFET_VT_OPTIMIZE");
     println!("cargo:rerun-if-env-changed=RIFFET_VT_SIMD");
+    println!("cargo:rerun-if-env-changed=RIFFET_VT_CPU");
     println!("cargo:rerun-if-env-changed=RIFFET_VT_TARGET");
     println!("cargo:rerun-if-env-changed=RIFFET_VT_ZIG_TARGET");
     println!("cargo:rerun-if-env-changed=LIBGHOSTTY_VT_TARGET");

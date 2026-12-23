@@ -22,6 +22,7 @@ ZIG_VERSION="0.17.1"
 PATCH_FILE="${MUX_DIR}/patches/vt-1.0.2-screen-formatter.patch"
 OPTIMIZE_MODE="${RIFFET_VT_OPTIMIZE:-ReleaseSafe}"
 SIMD_MODE="${RIFFET_VT_SIMD:-false}"
+CPU_MODE="${RIFFET_VT_CPU:-baseline}"
 
 sha256_file() {
   if command -v shasum >/dev/null 2>&1; then
@@ -66,7 +67,7 @@ OUT_DIR="${CACHE_DIR}/libghostty-vt/${TARGET_DIR_NAME}"
 STAMP_FILE="${OUT_DIR}/.build-stamp"
 
 PATCH_SHA256="$(sha256_file "${PATCH_FILE}")"
-EXPECTED_STAMP="vt=${VT_VERSION}|src=${VT_SRC_SHA256}|deps=${VT_DEPS_SHA256}|patch=${PATCH_SHA256}|opt=${OPTIMIZE_MODE}|simd=${SIMD_MODE}|target=${TARGET_DIR_NAME}"
+EXPECTED_STAMP="vt=${VT_VERSION}|src=${VT_SRC_SHA256}|deps=${VT_DEPS_SHA256}|patch=${PATCH_SHA256}|opt=${OPTIMIZE_MODE}|simd=${SIMD_MODE}|cpu=${CPU_MODE}|target=${TARGET_DIR_NAME}"
 
 if [[ -f "${STAMP_FILE}" && -f "${OUT_DIR}/lib/libghostty-vt.a" && -f "${OUT_DIR}/include/ghostty/vt.h" ]]; then
   if [[ "$(cat "${STAMP_FILE}")" == "${EXPECTED_STAMP}" ]]; then
@@ -200,6 +201,7 @@ ZIG_ARGS=(
   "-Demit-lib-vt=true"
   "-Doptimize=${OPTIMIZE_MODE}"
   "-Dsimd=${SIMD_MODE}"
+  "-Dcpu=${CPU_MODE}"
   "-Dstrip=true"
 )
 
@@ -211,7 +213,7 @@ fi
 # and panicking on Riffet's release tags (e.g. v0.14.0 != libghostty-vt build.zig version).
 SRC_BASE_DIR_PHYS="$(cd "${SRC_BASE_DIR}" && pwd -P)"
 
-echo "Building libghostty-vt ${VT_VERSION} (${OPTIMIZE_MODE}, simd=${SIMD_MODE}) via ${ZIG_BIN}..." >&2
+echo "Building libghostty-vt ${VT_VERSION} (${OPTIMIZE_MODE}, simd=${SIMD_MODE}, cpu=${CPU_MODE}) via ${ZIG_BIN}..." >&2
 (
   cd "${BUILD_SRC_DIR}"
   unset GIT_DIR GIT_WORK_TREE
