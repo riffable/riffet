@@ -6,7 +6,7 @@ type ScreenNode = ObservedPage['nodes'][number];
 export const sections = ['Display & brightness', 'Sound & vibration', 'Home screen & Lock screen', 'Notifications & status bar'];
 
 type Reading = {
-  kind: 'read'; label: string; source: 'checked' | 'summary'; value: string;
+  kind: 'read'; label: string; source: 'checked' | 'summary' | 'assignment'; value: string;
   ref: string; row: string; title: string;
 };
 export type Option = Reading | { kind: 'open' | 'scroll'; label: string; step: NavigationStep };
@@ -24,6 +24,10 @@ function reading(row: string, children: ScreenNode[]): Reading | undefined {
     return { ...base, source: 'checked', ref: toggle.ref, value: toggle.checked ? 'on' : 'off' };
   }
   if (texts.length !== 2 || !value?.ref || !value.text || !value.resourceId) return;
+  // Some Android preference rows expose the selected value separately from their description.
+  if (title.resourceId === 'title' && value.resourceId === 'assignment') {
+    return { ...base, source: 'assignment', ref: value.ref, value: value.text };
+  }
   if ((title.resourceId === 'title' && value.resourceId === 'summary') ||
       title.resourceId === value.resourceId + '_label') {
     return { ...base, source: 'summary', ref: value.ref, value: value.text };

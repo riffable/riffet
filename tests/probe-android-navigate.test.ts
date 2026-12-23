@@ -6,6 +6,55 @@ import { matchPreference, optionsFor } from '../scripts/probe-android-preference
 
 vi.mock('../scripts/probe-android-model.js', () => ({ openVisionModel: vi.fn() }));
 
+it('closes the prepared session without sending a late question to the model or phone', async () => {
+  const controller = new AbortController();
+  const decide = vi.fn(), close = vi.fn(), request = vi.fn();
+  vi.mocked(openVisionModel).mockResolvedValue({ close, decide });
+  const result = findAndroidValue({
+    deviceId: 'a', signal: controller.signal, model: 'test', cwd: '.', request,
+    goal: async () => {
+      controller.abort();
+      return 'Timeout?';
+    },
+  });
+  await expect(result).rejects.toMatchObject({ name: 'AbortError' });
+  expect(decide).not.toHaveBeenCalled();
+  expect(request).not.toHaveBeenCalled();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each(['same', 'changed', 'foreign', 'unknown'])('only observes an explicitly selected unfamiliar app (%s)', async scenario => {
+  const decide = vi.fn(async (_path: string | null, prompt: string) => {
+    expect(JSON.parse(prompt)).toEqual({ goal: '布局?' });
+    return JSON.stringify({ intent: 'lookup', subject: '布局', label: scenario === 'unknown' ? null : 'Layout' });
+  });
+  vi.mocked(openVisionModel).mockResolvedValue({ close: vi.fn(), decide });
+  let reads = 0;
+  const request: ProbeDevice['request'] = async name => {
+    expect(name).toBe('device_observe');
+    const pkg = scenario === 'foreign' ? 'other' : 'unfamiliar';
+    const snapshotId = String(++reads);
+    const bounds: [number, number, number, number] = [0, 0, 100, 100];
+    const nodes = [
+      { bounds, ref: '@e1', clickable: true },
+      { bounds, ref: '@e2', in: '@e1', resourceId: 'title', text: 'Layout' },
+      { bounds, ref: '@e3', in: '@e1', resourceId: 'assignment', text: scenario === 'changed' && reads > 1 ? '4x5' : '5x6' },
+      { bounds, ref: '@e4', clickable: true, desc: 'More options' },
+      { bounds, ref: '@e5', scrollable: true },
+    ];
+    return { structuredContent: { device: { id: 'a' }, result: { package: pkg, snapshotId,
+      windows: [{ id: 2, title: 'private', active: true, type: 'app', package: pkg, nodes }],
+    } } };
+  };
+  const result = await findAndroidValue({ deviceId: 'a', signal: new AbortController().signal,
+    inspectPackage: 'unfamiliar', model: 'test', cwd: '.', goal: '布局?', request });
+  expect(reads).toBe(scenario === 'foreign' || scenario === 'unknown' ? 1 : 2);
+  expect(decide).toHaveBeenCalledTimes(scenario === 'foreign' ? 0 : 1);
+  expect(result.timing).not.toHaveProperty('firstActionMs');
+  if (scenario === 'same') expect(result).toMatchObject({ outcome: 'observed', evidence: { source: 'assignment', value: '5x6' } });
+  else expect(result).toMatchObject({ outcome: 'handoff', reason: scenario === 'foreign' ? 'SCREEN_CHANGED' : scenario === 'unknown' ? 'NO_SELECTION' : 'SOURCE_CHANGED' });
+});
+
 it('reads switch state without tapping, and never guesses between conflicting field predictions', () => {
   const bounds: [number, number, number, number] = [0, 0, 500, 100];
   const page: ObservedPage = {

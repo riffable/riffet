@@ -1,4 +1,7 @@
 import { CodexAppServer } from '../apps/server/src/backends/shared/codex-app-server.js';
+import { nativeModelEffort, nativeModelFast, parseNativeModelSelection } from '../apps/server/src/backends/shared/model-selection.js';
+import { fastServiceTier } from '../apps/server/src/backends/codex/catalog.js';
+import { codexFlavor } from '../apps/server/src/backends/codex/flavors.js';
 import { readConfiguredMcpNames } from '../apps/server/src/backends/codex/extensions.js';
 import { PROCESS_KIT_BUDGET, SERVER_BUDGET } from '../packages/contracts/src/budgets.js';
 
@@ -8,6 +11,7 @@ export interface VisionOptions {
   instructions: string;
   outputSchema: object;
   effort?: string;
+  signal?: AbortSignal;
 }
 
 export interface VisionSession {
@@ -17,13 +21,19 @@ export interface VisionSession {
 
 /** One private model session per probe. Nothing in it can send a device action. */
 export async function openVisionModel(options: VisionOptions): Promise<VisionSession> {
-  const { model, cwd } = options;
-  if (model.startsWith('claude:')) {
-    const alias = model.slice('claude:'.length);
+  const { cwd, signal } = options;
+  signal?.throwIfAborted();
+  if (options.model.startsWith('claude:')) {
+    const alias = options.model.slice('claude:'.length);
     if (!alias) throw Error('Missing Claude model');
     const { openClaudeVisionModel } = await import('./probe-android-claude.js');
+    signal?.throwIfAborted();
     return openClaudeVisionModel({ ...options, model: alias });
   }
+  const selection = parseNativeModelSelection(options.model);
+  const { model } = selection;
+  const effort = nativeModelEffort(selection) ?? options.effort ?? 'low';
+  const serviceTier = fastServiceTier(codexFlavor, model, nativeModelFast(selection));
   let threadId: string | undefined;
   let active: {
     id?: string;
@@ -57,8 +67,13 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
       }
     },
   });
+  // The transport owns startup. Once connected, cancellation can also stop config and thread setup.
+  const abortSetup = () => { void transport.dispose().catch(() => {}); };
+  signal?.addEventListener('abort', abortSetup, { once: true });
   try {
+    signal?.throwIfAborted();
     const names = await readConfiguredMcpNames(transport, cwd);
+    signal?.throwIfAborted();
     if ([...names].some(name => !/^[\w-]+$/.test(name))) throw Error('Cannot isolate configured MCP servers');
     const { thread } = await transport.request<{ thread: { id: string } }>('thread/start', {
       cwd, model, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
@@ -69,6 +84,7 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
         ...Object.fromEntries([...names].map(name => ['mcp_servers.' + name + '.enabled', false])),
       },
     });
+    signal?.throwIfAborted();
     threadId = thread.id;
     let previous = Promise.resolve();
     async function run(path: string | null, prompt: string, signal: AbortSignal) {
@@ -88,7 +104,8 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
       signal.addEventListener('abort', cancel);
       try {
         const started = await transport.request<{ turn: { id: string } }>('turn/start', {
-          threadId, model, outputSchema: options.outputSchema, effort: options.effort ?? 'low', sandboxPolicy: { type: 'readOnly', networkAccess: false },
+          threadId, model, outputSchema: options.outputSchema, effort, ...(serviceTier && { serviceTier }),
+          sandboxPolicy: { type: 'readOnly', networkAccess: false },
           input: [{ type: 'text', text: prompt, text_elements: [] }, ...(path === null ? [] : [{ type: 'localImage', path }])],
         });
         acknowledged = started.turn.id;
@@ -116,6 +133,9 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
     };
   } catch (error) {
     await transport.dispose();
+    signal?.throwIfAborted();
     throw error;
+  } finally {
+    signal?.removeEventListener('abort', abortSetup);
   }
 }
