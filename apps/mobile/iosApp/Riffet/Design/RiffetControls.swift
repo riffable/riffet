@@ -465,10 +465,12 @@ struct RiffetHomeTabs {
     let teamBadge: Int
     let sessionBadge: Int
 
-    func standalone(on background: Color) -> some View {
+    // One gap is split above and below the buttons, the other sits below the dock.
+    static let standaloneHeight = RiffetMetrics.hitTarget + 2 * RiffetMetrics.floatingGap
+
+    var standalone: some View {
         RiffetHomeDock(tabs: self) { EmptyView() }
             .riffetHomeDockInsets()
-            .background { background.riffetDockBackdrop }
     }
 }
 
@@ -531,15 +533,13 @@ private struct RiffetTabRow: View {
 /// Detached navigation uses the same hit targets and badges as the editor dock.
 struct RiffetTabRoot: ViewModifier {
     @Environment(\.phoneHomeTabs) private var tabs
-    @Environment(\.palette) private var palette
     var showsNavigation = true
-    var backdrop: Color? = nil
 
     func body(content: Content) -> some View {
         content
             .background(TabBarVisibility(hidden: tabs != nil))
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if showsNavigation { tabs?.standalone(on: backdrop ?? palette.bg) }
+                if showsNavigation { tabs?.standalone }
             }
     }
 }
@@ -562,9 +562,11 @@ struct RiffetHomeDock<Content: View>: View {
                 RiffetTabRow(tabs: tabs).transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
-        .compositingGroup()
-        .riffetFloatingShadow()
+        .background {
+            RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
+                .fill(palette.bgElevated)
+                .riffetFloatingShadow(compact: true)
+        }
         .riffetAnimation(RiffetMotion.release, value: writing)
     }
 }

@@ -158,7 +158,7 @@ struct ConversationView: View {
             } else { ProgressView() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if teamTitle != nil && session == nil { fallbackTabs?.standalone(on: palette.bg) }
+            if teamTitle != nil && session == nil { fallbackTabs?.standalone }
         }
         .modifier(ComposerToastClearance(height: composerHeight, floatingAbove: floatingAboveHeight)).environment(\.agentServer, workbench.serverOf(sessionID)) // its server names its Agent
         .onAppear {

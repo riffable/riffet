@@ -391,9 +391,11 @@ extension View {
         }
     }
 
-    /// The one drop shadow: under what floats over the page (a toast, the glass before iOS 26).
-    func riffetFloatingShadow(visible: Bool = true) -> some View {
-        shadow(color: .black.opacity(visible ? RiffetMetrics.floatingShadowOpacity : 0), radius: RiffetMetrics.floatingShadowRadius, y: RiffetMetrics.floatingShadowY)
+    /// The persistent home dock sits closer to the page than transient controls.
+    func riffetFloatingShadow(visible: Bool = true, compact: Bool = false) -> some View {
+        let scale = compact ? 0.5 : 1.0
+        return shadow(color: .black.opacity(visible ? RiffetMetrics.floatingShadowOpacity * scale : 0),
+                      radius: RiffetMetrics.floatingShadowRadius * scale, y: RiffetMetrics.floatingShadowY * scale)
     }
 
     /// Lists that sit under no bar (a sidebar below fixed rows, a popover): there is nothing for an edge effect to

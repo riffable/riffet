@@ -187,6 +187,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
             let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
             cv.backgroundColor = .clear
             cv.alwaysBounceVertical = true
+            if config.phone { cv.contentInset.bottom = RiffetHomeTabs.standaloneHeight }
             cv.keyboardDismissMode = .interactive
             cv.delegate = self
             cv.accessibilityIdentifier = "sessionListCollection"

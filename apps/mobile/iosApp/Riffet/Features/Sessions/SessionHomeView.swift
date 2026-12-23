@@ -555,9 +555,8 @@ struct SessionHomeView: View {
             Binding(get: { scene.taskSearchOpen }, set: { scene.taskSearchOpen = $0 })
         }
         return sessionList
-            // UIKit insets the first row. Let the collection scroll behind the navigation bar
-            // so the system can draw the same scroll edge as on the other tabs.
-            .ignoresSafeArea(.container, edges: .top)
+            // Extend the viewport behind the bars. The collection reserves room for the dock at the end.
+            .ignoresSafeArea(.container, edges: phoneList ? .vertical : .top)
             .background(palette.bg)
             .scrollDismissesKeyboard(.interactively)
             // Centred in the bar, as on 团队 and pushed pages: a left-aligned large title stood apart from every other page (ios.md §2.1).

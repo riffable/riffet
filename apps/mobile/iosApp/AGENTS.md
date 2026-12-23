@@ -43,7 +43,7 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 
 - 打开成员或会话时在 `Dictionary._forceBridgeFromObjectiveC` 崩溃，检查过程标题是否读取了 `ToolView.contents`。嵌套 JSON 会在 Swift 取数组时强转失败。工具内容由 Kotlin 解析，Swift 只读展示结果。回归时从两个入口打开带嵌套工具输出的已完成回合。
 
-- 会话列表滚动时，行在顶栏下沿被切断，检查 `SessionHomeView.decoratedHome` 是否让集合视图延伸到顶部安全区。首行位置由 UIKit 调整，导航栏用系统滚动边缘效果。
+- 会话列表滚动时，行在顶栏下沿被切断，检查 `SessionHomeView.decoratedHome` 是否让集合视图延伸到顶部安全区。首行位置由 UIKit 调整，导航栏用系统滚动边缘效果。iPhone 上集合视图延伸到底栏下方，`contentInset.bottom` 只补底栏高度，保证末行能滚到底栏上方。
 - 会话列表或长转录卡顿：用 `pnpm perf:ios` 量，不在挂着 XCTest 时量；诊断入口在 `Riffet/Platform/PerfProbe.swift`。真机上先跑 `pnpm perf:ios trace 45 ConversationView.body.getter`，它会挂到手机上已经在运行的 App 上。
 - Agent 回合越长，会话页越卡，每次更新卡几十毫秒：渲染计划每轮都要为展开的过程里的每个调用取一次工具行展示。一旦回到全局有界缓存里取，调用数超过缓存上限后每轮都会全部重算。计划只经页面持有的 `ConversationToolPresentationMemo` 取（ios-performance.md §2.4）。
 - 切换服务器后出现旧数据：检查是否有操作持有了旧的 `Workbench.api`。

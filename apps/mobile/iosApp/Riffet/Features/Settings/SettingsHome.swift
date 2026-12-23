@@ -53,7 +53,7 @@ extension SettingsView {
             }
         }
         .toolbar(.hidden, for: .bottomBar)
-        .modifier(RiffetTabRoot(showsNavigation: !searching, backdrop: palette.groupedPage))
+        .modifier(RiffetTabRoot(showsNavigation: !searching))
         .navigationDestination(isPresented: $openingProfile) {
             if let workbench { OwnerProfileView(workbench: workbench).background(TabBarVisibility(hidden: pushHidesTabs)) }
         }
