@@ -424,11 +424,16 @@ struct ConversationComposer: View {
     private var stopButton: some View {
         Group {
             if workbench.sendState.interrupting { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
-            else {
+            else if reading {
+                Button(action: stop) {
+                    Image(systemName: "stop.fill").riffetFont(.label).foregroundStyle(palette.danger)
+                        .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                }
+            } else {
                 RiffetSendButton(enabled: canStop, stop: true, action: stop)
-                    .disabled(!canStop)
             }
         }
+        .disabled(!canStop)
         .accessibilityLabel(workbench.sendState.interrupting ? String(localized: "停止中", bundle: .riffet)
                             : canStopTurn ? String(localized: "停止当前任务", bundle: .riffet)
                             : String(localized: "停止后台任务", bundle: .riffet))

@@ -155,9 +155,6 @@ extension ConversationView {
         })
         // The transcript's column (see `TranscriptLayout.columnWidth`).
         .frame(maxWidth: RiffetMetrics.readingWidth)
-        .background {
-            if !padLayout.isTablet && teamTitle == nil { palette.bg.riffetDockBackdrop }
-        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight.value = $0 }
         .overlay(alignment: .topTrailing) {
             ConversationFloatingControls(

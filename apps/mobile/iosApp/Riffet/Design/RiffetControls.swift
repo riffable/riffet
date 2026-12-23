@@ -474,15 +474,9 @@ struct RiffetHomeTabs {
     }
 }
 
-extension Color {
-    var riffetDockBackdrop: some View {
-        ignoresSafeArea(edges: .bottom)
-            .overlay(alignment: .top) {
-                LinearGradient(colors: [opacity(0), self], startPoint: .top, endPoint: .bottom)
-                    .frame(height: RiffetMetrics.groupGap)
-                    .offset(y: -RiffetMetrics.groupGap)
-            }
-            .allowsHitTesting(false)
+extension Shape {
+    func riffetDockSurface(_ palette: Palette) -> some View {
+        fill(palette.bgElevated).riffetFloatingShadow(compact: true)
     }
 }
 
@@ -564,8 +558,7 @@ struct RiffetHomeDock<Content: View>: View {
         }
         .background {
             RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
-                .fill(palette.bgElevated)
-                .riffetFloatingShadow(compact: true)
+                .riffetDockSurface(palette)
         }
         .riffetAnimation(RiffetMotion.release, value: writing)
     }
@@ -591,11 +584,10 @@ struct RiffetReadingBar<Stop: View>: View {
                     .contentShape(Circle())
             }
             .buttonStyle(RiffetDimPressStyle())
-            .riffetGlass(in: Circle(), interactive: true)
+            .background { Circle().riffetDockSurface(palette) }
             .accessibilityLabel(String(localized: "会话目录", bundle: .riffet))
             .disabled(!hasTurns)
             Spacer(minLength: 0)
-            if running && pending == nil { stop().transition(.opacity) }
             actions
         }
         .foregroundStyle(palette.fg)
@@ -607,6 +599,7 @@ struct RiffetReadingBar<Stop: View>: View {
         let expanded = pending != nil && offscreen
         let showText = pending == nil && !running
         return HStack(spacing: 0) {
+            if running && pending == nil { stop().transition(.opacity) }
             if let pending {
                 Button(action: jump) {
                     HStack(spacing: RiffetMetrics.terminalInset) {
@@ -641,7 +634,7 @@ struct RiffetReadingBar<Stop: View>: View {
             .accessibilityIdentifier("replyToSession")
         }
         .buttonStyle(RiffetDimPressStyle())
-        .riffetGlass(in: Capsule())
+        .background { Capsule().riffetDockSurface(palette) }
         .riffetAnimation(RiffetMotion.release, value: expanded)
         .riffetAnimation(RiffetMotion.release, value: showText)
     }

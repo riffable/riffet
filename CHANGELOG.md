@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- On iPhone, the model picker shows the current Agent and available alternatives, and skips the provider row when there is only one. Messages scroll behind the reply controls, with Stop and Reply grouped together while a task is running.
 - Interactive preview cards in Web conversations now use a thin border and hover highlight without a drop shadow.
 - On iPhone, opening a team member or session with nested tool output no longer crashes. All four tabs share a bottom bar with a softer shadow. Scrolling content stays visible around and below it. The glass effect returns as sessions scroll behind the navigation bar. Team keeps the tabs visible while reading and leaves approval actions out of the message field. In session details, only empty replies collapse. File diffs have a smaller header.
 - The Web terminal opens with less flicker, keeps your exact scroll position when you stop, and moves search and terminal actions into the conversation header so the first line stays visible.

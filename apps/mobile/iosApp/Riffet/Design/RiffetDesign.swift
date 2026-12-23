@@ -497,7 +497,6 @@ struct RiffetChipBar<Value: Hashable>: View {
         let title: String
         /// An agent's mark before the title (the agents of a new task); nil for plain chips.
         var mark: String? = nil
-        var enabled = true
         var id: Value { value }
     }
     let items: [Item]
@@ -516,15 +515,13 @@ struct RiffetChipBar<Value: Hashable>: View {
             HStack(spacing: 6) {
                 ForEach(items) { item in
                     let selected = item.value == selection
-                    Button {
-                        withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { selection = item.value }
-                    } label: {
+                    Button { selection = item.value } label: {
                         HStack(spacing: 6) {
-                            if let mark = item.mark { AgentGlyph(agent: mark, size: 14, color: item.enabled ? agentMarkColor(mark, palette) : palette.fg3) }
+                            if let mark = item.mark { AgentGlyph(agent: mark, size: 14, color: agentMarkColor(mark, palette)) }
                             Text(item.title)
                         }
                             .riffetFont(.label)
-                            .foregroundStyle(selected ? palette.fg : item.enabled ? palette.fg2 : palette.fg3)
+                            .foregroundStyle(selected ? palette.fg : palette.fg2)
                             .padding(.horizontal, RiffetMetrics.chipInset)
                             .frame(minHeight: RiffetMetrics.chipHeight)
                             .background {
@@ -536,12 +533,12 @@ struct RiffetChipBar<Value: Hashable>: View {
                             .frame(minHeight: RiffetMetrics.hitTarget)
                     }
                     .buttonStyle(RiffetDimPressStyle())
-                    .disabled(!item.enabled)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .id(item.value)
                 }
             }
             .padding(.horizontal, inset)
+            .riffetAnimation(RiffetMotion.spatial, value: selection)
         }
         .scrollClipDisabled()
         // The selected chip is always in view: where the bar appears, again once it has its size (a sheet
@@ -898,8 +895,7 @@ struct RiffetSendButton: View {
 }
 
 extension View {
-    /// The composer card: a glass island over the page. What passes behind it is frosted inside the
-    /// card only, so the input stays legible while the page keeps showing around and below it.
+    /// The team composer shares its surface with the tabs. A standalone composer draws its own.
     func riffetComposerSurface(plain: Bool = false) -> some View {
         modifier(RiffetComposerSurface(plain: plain))
     }
@@ -907,6 +903,7 @@ extension View {
 
 private struct RiffetComposerSurface: ViewModifier {
     let plain: Bool
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
 
@@ -914,6 +911,8 @@ private struct RiffetComposerSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
         if plain {
             content
+        } else if !padLayout.isTablet {
+            content.clipShape(shape).background { shape.riffetDockSurface(palette) }
         } else if #available(iOS 26.0, *) {
             content.clipShape(shape)
                 .riffetGlass(in: shape, tint: scheme == .dark ? palette.bgElevated.opacity(0.55) : nil)

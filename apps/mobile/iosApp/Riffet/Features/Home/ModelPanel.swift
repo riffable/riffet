@@ -79,8 +79,6 @@ private struct ModelPanel: View {
             // Only the list in the reader: the chip bars scroll themselves.
             ScrollViewReader { proxy in
                 RiffetList(rowHeight: RiffetMetrics.hitTarget, inSheet: true) { content }
-                    // A chip tap changes the selection in an animated transaction (its highlight slides); the
-                    // list must not take that animation and fade or resize, it swaps in place.
                     .transaction { $0.animation = nil }
                     // The current model is in view once the panel has grown into place, and when the models arrive later.
                     .onSettledSize { land(proxy, again: true) }
@@ -113,10 +111,11 @@ private struct ModelPanel: View {
                     RiffetNotice(kind: .warning, message: unavailable)
                 }
                 let current = group.isCurrent ? currentModel : nil
+                let statuses = group.usage?.models
                 ForEach(group.models, id: \.value) { model in
                     Button { pick(group, model) } label: {
                         ConfigurationChoiceRow(title: cleanLabel(value: model.name), detail: nil, selected: model.value == current,
-                                               trailing: modelUsageLabel(group.usage?.models[model.value], costMultiplier: model.costMultiplier), compact: true)
+                                               trailing: modelUsageLabel(statuses?[model.value], costMultiplier: model.costMultiplier), compact: true)
                     }
                     .foregroundStyle(palette.fg).disabled(!enabled || group.unavailable != nil)
                     .buttonStyle(RiffetRowPressStyle.rounded)
@@ -150,9 +149,6 @@ private struct ModelPanel: View {
                     RiffetChipBar(items: groups.map { .init(value: $0.id, title: $0.title ?? $0.id) },
                                   selection: Binding(get: { shownID ?? "" }, set: { browsing = $0 }))
                         .accessibilityLabel(String(localized: "服务商配置", bundle: .riffet))
-                } else if agentRow != nil {
-                    // An agent with one provider keeps the row's height, so switching agents does not move the list.
-                    Color.clear.frame(height: RiffetMetrics.hitTarget)
                 }
             }
         } else {
@@ -239,7 +235,10 @@ struct NewTaskModelPanel: View {
     private var activeBackends: [NativeBackendCatalogEntry] { workbench.backends(for: serverID) }
     private var activeSettings: AppSettings? { workbench.settings(for: serverID) }
     private var agents: [NativeBackendCatalogEntry] {
-        assistant ? activeBackends.filter { AssistantKt.isStandingMemberAgent(entry: $0) } : activeBackends.filter { $0.agent != AgentID.chat }
+        activeBackends.filter { entry in
+            guard entry.available || entry.agent == agent else { return false }
+            return assistant ? AssistantKt.isStandingMemberAgent(entry: entry) : entry.agent != AgentID.chat
+        }
     }
     /// The agent as the app's agent list has it: its providers are known the moment it is picked, before
     /// its own catalog arrives, so the provider row does not appear a moment later.
@@ -265,7 +264,7 @@ struct NewTaskModelPanel: View {
     var body: some View { panel.environment(\.agentServer, serverID) }
 
     @ViewBuilder private var panel: some View {
-        ModelPanel(agents: agents.map { .init(value: $0.agent, title: workbench.agentLabel($0.agent, serverID: serverID), mark: $0.agent, enabled: $0.available) },
+        ModelPanel(agents: agents.map { .init(value: $0.agent, title: workbench.agentLabel($0.agent, serverID: serverID), mark: $0.agent) },
                    agent: Binding(get: { agent }, set: pickAgent),
                    groups: groups, selection: selection, loading: loading || reader.loading || !fresh,
                    error: error ?? agentsError, retry: retryRead,
@@ -315,6 +314,9 @@ struct NewTaskModelPanel: View {
 
     private var groups: [ModelPanelGroup] {
         guard note == nil, (catalog ?? agentEntry)?.agent == agent else { return [] }
+        let fresh = self.fresh
+        let effectiveProfile = self.effectiveProfile
+        let profiles = self.profiles
         return keys.map { key in
             let entry = (fresh ? reader.catalogs[key] : nil)
                 ?? (key == effectiveProfile ? catalog : nil)
@@ -396,8 +398,12 @@ struct SessionModelPanel: View {
                    onUsageChanged: { group, target in
                        guard target.profileId == group.id, AgentID.wire(target.backendId) == current.agentID,
                              current.backendProfileId == nil || current.backendProfileId == group.id else { return }
-                       ModelPanelMemoryCache.shared.invalidateUsage(for: Self.usageKey(current, workbench: workbench))
-                       Task { await loadUsage() }
+                       let key = Self.usageKey(current, workbench: workbench)
+                       Task {
+                           await ModelPanelMemoryCache.shared.invalidateUsage(for: key)
+                           guard key == Self.usageKey(current, workbench: workbench) else { return }
+                           await loadUsage()
+                       }
                    },
                    pick: { group, model in
                        let value = pickedSelection(catalog: group.models, model: model.value, currentSelection: group.isCurrent ? selection : nil, remembered: nil)
@@ -450,14 +456,17 @@ struct SessionModelPanel: View {
     @MainActor private func loadUsage() async {
         let key = usageKey
         let storeKey = Self.usageKey(current, workbench: workbench)
-        usageRead = ModelPanelMemoryCache.shared.usage(for: storeKey).map { (key, $0) }
+        let cache = ModelPanelMemoryCache.shared
+        await cache.prepare(usageKeys: [storeKey], includeCatalogs: false)
+        guard !Task.isCancelled, key == usageKey else { return }
+        usageRead = cache.usage(for: storeKey).map { (key, $0) }
         guard workbench.list.linkedStatusOf(serverId: workbench.serverOf(current.id)) != .offline, let api = workbench.api else { return }
         do {
             let value = try await api.agentUsage(agentId: current.agentID, projectId: nil, profileId: nil, sessionId: current.id, global: false)
             try Task.checkCancellation()
             guard key == usageKey else { return }
             usageRead = (key, value)
-            ModelPanelMemoryCache.shared.saveUsage(withoutUsageSupplement(usage: value) ?? value, for: storeKey)
+            await ModelPanelMemoryCache.shared.saveUsage(withoutUsageSupplement(usage: value) ?? value, for: storeKey)
         } catch { /* Unknown quota does not prevent choosing a model. */ }
     }
 
@@ -480,13 +489,26 @@ struct SessionModelPanel: View {
 
 // MARK: - Catalogs per provider
 
-/// Process-wide in-memory mirror of `ModelCatalogStore` and `ModelUsageStore` so reopening
-/// `NewTaskModelPanel` / `SessionModelPanel` never re-decodes JSON or bridges Kotlin maps on the main thread.
+/// The Kotlin stores decode and rewrite their retained lists. Keep those mutable lists on one actor.
+private actor ModelPanelStorage {
+    private let catalogs = ModelCatalogStore(preferences: createAppPreferences())
+    private let usage = ModelUsageStore(preferences: createAppPreferences())
+
+    func read(usageKeys: [String], includeCatalogs: Bool) -> ([String: NativeBackendCatalogEntry]?, [String: NativeBackendUsage?]) {
+        let figures = Dictionary(uniqueKeysWithValues: usageKeys.map { ($0, usage.load(scope: $0)) })
+        return (includeCatalogs ? catalogs.loadAll() : nil, figures)
+    }
+
+    func saveCatalog(_ entry: NativeBackendCatalogEntry, for key: String) { catalogs.save(scope: key, catalog: entry) }
+    func saveUsage(_ value: NativeBackendUsage, for key: String) { usage.save(scope: key, usage: value) }
+    func invalidateUsage(for key: String) { usage.invalidate(scope: key) }
+}
+
+/// A synchronous snapshot for rendering. Only the panel's loading tasks access storage.
 @MainActor
 private final class ModelPanelMemoryCache {
     static let shared = ModelPanelMemoryCache()
-    private let catalogStore = ModelCatalogStore(preferences: createAppPreferences())
-    private let usageStore = ModelUsageStore(preferences: createAppPreferences())
+    private let storage = ModelPanelStorage()
     private var catalogs: [String: NativeBackendCatalogEntry]?
     private var usages: [String: NativeBackendUsage?] = [:]
 
@@ -501,41 +523,43 @@ private final class ModelPanelMemoryCache {
         usages.removeAll(keepingCapacity: false)
     }
 
-    func catalog(for key: String) -> NativeBackendCatalogEntry? {
-        if catalogs == nil { catalogs = catalogStore.loadAll() }
-        return catalogs?[key]
-    }
-
-    func saveCatalog(_ entry: NativeBackendCatalogEntry, for key: String) {
-        guard entry.available, !entry.models.isEmpty else { return }
-        if catalogs == nil { catalogs = catalogStore.loadAll() }
-        catalogs?[key] = entry
-        catalogStore.save(scope: key, catalog: entry)
-    }
-
-    func usage(for key: String) -> NativeBackendUsage? {
-        if let hit = usages[key] { return hit }
-        let loaded = usageStore.load(scope: key)
+    /// Only the first visit needs the stored snapshot. Never wait for it while drawing a chip.
+    func prepare(usageKeys: [String], includeCatalogs: Bool) async {
         if usages.count > Int(BudgetsKt.MODEL_PICKER_BUDGET_STORED_SCOPES) * 2 {
             usages.removeAll(keepingCapacity: true)
         }
-        usages[key] = loaded
-        return loaded
+        let readCatalogs = includeCatalogs && catalogs == nil
+        let missing = usageKeys.filter { usages[$0] == nil }
+        guard readCatalogs || !missing.isEmpty else { return }
+        let (saved, figures) = await storage.read(usageKeys: missing, includeCatalogs: readCatalogs)
+        guard !Task.isCancelled else { return }
+        if catalogs == nil { catalogs = saved }
+        // A newer response or invalidation can arrive while the disk read is in flight.
+        usages.merge(figures) { current, _ in current }
     }
 
-    func saveUsage(_ usage: NativeBackendUsage, for key: String) {
+    func catalog(for key: String) -> NativeBackendCatalogEntry? { catalogs?[key] }
+
+    func saveCatalog(_ entry: NativeBackendCatalogEntry, for key: String) async {
+        guard entry.available, !entry.models.isEmpty else { return }
+        catalogs?[key] = entry
+        await storage.saveCatalog(entry, for: key)
+    }
+
+    func usage(for key: String) -> NativeBackendUsage? { usages[key] ?? nil }
+
+    func saveUsage(_ usage: NativeBackendUsage, for key: String) async {
         usages[key] = usage
-        usageStore.save(scope: key, usage: usage)
+        await storage.saveUsage(usage, for: key)
     }
 
-    func invalidateUsage(for key: String) {
-        usages.removeValue(forKey: key)
-        usageStore.invalidate(scope: key)
+    func invalidateUsage(for key: String) async {
+        usages[key] = .some(nil)
+        await storage.invalidateUsage(for: key)
     }
 }
 
-/// Each provider's catalog and quota for one agent and project, read one provider after another with
-/// the selected one first. The last quota read shows at once and is replaced by the fresh one.
+/// Provider catalogs and quotas load concurrently within each phase for the selected agent and project.
 @MainActor @Observable final class ProfileCatalogs {
     var catalogs: [String: NativeBackendCatalogEntry] = [:]
     var failures: [String: String] = [:]
@@ -566,9 +590,14 @@ private final class ModelPanelMemoryCache {
 
     func load(workbench: Workbench, agent: String, projectID: String, keys: [String], first: String, scope: ModelUsageScope, serverID: String = "") async {
         loading = true; failures = [:]; catalogs = [:]
+        if self.scope != scope { usages = nil }
         self.scope = scope
-        defer { if !Task.isCancelled { loading = false } }
-        seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID, base: workbench.baseURL.absoluteString)
+        defer { if !Task.isCancelled, self.scope == scope { loading = false } }
+        let base = workbench.baseURL.absoluteString
+        let usageKeys = keys.map { Self.storeKey(agent, projectID, $0, serverID: serverID, base: base) }
+        await ModelPanelMemoryCache.shared.prepare(usageKeys: usageKeys, includeCatalogs: true)
+        guard !Task.isCancelled, self.scope == scope else { return }
+        seedUsage(agent: agent, projectID: projectID, keys: keys, scope: scope, serverID: serverID, base: base)
         guard let api = workbench.apiForServer(serverID) else { for key in keys { failures[key] = String(localized: "未连接服务器", bundle: .riffet) }; return }
         let ordered = keys.contains(first) ? [first] + keys.filter { $0 != first } : keys
         await withTaskGroup(of: (String, Result<NativeBackendCatalogEntry, Error>).self) { group in
@@ -588,7 +617,7 @@ private final class ModelPanelMemoryCache {
                 case let .success(entry):
                     catalogs[key] = entry
                     let storeKey = Self.storeKey(agent, projectID, key, serverID: serverID)
-                    ModelPanelMemoryCache.shared.saveCatalog(entry, for: storeKey)
+                    await ModelPanelMemoryCache.shared.saveCatalog(entry, for: storeKey)
                 case let .failure(error):
                     if !(error is CancellationError) { failures[key] = error.riffetMessage }
                 }
@@ -606,8 +635,9 @@ private final class ModelPanelMemoryCache {
     func refreshUsage(workbench: Workbench, scope: ModelUsageScope, key: String) async {
         guard usages?.scope == scope else { return }
         let storedKey = Self.storeKey(scope.backend, scope.project, key, serverID: scope.linkedServer, base: workbench.baseURL.absoluteString)
-        ModelPanelMemoryCache.shared.invalidateUsage(for: storedKey)
         usages?.values[key] = withoutUsageSupplement(usage: usages?.values[key])
+        await ModelPanelMemoryCache.shared.invalidateUsage(for: storedKey)
+        guard !Task.isCancelled, usages?.scope == scope else { return }
         await loadUsage(workbench: workbench, agent: scope.backend, projectID: scope.project, keys: [key], scope: scope, serverID: scope.linkedServer)
     }
 
@@ -626,7 +656,7 @@ private final class ModelPanelMemoryCache {
                 if Task.isCancelled || usages?.scope != scope { return }
                 guard let value else { continue }
                 usages?.values[key] = value
-                ModelPanelMemoryCache.shared.saveUsage(withoutUsageSupplement(usage: value) ?? value, for: storeKey(key))
+                await ModelPanelMemoryCache.shared.saveUsage(withoutUsageSupplement(usage: value) ?? value, for: storeKey(key))
             }
         }
     }
