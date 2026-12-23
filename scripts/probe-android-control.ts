@@ -398,7 +398,7 @@ try {
   await server.app.listen({ host: '127.0.0.1', port: 0 });
   const address = server.app.server.address();
   if (!address || typeof address === 'string') throw Error('Missing TCP port');
-  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | find <model> <goal> | find-warm <model> | inspect <package> <model> <goal> | task <model|local> <goal> | read <package> <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
+  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | find <model> <goal> | find-warm <model> | journey <model> <goal> | inspect <package> <model> <goal> | task <model|local> <goal> | read <package> <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
   for await (const line of input) {
     const [name, parameter, ...args] = line.trim().split(/\s+/);
     const mode = parameter ?? 'batch';
@@ -406,7 +406,7 @@ try {
     const previous = pendingRoute;
     pendingRoute = undefined;
     if (name === 'quit') break;
-    const find = name === 'find' || name === 'find-warm';
+    const find = name === 'find' || name === 'find-warm' || name === 'journey';
     if (name === 'inspect' || find || name === 'task' || name === 'read' || name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
       const controller = new AbortController();
       currentTask = controller;
@@ -428,7 +428,7 @@ try {
           if (!model) throw Error('Missing lookup model');
           if (name === 'find-warm' && words.length) throw Error('Expected find-warm <model>');
           console.log(JSON.stringify(await findAndroidValue({
-            ...scope, request, model, inspectPackage: name === 'inspect' ? mode : undefined,
+            ...scope, request, model, inspectPackage: name === 'inspect' ? mode : undefined, journey: name === 'journey',
             goal: name === 'find-warm' ? waitForGoal : words.join(' '),
           })));
         } else if (name === 'task') {

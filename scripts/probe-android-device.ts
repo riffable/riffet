@@ -27,7 +27,7 @@ export interface ProbeDevice {
 }
 
 export class DeviceStop extends Error {
-  constructor(readonly code: string, message: string, readonly stoppedAt?: number) { super(message); }
+  constructor(readonly code: string, message: string, readonly stoppedAt?: number, readonly rejectedIn?: string) { super(message); }
 }
 
 function one<T>(items: T[]) {
@@ -80,7 +80,12 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
     if (reply.isError || !result || at !== undefined) {
       const code = (at !== undefined ? result?.steps?.[at]?.code : undefined)
         ?? reply.content?.[0]?.text?.match(/^([A-Z_]+):/)?.[1] ?? 'UNKNOWN_RECEIPT';
-      throw new DeviceStop(code, 'Device stopped or unexpected receipt', at);
+      const step = result?.steps?.[0];
+      const after = result?.observation;
+      const rejectedIn = at === 0 && result?.steps?.length === 1 && step?.ok === false &&
+        step.code === 'SCREEN_CHANGED' && after?.snapshotId && after.snapshotId === result.snapshotId &&
+        after.package === result.package ? after.package : undefined;
+      throw new DeviceStop(code, 'Device stopped or unexpected receipt', at, rejectedIn);
     }
     return result;
   }
@@ -99,8 +104,10 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
   }
 
   // Only entry may switch apps. Later observations must match the selected app.
-  async function enter(pkg: string) {
+  async function enter(pkg: string, previous?: string) {
     const screen = await call('device_observe');
+    if (previous && previous === pkg) return { first: page(pkg, screen), launched: false };
+    if (previous) activeWindow(screen, previous);
     if (!screen.package || screen.package === pkg) return { first: page(pkg, screen), launched: false };
     await launch(pkg);
     return { first: await observe(pkg), launched: true };

@@ -149,3 +149,67 @@ it.each(['launch', 'resume', 'delta', 'withheld', 'bad-base', 'blocked', 'reject
     expect(close).toHaveBeenCalledOnce();
   },
 );
+
+it.each(['recover', 'incomplete', 'mixed', 'withheld', 'takeover', 'stopped'])(
+  'validates the entire journey and only replans an explicitly rejected step (%s)', async scenario => {
+    const close = vi.fn();
+    const first = { intent: 'lookup', subject: 'Timeout', choice: 1, section: 'Display & brightness', labels: ['Auto screen off'] };
+    const second = { intent: scenario === 'mixed' ? 'change' : 'lookup', subject: 'Rotation', choice: 1, labels: ['Auto rotate'] };
+    const decide = vi.fn(async (_path: string | null, prompt: string) => {
+      const query = JSON.parse(prompt);
+      expect(prompt).not.toMatch(/@e|30 seconds|com.android/);
+      if (query.stage === 'plan') return JSON.stringify({ tasks: scenario === 'incomplete' ? [first] : [first, second] });
+      if (snapshots.length) expect(query.trace.at(-1)).toMatchObject({ action: 'rejected', label: 'down' });
+      return JSON.stringify({ ...first, choice: query.list.find((o: { label: string }) => o.label === 'down').choice });
+    });
+    vi.mocked(openVisionModel).mockResolvedValue({ decide, close });
+    let reads = 0;
+    const snapshots: string[] = [];
+    const request: ProbeDevice['request'] = async (name, args) => {
+      const device = { id: 'a' };
+      const act = name === 'device_act';
+      if (act) {
+        expect(args).toMatchObject({ snapshotId: String(reads), steps: [{ action: 'scroll', ref: '@e' + reads }] });
+        snapshots.push(String(reads));
+        if (snapshots.length === 1) return { isError: true, structuredContent: { device, result: {
+          package: settings, snapshotId: 'rejected', stoppedAt: 0,
+          steps: [{ ok: false, code: scenario === 'stopped' ? 'DEVICE_STOPPED' : 'SCREEN_CHANGED' }],
+          observation: scenario === 'withheld' ? undefined : { package: settings, snapshotId: 'rejected' },
+        } } };
+      } else {
+        expect(name).toBe('device_observe');
+        reads++;
+      }
+      const pkg = scenario === 'takeover' && reads === 4 ? 'launcher' : settings;
+      const bounds: [number, number, number, number] = [0, 0, 100, 100];
+      const snapshotId = act ? 'success' : String(reads);
+      const nodes = [
+        { bounds, ref: '@e' + reads, scrollable: true },
+        { bounds, ref: 'toggle', clickable: true },
+        { bounds, ref: 'state', in: 'toggle', text: 'Auto rotate', checked: false },
+        ...(snapshots.length === 2 ? [
+          { bounds, ref: 'row', clickable: true },
+          { bounds, ref: 'label', in: 'row', text: 'Auto screen off', resourceId: 'title' },
+          { bounds, ref: 'value', in: 'row', text: '30 seconds', resourceId: 'summary' },
+        ] : []),
+      ];
+      const screen = { package: pkg, snapshotId, windows: [{ id: 1, active: true, type: 'app', package: pkg, nodes }] };
+      return { structuredContent: { device, result: act
+        ? { package: pkg, snapshotId, steps: [{ ok: true }], observation: screen } : screen } };
+    };
+    const result = await findAndroidValue({ deviceId: 'a', signal: new AbortController().signal,
+      model: 'test', cwd: '.', goal: 'Timeout、Rotation', journey: true, request });
+    expect(close).toHaveBeenCalledOnce();
+    if (scenario === 'recover' || scenario === 'takeover') {
+      expect(snapshots).toEqual(['1', '2']);
+      expect(result).toMatchObject(scenario === 'recover'
+        ? { outcome: 'completed', answers: [{ evidence: { value: '30 seconds' } }, { evidence: { value: 'off' } }] }
+        : { outcome: 'handoff', reason: 'SCREEN_CHANGED', questionIndex: 1, answers: [{ subject: 'Timeout' }] });
+    } else {
+      const attempted = scenario === 'withheld' || scenario === 'stopped';
+      expect(reads).toBe(attempted ? 1 : 0);
+      expect(snapshots).toEqual(attempted ? ['1'] : []);
+      expect(result).toMatchObject({ outcome: 'handoff', answers: [] });
+    }
+  },
+);
