@@ -257,7 +257,11 @@ class RiffetAccessibilityService : AccessibilityService() {
         val clicks = nodeClicks
         val start = SystemClock.uptimeMillis()
         val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-        if (clicked) clicks?.record(start, SystemClock.uptimeMillis() + OWN_TOUCH_GRACE_MILLIS)
+        val end = SystemClock.uptimeMillis()
+        if (clicked) clicks?.record(start, end + OWN_TOUCH_GRACE_MILLIS)
+        if (BuildConfig.BUILD_TYPE == "benchmark") {
+            android.util.Log.i("ControlStep", "clickStartMs=$start clickEndMs=$end accepted=$clicked")
+        }
         return clicked
     }
 
@@ -278,7 +282,7 @@ class RiffetAccessibilityService : AccessibilityService() {
                 val touchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
                 val synthesized = clicks.isOwnTouch(event.deviceId, touchscreen, ownTouches.get() > 0, event.eventTime)
                 if (BuildConfig.BUILD_TYPE == "benchmark") {
-                    android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} virtual=${event.deviceId == 0 && touchscreen} synthesized=$synthesized")
+                    android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} deliveredMs=${SystemClock.uptimeMillis()} virtual=${event.deviceId == 0 && touchscreen} synthesized=$synthesized")
                 }
                 if (!synthesized) {
                     fired = true

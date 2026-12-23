@@ -16,8 +16,10 @@ const denied: Record<string, string> = {
 };
 const plan = { action: 'calculate', field: '亮度', operator: '−', operand: 4 };
 
-it.each(['read', 'calculate', 'changed', 'ambiguous', 'invented', 'window', 'row', ...Object.keys(denied), 'malformed', 'stopped', 'occupied', 'cancel'])(
+it.each(['local', 'local-denied', 'read', 'calculate', 'changed', 'ambiguous', 'invented', 'window', 'row', ...Object.keys(denied), 'malformed', 'stopped', 'occupied', 'cancel'])(
   'binds natural-language decisions to observed evidence and never replays writes (%s)', async scenario => {
+    const local = scenario.startsWith('local');
+    const label = local ? 'Auto screen off' : '亮度';
     const owner = new AbortController();
     const close = vi.fn();
     const decide = vi.fn().mockImplementation(async () => {
@@ -61,8 +63,8 @@ it.each(['read', 'calculate', 'changed', 'ambiguous', 'invented', 'window', 'row
       const nodes = launches
         ? [node('input', writes ? '93-4' : scenario === 'occupied' ? '1' : ''),
           ...(writes ? [node('resultDisplay', '89')] : []), ...[...'93−4'].map(label => node('key', label))]
-        : [node('title', '亮度'), node('title', '亮度', 30),
-          node('summary', scenario === 'changed' && reads > 1 ? '95%' : '93%', 40),
+        : [node('title', label), node('title', label, 30),
+          node('summary', local ? '93 seconds' : scenario === 'changed' && reads > 1 ? '95%' : '93%', 40),
           ...(scenario === 'ambiguous' ? [node('title', '亮度', 60), node('summary', '50%', 70)] : [])];
       return { structuredContent: { device, result: { package: app, snapshotId: String(reads),
         windows: [{ active: true, type: 'app', package: app, id: scenario === 'window' && reads > 1 ? 2 : 1,
@@ -70,16 +72,23 @@ it.each(['read', 'calculate', 'changed', 'ambiguous', 'invented', 'window', 'row
             in: scenario === 'row' && reads > 1 && n.resourceId === 'summary' ? '@e8' : '@e7' })) }] } } };
     };
     const task = runAndroidTask({
-      goal: denied[scenario] ?? (scenario === 'read' ? '亮度显示多少' : goal),
-      cwd: '.', model: 'test', signal: owner.signal, deviceId: 'test', request,
+      goal: local
+        ? (scenario === 'local-denied' ? '不要' : '请') + '用计算器把Auto screen off显示的数字减去 4'
+        : denied[scenario] ?? (scenario === 'read' ? '亮度显示多少' : goal),
+      cwd: '.', model: local ? 'local' : 'test', signal: owner.signal, deviceId: 'test', request,
     });
     if (scenario === 'cancel') await expect(task).rejects.toMatchObject({ name: 'AbortError' });
-    else if (scenario === 'calculate') await expect(task).resolves.toMatchObject({ outcome: 'verified', formula: '93-4', result: '89' });
+    else if (scenario === 'calculate' || scenario === 'local') await expect(task).resolves.toMatchObject({ outcome: 'verified', formula: '93-4', result: '89' });
     else if (scenario === 'read') await expect(task).resolves.toMatchObject({ outcome: 'observed', evidence: { source: 'displayed-summary', value: '93%' } });
     else if (scenario === 'stopped') await expect(task).resolves.toMatchObject({ outcome: 'handoff', reason: 'DEVICE_STOPPED', stoppedAt: 1 });
     else await expect(task).resolves.toMatchObject({ outcome: 'handoff' });
-    expect(launches).toBe(['calculate', 'stopped', 'occupied'].includes(scenario) ? 1 : 0);
-    expect(writes).toBe(['calculate', 'stopped'].includes(scenario) ? 1 : 0);
+    expect(launches).toBe(['local', 'calculate', 'stopped', 'occupied'].includes(scenario) ? 1 : 0);
+    expect(writes).toBe(['local', 'calculate', 'stopped'].includes(scenario) ? 1 : 0);
+    if (local) {
+      expect(decide).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+      return;
+    }
     expect(close).toHaveBeenCalledOnce();
     expect(decide.mock.calls[0]![0]).toBeNull();
     expect(decide.mock.calls[0]![1]).not.toContain('93%');
