@@ -173,7 +173,7 @@ extension ConversationView {
     var interactionOffscreen: Bool {
         guard ready && restored && activeInteraction != nil else { return false }
         if hasNewer { return true }
-        return !followsTail && !approvalVisible
+        return !approvalVisible && (!followsTail || !nearBottom)
     }
 
     func updateFeedback() {

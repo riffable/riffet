@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 // The grouped-list parts every settings, detail and edit page is built from (ios.md §3.2–3.3): the two
-// containers, the row label with its symbol tile, the check row of a choice, the chip row above a list,
+// containers, the row label with its symbol, the check row of a choice, the chip row above a list,
 // the section title and the field inside a group card.
 
 /// The container of every settings page: the white page, grey group cards, rows at least 52 high.
@@ -43,19 +43,19 @@ struct RiffetList: View {
     /// In a panel sheet: no page colour, the sheet's glass shows between the groups (iOS 26).
     private let inSheet: Bool
     private let sidebar: Bool
-    /// Drawn over the page colour, behind the cards and up through the bars: the settings home's cover paper.
-    private let backdrop: AnyView?
+    /// The settings index uses uninterrupted groups; detailed forms retain their row boundaries.
+    private let settingsHome: Bool
     @Environment(\.palette) private var palette
     @Environment(\.riffetPanelSheet) private var panelSheet
     @Environment(\.padLayout) private var padLayout
-    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, sidebar: Bool = false, backdrop: AnyView? = nil, @ViewBuilder content: () -> Content) {
-        self.rowHeight = rowHeight; self.inSheet = inSheet; self.sidebar = sidebar; self.backdrop = backdrop; self.content = AnyView(content())
+    init<Content: View>(rowHeight: CGFloat = RiffetMetrics.settingsRowHeight, inSheet: Bool = false, sidebar: Bool = false, settingsHome: Bool = false, @ViewBuilder content: () -> Content) {
+        self.rowHeight = rowHeight; self.inSheet = inSheet; self.sidebar = sidebar; self.settingsHome = settingsHome; self.content = AnyView(content())
     }
     var body: some View {
         List {
             Group { content }
-                .listRowBackground(sidebar ? palette.groupedRow : palette.bgSubtle)
-                .listRowSeparator(sidebar || padLayout.isTablet && inSheet ? .hidden : .automatic)
+                .listRowBackground(sidebar || settingsHome ? palette.groupedRow : palette.bgSubtle)
+                .listRowSeparator(settingsHome || sidebar || padLayout.isTablet && inSheet ? .hidden : .automatic)
         }
             .listStyle(.insetGrouped)
             .riffetCardCorners()
@@ -65,8 +65,8 @@ struct RiffetList: View {
             // Through the safe area: the system bars are clear, so the page colour runs up behind them.
             .background {
                 if sidebar { palette.bgSidebar.ignoresSafeArea() }
+                else if settingsHome { palette.groupedPage.ignoresSafeArea() }
                 else if !(inSheet || panelSheet) || !glassSheets { palette.bg.ignoresSafeArea() }
-                if let backdrop { backdrop }
             }
             .environment(\.defaultMinListRowHeight, rowHeight)
     }
@@ -223,41 +223,30 @@ extension EnvironmentValues {
 // Sections carry no headers unless the page has several groups of the same kind; footers only say
 // what a reader could not infer (where it is stored, when it takes effect).
 
-/// A row's symbol on a small tile: the page colour on the row's grey, so glyphs of different
-/// optical sizes sit on the same square.
+/// Symbols and brand marks share the same column as the panel icons.
 struct SettingsIcon: View {
     let symbol: String
     @Environment(\.palette) private var palette
-    /// The tile grows with Dynamic Type along with its symbol.
-    @ScaledMetric(relativeTo: .body) private var tile = RiffetMetrics.iconSlot
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.iconTileRadius, style: .continuous)
-        Image(systemName: symbol)
-            .riffetFont(.label)
-            .foregroundStyle(palette.fg2)
-            .frame(width: tile, height: tile)
-            .background(palette.bg, in: shape)
-            .overlay(shape.strokeBorder(palette.lineSoft, lineWidth: 0.5))
-            .accessibilityHidden(true)
+        SettingsGlyphTile {
+            Image(systemName: symbol)
+                .riffetFont(.barTitle, weight: .regular)
+                .foregroundStyle(palette.fg2)
+        }
     }
 }
 
-/// `SettingsIcon`'s tile around a drawn mark (an Agent's or a plugin's icon) instead of a symbol.
 struct SettingsGlyphTile<Content: View>: View {
     @ViewBuilder let content: () -> Content
-    @Environment(\.palette) private var palette
-    @ScaledMetric(relativeTo: .body) private var tile = RiffetMetrics.iconSlot
+    @ScaledMetric(relativeTo: .body) private var slot = RiffetSidePanes.barMark
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.iconTileRadius, style: .continuous)
         content()
-            .frame(width: tile, height: tile)
-            .background(palette.bg, in: shape)
-            .overlay(shape.strokeBorder(palette.lineSoft, lineWidth: 0.5))
+            .frame(width: slot, height: slot)
             .accessibilityHidden(true)
     }
 }
 
-/// A settings row: tile, title, and an optional value on the trailing edge.
+/// A settings row: symbol, title, and an optional value on the trailing edge.
 struct SettingsRowLabel: View {
     let title: String
     var symbol: String?
@@ -327,7 +316,7 @@ struct RiffetSectionTitle: View {
                 Text(figure).monospacedDigit()
             }
         }
-        .riffetFont(.label).foregroundStyle(palette.fg3).textCase(nil)
+        .riffetFont(.caption, weight: .medium).foregroundStyle(palette.fg3).textCase(nil)
     }
 }
 

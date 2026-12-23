@@ -6,10 +6,12 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On iPhone, new sessions keep drafts by project, Team opens on the current member, and session search includes cached messages. Long-press a session to preview it, or jump back to pending approvals while reading. Settings groups servers, team and inbox together.
 - Web provider setup now suggests an editable name and can fetch models before saving. Model menus can show remaining amounts, supplemental balances, and cost multipliers when a provider reports them.
 
 ### Fixes
 
+- On iPhone, opening a team member or session with nested tool output no longer crashes. All four tabs share a bottom bar. The glass effect returns as sessions scroll behind the navigation bar. Team keeps the tabs visible while reading and leaves approval actions out of the message field. In session details, only empty replies collapse. File diffs have a smaller header.
 - The Web terminal opens with less flicker, keeps your exact scroll position when you stop, and moves search and terminal actions into the conversation header so the first line stays visible.
 - Plugin market entries now serve localized `README.<tag>.md` files matching your client language (falling back to `README.md`), and both the plugin overview tab and market dialog hide trailing developer sections while placing plugin action buttons and feature badges above the README.
 - Web provider forms now distinguish local configuration from sign-in for each model source. Sources in the same plugin can report different states.

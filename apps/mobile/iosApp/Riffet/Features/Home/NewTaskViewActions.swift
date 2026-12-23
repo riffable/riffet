@@ -71,14 +71,15 @@ extension NewTaskView {
                      onBrowse: { browsing = true }, onSelectProjectless: sceneLayout ? selectProjectless : nil,
                      projectlessSelected: projectless) {
             projects = false; sceneProjects = false
-            if let picked = $0 { pickedServerID = ""; draft.projectID = picked.id }
+            if let picked = $0 {
+                if sceneLayout { workbench.drafts.selectNewTarget(picked.id, server: workbench.serverOf(picked.id)) }
+                else { draft.projectID = picked.id }
+            }
         }
     }
 
     private func selectProjectless() {
-        guard !hasAttachments, !locked else { return }
-        pickedServerID = activeServerID
-        draft.projectID = ""
+        guard workbench.drafts.selectNewTarget("", server: activeServerID) else { return }
         if AgentID.normalized(draft.backendName) == AgentID.chat {
             resetAgent(to: agent)
         }
@@ -112,13 +113,13 @@ extension NewTaskView {
     }
 
     func openProjects() {
-        guard !hasAttachments, !locked else { return }
+        guard workbench.drafts.canSelectNewTarget else { return }
         endWriting()
         sceneProjects = true
     }
 
     func openServers() {
-        guard homeServerOptions.count > 1, !hasAttachments, !locked else { return }
+        guard homeServerOptions.count > 1, workbench.drafts.canSelectNewTarget else { return }
         endWriting()
         servers = true
     }
@@ -185,19 +186,15 @@ extension NewTaskView {
 
     func selectHomeServer(_ targetID: String) {
         guard targetID != activeServerID else { return }
-        resetAgent(to: nil)
         if projectless {
-            pickedServerID = targetID
+            workbench.drafts.selectNewTarget("", server: targetID)
             return
         }
         if let preferred = HomeServersKt.preferredProjectForServer(list: workbench.list, serverId: targetID) {
-            pickedServerID = ""
-            draft.projectID = preferred.id
+            workbench.drafts.selectNewTarget(preferred.id, server: targetID)
             return
         }
-        pickedServerID = targetID
-        draft.projectID = nil
-        directories = true
+        if workbench.drafts.selectNewTarget(nil, server: targetID) { directories = true }
     }
 
     var citesFiles: Bool { assistant == nil && !projectless && agent != AgentID.chat }
@@ -274,43 +271,40 @@ extension NewTaskView {
     }
 
     func recoverTaskCreation() {
-        PendingTaskRecovery.recover(draft: draft, workbench: workbench, pickedServerID: &pickedServerID)
+        PendingTaskRecovery.recover(draft: draft, key: workbench.drafts.newDraftKey, serverID: activeServerID, store: workbench.store)
+    }
+
+    func discardTaskCreation() {
+        do {
+            if let id = draft.pendingCreationID, let request = try workbench.store.pendingCreation(id: id),
+               !sceneLayout || PendingTaskRecovery.belongs(request, to: draft, key: workbench.drafts.newDraftKey,
+                                                          serverID: activeServerID, hasPointer: true) {
+                try workbench.store.discardPreparedCreation(id: id)
+            }
+            draft.pendingCreationID = nil
+        } catch { draft.error = error.riffetMessage }
     }
 
     var picked: (Result<[ImportedAttachment], Error>) -> Void {
-        guard projectless else { return draft.attachmentReceiver(workbench: workbench, projectID: project?.id) }
-        return { result in
-            switch result {
-            case .success(let files): uploadProjectless(files)
-            case .failure(let error):
-                if projectless && activeServerID.isEmpty { draft.error = error.riffetMessage }
-            }
-        }
-    }
-
-    /// The page owns the in-flight task, and the existing draft owns any staged file after it is saved.
-    func uploadProjectless(_ imports: [ImportedAttachment], retry: ImportedAttachment? = nil) {
-        guard projectless, activeServerID.isEmpty, !locked, !uploading, workbench.api != nil,
-              AppModel.shared.workbench === workbench else {
-            imports.forEach { $0.removeLocalCopy() }
-            return
-        }
-        projectlessUpload = ProjectlessAttachmentUploader.start(
-            imports: imports,
-            retry: retry,
-            draft: draft,
-            workbench: workbench,
-            onFinish: { projectlessUpload = nil }
-        )
+        draft.attachmentReceiver(workbench: workbench, projectID: project?.id,
+                                 projectless: projectless && activeServerID.isEmpty && workbench.api != nil)
     }
 
     func start() async {
-        guard !sending, serverUnavailableReason == nil else { return }
-        sending = true; draft.error = nil
-        defer { sending = false }
+        let draft = self.draft
+        guard !draft.creating, serverUnavailableReason == nil else { return }
+        draft.creating = true; draft.error = nil
+        defer { draft.creating = false }
         do {
             let request: PendingSessionCreation
-            if let id = draft.pendingCreationID, let saved = try workbench.store.pendingCreation(id: id) {
+            if let id = draft.pendingCreationID {
+                guard let saved = try workbench.store.pendingCreation(id: id),
+                      !sceneLayout || PendingTaskRecovery.belongs(saved, to: draft, key: workbench.drafts.newDraftKey,
+                                                                 serverID: activeServerID, hasPointer: true),
+                      saved.body.projectId == nil || workbench.serverOf(saved.body.projectId) == (saved.targetServerId ?? "") else {
+                    draft.error = String(localized: "任务可能已创建，请先查看会话列表", bundle: .riffet)
+                    return
+                }
                 request = saved
             } else {
                 guard (project != nil || projectless), draft.canSend, !uploading, let catalog, catalog.available else { return }
@@ -334,10 +328,10 @@ extension NewTaskView {
                     pickedTools
                 }
                 let disabledExtensions = extensions != nil && !extensionsOff.isEmpty ? extensionsOff : nil
-                if projectless {
+                if sceneLayout && agent != AgentID.chat {
                     draft.save()
-                    request = try await workbench.store.prepareDraftCreation(draftId: "new", serverId: activeServerID,
-                        agentMemberId: nil, projectId: nil, prompt: draft.text, attachments: draft.attachments,
+                    request = try await workbench.store.prepareDraftCreation(draftId: workbench.drafts.newDraftKey, serverId: activeServerID,
+                        agentMemberId: nil, projectId: project?.id, prompt: draft.text, attachments: draft.attachments,
                         backendId: AgentID.builtin(agent), backendProfileId: draft.profileID, model: draft.model,
                         mode: choice.mode, approval: choice.approval, context: draft.references, agentId: agent,
                         toolGroups: submitToolGroups, extensionsOff: disabledExtensions)
@@ -355,10 +349,16 @@ extension NewTaskView {
             catch { prewarm.sendFailed(); throw error }
             let input = request.body.initialMessage
             let ids = Set(input?.attachments?.map(\.id) ?? [])
+            let submittedReferences = draft.references.filter { reference in
+                if reference.kind == "session" {
+                    return input?.references?.contains { $0.sessionId == reference.sessionId && $0.fromRunId == reference.fromRunId } == true
+                }
+                return input?.context?.contains(reference) == true
+            }
             draft.mode = nil
             draft.approval = nil
-            draft.clear(sentText: input?.text ?? "", sentAttachments: draft.attachments.filter { ids.contains($0.id) }, sentReferences: draft.references)
-            draft.save()
+            draft.clear(sentText: input?.text ?? "", sentAttachments: draft.attachments.filter { ids.contains($0.id) },
+                        sentReferences: submittedReferences)
             try workbench.store.acknowledgePreparedCreation(id: request.id)
             draft.pendingCreationID = nil
             endWriting()

@@ -267,6 +267,17 @@ struct InteractionCardView: View {
                 Text(message).riffetFont(isQuestion ? .label : .monoSmall, weight: .regular).lineLimit(3)
                     .foregroundStyle(palette.fg3)
             }
+            if !readOnly, shown.kind == .permission, let sessionID,
+               let session = workbench.listedSession(sessionID) ?? (workbench.selected?.id == sessionID ? workbench.selected : nil) {
+                let project = workbench.project(session.projectId)?.name
+                let server = workbench.serverOf(sessionID).isEmpty
+                    ? HomeServersKt.selfServerName(list: workbench.homeList)
+                    : workbench.serverBadge(for: sessionID)?.alias
+                let scope = [project, server].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                if !scope.isEmpty {
+                    Text(verbatim: scope).riffetFont(.caption).foregroundStyle(palette.fg2).lineLimit(2)
+                }
+            }
             if readOnly, let result {
                 Text(result).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).lineLimit(2)
             }
@@ -312,7 +323,7 @@ struct InteractionCardView: View {
                 submissionActions
             }
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { summaryButtons; quickApproval }
+                HStack(spacing: RiffetMetrics.floatingGap) { summaryButtons; quickApproval }
                 VStack(alignment: .leading, spacing: 8) { summaryButtons; quickApproval }
             }
             if !readOnly, !sending, card.frozen || card.notice != nil || card.error != nil || localNotice != nil || localError != nil || expired {
@@ -346,7 +357,8 @@ struct InteractionCardView: View {
 
     @ViewBuilder
     private var summaryButtons: some View {
-        Button("详情") { showingDetails = true }.buttonStyle(.borderless).frame(minHeight: 44)
+        Button("详情") { showingDetails = true }.buttonStyle(.borderless).frame(minHeight: RiffetMetrics.hitTarget)
+        if !readOnly && shown.kind == .permission && !selectsOptions { Spacer(minLength: 0) }
         if !inline, !readOnly, let action = shown.actions.first(where: refuses) {
             Button { submit(action.id) } label: { InteractionButtonLabel(text: action.id == "cancel" ? String(localized: "取消", bundle: .riffet) : String(localized: "拒绝", bundle: .riffet), running: inFlightAction == action.id) }
                 .buttonStyle(.bordered).disabled(!connected || busy)

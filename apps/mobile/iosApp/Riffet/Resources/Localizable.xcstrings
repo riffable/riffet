@@ -1,6 +1,13 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "全部状态" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "All statuses" } } } },
+    "工作环境" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspace" } } } },
+    "无法搜索本机消息" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t search messages on this device" } } } },
+    "消息 · 本机缓存" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Messages · On this device" } } } },
+    "在此项目新建" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "New session in this project" } } } },
+    "查看请求" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "View request" } } } },
+    "查看审批" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "View approval" } } } },
     "正在取消分享…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Stopping sharing…" } } } },
     "正在发布…" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Publishing…" } } } },
     "1–200 次" : {

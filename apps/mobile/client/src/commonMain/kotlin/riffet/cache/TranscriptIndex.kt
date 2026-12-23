@@ -48,6 +48,11 @@ interface TranscriptIndex {
     fun close()
 }
 
+/** Indexes that can restrict a query to a set of eligible sessions before applying its limit. */
+interface ScopedTranscriptIndex : TranscriptIndex {
+    fun searchInSessions(query: String, limit: Int, sessionIds: Set<String>): List<IndexHit>
+}
+
 /** This host's index; Android uses SQLite, iOS uses durable device files, desktop rebuilds in memory. */
 expect fun createTranscriptIndex(serverUrl: String): TranscriptIndex
 
@@ -147,7 +152,7 @@ private fun isCjk(char: Char): Boolean =
 private const val SNIPPET_RADIUS = 24
 
 /** An index in memory: hosts without SQLite, and tests. Matching is by substring of every term. */
-class MemoryTranscriptIndex : TranscriptIndex {
+class MemoryTranscriptIndex : ScopedTranscriptIndex {
     private val entries = mutableMapOf<String, List<IndexEntry>>()
 
     private val versions = mutableMapOf<String, String>()
@@ -177,10 +182,16 @@ class MemoryTranscriptIndex : TranscriptIndex {
 
     override fun sessions(): Set<String> = entries.keys.toSet()
 
-    override fun search(query: String, limit: Int, sessionId: String?): List<IndexHit> {
+    override fun search(query: String, limit: Int, sessionId: String?): List<IndexHit> =
+        searchMatches(query, limit, sessionId?.let { setOf(it) })
+
+    override fun searchInSessions(query: String, limit: Int, sessionIds: Set<String>): List<IndexHit> =
+        searchMatches(query, limit, sessionIds)
+
+    private fun searchMatches(query: String, limit: Int, sessionIds: Set<String>?): List<IndexHit> {
         val terms = queryTerms(query).map { it.lowercase() }
         if (terms.isEmpty()) return emptyList()
-        return entries.filterKeys { sessionId == null || it == sessionId }.flatMap { (sessionId, list) ->
+        return entries.filterKeys { sessionIds == null || it in sessionIds }.flatMap { (sessionId, list) ->
             list.filter { entry -> entry.text.lowercase().let { text -> terms.all { it in text } } }.map { sessionId to it }
         }
             .sortedByDescending { (_, entry) -> entry.createdAt }

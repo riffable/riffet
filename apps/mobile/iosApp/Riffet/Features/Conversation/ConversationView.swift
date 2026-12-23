@@ -10,7 +10,7 @@ struct ConversationView: View {
     var assistant: AssistantSetup? = nil
     /// Set for a team member's main conversation: its avatar and name stand in the title.
     var member: AgentMember? = nil
-    /// Set on the phone's 团队 tab (mobile.md §9.12): stacked avatars sit in the leading slot and the title stands
+    /// Set on the phone's 团队 tab (mobile.md §9.12): the current avatar sits in the leading slot and the title stands
     /// in the principal slot, ⓘ opens the details, and the ⋯ menu is left to the details' head.
     var teamAvatars: AnyView? = nil
     var teamTitle: AnyView? = nil
@@ -88,7 +88,9 @@ struct ConversationView: View {
     @State private var toolPresentations = ConversationToolPresentationMemo()
     @State private var presence = PagePresence()
     @State private var selection: ConversationSelection?
-    @State var composerFocus = 0
+    @State var composerFocusRequest = 0
+    @FocusState var composerFocused: Bool
+    @Environment(\.phoneHomeTabs) private var fallbackTabs
     @State var renaming = false
     @State var renameTitle = ""
     /// The bare local slash queries (/help /skills /mcp /usage /permissions) shown as sheets.
@@ -155,6 +157,9 @@ struct ConversationView: View {
                 ContentUnavailableView { Label("无法打开会话", systemImage: "exclamationmark.bubble") } description: { Text(AppModel.connectionMessage(error)) } actions: { Button("重试") { Task { await workbench.open(sessionID: sessionID) } } }
             } else { ProgressView() }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if teamTitle != nil && session == nil { fallbackTabs?.standalone(on: palette.bg) }
+        }
         .modifier(ComposerToastClearance(height: composerHeight, floatingAbove: floatingAboveHeight)).environment(\.agentServer, workbench.serverOf(sessionID)) // its server names its Agent
         .onAppear {
             presence.shown = true
@@ -215,7 +220,11 @@ struct ConversationView: View {
                             workbench.loadNewer()
                         }
                     },
-                    onBeginDragging: { userScrolled = true; followsTail = false },
+                    onBeginDragging: {
+                        userScrolled = true
+                        followsTail = false
+                        if !padLayout.isTablet && !draft.hasNonBlankText { composerFocused = false }
+                    },
                     onEndDragging: { followsTail = $0 },
                     onReady: { observeInteraction(); restore() },
                     onScrollInteraction: { workbench.setTranscriptScrolling($0, sessionID: sessionID, owner: probe) },
@@ -710,7 +719,7 @@ struct ConversationView: View {
             .components(separatedBy: "\n").map { $0.isEmpty ? ">" : "> " + $0 }.joined(separator: "\n")
         let current = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         draft.text = (current.isEmpty ? "" : draft.text + "\n\n") + quoted + "\n\n"
-        composerFocus += 1
+        composerFocusRequest += 1
     }
     private var olderPageKey: String? {
         historyPrefetch.next(firstKey: rows.first?.key, canLoad: ready && workbench.visibleSessionID == sessionID

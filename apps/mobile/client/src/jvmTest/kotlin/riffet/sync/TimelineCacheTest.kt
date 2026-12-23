@@ -174,6 +174,23 @@ class TimelineCacheTest {
     }
 
     @Test
+    fun scopedSearchAppliesTheResultLimitAfterFiltering(): Unit = runBlocking {
+        val cache = TimelineCache(files, url, io = EmptyCoroutineContext, index = FileTranscriptIndex(files, url))
+        val ids = listOf("eligible-old", "eligible-new", "outside")
+        for ((index, id) in ids.withIndex()) {
+            val seq = index + 1L
+            val message = decoded(row("answer", seq, seq, "common text"))
+            cache.save(TimelineSnapshot(id, generation = "g", lastSeq = seq, hasBefore = false, rows = listOf(message)))
+        }
+        cache.indexPending()
+        assertEquals("outside", cache.search("common", limit = 1).single().sessionId)
+        val hit = cache.searchInSessions("common", setOf("eligible-old", "eligible-new"), limit = 1).single()
+        assertEquals("eligible-new", hit.sessionId)
+        assertEquals(2L, hit.sequence)
+        assertTrue(cache.searchInSessions("common", emptySet()).isEmpty())
+    }
+
+    @Test
     fun multibyteLogWritesAndAppendsCountUtf8Bytes(): Unit = runBlocking {
         val cache = cache()
         for (seq in 1L..2L) {

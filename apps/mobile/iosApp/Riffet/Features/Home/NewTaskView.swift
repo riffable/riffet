@@ -22,15 +22,12 @@ struct NewTaskView: View {
     @State var servers = false
     @State var browsing = false
     @State var directories = false
-    /// Linked server explicitly picked while it has no registered projects yet (`""` is entry).
-    @State var pickedServerID = ""
     /// 跳过 on the setup card's project step: the composer returns without a project.
     @State private var setupSkipped = false
     /// The model chip's picker panel.
     @State var modelPanel = false
     @State var files = false
     @State var photos = false
-    @State var projectlessUpload: Task<Void, Never>?
     /// The `/` or `@` token being typed: its menu docks above the card, as in a conversation.
     @State var menu: ComposerMenuToken?
     @State var slash = ComposerSlashCatalog()
@@ -38,7 +35,7 @@ struct NewTaskView: View {
     @State var loadedCatalog: (key: String, entry: NativeBackendCatalogEntry)?
     @State var loadingCatalog = false
     @State var catalogError: String?
-    @State var sending = false
+    var sending: Bool { draft.creating }
     @State private var discardPending = false
     @State var toolDevices = ToolDevices()
     @State private var toolsCache = RememberedToolsCache()
@@ -49,6 +46,7 @@ struct NewTaskView: View {
     /// A warm CLI held for this page's choice while it is open; a send hands it to the new conversation.
     @State var prewarm = PrewarmLease()
     @State private var pageVisible = false
+    @Environment(\.phoneHomeTabs) private var phoneTabs
     @FocusState private var writing: Bool
     @State private var voice = ComposerVoice()
     /// The new-session page's fold (mobile.md §9.13): the keyboard's travel.
@@ -86,21 +84,26 @@ struct NewTaskView: View {
     private var markHidden: Bool { writing || compact }
     /// The quick-chat project, whose sessions are not tasks: a pending creation in it is not this page's.
     /// The assistant keeps its own draft, apart from the task's.
-    var draft: MessageDraft { workbench.drafts.draft(member.map { "member." + $0.id } ?? (assistant != nil ? "assistant" : "new")) }
+    var draft: MessageDraft {
+        if let member { return workbench.drafts.draft("member." + member.id) }
+        return assistant == nil ? workbench.drafts.newTask : workbench.drafts.draft("assistant")
+    }
+    private var mergedTabs: RiffetHomeTabs? {
+        sceneLayout || (member != nil && pageContent != nil) ? phoneTabs : nil
+    }
     // The draft already persists its target. An empty value is an explicit projectless choice;
     // nil is the initial state before the user has chosen a target. Only real project IDs reach APIs.
     var projectless: Bool { sceneLayout && draft.projectID == "" }
     var canAttach: Bool { project != nil || (projectless && activeServerID.isEmpty) }
-    var uploading: Bool { draft.uploading || projectlessUpload != nil }
+    var uploading: Bool { draft.uploading }
     var homeServerOptions: [HomeServerOption] {
         assistant == nil && member == nil ? workbench.homeServerOptions : []
     }
     var activeServerID: String {
-        if projectless { return pickedServerID }
-        guard !homeServerOptions.isEmpty else { return "" }
-        if !pickedServerID.isEmpty, homeServerOptions.contains(where: { $0.id == pickedServerID && $0.usable }) {
-            return pickedServerID
+        if projectless || (sceneLayout && draft.projectID == nil) {
+            return workbench.drafts.newTaskServer
         }
+        guard !homeServerOptions.isEmpty else { return "" }
         if let id = draft.projectID, let found = workbench.projects.first(where: { $0.id == id }) {
             return workbench.serverOf(found.id)
         }
@@ -233,12 +236,14 @@ struct NewTaskView: View {
         presentedBody
         .focusedSceneValue(\.workbenchSend, canStart && !voice.dictating ? { Task { await start() } } : nil)
         .task {
-            if sceneLayout { recoverTaskCreation() }
             if draft.backendName == nil { draft.backendName = agent }
             // Project and model are choices the user makes before opening the keyboard.
         }
         .task(id: activeServerID) {
             if !activeServerID.isEmpty { await workbench.loadRemoteConfig(serverID: activeServerID) }
+        }
+        .task(id: ObjectIdentifier(draft)) {
+            if sceneLayout { recoverTaskCreation() }
         }
         .task(id: contextKey) { await loadCatalog() }
         .modifier(ComposerSlashLoader(key: slashKey, draft: draft, token: menu, slash: $slash) {
@@ -246,8 +251,11 @@ struct NewTaskView: View {
             return try await api.agentSlashCatalog(agentId: agent, projectId: project?.id, profileId: draft.profileID, sessionId: nil, global: project == nil)
         })
         .task(id: RunningKey(list: HeldIdentity(workbench.homeListPresentation), project: sceneLayout ? project?.id : nil, serverID: activeServerID)) { await countRunning() }
-        .onChange(of: draft.projectID) { _, id in
-            if !pickedServerID.isEmpty, let id, !id.isEmpty, workbench.serverOf(id) == pickedServerID { pickedServerID = "" }
+        .onChange(of: ObjectIdentifier(draft)) { _, _ in
+            if sceneLayout {
+                menu = nil
+                extensionsOff = []
+            }
         }
         // Conversation options can update the remembered servers while this page is away.
         .onAppear {
@@ -259,7 +267,7 @@ struct NewTaskView: View {
         .onChange(of: prewarmBody) { _, body in
             if pageVisible && scenePhase == .active { prewarm.hold(api: workbench.api, body: body) } else { prewarm.close() }
         }
-        .onDisappear { pageVisible = false; projectlessUpload?.cancel(); draft.cancelUploads(); prewarm.close(); voice.teardown() }
+        .onDisappear { pageVisible = false; draft.cancelUploads(); prewarm.close(); voice.teardown() }
         .onChange(of: writing) { _, now in
             if now, voice.mode { voice.setMode(false) }
             if !now { draft.dropBlankText() }
@@ -270,7 +278,7 @@ struct NewTaskView: View {
             if pageVisible && phase == .active { prewarm.hold(api: workbench.api, body: prewarmBody) } else { prewarm.close() }
         }
         .onChange(of: project?.id, initial: true) { previous, id in
-            if previous != id { draft.cancelUploads() }
+            if previous != id && !sceneLayout { draft.cancelUploads() }
             if assistant != nil, let id, draft.projectID != id { draft.projectID = id }
         }
         .onChange(of: extensionsKey) { _, _ in extensionsOff = [] }
@@ -282,7 +290,7 @@ struct NewTaskView: View {
     }
 
     private var presentedBody: some View {
-        @Bindable var draft = draft
+        let draft = draft
         return pageBody.riffetTypeBoundary()
         .navigationTitle(member != nil ? "" : assistant != nil ? String(localized: "个人助理", bundle: .riffet) : String(localized: "新会话", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -337,7 +345,10 @@ struct NewTaskView: View {
             }
         }
         .sheet(isPresented: $directories) {
-            ProjectPicker(workbench: workbench, selection: $draft.projectID, serverID: activeServerID, serverName: activeServer?.isSelf == false ? activeServer?.name : nil)
+            ProjectPicker(workbench: workbench, selection: Binding(get: { draft.projectID }, set: { id in
+                if sceneLayout { workbench.drafts.selectNewTarget(id, server: activeServerID) }
+                else { draft.projectID = id }
+            }), serverID: activeServerID, serverName: activeServer?.isSelf == false ? activeServer?.name : nil)
         }
         .sheet(isPresented: $importing) { ExternalSessionPicker(workbench: workbench, projectID: importAll ? nil : project?.id, open: onOpenSession) }
         .sheet(isPresented: $plusOpen, onDismiss: runPlusPending) {
@@ -369,9 +380,8 @@ struct NewTaskView: View {
         }
         .sheet(isPresented: $panelOpen, onDismiss: runPanelPending) {
             WorkbenchPanel(workbench: workbench, startIn: { id in
-                guard !hasAttachments, !locked else { return }
-                pickedServerID = ""; draft.projectID = id
-            }, after: { panelPending = $0 }, projectLocked: hasAttachments || locked)
+                workbench.drafts.selectNewTarget(id, server: workbench.serverOf(id))
+            }, after: { panelPending = $0 }, projectLocked: !workbench.drafts.canSelectNewTarget)
         }
         .sheet(isPresented: $downloadsOpen, onDismiss: { downloaded = downloadedPending; downloadedPending = nil }) { DocumentAttachmentPicker { result in
             if case let .success(files) = result { downloadedPending = files.first; files.dropFirst().forEach { $0.removeLocalCopy() } }
@@ -388,10 +398,7 @@ struct NewTaskView: View {
         .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); photos = false } }
         .attachmentDrop(enabled: canAttach && !locked && !uploading, allowLargeFiles: agent != AgentID.chat, picked)
         .confirmationDialog("停止跟踪这次提交？", isPresented: $discardPending, titleVisibility: .visible) {
-            Button("停止跟踪", role: .destructive) {
-                do { if let id = draft.pendingCreationID { try workbench.store.discardPreparedCreation(id: id) }; draft.pendingCreationID = nil }
-                catch { draft.error = error.riffetMessage }
-            }
+            Button("停止跟踪", role: .destructive, action: discardTaskCreation)
         } message: { Text("任务可能已创建，请先查看会话列表") }
     }
     private var hasNotes: Bool {
@@ -428,7 +435,7 @@ struct NewTaskView: View {
                         cardSlot.riffetTypeBoundary()
                         notes.riffetTypeBoundary()
                     }
-                    .padding(.horizontal, RiffetMetrics.pageInset).padding(.bottom, RiffetMetrics.floatingGap)
+                    .riffetHomeDockInsets()
                 }
         } else {
             ZStack {
@@ -478,6 +485,14 @@ struct NewTaskView: View {
     /// The setup card stands in the composer's place while there is no Agent or no project (patterns.md §1.5).
     var setupShown: Bool { assistant == nil && !projectless && ConnectedSetupCard.needed(workbench, skipped: setupSkipped) }
     @ViewBuilder private var cardSlot: some View {
+        if let mergedTabs {
+            RiffetHomeDock(tabs: mergedTabs, writing: writing || voice.handsFree) { cardContent }
+        } else {
+            cardContent
+        }
+    }
+
+    @ViewBuilder private var cardContent: some View {
         if setupShown {
             ConnectedSetupCard(workbench: workbench, pickProject: { writing = false; projects = true },
                                skip: { withAnimation(RiffetMotion.unlessReduced(RiffetMotion.spatial, reduceMotion)) { setupSkipped = true } })
@@ -557,8 +572,8 @@ struct NewTaskView: View {
         }
         // On the new-session page the composer is the raised card over the page, with the floating shadow in light
         // (Android's hero composer under the Riffet style); a member's and the assistant's page keep the card fill.
-        .background(sceneLayout ? palette.bgElevated : palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
-        .riffetFloatingShadow(visible: sceneLayout && scheme == .light)
+        .background(mergedTabs != nil ? Color.clear : (sceneLayout ? palette.bgElevated : palette.bgSubtle), in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        .riffetFloatingShadow(visible: mergedTabs == nil && sceneLayout && scheme == .light)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
 
@@ -610,7 +625,7 @@ struct NewTaskView: View {
                 .riffetAdaptivePicker(isPresented: $servers) {
                     ServerPickerSheet(options: homeServerOptions, selectedID: activeServerID) { selectHomeServer($0) }
                 }
-                .disabled(hasAttachments || locked)
+                .disabled(!workbench.drafts.canSelectNewTarget)
                 .accessibilityLabel(String(localized: "服务器", bundle: .riffet))
                 .accessibilityIdentifier("newTaskServer")
             }
@@ -623,7 +638,7 @@ struct NewTaskView: View {
                     .padding(.horizontal, RiffetMetrics.floatingGap / 2).frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
                 }
                 .buttonStyle(RiffetDimPressStyle())
-                .disabled(locked).accessibilityLabel("选择目录").accessibilityIdentifier("newTaskProject")
+                .disabled(!workbench.drafts.canSelectNewTarget).accessibilityLabel("选择目录").accessibilityIdentifier("newTaskProject")
             } else {
                 Button { writing = false; projects = true } label: {
                     HStack(spacing: 6) {
@@ -634,7 +649,8 @@ struct NewTaskView: View {
                 }
                 .buttonStyle(RiffetDimPressStyle())
                 .riffetAdaptivePicker(isPresented: $projects, onDismiss: finishProjectBrowse) { projectChoices }
-                .disabled(hasAttachments || locked).accessibilityLabel("项目").accessibilityIdentifier("newTaskProject")
+                .disabled(sceneLayout ? !workbench.drafts.canSelectNewTarget : hasAttachments || locked)
+                .accessibilityLabel("项目").accessibilityIdentifier("newTaskProject")
             }
             if !padLayout.isTablet { Spacer(minLength: 8) }
         }.buttonStyle(RiffetDimPressStyle())
@@ -704,11 +720,11 @@ struct NewTaskView: View {
                         NewTaskProjectlessFileChip(
                             file: file,
                             uploading: uploading,
-                            onRetry: { uploadProjectless([], retry: file) },
-                            onRemove: {
-                                projectlessUpload?.cancel()
-                                draft.removePending(file.id)
-                            }
+                            onRetry: {
+                                guard activeServerID.isEmpty else { return }
+                                Task { await draft.retry(file, workbench: workbench, projectID: nil) }
+                            },
+                            onRemove: { draft.removePending(file.id) }
                         )
                     } else {
                         PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: project?.id)

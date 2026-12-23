@@ -84,6 +84,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         let id = UUID()
         let target: String?
         let anchor: Anchor
+        var animated = false
     }
 
     let rows: [Row]
@@ -274,8 +275,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             dismissTap.cancelsTouchesInView = false
             dismissTap.delegate = self
             collection.addGestureRecognizer(dismissTap)
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillShow), name: UIResponder.keyboardWillShowNotification, object: nil)
-            NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillHide), name: UIResponder.keyboardWillHideNotification, object: nil)
             // The safe area reserves room for the bars and composer. The list scrolls under them.
             collection.contentInsetAdjustmentBehavior = .automatic
             // The navigation bar's scroll edge effect stays on the top (ios.md §2.3); the composer floats on its own
@@ -537,6 +536,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             if resumedTail && !isInteracting { detachedByUser = false; heldRow = nil }
             let requestChanged = value.request != nil && value.request?.id != lastRequestID
             if let request = value.request, request.id != lastRequestID {
+                if collection?.isScrollAnimating == true { collection.stopScrollingAndZooming() }
                 lastRequestID = request.id
                 pendingRequest = request
                 pendingAlignment = nil
@@ -571,23 +571,20 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             }
         }
 
-        /// Only the composer (or an inline interaction field) raises the keyboard; transcript text is read-only.
-        private var keyboardVisible = false
         private var tapBegan: TimeInterval = 0
-        @objc private func keyboardWillShow() { keyboardVisible = true }
-        @objc private func keyboardWillHide() { keyboardVisible = false }
-        /// A long press selects text, so only a short tap counts.
+        /// With a hardware keyboard, the field can be focused without a keyboard notification.
+        /// Ignore long presses and leave selection handles and inline editors alone.
         @objc private func dismissKeyboard(_ recognizer: UITapGestureRecognizer) {
-            guard keyboardVisible, ProcessInfo.processInfo.systemUptime - tapBegan < 0.35 else { return }
+            guard ProcessInfo.processInfo.systemUptime - tapBegan < 0.35 else { return }
             let point = recognizer.location(in: collection)
-            if let hit = collection.hitTest(point, with: nil), Self.isEditableInput(hit, inside: collection) { return }
+            if let hit = collection.hitTest(point, with: nil), Self.isTextInteraction(hit, inside: collection) { return }
             collection.window?.endEditing(true)
         }
-        private static func isEditableInput(_ view: UIView, inside root: UIView) -> Bool {
+        private static func isTextInteraction(_ view: UIView, inside root: UIView) -> Bool {
             var cursor: UIView? = view
             while let current = cursor, current !== root {
                 if current is UITextField { return true }
-                if let textView = current as? UITextView, textView.isEditable { return true }
+                if let textView = current as? UITextView, textView.isEditable || textView.isFirstResponder { return true }
                 cursor = current.superview
             }
             return false
@@ -847,7 +844,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     readingAnchor = nil
                     restoredAnchor = restore(anchor)
                 }
-                if !isInteracting {
+                if !isInteracting && !collection.isScrollAnimating {
                     if let alignment = pendingAlignment {
                         pendingAlignment = nil
                         align(alignment)
@@ -855,7 +852,12 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                         if request.target.map({ dataSource.indexPath(for: $0) != nil }) ?? true {
                             pendingRequest = nil
                             initiallyPositioned = true
-                            startAlignment(Alignment(target: request.target, anchor: request.anchor))
+                            if request.animated, request.target == nil, !UIAccessibility.isReduceMotionEnabled,
+                               maximumOffset - collection.contentOffset.y > 1 {
+                                collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: maximumOffset), animated: true)
+                            } else {
+                                startAlignment(Alignment(target: request.target, anchor: request.anchor))
+                            }
                         }
                     } else if let held = heldRow {
                         // Restored on every pass, not only after a snapshot: a row above settling to its
@@ -1011,8 +1013,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     width: collection.bounds.width,
                     height: readableHeight
                 )
-                let intersection = frame.intersection(readable)
-                approvalVisible = !intersection.isNull && intersection.height >= min(frame.height * 0.15, 24)
+                // The actions are at the bottom. Seeing only the title must not hide the shortcut.
+                let controls = min(frame.height, RiffetMetrics.hitTarget)
+                approvalVisible = frame.maxY <= readable.maxY && frame.maxY - controls >= readable.minY
             }
             // Not before the first positioning or while a prepended page is still awaiting anchor restoration.
             let settled = initiallyPositioned && pendingRequest == nil && pendingAlignment == nil
@@ -1077,6 +1080,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             if !applyingSnapshot { queuePosition() }
         }
         func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { readingAnchor = nil; heldRow = nil; findCell = nil; return true }
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            collection.setNeedsLayout()
+            queuePosition()
+        }
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             setScrollInteraction(true)
             detachedByUser = true

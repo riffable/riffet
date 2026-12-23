@@ -2,8 +2,8 @@ import SwiftUI
 import RiffetKit
 
 /// The 团队 tab's root on the phone (mobile.md §9.12): the conversation of the member it rests on, under the team's bar.
-/// That is the member last opened on this device for this server, else the default one. A continuous member shows its
-/// main conversation; a fresh one its picked topic, else its newest. Without a conversation the member's composer
+/// That is the member last opened on this device for this server, else the default one. The picked topic or the
+/// newest conversation appears at the root. Without a conversation the member's composer
 /// stands in its place and its first message becomes the conversation here, without a push. The tablet keeps the list
 /// of members and their pages (`TeamRootView`).
 struct TeamTab: View {
@@ -15,8 +15,8 @@ struct TeamTab: View {
     /// The conversation opened for what waits in it, its question brought into view.
     @State private var attention: String?
     @State private var membersOpen = false
-    /// What a choice in the members sheet does once the sheet has gone.
-    @State private var afterMembers: (() -> Void)?
+    /// A member or topic choice is applied after its sheet has gone.
+    @State private var afterPicker: (() -> Void)?
     @State private var topicsOpen = false
     @State private var detailsOpen = false
     @State private var creating = false
@@ -89,7 +89,7 @@ struct TeamTab: View {
                 .navigationTitle(String(localized: "团队", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
             }
         }
-        .background(TabBarVisibility(hidden: false))
+        .modifier(RiffetTabRoot(showsNavigation: resolved == nil))
         .environment(\.teamNavigator, refreshedRootNavigator)
         // A topic is its member's: another member's never shows here.
         .onChange(of: resolved?.id) { _, id in if topic.owner != id { topic = TeamTopicState() } }
@@ -111,26 +111,27 @@ struct TeamTab: View {
         let setup = setups.of(member)
         let topics = derived.topics(member)
         let shown = rootID(member, topics: topics)
-        let topicLine: TeamTopicLine? = (!topics.isEmpty || shown != nil) ? TeamTopicLine(
-            label: shown.flatMap { workbench.listedSession($0)?.shownTitle }.flatMap { $0.isEmpty ? nil : $0 } ?? String(localized: "新话题", bundle: .riffet),
-            pickable: true) : nil
+        let topicLine = (!topics.isEmpty || shown != nil)
+            ? shown.flatMap { workbench.listedSession($0)?.shownTitle }.flatMap { $0.isEmpty ? nil : $0 }
+                ?? String(localized: "新话题", bundle: .riffet)
+            : nil
         let othersWaiting = workbench.listPresentation.hasOtherWaitingMember(memberId: member.id)
-        let barState = TeamBarState(current: member, members: members, waiting: othersWaiting, topic: topicLine)
-        let avatars = bar.avatarsView(workbench)
+        let barState = TeamBarState(current: member, waiting: othersWaiting, topic: topicLine)
+        let avatar = bar.avatarView(workbench)
         let title = bar.titleView()
         return Group {
             if let shown {
                 // A member of a project works in code like any conversation there; the others have the assistant's restrictions.
                 ConversationView(workbench: workbench, sessionID: shown, focusApproval: attention == shown,
                                  assistant: member.scope.kind == "project" ? nil : setup, member: member,
-                                 teamAvatars: avatars, teamTitle: title)
+                                 teamAvatars: avatar, teamTitle: title)
                     .id(shown)
             } else {
                 NewTaskView(workbench: workbench, onStart: { [owner = member.id] session in begin(session.id, owner: owner) }, onOpenSession: { navigator.open($0) },
                             assistant: setup, member: member,
                             pageContent: AnyView(TeamMemberIntro(workbench: workbench, member: member)))
                     .id("compose." + member.id)
-                    .toolbar { composeToolbar(avatars: avatars, title: title) }
+                    .toolbar { composeToolbar(avatar: avatar, title: title) }
                     .sheet(isPresented: $detailsOpen) {
                         MemberPanel(workbench: workbench, member: member, setup: setup, open: { navigator.open($0) }, onDeleted: { switchTo(nil) })
                     }
@@ -142,27 +143,35 @@ struct TeamTab: View {
             bar.model.openMembers = { membersOpen = true }
             bar.model.openTopics = { topicsOpen = true }
         }
-        .task(id: member.id + "\n" + (member.projectId ?? "")) {
+        .task(id: member.id + "\n" + member.projectId) {
             setup.projectID = member.projectId
             await setup.refresh(workbench.api)
         }
-        .sheet(isPresented: $membersOpen, onDismiss: {
-            let action = afterMembers
-            afterMembers = nil
-            action?()
-        }) {
+        .sheet(isPresented: $membersOpen, onDismiss: applyPickerChoice) {
             TeamMembersSheet(workbench: workbench, members: members, sessions: derived.sessions, currentID: member.id, actions: TeamPanelActions(
-                switchTo: { [current = member.id] next in afterMembers = { if next.id != current { switchTo(next.id) } } },
-                openSession: { [shown] id in afterMembers = { if id != shown { show(id) } } },
-                newMember: { afterMembers = { creating = true } }))
+                switchTo: { [current = member.id] next in afterPicker = { if next.id != current { switchTo(next.id) } } },
+                openSession: { [shown] id in afterPicker = { if id != shown { show(id) } } },
+                newMember: { afterPicker = { creating = true } }))
         }
-        .sheet(isPresented: $topicsOpen) {
+        .sheet(isPresented: $topicsOpen, onDismiss: applyPickerChoice) {
             TeamTopicSheet(member: member, topics: topics, shownID: shown, pick: { [owner = member.id] id in
-                topic = TeamTopicState(owner: owner, picked: id)
+                afterPicker = { chooseTopic(TeamTopicState(owner: owner, picked: id)) }
             }, newTopic: { [owner = member.id] in
-                topic = TeamTopicState(owner: owner, newTopic: true)
+                afterPicker = { chooseTopic(TeamTopicState(owner: owner, newTopic: true)) }
             })
         }
+    }
+
+    private func applyPickerChoice() {
+        let choice = afterPicker
+        afterPicker = nil
+        choice?()
+    }
+
+    private func chooseTopic(_ next: TeamTopicState) {
+        guard resolve(workbench.listPresentation.sortedTeamMembers)?.id == next.owner else { return }
+        topic = next
+        attention = nil
     }
 
     /// The conversation the tab shows for [member]: its picked conversation else its newest, none while a new
@@ -177,8 +186,8 @@ struct TeamTab: View {
         return picked ?? topics.first?.id
     }
 
-    @ToolbarContentBuilder private func composeToolbar(avatars: AnyView, title: AnyView) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { avatars }
+    @ToolbarContentBuilder private func composeToolbar(avatar: AnyView, title: AnyView) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { avatar }
             .teamTitleBackgroundHidden()
         ToolbarItem(placement: .principal) { title }
             .teamTitleBackgroundHidden()
@@ -276,9 +285,8 @@ struct TeamRootTarget: Equatable {
 /// What the bar's title shows, compared so that only a change reaches it.
 struct TeamBarState: Equatable {
     let current: AgentMember
-    let members: [AgentMember]
     let waiting: Bool
-    let topic: TeamTopicLine?
+    let topic: String?
 }
 
 @Observable @MainActor private final class TeamBarModel {
@@ -287,16 +295,16 @@ struct TeamBarState: Equatable {
     @ObservationIgnored var openTopics: () -> Void = {}
 }
 
-/// The bar's leading avatars and principal title as stable views for the tab's life, reading its model: handed to
+/// The bar's leading avatar and principal title as stable views for the tab's life, reading its model: handed to
 /// the conversation, new views on each pass would count as a change to it and run its body again (ios-performance.md §2.3).
 @MainActor private final class TeamBarSlot {
     let model = TeamBarModel()
-    private var builtAvatars: AnyView?
+    private var builtAvatar: AnyView?
     private var builtTitle: AnyView?
-    func avatarsView(_ workbench: Workbench) -> AnyView {
-        if let builtAvatars { return builtAvatars }
-        let view = AnyView(TeamBarAvatarsHost(workbench: workbench, model: model))
-        builtAvatars = view
+    func avatarView(_ workbench: Workbench) -> AnyView {
+        if let builtAvatar { return builtAvatar }
+        let view = AnyView(TeamBarAvatarHost(workbench: workbench, model: model))
+        builtAvatar = view
         return view
     }
     func titleView() -> AnyView {
@@ -307,13 +315,13 @@ struct TeamBarState: Equatable {
     }
 }
 
-private struct TeamBarAvatarsHost: View {
+private struct TeamBarAvatarHost: View {
     let workbench: Workbench
     let model: TeamBarModel
 
     var body: some View {
         if let state = model.state {
-            TeamBarAvatars(workbench: workbench, current: state.current, members: state.members, waiting: state.waiting,
+            TeamBarAvatar(workbench: workbench, current: state.current, waiting: state.waiting,
                            openMembers: { model.openMembers() })
         }
     }

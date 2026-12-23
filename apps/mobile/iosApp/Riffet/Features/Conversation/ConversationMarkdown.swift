@@ -75,7 +75,7 @@ struct ConversationMarkdown: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .riffetFont(.body)
+        .modifier(ConversationReadingFont())
         .foregroundStyle(compact ? palette.fg3 : palette.fg)
         .textSelection(.enabled)
         .onChange(of: source, initial: true) { _, value in content.update(value) }

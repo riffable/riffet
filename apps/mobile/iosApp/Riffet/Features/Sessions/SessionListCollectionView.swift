@@ -13,6 +13,7 @@ final class SessionListProjectionCache {
         let scope: String?
         let tag: String?
         let query: String
+        let messageSearchReady: Bool
         let collapsedProjects: Set<String>
         let filterCollapsed: Set<String>
         let openSessionID: String?
@@ -25,6 +26,7 @@ final class SessionListProjectionCache {
         let dark: Bool
         let dynamicType: DynamicTypeSize
         let sidebar: Bool
+        let phone: Bool
     }
 
     private(set) var fingerprint: Fingerprint?
@@ -73,6 +75,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
     let showsProjectScope: Bool
     let openSessionID: String?
     let sidebar: Bool
+    let phone: Bool
     let scrollToTop: Int
     let actions: SessionRowActions
     let palette: Palette
@@ -217,6 +220,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     showsProject: self.config.showsProjectScope && !underProject,
                     isOpen: self.config.openSessionID == session.id,
                     sidebar: self.config.sidebar,
+                    phone: self.config.phone,
                     workbench: self.config.workbench,
                     presentation: self.config.presentation,
                     projectIndex: self.config.projectIndex,
@@ -236,6 +240,18 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     cell.contentConfiguration = UIHostingConfiguration {
                         PluginApprovalRow(entry: entry) { actions.open(.approval(entry.serverId, entry.approval.key)) }
                             .environment(\.self, env)
+                    }.margins(.all, 0)
+                } else if case let .message(hit) = self.config.cache.itemsByID[id] {
+                    let actions = self.config.actions
+                    let title = self.config.presentation.sessionById(sessionId: hit.sessionId)?.shownTitle
+                    cell.contentConfiguration = UIHostingConfiguration {
+                        Button {
+                            actions.open(.message(hit.sessionId, hit.sequence))
+                        } label: {
+                            HomeMessageHitLabel(title: title ?? String(localized: "会话", bundle: .riffet), hit: hit)
+                        }
+                        .buttonStyle(RiffetRowPressStyle.rounded)
+                        .environment(\.self, env)
                     }.margins(.all, 0)
                 } else {
                     cell.contentConfiguration = nil
@@ -260,7 +276,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     return collectionView.dequeueConfiguredReusableCell(using: self.projectHeaderReg, for: indexPath, item: id)
                 case .session:
                     return collectionView.dequeueConfiguredReusableCell(using: self.sessionReg, for: indexPath, item: id)
-                case .approval:
+                case .approval, .message:
                     return collectionView.dequeueConfiguredReusableCell(using: self.auxReg, for: indexPath, item: id)
                 }
             }
@@ -365,7 +381,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                 config.actions.toggleProject(project.id)
             case let .approval(entry):
                 config.actions.open(.approval(entry.serverId, entry.approval.key))
-            case .header:
+            case .header, .message:
                 break
             }
         }
@@ -375,7 +391,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                   let item = config.cache.itemsByID[id] else { return false }
             switch item {
             case .session, .project, .approval: return true
-            case .header: return false
+            case .header, .message: return false
             }
         }
 
@@ -431,7 +447,15 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                 let task = session.workItemId.flatMap { config.presentation.workItemOf(workItemId: $0) }
                 let palette = config.palette
                 let traits = collectionView.traitCollection
-                return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+                return UIContextMenuConfiguration(identifier: nil, previewProvider: {
+                    let preview = SessionRowPreview(session: session, workbench: workbench)
+                        .environment(\.palette, palette)
+                        .environment(\.pluginState, workbench.plugins)
+                    let host = UIHostingController(rootView: preview)
+                    host.view.backgroundColor = .clear
+                    host.sizingOptions = .preferredContentSize
+                    return host
+                }) { _ in
                     var primaryItems: [UIMenuElement] = []
                     if let task, workbench.api != nil {
                         let statusAction: (String) -> UIAction = { status in
@@ -477,7 +501,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     }
                     return UIMenu(children: children)
                 }
-            case .header, .approval:
+            case .header, .approval, .message:
                 return nil
             }
         }
@@ -757,6 +781,7 @@ private final class SessionItemCell: UICollectionViewCell {
         showsProject: Bool,
         isOpen: Bool,
         sidebar: Bool,
+        phone: Bool,
         workbench: Workbench,
         presentation: SessionListPresentation,
         projectIndex: SessionProjectIndex,
@@ -816,7 +841,9 @@ private final class SessionItemCell: UICollectionViewCell {
         updateRunningRing(active: isRunning, color: palette.uiColor(\.fg3))
 
         let task = session.workItemId.flatMap { presentation.workItemOf(workItemId: $0) }
-        if !sidebar, let task {
+        let failedUnseen = session.state == .failed && unseen
+        let needsAttention = session.state == .waiting || failedUnseen
+        if !sidebar, let task, !phone || (!isRunning && !needsAttention) {
             let cutout = isOpen ? palette.uiColor(\.bgActive) : palette.uiColor(\.bg)
             taskBadgeCutout.isHidden = false
             taskBadgeCutout.backgroundColor = cutout
@@ -838,7 +865,14 @@ private final class SessionItemCell: UICollectionViewCell {
             serverBadgeLabel.isHidden = false
             serverBadgeLabel.font = captionFont
             serverBadgeLabel.textColor = badge.offline ? palette.uiColor(\.danger) : palette.uiColor(\.fg3)
-            serverBadgeLabel.text = badge.offline ? "\(badge.alias) · \(String(localized: "离线", bundle: .riffet))" : (badge.multiPeer ? badge.alias : "⛓")
+            if badge.offline || badge.multiPeer {
+                serverBadgeLabel.text = badge.offline ? "\(badge.alias) · \(String(localized: "离线", bundle: .riffet))" : badge.alias
+            } else {
+                let link = NSTextAttachment()
+                link.image = UIImage(systemName: "link", withConfiguration: UIImage.SymbolConfiguration(font: captionFont))?
+                    .withTintColor(palette.uiColor(\.fg3), renderingMode: .alwaysOriginal)
+                serverBadgeLabel.attributedText = NSAttributedString(attachment: link)
+            }
         } else {
             serverBadgeLabel.isHidden = true
             serverBadgeLabel.text = nil
@@ -865,10 +899,10 @@ private final class SessionItemCell: UICollectionViewCell {
         // Subtitle (phone list only)
         subtitleLabel.isHidden = sidebar
         if !sidebar {
-            let failedUnseen = session.state == .failed && !isOpen && unseen
             let statusInfo: (String, UIColor?)? = {
                 if session.state == .waiting { return (String(localized: "等待你", bundle: .riffet), palette.uiColor(\.warning)) }
                 if failedUnseen { return (String(localized: "失败", bundle: .riffet), palette.uiColor(\.danger)) }
+                if phone && isRunning { return (runningElapsed(session), nil) }
                 if let task { return (TaskStatusIcon.label(task.status), task.status == "review" ? palette.uiColor(\.warning) : nil) }
                 if session.state.isActive { return (runningElapsed(session), nil) }
                 return nil
@@ -907,6 +941,8 @@ private final class SessionItemCell: UICollectionViewCell {
         isAccessibilityElement = true
         accessibilityTraits = isOpen ? [.button, .selected] : .button
         accessibilityLabel = "\(name)，\(timeText)"
+        let statusLabel = subtitleLabel.attributedText?.string ?? subtitleLabel.text
+        accessibilityValue = phone ? statusLabel : nil
         setNeedsLayout()
     }
 

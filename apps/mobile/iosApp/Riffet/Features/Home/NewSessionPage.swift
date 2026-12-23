@@ -98,8 +98,7 @@ struct NewSessionPage<Dock: View>: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !tablet {
                 dock()
-                    .padding(.horizontal, RiffetMetrics.pageInset)
-                    .padding(.bottom, RiffetMetrics.floatingGap)
+                    .riffetHomeDockInsets()
                     .environment(\.riffetDockRoom, pageHeight.map { max(0, $0 - dockClearance) })
             }
         }

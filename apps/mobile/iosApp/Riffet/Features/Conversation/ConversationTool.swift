@@ -193,7 +193,7 @@ struct ConversationTool: View {
             } status: {
                 rowStatus(activity: activity, stopping: stopping, canStop: canStop)
             } content: {
-                ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID)
+                ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID, hasToolHeader: true)
                     .task(id: isExpanded) {
                         if isExpanded { _ = await workbench.expand(row: item.key) }
                     }
@@ -232,7 +232,7 @@ struct ConversationToolDetailEntry: View {
         } else {
             let tool = ConversationToolPresentations.value(item: item, root: workbench.projectRoot(projectID), stale: !active)
             TranscriptNestedDetail(danger: tool.failed) {
-                ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID)
+                ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID, hasToolHeader: true)
             }
             .task(id: item.key) {
                 _ = await workbench.expand(row: item.key)
@@ -248,10 +248,14 @@ struct ConversationToolDetails: View {
     let tool: ToolPresentation
     let workbench: Workbench
     let projectID: String
+    var hasToolHeader = false
     @Environment(\.palette) private var palette
-    private var changes: Bool { tool.blocks.contains { if case .diff = onEnum(of: $0) { true } else { false } } }
 
     var body: some View {
+        let blocks = tool.blocks
+        let diffs = blocks.compactMap { $0 as? ToolBlockDiff }
+        let pathsByName = Dictionary(grouping: diffs.compactMap(\.path)) { splitToolPath(path: $0).name }
+        let headerCounts = hasToolHeader && tool.showsDiffStats && diffs.count == 1 ? (tool.added, tool.removed) : nil
         VStack(alignment: .leading, spacing: TranscriptRowMetrics.blockGap) {
             if let activity = currentToolActivity(item: item), activity.kind == .backgroundTask {
                 if activity.status.active {
@@ -283,10 +287,10 @@ struct ConversationToolDetails: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            ForEach(Array(tool.blocks.enumerated()), id: \.offset) { blockIndex, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { blockIndex, block in
                 switch onEnum(of: block) {
                 case let .text(text):
-                    if !changes || tool.failed {
+                    if diffs.isEmpty || tool.failed {
                         output(text.text, index: blockIndex)
                             .accessibilityIdentifier("toolOutput.\(tool.id).\(blockIndex)")
                     }
@@ -307,11 +311,17 @@ struct ConversationToolDetails: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 case let .diff(diff):
+                    let label = diff.path.map { path in
+                        let name = splitToolPath(path: path).name
+                        return pathsByName[name]?.count == 1 ? name : path
+                    }
                     ConversationToolDiff(
                         diff: diff,
                         workbench: workbench,
                         projectID: projectID,
-                        stateID: "tool.\(tool.id).block.\(blockIndex).diff"
+                        stateID: "tool.\(tool.id).block.\(blockIndex).diff",
+                        pathLabel: label,
+                        headerCounts: headerCounts
                     )
                     .accessibilityIdentifier("toolDiff.\(tool.id).\(blockIndex)")
                 case let .terminal(terminal):

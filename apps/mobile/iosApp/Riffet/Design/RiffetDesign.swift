@@ -472,16 +472,16 @@ struct RiffetDimPressStyle: ButtonStyle {
 /// A list section title: label weight, the third text colour, aligned with the content column.
 struct RiffetSectionHeader: View {
     let title: String
-    var leading: CGFloat = 20
+    var leading: CGFloat = RiffetMetrics.pageInset
     @Environment(\.palette) private var palette
     var body: some View {
         Text(title)
-            .riffetFont(.label)
+            .riffetFont(.caption, weight: .medium)
             .foregroundStyle(palette.fg3)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.leading, leading)
-            .padding(.top, 18)
-            .padding(.bottom, 6)
+            .padding(.top, RiffetMetrics.groupGap + RiffetMetrics.terminalInset)
+            .padding(.bottom, RiffetMetrics.terminalInset)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -827,7 +827,7 @@ struct RiffetModelLabel: View {
                 Text(title).riffetFont(.label).lineLimit(1).truncationMode(.middle)
                 if !leading, failed || loading { status }
             }
-            .foregroundStyle(palette.accent)
+            .foregroundStyle(palette.fg2)
             .padding(.horizontal, 6)
             .frame(minHeight: RiffetMetrics.hitTarget)
         }
@@ -898,21 +898,23 @@ struct RiffetSendButton: View {
 extension View {
     /// The composer card: a glass island over the page. What passes behind it is frosted inside the
     /// card only, so the input stays legible while the page keeps showing around and below it.
-    func riffetComposerSurface() -> some View {
-        modifier(RiffetComposerSurface())
+    func riffetComposerSurface(plain: Bool = false) -> some View {
+        modifier(RiffetComposerSurface(plain: plain))
     }
 }
 
 private struct RiffetComposerSurface: ViewModifier {
+    let plain: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
 
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
-        if #available(iOS 26.0, *) {
-            content.background(.ultraThinMaterial, in: shape)
-                .riffetGlass(in: shape, tint: scheme == .dark ? palette.bgElevated : nil)
-                .clipShape(shape)
+        if plain {
+            content
+        } else if #available(iOS 26.0, *) {
+            content.clipShape(shape)
+                .riffetGlass(in: shape, tint: scheme == .dark ? palette.bgElevated.opacity(0.55) : nil)
         } else {
             content.riffetGlass(in: shape)
         }

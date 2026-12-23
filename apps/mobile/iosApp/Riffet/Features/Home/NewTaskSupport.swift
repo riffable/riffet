@@ -40,68 +40,6 @@ struct ProjectlessFileChip: View {
     }
 }
 
-/// Uploads staged files for a projectless draft (no project id) on the entry server.
-enum ProjectlessAttachmentUploader {
-    @MainActor
-    static func start(
-        imports: [ImportedAttachment],
-        retry: ImportedAttachment? = nil,
-        draft: MessageDraft,
-        workbench: Workbench,
-        onFinish: @escaping () -> Void
-    ) -> Task<Void, Never>? {
-        guard draft.attachments.count + draft.pendingFiles.count + imports.count <= 20 else {
-            imports.forEach { $0.removeLocalCopy() }
-            draft.error = String(localized: "每条消息最多添加 20 个附件", bundle: .riffet)
-            return nil
-        }
-        return Task {
-            defer {
-                imports.forEach { $0.removeLocalCopy() }
-                onFinish()
-            }
-            draft.error = nil
-            var files = retry.map { [$0] } ?? []
-            do {
-                for file in imports {
-                    try Task.checkCancellation()
-                    let staged = try await Task.detached(priority: .userInitiated) { try file.durableCopy() }.value
-                    draft.pendingFiles.append(staged)
-                    files.append(staged)
-                }
-                draft.save()
-            } catch {
-                draft.save()
-                if !Task.isCancelled { draft.error = error.riffetMessage }
-                return
-            }
-            for file in files {
-                if Task.isCancelled { return }
-                guard draft.pendingFiles.contains(where: { $0.id == file.id }) else { continue }
-                do {
-                    let uploaded: Attachment
-                    if file.mimeType.hasPrefix("image/") {
-                        let picked = try await Task.detached(priority: .userInitiated) { try NativeUpload(file) }.value
-                        try Task.checkCancellation()
-                        uploaded = try await workbench.store.uploadAttachment(picked: picked, projectId: nil)
-                    } else {
-                        let source = AttachmentFile(url: file.url, size: Int64(file.byteCount), modified: nil)
-                        uploaded = try await source.upload(to: workbench.store, projectID: nil, name: file.name, mimeType: file.mimeType, progress: AttachmentProgress())
-                    }
-                    try Task.checkCancellation()
-                    guard draft.pendingFiles.contains(where: { $0.id == file.id }) else { continue }
-                    draft.attachments.append(uploaded)
-                    draft.removePending(file.id)
-                } catch {
-                    if !Task.isCancelled && draft.pendingFiles.contains(where: { $0.id == file.id }) {
-                        draft.error = "\(file.name)：\(error.riffetMessage)"
-                    }
-                }
-            }
-        }
-    }
-}
-
 /// Caches decoded remembered tool groups per `(key, scope)` so `NewTaskView` skips JSON decoding on re-renders.
 @MainActor final class RememberedToolsCache {
     var entry: (key: String, scope: String?, groups: [String])?
@@ -116,19 +54,45 @@ enum ProjectlessAttachmentUploader {
     }
 }
 
-/// Restores an in-flight prepared task creation back onto the draft and target server.
+/// Restores a prepared request onto the draft that submitted it.
+@MainActor
 enum PendingTaskRecovery {
-    @MainActor
-    static func recover(draft: MessageDraft, workbench: Workbench, pickedServerID: inout String) {
+    static func recover(draft: MessageDraft, key: String, serverID: String, store: SessionStore) {
+        guard !draft.creating else { return }
         do {
-            let pending = try draft.pendingCreationID.flatMap { try workbench.store.pendingCreation(id: $0) }
-                ?? workbench.store.pendingCreations().first { $0.body.backendId != .chat && $0.body.agentMemberId == nil }
-            if draft.pendingCreationID != pending?.id { draft.pendingCreationID = pending?.id }
-            if let pending, pending.body.projectId == nil {
-                if draft.projectID != "" { draft.projectID = "" }
-                pickedServerID = pending.targetServerId ?? ""
+            let pending: PendingSessionCreation?
+            if let id = draft.pendingCreationID {
+                guard let saved = try store.pendingCreation(id: id),
+                      belongs(saved, to: draft, key: key, serverID: serverID, hasPointer: true) else { return }
+                pending = saved
+            } else {
+                pending = try store.pendingCreations().first {
+                    belongs($0, to: draft, key: key, serverID: serverID, hasPointer: false)
+                }
             }
+            draft.legacyCreationServer = key == "new" && pending?.body.projectId == nil ? pending?.targetServerId : nil
+            if let pending, pending.body.projectId == nil, draft.projectID != "" { draft.projectID = "" }
+            if draft.pendingCreationID != pending?.id { draft.pendingCreationID = pending?.id }
         } catch { draft.error = error.riffetMessage }
+    }
+
+    static func belongs(_ request: PendingSessionCreation, to draft: MessageDraft, key: String,
+                        serverID: String, hasPointer: Bool) -> Bool {
+        let projectID = draft.projectID.flatMap { $0.isEmpty ? nil : $0 }
+        guard request.body.agentMemberId == nil, request.body.projectId == projectID else { return false }
+        let legacyProjectless = projectID == nil && (request.draftId == nil || request.draftId == "new")
+        if let owner = request.draftId, owner != key, !legacyProjectless { return false }
+
+        // Older versions put the remote target of the global draft only in its saved request.
+        if hasPointer, key == "new", legacyProjectless, draft.projectID != nil { return true }
+        guard (request.targetServerId ?? "") == serverID else { return false }
+        if projectID == nil && draft.projectID != "" { return false }
+        if request.draftId == key { return true }
+
+        // Old requests lacked a draft ID. An explicit pointer establishes ownership. To recover
+        // without one, also require the original server and unsent text to match.
+        if hasPointer { return true }
+        return request.body.backendId != .chat && request.body.initialMessage?.text == draft.text
     }
 }
 

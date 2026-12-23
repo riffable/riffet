@@ -44,7 +44,7 @@ enum TranscriptRowMetrics {
     static let actionButtonSize: CGFloat = 30
     static let stopPadH: CGFloat = 6
     static let stopPadV: CGFloat = 5
-    static let diffHeaderHeight: CGFloat = 34
+    static let diffHeaderHeight: CGFloat = 28
     static let diffHeaderPadH: CGFloat = 10
     static let diffLineNumberWidth: CGFloat = 32
     static let diffLineNumberPadTrail: CGFloat = 6
@@ -270,50 +270,73 @@ struct ToolDetailChip: View {
     }
 }
 
-/// Exports / shares a project file from a tool's path chip or diff header (Android `FileDownloadButton`).
-struct ToolFileDownloadButton: View {
+/// The path chip shows a download button. The diff puts the file actions in one menu.
+struct ToolFileActions: View {
     let workbench: Workbench
     let projectID: String
     let path: String
     var size: CGFloat = TranscriptRowMetrics.actionButtonSize
+    var showsMenu = false
     @State private var loading = false
     @State private var exported: ProjectTempCopy?
     @Environment(\.palette) private var palette
+    private var canDownload: Bool { workbench.resources.fileURL(projectID: projectID, path: path) != nil }
 
     var body: some View {
-        if workbench.resources.fileURL(projectID: projectID, path: path) != nil {
-            Button {
-                guard !loading else { return }
-                loading = true
-                Task {
-                    defer { loading = false }
-                    do {
-                        guard let url = workbench.resources.fileURL(projectID: projectID, path: path) else { return }
-                        let file = try await workbench.resources.file(for: url, name: (path as NSString).lastPathComponent)
-                        exported = ProjectTempCopy(url: file)
-                    } catch {
-                        RiffetToastCenter.shared.error(error.riffetMessage)
+        Group {
+            if showsMenu {
+                Menu {
+                    Button {
+                        UIPasteboard.general.string = path
+                    } label: {
+                        Label(String(localized: "复制路径", bundle: .riffet), systemImage: "doc.on.doc")
                     }
-                }
-            } label: {
-                Group {
-                    if loading {
-                        TurningArc(color: palette.fg3).frame(width: TranscriptRowMetrics.chipIconSize, height: TranscriptRowMetrics.chipIconSize)
-                    } else {
-                        Image(systemName: "arrow.down.circle")
-                            .riffetFont(.caption)
+                    if canDownload {
+                        Button(action: download) {
+                            Label(String(localized: "下载文件", bundle: .riffet), systemImage: "arrow.down.circle")
+                        }
+                        .disabled(loading)
                     }
+                } label: {
+                    buttonIcon("ellipsis")
                 }
-                .frame(width: size, height: size)
-                .contentShape(Rectangle())
+                .accessibilityLabel(String(localized: "文件操作", bundle: .riffet))
+            } else if canDownload {
+                Button(action: download) { buttonIcon("arrow.down.circle") }
+                    .accessibilityLabel(String(localized: "下载文件", bundle: .riffet))
             }
-            .buttonStyle(RiffetDimPressStyle())
-            .foregroundStyle(palette.fg3)
-            .accessibilityLabel(String(localized: "下载文件", bundle: .riffet))
-            .sheet(isPresented: Binding(get: { exported != nil }, set: { if !$0 { exported = nil } })) {
-                if let exported {
-                    FilePreview(url: exported.url, title: (path as NSString).lastPathComponent)
-                }
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .foregroundStyle(palette.fg3)
+        .sheet(isPresented: Binding(get: { exported != nil }, set: { if !$0 { exported = nil } })) {
+            if let exported {
+                FilePreview(url: exported.url, title: (path as NSString).lastPathComponent)
+            }
+        }
+    }
+
+    private func buttonIcon(_ symbol: String) -> some View {
+        Group {
+            if loading {
+                TurningArc(color: palette.fg3).frame(width: TranscriptRowMetrics.chipIconSize, height: TranscriptRowMetrics.chipIconSize)
+            } else {
+                Image(systemName: symbol).riffetFont(.caption)
+            }
+        }
+        .frame(width: size, height: size)
+        .contentShape(Rectangle())
+    }
+
+    private func download() {
+        guard !loading, let url = workbench.resources.fileURL(projectID: projectID, path: path) else { return }
+        loading = true
+        Task {
+            defer { loading = false }
+            do {
+                let file = try await workbench.resources.file(for: url, name: (path as NSString).lastPathComponent)
+                exported = ProjectTempCopy(url: file)
+            } catch {
+                RiffetToastCenter.shared.error(error.riffetMessage)
             }
         }
     }
@@ -358,7 +381,7 @@ struct ToolPathChip: View {
                 height: TranscriptRowMetrics.chipHeight
             )
 
-            ToolFileDownloadButton(
+            ToolFileActions(
                 workbench: workbench,
                 projectID: projectID,
                 path: path,

@@ -27,22 +27,32 @@ struct TeamMembersSheet: View {
     var body: some View {
         let list = workbench.list
         let pending = teamPending(sessions: sessions, list: list, members: members)
-        RiffetPaneList(scroll: scroll) {
-            if !pending.isEmpty {
-                Section {
-                    ForEach(Array(pending.enumerated()), id: \.element.session.id) { index, item in
-                        TeamPendingRow(workbench: workbench, session: item.session, member: item.member,
-                                       edges: (index == 0, index == pending.count - 1)) { close { actions.openSession(item.session.id) } }
-                    }
-                } header: { RiffetSectionTitle(String(localized: "待确认", bundle: .riffet), figure: "\(pending.count)") }
-            }
-            Section {
-                ForEach(Array(members.enumerated()), id: \.element.id) { index, member in
-                    TeamMemberSheetRow(workbench: workbench, member: member, members: members, sessions: sessions, current: member.id == currentID,
-                                       first: index == 0) { close { actions.switchTo(member) } }
+        NavigationStack {
+            RiffetPaneList(scroll: scroll) {
+                if !pending.isEmpty {
+                    Section {
+                        ForEach(Array(pending.enumerated()), id: \.element.session.id) { index, item in
+                            TeamPendingRow(workbench: workbench, session: item.session, member: item.member,
+                                           edges: (index == 0, index == pending.count - 1)) { close { actions.openSession(item.session.id) } }
+                        }
+                    } header: { RiffetSectionTitle(String(localized: "待确认", bundle: .riffet), figure: "\(pending.count)") }
                 }
-                TeamNewMemberRow { close { actions.newMember() } }
-            } header: { RiffetSectionTitle(String(localized: "成员", bundle: .riffet), figure: "\(members.count)") }
+                Section {
+                    ForEach(Array(members.enumerated()), id: \.element.id) { index, member in
+                        TeamMemberSheetRow(workbench: workbench, member: member, members: members, sessions: sessions, current: member.id == currentID,
+                                           first: index == 0) { close { actions.switchTo(member) } }
+                    }
+                    TeamNewMemberRow { close { actions.newMember() } }
+                } header: { RiffetSectionTitle(String(localized: "成员", bundle: .riffet), figure: "\(members.count)") }
+            }
+            .navigationTitle(String(localized: "团队", bundle: .riffet))
+            .toolbarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "关闭", bundle: .riffet), systemImage: "xmark") { dismiss() }
+                        .labelStyle(.iconOnly)
+                }
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -113,13 +123,19 @@ private struct TeamMemberSheetRow: View {
         Button(action: action) {
             HStack(spacing: RiffetMetrics.groupGap) {
                 MemberAvatarView(workbench: workbench, member: member, size: TeamSheetMetrics.avatar)
-                TeamAvatarRowText(title: member.name, time: card.time, line: card.line ?? String(localized: "还没有会话", bundle: .riffet),
+                TeamAvatarRowText(title: member.name, time: current ? nil : card.time, line: card.line ?? String(localized: "还没有会话", bundle: .riffet),
                                   lineColor: card.active ? palette.fg2 : palette.fg3) {
                     switch card.mark {
                     case .running: TurningArc(color: palette.fg3).frame(width: TeamSheetMetrics.mark, height: TeamSheetMetrics.mark)
                     case .unread: RiffetStatusDot(state: .unread)
                     default: EmptyView()
                     }
+                }
+                if current {
+                    Image(systemName: "checkmark")
+                        .riffetFont(.label, weight: .semibold)
+                        .foregroundStyle(palette.accent)
+                        .accessibilityHidden(true)
                 }
             }
             .frame(maxWidth: .infinity, minHeight: RiffetMetrics.memberPickerRowHeight, alignment: .leading)
@@ -173,12 +189,13 @@ private struct TeamNewMemberRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: RiffetMetrics.groupGap) {
-                Image(systemName: "plus").riffetFont(.label, weight: .semibold).foregroundStyle(palette.fg2)
-                    .frame(width: TeamSheetMetrics.avatar, height: TeamSheetMetrics.avatar)
-                    .background(Circle().fill(palette.bgActive))
-                Text(String(localized: "新建成员", bundle: .riffet)).riffetFont(.label).foregroundStyle(palette.fg2)
+                Image(systemName: "plus").riffetFont(.label, weight: .semibold)
+                    .frame(width: TeamSheetMetrics.avatar)
+                    .accessibilityHidden(true)
+                Text(String(localized: "新建成员", bundle: .riffet)).riffetFont(.label)
             }
-            .frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight + RiffetMetrics.floatingGap, alignment: .leading)
+            .foregroundStyle(palette.accent)
+            .frame(maxWidth: .infinity, minHeight: RiffetMetrics.settingsRowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
         .riffetGroupedPress(first: false, last: true)

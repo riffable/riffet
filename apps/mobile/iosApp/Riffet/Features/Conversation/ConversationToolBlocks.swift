@@ -48,14 +48,15 @@ private final class DiffHighlightMemo {
     var lines: [AttributedString?]?
 }
 
-/// One file's changes in the call (Android `DiffBlock.kt`): bordered card with `bgSubtle` header
-/// (clickable path, copy, download, coloured `+N −N`, created/deleted badge), dual old/new line-number
-/// columns, strong marker gutter, Rust syntax highlighting, and non-wrapping horizontal scroll.
+/// One file's changes in the call. The short file name opens the file and the trailing menu
+/// contains its path and download actions. The code scrolls independently without wrapping.
 struct ConversationToolDiff: View {
     let diff: ToolBlockDiff
     let workbench: Workbench
     let projectID: String
     let stateID: String
+    let pathLabel: String?
+    let headerCounts: (added: Int32, removed: Int32)?
     @State private var expanded = false
     @State private var viewportWidth: CGFloat = 0
     @State private var highlightMemo = DiffHighlightMemo()
@@ -76,15 +77,16 @@ struct ConversationToolDiff: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
-        let added = diff.diff.map { Int($0.added) } ?? diff.file.counted.map { Int($0.added) } ?? 0
-        let removed = diff.diff.map { Int($0.removed) } ?? diff.file.counted.map { Int($0.removed) } ?? 0
+        let added = diff.diff?.added ?? diff.file.counted?.added ?? 0
+        let removed = diff.diff?.removed ?? diff.file.counted?.removed ?? 0
+        let showsStats = headerCounts?.added != added || headerCounts?.removed != removed
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
                 if let path = diff.path {
                     NavigationLink {
                         ConversationFilePage(workbench: workbench, projectID: projectID, path: path)
                     } label: {
-                        Text(verbatim: path)
+                        Text(verbatim: pathLabel ?? path)
                             .riffetFont(.monoSmall)
                             .foregroundStyle(palette.fg2)
                             .lineLimit(1)
@@ -93,20 +95,7 @@ struct ConversationToolDiff: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .layoutPriority(0)
-
-                    RiffetCopyButton(
-                        text: path,
-                        label: String(localized: "复制路径", bundle: .riffet),
-                        width: TranscriptRowMetrics.actionButtonSize,
-                        height: TranscriptRowMetrics.actionButtonSize
-                    )
-                    ToolFileDownloadButton(
-                        workbench: workbench,
-                        projectID: projectID,
-                        path: path,
-                        size: TranscriptRowMetrics.actionButtonSize
-                    )
+                    .accessibilityLabel(path)
                 } else {
                     Text(String(localized: "变更文件", bundle: .riffet))
                         .riffetFont(.label, weight: .regular)
@@ -115,10 +104,10 @@ struct ConversationToolDiff: View {
                 }
                 Spacer(minLength: TranscriptRowMetrics.badgeGap)
                 HStack(spacing: TranscriptRowMetrics.badgeGap) {
-                    if added > 0 {
+                    if showsStats && added > 0 {
                         Text(verbatim: "+\(added)").riffetFont(.monoSmall).foregroundStyle(palette.success).fixedSize()
                     }
-                    if removed > 0 {
+                    if showsStats && removed > 0 {
                         Text(verbatim: "−\(removed)").riffetFont(.monoSmall).foregroundStyle(palette.danger).fixedSize()
                     }
                     if diff.created || diff.deleted {
@@ -131,10 +120,16 @@ struct ConversationToolDiff: View {
                 .layoutPriority(1)
             }
             .frame(minHeight: TranscriptRowMetrics.diffHeaderHeight)
-            .padding(.horizontal, TranscriptRowMetrics.diffHeaderPadH)
+            .padding(.leading, TranscriptRowMetrics.diffHeaderPadH)
+            .padding(.trailing, diff.path == nil ? TranscriptRowMetrics.diffHeaderPadH : RiffetMetrics.hitTarget)
             .background(palette.bgSubtle)
-
-            Rectangle().fill(palette.line).frame(height: 0.5)
+            .overlay(alignment: .trailing) {
+                if let path = diff.path {
+                    ToolFileActions(workbench: workbench, projectID: projectID, path: path,
+                                    size: RiffetMetrics.hitTarget, showsMenu: true)
+                }
+            }
+            .zIndex(1)
 
             if let lines = diff.diff?.lines {
                 let count = isExpanded ? lines.count : min(Self.shownLines, lines.count)

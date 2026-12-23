@@ -1,7 +1,7 @@
 import SwiftUI
 import RiffetKit
 
-// The settings home (mobile.md §2.4「设置首页」): the groups and their rows. The phone's page with its cover is in
+// The settings home (mobile.md §2.4「设置首页」): the groups and their rows. The phone's page is in
 // SettingsHome.swift, the iPad sheet's two columns in SettingsTablet.swift; the pages a row opens live beside them.
 
 struct SettingsEntry: Identifiable {
@@ -44,6 +44,7 @@ struct SettingsView: View {
     /// Nil while no server is connected: the local rows work, the server's show 未连接.
     let workbench: Workbench?
     var tablet = false
+    var onOpenInbox: (() -> Void)? = nil
     @Environment(\.dismiss) var dismiss
     @State var searchFocused = false
     @State var searching = false
@@ -51,10 +52,7 @@ struct SettingsView: View {
     @State var categoryBarHeight = RiffetMetrics.hitTarget + 2 * RiffetMetrics.floatingGap
     @State var categoryScrolled = false
     @State var detailScrolled = false
-    /// How far the phone's cover has folded; read only by the cover and the bar's parts, so scrolling redraws them alone.
     @State var fold = SettingsCoverFold()
-    /// The status bar and the bar above the list's top: how far the cover's paper runs up behind them.
-    @State var coverReach: CGFloat = 0
     /// The profile: pushed on the phone; on the iPad, shown in the sheet's right column.
     @State var openingProfile = false
     @State var openingServers = false
@@ -107,7 +105,7 @@ struct SettingsView: View {
             Button(action: action) {
                 HStack(spacing: RiffetMetrics.floatingGap) {
                     SettingsRowLabel(title: entry.title, symbol: entry.icon, value: entry.value)
-                    ProgressView().opacity(entry.busy ? 1 : 0)
+                    ProgressView().opacity(entry.busy ? 1 : 0).accessibilityHidden(!entry.busy)
                 }.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -145,7 +143,17 @@ struct SettingsView: View {
             }
             return SettingsEntry(title: title, icon: icon, value: value, identifier: identifier, aliases: aliases, kind: .link { page(workbench) })
         }
-        // First what this phone keeps, then what lives on the server, whose groups name it (mobile.md §2.4).
+        let connectionValue = workbench.map { host in
+            !tablet && !host.serverReachable ? String(localized: "离线", bundle: .riffet) : coverServer
+        }
+        let connection = SettingsEntry(
+            title: String(localized: "服务器与设备", bundle: .riffet), icon: "link", value: connectionValue,
+            identifier: "connection", aliases: [String(localized: "连接与配对", bundle: .riffet), String(localized: "连接与访问", bundle: .riffet)],
+            kind: .link { AnyView(ConnectionSettingsView(workbench: workbench)) }
+        )
+        let service = server(String(localized: "服务状态", bundle: .riffet), "gauge.with.dots.needle.33percent", identifier: "serviceStatus",
+                             aliases: [String(localized: "服务器状态", bundle: .riffet)]) { AnyView(ServiceStatusView(workbench: $0)) }
+        let team = server(String(localized: "团队", bundle: .riffet), tablet ? "sparkles" : "person.2") { AnyView(AssistantSettingsView(workbench: $0)) }
         var appearance = [
             SettingsEntry(title: String(localized: "深浅模式", bundle: .riffet), icon: "circle.lefthalf.filled", aliases: [String(localized: "显示模式", bundle: .riffet)], kind: .choice {
                 choiceRow(String(localized: "深浅模式", bundle: .riffet), "circle.lefthalf.filled", selection: Binding(
@@ -163,7 +171,16 @@ struct SettingsView: View {
         if UIApplication.shared.supportsAlternateIcons {
             appearance.append(SettingsEntry(title: String(localized: "图标", bundle: .riffet), icon: "app", value: AppIconVariant.current.name, kind: .link { AnyView(AppIconSetting()) }))
         }
-        return [
+        var result: [SettingsGroup] = []
+        if !tablet {
+            var workspace = [connection, team]
+            if workbench != nil, let onOpenInbox {
+                workspace.append(SettingsEntry(title: String(localized: "收件箱", bundle: .riffet), icon: "tray", kind: .action(onOpenInbox)))
+            }
+            workspace.append(service)
+            result.append(SettingsGroup(title: String(localized: "工作环境", bundle: .riffet), server: true, entries: workspace))
+        }
+        result += [
             SettingsGroup(title: String(localized: "外观", bundle: .riffet), entries: appearance),
             SettingsGroup(title: String(localized: "通用", bundle: .riffet), entries: [
                 SettingsEntry(title: String(localized: "语言", bundle: .riffet), icon: "globe", kind: .choice {
@@ -184,27 +201,26 @@ struct SettingsView: View {
                 server(String(localized: "模型提供商", bundle: .riffet), "server.rack", identifier: "nativeManagement") { AnyView(NativeAgentDirectory(workbench: $0, agentSettings: false)) },
                 server(String(localized: "辅助模型", bundle: .riffet), "brain") { AnyView(AuxiliaryModelsView(workbench: $0)) },
             ]),
-            SettingsGroup(title: String(localized: "功能", bundle: .riffet), server: true, entries: [
-                server(String(localized: "团队", bundle: .riffet), "sparkles") { AnyView(AssistantSettingsView(workbench: $0)) },
+            SettingsGroup(title: String(localized: "功能", bundle: .riffet), server: true, entries: (tablet ? [team] : []) + [
                 server(String(localized: "任务看板", bundle: .riffet), "checklist") { AnyView(TaskBoardSettingsView(workbench: $0)) },
                 server(String(localized: "快速对话", bundle: .riffet), "bubble.left") { AnyView(QuickChatSettingsView(workbench: $0)) },
                 server(String(localized: "插件中心", bundle: .riffet), "puzzlepiece", identifier: "pluginSettings") { AnyView(PluginListView(workbench: $0)) },
                 server(String(localized: "扩展管理", bundle: .riffet), "puzzlepiece.extension") { AnyView(NativeExtensionsView(workbench: $0)) },
                 server(String(localized: "文件与编辑器", bundle: .riffet), "doc.text") { AnyView(FilesSettingsView(workbench: $0)) },
             ]),
-            SettingsGroup(title: String(localized: "settings.group.connections", defaultValue: "连接", bundle: .riffet), server: true, entries: [
-                SettingsEntry(title: String(localized: "服务器与设备", bundle: .riffet), icon: "link", value: workbench == nil ? nil : coverServer,
-                              identifier: "connection", aliases: [String(localized: "连接与配对", bundle: .riffet), String(localized: "连接与访问", bundle: .riffet)],
-                              kind: .link { AnyView(ConnectionSettingsView(workbench: workbench)) }),
-                server(String(localized: "服务状态", bundle: .riffet), "gauge.with.dots.needle.33percent", identifier: "serviceStatus",
-                       aliases: [String(localized: "服务器状态", bundle: .riffet)]) { AnyView(ServiceStatusView(workbench: $0)) },
-            ]),
+        ]
+        if tablet {
+            result.append(SettingsGroup(title: String(localized: "settings.group.connections", defaultValue: "连接", bundle: .riffet),
+                                        server: true, entries: [connection, service]))
+        }
+        result.append(
             SettingsGroup(title: String(localized: "支持", bundle: .riffet), entries: [
                 server(String(localized: "使用统计", bundle: .riffet), "chart.bar") { AnyView(NativeStatsView(workbench: $0)) },
                 SettingsEntry(title: String(localized: "导出日志", bundle: .riffet), icon: "square.and.arrow.up", busy: exporting, kind: .action { Task { await exportLog() } }),
                 SettingsEntry(title: String(localized: "关于 Riffet", bundle: .riffet), icon: "info.circle", value: appVersion, kind: .link { AnyView(AboutSettingsView(version: appVersion)) }),
-            ]),
-        ]
+            ])
+        )
+        return result
     }
 
     /// The name the connected server gives itself, else its host.

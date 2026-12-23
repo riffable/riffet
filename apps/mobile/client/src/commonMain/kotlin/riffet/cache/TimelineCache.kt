@@ -284,11 +284,19 @@ class TimelineCache(
         }
     }
 
+    suspend fun search(query: String, limit: Int = SEARCH_LIMIT, sessionId: String? = null): List<IndexHit> =
+        searchCurrent { it.search(query, limit, sessionId) }
+
+    internal suspend fun searchInSessions(query: String, sessionIds: Set<String>, limit: Int = SEARCH_LIMIT): List<IndexHit> {
+        if (sessionIds.isEmpty()) return emptyList()
+        return searchCurrent { (it as? ScopedTranscriptIndex)?.searchInSessions(query, limit, sessionIds).orEmpty() }
+    }
+
     /** A hit can outlive its transcript, or even the process that replaced the transcript. */
-    suspend fun search(query: String, limit: Int = SEARCH_LIMIT, sessionId: String? = null): List<IndexHit> {
+    private suspend fun searchCurrent(queryIndex: (TranscriptIndex) -> List<IndexHit>): List<IndexHit> {
         val index = index ?: return emptyList()
         val (hits, versions) = indexed {
-            withContext(io) { runCatching { index.search(query, limit, sessionId) to index.versions() }.getOrNull() }
+            withContext(io) { runCatching { queryIndex(index) to index.versions() }.getOrNull() }
         } ?: return emptyList()
         val current = mutableSetOf<String>()
         for (id in hits.map { it.sessionId }.distinct()) {

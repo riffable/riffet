@@ -7,7 +7,7 @@ extension SettingsView {
     var phoneSettings: some View {
         let groups = visibleGroups
         let showsCover = !searching && query.isEmpty
-        return RiffetList(backdrop: showsCover && workbench != nil ? AnyView(SettingsPhoneCoverPaper(fold: fold, reach: coverReach)) : nil) {
+        return RiffetList(settingsHome: true) {
             if showsCover, let workbench {
                 Section {
                     SettingsPhoneCover(workbench: workbench, server: coverServer, fold: fold,
@@ -25,7 +25,6 @@ extension SettingsView {
             }
             if let exportError { RiffetNotice.section(.error, exportError) }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { coverReach = $0 }
         .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
             fold.offset = offset
         }
@@ -54,7 +53,7 @@ extension SettingsView {
             }
         }
         .toolbar(.hidden, for: .bottomBar)
-        .background(TabBarVisibility(hidden: false))
+        .modifier(RiffetTabRoot(showsNavigation: !searching, backdrop: palette.groupedPage))
         .navigationDestination(isPresented: $openingProfile) {
             if let workbench { OwnerProfileView(workbench: workbench).background(TabBarVisibility(hidden: pushHidesTabs)) }
         }
@@ -86,7 +85,7 @@ private struct SettingsSearch: ViewModifier {
 }
 
 private extension ToolbarContent {
-    /// The folded avatar is a picture on the bar, not a control: no glass capsule around it.
+    /// The profile avatar does not need a glass background.
     @ToolbarContentBuilder func settingsBarBackgroundHidden() -> some ToolbarContent {
         if #available(iOS 26.0, *) { sharedBackgroundVisibility(.hidden) } else { self }
     }

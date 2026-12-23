@@ -74,7 +74,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 代码 · 小（工具行的命令与路径） | `monoSmall` | 13 | `.footnote` |
 
 - 导航栏标题、弹窗标题、菜单、工具栏按钮由系统画，不另设字体。自己画的标题（会话页顶栏中间的标题按钮、面板头部）用 `barTitle`，与系统导航栏同为 600（`IOS_NATIVE_OVERRIDES.barTitleWeight`）。
-- 设置首页是例外（[决定](../DECISIONS.md) 2026-12-09「iOS 设置首页的封面」）：静止时没有标题和搜索框，页面从封面开始；`onScrollGeometryChange` 按滚动位置收起封面，顶栏的「设置」（`principal` 位）与搜索键左边的 32 头像（`sharedBackgroundVisibility(.hidden)`）在进度 0.65 后淡入。搜索键点了才挂上 `.searchable(isPresented:)` 并直接进入搜索态，取消后再拿掉，所以顶端下拉只是回弹。纸面画在 `RiffetList(backdrop:)` 里：列表的格子会把内容裁到卡片里，纸面要横跨整屏、伸到顶栏后面。代码在 `Features/Settings/SettingsHome.swift`、`SettingsCover.swift`。
+- 设置首页沿用[个人封面](../DECISIONS.md)（`SettingsPhoneCover`）。已配对时显示头像、姓名和当前服务器，轻点分别打开个人资料和服务器与设备。上滑时封面随列表收起，进度超过 0.65 后，顶栏的「设置」和搜索键左侧的小头像淡入。搜索时隐藏封面，未配对时直接显示标题。
 - 标签根页（会话）、压栈页、团队和助理都用行内标题（`toolbarTitleDisplayMode(.inline)`），居中，标题上方不留空带（[决定](../DECISIONS.md) 2026-12-10「手机会话列表补回顶栏材质……」）；会话页的标题在 principal 位里自己画，靠左；新会话页没有标题。标题的字号由系统画，不按 20 / 26 改写。会话列表的搜索框由系统放在顶栏下面，静止时露出、随列表上滑收起（`riffetSearchable(…, folded: false)`）；`RiffetSearchable` 在其他行内标题页把它先折起（[移动端页面](mobile.md) §4 的下拉露出在 iOS 上的写法）。会话列表从上到下的间距由小到大：顶栏到搜索框约 13，搜索框到胶囊约 20，胶囊到第一个分组标题约 25；标题、搜索框、胶囊、分组标题和行首标志都起于 `pageInset`。
 - 会变化的数字用 `.monospacedDigit()`。
 - iPhone 没有自己的「文字大小」设置，跟系统 Dynamic Type。辅助功能字号（`dynamicTypeSize.isAccessibilitySize`）下：一行放不下的胶囊和分段改成菜单，行标题可以折行，装文字的容器不写死高度。
@@ -86,7 +86,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 |---|---|---|
 | 点击区 44 | 图形小于 44 时外面套一层 `frame(minWidth:minHeight:)` | `hitTarget` |
 | 设置行 52 | `RiffetForm` / `RiffetList` 的 `defaultMinListRowHeight`；行不自己写高度，随 Dynamic Type 长高 | `settingsRowHeight`（生成） |
-| 行图标方块 30，圆角 8 | `SettingsIcon`，随 Dynamic Type 放大 | `iconSlot`、`iconTileRadius`（生成） |
+| 行首图标槽 22 | `SettingsIcon` 和 `SettingsGlyphTile`，随 Dynamic Type 放大 | `RiffetSidePanes.barMark` |
 | 会话行 64，行首标志 28（不带圆底，任务状态角标 18 在右下角，运行中一圈 36、描边 2 的弧围着整个标志转，转的同时伸缩（`TurningArc(breathing:)`）），文字起于 56 | 会话列表（与 Android 同一结构，[决定](../DECISIONS.md) 2026-12-05「手机会话列表」）；其余对象行 68、头像 44 | `sessionRowHeight`、`SessionMark.size`；`rowMinHeight`、`avatar` |
 | 胶囊可见 34，点击区 44 | `RiffetChipBar`、`RiffetMenuChip` | `chipHeight` |
 | 发送按钮可见 36，点击区 44 | `RiffetSendButton` | `sendButton`（生成） |
@@ -107,10 +107,10 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 | 层 | 写法 |
 |---|---|
-| Tab 栏、工具栏按钮 | 系统控件，iOS 26 使用系统的 Liquid Glass |
+| Tab 栏、工具栏按钮 | 工具栏按钮使用系统控件。iPhone 四个根页统一使用 `RiffetHomeDock` 的实底、圆角和阴影，左右留 `pageInset`，底部留 `floatingGap`。有输入框时把它放在同一块底色上方 |
 | 会话、会话列表、团队、设置的顶栏 | 系统导航栏，不设 `toolbarBackground`。iOS 26 由 Liquid Glass 和系统的滚动边缘效果（默认的柔和样式）处理正文滚过顶栏的部分；iOS 18 用系统默认外观。系统栏放不下的自绘顶栏（平板会话页的顶栏、平板设置的分类栏）用 `riffetTopBar`：iOS 26 交给 `safeAreaBar`，由系统给出同样的滚动边缘效果；iOS 18 在内容滚到下面时铺系统的 `.bar` 材质 |
-| 浮在内容上的控件：会话页输入框、回到最新、查找条 | `riffetGlass(in:)`。会话输入框在手机和平板都用 `riffetComposerSurface()`，iOS 26 在输入框形状内叠加 material 和 glass。正文延伸到底边，输入框四周和下方可见 |
-| 新会话页的输入框 | 实底卡片，与 Android 的 Riffet 风格相同：浅色是抬起的纸面（`bgElevated`）加 `riffetFloatingShadow()`，深色是 `bgElevated` 不加投影。后面没有滚动的内容（[移动端页面](mobile.md) §1.1）。成员页和助理页的输入框仍是 `bgSubtle` |
+| 会话页输入框、回到最新、查找条 | 浮动按钮使用 `riffetGlass(in:)`。iPhone 阅读栏下方用页面底色遮住滚过的文字，顶边渐隐。团队输入区与标签共用一层底色，其他编辑器用 `riffetComposerSurface()`，iOS 26 先裁剪内容再应用一层系统玻璃 |
+| 新会话页的输入框 | iPhone 用 `RiffetHomeDock`，实底、一个阴影。编辑时收起导航行。iPad 使用原有居中卡片 |
 | 面板与 sheet：会话详情、成员详情、选择面板 | 系统 sheet 的材质（iOS 26 的 Liquid Glass，iOS 18 的系统默认），不印主题纸面、不铺页面色；卡片在玻璃上用 `paneCard`（浅色是卡片灰，深色是文字色 8%）。设置首页的封面是页面，不在此列（[决定](../DECISIONS.md) 2026-12-09「iOS 面板不印主题纸面」） |
 | 短暂反馈（`RiffetToastCenter`） | `toast` 实底胶囊，与 Web 相同：玻璃上的一句话在花哨的背景上读不清 |
 | 内容：消息、代码块、卡片、列表行 | 实底，不加玻璃 |
@@ -130,16 +130,23 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 | 区域 | iOS | 来源 |
 |---|---|---|
-| 手机 Tab 栏 | 新会话、助理（服务器有团队成员时是团队）、会话、设置四个目的地，只有图标。启动项保存在本机，默认新会话。会话的待处理数用系统 `.badge`。助理页显示主对话，无主对话时显示新会话输入框和记忆、规则、能力三张卡片。团队页的根页是成员的会话（下面「团队」）。每个 Tab 有自己的 `NavigationStack(path:)` | `Features/Home/HomeView.swift` 的 `RiffetRootView` |
+| 手机 Tab 栏 | 新会话、团队、会话、设置四个目的地，只显示线形图标，保留无障碍名称。团队和会话分别在图标右上方显示待处理数。系统 `TabView` 持有选中值，每个标签有独立的 `NavigationStack`，配对前后使用相同的导航行。会话列表左上角打开收件箱，右侧只放更多。新会话从底栏进入。筛选到具体项目时，更多菜单里有「在此项目新建」 | `Features/Home/HomeView.swift` |
 | 页面栈 | Git、文件、终端和设置的下级页面压栈打开。手机会话、会话内钻取的关联会话（`agent_call`、详情「调用」、协作步骤、会话引用）与子 Agent 一律按 [移动端页面](mobile.md) §1.3 压入当前 Tab 的 `NavigationStack`，压栈后收起 Tab 栏，返回逐层退回发起方；目标已在栈内时应弹回既有帧防环路，被删会话仅剪枝对应帧 | `navigationDestination`、`HomeView.swift`（`sessionNavigator`） |
 | 平板窗口 | 按窗口宽度排栏，四个目的地进左栏。会话详情可在右栏常驻或浮层显示。栏间省去分隔线，正文和输入区居中限宽。侧栏和窗口变化按 [移动端页面](mobile.md) §9.10 | `NavigationSplitView` 或自排分栏，尺寸取 `MOBILE_ADAPTIVE` |
-| 手机会话详情 | 由顶栏右侧 `info.circle`（成员会话为 `person.crop.circle`）或点击会话标题打开的系统 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7（含运行时扩展操作分区、绿红产出统计与已归档快捷恢复），会话级 `⋯` 菜单统一收口在详情页顶栏右侧；面板卡片行统一走 `Design/RiffetPane.swift` 的 `RiffetPaneRow` / `RiffetPaneMoreRow`（固定 `22pt` 前导图标槽、`16pt` 行边距、右侧 `fg4` 箭头） | `Features/Conversation/ConversationDetails.swift`、`ConversationView.swift`、`Design/RiffetPane.swift` |
+| 手机会话详情 | 由顶栏右侧 `ellipsis`或点击会话标题打开的系统 sheet（`.medium` / `.large`），内容按 [移动端页面](mobile.md) §2.7（含运行时扩展操作分区、绿红产出统计与已归档快捷恢复），会话级 `⋯` 菜单统一收口在详情页顶栏右侧；面板卡片行统一走 `Design/RiffetPane.swift` 的 `RiffetPaneRow` / `RiffetPaneMoreRow`（固定 `22pt` 前导图标槽、`16pt` 行边距、右侧 `fg4` 箭头） | `Features/Conversation/ConversationDetails.swift`、`ConversationView.swift`、`Design/RiffetPane.swift` |
 
 - 返回：系统返回按钮与边缘右滑，不隐藏返回按钮。会被未保存改动拦住的编辑页是 sheet，不在压栈页里拦返回（§3.2）。
 - 滑动：列表行的 `swipeActions` 是 iOS 的约定，可以用（Android 不用）。每个滑动操作在长按菜单或详情页里也有，滑动只是捷径；危险操作 `allowsFullSwipe: false`，能撤销的除外。
 - 转场用系统的压栈和 sheet。窗口尺寸触发的布局切换不加动画。
 - 平板设置用 `.sheet`，较窄窗口全屏。平板快捷键用 `.keyboardShortcut` 和 `.commands`。新增界面字符串用 `bundle: .riffet`。
-- **团队**（[移动端页面](mobile.md) §9.12，`Features/Team/TeamTab.swift`）：手机的根页是上次打开的成员的会话，不先列成员。顶栏是系统导航栏，principal 位放叠放头像和两行标题（`TeamBarTitle`，靠左，从左边距排到右侧按钮前），右侧是连接状态或「恢复」和 ⓘ；会话里不放 ⋯，它的操作移到详情面板头部的 ⋯ 里（与会话页 ⋯ 共用 `Conversation/ConversationMenuItems.swift`）：第一层是查找 · 会话目录 · 终端一排、项目的文件与变更、归档、「更多」，最后是删除会话和删除成员；置顶、重命名、会话选项、在终端恢复、置顶成员、插件动作和「重新同步」收进「更多」，第一层不超过 `RiffetMenuLimit.rows`。点头像打开成员面板，点标题打开话题面板（每次新建的成员）或成员面板。两个面板都是系统 sheet（`.medium` / `.large`，系统材质），成员面板不从顶栏下沿落下：这是与 Android 的偏离，iOS 上从顶栏落下的列表没有对应的系统控件。点 + 开新话题后不自动聚焦输入框。输入框在系统 Tab 栏上方，不与它合成底座。平板仍是成员列表压栈进成员页，成员切换用锚定的 `riffetAdaptivePicker`。
+- 团队页上次选中的成员仍是入口。点当前头像切换成员，点带下拉标记的标题切换话题。其他成员有待办时头像显示提示点。切换等系统面板关闭后生效。
+- 新会话的草稿由当前服务器的 `DraftStore` 管理。选过项目后，项目之间分别保留文字、附件和选项。无项目草稿按服务器区分。创建结果待确认时保持原目标。
+- 会话列表在同一页分别显示标题和本机消息，沿用当前服务器、项目、标签和状态范围。打开消息定位到对应序号，返回保留查询。状态筛选用菜单，待处理分组包含等待确认和未读失败。长按会话时用 `SessionRowPreview` 预览标题、Agent、项目和时间。
+- 会话详情没有草稿时从回复按钮开始。点回复或引用进入编辑。轻点正文、长按选字、拖动转录时，空输入框回到阅读态。文字、附件或引用让输入框保持可见，键盘单独收放。选模型、录音、上传和定时发送期间保留操作区。发送回执只清理提交时的草稿。
+- 团队根页保留输入行和四个标签。审批和提问留在正文卡片里，滚出屏幕后也不在输入行追加入口。滚动、选字、展开工具、切换成员或话题都不收起导航。和新会话一样，编辑或免提录音时暂时收起标签，结束后原位恢复。对话输入区的模型名用 `fg2`，警告和上下文用量单独着色。
+- 工具调用内的 Diff 顶栏高 28，短文件名可打开文件，同名时显示路径。单个文件与上方工具行的增删数相同时只显示一次。复制路径与下载在文件菜单内。
+- 压栈会话详情的 `RiffetReadingBar` 左侧是目录。右侧是回复，运行时停止独立显示。审批或提问操作区离屏后，查看入口从回复图标左侧展开，图标的点击区固定。点击只定位到卡片。减少动态效果时直接定位。
+- 会话详情保留文件产出和变更入口。权限卡片同时列出可确认的项目和服务器。
 
 ### 3.2 页面骨架
 
@@ -165,7 +172,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 ### 3.3 设置
 
-- 首页的分类与 Android 相同，不重新分组（[决定](../DECISIONS.md) 2026-11-12）。
+- iPhone 将服务器与设备、团队、收件箱和服务状态放在「工作环境」组，外观和通用设置紧随其后。iPad 保留原有分类。
 - 行只有四种（[移动端页面](mobile.md) §2.4）：
 
 | 行 | iOS |
@@ -176,8 +183,8 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 | 操作行 | `RiffetActionRow`，标题是 `accent` 色的动词，进行中行尾转圈；删除类 `destructive: true`，单独一个 Section 放在最底下 |
 
 - 详情页和面板里的只读事实用 `LabeledContent`：标签在左，值在右（`fg3`）；路径、分支用等宽并截断开头，长按可复制。
-- 分组标题是 `label`、`fg3`、不转大写（`RiffetSectionHeader` 的字样）；页面只有一组同类内容时 Section 不写标题。说明写在 Section 的 footer，只写推断不出的。
-- 行图标用 `SettingsIcon`（30pt 方块、`fg2` 符号），同一组要么都有要么都没有。
+- 分组标题是 `caption`、中等字重、`fg3`，不转大写（`RiffetSectionHeader` 的字样）；页面只有一组同类内容时 Section 不写标题。说明写在 Section 的 footer，只写推断不出的。
+- 行图标用 `SettingsIcon`，只画 `fg2` 符号，同一组要么都有要么都没有。设置首页按分组铺底色，组内的行靠留白区分。
 - 「Agent」与「模型提供商」是 Agent 的目录（`Features/Management/NativeAgentDirectory.swift`）：一行一个 Agent，标志放在 `SettingsGlyphTile` 里，压栈进该 Agent 的页（`NativeProvidersView`，标题是 Agent 名），不用 `RiffetViewTabs`。
 
 

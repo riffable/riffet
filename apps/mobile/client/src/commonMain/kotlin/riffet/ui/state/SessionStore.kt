@@ -533,6 +533,13 @@ class SessionStore(
         return timelines?.search(query, sessionId = sessionId).orEmpty()
     }
 
+    /** Messages in the supplied sessions of the device's file-backed index, newest first. */
+    @Throws(Exception::class)
+    suspend fun searchMessagesInSessions(query: String, sessionIds: Set<String>): List<IndexHit> {
+        if (query.isBlank()) return emptyList()
+        return timelines?.searchInSessions(query, sessionIds).orEmpty()
+    }
+
     /** The index is derived data: a failed pass leaves it behind until the next change. */
     private suspend fun indexQuietly(block: suspend () -> Unit) {
         try {

@@ -13,6 +13,7 @@ struct ConversationComposer: View {
     var onOptionsClosed: () -> Void = {}
     /// Incremented by the page to put the cursor in the input (after quoting a message).
     var focusRequest = 0
+    @FocusState.Binding var focused: Bool
     /// True while a model/mode/config switch or startup is settling: keeps drafting open, holds Send.
     var configSwitching = false
     /// Incremented by the page to open the model panel (e.g. from `/model`).
@@ -21,6 +22,13 @@ struct ConversationComposer: View {
     var onWorkbenchCommand: ((String, String) -> Bool)? = nil
     /// Auto-opens the session terminal when a terminal-output `/` command is submitted.
     var onOpenTerminal: (() -> Void)? = nil
+    var teamRoot = false
+    let hasTurns: Bool
+    let openOutline: () -> Void
+    let pending: String?
+    let interactionOffscreen: Bool
+    let jumpToPending: () -> Void
+    @Environment(\.phoneHomeTabs) private var homeTabs
     /// The `/` or `@` token being typed; the page docks its menu above this composer.
     @Binding var menu: ComposerMenuToken?
     let slash: NativeSlashCatalog?
@@ -43,7 +51,6 @@ struct ConversationComposer: View {
     @State private var sendLaterSheet = false
     @State private var scheduleRequest: UUID?
     private var sendLaterBusy: Bool { scheduleRequest != nil }
-    @FocusState private var focused: Bool
     @State private var voice = ComposerVoice()
     @Environment(\.padLayout) private var padLayout
     @Environment(\.palette) private var palette
@@ -105,12 +112,19 @@ struct ConversationComposer: View {
     private var placeholder: String {
         if !draft.hasText && !draft.attachments.isEmpty { return String(localized: "为附件补充说明…", bundle: .riffet) }
         if defaultSendSteers { return String(localized: "补充当前任务…", bundle: .riffet) }
-        if workbench.working { return String(localized: "输入下一条消息…", bundle: .riffet) }
+        if workbench.working && pending == nil { return String(localized: "输入下一条消息…", bundle: .riffet) }
         if session.agentID == AgentID.chat { return String(localized: "发送消息…", bundle: .riffet) }
         return String(localized: "给 Agent 发送消息", bundle: .riffet)
     }
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// Selecting transcript text takes focus away from the field, but leaves a draft in place.
+    private var reading: Bool {
+        !teamRoot && !padLayout.isTablet && !focused && !voiceActive && !handsFree &&
+            !hasContent && !draft.uploading && !dictating && !modelPanel && !expandedEditor &&
+            !files && !photos && !toolsSheet && !sendLaterSheet && menu == nil && sendLaterAt == nil
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap) {
             attachmentChips
             if archived {
                 HStack { Text("会话已归档").foregroundStyle(palette.fg3); Spacer(); Button("恢复会话") { Task { await workbench.update(session, archived: false) } }.tint(palette.accent) }
@@ -118,10 +132,39 @@ struct ConversationComposer: View {
             } else if session.terminalHold != nil {
                 if workbench.control?.blockage == nil { TerminalHoldBar(workbench: workbench, sessionID: session.id) }
             } else {
+                // Keep the text field mounted: quote, dictation and keyboard focus share this field.
                 card
+                    .frame(height: reading ? RiffetMetrics.hitTarget : nil)
+                    .opacity(reading ? 0 : 1)
+                    .allowsHitTesting(!reading)
+                    .accessibilityHidden(reading)
+                    .overlay {
+                        if reading {
+                            RiffetReadingBar(pending: pending, offscreen: interactionOffscreen,
+                                running: showsStop, hasTurns: hasTurns, outline: openOutline,
+                                jump: jumpToPending, reply: { focused = true }) { stopButton }
+                        }
+                    }
             }
-        }.padding(.horizontal, 12).padding(.top, 4).padding(.bottom, 6)
-        .riffetAnimation(RiffetMotion.spatial, value: expanded)
+        }
+    }
+
+    private var surface: some View {
+        Group {
+            if teamRoot, let homeTabs {
+                RiffetHomeDock(tabs: homeTabs, writing: focused || handsFree) { editor }
+                    .riffetHomeDockInsets()
+            } else {
+                editor.padding(.horizontal, RiffetMetrics.groupGap).padding(.bottom, RiffetMetrics.terminalInset)
+            }
+        }
+        .padding(.top, RiffetMetrics.floatingGap / 2)
+        .riffetAnimation(RiffetMotion.release, value: reading)
+        .riffetAnimation(RiffetMotion.release, value: expanded)
+    }
+
+    var body: some View {
+        surface.riffetTypeBoundary()
         // No 完成 bar over the keyboard: dragging the transcript down puts it away (`keyboardDismissMode`).
         .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: !quickChat) { [picked] in picked($0); photos = false } }
@@ -151,6 +194,7 @@ struct ConversationComposer: View {
                 .presentationDetents([.medium, .large])
             }
         }
+        .riffetTypeBoundary()
         .focusedSceneValue(\.workbenchSend,
             canSend ? { send(interrupt: false) } : nil)
         .focusedSceneValue(\.workbenchInterrupt,
@@ -293,7 +337,7 @@ struct ConversationComposer: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right").riffetFont(.caption).foregroundStyle(palette.fg4)
                             .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget).contentShape(Rectangle())
                     }.buttonStyle(RiffetDimPressStyle()).accessibilityLabel("展开编辑器").accessibilityIdentifier("expandComposer")
-                } else if !expanded && showsStop {
+                } else if !expanded && showsStop && (pending == nil || padLayout.isTablet) {
                     stopButton
                 }
             }
@@ -302,7 +346,7 @@ struct ConversationComposer: View {
             .padding(.leading, expanded ? 0 : Self.toolsLeading).padding(.trailing, expanded ? 0 : Self.toolsTrailing)
             if expanded { footer.transition(.opacity) }
         }
-        .riffetComposerSurface()
+        .riffetComposerSurface(plain: teamRoot)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
     private var footer: some View {
@@ -544,7 +588,7 @@ struct ConversationComposer: View {
         let cleanRouteText = AgentMentionRulesKt.stripAgentPickerSlots(text: route.text)
         let stored: () -> Void = {
             draft.clear(sentText: text, sentAttachments: attachments, sentReferences: references, sentRevision: revision)
-            if draft.text.isEmpty && draft.attachments.isEmpty && draft.references.isEmpty && draft.pendingFiles.isEmpty {
+            if !draft.hasContent {
                 focused = false; expandedEditor = false
             }
             if action == .terminal { onOpenTerminal?() }
@@ -611,8 +655,10 @@ struct ConversationComposer: View {
                 submitted.clear(sentText: text, sentAttachments: attachments, sentReferences: references, sentRevision: revision)
                 guard scheduleRequest == request, workbench.visibleSessionID == sessionID else { return }
                 sendLaterAt = nil
-                focused = false
-                expandedEditor = false
+                if !submitted.hasContent {
+                    focused = false
+                    expandedEditor = false
+                }
                 onSent()
             } catch is CancellationError {
                 return

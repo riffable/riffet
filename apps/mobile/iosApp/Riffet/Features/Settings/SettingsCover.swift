@@ -125,14 +125,6 @@ struct SettingsPhoneCover: View {
     static let height = RiffetSettingsCover.listTop - RiffetMetrics.groupGap * 3
 }
 
-/// The phone's list supplies the page background through the navigation bar.
-struct SettingsPhoneCoverPaper: View {
-    let fold: SettingsCoverFold
-    let reach: CGFloat
-
-    var body: some View { EmptyView() }
-}
-
 /// 设置 in the bar: absent at rest, fading in (and rising into place) once the cover is mostly folded.
 struct SettingsBarTitle: View {
     let fold: SettingsCoverFold
@@ -162,8 +154,8 @@ struct SettingsBarAvatar: View {
         let shown = fold.phase(RiffetSettingsCover.titleIn, 1)
         Button(action: openProfile) {
             OwnerAvatarView(workbench: workbench, owner: workbench.owner, size: RiffetSettingsCover.avatarFolded)
-            .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
-            .contentShape(Rectangle())
+                .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(RiffetDimPressStyle())
         .opacity(shown)

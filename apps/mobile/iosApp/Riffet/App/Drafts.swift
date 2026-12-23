@@ -34,7 +34,63 @@ final class DraftStore {
     @ObservationIgnored private var entries: [String: MessageDraft] = [:]
     @ObservationIgnored private var unloadedContent: [String: Bool] = [:]
     private var loaded = 0
-    init(server: String) { prefix = "riffet.ios.\(server)." }
+    private(set) var newDraftKey: String
+    init(server: String) {
+        let namespace = "riffet.ios.\(server)."
+        prefix = namespace
+        newDraftKey = AppStateDefaults.store.string(forKey: namespace + "newDraftKey") ?? "new"
+    }
+
+    var newTask: MessageDraft { draft(newDraftKey) }
+    var canSelectNewTarget: Bool {
+        let draft = newTask
+        return !draft.creating && draft.pendingCreationID == nil && !draft.uploading
+    }
+
+    /// Projectless drafts need their linked server even when the scene is recreated.
+    var newTaskServer: String {
+        for prefix in ["new.global.", "new.unselected."] where newDraftKey.hasPrefix(prefix) {
+            return String(newDraftKey.dropFirst(prefix.count))
+        }
+        if newDraftKey == "new", newTask.pendingCreationID != nil {
+            return newTask.legacyCreationServer ?? ""
+        }
+        return ""
+    }
+
+    /// Keep the pre-existing "new" draft in place, including pending sends. The first real
+    /// project selection can take an untargeted prompt. Later switches restore a separate draft.
+    @discardableResult
+    func selectNewTarget(_ id: String?, server: String = "") -> Bool {
+        guard canSelectNewTarget else { return false }
+        let current = newTask
+        let initial = draft("new")
+        let next: String
+        if let id, !id.isEmpty {
+            next = initial.projectID == id || (newDraftKey == "new" && initial.projectID == nil && server.isEmpty) ? "new" : "new.project." + id
+        } else if id == "" && server.isEmpty && initial.projectID == "" {
+            next = "new"
+        } else {
+            next = (id == nil ? "new.unselected." : "new.global.") + server
+        }
+        let target = draft(next)
+        if target.projectID != id { target.projectID = id }
+        guard newDraftKey != next else { return true }
+        // Invalidate any asynchronous import started before changing the target.
+        current.cancelUploads()
+        var movedText = false
+        if let id, !id.isEmpty, current.projectID == nil, newTaskServer == server,
+           current.hasNonBlankText, !target.hasContent, target.pendingCreationID == nil {
+            target.text = current.text
+            movedText = true
+        }
+        target.save()
+        if movedText { current.text = "" }
+        current.save()
+        newDraftKey = next
+        AppStateDefaults.store.set(next, forKey: prefix + "newDraftKey")
+        return true
+    }
     func draft(_ key: String) -> MessageDraft {
         if let entry = entries[key] { return entry }
         if entries.count >= Self.keptIdle { releaseIdle() }
@@ -125,7 +181,15 @@ final class MessageDraft {
     var model: String? { didSet { scheduleSave() } }
     var mode: String? { didSet { scheduleSave() } }
     var approval: String? { didSet { scheduleSave() } }
-    var pendingCreationID: String? { didSet { save() } }
+    var pendingCreationID: String? {
+        didSet {
+            if pendingCreationID == nil { legacyCreationServer = nil }
+            save()
+        }
+    }
+    /// An older projectless send stored the server only in its prepared request.
+    var legacyCreationServer: String?
+    var creating = false
     private(set) var uploading = false
     private(set) var activeFile: UUID?
     private(set) var progress = AttachmentProgress()
@@ -251,14 +315,13 @@ final class MessageDraft {
         if text.isEmpty { mentions = [] }
         save()
     }
-    /// The picker or drop may finish importing after navigation. Pin its draft, server
-    /// and project now, before the provider starts handing out temporary URLs.
-    func attachmentReceiver(workbench: Workbench, projectID: String?) -> (Result<[ImportedAttachment], Error>) -> Void {
+    /// The picker or drop may finish importing after navigation.
+    func attachmentReceiver(workbench: Workbench, projectID: String?, projectless: Bool = false) -> (Result<[ImportedAttachment], Error>) -> Void {
         let revision = uploadRevision
         return { result in
             switch result {
             case .success(let files):
-                guard let projectID else { Self.release(files); return }
+                guard projectID != nil || projectless else { Self.release(files); return }
                 Task { await self.add(files: files, workbench: workbench, projectID: projectID, revision: revision) }
             case .failure(let error):
                 if revision == self.uploadRevision { self.error = error.riffetMessage }
@@ -266,8 +329,8 @@ final class MessageDraft {
         }
     }
 
-    private func add(files: [ImportedAttachment], workbench: Workbench, projectID: String, revision: Int) async {
-        guard revision == uploadRevision, !uploading, !files.isEmpty else {
+    private func add(files: [ImportedAttachment], workbench: Workbench, projectID: String?, revision: Int) async {
+        guard revision == uploadRevision, !uploading, !creating, pendingCreationID == nil, !files.isEmpty else {
             Self.release(files)
             return
         }
@@ -299,8 +362,8 @@ final class MessageDraft {
         }
     }
 
-    func retry(_ file: ImportedAttachment, workbench: Workbench, projectID: String) async {
-        guard !uploading else { return }
+    func retry(_ file: ImportedAttachment, workbench: Workbench, projectID: String?) async {
+        guard !uploading, !creating, pendingCreationID == nil else { return }
         let revision = uploadRevision
         uploading = true
         error = nil
@@ -308,7 +371,7 @@ final class MessageDraft {
         if revision == uploadRevision { uploading = false }
     }
 
-    private func upload(_ file: ImportedAttachment, workbench: Workbench, projectID: String) async {
+    private func upload(_ file: ImportedAttachment, workbench: Workbench, projectID: String?) async {
         guard pendingFiles.contains(where: { $0.id == file.id }) else { return }
         let revision = uploadRevision
         activeFile = file.id

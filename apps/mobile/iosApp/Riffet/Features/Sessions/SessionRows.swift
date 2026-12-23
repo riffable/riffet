@@ -204,7 +204,7 @@ struct SessionRowPreview: View {
         let project = workbench.homeListPresentation.projectNameOf(projectId: session.projectId)
         let ago = ServerTime.date(SidebarModelKt.activityAt(session: session))
             .map { $0.formatted(.relative(presentation: .named, unitsStyle: .wide).locale(AppLocalization.shared.locale)) }
-        return [workbench.agentLabel(session.agentID), project, ago].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return [workbench.agentLabel(session.agentID, serverID: workbench.serverOf(session.id)), project, ago].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
@@ -355,20 +355,65 @@ final class RouteAction {
     var run: (MobileRoute) -> Void = { _ in }
 }
 
-/// One row of the task list: a group heading, a project heading or a session.
+/// A heading, a conversation, a plugin approval, or a hit in the local message index.
 enum HomeListItem: Identifiable {
     case header(String, String, count: Int, first: Bool)
     case project(Project, count: Int, collapsed: Bool, unreadCount: Int, first: Bool)
     /// `underProject`: under a project's own heading, where the row names its Agent instead of the project.
     case session(Session, underProject: Bool)
     case approval(ServerApproval)
+    case message(IndexHit)
     var id: String {
         switch self {
         case let .header(key, _, _, _): "header." + key
         case let .project(project, _, _, _, _): "project." + project.id
         case let .session(session, _): session.id
         case let .approval(entry): "approval." + entry.serverId + "|" + entry.approval.key
+        case let .message(hit): "message.\(hit.sessionId)|\(hit.sequence)"
         }
+    }
+}
+
+struct HomeMessageHitLabel: View {
+    let title: String
+    let hit: IndexHit
+    @Environment(\.palette) private var palette
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var snippet: AttributedString {
+        var text = AttributedString(hit.snippet)
+        for match in hit.highlights {
+            let start = Int(match.first), length = Int(match.last) - start + 1
+            guard start >= 0, length > 0,
+                  let range = Range(NSRange(location: start, length: length), in: hit.snippet),
+                  let slice = Range(range, in: text) else { continue }
+            text[slice].foregroundColor = palette.accent
+        }
+        return text
+    }
+
+    var body: some View {
+        HStack(spacing: RiffetMetrics.groupGap) {
+            Image(systemName: "text.magnifyingglass")
+                .riffetFont(.label).foregroundStyle(palette.fg3)
+                .frame(width: SessionMark.size)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {
+                HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
+                    Text(title).riffetFont(.rowTitle).foregroundStyle(palette.fg)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+                    Spacer(minLength: 0)
+                    Text(sessionRowTime(hit.createdAt)).riffetFont(.caption).foregroundStyle(palette.fg3)
+                        .monospacedDigit().fixedSize()
+                }
+                Text(snippet).riffetFont(.rowDetail).foregroundStyle(palette.fg3).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, RiffetMetrics.pageInset)
+        .padding(.vertical, RiffetMetrics.floatingGap)
+        .frame(minHeight: RiffetMetrics.sessionRowHeight)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -1,7 +1,16 @@
 import SwiftUI
 import RiffetKit
 
-enum MobileRoute: Hashable { case session(String, Bool), member(String), approval(String, String) } // approval: server id, `pluginId/id`
+enum MobileRoute: Hashable {
+    case session(String, Bool), message(String, Int64), member(String), approval(String, String)
+
+    var sessionID: String? {
+        switch self {
+        case let .session(id, _), let .message(id, _): id
+        case .member, .approval: nil
+        }
+    }
+}
 
 /// The tabs, in the bar's order. A launch opens the one chosen in 设置 → 交互与输入; 新会话 until then.
 /// Pushes or pops a called session on the active tab's root `NavigationStack` so phone back-swipe,
@@ -27,6 +36,19 @@ enum RootTab: String, CaseIterable {
     case newTask, assistant, tasks, settings
     /// The title with the server's team in mind: the second tab is 团队 once the server has members, else 助理.
     func title(team: Bool) -> String { self == .assistant && team ? String(localized: "团队", bundle: .riffet) : title }
+    var symbol: String {
+        switch self {
+        case .newTask: "plus.bubble"
+        case .assistant: "person.2"
+        case .tasks: "checklist"
+        case .settings: "gearshape"
+        }
+    }
+    var tabIcon: some View {
+        Image(systemName: symbol)
+            .environment(\.symbolVariants, .none)
+            .accessibilityLabel(title(team: true))
+    }
     static let launchKey = "riffet.ios.launch-tab"
     static var launch: RootTab { RootTab(rawValue: UserDefaults.standard.string(forKey: launchKey) ?? "") ?? .newTask }
     var title: String {
@@ -73,6 +95,7 @@ struct RiffetRootView: View {
     private var currentTab: RootTab { RootTab(rawValue: tabRaw) ?? .newTask }
     private var tabSelection: Binding<RootTab> {
         Binding(get: { currentTab }, set: { value in
+            if value == .newTask { startNew(); return }
             if value == currentTab, value == .tasks { tasksScrollTop += 1 }
             tabRaw = value.rawValue
         })
@@ -91,7 +114,7 @@ struct RiffetRootView: View {
         return teamRoot
     }
     private var openTaskID: String? {
-        if case let .session(id, _)? = stackTop { return id }
+        if let id = stackTop?.sessionID { return id }
         return currentTab == .assistant ? workbench?.visibleSessionID : nil
     }
 
@@ -100,7 +123,7 @@ struct RiffetRootView: View {
             let layout = PadLayout(width: geometry.size.width, height: geometry.size.height, previousWidth: previousWidth, inspectorRequested: pad.inspectorOpen, windowed: windowed, isPad: UIDevice.current.userInterfaceIdiom == .pad)
             let floating = layout.isTablet && !layout.sidebarDocked && pad.sidebarOpen && layout.width >= previousWidth
             @Bindable var pad = pad
-            tabs
+            tabs(layout: layout)
                 .padding(.leading, layout.sidebarDocked && workbench != nil ? RiffetMetrics.sidebarWidth : 0)
                 .overlay(alignment: .leading) {
                     if let workbench, layout.sidebarDocked || floating || pad.sidebarPicker {
@@ -269,9 +292,10 @@ struct RiffetRootView: View {
         withTransaction(transaction) { assistantPath = [.member(id)] }
     }
 
-    private var tabs: some View {
+    private func tabs(layout: PadLayout) -> some View {
         let teamBadge = workbench?.teamBadgeCount ?? 0
         let tasksBadge = (workbench?.tasksBadgeCount ?? 0) + (workbench?.plugins.waitingApprovals ?? 0)
+        let navigation = layout.isTablet ? nil : RiffetHomeTabs(selection: tabSelection, teamBadge: teamBadge, sessionBadge: tasksBadge)
         return TabView(selection: tabSelection) {
             NavigationStack(path: $newPath) {
                 Group {
@@ -283,12 +307,12 @@ struct RiffetRootView: View {
                         UnconnectedNewTaskView(model: model)
                     }
                 }
-                    .background(TabBarVisibility(hidden: false))
+                    .modifier(RiffetTabRoot(showsNavigation: workbench == nil))
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: "plus.bubble").environment(\.symbolVariants, .none).accessibilityLabel("新会话") }
+            .tabItem { RootTab.newTask.tabIcon }
             .tag(RootTab.newTask)
             NavigationStack(path: $assistantPath) {
                 Group {
@@ -297,7 +321,7 @@ struct RiffetRootView: View {
                             TeamTab(workbench: workbench, request: refreshedTeamRoot)
                                 .id(HeldIdentity(workbench))
                         }
-                        else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: true)).navigationBarTitleDisplayMode(.inline).background(TabBarVisibility(hidden: false)) }
+                        else { NeedsServerView().navigationTitle(RootTab.assistant.title(team: true)).navigationBarTitleDisplayMode(.inline).modifier(RiffetTabRoot()) }
                     } else {
                         palette.bg.ignoresSafeArea()
                     }
@@ -306,33 +330,34 @@ struct RiffetRootView: View {
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: "person.2").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.assistant.title(team: true)) }
+            .tabItem { RootTab.assistant.tabIcon }
             .tag(RootTab.assistant)
             .badge(teamBadge)
             NavigationStack(path: $taskPath) {
                 taskList
-                    .background(TabBarVisibility(hidden: false))
+                    .modifier(RiffetTabRoot())
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: "checklist").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.tasks.title) }
+            .tabItem { RootTab.tasks.tabIcon }
             .tag(RootTab.tasks)
             .badge(tasksBadge)
             NavigationStack {
                 if mountedTabs.contains(.settings) || currentTab == .settings {
-                    SettingsView(workbench: workbench)
+                    SettingsView(workbench: workbench, onOpenInbox: openInbox)
                 } else {
                     palette.bg.ignoresSafeArea()
                 }
             }
             .riffetToastHost()
             .tint(palette.accent)
-            .tabItem { Image(systemName: "gearshape").environment(\.symbolVariants, .none).accessibilityLabel(RootTab.settings.title) }
+            .tabItem { RootTab.settings.tabIcon }
             .tag(RootTab.settings)
         }
         // The bar's current icon is primary; each page below goes back to accent.
         .tint(palette.primary)
+        .environment(\.phoneHomeTabs, navigation)
         .environment(\.pluginState, workbench?.plugins)
         .task {
             consumeNavigation()
@@ -344,7 +369,7 @@ struct RiffetRootView: View {
             workbench: workbench,
             stackTop: stackTop,
             onRemoved: { ids in
-                let gone: (MobileRoute) -> Bool = { if case let .session(id, _) = $0 { ids.contains(id) } else { false } }
+                let gone: (MobileRoute) -> Bool = { $0.sessionID.map(ids.contains) ?? false }
                 newPath.removeAll(where: gone)
                 assistantPath.removeAll(where: gone)
                 taskPath.removeAll(where: gone)
@@ -360,7 +385,12 @@ struct RiffetRootView: View {
             if mountedTabs.contains(.tasks) || currentTab == .tasks {
                 // The action is refreshed each pass and handed over as the same object, so a push does not
                 // count as a change to the list: a closure would, and the list body would run again.
-                SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions, isTabVisible: currentTab == .tasks && taskPath.isEmpty)
+                SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions, isTabVisible: currentTab == .tasks && taskPath.isEmpty,
+                                onOpenInbox: openInbox, onNewSessionInProject: { id in
+                                    guard workbench.projects.contains(where: { $0.id == id }),
+                                          workbench.drafts.selectNewTarget(id, server: workbench.serverOf(id)) else { return }
+                                    startNew()
+                                })
             } else {
                 palette.bg.ignoresSafeArea()
             }
@@ -387,6 +417,9 @@ struct RiffetRootView: View {
         case let .session(id, attention):
             if let workbench { ConversationView(workbench: workbench, sessionID: id, focusApproval: attention).id(id)
                 .background(TabBarVisibility(hidden: true)) }
+        case let .message(id, sequence):
+            if let workbench { ConversationView(workbench: workbench, sessionID: id, focusSequence: sequence).id(id)
+                .background(TabBarVisibility(hidden: true)) }
         case let .member(id):
             if let workbench { TeamMemberPage(workbench: workbench, memberID: id).id(id).background(TabBarVisibility(hidden: true)) }
         case let .approval(server, key):
@@ -403,7 +436,7 @@ struct RiffetRootView: View {
     }
     /// Pushes a drilled-down session onto `path`, popping back instead of duplicating if `id` is already in the stack (mobile.md §1.3).
     private func pushSession(_ id: String, onto path: inout [MobileRoute]) {
-        if let existing = path.lastIndex(where: { if case let .session(sid, _) = $0 { sid == id } else { false } }) {
+        if let existing = path.lastIndex(where: { $0.sessionID == id }) {
             if existing + 1 < path.count { path.removeSubrange((existing + 1)...) }
             return
         }
@@ -455,7 +488,7 @@ struct RiffetRootView: View {
             model.pendingSessionID = nil
         }
         if let prompt = model.pendingPrompt {
-            let draft = workbench.drafts.draft("new")
+            let draft = workbench.drafts.newTask
             // An empty prompt (⌘N, riffet://new) only opens the page; it leaves the draft as it was.
             if !prompt.isEmpty { draft.text = draft.text.isEmpty ? prompt : draft.text + "\n\n" + prompt }
             startNew(); model.pendingPrompt = nil
@@ -488,7 +521,7 @@ private struct RootWorkbenchObservers: ViewModifier {
 
     private var presentsOperationError: Bool {
         guard let workbench, workbench.error != nil else { return false }
-        if case let .session(id, _) = stackTop,
+        if let id = stackTop?.sessionID,
            workbench.selected?.id != id,
            workbench.listedSession(id) == nil { return false }
         return true

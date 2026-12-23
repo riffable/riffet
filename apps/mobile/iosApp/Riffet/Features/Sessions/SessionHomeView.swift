@@ -34,9 +34,12 @@ struct SessionHomeView: View {
     let sidebar: Bool
     /// False while another bottom tab covers this page: pauses background list projection rebuilds until shown.
     var isTabVisible: Bool = true
+    let onOpenInbox: (() -> Void)?
+    let onNewSessionInProject: ((String) -> Void)?
     @FocusState private var sidebarSearchFocused: Bool
     @State private var sidebarSearching = false
     @Environment(\.padScene) private var padScene
+    @Environment(\.padLayout) private var padLayout
     @State private var query = ""
     @State private var scope: String?
     @State private var filter: HomeFilter
@@ -60,6 +63,7 @@ struct SessionHomeView: View {
     @State private var rowActions = SessionRowActions()
     @State private var statusShown = false
     @State private var showingCachedSearch = false
+    @State private var messageSearch: CachedMessageSearch?
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -70,13 +74,15 @@ struct SessionHomeView: View {
     private var presentation: SessionListPresentation { workbench.homeListPresentation }
     private var list: SessionListState { presentation.list }
 
-    init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction, sidebar: Bool = false, isTabVisible: Bool = true) {
+    init(workbench: Workbench, scrollToTop: Int = 0, openSessionID: String? = nil, onOpen: RouteAction, sidebar: Bool = false, isTabVisible: Bool = true, onOpenInbox: (() -> Void)? = nil, onNewSessionInProject: ((String) -> Void)? = nil) {
         self.workbench = workbench
         self.scrollToTop = scrollToTop
         self.openSessionID = openSessionID
         self.onOpen = onOpen
         self.sidebar = sidebar
         self.isTabVisible = isTabVisible
+        self.onOpenInbox = onOpenInbox
+        self.onNewSessionInProject = onNewSessionInProject
         let key = "riffet.ios.\(workbench.baseURL.absoluteString).home."
         _scope = State(initialValue: AppStateDefaults.string(forKey: key + "project"))
         _filter = State(initialValue: HomeFilter(rawValue: AppStateDefaults.string(forKey: key + "filter") ?? "") ?? .all)
@@ -84,6 +90,7 @@ struct SessionHomeView: View {
         _collapsedProjects = State(initialValue: Set(AppStateDefaults.object(forKey: key + "collapsedProjects") as? [String] ?? []))
         _tag = State(initialValue: AppStateDefaults.string(forKey: key + "tag"))
     }
+    private var phoneList: Bool { !sidebar && !padLayout.isPad }
     private var peerServers: [ServerInfo] {
         list.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
     }
@@ -109,7 +116,7 @@ struct SessionHomeView: View {
         let hasPeers = !peerServers.isEmpty
         let locale = L10n.shared.locale
         let useProjection = activeScope == (hasPeers ? .relevant : .all) && snapshot.locale == locale
-        let key = HomeStatsCache.Key(list: HeldIdentity(list), scope: activeScope, peerID: activePeer, locale: locale, projected: useProjection)
+        let key = HomeStatsCache.Key(list: HeldIdentity(list), scope: activeScope, peerID: activePeer, locale: locale, projected: useProjection, phone: phoneList)
         guard statsCache.key != key else { return statsCache }
 
         let memberProjects = self.memberProjects
@@ -119,8 +126,15 @@ struct SessionHomeView: View {
         var tags: Set<String> = []
         var running = 0
         var waiting = 0
+        var failed = 0
         for session in list.sessions where !isTeamSession(session, memberProjects) {
-            if !unlisted.contains(session.id) { tags.formUnion(session.tags) }
+            if !unlisted.contains(session.id) {
+                tags.formUnion(session.tags)
+                if session.state == .failed, needsAttention(session),
+                   activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list) {
+                    failed += 1
+                }
+            }
             guard !useProjection, session.state.isActive, session.archivedAt == nil,
                   activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list) else { continue }
             running += 1
@@ -139,22 +153,56 @@ struct SessionHomeView: View {
         }
         statsCache.key = key
         statsCache.runningCount = running
-        statsCache.waitingCount = waiting
+        statsCache.waitingCount = waiting + failed
         statsCache.availableTags = tags.sorted()
         statsCache.projectServerNames = serverNames
         return statsCache
     }
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var inlineSearchKey: MessageSearchKey? {
+        guard phoneList, !trimmedQuery.isEmpty else { return nil }
+        return MessageSearchKey(workbench: ObjectIdentifier(workbench), query: trimmedQuery, loaded: list.loaded,
+                                project: scope, tag: tag, filter: filter,
+                                serverScope: effectiveServerScope.name, peer: effectiveServerPeerID)
+    }
+    private var inlineSearchResult: CachedMessageSearch? {
+        guard let inlineSearchKey, messageSearch?.key == inlineSearchKey else { return nil }
+        return messageSearch
+    }
+    private var activeMessageSearch: MessageSearchKey? { isTabVisible ? inlineSearchKey : nil }
+
+    private func searchCachedMessages(_ key: MessageSearchKey?) async {
+        guard let key else { return }
+        if let cached = messageSearch, cached.key == key, cached.error == nil { return }
+        messageSearch = nil
+        do {
+            // The local index runs on the store's IO context. The pause matches Android's
+            // SessionList, so a quick edit doesn't launch a lookup for every keystroke.
+            try await Task.sleep(for: .milliseconds(150))
+            let eligible = Set(scopedSessions.map(\.id))
+            let hits = try await workbench.store.searchMessagesInSessions(query: key.query, sessionIds: eligible)
+            try Task.checkCancellation()
+            messageSearch = CachedMessageSearch(key: key, hits: hits)
+        } catch where Task.isCancelled {
+            return
+        } catch {
+            messageSearch = CachedMessageSearch(key: key, hits: [], error: error.riffetMessage)
+        }
+    }
+
+    private func needsAttention(_ session: Session) -> Bool {
+        session.state == .waiting || (phoneList && session.state == .failed && session.archivedAt == nil &&
+            session.id != openSessionID && SidebarModelKt.isDoneUnseen(session: session))
+    }
     private func listedSessions(_ sessions: [Session]) -> [Session] {
         let unlisted = SidebarModelKt.unlistedSessionIds(sessions: list.sessions, openSessionId: openSessionID, projects: list.projects)
         let memberProjects = self.memberProjects
         return sessions.filter { !isTeamSession($0, memberProjects) && !unlisted.contains($0.id) }
     }
 
-    private var sessions: [Session] {
+    private var scopedSessions: [Session] {
         let liveProjectMap = projectIndex.resolved(in: list, showArchived: false)
         let activeProjectMap = filter == .archived ? projectIndex.resolved(in: list, showArchived: true) : liveProjectMap
-        let snapshot = presentation
         let selectedProject = scopedProject
         let projectlessScope = selectedProject?.system == "task-workspace"
         // Quick chats have no project to scope by: 快速对话 lists the live ones, and 已归档 without a
@@ -163,7 +211,6 @@ struct SessionHomeView: View {
         let withChats = filter == .quickChat || (filter == .archived && scope == nil)
         let activeScope = effectiveServerScope
         let activePeer = effectiveServerPeerID
-        let needle = trimmedQuery
         return listedSessions(order.sorted(list)).filter { session in
             let owner = activeProjectMap[session.projectId]
             let matchesScope = scope == nil || owner?.id == scope || session.projectId == scope ||
@@ -172,11 +219,20 @@ struct SessionHomeView: View {
                   (session.projectId == chats ? withChats : filter != .quickChat),
                   (session.archivedAt != nil || liveProjectMap[session.projectId] == nil) == (filter == .archived), matchesScope,
                   filter != .running || session.state.isActive,
-                  filter != .waiting || session.state == .waiting,
+                  filter != .waiting || needsAttention(session),
                   filter != .unread || session.id == openSessionID || SidebarModelKt.isDoneUnseen(session: session),
                   tag.map({ session.tags.contains($0) }) ?? true else { return false }
-            if needle.isEmpty { return true }
+            return true
+        }
+    }
+    private func matchingTitles(in sessions: [Session]) -> [Session] {
+        let needle = trimmedQuery
+        guard !needle.isEmpty else { return sessions }
+        let snapshot = presentation
+        let owners = projectIndex.resolved(in: snapshot.list, showArchived: filter == .archived)
+        return sessions.filter { session in
             let projectName = snapshot.projectNameOf(projectId: session.projectId) ?? ""
+            let owner = owners[session.projectId]
             let originName = owner?.id == session.projectId ? "" : owner?.name ?? ""
             return "\(session.title) \(projectName) \(originName) \(session.tags.joined(separator: " "))".localizedCaseInsensitiveContains(needle)
         }
@@ -276,6 +332,7 @@ struct SessionHomeView: View {
             scope: scope,
             tag: tag,
             query: trimmedQuery,
+            messageSearchReady: inlineSearchResult != nil,
             collapsedProjects: collapsedProjects,
             filterCollapsed: filterCollapsed,
             openSessionID: openSessionID,
@@ -287,15 +344,16 @@ struct SessionHomeView: View {
             paletteID: palette.id,
             dark: colorScheme == .dark,
             dynamicType: dynamicTypeSize,
-            sidebar: sidebar
+            sidebar: sidebar,
+            phone: phoneList
         )
         let token = (!isTabVisible && listProjection.hasSnapshot)
             ? listProjection.token
             : listProjection.resolve(fingerprint: fp) { listItems() }
-        let isEmpty = listProjection.items.isEmpty
+        let isEmpty = listProjection.items.isEmpty && inlineSearchResult?.error == nil
         let emptyView: AnyView? = isEmpty ? AnyView(
             Group {
-                if list.loading && !list.loaded {
+                if (list.loading && !list.loaded) || (inlineSearchKey != nil && inlineSearchResult == nil) {
                     TurningArc(color: palette.fg3).frame(width: 20, height: 20)
                 } else if !trimmedQuery.isEmpty {
                     ContentUnavailableView.search(text: trimmedQuery)
@@ -307,15 +365,22 @@ struct SessionHomeView: View {
             }
             .frame(maxWidth: .infinity).padding(.top, RiffetMetrics.groupGap * 4)
         ) : nil
-        let cachedSearch: AnyView? = !trimmedQuery.isEmpty ? AnyView(
-            Button { showingCachedSearch = true } label: {
-                Label("在已缓存的消息中搜索", systemImage: "text.magnifyingglass").riffetFont(.body).foregroundStyle(palette.fg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, RiffetMetrics.groupGap)
-                    .contentShape(Rectangle())
+        let cachedSearch: AnyView? = {
+            if let error = inlineSearchResult?.error {
+                return AnyView(RiffetNotice(kind: .error, title: String(localized: "无法搜索本机消息", bundle: .riffet), message: error)
+                    .padding(.horizontal, RiffetMetrics.pageInset))
             }
-            .buttonStyle(.plain)
-        ) : nil
+            guard !phoneList, !trimmedQuery.isEmpty else { return nil }
+            return AnyView(
+                Button { showingCachedSearch = true } label: {
+                    Label("在已缓存的消息中搜索", systemImage: "text.magnifyingglass").riffetFont(.body).foregroundStyle(palette.fg)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, RiffetMetrics.pageInset).padding(.vertical, RiffetMetrics.groupGap)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            )
+        }()
 
         SessionListCollectionView(
             workbench: workbench,
@@ -330,6 +395,7 @@ struct SessionHomeView: View {
             showsProjectScope: scope == nil,
             openSessionID: openSessionID,
             sidebar: sidebar,
+            phone: phoneList,
             scrollToTop: scrollToTop,
             actions: rowActions,
             palette: palette,
@@ -357,7 +423,7 @@ struct SessionHomeView: View {
     /// 项目 ▾ opens the project sheet; with a project picked it shows its name, highlighted.
     private var projectChip: some View {
         let picked = scopedProject
-        let title = picked?.name ?? (sidebar ? String(localized: "全部项目", bundle: .riffet) : String(localized: "项目", bundle: .riffet))
+        let title = picked?.name ?? (sidebar || phoneList ? String(localized: "全部项目", bundle: .riffet) : String(localized: "项目", bundle: .riffet))
         return RiffetChipButton(title: title, highlighted: picked != nil) { showingProjects = true }
             .frame(maxWidth: 180).fixedSize()
             .accessibilityLabel(String(localized: "项目", bundle: .riffet)).accessibilityIdentifier("sessionProjectFilter")
@@ -403,9 +469,28 @@ struct SessionHomeView: View {
                 }
                 // The bar insets its chips by the page margin; pull it back so they follow the project chip closely.
                 let stats = homeStats
-                RiffetChipBar(items: filters.map { .init(value: $0, title: filterTitle($0, stats: stats)) }, selection: $filter)
-                    .padding(.leading, 6 - RiffetMetrics.pageInset).clipped()
+                if phoneList {
+                    Spacer(minLength: RiffetMetrics.floatingGap)
+                    Menu {
+                        Picker(String(localized: "状态", bundle: .riffet), selection: $filter) {
+                            ForEach(filters, id: \.self) { item in
+                                Text(filterTitle(item, stats: stats)).tag(item)
+                            }
+                        }
+                    } label: {
+                        Label(filter == .all ? String(localized: "全部状态", bundle: .riffet) : filterTitle(filter, stats: stats),
+                              systemImage: "line.3.horizontal.decrease")
+                            .labelStyle(.titleAndIcon).riffetFont(.label).lineLimit(1)
+                            .foregroundStyle(filter == .all ? palette.fg2 : palette.accent)
+                            .frame(minHeight: RiffetMetrics.hitTarget)
+                    }
                     .accessibilityIdentifier("sessionFilter")
+                    .padding(.trailing, RiffetMetrics.pageInset)
+                } else {
+                    RiffetChipBar(items: filters.map { .init(value: $0, title: filterTitle($0, stats: stats)) }, selection: $filter)
+                        .padding(.leading, RiffetMetrics.terminalInset - RiffetMetrics.pageInset).clipped()
+                        .accessibilityIdentifier("sessionFilter")
+                }
             }
             if let tag {
                 Button { self.tag = nil } label: {
@@ -413,10 +498,10 @@ struct SessionHomeView: View {
                 }
                 .buttonStyle(RiffetDimPressStyle()).padding(.horizontal, RiffetMetrics.pageInset)
             }
-            if let failure = listFailure { syncFailure(failure) }
+            if inlineSearchResult?.error == nil, let failure = listFailure { syncFailure(failure) }
         }
         // Graded down the page: bar, search, chips, the first group title (8, 12, 20).
-        .padding(.top, 0).padding(.bottom, RiffetMetrics.groupGap + RiffetMetrics.floatingGap)
+        .padding(.bottom, phoneList ? RiffetMetrics.floatingGap : RiffetMetrics.groupGap + RiffetMetrics.floatingGap)
     }
     private func syncFailure(_ message: String) -> some View {
         RiffetNotice(kind: .warning, title: String(localized: "无法同步会话", bundle: .riffet), message: message,
@@ -452,7 +537,7 @@ struct SessionHomeView: View {
                 .riffetAdaptivePicker(isPresented: $showingProjects) {
                     ProjectScopeSheet(entries: scopeEntries, selection: scope, serverNames: homeStats.projectServerNames) { scope = $0?.id }
                 }
-            sessionList.listStyle(.plain).listRowSpacing(0).scrollContentBackground(.hidden)
+            sessionList
                 .riffetHideTopScrollEdge().scrollDismissesKeyboard(.interactively)
         }
         .onChange(of: padScene?.searchRequest, initial: true) { old, request in
@@ -470,19 +555,17 @@ struct SessionHomeView: View {
             Binding(get: { scene.taskSearchOpen }, set: { scene.taskSearchOpen = $0 })
         }
         return sessionList
-            .listStyle(.plain)
-            .listRowSpacing(0)
-            // Rows set their own heights; the 44 floor would pad the group titles.
-            .environment(\.defaultMinListRowHeight, 0)
-            .scrollContentBackground(.hidden)
+            // UIKit insets the first row. Let the collection scroll behind the navigation bar
+            // so the system can draw the same scroll edge as on the other tabs.
+            .ignoresSafeArea(.container, edges: .top)
             .background(palette.bg)
             .scrollDismissesKeyboard(.interactively)
             // Centred in the bar, as on 团队 and pushed pages: a left-aligned large title stood apart from every other page (ios.md §2.1).
             .navigationTitle(RootTab.tasks.title)
             .toolbarTitleDisplayMode(.inline)
             .riffetSearchable(text: $query, prompt: String(localized: "搜索会话、项目与消息", bundle: .riffet), isPresented: search, folded: false)
-            .refreshable { await workbench.refreshAndWait() }
             .toolbar { homeToolbar }
+            .task(id: activeMessageSearch) { [key = activeMessageSearch] in await searchCachedMessages(key) }
             // Connection status only shows while the list is not live.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if statusShown && statusPending {
@@ -521,7 +604,10 @@ struct SessionHomeView: View {
             .onChange(of: filter) { (_: HomeFilter, value: HomeFilter) in savePreference(value.rawValue, field: "filter") }
             .onChange(of: grouping) { (_: HomeGrouping, value: HomeGrouping) in savePreference(value.rawValue, field: "grouping") }
             .onChange(of: tag) { (_: String?, value: String?) in savePreference(value, field: "tag") }
-            .onChange(of: trimmedQuery) { (_: String, _: String) in filterCollapsed.removeAll() }
+            .onChange(of: trimmedQuery) { _, value in
+                filterCollapsed.removeAll()
+                if value.isEmpty { messageSearch = nil }
+            }
             .onChange(of: scopeIsUnavailable, initial: true) { (_: Bool, unavailable: Bool) in
                 if unavailable { scope = nil }
             }
@@ -564,6 +650,12 @@ struct SessionHomeView: View {
         Task { await workbench.update(session, tags: updatedTags) }
     }
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
+        if phoneList, let onOpenInbox {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: onOpenInbox) { Image(systemName: "tray") }
+                    .accessibilityLabel(String(localized: "收件箱", bundle: .riffet))
+            }
+        }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 let filterTags = homeStats.availableTags
@@ -584,7 +676,13 @@ struct SessionHomeView: View {
                     if scope != nil || tag != nil || filter != .all { Button("清除筛选") { scope = nil; tag = nil; filter = .all } }
                 }
                 if let project = scopedProject {
-                    Section(project.name) { projectLinks(project) }
+                    Section(project.name) {
+                        if phoneList, let onNewSessionInProject, workbench.projects.contains(where: { $0.id == project.id }) {
+                            Button(String(localized: "在此项目新建", bundle: .riffet)) { onNewSessionInProject(project.id) }
+                                .disabled(!workbench.drafts.canSelectNewTarget)
+                        }
+                        projectLinks(project)
+                    }
                 }
                 Section {
                     Button(String(localized: "全部标为已读", bundle: .riffet)) { Task { await workbench.markAllSeen() } }
@@ -615,23 +713,51 @@ struct SessionHomeView: View {
 
         if let projected = defaultContent {
             let waitingCount = projected.live.prefix { $0.state == .waiting }.count
-            priorityGroups(waiting: Array(projected.live.prefix(waitingCount)), running: Array(projected.live.dropFirst(waitingCount)), pinned: projected.pinned)
+            let pinned = projected.pinned
+            let groups = projected.groups
+            let buckets = projected.buckets
+            // The shared projection already keeps all active rows ahead of settled ones.
+            // On iPhone, lift unread failures out of those settled rows once.
+            var waiting = Array(projected.live.prefix(waitingCount))
+            if phoneList {
+                waiting += pinned.filter(needsAttention)
+                for entry in groups { waiting += entry.sessions.filter(needsAttention) }
+                for bucket in buckets { waiting += bucket.sessions.filter(needsAttention) }
+            }
+            priorityGroups(waiting: waiting, running: Array(projected.live.dropFirst(waitingCount)),
+                           pinned: phoneList ? pinned.filter { !needsAttention($0) } : pinned)
             let snapshot = presentation
             let open = openSessionID.flatMap { snapshot.sessionById(sessionId: $0) }
-            for entry in projected.groups where !entry.sessions.isEmpty {
+            for entry in groups where !entry.sessions.isEmpty {
                 let unreadCount = snapshot.projectSummaryOf(projectId: entry.project.id)?.unreadCount ?? 0
                 let openIsUnread = unreadCount > 0 && (open.map { SidebarModelKt.isDoneUnseen(session: $0) } ?? false) &&
                     entry.sessions.contains { $0.id == openSessionID }
-                projectGroup(entry.project, sessions: entry.sessions, unreadCount: Int(unreadCount) - (openIsUnread ? 1 : 0))
+                let visible = phoneList ? entry.sessions.filter { !needsAttention($0) } : entry.sessions
+                let movedUnread = entry.sessions.count - visible.count
+                projectGroup(entry.project, sessions: visible, unreadCount: max(0, Int(unreadCount) - movedUnread - (openIsUnread ? 1 : 0)))
             }
-            for bucket in projected.buckets { group("time." + bucket.label, bucket.label, bucket.sessions) }
+            for bucket in buckets {
+                let visible = phoneList ? bucket.sessions.filter { !needsAttention($0) } : bucket.sessions
+                group("time." + bucket.label, bucket.label, visible)
+            }
             return items
         }
 
-        let visible = sessions
+        let scoped = scopedSessions
+        let visible = matchingTitles(in: scoped)
+        if inlineSearchKey != nil {
+            group("waiting", String(localized: "待处理", bundle: .riffet), [], leading: shownApprovals.map(HomeListItem.approval))
+            group("search.sessions", String(localized: "会话", bundle: .riffet), visible)
+            if let result = inlineSearchResult, !result.hits.isEmpty {
+                let eligibleIDs = Set(scoped.map(\.id))
+                let hits = result.hits.filter { eligibleIDs.contains($0.sessionId) }
+                group("search.messages", String(localized: "消息 · 本机缓存", bundle: .riffet), [], leading: hits.map(HomeListItem.message))
+            }
+            return items
+        }
         items.reserveCapacity(visible.count)
-        let settled = visible.filter { !$0.state.isActive }
-        priorityGroups(waiting: visible.filter { $0.state == .waiting },
+        let settled = visible.filter { !$0.state.isActive && !needsAttention($0) }
+        priorityGroups(waiting: visible.filter(needsAttention),
                        running: visible.filter { $0.state != .waiting && $0.state.isActive },
                        pinned: settled.filter { $0.pinnedAt != nil })
         let recent = settled.filter { $0.pinnedAt == nil }
@@ -757,6 +883,23 @@ struct SessionHomeView: View {
     }
 }
 
+private struct MessageSearchKey: Equatable {
+    let workbench: ObjectIdentifier
+    let query: String
+    let loaded: Bool
+    let project: String?
+    let tag: String?
+    let filter: HomeFilter
+    let serverScope: String
+    let peer: String?
+}
+
+private struct CachedMessageSearch {
+    let key: MessageSearchKey
+    let hits: [IndexHit]
+    var error: String?
+}
+
 /// The 项目 sheet's entries for one list, scope and selection; a reference, so filling it from `body` redraws nothing.
 @MainActor private final class ScopeEntriesCache {
     var key: [AnyHashable] = []
@@ -770,6 +913,7 @@ struct SessionHomeView: View {
         let peerID: String?
         let locale: String
         let projected: Bool
+        let phone: Bool
     }
 
     var key: Key?

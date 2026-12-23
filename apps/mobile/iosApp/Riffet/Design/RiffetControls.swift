@@ -457,3 +457,190 @@ struct JumpToLatestButton: View {
         .accessibilityLabel(label)
     }
 }
+
+// The root TabView owns the selection and the four navigation stacks. The two phone roots
+// with an editor render its destinations below the editor, inside the same surface.
+struct RiffetHomeTabs {
+    let selection: Binding<RootTab>
+    let teamBadge: Int
+    let sessionBadge: Int
+
+    func standalone(on background: Color) -> some View {
+        RiffetHomeDock(tabs: self) { EmptyView() }
+            .riffetHomeDockInsets()
+            .background { background.riffetDockBackdrop }
+    }
+}
+
+extension Color {
+    var riffetDockBackdrop: some View {
+        ignoresSafeArea(edges: .bottom)
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [opacity(0), self], startPoint: .top, endPoint: .bottom)
+                    .frame(height: RiffetMetrics.groupGap)
+                    .offset(y: -RiffetMetrics.groupGap)
+            }
+            .allowsHitTesting(false)
+    }
+}
+
+extension View {
+    func riffetHomeDockInsets() -> some View {
+        padding(.horizontal, RiffetMetrics.pageInset).padding(.bottom, RiffetMetrics.floatingGap)
+    }
+}
+
+private struct RiffetTabRow: View {
+    let tabs: RiffetHomeTabs
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(RootTab.allCases, id: \.self) { tab in
+                let selected = tabs.selection.wrappedValue == tab
+                let count = tab == .assistant ? tabs.teamBadge : tab == .tasks ? tabs.sessionBadge : 0
+                Button { tabs.selection.wrappedValue = tab } label: {
+                    tab.tabIcon
+                        .riffetFont(.barTitle, weight: .regular)
+                        .imageScale(.large)
+                        .overlay(alignment: .topTrailing) {
+                            if count > 0 {
+                                Text(count, format: .number).riffetFont(.meta, weight: .medium)
+                                    .foregroundStyle(palette.bg).padding(.horizontal, RiffetMetrics.floatingGap / 2)
+                                    .background(palette.danger, in: Capsule()).fixedSize()
+                                    .alignmentGuide(.trailing) { max(0, $0.width - RiffetSidePanes.barMark) }
+                                    .alignmentGuide(.top) { $0.height / 2 }
+                                    .offset(x: RiffetMetrics.groupGap, y: -RiffetMetrics.terminalInset)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget)
+                        .foregroundStyle(selected ? palette.accent : palette.fg)
+                        .background(selected ? palette.accentSoft : .clear, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(RiffetDimPressStyle())
+                .accessibilityValue(count > 0 ? String(count) : "")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(RiffetMetrics.floatingGap / 2)
+    }
+}
+
+/// Detached navigation uses the same hit targets and badges as the editor dock.
+struct RiffetTabRoot: ViewModifier {
+    @Environment(\.phoneHomeTabs) private var tabs
+    @Environment(\.palette) private var palette
+    var showsNavigation = true
+    var backdrop: Color? = nil
+
+    func body(content: Content) -> some View {
+        content
+            .background(TabBarVisibility(hidden: tabs != nil))
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if showsNavigation { tabs?.standalone(on: backdrop ?? palette.bg) }
+            }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var phoneHomeTabs: RiffetHomeTabs? = nil
+}
+
+/// Same surface through keyboard changes. Only the navigation row folds.
+struct RiffetHomeDock<Content: View>: View {
+    let tabs: RiffetHomeTabs
+    var writing = false
+    @ViewBuilder let content: () -> Content
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content()
+            if !writing {
+                RiffetTabRow(tabs: tabs).transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        .compositingGroup()
+        .riffetFloatingShadow()
+        .riffetAnimation(RiffetMotion.release, value: writing)
+    }
+}
+
+/// Keep the trailing hit target mounted while the leading part of the capsule opens and closes.
+struct RiffetReadingBar<Stop: View>: View {
+    let pending: String?
+    let offscreen: Bool
+    let running: Bool
+    let hasTurns: Bool
+    let outline: () -> Void
+    let jump: () -> Void
+    let reply: () -> Void
+    @ViewBuilder let stop: () -> Stop
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: RiffetMetrics.floatingGap) {
+            Button(action: outline) {
+                Image(systemName: "list.bullet.indent").riffetFont(.barTitle)
+                    .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(RiffetDimPressStyle())
+            .riffetGlass(in: Circle(), interactive: true)
+            .accessibilityLabel(String(localized: "会话目录", bundle: .riffet))
+            .disabled(!hasTurns)
+            Spacer(minLength: 0)
+            if running && pending == nil { stop().transition(.opacity) }
+            actions
+        }
+        .foregroundStyle(palette.fg)
+        .riffetAnimation(RiffetMotion.effects, value: running)
+    }
+
+    private var actions: some View {
+        let label = String(localized: "回复", bundle: .riffet)
+        let expanded = pending != nil && offscreen
+        let showText = pending == nil && !running
+        return HStack(spacing: 0) {
+            if let pending {
+                Button(action: jump) {
+                    HStack(spacing: RiffetMetrics.terminalInset) {
+                        Image(systemName: "checkmark.shield").accessibilityHidden(true)
+                        Text(pending).lineLimit(1)
+                    }
+                    .riffetFont(.label, weight: .medium)
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, RiffetMetrics.chipInset)
+                    .frame(minHeight: RiffetMetrics.hitTarget)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("pendingApprovalLink")
+                .fixedSize()
+                .frame(width: expanded ? nil : 0, alignment: .trailing)
+                .clipped()
+                .opacity(expanded ? 1 : 0)
+                .allowsHitTesting(expanded)
+                .accessibilityHidden(!expanded)
+                .transition(.opacity)
+            }
+            Button(action: reply) {
+                HStack(spacing: RiffetMetrics.terminalInset) {
+                    Image(systemName: "square.and.pencil").riffetFont(.barTitle)
+                    if showText { Text(label).riffetFont(.label, weight: .medium).lineLimit(1).transition(.opacity) }
+                }
+                .padding(.horizontal, showText ? RiffetMetrics.chipInset : 0)
+                .frame(minWidth: RiffetMetrics.hitTarget, minHeight: RiffetMetrics.hitTarget)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(label)
+            .accessibilityIdentifier("replyToSession")
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .riffetGlass(in: Capsule())
+        .riffetAnimation(RiffetMotion.release, value: expanded)
+        .riffetAnimation(RiffetMotion.release, value: showText)
+    }
+}

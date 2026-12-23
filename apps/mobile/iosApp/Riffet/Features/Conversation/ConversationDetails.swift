@@ -903,7 +903,7 @@ struct ConversationDetails: View {
             enabled: canEdit,
             action: { editingTaskStatus = true }
         ) {
-            TaskStatusIcon(status: task.status, background: palette.groupedRow)
+            TaskStatusIcon(status: task.status, background: palette.paneCard)
                 .frame(width: 16, height: 16)
         } trailing: {
             if taskStatusBusy {

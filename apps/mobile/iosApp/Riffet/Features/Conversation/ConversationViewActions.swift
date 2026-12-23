@@ -140,11 +140,14 @@ extension ConversationView {
             ConversationComposer(workbench: workbench, session: session, draft: draft, supportsInterrupt: catalog?.capabilities.supportsInterrupt == true, catalog: catalog,
                                  catalogLoading: catalogLoading, catalogError: catalogError,
                                  onOptionsClosed: { if catalogError != nil, !catalogLoading { Task { await loadCatalog(session) } } },
-                                 focusRequest: composerFocus,
+                                 focusRequest: composerFocusRequest, focused: $composerFocused,
                                  configSwitching: connectionStatus?.starting == true,
                                  openModelPanelTrigger: openModelPanelTrigger,
                                  onWorkbenchCommand: { cmd, arg in handleWorkbenchCommand(cmd, arg: arg, session: session) },
                                  onOpenTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
+                                 teamRoot: teamTitle != nil,
+                                 hasTurns: hasAnyTurns, openOutline: { outline = true },
+                                 pending: pendingLabel, interactionOffscreen: interactionOffscreen, jumpToPending: scrollToInteraction,
                                  menu: $menu, slash: slash.catalog(for: slashKey)) { sendingScroll += 1 }
         }
         .modifier(ComposerSlashLoader(key: slashKey, draft: draft, token: menu, slash: $slash) {
@@ -152,11 +155,14 @@ extension ConversationView {
         })
         // The transcript's column (see `TranscriptLayout.columnWidth`).
         .frame(maxWidth: RiffetMetrics.readingWidth)
+        .background {
+            if !padLayout.isTablet { palette.bg.riffetDockBackdrop }
+        }
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { composerHeight.value = $0 }
         .overlay(alignment: .topTrailing) {
             ConversationFloatingControls(
-                interactionOffscreen: interactionOffscreen,
-                showJumpToLatest: hasNewer || !followsTail && !nearBottom,
+                interactionOffscreen: (padLayout.isTablet || session.archivedAt != nil || session.terminalHold != nil) && interactionOffscreen,
+                showJumpToLatest: !interactionOffscreen && (hasNewer || !followsTail && !nearBottom),
                 unread: unread || hasNewer,
                 floatingAbove: floatingAboveHeight,
                 onScrollToInteraction: scrollToInteraction,
@@ -172,7 +178,7 @@ extension ConversationView {
                 supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
                 menu: menu, slashKey: slashKey, slash: $slash,
                 extraCommands: workbenchSlashItems(session),
-                onMenuPicked: { composerFocus += 1 },
+                onMenuPicked: { composerFocusRequest += 1 },
                 floatingAbove: floatingAboveHeight
             )
             .fixedSize(horizontal: false, vertical: true)
@@ -181,9 +187,21 @@ extension ConversationView {
         .frame(maxWidth: .infinity)
     }
 
+    private var pendingLabel: String? {
+        guard let action = activeInteraction else { return nil }
+        switch action.kind {
+        case .permission, .plan, .confirmation: return String(localized: "查看审批", bundle: .riffet)
+        default: return String(localized: "查看请求", bundle: .riffet)
+        }
+    }
+
     /// Brings the trailing interaction card back into view at the end of the transcript.
     private func scrollToInteraction() {
-        jumpToLatest()
+        if hasNewer { jumpToLatest(); return }
+        workbench.setTranscriptScrolling(false, sessionID: sessionID, owner: probe)
+        unread = false
+        followsTail = true
+        scrollRequest = .init(target: nil, anchor: .bottom, animated: true)
     }
 
     /// Back to the newest content of the session: when paging moved the window away from the head, the
@@ -234,7 +252,7 @@ extension ConversationView {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { information = true } label: {
-                Image(systemName: member != nil && teamTitle == nil ? "person.crop.circle" : "info.circle")
+                Image(systemName: padLayout.isTablet ? "info.circle" : "ellipsis")
             }
             .accessibilityLabel(member != nil && teamTitle == nil ? String(localized: "成员信息", bundle: .riffet) : String(localized: "会话信息", bundle: .riffet))
             .accessibilityIdentifier("conversationDetailsButton")

@@ -169,6 +169,11 @@ struct Palette: Sendable, Equatable {
         return ThemeColors.shared.color(storage.id, key: role) { (storage.values.light[keyPath: role], storage.values.dark[keyPath: role]) }
     }
 
+    var groupedPage: Color {
+        let storage = storage
+        return ThemeColors.shared.color(storage.id, key: "groupedPage") { (storage.values.light.bgSubtle, storage.values.dark.bg) }
+    }
+
     /// Rows of a grouped list: the theme's own base surface in light, raised in dark —
     /// never a pure white card on a tinted page.
     var groupedRow: Color {
