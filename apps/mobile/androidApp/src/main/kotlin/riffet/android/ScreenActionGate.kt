@@ -261,8 +261,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
                 (steps.last().target == null || steps.last().action in setOf("wait_for", "wait_change"))) {
                 progress.screen to false
             } else read(service, refs)
-            if (blocked || (conditional && (fresh.foreground != origin?.foreground || locked() || DeviceStop.active() ||
-                    !DeviceControl.allowed.value || policies.policy(fresh.foreground) == AppPolicy.BLOCK))) null
+            if (blocked || (conditional && (fresh.foreground != origin?.foreground || !canObserve(service, fresh.foreground)))) null
             else refs.observe(fresh, since) { fresh.foreground?.let(::appLabel)?.let { put("app", it) } }
         } else {
             null
@@ -307,7 +306,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
                 if (!scrollAction(area, requireNotNull(step.direction), conditional = true)) {
                     throw ConditionFailure(DeviceErrorCode.FAILED, "The control did not accept the scroll")
                 }
-                return settled(service, refs, step.action, progress.screen)
+                return settled(service, refs, step, progress.screen)
             }
             if ((call.args["steps"] as JsonArray).size == 1) checkEntry(origin, origin, step)
             return tap(service, refs, call, index, step, progress.screen)
@@ -325,6 +324,10 @@ internal class ScreenActionGate(private val rawContext: Context) {
         if (step.action == "tap_when") return tap(service, refs, call, index, resolved, ready, deadline)
         return type(service, refs, call, index, resolved, ready, deadline, progress)
     }
+
+    private fun canObserve(service: RiffetAccessibilityService, pkg: String?): Boolean =
+        pkg != null && !locked() && !DeviceStop.active() && DeviceControl.allowed.value &&
+            RiffetAccessibilityService.instance.value === service && policies.policy(pkg) != AppPolicy.BLOCK
 
     private fun checkControl(service: RiffetAccessibilityService, pkg: String) {
         if (DeviceStop.active()) throw ConditionFailure(DeviceErrorCode.STOPPED, "The owner stopped control")
@@ -345,7 +348,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
             "back", "home", "recents", "notifications", "quick_settings" -> {
                 val nav = riffet.mobile.plugin.GlobalNavAction.of(step.action)!!
                 service.performGlobalNav(nav)
-                settled(service, refs, step.action, before)
+                settled(service, refs, step, before)
             }
             "wait_stable" -> {
                 val stable = waitQuiet(QUIET_MILLIS, (step.timeoutMs ?: 3000).coerceIn(0, 10_000).toLong())
@@ -440,7 +443,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         }
         if (!done) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The system did not deliver the tap", label, category), false, null)
         val hasNextCondition = step.conditional && index < (call.args["steps"] as JsonArray).lastIndex
-        return settled(service, refs, step.action, screen, if (hasNextCondition) SystemClock.uptimeMillis() else null) {
+        return settled(service, refs, step, screen, if (hasNextCondition) SystemClock.uptimeMillis() else null) {
             label?.let { put("target", it) }
             category?.let { put("category", it.wire) }
             gate.authorizedBy?.let { put("authorizedBy", it) }
@@ -530,7 +533,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
                 node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             if (!enter) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "The field has no enter action here; tap the send button instead", category = category), false, null)
         }
-        return settled(service, refs, step.action, before, submittedAt) {
+        return settled(service, refs, step, before, submittedAt) {
             put("verified", verified)
             category?.let { put("category", it.wire) }
             authorizedBy?.let { put("authorizedBy", it) }
@@ -550,7 +553,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         } else {
             null
         }
-        if (step.action == "scroll" && area != null && scrollAction(area, direction)) return settled(service, refs, step.action, before)
+        if (step.action == "scroll" && area != null && scrollAction(area, direction)) return settled(service, refs, step, before)
         // A finger moves against the content: to see what is below, swipe up.
         val finger = if (step.action == "scroll") opposite(direction) else direction
         val bounds = area?.bounds ?: listOf(100, 250, 899, 749)
@@ -568,7 +571,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         val h = before.height
         val done = service.swipe(pixel(from.first, w).toFloat(), pixel(from.second, h).toFloat(), pixel(to.first, w).toFloat(), pixel(to.second, h).toFloat(), SWIPE_MILLIS)
         if (!done) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The system did not deliver the swipe"), false, null)
-        return settled(service, refs, step.action, before)
+        return settled(service, refs, step, before)
     }
 
     private fun scrollAction(element: ScreenElement, direction: String, conditional: Boolean = false): Boolean {
@@ -620,14 +623,24 @@ internal class ScreenActionGate(private val rawContext: Context) {
         return (fields.firstOrNull { it.node.focused } ?: fields.lastOrNull())?.text
     }
 
-    private suspend fun settled(service: RiffetAccessibilityService, refs: ScreenRefs, action: String, before: ScreenSnapshot, submittedAt: Long? = null, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): StepOutcome {
+    private suspend fun settled(service: RiffetAccessibilityService, refs: ScreenRefs, step: ScreenStep, before: ScreenSnapshot, submittedAt: Long? = null, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): StepOutcome {
+        val action = step.action
         // A conditional batch checks the following target instead of waiting for global quiet.
         if (submittedAt != null) return StepOutcome(ok(action, extra), true, null, submittedAt)
         val start = if (BuildConfig.BUILD_TYPE == "benchmark") SystemClock.uptimeMillis() else 0L
         delay(EVENT_LAG_MILLIS)
+        val deadline = SystemClock.uptimeMillis() + SETTLE_MAX_MILLIS
         val quiet = waitQuiet(SETTLE_QUIET_MILLIS, SETTLE_MAX_MILLIS)
         val ready = if (BuildConfig.BUILD_TYPE == "benchmark") SystemClock.uptimeMillis() else 0L
-        val after = read(service, refs).first
+        var after = read(service, refs).first
+        // A popup can disappear before its destination window attaches. Only re-read
+        // an empty foreground, never wait through a switch or resubmit the action.
+        if (step.conditional && after.foreground == null && SystemClock.uptimeMillis() + EVENT_LAG_MILLIS <= deadline) {
+            delay(EVENT_LAG_MILLIS)
+            if (canObserve(service, before.foreground) && SystemClock.uptimeMillis() <= deadline) {
+                after = read(service, refs).first
+            }
+        }
         if (BuildConfig.BUILD_TYPE == "benchmark") {
             android.util.Log.i("ControlStep", "waitMs=${ready - start} quiet=$quiet readMs=${SystemClock.uptimeMillis() - ready}")
         }

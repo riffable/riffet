@@ -15,6 +15,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Android screen control is less likely to stop when a menu closes just before the next screen appears.
 - Android now requires a fresh screen observation after reconnecting and stops a conditional send if the draft changed during confirmation.
 - On Android, tapping calculator keys in a batch could make the Agent stop as if you had touched the screen.
 - On iPhone, the model picker shows the current Agent and available alternatives, and skips the provider row when there is only one. Messages scroll behind the reply controls, with Stop and Reply grouped together while a task is running.
