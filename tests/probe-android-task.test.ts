@@ -12,6 +12,7 @@ const denied: Record<string, string> = {
   reversed: '用计算器把4减去亮度',
   qualified: '用计算器把亮度减去4，但是等我确认',
   unit: '用计算器把亮度显示的分钟数减去4',
+  spacedUnit: '用计算器把亮度显示的分 钟数减去4',
   conflict: '用计算器把亮度加上4',
 };
 const plan = { action: 'calculate', field: '亮度', operator: '−', operand: 4 };

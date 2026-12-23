@@ -48,10 +48,11 @@ function matchCalculation(goal: string, field: string) {
   const expression = expressions[0]!.replace(/^把/, '').replace(/是多少$/, '');
   const subject = expression.startsWith(label) ? label : '屏幕' + label;
   if (!expression.startsWith(subject)) return;
-  const operation = expression.slice(subject.length).replace(/^(?:显示)?的?(?:数字|百分数|分钟数)?/, '');
-  const parts = /^([^0-9]+)([1-9][0-9]?)$/.exec(operation);
-  if (!parts || !Object.hasOwn(operators, parts[1]!)) return;
-  return { action: 'calculate' as const, field, operator: operators[parts[1]!]!, operand: Number(parts[2]) };
+  const parts = /^(?:显示)?的?(数字|百分数|分钟数)?([^0-9]+)([1-9][0-9]?)$/.exec(expression.slice(subject.length));
+  if (!parts) return;
+  const [, unit, verb, number] = parts;
+  if (!Object.hasOwn(operators, verb)) return;
+  return { action: 'calculate' as const, field, unit, operator: operators[verb], operand: Number(number) };
 }
 
 interface Task extends ProbeDevice {
@@ -114,8 +115,8 @@ export async function runAndroidTask(options: Task) {
     }
     // Do not extract incidental numbers from prose, ranges, dates or model-generated text.
     const quantity = /^([1-9]\d?)\s*(分钟|minutes?|秒|seconds?|小时|Hz|赫兹|%)?$/.exec(value);
-    if (!quantity || (goal.includes('分钟数') && !['分钟', 'minute', 'minutes'].includes(quantity[2] ?? '')) ||
-        (goal.includes('百分数') && quantity[2] !== '%')) return handoff('UNSUPPORTED_VALUE');
+    if (!quantity || (allowed.unit === '分钟数' && !['分钟', 'minute', 'minutes'].includes(quantity[2] ?? '')) ||
+        (allowed.unit === '百分数' && quantity[2] !== '%')) return handoff('UNSUPPORTED_VALUE');
     const verified = await calculate(Number(quantity[1]), allowed.operator, allowed.operand, started);
     return { outcome: 'verified' as const, action, evidence, planner: local ? 'local' : 'model', plannedMs, ...verified, totalMs: elapsed() };
   } catch (error) {
