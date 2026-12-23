@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Build and stage the generic `riffet_wg` userspace WireGuard proxy JNI library for Android.
+// Build and stage the generic `riffet_wg` userspace WireGuard proxy library.
 //
 // Usage:
 //   node scripts/build-wg.mjs --android         build arm64-v8a & armeabi-v7a into netcap-api jniLibs
+//   node scripts/build-wg.mjs --xcframework      (macOS) build RiffetWg.xcframework for iOS + sim + macOS
 //   node scripts/build-wg.mjs --check           run `cargo check` for crates/riffet-wg
 //   node scripts/build-wg.mjs --check --android verify staged .so files exist
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,9 +15,13 @@ import { resolveCargoBin } from './native-build-lib.mjs';
 
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
 const CRATE_DIR = join(ROOT, 'crates/riffet-wg');
+const INCLUDE_DIR = join(CRATE_DIR, 'include');
 const JNILIBS_DIR = join(ROOT, 'apps/mobile/features/netcap-api/src/androidMain/jniLibs');
+const XCFRAMEWORK_DIR = join(ROOT, 'bin/wg/RiffetWg.xcframework');
 const LIB_NAME = 'libriffet_wg.so';
 const ANDROID_ABIS = ['arm64-v8a', 'armeabi-v7a'];
+// Apple slices: device arm64, simulator arm64 (Apple Silicon), macOS arm64 (host smoke tests).
+const APPLE_TARGETS = ['aarch64-apple-ios', 'aarch64-apple-ios-sim', 'aarch64-apple-darwin'];
 const REDUNDANT_STAGED_LIBS = ['libboringtun.so'];
 
 function resolveAndroidNdk(env) {
@@ -97,6 +102,54 @@ function buildAndroid() {
   if (!verifyStaged()) process.exit(1);
 }
 
+function run(cmd, args, opts = {}) {
+  execFileSync(cmd, args, { stdio: 'inherit', ...opts });
+}
+
+function buildXcframework() {
+  if (process.platform !== 'darwin') {
+    throw new Error('--xcframework is only supported on macOS.');
+  }
+  if (!existsSync(INCLUDE_DIR)) {
+    throw new Error(`C header directory missing for XCFramework: ${INCLUDE_DIR}`);
+  }
+  const cargo = resolveCargoBin();
+  if (!cargo) throw new Error('cargo is required. Install Rust (https://rustup.rs).');
+  const env = {
+    ...process.env,
+    ...(cargo.extraPathDir ? { PATH: `${cargo.extraPathDir}${delimiter}${process.env.PATH ?? ''}` } : {}),
+  };
+  const iosDeploymentTarget = process.env.IPHONEOS_DEPLOYMENT_TARGET || '16.0';
+  const targetDir = join(CRATE_DIR, 'target');
+  const xcArgs = ['-create-xcframework'];
+  for (const target of APPLE_TARGETS) {
+    const targetEnv = target.includes('ios') ? { ...env, IPHONEOS_DEPLOYMENT_TARGET: iosDeploymentTarget } : env;
+    console.log(`riffet-wg: cargo build --release --target ${target}`);
+    run(cargo.bin, ['build', '--release', '--lib', '--target', target, '--target-dir', targetDir], {
+      cwd: CRATE_DIR,
+      env: targetEnv,
+    });
+    const staticLib = join(targetDir, target, 'release', 'libriffet_wg.a');
+    if (!existsSync(staticLib)) {
+      throw new Error(`Expected static library not found at ${staticLib}`);
+    }
+    xcArgs.push('-library', staticLib, '-headers', INCLUDE_DIR);
+  }
+  mkdirSync(join(ROOT, 'bin/wg'), { recursive: true });
+  const staging = join(ROOT, 'bin/wg', `RiffetWg.${process.pid}.tmp.xcframework`);
+  rmSync(XCFRAMEWORK_DIR, { recursive: true, force: true });
+  rmSync(staging, { recursive: true, force: true });
+  try {
+    run('xcodebuild', [...xcArgs, '-output', staging]);
+    rmSync(XCFRAMEWORK_DIR, { recursive: true, force: true });
+    renameSync(staging, XCFRAMEWORK_DIR);
+  } catch (error) {
+    rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+  console.log(`riffet-wg: ${XCFRAMEWORK_DIR}`);
+}
+
 function main() {
   const args = new Set(process.argv.slice(2));
   if (args.has('--check') && args.has('--android')) {
@@ -114,7 +167,11 @@ function main() {
     buildAndroid();
     return;
   }
-  console.log('Usage: node scripts/build-wg.mjs [--android] [--check]');
+  if (args.has('--xcframework')) {
+    buildXcframework();
+    return;
+  }
+  console.log('Usage: node scripts/build-wg.mjs [--android] [--xcframework] [--check]');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

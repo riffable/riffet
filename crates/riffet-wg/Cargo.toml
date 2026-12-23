@@ -8,7 +8,8 @@ description = "Userspace WireGuard + smoltcp loopback HTTP/CONNECT proxy for Rif
 [lib]
 name = "riffet_wg"
 path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]
+# cdylib: Android JNI .so; staticlib: Apple XCFramework .a; rlib: host tests.
+crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
 default = ["boringtun"]

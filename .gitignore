@@ -93,6 +93,7 @@ apps/mobile/shared/src/androidMain/jniLibs/
 # Native userspace WireGuard proxy engine build artifacts
 crates/riffet-wg/target/
 apps/mobile/features/netcap-api/src/androidMain/jniLibs/
+/bin/wg/
 
 
 # Riffet Changes native history

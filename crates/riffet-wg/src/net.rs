@@ -27,6 +27,34 @@ pub fn set_nonblocking(fd: RawFd) -> Result<()> {
     Ok(())
 }
 
+/// Set `FD_CLOEXEC` portably. Linux can pass `SOCK_CLOEXEC`/`O_CLOEXEC` at creation, but
+/// Apple targets have neither `SOCK_CLOEXEC` nor `pipe2`, so every fd is closed-on-exec here.
+pub fn set_cloexec(fd: RawFd) {
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFD, 0);
+        if flags >= 0 {
+            let _ = libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+        }
+    }
+}
+
+/// Non-blocking, close-on-exec wakeup pipe (`pipe2` is Linux-only).
+pub fn create_wake_pipe() -> Result<[RawFd; 2]> {
+    let mut fds = [0i32; 2];
+    if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
+    for fd in fds {
+        set_cloexec(fd);
+        if let Err(err) = set_nonblocking(fd) {
+            close_fd(fds[0]);
+            close_fd(fds[1]);
+            return Err(err);
+        }
+    }
+    Ok(fds)
+}
+
 pub fn create_socket(addr: SocketAddr, protocol: Protocol) -> Result<RawFd> {
     let domain = if addr.is_ipv4() {
         libc::AF_INET
@@ -37,10 +65,12 @@ pub fn create_socket(addr: SocketAddr, protocol: Protocol) -> Result<RawFd> {
         Protocol::Udp => libc::SOCK_DGRAM,
         Protocol::Tcp => libc::SOCK_STREAM,
     };
-    let fd = unsafe { libc::socket(domain, kind | libc::SOCK_CLOEXEC, 0) };
+    // No `SOCK_CLOEXEC` on Apple; set it after creation via fcntl.
+    let fd = unsafe { libc::socket(domain, kind, 0) };
     if fd < 0 {
         return Err(io::Error::last_os_error().into());
     }
+    set_cloexec(fd);
     Ok(fd)
 }
 

@@ -7,6 +7,7 @@
 //! `smoltcp` IP interface backed by `boringtun` (standard WireGuard by default,
 //! with optional Noise handshake identifier and TCP length-framing overrides).
 
+pub mod capi;
 pub mod config;
 pub mod error;
 pub mod frame;

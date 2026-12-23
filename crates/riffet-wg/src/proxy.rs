@@ -214,11 +214,13 @@ pub fn spawn(handle: i64, cfg: ParsedConfig) -> Result<Arc<Session>> {
     let listener_fd = listener.into_raw_fd();
     set_cloexec(listener_fd);
 
-    let mut pipefd = [0i32; 2];
-    if unsafe { libc::pipe2(pipefd.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } != 0 {
-        close_fd(listener_fd);
-        return Err(io::Error::last_os_error().into());
-    }
+    let pipefd = match crate::net::create_wake_pipe() {
+        Ok(fds) => fds,
+        Err(e) => {
+            close_fd(listener_fd);
+            return Err(e);
+        }
+    };
     let wake_read = pipefd[0];
     let wake_write = pipefd[1];
 
@@ -287,6 +289,7 @@ pub fn spawn(handle: i64, cfg: ParsedConfig) -> Result<Arc<Session>> {
             if let Some(reason) = reason {
                 if !manual_stop.load(Ordering::Acquire) {
                     crate::jni::notify_native_down(handle, &reason);
+                    crate::capi::notify_c_down(handle, &reason);
                 }
             }
         })

@@ -1,0 +1,6 @@
+package = riffet.netcap.native
+
+# Platform-neutral C ABI of crates/riffet-wg (see include/riffet_wg.h). The header is
+# source-controlled and platform-independent (only <stdint.h>); the include directory is injected
+# by build.gradle.kts via compilerOpts -I because cinterop emits the wrapper from a temp dir.
+headers = riffet_wg.h

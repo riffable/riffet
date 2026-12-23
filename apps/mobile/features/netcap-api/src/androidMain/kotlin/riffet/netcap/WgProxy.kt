@@ -1,54 +1,9 @@
 package riffet.netcap
 
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
-/** Outcome of starting the userspace WireGuard + smoltcp loopback proxy. */
-sealed interface WgProxyResult {
-    data class Started(val handle: Long, val port: Int) : WgProxyResult
-    data object Unavailable : WgProxyResult
-    data class Failed(val reason: String) : WgProxyResult
-}
-
-/**
- * Generic configuration passed across JNI to `libriffet_wg.so` (`crates/riffet-wg`).
- *
- * Defaults to standard WireGuard (UDP, stock Noise handshake identifier). Providers that require
- * TCP length framing or a custom Noise identifier supply [protocol] / [handshakeIdentifier].
- */
-data class WgTunnelConfig(
-    val privateKey: String,
-    val peerPublicKey: String,
-    val presharedKey: String? = null,
-    val endpointHost: String,
-    val endpointPort: Int,
-    val protocol: String = "udp",
-    val protocolMode: Int? = null,
-    val mtu: Int = 1280,
-    val dns: List<String> = emptyList(),
-    val allowedCidrs: List<String> = emptyList(),
-    val addresses: List<String> = emptyList(),
-    val handshakeIdentifier: String? = null,
-    val persistentKeepalive: Int = 10,
-) {
-    fun toJson(): String = JSONObject().apply {
-        put("privateKey", privateKey)
-        put("peerPublicKey", peerPublicKey)
-        put("presharedKey", presharedKey ?: JSONObject.NULL)
-        put("endpointHost", endpointHost)
-        put("endpointPort", endpointPort)
-        put("protocol", protocol)
-        if (protocolMode != null) put("protocolMode", protocolMode)
-        put("mtu", mtu)
-        put("dns", JSONArray(dns))
-        put("allowedCidrs", JSONArray(allowedCidrs))
-        put("addresses", JSONArray(addresses))
-        put("handshakeIdentifier", handshakeIdentifier ?: JSONObject.NULL)
-        put("persistentKeepalive", persistentKeepalive)
-    }.toString()
-}
+// WgTunnelConfig / WgProxyResult live in commonMain so Apple providers share the same contract.
 
 /**
  * JNI bridge to the generic `libriffet_wg.so` userspace WireGuard + `smoltcp` loopback proxy.

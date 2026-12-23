@@ -49,6 +49,20 @@ internal actual fun platformHttpClient(
                 // Default per-host limit is 6 on macOS and 4 on iOS; entry + peer lists SSE,
                 // device SSE and session sync SSE easily exhaust it and starve REST requests.
                 setHTTPMaximumConnectionsPerHost(64)
+                // Optional in-app network channel (userspace tunnel). CFNetwork proxy dictionary
+                // keys are stable string values; absent descriptor => direct connection.
+                AppleNetworkProxy.current()?.let { proxy ->
+                    setConnectionProxyDictionary(
+                        mapOf<Any?, Any>(
+                            "HTTPEnable" to 1,
+                            "HTTPProxy" to proxy.host,
+                            "HTTPPort" to proxy.port,
+                            "HTTPSEnable" to 1,
+                            "HTTPSProxy" to proxy.host,
+                            "HTTPSPort" to proxy.port,
+                        ),
+                    )
+                }
                 if (pin != null) {
                     setURLCache(null)
                     setURLCredentialStorage(null)

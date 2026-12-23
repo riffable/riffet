@@ -131,15 +131,27 @@ targets:
         "SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]":
           - $(inherited)
           - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator/Headers
+        # Optional neutral userspace WireGuard engine (node scripts/build-wg.mjs --xcframework).
+        # RiffetWgBridge.swift compiles out unless RIFFET_WG_ENABLED is defined; pass both
+        # RIFFET_WG_SWIFT_FLAGS=-DRIFFET_WG_ENABLED and RIFFET_WG_LDFLAGS="-lriffet_wg -framework Security".
+        "SWIFT_INCLUDE_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/wg/RiffetWg.xcframework/ios-arm64/Headers
+        "SWIFT_INCLUDE_PATHS[sdk=iphonesimulator*]":
+          - $(inherited)
+          - $(SRCROOT)/../../../bin/wg/RiffetWg.xcframework/ios-arm64-simulator/Headers
         "LIBRARY_SEARCH_PATHS[sdk=iphoneos*]":
           - $(inherited)
           - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64
+          - $(SRCROOT)/../../../bin/wg/RiffetWg.xcframework/ios-arm64
         "LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]":
           - $(inherited)
           - $(SRCROOT)/../../../bin/prose/RiffetProse.xcframework/ios-arm64-simulator
+          - $(SRCROOT)/../../../bin/wg/RiffetWg.xcframework/ios-arm64-simulator
         OTHER_SWIFT_FLAGS:
           - $(inherited)
           - $(RIFFET_PROSE_SWIFT_FLAGS)
+          - $(RIFFET_WG_SWIFT_FLAGS)
           - $(RIFFET_BENCHMARK_SWIFT_FLAGS)
         OTHER_LDFLAGS:
           - $(inherited)
@@ -147,6 +159,7 @@ targets:
           - RiffetKit
           - -lsqlite3
           - $(RIFFET_PROSE_LDFLAGS)
+          - $(RIFFET_WG_LDFLAGS)
           # The main thread gets 8 MB, as on macOS and in the simulator, instead of iOS's 1 MB: SwiftUI
           # resolves a page's whole view type and builds its body on this thread, and iOS 27 overflows
           # 1 MB on long pages. ios.md §2.0 has the rules that keep pages within it regardless.
@@ -155,6 +168,9 @@ targets:
         # Pass RIFFET_PROSE_LDFLAGS=-lriffet_prose once the XCFramework is staged to link RiffetProseC.
         RIFFET_PROSE_SWIFT_FLAGS: ""
         RIFFET_PROSE_LDFLAGS: ""
+        # Empty by default; stage bin/wg/RiffetWg.xcframework then enable both to link the engine.
+        RIFFET_WG_SWIFT_FLAGS: ""
+        RIFFET_WG_LDFLAGS: ""
         # Empty by default; pass RIFFET_BENCHMARK_SWIFT_FLAGS=-DRIFFET_BENCHMARK for Release-optimized perf builds.
         RIFFET_BENCHMARK_SWIFT_FLAGS: ""
         # -stack_size only links into a main executable; the debug dylib would carry the app's code instead.

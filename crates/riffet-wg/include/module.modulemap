@@ -1,0 +1,4 @@
+module RiffetWgC {
+    header "riffet_wg.h"
+    export *
+}

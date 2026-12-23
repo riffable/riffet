@@ -67,7 +67,19 @@ object NetworkChannels {
     @kotlin.concurrent.Volatile
     private var proxyChangeListeners: List<() -> Unit> = emptyList()
 
+    // Platforms without ServiceLoader (iOS) register providers explicitly from the app/bootstrap.
+    private val manualProviders = mutableListOf<NetworkChannel>()
+
     val all: List<NetworkChannel> get() = providers
+
+    /**
+     * Adds a provider before [install]. Used by Apple hosts where `META-INF/services` discovery
+     * is unavailable; no-op after install (providers must be registered at startup).
+     */
+    fun register(channel: NetworkChannel) {
+        if (installed) return
+        manualProviders.add(channel)
+    }
 
     fun find(id: String): NetworkChannel? = providers.firstOrNull { it.id == id }
 
@@ -95,7 +107,7 @@ object NetworkChannels {
     fun install(context: Any) {
         if (installed) return
         installed = true
-        val discovered = discoverNetworkChannels().distinctBy { it.id }
+        val discovered = (discoverNetworkChannels() + manualProviders).distinctBy { it.id }
         discovered.forEach { channel ->
             runCatching { channel.initialize(context) }
         }

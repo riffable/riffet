@@ -20,13 +20,37 @@ kotlin {
         minSdk = libs.versions.androidMinSdk.get().toInt()
         compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
     }
-    iosArm64()
-    iosSimulatorArm64()
+    // C ABI bindings for the Apple slices of crates/riffet-wg. The header is source-controlled;
+    // the static library is linked into the final RiffetKit framework from bin/wg/RiffetWg.xcframework.
+    val wgIncludeDir = rootProject.file("../../crates/riffet-wg/include").absolutePath
+    iosArm64 {
+        compilations.named("main") {
+            cinterops {
+                create("riffetWg") {
+                    defFile(project.file("src/nativeInterop/cinterop/riffetWg.def"))
+                    compilerOpts("-I$wgIncludeDir")
+                }
+            }
+        }
+    }
+    iosSimulatorArm64 {
+        compilations.named("main") {
+            cinterops {
+                create("riffetWg") {
+                    defFile(project.file("src/nativeInterop/cinterop/riffetWg.def"))
+                    compilerOpts("-I$wgIncludeDir")
+                }
+            }
+        }
+    }
 
     sourceSets {
         commonMain.dependencies {
             api(libs.compose.runtime)
             api(libs.kotlinx.coroutines.core)
+        }
+        commonTest.dependencies {
+            implementation(libs.kotlin.test)
         }
     }
 }
