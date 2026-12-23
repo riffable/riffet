@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -16,6 +17,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -95,8 +98,8 @@ internal class ScreenActionGate(private val rawContext: Context) {
         return lock.withLock {
             when (call.capability) {
                 DeviceCapability.SCREEN_OBSERVE -> observe(service, refs, call, api)
-                DeviceCapability.SCREEN_ACT -> {
-                    val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = true) {
+                DeviceCapability.SCREEN_ACT, DeviceCapability.SCREEN_ACT_CONDITIONAL -> {
+                    val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = call.capability == DeviceCapability.SCREEN_ACT) {
                         controlled { act(service, refs, call) }
                     }
                     outcome
@@ -183,43 +186,61 @@ internal class ScreenActionGate(private val rawContext: Context) {
 
     // ---- Act -----------------------------------------------------------------------------------
 
-    private class Step(val action: String, val ref: String?, val x: Int?, val y: Int?, val text: String?, val submit: Boolean, val direction: String?, val timeoutMs: Int?)
-
-    private class StepOutcome(val json: JsonObject, val ok: Boolean, val after: ScreenSnapshot?)
+    private class StepOutcome(val json: JsonObject, val ok: Boolean, val after: ScreenSnapshot?, val submittedAt: Long? = null)
 
     /** What the steps did so far; an owner's stop answers with these. */
-    private class Progress(var package_: String? = null) {
+    private class Progress(var screen: ScreenSnapshot) {
+        var submittedAt: Long? = null
+        var inputInFlight = false
         val results = mutableListOf<JsonObject>()
     }
 
     private suspend fun act(service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall): DeviceCallOutcome {
         val raw = call.args["steps"] as? JsonArray ?: return invalid("steps is required")
-        val steps = raw.mapNotNull { it as? JsonObject }.map { o ->
-            Step(
+        if (raw.size !in 1..MAX_STEPS) return invalid("steps must list 1 to $MAX_STEPS steps")
+        val conditional = call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL
+        val since = refs.sentId
+        val origin = if (conditional) refs.sent else null
+        if (conditional && (origin == null || since != call.string("snapshotId"))) {
+            return DeviceCallOutcome.failure("SNAPSHOT_EXPIRED", "Observe the screen again before acting")
+        }
+        val steps = if (conditional) {
+            try {
+                conditionalSteps(call.args, raw, requireNotNull(origin))
+            } catch (failure: ConditionFailure) {
+                return DeviceCallOutcome.failure(failure.code, failure.message)
+            } catch (_: IllegalArgumentException) {
+                return invalid("Invalid conditional steps")
+            }
+        } else raw.map { item ->
+            val o = item as? JsonObject ?: return invalid("Invalid step")
+            if ("target" in o || "method" in o || "guard" in o ||
+                o.string("action") in setOf("type_when", "tap_when", "wait_for", "wait_change")) return invalid("Conditional capability required")
+            ScreenStep(
                 action = o.string("action") ?: "", ref = o.string("ref"), x = o.int("x"), y = o.int("y"),
                 text = (o["text"] as? JsonPrimitive)?.contentOrNull, submit = o.bool("submit") == true,
                 direction = o.string("direction"), timeoutMs = o.int("timeoutMs"),
             )
         }
-        if (steps.isEmpty() || steps.size > MAX_STEPS) return invalid("steps must list 1 to $MAX_STEPS steps")
-        val since = refs.sentId
-        val progress = Progress()
-        var before = read(service, refs).first
-        progress.package_ = before.foreground
+        // Conditional steps read under the revision check, including the very first match.
+        val progress = Progress(origin ?: read(service, refs).first)
         var stoppedAt: Int? = null
         val stopped = stoppable {
             for ((index, step) in steps.withIndex()) {
                 val outcome = try {
-                    step(service, refs, call, index, step, before)
+                    if (origin == null) step(service, refs, call, index, step, progress.screen)
+                    else conditionalStep(service, refs, call, index, step, progress, origin)
+                } catch (failure: ConditionFailure) {
+                    StepOutcome(failed(step.action, failure.code, failure.message), false, null)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (failure: Throwable) {
                     StepOutcome(failed(step.action, DeviceErrorCode.FAILED, failure.message ?: failure::class.simpleName), false, null)
                 }
+                progress.submittedAt = outcome.submittedAt
                 progress.results += outcome.json
-                before = outcome.after ?: before
-                progress.package_ = before.foreground
-                before.foreground?.let(::touch)
+                progress.screen = outcome.after ?: progress.screen
+                progress.screen.foreground?.let(::touch)
                 if (!outcome.ok) {
                     stoppedAt = index
                     break
@@ -228,17 +249,23 @@ internal class ScreenActionGate(private val rawContext: Context) {
         }
         if (stopped) {
             stoppedAt = progress.results.size
-            progress.results += failed(steps.getOrNull(progress.results.size)?.action ?: "", DeviceErrorCode.STOPPED, "The owner pressed stop on the device")
+            val message = if (progress.inputInFlight) "Stopped after input was sent; observe before retrying"
+                else "The owner stopped screen control"
+            progress.results += failed(steps.getOrNull(progress.results.size)?.action ?: "", DeviceErrorCode.STOPPED, message)
         }
         val observation = if (call.bool("observe") == true && !stopped) {
-            val (fresh, blocked) = read(service, refs)
-            if (blocked) null else refs.observe(fresh, since) { fresh.foreground?.let(::appLabel)?.let { put("app", it) } }
+            val (fresh, blocked) = if (conditional && stoppedAt == null && steps.last().action in setOf("wait_for", "wait_change")) {
+                progress.screen to false
+            } else read(service, refs)
+            if (blocked || (conditional && (fresh.foreground != origin?.foreground || locked() || DeviceStop.active() ||
+                    !DeviceControl.allowed.value || policies.policy(fresh.foreground) == AppPolicy.BLOCK))) null
+            else refs.observe(fresh, since) { fresh.foreground?.let(::appLabel)?.let { put("app", it) } }
         } else {
             null
         }
         return DeviceCallOutcome.success(buildJsonObject {
             put("untrusted", true)
-            progress.package_?.let { put("package", it) }
+            progress.screen.foreground?.let { put("package", it) }
             observation?.get("snapshotId")?.let { put("snapshotId", it) }
             put("steps", JsonArray(progress.results))
             stoppedAt?.let { put("stoppedAt", it) }
@@ -246,7 +273,49 @@ internal class ScreenActionGate(private val rawContext: Context) {
         })
     }
 
-    private suspend fun step(service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int, step: Step, before: ScreenSnapshot): StepOutcome {
+    private suspend fun conditionalStep(
+        service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int,
+        step: ScreenStep, progress: Progress, origin: ScreenSnapshot,
+    ): StepOutcome {
+        val pkg = origin.foreground ?: throw ConditionFailure("SCREEN_CHANGED", "Missing foreground app")
+        val before = progress.screen
+        fun readCurrent(): ScreenSnapshot {
+            checkControl(service, pkg)
+            val current = read(service, refs).first
+            if (index == 0 && current.checkedWindow(pkg) != origin.checkedWindow(pkg)) {
+                throw ConditionFailure("SCREEN_CHANGED", "The observed window changed")
+            }
+            step.guard?.check(current)
+            return current
+        }
+        val target = step.target
+        if (target == null) {
+            progress.screen = readCurrent()
+            return tap(service, refs, call, index, step, progress.screen)
+        }
+        val deadline = (progress.submittedAt ?: SystemClock.uptimeMillis()) + requireNotNull(step.timeoutMs)
+        val (ready, field) = target.await(service.screenRevision, { deadline - SystemClock.uptimeMillis() }, ::readCurrent, pkg)
+        checkControl(service, pkg)
+        if (progress.submittedAt != null) {
+            progress.results[index - 1] = JsonObject(progress.results.last() +
+                ("effect" to JsonPrimitive(ScreenEffect.of(before, ready))))
+        }
+        progress.screen = ready
+        if (step.action == "wait_for" || step.action == "wait_change") return StepOutcome(ok(step.action) {}, true, ready)
+        val resolved = step.copy(ref = field.ref)
+        if (step.action == "tap_when") return tap(service, refs, call, index, resolved, ready, deadline)
+        return type(service, refs, call, index, resolved, ready, deadline, progress)
+    }
+
+    private fun checkControl(service: RiffetAccessibilityService, pkg: String) {
+        if (DeviceStop.active()) throw ConditionFailure(DeviceErrorCode.STOPPED, "The owner stopped control")
+        if (locked()) throw ConditionFailure(DeviceErrorCode.LOCKED, "The screen is locked")
+        if (!DeviceControl.allowed.value || RiffetAccessibilityService.instance.value !== service || policies.policy(pkg) == AppPolicy.BLOCK) {
+            throw ConditionFailure(DeviceErrorCode.NOT_ALLOWED, "Screen control is no longer available")
+        }
+    }
+
+    private suspend fun step(service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int, step: ScreenStep, before: ScreenSnapshot): StepOutcome {
         val pkg = before.foreground
         val policy = policies.policy(pkg)
         val modifying = step.action in setOf("tap", "long_press", "type", "swipe", "scroll")
@@ -272,11 +341,12 @@ internal class ScreenActionGate(private val rawContext: Context) {
     }
 
     /** The element a step names: its ref, checked against what the agent last saw there, or the point. */
-    private fun target(refs: ScreenRefs, step: Step, screen: ScreenSnapshot): Result<ScreenElement?> {
+    private fun target(refs: ScreenRefs, step: ScreenStep, screen: ScreenSnapshot): Result<ScreenElement?> {
         val ref = step.ref
         if (ref != null) {
             val element = screen.byRef[ref] ?: return Result.failure(IllegalStateException("$ref is no longer on screen; observe again"))
-            val seen = refs.sent?.byRef?.get(ref)
+            // A target can reuse the ref of a different row from the last observation.
+            val seen = if (step.target == null) refs.sent?.byRef?.get(ref) else null
             if (seen != null && !element.editable && seen.label != element.label) {
                 return Result.failure(IllegalStateException("$ref now shows \"${element.label.take(40)}\" (was \"${seen.label.take(40)}\"); observe again"))
             }
@@ -287,7 +357,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         return Result.success(screen.at(x, y))
     }
 
-    private suspend fun tap(service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int, step: Step, before: ScreenSnapshot): StepOutcome {
+    private suspend fun tap(service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int, step: ScreenStep, before: ScreenSnapshot, deadline: Long? = null): StepOutcome {
         val long = step.action == "long_press"
         val element = target(refs, step, before).getOrElse { return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, it.message), false, null) }
         val label = element?.let { it.label.ifEmpty { before.innerText(it) } }?.takeIf { it.isNotBlank() }?.take(80)
@@ -304,21 +374,80 @@ internal class ScreenActionGate(private val rawContext: Context) {
             if (screen.foreground != before.foreground) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "${before.foreground} is no longer in front after the confirmation", label, category), false, screen)
             if (step.ref != null) current = target(refs, step, screen).getOrElse { return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, it.message, label, category), false, screen) }
         }
-        val done = if (current != null && step.x == null && click(current, long)) {
+        if (step.conditional) {
+            val origin = if (step.target == null) requireNotNull(refs.sent) else before
+            val pkg = requireNotNull(origin.foreground)
+            checkControl(service, pkg)
+            checkEntry(origin, screen, step)
+            val button = requireNotNull(current)
+            val handle = button.node.handle as? AccessibilityNodeInfo
+            if (handle == null || !handle.refresh() || !handle.isClickable || !handle.isEnabled ||
+                handle.packageName?.toString() != pkg || handle.windowId != button.windowId ||
+                handle.viewIdResourceName != button.node.resourceId || handle.text?.toString() != button.node.text ||
+                handle.contentDescription?.toString() != button.node.desc ||
+                (step.target?.focused == true && !handle.isFocused) ||
+                (step.target != null && gate.asked && step.target.resolve(screen, pkg)?.ref != button.ref) ||
+                (step.target != null && !step.target.matchesLabel(handle.text, handle.contentDescription, handle.isShowingHintText)) ||
+                (step.gestureFieldId != null && (!handle.isEditable || !service.canTouchField(handle, button, screen))) ||
+                !handle.isVisibleToUser || handle.window?.isActive != true || handle.isPassword) {
+                throw ConditionFailure("SCREEN_CHANGED", "The button is no longer available")
+            }
+            if (gate.asked && (category != RiskClassifier.ofTap(requireNotNull(current), screen) ||
+                    (category == RiskCategory.SEND && composed(screen) != content))) {
+                throw ConditionFailure("SCREEN_CHANGED", "The action changed during confirmation")
+            }
+            step.guard?.checkLive(screen)
+            currentCoroutineContext().ensureActive()
+            if (deadline != null && !gate.asked && SystemClock.uptimeMillis() >= deadline) {
+                throw ConditionFailure("TARGET_TIMEOUT", "The button was late")
+            }
+        }
+        val done = if (step.gestureFieldId != null) {
+            val field = requireNotNull(current).node
+            service.tap((field.left + field.right) / 2f, (field.top + field.bottom) / 2f, TAP_MILLIS)
+        } else if (current != null && step.x == null && click(service, current, long)) {
             true
         } else {
+            if (step.conditional) throw ConditionFailure(DeviceErrorCode.FAILED, "The control did not accept the click")
             val (gx, gy) = if (step.x != null && step.y != null) step.x to step.y else current!!.centerX to current.centerY
             service.tap(pixel(gx, screen.width).toFloat(), pixel(gy, screen.height).toFloat(), if (long) LONG_PRESS_MILLIS else TAP_MILLIS)
         }
         if (!done) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The system did not deliver the tap", label, category), false, null)
-        return settled(service, refs, step.action, screen) {
+        return settled(service, refs, step.action, screen, if (step.conditional) SystemClock.uptimeMillis() else null) {
             label?.let { put("target", it) }
             category?.let { put("category", it.wire) }
             gate.authorizedBy?.let { put("authorizedBy", it) }
         }
     }
 
-    private suspend fun type(service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int, step: Step, before: ScreenSnapshot): StepOutcome {
+    /** Refresh the decision input after validating the action target, including after owner confirmation. */
+    private fun ScreenGuard.checkLive(screen: ScreenSnapshot) {
+        val field = check(screen)
+        val node = field.node.handle as? AccessibilityNodeInfo ?: changed()
+        if (!node.refresh() || !node.isVisibleToUser || node.isPassword || node.window?.isActive != true ||
+            node.windowId != field.windowId || node.packageName?.toString() != field.packageName ||
+            node.viewIdResourceName != field.node.resourceId || node.text?.toString() != field.node.text ||
+            node.contentDescription?.toString() != field.node.desc || node.isShowingHintText != field.node.showingHint) changed()
+    }
+
+    private fun RiffetAccessibilityService.canTouchField(handle: AccessibilityNodeInfo, field: ScreenElement, screen: ScreenSnapshot): Boolean {
+        val bounds = Rect().also(handle::getBoundsInScreen)
+        val node = field.node
+        if (bounds.isEmpty || bounds != Rect(node.left, node.top, node.right, node.bottom) ||
+            !Rect(0, 0, screen.width, screen.height).contains(bounds)) return false
+        // A gesture goes to whichever window covers the point, even if that window has no nodes.
+        for (window in windows.sortedByDescending { it.layer }) {
+            if (window.id == field.windowId) return window.isActive
+            val cover = Rect().also(window::getBoundsInScreen)
+            if (cover.contains(bounds.centerX(), bounds.centerY())) return false
+        }
+        return false
+    }
+
+    private suspend fun type(
+        service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int,
+        step: ScreenStep, before: ScreenSnapshot, deadline: Long? = null, progress: Progress? = null,
+    ): StepOutcome {
         val text = step.text ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "text is required"), false, null)
         val field = if (step.ref != null) {
             target(refs, step, before).getOrElse { return StepOutcome(failed("type", DeviceErrorCode.FAILED, it.message), false, null) }
@@ -327,15 +456,35 @@ internal class ScreenActionGate(private val rawContext: Context) {
         } ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "No field has the input focus; give its ref"), false, null)
         if (!field.editable) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "${field.ref} is not a text field"), false, null)
         val node = field.node.handle as AccessibilityNodeInfo
-        if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        if (deadline != null) {
+            if (!node.refresh() || !node.isVisibleToUser || node.window?.isActive != true ||
+                !node.isFocused || !node.isEditable || node.isPassword || !node.isEnabled ||
+                node.packageName?.toString() != before.foreground || node.windowId != field.windowId ||
+                node.viewIdResourceName?.substringAfter(":id/") != field.resourceId ||
+                !requireNotNull(step.target).matchesLabel(node.text, node.contentDescription, node.isShowingHintText)) {
+                throw ConditionFailure("SCREEN_CHANGED", "The input field changed")
+            }
+            step.guard?.checkLive(before)
+            currentCoroutineContext().ensureActive()
+            if (SystemClock.uptimeMillis() >= deadline) throw ConditionFailure("TARGET_TIMEOUT", "The input field was late")
+        } else if (!node.isFocused) node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val set = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
-        if (!set && !paste(node, text)) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "The field did not accept text"), false, null)
-        delay(READBACK_MILLIS)
+        val submittedAt = if (step.conditional) SystemClock.uptimeMillis() else null
+        if (!set && (step.conditional || !paste(node, text))) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The field did not accept text"), false, null)
+        progress?.inputInFlight = true
+        val matched = step.conditional && node.refresh() && !node.isPassword && !node.isShowingHintText &&
+            node.text?.toString() == text
+        if (!matched) delay(READBACK_MILLIS)
         val verified = when {
-            node.isPassword -> "unknown"
-            !node.refresh() -> "unknown"
+            matched -> "match"
+            !node.refresh() || node.isPassword -> "unknown"
+            step.conditional -> if (node.text?.toString() == text && !node.isShowingHintText) "match" else "mismatch"
             node.text?.toString()?.trim() == text.trim() && !node.isShowingHintText -> "match"
             else -> "mismatch"
+        }
+        progress?.inputInFlight = false
+        if (step.conditional && verified != "match") {
+            return StepOutcome(failed(step.action, "INPUT_UNVERIFIED", "Input sent, but not verified; observe before retrying"), false, null)
         }
         lastTyped = Triple(before.foreground, text, SystemClock.uptimeMillis())
         var authorizedBy: String? = null
@@ -351,7 +500,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
                 node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             if (!enter) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "The field has no enter action here; tap the send button instead", category = category), false, null)
         }
-        return settled(service, refs, "type", before) {
+        return settled(service, refs, step.action, before, submittedAt) {
             put("verified", verified)
             category?.let { put("category", it.wire) }
             authorizedBy?.let { put("authorizedBy", it) }
@@ -361,7 +510,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
     private suspend fun paste(node: AccessibilityNodeInfo, text: String): Boolean =
         pasteWithRestore(context, node, text)
 
-    private suspend fun move(service: RiffetAccessibilityService, refs: ScreenRefs, step: Step, before: ScreenSnapshot): StepOutcome {
+    private suspend fun move(service: RiffetAccessibilityService, refs: ScreenRefs, step: ScreenStep, before: ScreenSnapshot): StepOutcome {
         val direction = step.direction?.takeIf { it in setOf("up", "down", "left", "right") }
             ?: return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "direction must be up, down, left or right"), false, null)
         val area = if (step.ref != null) {
@@ -413,12 +562,12 @@ internal class ScreenActionGate(private val rawContext: Context) {
     }
 
     /** The node's own click, or its nearest clickable ancestor's; false leaves it to a gesture. */
-    private fun click(element: ScreenElement, long: Boolean): Boolean {
+    private fun click(service: RiffetAccessibilityService, element: ScreenElement, long: Boolean): Boolean {
         var node = element.node.handle as? AccessibilityNodeInfo
         var depth = 0
         while (node != null && depth < 6) {
             if (if (long) node.isLongClickable else node.isClickable) {
-                return node.performAction(if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK)
+                return if (long) node.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) else service.clickNode(node)
             }
             node = node.parent
             depth++
@@ -437,10 +586,17 @@ internal class ScreenActionGate(private val rawContext: Context) {
         return (fields.firstOrNull { it.node.focused } ?: fields.lastOrNull())?.text
     }
 
-    private suspend fun settled(service: RiffetAccessibilityService, refs: ScreenRefs, action: String, before: ScreenSnapshot, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): StepOutcome {
+    private suspend fun settled(service: RiffetAccessibilityService, refs: ScreenRefs, action: String, before: ScreenSnapshot, submittedAt: Long? = null, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): StepOutcome {
+        // A conditional batch checks the following target instead of waiting for global quiet.
+        if (submittedAt != null) return StepOutcome(ok(action, extra), true, null, submittedAt)
+        val start = if (BuildConfig.BUILD_TYPE == "benchmark") SystemClock.uptimeMillis() else 0L
         delay(EVENT_LAG_MILLIS)
-        waitQuiet(SETTLE_QUIET_MILLIS, SETTLE_MAX_MILLIS)
+        val quiet = waitQuiet(SETTLE_QUIET_MILLIS, SETTLE_MAX_MILLIS)
+        val ready = if (BuildConfig.BUILD_TYPE == "benchmark") SystemClock.uptimeMillis() else 0L
         val after = read(service, refs).first
+        if (BuildConfig.BUILD_TYPE == "benchmark") {
+            android.util.Log.i("ControlStep", "waitMs=${ready - start} quiet=$quiet readMs=${SystemClock.uptimeMillis() - ready}")
+        }
         return StepOutcome(ok(action) { put("effect", ScreenEffect.of(before, after)); extra() }, true, after)
     }
 
@@ -595,6 +751,10 @@ internal class ScreenActionGate(private val rawContext: Context) {
     }
 
     // ---- Stop ----------------------------------------------------------------------------------
+
+    /** A visual gesture takes its own arbiter lease. Share the owner's touch watcher with T1. */
+    suspend fun controlledGesture(block: suspend () -> DeviceCallOutcome): DeviceCallOutcome =
+        lock.withLock { controlled(block) }
 
     /**
      * Runs a control call with the ongoing 停止 notification up. The owner touching the screen

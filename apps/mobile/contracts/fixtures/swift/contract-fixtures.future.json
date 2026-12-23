@@ -10177,6 +10177,43 @@
     ],
     "futureField": 4
   },
+  "DeviceReport#$.capabilities[]=screen.act.conditional": {
+    "platform": "android",
+    "appVersion": "text",
+    "capabilities": [
+      "screen.act.conditional"
+    ],
+    "allowControl": true,
+    "installationId": "text",
+    "push": {
+      "token": "text",
+      "topic": "text",
+      "environment": "production",
+      "activityStartToken": "text",
+      "activityToken": "text",
+      "futureField": 4
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
+    "futureField": 4
+  },
   "DeviceReport#$.capabilities[]=app.launch": {
     "platform": "android",
     "appVersion": "text",
@@ -10882,6 +10919,46 @@
     "verificationCode": "text",
     "futureField": 4
   },
+  "DeviceInfo#$.capabilities[]=screen.act.conditional": {
+    "id": "text",
+    "name": "text",
+    "platform": "android",
+    "appVersion": "text",
+    "createdAt": "text",
+    "lastSeenAt": "text",
+    "online": true,
+    "capabilities": [
+      "screen.act.conditional"
+    ],
+    "allowControl": true,
+    "push": {
+      "route": "direct",
+      "reason": "no_key",
+      "detail": "text",
+      "futureField": 4
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ],
+        "futureField": 4
+      }
+    ],
+    "verificationCode": "text",
+    "futureField": 4
+  },
   "DeviceInfo#$.capabilities[]=app.launch": {
     "id": "text",
     "name": "text",
@@ -11294,6 +11371,17 @@
     "callId": "text",
     "sessionId": "text",
     "capability": "screen.act",
+    "args": {
+      "key": null
+    },
+    "deadline": "text",
+    "createdAt": "text",
+    "futureField": 4
+  },
+  "DeviceCall#$.capability=screen.act.conditional": {
+    "callId": "text",
+    "sessionId": "text",
+    "capability": "screen.act.conditional",
     "args": {
       "key": null
     },

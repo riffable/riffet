@@ -20,6 +20,9 @@ KMP `:mobile-plugin-api`：Riffet 移动端插件唯一可依赖的宿主接口�
 
 ## 外部行为
 
+- `SignalBus.activePlace()` 提供操作前的窗口核对。Android 以当前活动根节点为准，事件里的包名和窗口都吻合时才沿用活动名称。
+- `TapPoint` 和 `DragStroke` 带 `GestureFrame` 时，宿主在安全检查结束、下发手势前复核原窗口和到期时间。两种操作的 Kotlin 构造器签名有变化，宿主与内置插件随 APK 一起编译。
+
 - 纯 KMP 接口库与算法组件，不直接触发网络或平台 IO；由 `:androidApp` 宿主实现并注入给各移动端插件。
 
 ## 排障

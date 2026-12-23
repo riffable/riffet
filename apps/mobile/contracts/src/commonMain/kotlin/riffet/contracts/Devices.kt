@@ -22,6 +22,7 @@ object DeviceCapability {
 
     const val SCREEN_OBSERVE = "screen.observe"
     const val SCREEN_ACT = "screen.act"
+    const val SCREEN_ACT_CONDITIONAL = "screen.act.conditional"
     const val APP_LAUNCH = "app.launch"
     const val RIFFET_APPEARANCE = "riffet.appearance"
 
@@ -32,7 +33,7 @@ object DeviceCapability {
     const val PLUGIN_CALL = "plugin.call"
 
     val T0: List<String> = listOf(NOTIFY, CLIPBOARD_READ, CLIPBOARD_WRITE, LOCATION, PHOTO, OPEN_URL, ALARM)
-    val T1: List<String> = listOf(SCREEN_OBSERVE, SCREEN_ACT, APP_LAUNCH)
+    val T1: List<String> = listOf(SCREEN_OBSERVE, SCREEN_ACT, SCREEN_ACT_CONDITIONAL, APP_LAUNCH)
 }
 
 /** The codes a failed call carries; the server adds `DEVICE_UNREACHABLE` and `DEVICE_TIMEOUT` itself. */

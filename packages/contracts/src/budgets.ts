@@ -44,6 +44,8 @@ export const LANE_WINDOW = {
  * and the edge limit is uploaded as captured; past it the device re-encodes a smaller JPEG.
  */
 export const DEVICE_BUDGET = {
+  screenStepTimeoutMs: 10_000,
+  screenTargetChars: 300,
   photoMaxBytes: 12 * MIB,
 } as const;
 

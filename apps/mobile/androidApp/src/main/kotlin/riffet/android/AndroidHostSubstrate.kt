@@ -14,7 +14,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -81,11 +83,21 @@ internal class AndroidPluginStorage(context: Context, pluginId: String) : Plugin
     override fun keys(): Set<String> = prefs.all.keys.toSet()
 }
 
+/** Window events can describe a transient notification instead of the app behind it. */
+private fun RiffetAccessibilityService.activePlaceNow(): ForegroundPlace? {
+    val root = rootInActiveWindow ?: return null
+    val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return null
+    val cached = RiffetAccessibilityService.currentPlace.value
+    return cached?.takeIf { it.packageName == pkg && it.windowId == root.windowId }
+        ?: ForegroundPlace(packageName = pkg, windowId = root.windowId)
+}
+
 /** Host [SignalBus] backed by [RiffetAccessibilityService] and Android lock/power state. */
 internal class AndroidSignalBus(private val context: Context) : SignalBus {
     private val _locked = MutableStateFlow(isLockedNow())
     override val signals: SharedFlow<HostSignal> get() = RiffetAccessibilityService.signals
     override val currentPlace: StateFlow<ForegroundPlace?> get() = RiffetAccessibilityService.currentPlace
+    override fun activePlace(): ForegroundPlace? = RiffetAccessibilityService.instance.value?.activePlaceNow()
     override val locked: StateFlow<Boolean>
         get() {
             _locked.value = isLockedNow()
@@ -309,9 +321,8 @@ internal class AndroidVisionPipe(
     override suspend fun capture(maxEdge: Int, includeJpeg: Boolean, includeLuma: Boolean): CapturedFrame? {
         if (!permitted || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val service = RiffetAccessibilityService.instance.value ?: return null
-        val place = RiffetAccessibilityService.currentPlace.value
-        val pkg = place?.packageName ?: service.appWindowRoots().firstOrNull()?.packageName?.toString()
-        if (!safety.checkAction(pkg, place?.activityName).allowed) return null
+        val place = service.activePlaceNow() ?: return null
+        if (!safety.checkAction(place.packageName, place.activityName).allowed) return null
         val now = SystemClock.uptimeMillis()
         return when (val shot = service.screenshot()) {
             RiffetAccessibilityService.Shot.Secure -> CapturedFrame(null, 0, 0, null, now, secure = true)
@@ -319,6 +330,7 @@ internal class AndroidVisionPipe(
             is RiffetAccessibilityService.Shot.Ok -> withContext(Dispatchers.Default) {
                 try {
                     val bmp = shot.bitmap
+                    if (service.activePlaceNow() != place) return@withContext null
                     val luma = if (includeLuma) downsampleLuma(bmp, now) else null
                     val (jpegBytes, outW, outH) = if (includeJpeg) encodeJpeg(bmp, maxEdge.coerceIn(256, 1600)) else Triple(null, bmp.width, bmp.height)
                     CapturedFrame(jpegBytes, outW, outH, luma, now, secure = false)
@@ -482,8 +494,8 @@ internal class AndroidActuator(
         val service = RiffetAccessibilityService.instance.value
             ?: return ActResult.failure(DeviceErrorCode.CAPABILITY_MISSING, "The accessibility service is off on this device")
 
-        val place = RiffetAccessibilityService.currentPlace.value
-        val activePkg = place?.packageName ?: service.rootInActiveWindow?.packageName?.toString()
+        val place = service.activePlaceNow()
+        val activePkg = place?.packageName
         val activeAct = place?.activityName
 
         val requiredPerm = when (op) {
@@ -493,6 +505,9 @@ internal class AndroidActuator(
         }
         if (requiredPerm !in permissions) {
             return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "Plugin lacks permission '${requiredPerm.wire}'")
+        }
+        if (requiredPerm == HostPermission.ACT_GESTURE && place == null) {
+            return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "No active window for a gesture")
         }
 
         val targetPkg = when (op) {
@@ -518,6 +533,15 @@ internal class AndroidActuator(
         }
 
         val (width, height) = AndroidScreen.size(service)
+        val frame = when (op) {
+            is ActuatorOp.TapPoint -> op.frame
+            is ActuatorOp.DragStroke -> op.frame
+            else -> null
+        }
+        if (frame != null) {
+            frame.rejection(service.activePlaceNow())?.let { return it }
+            currentCoroutineContext().ensureActive()
+        }
         val ok = when (op) {
             is ActuatorOp.TapPoint -> {
                 val p = op.point.clamp()

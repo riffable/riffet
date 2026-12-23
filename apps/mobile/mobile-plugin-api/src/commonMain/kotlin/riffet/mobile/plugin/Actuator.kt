@@ -1,6 +1,7 @@
 package riffet.mobile.plugin
 
 import kotlinx.serialization.Serializable
+import kotlin.time.TimeMark
 
 /** How the actuator waits after executing an operation. */
 enum class SettleMode(val wire: String) {
@@ -85,12 +86,22 @@ object GesturePlanner {
         StrokeSpec(points = listOf(from.clamp(), to.clamp()), durationMs = durationMs.coerceIn(40L, 3000L))
 }
 
+/** Revalidate the source frame after host safety checks, immediately before input dispatch. */
+class GestureFrame(private val expectedPlace: ForegroundPlace, private val expiresAt: TimeMark) {
+    fun rejection(activePlace: ForegroundPlace?): ActResult? = when {
+        expiresAt.hasPassedNow() -> ActResult.failure("FRAME_EXPIRED", "Capture a fresh frame for this session")
+        activePlace != expectedPlace -> ActResult.failure("FRAME_CHANGED", "The active window changed before input")
+        else -> null
+    }
+}
+
 /** Atomic action primitives executed through the host [Actuator] (subject to [SafetyGate]). */
 sealed interface ActuatorOp {
     data class TapPoint(
         val point: PointNorm,
         val holdMs: Long = 40L,
         val targetLabel: String? = null,
+        val frame: GestureFrame? = null,
     ) : ActuatorOp
 
     data class LongPressPoint(
@@ -102,6 +113,7 @@ sealed interface ActuatorOp {
     data class DragStroke(
         val stroke: StrokeSpec,
         val targetLabel: String? = null,
+        val frame: GestureFrame? = null,
     ) : ActuatorOp
 
     data class MultiTouch(

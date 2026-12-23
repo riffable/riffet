@@ -9,7 +9,7 @@ verify:
 
 ## 职责
 
-KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`mobile.timeline.core`）之外的部分：HTTP/SSE 客户端与 API 方法、连接与配对、传输信任、本地缓存、本地化文案、统计与各平台宿主适配。Android、iOS 与 macOS 共用。
+Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、统计和宿主适配。会话同步归 `mobile.sync`，时间线投影归 `mobile.timeline.core`。
 
 ## 入口
 
@@ -33,6 +33,7 @@ KMP `:client` 中除会话同步状态（`mobile.sync`）和时间线投影（`m
 
 ## 外部行为
 
+- 设备调用和取消按流顺序登记。断线取消条件批次、帧监测和条件手势。
 - 成员编辑以打开时的快照为准，只提交改动的字段。切换模型时需要清除的旧配置用 JSON `null` 表示。
 - 压缩命令取自当前提供商的 `compactCommand`。同名技能优先，能力未加载时不按默认策略自动打开终端。
 - 需要在进程退出前写出日志时用 `AppLog.flush()`。只有导出时才用 `AppLog.export()` 合并两份日志。

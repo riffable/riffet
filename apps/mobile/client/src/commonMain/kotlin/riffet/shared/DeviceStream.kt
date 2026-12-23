@@ -45,6 +45,9 @@ sealed interface DeviceStreamEvent {
     /** A dial got its first frame; the replay of open calls and future leases follows. */
     data object Connected : DeviceStreamEvent
 
+    /** A live dial ended, before the wait to reconnect. */
+    data object Disconnected : DeviceStreamEvent
+
     /** The first `ping` of a connection; everything replayed on connect came before it. */
     data object Heartbeat : DeviceStreamEvent
 }
@@ -76,7 +79,8 @@ class DeviceStreamSource(
     fun open(): DeviceStreamSession {
         val connection = MutableStateFlow<StreamConnection>(StreamConnection.Connecting)
         val kicks = Channel<Unit>(Channel.CONFLATED)
-        val events = redialling("device", http, url, tokenProvider, config, connection, kicks, DEVICE_SILENCE, beforeDial, DeviceStreamEvent.Connected) { event, first ->
+        val events = redialling("device", http, url, tokenProvider, config, connection, kicks, DEVICE_SILENCE,
+            beforeDial, DeviceStreamEvent.Connected, DeviceStreamEvent.Disconnected) { event, first ->
             decodeDeviceFrame(event, first)
         }
         return DeviceStreamSession(events, connection.asStateFlow(), kicks)
@@ -189,6 +193,7 @@ private fun <T : Any> redialling(
     silence: Duration,
     beforeDial: suspend () -> Unit,
     connected: T?,
+    disconnected: T? = null,
     decode: (ServerSentEvent, Boolean) -> T?,
 ): Flow<T> = flow {
     var attempt = 0
@@ -196,6 +201,7 @@ private fun <T : Any> redialling(
         connection.value = if (attempt == 0) StreamConnection.Connecting else StreamConnection.Reconnecting(attempt)
         // A kick that arrived while connected is stale once this dial starts.
         kicks.tryReceive()
+        var live = false
         try {
             beforeDial()
             val token = tokenProvider()
@@ -216,7 +222,6 @@ private fun <T : Any> redialling(
             ) {
                 val events = incoming.produceIn(this)
                 try {
-                    var live = false
                     var beat = false
                     while (true) {
                         val received = withTimeoutOrNull(silence) { events.receiveCatching() }
@@ -258,6 +263,7 @@ private fun <T : Any> redialling(
             }
             AppLog.log(tag, "failed ${error::class.simpleName}: ${error.message}")
         }
+        if (live) emitDecoded(disconnected)
         withTimeoutOrNull(config.retry.delayFor(attempt)) { kicks.receive() }
         attempt += 1
     }

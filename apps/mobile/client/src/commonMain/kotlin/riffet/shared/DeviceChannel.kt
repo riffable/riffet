@@ -3,19 +3,25 @@ package riffet.shared
 import io.ktor.util.sha256
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonPrimitive
 import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
@@ -371,6 +377,13 @@ class DeviceCallJournal private constructor(private val log: Log, private val bi
     }
 }
 
+/** Only these operations depend on the original screen observation or frame. */
+private fun DeviceCall.boundToConnection(): Boolean =
+    capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
+        (capability == DeviceCapability.PLUGIN_CALL &&
+            args["pluginId"] == JsonPrimitive("riffet.mobile.screen-agent") &&
+            (args["op"] == JsonPrimitive("watch_frame") || args["op"] == JsonPrimitive("act_if_unchanged")))
+
 /**
  * The single way a call is carried out: guard (deadline, duplicate) → allowed on this device →
  * capability usable now → execute → record → answer. Every call goes through [handle]; executors
@@ -388,20 +401,27 @@ class DeviceGate(
     private val running = mutableMapOf<String, Job>()
     private val lock = Mutex()
 
-    fun handle(call: DeviceCall) {
-        scope.launch { run(call) }
+    /** Register in stream order so a following cancel cannot overtake the call. Execution stays asynchronous. */
+    fun handle(call: DeviceCall, connection: Job? = null) {
+        val owner = if (call.boundToConnection()) {
+            CoroutineScope(scope.coroutineContext + (connection ?: return))
+        } else scope
+        owner.launch(start = CoroutineStart.UNDISPATCHED) {
+            ensureActive()
+            run(call, owner)
+        }
     }
 
     fun cancel(callId: String) {
-        scope.launch {
-            lock.withLock { running.remove(callId) }?.let {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lock.withLock { running[callId] }?.let {
                 AppLog.log(TAG, "cancel ${call(callId)}")
                 it.cancel()
             }
         }
     }
 
-    private suspend fun run(call: DeviceCall) {
+    private suspend fun run(call: DeviceCall, owner: CoroutineScope) {
         journal.outcome(call.callId)?.let { answered ->
             AppLog.log(TAG, "replayed ${call(call.callId)}: answering again")
             answer(call, answered)
@@ -415,12 +435,14 @@ class DeviceGate(
         }
         val job = lock.withLock {
             if (running.containsKey(call.callId)) return
-            scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { execute(call, remaining) }.also { running[call.callId] = it }
+            owner.launch(start = CoroutineStart.LAZY) { execute(call, remaining) }.also { running[call.callId] = it }
         }
         try {
             job.join()
         } finally {
-            lock.withLock { if (running[call.callId] === job) running.remove(call.callId) }
+            withContext(NonCancellable) {
+                lock.withLock { if (running[call.callId] === job) running.remove(call.callId) }
+            }
         }
     }
 
@@ -484,7 +506,7 @@ class DeviceGate(
     private companion object {
         const val TAG = "device"
         /** What the stop refuses; reading the screen stays possible. */
-        val CONTROL = setOf(DeviceCapability.SCREEN_ACT, DeviceCapability.APP_LAUNCH)
+        val CONTROL = setOf(DeviceCapability.SCREEN_ACT, DeviceCapability.SCREEN_ACT_CONDITIONAL, DeviceCapability.APP_LAUNCH)
         const val ANSWER_GRACE_MILLIS = 60_000L
     }
 }
@@ -553,12 +575,14 @@ class DeviceChannel(
     suspend fun run() {
         val opened = api.deviceStream(beforeDial = ::report)
         session = opened
+        val channelJob = currentCoroutineContext()[Job]
+        var connection: Job? = null
         val seen = mutableSetOf<String>()
         var replaying = false
         try {
             opened.events.collect { event ->
                 when (event) {
-                    is DeviceStreamEvent.Call -> gate.handle(event.call)
+                    is DeviceStreamEvent.Call -> gate.handle(event.call, connection)
                     is DeviceStreamEvent.Cancel -> gate.cancel(event.callId)
                     is DeviceStreamEvent.Lease -> {
                         if (replaying) seen += event.lease.id
@@ -566,8 +590,13 @@ class DeviceChannel(
                     }
                     is DeviceStreamEvent.LeaseCancel -> leases.cancel(event.id)
                     DeviceStreamEvent.Connected -> {
+                        connection = Job(channelJob)
                         replaying = true
                         seen.clear()
+                    }
+                    DeviceStreamEvent.Disconnected -> {
+                        connection?.cancel()
+                        connection = null
                     }
                     DeviceStreamEvent.Heartbeat -> if (replaying) {
                         replaying = false
@@ -576,6 +605,7 @@ class DeviceChannel(
                 }
             }
         } finally {
+            connection?.cancel()
             session = null
         }
     }

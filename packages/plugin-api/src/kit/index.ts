@@ -3,6 +3,7 @@
 // the core run the same code and agree on it (`AppError` is one class, so `instanceof` holds across).
 // No file here may import the core: structural types stand in for its hosts and requests.
 export * from './activity.js';
+export * from './screen-frame.js';
 export * from './approval-surface.js';
 export * from './attachments.js';
 export * from './awake-clock.js';

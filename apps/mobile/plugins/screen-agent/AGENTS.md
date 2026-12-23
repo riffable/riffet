@@ -31,7 +31,9 @@ KMP `:plugins:screen-agent`：把 R3 通用读屏/操控能力从 `androidApp` �
 
 - `plugin.call` 提供 `observe`（`since?` / `includeScreenshot?` / `maxNodes?`）、`act`（`steps[1..20]` / `observe?`，支持 `tap`、`long_press`、`type`、`swipe`、`back`、`home`、`recents`、`notifications`、`quick_settings`、`wait_stable`）、`launch`（`packageName`）。
 - 观测回传 `snapshotId`、`nodes` 或 `diff{added,changed,removed}`、64 位 FNV-1a `contentHash`，截图以 `fileId` 上传；每步回传 `effect`（`place_changed`/`no_effect`/`small_change`/`done`）。
-- `capture_frame`（`maxEdge?` 64..4096，默认 1024）：抓 JPEG+灰度、存会话基线、上传，回 `fileId/width/height/packageName/activityName/timestampMs`。
+- `capture_frame`（`maxEdge?` 64..4096，默认 1024）：抓 JPEG+灰度、存会话基线、上传。窗口明确并有图片时同时返回一次性 `frameId`。
+- `watch_frame` 比较同会话指定帧的 `roi`，检测到变化后使旧帧失效。超时不延长基线寿命。
+- `act_if_unchanged` 只接受一个 tap 或 drag，在独占操作权内核对窗口与灰度差异再消费帧 ID。比对范围包含右下端点所在的灰度像素。宿主下发前再次核对窗口和帧的有效期。过期、帧差过大、读图失败都不能发手势。旧设备不识别此操作时禁止改用普通手势重放。
 - `wait_visual`：二选一模式——`lumaCondition{roi,mode:above|below,threshold}` 亮度门控，或基于会话基线的 `rois` 帧差（`minChangeRatio` 等）+ 命中后 `FRAME_STABLE`；轮询内持续复查安全，回 `changed/timedOut/changeRatio/matchedRoi?/meanLuma?/fileId/...`。
 - `act_gestures`（`gestures[1..64]`、`observeAfter?`、`settleMode?:frame_stable|delay|none`、`settleMs?`、`maxEdge?`、`allowObstacleClearing?`）：`Tap`→`TapPoint`，`ArcDrag`→`GesturePlanner.arcDrag`→`DragStroke`，`MultiTap`→顺序 `TapPoint`（间隔 `tapDelayMs`），`WaitStable`→`vision.waitFrameStable`；回 `executed/results[{index,type,ok}]` 及可选观察帧。
 - `status`：回 `id/ops(排序)/hasBaseline/packageName/activityName`。

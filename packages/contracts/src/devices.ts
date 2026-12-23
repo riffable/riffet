@@ -74,7 +74,7 @@ export interface InboxNoticeList { notices: RiffetNotice[] }
 export const DEVICE_PLATFORMS = ['android', 'ios', 'mac'] as const;
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
 /** T0 first, then T1. A device reports only those it can serve right now. */
-export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'app.launch', 'riffet.appearance', 'window.capture', 'plugin.call'] as const;
+export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'screen.act.conditional', 'app.launch', 'riffet.appearance', 'window.capture', 'plugin.call'] as const;
 export type DeviceCapability = typeof DEVICE_CAPABILITIES[number];
 /** One paired client's own local workbench preferences. An empty request reads them. */
 export interface DeviceAppearanceRequest {

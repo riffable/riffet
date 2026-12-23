@@ -108,7 +108,7 @@ class ScreenAgentPluginTest {
         assertEquals(
             setOf(
                 "observe", "act", "launch",
-                "capture_frame", "wait_visual", "act_gestures", "status",
+                "capture_frame", "wait_visual", "act_gestures", "status", "act_if_unchanged", "watch_frame",
             ),
             m.ops,
         )

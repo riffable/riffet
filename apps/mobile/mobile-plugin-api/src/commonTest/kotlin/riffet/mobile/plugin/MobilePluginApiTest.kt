@@ -9,6 +9,8 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class MobilePluginApiTest {
 
@@ -29,6 +31,17 @@ class MobilePluginApiTest {
         val inside = FrameDiff.compare(base, changed, RectNorm(800, 400, 959, 559))
         assertTrue(inside.changedRatio > 0.9, "Expected >0.9 changedRatio inside ROI, got ${inside.changedRatio}")
         assertTrue(inside.meanAbsDiff > 0.5)
+    }
+
+    @Test
+    fun gestureFrameRejectsLateDispatchAndWindowChanges() {
+        val clock = TestTimeSource()
+        val place = ForegroundPlace("demo", windowId = 1)
+        val frame = GestureFrame(place, clock.markNow() + 30.seconds)
+        assertNull(frame.rejection(place))
+        assertEquals("FRAME_CHANGED", frame.rejection(place.copy(windowId = 2))?.code)
+        clock += 30.seconds
+        assertEquals("FRAME_EXPIRED", frame.rejection(place)?.code)
     }
 
     @Test

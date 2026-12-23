@@ -4,6 +4,10 @@
 - `DEVICE_HANDOFF_REQUIRED`: this step can only be done by the user directly (payment); the phone handed the screen to the user. Tell the user; do not retry or work around it.
 - `DEVICE_DENIED`: the user declined this step or authorization. Do not retry the same action; ask the user.
 - `DEVICE_NOT_ALLOWED`: control is turned off on the phone, or the user blocked this app.
-- `DEVICE_CAPABILITY_MISSING`: Riffet's accessibility service is not enabled; ask the user to turn it on.
+- `DEVICE_CAPABILITY_MISSING`: the phone lacks or withdrew the requested capability. For `screen.act` or `screen.observe`, check Riffet's accessibility service. If conditional actions are unavailable, observe again before choosing steps.
+- `SNAPSHOT_EXPIRED` / `SCREEN_CHANGED`: the observation is stale or the screen context changed. Observe again before choosing a new batch.
+- `GUARD_CHANGED`: the control or label used to decide the action changed. Read the returned observation and decide again. Do not retry the same batch directly.
+- `TARGET_TIMEOUT` / `TARGET_AMBIGUOUS`: the target was missing by the deadline or multiple controls matched. Observe again to identify the target.
+- `INPUT_UNVERIFIED` / `DEVICE_RESULT_UNKNOWN`: a step may already have taken effect. Observe the screen before taking another action.
 - `DEVICE_FAILED`: this step could not run (`ref` is no longer on screen, field is not editable…); re-observe and adjust.
 - `DEVICE_UNREACHABLE` / `DEVICE_TIMEOUT`: the phone is not connected, or did not respond in time.

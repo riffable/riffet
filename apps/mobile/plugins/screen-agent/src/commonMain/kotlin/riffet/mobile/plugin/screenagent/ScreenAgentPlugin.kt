@@ -94,6 +94,8 @@ class ScreenAgentPlugin : MobilePlugin {
             OP_ACT -> act(h, ctx)
             OP_LAUNCH -> launch(h, ctx)
             OP_CAPTURE_FRAME -> visual.captureFrame(h, ctx)
+            OP_WATCH_FRAME -> visual.watchFrame(h, ctx)
+            OP_ACT_IF_UNCHANGED -> visual.actIfUnchanged(h, ctx)
             OP_WAIT_VISUAL -> visual.waitVisual(h, ctx)
             OP_ACT_GESTURES -> visual.actGestures(h, ctx)
             OP_STATUS -> visual.status(h, ctx)
@@ -630,6 +632,8 @@ class ScreenAgentPlugin : MobilePlugin {
         const val OP_ACT = "act"
         const val OP_LAUNCH = "launch"
         const val OP_CAPTURE_FRAME = "capture_frame"
+        const val OP_WATCH_FRAME = "watch_frame"
+        const val OP_ACT_IF_UNCHANGED = "act_if_unchanged"
         const val OP_WAIT_VISUAL = "wait_visual"
         const val OP_ACT_GESTURES = "act_gestures"
         const val OP_STATUS = "status"
@@ -639,6 +643,8 @@ class ScreenAgentPlugin : MobilePlugin {
             OP_ACT,
             OP_LAUNCH,
             OP_CAPTURE_FRAME,
+            OP_WATCH_FRAME,
+            OP_ACT_IF_UNCHANGED,
             OP_WAIT_VISUAL,
             OP_ACT_GESTURES,
             OP_STATUS,

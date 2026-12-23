@@ -133,9 +133,9 @@ Codex 的两条实测结论：
 
 **设备自报**：`PUT /api/devices/me`（只认设备令牌，`Authorization: Bearer wkn_…`）`DeviceReport {platform: 'android'|'ios'|'mac', appVersion, capabilities: DeviceCapability[], allowControl: boolean}`，返回本机的 `DeviceInfo`。每次连上设备流前发送一次，能力或开关变化时再发；Android 关着「允许 Agent 操作这台设备」时不连设备流，每次连上服务器仍以 `allowControl: false` 发一次，带上 `installationId`，重新配对留下的旧记录照样合并。服务端合并进 `DeviceRecord`（存 `devices.json`），不认识的能力 id 丢弃。`GET /api/devices` 返回 `{devices: DeviceInfo[]}`，`DeviceInfo {id, name, platform?, appVersion?, createdAt, lastSeenAt?, online, capabilities, allowControl}`；从未自报的设备（含配对的浏览器）`capabilities: []`、`allowControl: false`。
 
-**能力 id**（`DeviceCapability`）：T0 为 `notify`、`clipboard.read`、`clipboard.write`、`location`、`photo`、`open_url`、`alarm`，Mac 另有 `window.capture`；T1 起追加 `screen.observe`、`screen.act`、`app.launch`。设备只上报本机当前真正可用的能力（权限已授予、系统支持）。
+**能力 id**（`DeviceCapability`）：T0 为 `notify`、`clipboard.read`、`clipboard.write`、`location`、`photo`、`open_url`、`alarm`，Mac 另有 `window.capture`；T1 起追加 `screen.observe`、`screen.act`、`screen.act.conditional`、`app.launch`。设备只上报本机当前真正可用的能力（权限已授予、系统支持）。
 
-**设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接期间调用可以送达，断开后调用等待重连；撤销设备时立即断开。`DeviceInfo.online` 另外也算该设备身份开着的 `/api/lists/stream`（SSE 或 WebSocket），所以没开操作权限的手机、iPhone 和配对的浏览器开着 Riffet 时也显示在线；推送是否跳过仍只看设备流。每个事件都带 `data`（JSON）：
+**设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接期间调用可以送达，断开后可重放的调用等待重连。撤销设备时立即断开。`DeviceInfo.online` 另外也算该设备身份开着的 `/api/lists/stream`（SSE 或 WebSocket），所以没开操作权限的手机、iPhone 和配对的浏览器开着 Riffet 时也显示在线；推送是否跳过仍只看设备流。每个事件都带 `data`（JSON）：
 
 | 事件 | data | 说明 |
 | --- | --- | --- |
@@ -184,6 +184,8 @@ Codex 的两条实测结论：
 
 **调用队列**：存在设置表 `riffet-mcp:device-calls`，`{…DeviceCall, deviceId, status: pending | answered | expired | cancelled, deliveredAt?, fileIds?, receipt?, error?}`。先写入再下发；服务启动时为未结束的调用重新设截止定时器，重启后设备连上照样收到重放，结果没人等就只留记录。截止时写过 `deliveredAt` 的记 `DEVICE_TIMEOUT`，否则 `DEVICE_UNREACHABLE`，两者都给设备流发 `cancel`。Agent 的请求中断（shim 连接断开）时调用记为 `cancelled` 并发 `cancel`。撤销设备时它的待处理调用立即以 `DEVICE_UNREACHABLE` 结束。已结束的保留 24 小时、最多 500 条。
 
+外观写入、`screen.act.conditional`、主屏插件的 `watch_frame` 和 `act_if_unchanged` 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。若返回 `DEVICE_RESULT_UNKNOWN`，重新观察确认上次操作的结果，避免重复执行。
+
 **预约**：不另存，由待触发的唤醒推导：会话未归档、快照含 `device:<id>`、`dueAt` 在未来。调度器在唤醒创建与离开 `pending`（取消、触发、失败、错过）时通知 `DeviceChannel`，后者向快照里的设备发 `lease` / `lease-cancel`。会话中途改了工具组不补发撤销，设备到点连上即可。
 
 **工具组**：`PATCH /api/sessions/:id` 拒绝未配对的 `device:<id>`（400 `UNKNOWN_DEVICE`）。会话快照里已撤销的设备不再列入 `device` 枚举，一台都不剩时不注入设备工具。
@@ -222,7 +224,7 @@ iOS 会挂起后台 App，设备流和前台服务都靠不住。Riffet 发布�
 
 ### 协议（R3，T1）
 
-T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、且「允许被调用」开着时才上报 `screen.observe`、`screen.act`、`app.launch`。
+T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、且「允许被调用」开着时才上报 `screen.observe`、`screen.act`、`screen.act.conditional`、`app.launch`。
 
 **观察**（`screen.observe`）
 
@@ -238,21 +240,30 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 - **截图**：`includeScreenshot` 时设备经 `AccessibilityService.takeScreenshot`（API 30+，两次至少间隔约 333 ms，设备自己排队）截主屏，JPEG 经文件接口上传，`fileIds` 照常转成 MCP 图片块。FLAG_SECURE 页面（Android 14+ 有专门错误码，更早的系统按整张近黑判断）给 `secure: true`，不附图。禁止的 App 不截图。
 - 观察结果一律带 `untrusted: true`：屏幕文字是数据，不是指令。
 
-**操作**（`screen.act`，两种 `args`，二选一）
+**操作**（普通操作和预授权使用 `screen.act`，条件操作使用 `screen.act.conditional`）
 
 | `args` | `result` |
 | --- | --- |
-| `{steps: Step[1..20], observe?: boolean}` | `{untrusted: true, package?, steps: StepResult[], stoppedAt?, observation?, snapshotId?}`（`snapshotId` 即 `observation` 的） |
+| `{steps: Step[1..20], snapshotId?: string, observe?: boolean}` | `{untrusted: true, package?, steps: StepResult[], stoppedAt?, observation?, snapshotId?}`（`snapshotId` 即 `observation` 的） |
 | `{authorize: {app, action: 'send' \| 'delete' \| 'submit', summary, content?, validMinutes}}` | `{grantId, app, action, expiresAt}` |
 
-- `Step {action, ref?, x?, y?, text?, submit?, direction?, timeoutMs?}`，`action` 取：
+- `Step {action, ref?, x?, y?, text?, submit?, direction?, timeoutMs?, target?, guard?, method?}`，`action` 取：
   - `tap`、`long_press`：`ref` 或 `x, y`（0–999）。ref 优先走控件自身的点击动作，失败再按中心点手势。
   - `type`：`text`（≤ 5000 字），`ref` 省略时为当前有输入焦点的框；替换框内原有内容，写完读回核对。`submit: true` 再按输入法的确认键（API 30+）。
   - `swipe`：`direction: up | down | left | right`（手指方向），`ref` 给出在哪块区域划，省略为屏幕中部。
   - `scroll`：`direction` 是想看到的内容方向（`down` 看下面），`ref` 为可滚动容器，省略取屏上最大的那个；先走无障碍滚动，失败再按反向手势。
   - `back`、`home`：系统全局动作。
   - `wait_stable`：等界面安静（500 ms 无变化），`timeoutMs` 默认 3000，最多 10000。
-- `StepResult {action, ok: true, effect, verified?, target?, category?, authorizedBy?} | {action, ok: false, code, message?, target?, category?}`。
+- **Android 主屏条件批次**。同一个 `device_act` 带最近一次观察的 `snapshotId`。可用一次 `tap(ref)` 开头，随后只能是 `wait_for`、`tap_when`、`type_when` 或 `wait_change`，整批最多 20 步。`target` 按已知的 `resourceId` 或控件标签 `label` 精确匹配，可加 `focused: true`。每步 `timeoutMs` 默认 3000，范围 1–10000。
+  - `wait_change` 只放在批末，要求 `observe: true` 和 `target: {resourceId}`。资源 ID 在最近观察的活动窗口中必须唯一。手机等这个窗口内该 ID 的文字或描述变成不同的非空标签，再返回观察。
+  - `tap_when` 和 `type_when` 可以带 `guard: {resourceId, label}`，要求 `observe: true`。两项都取自最近观察中唯一的控件。等待时和提交前都核对。控件消失、重复或标签变化时返回 `GUARD_CHANGED`，从返回的观察重新决定；若观察被屏蔽则先处理限制。前面已完成的步骤不回滚。
+  - `tap_when` 等待唯一、启用、可点击的控件，重新核对后点击一次，沿用点击的风险判断和确认。后面必须有条件步骤。控件点击失败时停止。
+  - 已知输入框需要触摸才能聚焦时，开头的 `tap(ref)` 可指定 `method: "gesture"`，紧接的 `type_when` 必须指向同一个资源 ID。手机复核输入框、位置和遮挡后点击中心一次。
+  - `wait_for` 等待唯一目标出现，`type_when` 要求 `resourceId` 和 `text`，只向已聚焦、可编辑、启用的非密码框写入，回读一致才继续。条件批次不接受坐标和自动提交。
+  - 设备须同时上报 `screen.act` 和 `screen.act.conditional`。旧设备在首步前拒绝整批。条件批次只投递给当前连接，断开后不重发，恢复时先观察。普通动作保留原有行为。
+  - `SNAPSHOT_EXPIRED` 表示基线过期，首步未执行。`TARGET_AMBIGUOUS`、`TARGET_TIMEOUT`、`SCREEN_CHANGED` 停在当前步骤。`INPUT_UNVERIFIED` 表示已提交但无法确认，先读屏再决定。操作只涉及会话所在服务器直接配对的手机。
+- `StepResult {action, ok: true, effect?, verified?, target?, category?, authorizedBy?} | {action, ok: false, code, message?, target?, category?}`。
+  - 条件批次仅在后续条件满足时给前一个点击或输入补上 `effect`。
   - `effect` 比较动作前后的控件树：`place_changed`（前台包名或顶层 App 窗口变了）、`no_effect`（树哈希相同）、`small_change`（变化的节点不超过 3 个）、`done`（其余）。
   - `verified`（仅 `type`）：`match` / `mismatch` / `unknown`（密码框或读不回）。
   - `target` 是被点控件的文字（审计与确认用）；`category` 是 §5 判出的不可逆类别；`authorizedBy` 为 `policy`（该 App 设为允许）、`owner`（刚在手机上确认）或 `grant:<id>`（预授权）。
@@ -275,7 +286,7 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 | 工具 | 能力 | 默认 / 最长等待 |
 | --- | --- | --- |
 | `device_observe({since?, includeScreenshot?})` | `screen.observe` | 30 / 120 秒 |
-| `device_act({steps, observe?})` | `screen.act` | 90 / 300 秒（可能等本人确认） |
+| `device_act({steps, snapshotId?, observe?})` | `screen.act` 或 `screen.act.conditional` | 90 / 300 秒（可能等本人确认） |
 | `device_authorize({app, action, summary, content?, validMinutes})` | `screen.act` | 120 / 300 秒 |
 | `device_launch_app({package?, name?})` | `app.launch` | 30 / 120 秒 |
 | `device_list_apps({query?})` | `app.launch` | 30 / 120 秒 |
@@ -283,7 +294,7 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 
 服务端只把每个工具声明过的字段转给设备（`steps` 里也只认上表字段），Agent 塞进的其他字段一律丢弃；`authorize.action` 不接受 `pay`。
 
-**审计**：每次进入调用队列的 `screen.act` / `app.launch`（不含列表；参数校验或前置检查就被拒的不算）调用结束，服务端写一条 `RiffetDeviceAction {id, sessionId, deviceId, createdAt, kind: 'act' | 'launch' | 'authorize', package?, steps: [{action, target?, effect?, code?}], category?, authorizedBy?, ok, code?}`，存设置表 `riffet-mcp:device-actions`（最近 500 条），`GET /api/sessions/:id/device-actions` 按时间倒序返回。时间线与 Web 的展示是后续任务。
+**审计**：每次进入调用队列的 `screen.act` / `screen.act.conditional` / `app.launch`（不含列表；参数校验或前置检查就被拒的不算）调用结束，服务端写一条 `RiffetDeviceAction {id, sessionId, deviceId, createdAt, kind: 'act' | 'launch' | 'authorize', package?, steps: [{action, target?, effect?, code?}], category?, authorizedBy?, ok, code?}`，存设置表 `riffet-mcp:device-actions`（最近 500 条），`GET /api/sessions/:id/device-actions` 按时间倒序返回。时间线与 Web 的展示是后续任务。
 
 ### 实现（R3，服务端）
 
@@ -293,6 +304,8 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 - `GET /api/sessions/:id/device-actions` 在 `routes/devices.ts`，与 `/notices` 一样走普通登录，不在设备令牌路由之下。契约 `RiffetDeviceAction`（`packages/contracts`，已登记生成夹具）。
 
 ## 4. 设备执行端（Android）
+
+Android 主屏可以按控件条件执行，示例和真机数据见 [Android 主屏条件执行方案](design/android-agent-control.md)。
 
 能力按所需权限分三档，逐级叠加：
 
@@ -389,7 +402,8 @@ T1 的设备侧规则，全部在手机上判定，不信任 Agent 的任何参�
 - **本人确认**：直接拉起 `DeviceActionActivity` 的确认页（无障碍服务已绑定，允许后台启动），同时发高优先级通知。页面显示 App、类别、读到的按钮文字，发送时显示输入框里的内容（优先刚输入的那段）；预授权另显示 Agent 的说明与有效期。开启「确认操作前验证本人」时允许前要生物识别。拒绝、划掉通知为 `DEVICE_DENIED`。确认页关闭后等原 App 回到前台，再按 ref 重新找到目标并核对文字，才执行。
 - **预授权**（`DeviceGrants`）：存本机，`{包名, 类别, 内容哈希?, 到期}`，匹配一次即删；内容按去首尾空白后的 64 位 FNV-1a 比较。
 - **按 App 策略**（`DeviceAppPolicies`）：允许 / 询问（默认）/ 禁止，存本机。默认禁止：支付宝、云闪付、工行、建行、农行、中行、招行、交行、邮储、京东金融、PayPal；微信支付在微信里，靠 `pay` 类别拦。禁止的 App：观察只给 `blocked: true`，不给节点、不截图，修改类步骤与打开均为 `DEVICE_NOT_ALLOWED`（返回、回桌面、等待不受限）。设置页列出被操作过的 App（最近 40 个），逐个选择。
-- **急停**：`screen.act` / `app.launch` 执行期间常驻「Agent 正在操作手机」通知，带「停止」；按下后当前调用在下一处等待点中止（结果里该步为 `DEVICE_STOPPED`），之后 60 秒内的操作调用直接 `DEVICE_STOPPED`，读屏不受影响。操作期间用户触摸屏幕等同按下停止：无障碍服务放一个 1 像素浮层（`FLAG_WATCH_OUTSIDE_TOUCH`）接收屏幕上的每次触摸，Agent 自己的手势进行中（及结束后 150 ms）和用户回答确认页期间（及之后 500 ms）的触摸不算。真机待验证。
+- **急停**。`screen.act` / `screen.act.conditional` / `app.launch` 执行期间，机主可在通知里按「停止」。调用在下一处等待点中止，该步返回 `DEVICE_STOPPED`。之后 60 秒内的操作也会被拒绝，读屏不受影响。已提交的动作可能生效，恢复时先读屏。
+- 无障碍服务用 1 像素浮层监听用户触屏。Agent 手势期间及之后 150 ms 仅忽略非物理触屏事件。机主回答确认页期间及之后 500 ms 暂停触摸接管。部分控件会在无障碍点击时合成触摸。一次成功点击从发起到返回后 150 ms 内只认领一次非物理触屏事件，物理触摸仍可接管。见[真机记录](design/android-agent-control.md)。
 - **不可信**：观察与操作结果都带 `untrusted: true`；确认内容只取设备自己读到的文字。
 
 ## 6. 各端分工

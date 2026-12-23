@@ -77,12 +77,24 @@ class RiffetAccessibilityService : AccessibilityService() {
 
     private fun clear() {
         if (_instance.compareAndSet(this, null)) {
+            revision.value++
             AppLog.log(TAG, "disconnected")
             RiffetDevice.accessibilityChanged()
         }
     }
 
+    // Keep a revision, never the AccessibilityEvent. Unlike the plugin bus this must also
+    // wake the last waiter when the final content change arrives inside the debounce window.
+    private val revision = MutableStateFlow(0L)
+    val screenRevision: StateFlow<Long> = revision.asStateFlow()
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        when (event.eventType) {
+            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED,
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_FOCUSED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED, AccessibilityEvent.TYPE_VIEW_SCROLLED ->
+                revision.value++
+        }
         val now = SystemClock.uptimeMillis()
         lastEventAt = now
         val pkg = event.packageName?.toString()?.takeIf { it.isNotBlank() }
@@ -236,20 +248,42 @@ class RiffetAccessibilityService : AccessibilityService() {
 
     // ---- The owner's touches -------------------------------------------------------------------
 
+    // Some controls synthesize a touch just after ACTION_CLICK returns. Only one non-physical
+    // touchscreen event may match a successful click. Physical touches still stop the batch.
+    @Volatile
+    private var nodeClicks: NodeClicks? = null
+
+    fun clickNode(node: AccessibilityNodeInfo): Boolean {
+        val clicks = nodeClicks
+        val start = SystemClock.uptimeMillis()
+        val clicked = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        if (clicked) clicks?.record(start, SystemClock.uptimeMillis() + OWN_TOUCH_GRACE_MILLIS)
+        return clicked
+    }
+
     /**
      * Calls [onTouch] once when someone touches the screen while a control call runs (docs/DEVICES.md
-     * §5): a 1 px overlay told of every touch outside itself. Touches while one of our gestures plays
-     * and while the owner answers a confirmation ([ownerTurn]) are not counted. Returns the stop.
+     * §5): a 1 px overlay told of every touch outside itself. Ignore injected gestures and touches
+     * while the owner answers a confirmation ([ownerTurn]). Returns the stop.
      */
     fun watchTouches(onTouch: () -> Unit): () -> Unit {
         val manager = getSystemService(WindowManager::class.java)
         val view = View(this)
         var added = false
         var fired = false
+        val clicks = NodeClicks()
+        nodeClicks = clicks
         view.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && ownTouches.get() == 0 && ownerTurns.get() == 0 && !fired) {
-                fired = true
-                onTouch()
+            if (nodeClicks === clicks && event.actionMasked == MotionEvent.ACTION_OUTSIDE && ownerTurns.get() == 0 && !fired) {
+                val touchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
+                val synthesized = clicks.isOwnTouch(event.deviceId, touchscreen, ownTouches.get() > 0, event.eventTime)
+                if (BuildConfig.BUILD_TYPE == "benchmark") {
+                    android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} virtual=${event.deviceId == 0 && touchscreen} synthesized=$synthesized")
+                }
+                if (!synthesized) {
+                    fired = true
+                    onTouch()
+                }
             }
             false
         }
@@ -261,7 +295,10 @@ class RiffetAccessibilityService : AccessibilityService() {
         main.post {
             added = runCatching { manager.addView(view, params) }.onFailure { AppLog.log(TAG, "touch watch unavailable") }.isSuccess
         }
-        return { main.post { if (added) runCatching { manager.removeView(view) }; added = false } }
+        return {
+            nodeClicks = null
+            main.post { if (added) runCatching { manager.removeView(view) }; added = false }
+        }
     }
 
     private fun ownTouchEnded() {
@@ -382,5 +419,27 @@ class RiffetAccessibilityService : AccessibilityService() {
             val list = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             return list.split(':').any { ComponentName.unflattenFromString(it) == component }
         }
+    }
+}
+
+/** One entry per successful click in the current batch. Delivery can lag behind later clicks. */
+internal class NodeClicks {
+    private val clicks = mutableListOf<LongRange>()
+
+    @Synchronized
+    fun record(start: Long, end: Long) {
+        clicks.add(start..end)
+    }
+
+    @Synchronized
+    fun isOwnTouch(deviceId: Int, touchscreen: Boolean, gestureInFlight: Boolean, time: Long): Boolean {
+        // InputEvent.getDeviceId() reserves zero for non-physical input, including during gesture grace.
+        if (deviceId != 0 || !touchscreen) return false
+        if (gestureInFlight) return true
+        val index = clicks.indexOfLast { it.first <= time }
+        if (index < 0 || time !in clicks[index]) return false
+        // Keep the start so a duplicate cannot consume an earlier overlapping click.
+        clicks[index] = clicks[index].first until clicks[index].first
+        return true
     }
 }

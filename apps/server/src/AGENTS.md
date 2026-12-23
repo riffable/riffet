@@ -24,6 +24,7 @@ verify:
 
 ## 外部行为
 
+- 条件屏幕批次和主屏插件的 `watch_frame`、`act_if_unchanged` 只发给选中的设备流。断线或服务重启后取消，重连时跳过这些调用。投递、启动恢复和重连共用 `riffet-mcp/devices.ts#boundAction` 判断。
 - 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。
 
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。

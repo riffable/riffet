@@ -18,6 +18,8 @@ co-change:
 
 ## 入口
 
+- `kit/screen-frame.ts#actOnScreenFrame` 将单步决定与配对手机的局部画面监测并行执行，只取消本次决定。旧帧不重放。
+
 - `index.ts`：稳定对外公开 API 入口（面向所有插件与 SDK）。
 - `kit/wait-for.ts#waitFor`：核心与插件共用的条件等待原语，含事件循环卡顿宽限与期限后末次探测。
 - `kit/surface-session.ts#SurfaceSession`：事件驱动终端表面观测器，封装 `watchSurface` 推帧直消费（`observePushed`/`watchResolved`）、ROI 默认透传、绑定校验与写回执锚定等待。

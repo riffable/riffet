@@ -92,6 +92,39 @@ describe('device_plugin_call injection', () => {
 });
 
 describe('device_plugin_call calls', () => {
+  it('pins frame operations to one live stream and keeps ordinary plugin calls replayable', async () => {
+    const booted = await boot();
+    try {
+      const { id } = await booted.device(ANDROID);
+      const { session } = booted.mcp(id);
+      const invoke = (op: string, signal?: AbortSignal) => booted.devices.call({
+        sessionId: session.id, deviceId: id, capability: 'plugin.call', timeoutMs: 5000,
+        args: { pluginId: 'riffet.mobile.screen-agent', op, args: {} }, ...(signal ? { signal } : {}),
+      });
+      expect((await invoke('act_if_unchanged')).error?.code).toBe('DEVICE_UNREACHABLE');
+      const calls: Call[] = [];
+      const connect = () => booted.devices.connect(id, (event, data) => {
+        if (event === 'call') calls.push(data as Call);
+      });
+      const disconnect = connect();
+      expect((await invoke('act_if_unchanged', AbortSignal.abort())).error?.code).toBe('DEVICE_CALL_CANCELLED');
+      const watch = invoke('watch_frame');
+      const gesture = invoke('act_if_unchanged');
+      const status = invoke('status');
+      expect(calls.map(call => call.args.op)).toEqual(['watch_frame', 'act_if_unchanged', 'status']);
+      disconnect();
+      const close = connect();
+      expect(calls.slice(3)).toEqual([calls[2]]);
+      booted.devices.answer(id, calls[2]!.callId, { ok: true, result: {} });
+      expect((await status).status).toBe('answered');
+      for (const call of await Promise.all([watch, gesture])) expect(call.error?.code).toBe('DEVICE_RESULT_UNKNOWN');
+      const pending = invoke('act_if_unchanged');
+      booted.devices.report(id, { ...ANDROID, mobilePlugins: [] });
+      expect((await pending).error?.code).toBe('DEVICE_CAPABILITY_MISSING');
+      close();
+    } finally { await booted.close(); }
+  });
+
   it('forwards pluginId/op/args under the plugin.call capability and returns the plugin result', async () => {
     const booted = await boot();
     try {
@@ -145,6 +178,36 @@ describe('device_plugin_call calls', () => {
       expect(result.isError).toBeUndefined();
       expect(result.content.some((block: { type: string }) => block.type === 'image')).toBe(true);
       expect(result.structuredContent.result.files[0]).toMatchObject({ name: 'frame.png', mimeType: 'image/png' });
+    } finally { await booted.close(); }
+  });
+
+  it('attaches singular screenshot references only when uploaded for the same call', async () => {
+    const booted = await boot();
+    try {
+      const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+      let previousId: string;
+      const phone = await booted.device(ANDROID, async (call, upload) => {
+        const id = await upload('frame.png', 'image/png', PNG);
+        if (call.args.op === 'vision.capture') {
+          previousId = id;
+          return { fileId: id };
+        }
+        if (call.args.op === 'vision.observe') return { screenshotFileId: id, fileId: previousId };
+        return { screenshotFileId: previousId };
+      });
+      const { rpc } = booted.mcp(phone.id);
+      const run = (op: string) => rpc('tools/call', { name: 'device_plugin_call', arguments: { pluginId: 'riffet.mobile.reflex', op } });
+      const capture = await run('vision.capture');
+      expect(capture.structuredContent.result).toMatchObject({ fileId: expect.any(String), files: [{ name: 'frame.png' }] });
+      expect(capture.content.map((block: { type: string }) => block.type)).toEqual(['text', 'image']);
+
+      const observe = await run('vision.observe');
+      expect(observe.structuredContent.result).toMatchObject({ screenshotFileId: expect.any(String), fileId: capture.structuredContent.result.fileId, files: [{ name: 'frame.png' }] });
+      expect(observe.content.map((block: { type: string }) => block.type)).toEqual(['text', 'image']);
+
+      const stale = await run('vision.stale');
+      expect(stale.structuredContent.result).toEqual({ screenshotFileId: capture.structuredContent.result.fileId });
+      expect(stale.content.map((block: { type: string }) => block.type)).toEqual(['text']);
     } finally { await booted.close(); }
   });
 });

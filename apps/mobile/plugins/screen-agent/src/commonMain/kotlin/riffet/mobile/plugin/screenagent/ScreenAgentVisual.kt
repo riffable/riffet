@@ -4,13 +4,20 @@ import riffet.mobile.plugin.ActuatorOp
 import riffet.mobile.plugin.CapturedFrame
 import riffet.mobile.plugin.ForegroundPlace
 import riffet.mobile.plugin.FrameDiff
+import riffet.mobile.plugin.GestureFrame
 import riffet.mobile.plugin.GesturePlanner
 import riffet.mobile.plugin.GrayFrame
 import riffet.mobile.plugin.MobilePluginHost
 import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
+import riffet.mobile.plugin.PointNorm
 import riffet.mobile.plugin.RectNorm
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlin.uuid.Uuid
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -29,16 +36,32 @@ import kotlinx.serialization.json.putJsonArray
 internal class SessionBaselines(private val maxSessions: Int = MAX_SESSIONS) {
     private val lock = Mutex()
     // access-order LRU: a get refreshes recency.
-    private val frames = LinkedHashMap<String, GrayFrame>(16, 0.75f, true)
+    class Entry(val gray: GrayFrame, val place: ForegroundPlace?, val edge: Int) {
+        val id = Uuid.random().toString()
+        val captured = TimeSource.Monotonic.markNow()
+    }
+    private val frames = LinkedHashMap<String, Entry>(16, 0.75f, true)
 
-    suspend fun get(sessionId: String): GrayFrame? = lock.withLock { frames[sessionId] }
+    suspend fun get(sessionId: String): GrayFrame? = lock.withLock { frames[sessionId]?.gray }
 
-    suspend fun put(sessionId: String, frame: GrayFrame) = lock.withLock {
-        frames[sessionId] = frame
+    suspend fun lookup(sessionId: String, id: String): Entry? = lock.withLock {
+        frames[sessionId]?.takeIf { it.id == id && it.place != null }
+    }
+
+    suspend fun consume(sessionId: String, entry: Entry): Boolean = lock.withLock {
+        if (frames[sessionId] !== entry) return@withLock false
+        frames.remove(sessionId)
+        true
+    }
+
+    suspend fun put(sessionId: String, frame: GrayFrame, place: ForegroundPlace? = null, edge: Int = 0) = lock.withLock {
+        val entry = Entry(frame, place, edge)
+        frames[sessionId] = entry
         while (frames.size > maxSessions) {
             val oldest = frames.entries.firstOrNull()?.key ?: break
             frames.remove(oldest)
         }
+        entry.id
     }
 
     suspend fun contains(sessionId: String): Boolean = lock.withLock { frames.containsKey(sessionId) }
@@ -66,12 +89,16 @@ internal class ScreenAgentVisual {
         val maxEdge = ctx.args.vsInt("maxEdge")?.coerceIn(64, 4096) ?: DEFAULT_EDGE
         val frame = h.vision.capture(maxEdge = maxEdge, includeJpeg = true, includeLuma = true)
             ?: return PluginCallResult.Error(ScreenAgentErrors.FAILED, "VisionPipe captured no frame")
-        frame.luma?.let { baselines.put(ctx.sessionId, it) }
+        val after = guard(h)
+        if (after is VGuard.Reject) return after.error
+        if (place != (after as VGuard.Allow).place || frame.secure) return changed()
+        val token = frame.luma?.let { baselines.put(ctx.sessionId, it, place, maxEdge) }
         val fileId = upload(h, ctx, frame, "frame")
 
         return PluginCallResult.Ok(
             buildJsonObject {
                 put("fileId", fileId)
+                if (token != null && place != null && fileId != null) put("frameId", token)
                 put("width", frame.width)
                 put("height", frame.height)
                 put("packageName", place?.packageName)
@@ -79,6 +106,83 @@ internal class ScreenAgentVisual {
                 put("timestampMs", frame.timestampMs)
             },
         )
+    }
+
+    private fun expired() = PluginCallResult.Error("FRAME_EXPIRED", "Capture a fresh frame for this session")
+    private fun changed() = PluginCallResult.Error("FRAME_CHANGED", "The screen changed; capture again before deciding")
+
+    private fun region(ctx: PluginCallContext): RectNorm? {
+        val raw = ctx.args["roi"] ?: return RectNorm.FULL
+        return VisualGeometry.parseRect(raw)?.takeIf {
+            it == it.clamp() && it.left < it.right && it.top < it.bottom
+        }
+    }
+
+    /** Always compare against the frame the decision was based on, never against a rolling sample. */
+    private suspend fun compareFrame(
+        h: MobilePluginHost, session: String, base: SessionBaselines.Entry, roi: RectNorm,
+    ): PluginCallResult.Error? {
+        if (baselines.lookup(session, base.id) !== base || base.captured.elapsedNow().inWholeMilliseconds >= DEFAULT_TIMEOUT_MS) return expired()
+        val before = guard(h)
+        if (before is VGuard.Reject) return before.error
+        if ((before as VGuard.Allow).place != base.place) return changed()
+        val current = h.vision.capture(maxEdge = base.edge, includeJpeg = false, includeLuma = true)
+        val after = guard(h)
+        if (after is VGuard.Reject) return after.error
+        val gray = current?.luma
+        if (gray == null || current.secure || (after as VGuard.Allow).place != base.place) return changed()
+        if (FrameDiff.compare(base.gray, gray, roi).changedRatio >= DEFAULT_CHANGE_RATIO) return changed()
+        return null
+    }
+
+    suspend fun watchFrame(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
+        val base = baselines.lookup(ctx.sessionId, ctx.args.vsStr("frameId") ?: return expired()) ?: return expired()
+        val roi = region(ctx) ?: return PluginCallResult.Error(ScreenAgentErrors.INVALID_ARGUMENT, "Invalid roi")
+        val timeout = (ctx.args.vsLong("timeoutMs") ?: DEFAULT_TIMEOUT_MS).coerceIn(1L, DEFAULT_TIMEOUT_MS)
+        val failure = withTimeoutOrNull(timeout) {
+            var error = compareFrame(h, ctx.sessionId, base, roi)
+            while (error == null) {
+                delay(DEFAULT_POLL_MS)
+                error = compareFrame(h, ctx.sessionId, base, roi)
+            }
+            error
+        }
+        if (failure != null) {
+            if (failure.code != "FRAME_CHANGED") return failure
+            if (!baselines.consume(ctx.sessionId, base)) return expired()
+        }
+        return PluginCallResult.Ok(buildJsonObject {
+            put("changed", failure != null)
+            put("timedOut", failure == null)
+        })
+    }
+
+    suspend fun actIfUnchanged(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
+        val base = baselines.lookup(ctx.sessionId, ctx.args.vsStr("frameId") ?: return expired()) ?: return expired()
+        val roi = region(ctx) ?: return PluginCallResult.Error(ScreenAgentErrors.INVALID_ARGUMENT, "Invalid roi")
+        val gesture = try {
+            VisualGestureCodec.decodeGestures(ctx.args["gestures"]).singleOrNull()
+        } catch (_: IllegalArgumentException) { null }
+        fun inside(p: PointNorm) = p.x in roi.left..roi.right && p.y in roi.top..roi.bottom
+        val valid = when (gesture) {
+            is VisualGesture.Tap -> inside(gesture.point) && gesture.holdMs in 1L..5000L
+            is VisualGesture.ArcDrag -> inside(gesture.from) && inside(gesture.to) &&
+                gesture.durationMs in 50L..3000L && gesture.stroke().points.all(::inside)
+            else -> false
+        }
+        if (!valid || gesture == null) {
+            return PluginCallResult.Error(ScreenAgentErrors.INVALID_ARGUMENT, "Expected one tap or drag inside the observed region")
+        }
+        val (result, _) = h.arbiter.withExclusiveLease("screen-agent:${ctx.sessionId}", allowObstacleClear = false) {
+            val failure = compareFrame(h, ctx.sessionId, base, roi)
+            if (!baselines.consume(ctx.sessionId, base)) return@withExclusiveLease expired()
+            if (failure != null) return@withExclusiveLease failure
+            currentCoroutineContext().ensureActive()
+            val frame = GestureFrame(base.place ?: return@withExclusiveLease expired(), base.captured + DEFAULT_TIMEOUT_MS.milliseconds)
+            val report = runGestures(h, listOf(gesture), frame)
+            report.abort ?: PluginCallResult.Ok(buildJsonObject { put("executed", report.executed) })
+        }
+        return result
     }
 
     // -- wait_visual -------------------------------------------------------------------------
@@ -284,6 +388,7 @@ internal class ScreenAgentVisual {
     private suspend fun runGestures(
         h: MobilePluginHost,
         gestures: List<VisualGesture>,
+        frame: GestureFrame? = null,
     ): GestureRun {
         val results = mutableListOf<JsonObject>()
         var executed = 0
@@ -293,7 +398,11 @@ internal class ScreenAgentVisual {
             if (check is VGuard.Reject) {
                 return GestureRun(abort = check.error, executed = executed, results = results)
             }
-            val error = executeGesture(h, gesture)
+            frame?.rejection((check as VGuard.Allow).place)?.let {
+                val error = PluginCallResult.Error(requireNotNull(it.code), requireNotNull(it.message))
+                return GestureRun(abort = error, executed = executed, results = results)
+            }
+            val error = executeGesture(h, gesture, frame)
             if (error != null) {
                 results += gestureResult(index, gesture, ok = false)
                 return GestureRun(abort = error, executed = executed, results = results)
@@ -304,7 +413,10 @@ internal class ScreenAgentVisual {
         return GestureRun(executed = executed, results = results)
     }
 
-    private suspend fun executeGesture(h: MobilePluginHost, gesture: VisualGesture): PluginCallResult.Error? {
+    private fun VisualGesture.ArcDrag.stroke() =
+        GesturePlanner.arcDrag(from = from, to = to, arcHeight = arcHeight, durationMs = durationMs)
+
+    private suspend fun executeGesture(h: MobilePluginHost, gesture: VisualGesture, frame: GestureFrame?): PluginCallResult.Error? {
         when (gesture) {
             is VisualGesture.Tap -> {
                 val result = h.actuator.perform(
@@ -312,6 +424,7 @@ internal class ScreenAgentVisual {
                         gesture.point.clamp(),
                         gesture.holdMs.coerceIn(1L, 5_000L),
                         gesture.label,
+                        frame,
                     ),
                     settle = riffet.mobile.plugin.SettleMode.NONE,
                 )
@@ -324,14 +437,9 @@ internal class ScreenAgentVisual {
             }
 
             is VisualGesture.ArcDrag -> {
-                val stroke = GesturePlanner.arcDrag(
-                    from = gesture.from,
-                    to = gesture.to,
-                    arcHeight = gesture.arcHeight,
-                    durationMs = gesture.durationMs,
-                )
+                val stroke = gesture.stroke()
                 val result = h.actuator.perform(
-                    ActuatorOp.DragStroke(stroke, gesture.label),
+                    ActuatorOp.DragStroke(stroke, gesture.label, frame),
                     settle = riffet.mobile.plugin.SettleMode.NONE,
                 )
                 if (!result.ok) {
@@ -482,7 +590,8 @@ internal class ScreenAgentVisual {
                 PluginCallResult.Error(ScreenAgentErrors.STOPPED, "Owner emergency stop is active"),
             )
         }
-        val place = h.signals.currentPlace.value
+        if (h.signals.locked.value) return VGuard.Reject(PluginCallResult.Error("DEVICE_LOCKED", "The device is locked"))
+        val place = h.signals.activePlace()
         val verdict = h.safety.checkAction(
             packageName = place?.packageName,
             activityName = place?.activityName,

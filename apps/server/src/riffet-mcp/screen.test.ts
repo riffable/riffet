@@ -8,6 +8,16 @@ import { createApp } from '../app.js';
 
 const MASTER = 'screen-tools-test-master-token-with-more-than-24-characters';
 const ANDROID = { platform: 'android', appVersion: '1.0', capabilities: ['screen.observe', 'screen.act', 'app.launch'], allowControl: true };
+const CONDITIONAL = { ...ANDROID, capabilities: [...ANDROID.capabilities, 'screen.act.conditional'] };
+const CONDITIONAL_BATCH = {
+  snapshotId: 's1',
+  steps: [
+    { action: 'tap', ref: '@e12' },
+    { action: 'type_when', target: { resourceId: 'query', focused: true }, text: 'Bluetooth', timeoutMs: 2000 },
+    { action: 'wait_for', target: { label: 'Bluetooth' } },
+  ],
+  observe: true,
+};
 type Call = { callId: string; capability: string; args: Record<string, unknown> };
 
 async function boot() {
@@ -51,8 +61,8 @@ async function boot() {
     return { id: issued.device.id, calls };
   };
   const project = booted.store.createProject(dir, 'screen');
-  const mcp = (deviceId: string) => {
-    const session = booted.store.createSession({ projectId: project.id, kind: 'native', toolGroups: ['riffet.core', `device:${deviceId}`] });
+  const mcp = (...deviceIds: string[]) => {
+    const session = booted.store.createSession({ projectId: project.id, kind: 'native', toolGroups: ['riffet.core', ...deviceIds.map(id => `device:${id}` as const)] });
     const spec = booted.riffetMcp.server(session.id)!;
     const token = (JSON.parse(readFileSync(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
     const rpc = (method: string, params?: unknown) => booted.app.inject({ method: 'POST', url: '/api/riffet-mcp', headers: bearer(token), payload: { method, params } }).then(response => response.json().result);
@@ -107,6 +117,173 @@ describe('screen tools (T1)', () => {
         sessionId: session.id, deviceId: phone.id, kind: 'act', package: 'com.tencent.mm', ok: false, code: 'DEVICE_HANDOFF_REQUIRED', category: 'pay',
         steps: [{ action: 'tap', target: '张三', effect: 'place_changed' }, { action: 'tap', target: '转账', code: 'DEVICE_HANDOFF_REQUIRED' }],
       })]);
+    } finally { await booted.close(); }
+  });
+
+  it('selects the conditional capability only for an eligible requested device and records a stopped batch', async () => {
+    const booted = await boot();
+    try {
+      const [tap, type, wait] = CONDITIONAL_BATCH.steps;
+      const batch = {
+        ...CONDITIONAL_BATCH,
+        steps: [{ ...tap, method: 'gesture' }, type, { ...wait, action: 'tap_when' }, wait],
+      };
+      const old = await booted.device(ANDROID, () => ({}));
+      const noBase = await booted.device({ ...ANDROID, capabilities: ['screen.act.conditional'] }, () => ({}));
+      const phone = await booted.device(CONDITIONAL, () => ({
+        snapshotId: 's2', stoppedAt: 3,
+        steps: [
+          { action: 'tap', ok: true, effect: 'place_changed' },
+          { action: 'type_when', ok: true, verified: 'match', effect: 'small_change' },
+          { action: 'tap_when', ok: true },
+          { action: 'wait_for', ok: false, code: 'TARGET_TIMEOUT' },
+        ],
+      }));
+      const { session, rpc } = booted.mcp(phone.id, old.id, noBase.id);
+      const act = (device: string) => rpc('tools/call', { name: 'device_act', arguments: { device, timeoutSeconds: 15, ...batch } });
+      for (const unsupported of [old, noBase]) {
+        expect((await act(unsupported.id)).content[0].text).toMatch(/^DEVICE_CAPABILITY_MISSING/);
+        expect(unsupported.calls).toEqual([]);
+      }
+      const result = await act(phone.id);
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^TARGET_TIMEOUT/);
+      expect(phone.calls).toEqual([expect.objectContaining({ capability: 'screen.act.conditional', args: batch })]);
+      expect(booted.devices.audit.list(session.id)).toEqual([expect.objectContaining({ kind: 'act', ok: false, code: 'TARGET_TIMEOUT' })]);
+    } finally { await booted.close(); }
+  });
+
+  it('forwards wait_change and guards over the conditional capability', async () => {
+    const booted = await boot();
+    try {
+      const [, type, wait] = CONDITIONAL_BATCH.steps;
+      const guard = { resourceId: 'status', label: 'Ready' };
+      const waitChange = { action: 'wait_change', target: { resourceId: 'status' }, timeoutMs: 2000 };
+      const batch = {
+        ...CONDITIONAL_BATCH,
+        steps: [{ ...type, guard }, { ...wait, action: 'tap_when', guard }, waitChange],
+      };
+      const phone = await booted.device(CONDITIONAL, () => ({
+        snapshotId: 's2', observation: { snapshotId: 's2' },
+        stoppedAt: 0, steps: [{ action: 'type_when', ok: false, code: 'GUARD_CHANGED' }],
+      }));
+      const { rpc } = booted.mcp(phone.id);
+      const result = await rpc('tools/call', { name: 'device_act', arguments: batch });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toMatch(/^GUARD_CHANGED/);
+      expect(result.content[0].text).toContain('"observation":{"snapshotId":"s2"}');
+      expect(phone.calls).toEqual([expect.objectContaining({ capability: 'screen.act.conditional', args: batch })]);
+    } finally { await booted.close(); }
+  });
+
+  it('rejects the whole conditional batch before creating a call when any step is invalid', async () => {
+    const booted = await boot();
+    try {
+      const phone = await booted.device(CONDITIONAL, () => ({}));
+      const { rpc } = booted.mcp(phone.id);
+      const [tap, type, wait] = CONDITIONAL_BATCH.steps;
+      const withSteps = (...steps: object[]) => ({ ...CONDITIONAL_BATCH, steps });
+      const gesture = { ...tap, method: 'gesture' };
+      const tapWhen = { ...wait, action: 'tap_when' };
+      const waitChange = { action: 'wait_change', target: { resourceId: 'status' } };
+      const guard = { resourceId: 'status', label: 'Ready' };
+      const invalidBatches = [
+        { steps: [gesture] },
+        { ...withSteps(waitChange), observe: false },
+        withSteps(waitChange, wait),
+        withSteps({ ...waitChange, target: { resourceId: 'status', label: 'Ready' } }),
+        withSteps({ ...waitChange, target: { resourceId: ' ' } }),
+        { ...withSteps({ ...type, guard }), observe: undefined },
+        withSteps({ ...type, guard: { resourceId: 'status' } }),
+        withSteps({ ...type, guard: { ...guard, ref: '@e1' } }),
+        withSteps({ ...wait, guard }),
+        withSteps({ ...tap, guard }, wait),
+        { steps: [{ ...tap, guard }] },
+        withSteps(gesture, wait),
+        withSteps({ ...gesture, method: 'unknown' }, type),
+        withSteps({ ...gesture, x: 1, y: 2 }, type),
+        withSteps(wait, gesture, type),
+        withSteps(tapWhen),
+        withSteps({ ...tapWhen, method: 'gesture' }, wait),
+        withSteps({ ...tapWhen, x: 1, y: 2 }, wait),
+        withSteps({ ...tapWhen, target: { focused: true } }, wait),
+        { steps: [tap, type] },
+        { ...CONDITIONAL_BATCH, snapshotId: 's'.repeat(101) },
+        { ...CONDITIONAL_BATCH, repeat: 2 },
+        withSteps({ ...tap, x: 1, y: 2 }, type),
+        withSteps(tap, type, tap),
+        withSteps(tap, { ...type, submit: true }),
+        withSteps(tap, { ...type, text: 'x'.repeat(5001) }),
+        withSteps(tap, { ...type, target: { label: 'Query' } }),
+        withSteps(tap, { ...wait, target: { focused: true } }),
+        withSteps(tap, { ...wait, target: { label: 'Bluetooth', focused: false } }),
+        withSteps(tap, { ...wait, target: { label: '' } }),
+        withSteps(tap, { ...wait, target: { label: 'x'.repeat(301) } }),
+        withSteps(tap, { ...wait, target: { label: 'Bluetooth', package: 'some.other.app' } }),
+        withSteps(tap, { ...wait, timeoutMs: 0 }),
+        withSteps(tap, { ...wait, timeoutMs: null }),
+        withSteps(tap, { action: 'back' }, wait),
+        { steps: [{ action: 'type', text: 'Bluetooth', target: { resourceId: 'query' } }] },
+      ];
+      for (const args of invalidBatches) {
+        const result = await rpc('tools/call', { name: 'device_act', arguments: args });
+        expect(result.content[0].text, JSON.stringify(args).slice(0, 150)).toMatch(/^INVALID_ARGUMENT/);
+      }
+      expect(phone.calls).toEqual([]);
+      expect(booted.store.getSetting('riffet-mcp:device-calls', {})).toEqual({});
+    } finally { await booted.close(); }
+  });
+
+  it('binds a conditional call to its selected stream and closes it on disconnect or revoked control', async () => {
+    const booted = await boot();
+    try {
+      const phone = await booted.device(CONDITIONAL);
+      const { rpc } = booted.mcp(phone.id);
+      const act = () => rpc('tools/call', { name: 'device_act', arguments: CONDITIONAL_BATCH });
+      expect((await act()).content[0].text).toMatch(/^DEVICE_UNREACHABLE/);
+
+      let sent: (call: Call) => void;
+      const nextCall = () => new Promise<Call>(resolve => { sent = resolve; });
+      const originalCalls: Call[] = [];
+      const closeOriginal = booted.devices.connect(phone.id, (event, data) => {
+        if (event === 'call') originalCalls.push(data as Call);
+      });
+      const closeSelected = booted.devices.connect(phone.id, (event, data) => {
+        if (event === 'call') sent(data as Call);
+      });
+      const received = nextCall();
+      const pending = act();
+      const call = await received;
+      expect(originalCalls).toEqual([]);
+      closeSelected();
+      expect((await pending).content[0].text).toMatch(/^DEVICE_RESULT_UNKNOWN/);
+      expect(() => booted.devices.answer(phone.id, call.callId, { ok: true, result: {} })).toThrow(/already cancelled/);
+
+      const reconnectedCalls: Call[] = [];
+      const closeReconnected = booted.devices.connect(phone.id, (event, data) => {
+        if (event !== 'call') return;
+        reconnectedCalls.push(data as Call);
+        sent(data as Call);
+      });
+      expect(reconnectedCalls).toEqual([]);
+      for (const [report, code] of [
+        [{ ...CONDITIONAL, allowControl: false }, 'DEVICE_NOT_ALLOWED'],
+        [ANDROID, 'DEVICE_CAPABILITY_MISSING'],
+      ] as const) {
+        const next = nextCall();
+        const running = act();
+        await next;
+        booted.devices.report(phone.id, report);
+        expect((await running).content[0].text).toMatch(new RegExp(`^${code}`));
+        booted.devices.report(phone.id, CONDITIONAL);
+      }
+      const closeLatest = booted.devices.connect(phone.id, (event, data) => {
+        if (event === 'call') reconnectedCalls.push(data as Call);
+      });
+      expect(reconnectedCalls).toHaveLength(2);
+      closeLatest();
+      closeReconnected();
+      closeOriginal();
     } finally { await booted.close(); }
   });
 

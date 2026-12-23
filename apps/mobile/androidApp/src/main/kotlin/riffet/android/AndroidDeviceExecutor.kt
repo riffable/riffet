@@ -25,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import riffet.mobile.plugin.screenagent.ScreenAgentPlugin
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -78,7 +79,10 @@ internal class AndroidDeviceExecutor(private val rawContext: Context, private va
     override fun screenLocked(): Boolean = screen.locked().also { if (it) DeviceNotices.locked(context) }
 
     override suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome = when (call.capability) {
-        DeviceCapability.PLUGIN_CALL -> MobilePluginManager.handleRemoteCall(call, api)
+        DeviceCapability.PLUGIN_CALL -> if (call.string("pluginId") == ScreenAgentPlugin.PLUGIN_ID &&
+            call.string("op") == ScreenAgentPlugin.OP_ACT_IF_UNCHANGED) {
+            screen.controlledGesture { MobilePluginManager.handleRemoteCall(call, api) }
+        } else MobilePluginManager.handleRemoteCall(call, api)
         in DeviceCapability.T1 -> {
             // Listed as enabled but not bound (killed, or switched off and on by the system): bring it back first.
             AccessibilityControl.heal(context)

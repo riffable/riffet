@@ -55,11 +55,21 @@ function isEphemeralCall(capability: DeviceCapability, args: Record<string, unkn
   return capability === 'plugin.call' && args.pluginId === 'riffet.mobile.virtual-screen';
 }
 
+const SCREEN_AGENT = 'riffet.mobile.screen-agent';
+type BoundAction = 'riffet.appearance' | 'screen.act.conditional' | 'watch_frame' | 'act_if_unchanged';
+
+function boundAction({ capability, args }: DeviceCall): BoundAction | undefined {
+  if (capability === 'riffet.appearance' || capability === 'screen.act.conditional') return capability;
+  if (capability === 'plugin.call' && args.pluginId === SCREEN_AGENT &&
+      (args.op === 'watch_frame' || args.op === 'act_if_unchanged')) return args.op;
+  return undefined;
+}
+
 /**
  * The device channel (docs/DEVICES.md §3): who is connected, the persisted call queue and the
  * leases derived from pending wake-ups. A call is written to the settings table before it is sent,
- * so it outlives a restart until its deadline. Live appearance changes stay with their original
- * connection. The device's answer is accepted once per `callId`.
+ * so it outlives a restart until its deadline. Appearance changes, conditional steps and frame checks
+ * stay with their original connection. The device's answer is accepted once per `callId`.
  */
 export class DeviceChannel {
   private readonly streams = new Map<string, Set<Writer>>();
@@ -68,7 +78,7 @@ export class DeviceChannel {
   private readonly listeners = new Set<() => void>();
   private readonly waiters = new Map<string, Set<(call: StoredDeviceCall) => void>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
-  private readonly appearanceWriters = new Map<string, { deviceId: string; writer: Writer }>();
+  private readonly boundWriters = new Map<string, { deviceId: string; writer: Writer; action: BoundAction }>();
   /** In-memory table for high-frequency virtual-screen frames/touches (zero SQLite I/O). */
   private readonly ephemeral = new Map<string, StoredDeviceCall>();
   private readonly offRevoked: () => void;
@@ -82,16 +92,17 @@ export class DeviceChannel {
     const existing = this.read();
     let prunedLegacy = false;
     for (const call of Object.values(existing)) {
-      if (isEphemeralCall(call.capability, call.args)) {
-        delete existing[call.callId];
-        prunedLegacy = true;
-        continue;
-      }
-      if (call.status !== 'pending') continue;
-      if (call.capability === 'riffet.appearance') this.appearanceInterrupted(call.callId);
-      else this.arm(call);
+      if (!isEphemeralCall(call.capability, call.args)) continue;
+      delete existing[call.callId];
+      prunedLegacy = true;
     }
     if (prunedLegacy) this.write(existing);
+    for (const call of Object.values(existing)) {
+      if (call.status !== 'pending') continue;
+      const action = boundAction(call);
+      if (action) this.boundCallInterrupted(call.callId, action);
+      else this.arm(call);
+    }
     // Its streams are already closed; nobody can answer its calls any more.
     this.offRevoked = deps.auth.onDeviceRevoked(id => {
       for (const call of [...this.ephemeral.values()]) {
@@ -122,7 +133,7 @@ export class DeviceChannel {
 
   close(): void {
     this.offRevoked();
-    for (const callId of this.appearanceWriters.keys()) this.appearanceInterrupted(callId);
+    for (const [callId, target] of this.boundWriters) this.boundCallInterrupted(callId, target.action);
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
   }
@@ -185,10 +196,19 @@ export class DeviceChannel {
     if (body.push !== undefined) report.push = body.push === null ? null : pushRegistration(body.push);
     if (body.mobilePlugins !== undefined) report.mobilePlugins = mobilePlugins(body.mobilePlugins);
     const info = this.info(this.deps.auth.reportDevice(deviceId, report, features));
-    // Appearance is independent of allowControl; only a report that drops the capability ends an
-    // in-flight appearance write.
-    if (!capabilities.includes('riffet.appearance')) {
-      for (const [callId, target] of this.appearanceWriters) if (target.deviceId === deviceId) this.appearanceInterrupted(callId);
+    for (const [callId, target] of this.boundWriters) {
+      if (target.deviceId !== deviceId) continue;
+      const { action } = target;
+      if (action === 'riffet.appearance') {
+        if (!capabilities.includes(action)) this.boundCallInterrupted(callId, action);
+      } else if (!report.allowControl) {
+        this.settle(callId, { status: 'cancelled', error: { code: 'DEVICE_NOT_ALLOWED', message: 'Device control was turned off during the screen operation' } });
+      } else if (action === 'screen.act.conditional'
+        ? !capabilities.includes('screen.act') || !capabilities.includes(action)
+        : !capabilities.includes('plugin.call') || report.mobilePlugins?.some(plugin =>
+          plugin.id === SCREEN_AGENT && plugin.enabled && plugin.ops.includes(action)) === false) {
+        this.settle(callId, { status: 'cancelled', error: { code: 'DEVICE_CAPABILITY_MISSING', message: 'The device stopped offering conditional screen actions' } });
+      }
     }
     this.changed();
     return info;
@@ -207,8 +227,7 @@ export class DeviceChannel {
     const now = Date.now();
     for (const call of Object.values(this.read()).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       if (call.deviceId !== deviceId || call.status !== 'pending' || Date.parse(call.deadline) <= now) continue;
-      // An appearance change targeted the connected app at submission. Never replay it into a later foreground.
-      if (call.capability !== 'riffet.appearance') this.deliver(call, [writer]);
+      if (!boundAction(call)) this.deliver(call, [writer]);
     }
     for (const lease of this.leases(deviceId)) writer('lease', lease);
     const ping = setInterval(() => writer('ping', {}), PING_MS);
@@ -218,7 +237,7 @@ export class DeviceChannel {
       const current = this.streams.get(deviceId);
       current?.delete(writer);
       if (current && !current.size) { this.streams.delete(deviceId); this.changed(); }
-      for (const [callId, target] of this.appearanceWriters) if (target.writer === writer) this.appearanceInterrupted(callId);
+      for (const [callId, target] of this.boundWriters) if (target.writer === writer) this.boundCallInterrupted(callId, target.action);
     };
   }
 
@@ -274,10 +293,10 @@ export class DeviceChannel {
       callId: randomUUID(), sessionId: input.sessionId, capability: input.capability, args: input.args,
       deadline: new Date(created.getTime() + input.timeoutMs).toISOString(), createdAt: created.toISOString(), deviceId: input.deviceId, status: 'pending',
     };
-    const appearance = call.capability === 'riffet.appearance';
     const ephemeral = isEphemeralCall(call.capability, call.args);
-    const writer = appearance ? [...this.streams.get(call.deviceId) ?? []].at(-1) : undefined;
-    if ((appearance || ephemeral) && (!this.online(call.deviceId) || input.signal?.aborted)) return Promise.resolve({
+    const bound = boundAction(call);
+    const writer = bound ? [...this.streams.get(call.deviceId) ?? []].at(-1) : undefined;
+    if (input.signal?.aborted || ((bound || ephemeral) && !this.online(call.deviceId))) return Promise.resolve({
       ...call, status: 'cancelled', settledAt: call.createdAt,
       error: input.signal?.aborted ? { code: 'DEVICE_CALL_CANCELLED', message: 'The call was cancelled' }
         : { code: 'DEVICE_UNREACHABLE', message: 'The Riffet device is offline' },
@@ -289,14 +308,13 @@ export class DeviceChannel {
     if (ephemeral) this.ephemeral.set(call.callId, call);
     else this.write({ ...this.read(), [call.callId]: call });
     this.arm(call);
-    if (writer) this.appearanceWriters.set(call.callId, { deviceId: call.deviceId, writer });
-    this.deliver(call, writer ? [writer] : undefined);
+    if (bound && writer) this.boundWriters.set(call.callId, { deviceId: call.deviceId, writer, action: bound });
     if (input.signal) {
       const abort = () => this.settle(call.callId, { status: 'cancelled', error: { code: 'DEVICE_CALL_CANCELLED', message: 'The call was cancelled' } });
-      if (input.signal.aborted) abort();
-      else input.signal.addEventListener('abort', abort, { once: true });
+      input.signal.addEventListener('abort', abort, { once: true });
       void settled.then(() => input.signal!.removeEventListener('abort', abort));
     }
+    this.deliver(call, writer ? [writer] : undefined);
     return settled;
   }
 
@@ -315,9 +333,11 @@ export class DeviceChannel {
     this.timers.set(call.callId, timer);
   }
 
-  private appearanceInterrupted(callId: string): void {
+  private boundCallInterrupted(callId: string, action: BoundAction): void {
     this.settle(callId, { status: 'cancelled', error: {
-      code: 'DEVICE_RESULT_UNKNOWN', message: 'The Riffet device disconnected or became unavailable before confirming the appearance change',
+      code: 'DEVICE_RESULT_UNKNOWN', message: action === 'riffet.appearance'
+        ? 'The Riffet device disconnected or became unavailable before confirming the appearance change'
+        : 'The Riffet device disconnected before confirming the screen operation. Observe the screen before taking another action.',
     } });
   }
 
@@ -349,7 +369,7 @@ export class DeviceChannel {
       next = { ...current, ...patch, settledAt: new Date().toISOString() };
       this.write({ ...all, [callId]: next });
     }
-    this.appearanceWriters.delete(callId);
+    this.boundWriters.delete(callId);
     clearTimeout(this.timers.get(callId));
     this.timers.delete(callId);
     if (next.status !== 'answered') this.send(next.deviceId, 'cancel', { callId });

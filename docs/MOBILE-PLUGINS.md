@@ -80,7 +80,7 @@
 
 | 模块 / ID | 职责 | 对外暴露的操作 | 为什么必须在手机原生端 |
 |---|---|---|---|
-| **屏幕操控（主屏）** `riffet.mobile.screen-agent` | 主屏无障碍读屏 + **通用视觉/画布操控** | 结构化：`observe`、`act`、`launch`；视觉/画布：`capture_frame`、`wait_visual`、`act_gestures`、`status` | 需访问无障碍树、本地零 Token 帧差轮询、低延迟手势注入与急停检查 |
+| **屏幕操控（主屏）** `riffet.mobile.screen-agent` | 主屏无障碍读屏 + **通用视觉/画布操控** | 结构化：`observe`、`act`、`launch`；视觉/画布：`capture_frame`、`watch_frame`、`act_if_unchanged`、`wait_visual`、`act_gestures`、`status` | 需访问无障碍树、本地零 Token 帧差轮询、低延迟手势注入与急停检查 |
 | **屏幕操控（后台副屏）** `riffet.mobile.virtual-screen` | 无线调试 T2 隐藏 `VirtualDisplay` 中继 | `status`、`launch`、`capture`、`tap`、`drag`、`key`、`stop`（后续对齐视觉等待/弧线手势） | 需本机 SPAKE25519 无线配对、loopback `T2Daemon` 管理与零 USB 副屏流 |
 | **系统通知桥** `riffet.mobile.notifications` | 系统通知监听、过滤脱敏与 `RemoteInput` 快速回复 | `list`、`reply`、`dismiss`、`rules.*` | 依赖 Android 原生 `NotificationListenerService` |
 | **端侧规则引擎** `riffet.mobile.reflex` | 声明式选择器规则的毫秒级本地执行器 | `snapshot`、`rules.list`、`rules.propose`、`rules.import_gkd`、`stats` | 10–100 ms 级界面响应无法走端云往返 |
@@ -92,7 +92,7 @@
 1. **`capture_frame`**
    - 入参：`{ maxEdge?: Int (64..4096, default 1024) }`
    - 行为：经 `SafetyKernel` 校验前台 → `VisionPipe.capture(includeJpeg=true, includeLuma=true)` → 更新按 `sessionId` 隔离的灰度基线帧 → 上传 JPEG。
-   - 返回：`{ fileId, width, height, packageName, activityName, timestampMs }`。
+   - 返回 `{ fileId, frameId?, width, height, packageName, activityName, timestampMs }`。前台窗口可确认且有可用图像时，`frameId` 绑定本会话灰度基线，最多有效 30 秒。经 MCP 调用时，`fileId` 和 `screenshotFileId` 只附上本次调用上传的对应文件。
 2. **`wait_visual`**
    - 入参：`{ rois?: RectNorm[], minChangeRatio?: Double (0..1, default 0.05), pollIntervalMs?: Long (default 500), stableAfterChangeMs?: Long (default 500), timeoutMs?: Long (default 30000), lumaCondition?: { roi: RectNorm, mode: "above"|"below", threshold: Double (0..255) }, maxEdge?: Int (default 1024) }`
    - 行为：在端侧零 Token 轮询画面。给出 `lumaCondition` 时等待目标区域平均亮度越过阈值；否则基于会话基线帧检测 `rois` 像素变化率达到 `minChangeRatio` 后等待 `FRAME_STABLE`。每轮重检急停与 `SafetyKernel`。完成后更新基线并上传最新帧。
@@ -109,6 +109,27 @@
 4. **`status`**
    - 入参：`{}`
    - 返回：`{ id, ops, hasBaseline, packageName, activityName }`，供市场插件做能力检测与前台读取。
+5. **`watch_frame`** 接收 `{frameId, roi?, timeoutMs?}`。立即比对一次，之后每次间隔 500 ms，最多等 30 秒。灰度差至少 14 的像素占到区域的 5% 时返回 `changed: true`，当前帧失效。窗口变化或无法核实画面也按变化处理。超时返回 `timedOut: true`，没有操作授权含义。监测期间不上传图像。
+6. **`act_if_unchanged`** 接收 `{frameId, roi?, gestures}`。只接受一个 `tap` 或 `drag`。点击位置和拖动路径都必须在观察区域内。可传 `label` 给手机的风险判断。手机取得独占操作权后再次比较，核对前台窗口，消费帧 ID，再执行手势。成功返回 `executed: 1`。出现 `FRAME_CHANGED` 或 `FRAME_EXPIRED` 时重新观察并判断。
+
+两项操作使用同一区域，默认全屏。可传 `[left, top, right, bottom]`，坐标为 0–999。区域要包含决定依据和操作目标。灰度采样可能漏掉小字、等亮度颜色和两次采样间一闪而过的变化。只用于可撤销的低风险操作。付款、授权与账号操作留给本人。
+
+#### 在独立决策期间监测画面
+
+帧监测和条件手势都绑定发起调用时的设备连接。断线后重新截帧，设备端不会重放该调用。若手势回执丢失，先检查实际结果。灰度差异检查包含选区右、下边界。Android 在安全检查结束后、下发触摸前还会复查窗口和帧有效期。
+
+先从 `mobilePlugins` 确认手机提供以上操作。进程内插件可用 [actOnScreenFrame](../packages/plugin-api/src/kit/screen-frame.ts) 执行一次决定。传入已选的会话、设备和预期包名。`decide` 只返回候选手势或 `null`，不自行触摸屏幕。将它收到的 `signal` 传给本次独立模型调用。
+
+```ts
+import { actOnScreenFrame } from '@riffet/plugin-api/kit';
+
+const result = await actOnScreenFrame(devices, {
+  sessionId, deviceId, packageName, roi, signal,
+  decide: (image, decisionSignal) => chooseGesture(image.path, decisionSignal),
+});
+```
+
+监测先返回时取消本次决定，迟到的选择被丢弃。决定先返回时取消监测，手势仍由手机端复查。主会话的取消信号只向子任务传播。没有帧 ID 或设备不支持时停止，不能降级成无条件触摸。
 
 ---
 

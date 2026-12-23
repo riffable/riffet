@@ -144,6 +144,106 @@ class ScreenAgentVisualTest {
         assertTrue(host.vision.captures.isEmpty())
     }
 
+    @Test
+    fun `act_if_unchanged uses the original session frame once`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val frameId = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
+            .getValue("frameId").jsonPrimitive.content
+        val action = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":{"x":100,"y":200}}]}""")
+
+        val other = plugin.onRemoteCall(ctx("act_if_unchanged", action, sessionId = "sess-2"))
+        assertEquals("FRAME_EXPIRED", other.errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+
+        plugin.onRemoteCall(ctx("act_if_unchanged", action)).data()
+        val tap = assertIs<ActuatorOp.TapPoint>(host.actuator.ops.single())
+        assertEquals(PointNorm(100, 200), tap.point)
+        assertNotNull(tap.frame)
+
+        val repeated = plugin.onRemoteCall(ctx("act_if_unchanged", action))
+        assertEquals("FRAME_EXPIRED", repeated.errorCode())
+        assertEquals(1, host.actuator.ops.size)
+    }
+
+    @Test
+    fun `a guarded gesture must stay inside its watched region including the arc`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        fun request(gesture: String) = ctx("act_if_unchanged", args(
+            """{"frameId":"$id","roi":[200,400,800,800],"gestures":[$gesture]}"""
+        ))
+        for (gesture in listOf(
+            """{"type":"tap","point":[120,700]}""",
+            """{"type":"drag","from":[300,410],"to":[700,410],"arcHeight":-120}""",
+        )) {
+            assertEquals(ScreenAgentErrors.INVALID_ARGUMENT, plugin.onRemoteCall(request(gesture)).errorCode())
+        }
+        assertTrue(host.actuator.ops.isEmpty())
+        plugin.onRemoteCall(request("""{"type":"tap","point":[400,500],"holdMs":70,"label":"Tile"}""")).data()
+        val tap = assertIs<ActuatorOp.TapPoint>(host.actuator.ops.single())
+        assertEquals(70L, tap.holdMs)
+        assertEquals("Tile", tap.targetLabel)
+    }
+
+    @Test
+    fun `guarded tap checks the last luma cell of the inclusive region`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(width = 72, height = 160, fill = 0)
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        host.vision.frame = changedRegionFrame(width = 72, height = 160, x0 = 36, y0 = 80, x1 = 36, y1 = 80)
+        val action = args("""{"frameId":"$id","roi":[490,490,500,500],"gestures":[{"type":"tap","point":[500,500]}]}""")
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(ctx("act_if_unchanged", action)).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `identical pixels in a different application cannot authorize a gesture`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val frame = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
+        val token = frame.getValue("frameId").jsonPrimitive.content
+        host.signals.setPlace("another.app")
+        val input = args("""{"frameId":"$token","gestures":[{"type":"tap","point":[420,500]}]}""")
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(ctx("act_if_unchanged", input)).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `act_if_unchanged skips a tap when the frame changed`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 10)
+        val frameId = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
+            .getValue("frameId").jsonPrimitive.content
+        host.vision.frame = lumaFrame(fill = 200, seed = 1)
+        val action = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":{"x":100,"y":200}}]}""")
+
+        val result = plugin.onRemoteCall(ctx("act_if_unchanged", action))
+
+        assertEquals("FRAME_CHANGED", result.errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `watch_frame reports changes and invalidates the frame without touching the screen`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 10)
+        val frameId = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
+            .getValue("frameId").jsonPrimitive.content
+        host.vision.frame = lumaFrame(fill = 200, seed = 1)
+        val watch = args("""{"frameId":"$frameId","timeoutMs":1000}""")
+
+        val result = plugin.onRemoteCall(ctx("watch_frame", watch)).data()
+        assertTrue(result.getValue("changed").jsonPrimitive.content.toBoolean())
+
+        host.vision.frame = lumaFrame(fill = 10)
+        val action = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":{"x":100,"y":200}}]}""")
+        val stale = plugin.onRemoteCall(ctx("act_if_unchanged", action))
+        assertEquals("FRAME_EXPIRED", stale.errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
     // -- wait_visual: diff -------------------------------------------------------------------
 
     @Test
@@ -571,7 +671,10 @@ class ScreenAgentVisualTest {
         val before = plugin.onRemoteCall(ctx("status", args("{}"))).data()
         assertEquals(ScreenAgentPlugin.PLUGIN_ID, before["id"]!!.jsonPrimitive.content)
         assertEquals(
-            listOf("act", "act_gestures", "capture_frame", "launch", "observe", "status", "wait_visual"),
+            listOf(
+                "act", "act_gestures", "act_if_unchanged", "capture_frame", "launch",
+                "observe", "status", "wait_visual", "watch_frame",
+            ),
             (before.getValue("ops") as JsonArray).map { it.jsonPrimitive.content },
         )
         assertFalse(before["hasBaseline"]!!.jsonPrimitive.content.toBoolean())

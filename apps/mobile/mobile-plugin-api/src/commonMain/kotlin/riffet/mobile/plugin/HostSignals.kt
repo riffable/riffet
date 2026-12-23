@@ -80,6 +80,8 @@ sealed interface HostSignal {
 interface SignalBus {
     val signals: SharedFlow<HostSignal>
     val currentPlace: StateFlow<ForegroundPlace?>
+    /** Recheck the active window before capture or input. The event stream can lag a transition. */
+    fun activePlace(): ForegroundPlace? = currentPlace.value
     val locked: StateFlow<Boolean>
 }
 

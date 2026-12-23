@@ -10,8 +10,13 @@ import kotlinx.serialization.json.put
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.uuid.Uuid
 
 private val WHITESPACE_PATTERN = Regex("\\s+")
+
+/** Normalize as in an observation, but keep the full text so an exact match cannot accept a truncated prefix. */
+fun CharSequence.normalizedScreenText(): String? =
+    toString().replace(WHITESPACE_PATTERN, " ").trim().takeIf { it.isNotEmpty() }
 
 /*
  * The screen as the agent sees it (docs/DEVICES.md §3「协议（R3，T1）」): windows of nodes with
@@ -177,7 +182,6 @@ object ScreenEffect {
 class ScreenRefs {
     private val refs = LinkedHashMap<String, String>()
     private var next = 1
-    private var sequence = 0
 
     /** The last snapshot sent to the agent, and its id. */
     var sent: ScreenSnapshot? = null
@@ -232,7 +236,7 @@ class ScreenRefs {
     /** The observation for the agent: a diff when [since] is the last one sent and the windows held, else everything. Recorded as sent. */
     fun observe(snapshot: ScreenSnapshot, since: String?, extra: JsonObjectBuilder.() -> Unit = {}): JsonObject {
         val base = sent?.takeIf { since != null && since == sentId && it.sameWindows(snapshot) }
-        val id = "s${++sequence}"
+        val id = Uuid.random().toString()
         val previousId = sentId
         sent = snapshot
         sentId = id
@@ -262,7 +266,7 @@ class ScreenRefs {
         const val MAX_ELEMENTS = 1500
         const val MAX_DEPTH = 80
         const val TEXT_LIMIT = 300
-        fun String.clean(): String? = replace(WHITESPACE_PATTERN, " ").trim().take(TEXT_LIMIT).takeIf { it.isNotEmpty() }
+        fun String.clean(): String? = normalizedScreenText()?.take(TEXT_LIMIT)
     }
 }
 

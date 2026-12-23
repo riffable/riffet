@@ -55,10 +55,11 @@ object FrameDiff {
             return FrameDiffResult(meanAbsDiff = 1.0, changedRatio = 1.0, sampledPixels = 0)
         }
         val clamped = roi.clamp()
+        // The gesture grid includes the right/bottom endpoints, even inside a partial luma cell.
         val x0 = (clamped.left * a.width / 1000).coerceIn(0, a.width - 1)
-        val x1 = ((clamped.right + 1) * a.width / 1000).coerceIn(x0 + 1, a.width)
+        val x1 = (((clamped.right + 1) * a.width + 999) / 1000).coerceIn(x0 + 1, a.width)
         val y0 = (clamped.top * a.height / 1000).coerceIn(0, a.height - 1)
-        val y1 = ((clamped.bottom + 1) * a.height / 1000).coerceIn(y0 + 1, a.height)
+        val y1 = (((clamped.bottom + 1) * a.height + 999) / 1000).coerceIn(y0 + 1, a.height)
 
         var sumDiff = 0L
         var changed = 0

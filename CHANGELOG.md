@@ -6,12 +6,14 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Android, Agents can wait for a specific value to change. They can also check a screen region for changes before tapping or dragging, even when the app exposes no control labels.
 - On Web, Mac, iOS, and Android, use × under a pending follow-up to cancel it. Web also removes the repeated follow-up label while a tool is running.
 - On iPhone, new sessions keep drafts by project, Team opens on the current member, and session search includes cached messages. Long-press a session to preview it, or jump back to pending approvals while reading. Settings groups servers, team and inbox together.
 - Web provider setup now suggests an editable name and can fetch models before saving. Model menus can show remaining amounts, supplemental balances, and cost multipliers when a provider reports them.
 
 ### Fixes
 
+- On Android, tapping calculator keys in a batch could make the Agent stop as if you had touched the screen.
 - On iPhone, the model picker shows the current Agent and available alternatives, and skips the provider row when there is only one. Messages scroll behind the reply controls, with Stop and Reply grouped together while a task is running.
 - Interactive preview cards in Web conversations now use a thin border and hover highlight without a drop shadow.
 - On iPhone, opening a team member or session with nested tool output no longer crashes. All four tabs share a bottom bar with a softer shadow. Scrolling content stays visible around and below it. The glass effect returns as sessions scroll behind the navigation bar. Team keeps the tabs visible while reading and leaves approval actions out of the message field. In session details, only empty replies collapse. File diffs have a smaller header.

@@ -32,7 +32,9 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
   const timeout = input.timeoutSeconds ?? wait.initial;
   if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 1 || timeout > wait.max) throw new AppError('INVALID_ARGUMENT', `timeoutSeconds must be a number from 1 to ${wait.max}`);
   const args = tool.args(input);
-  const call = await deps.devices.call({ sessionId: session.id, deviceId, capability: tool.capability, args, timeoutMs: timeout * 1000, ...(signal ? { signal } : {}) });
+  const capability = tool.name === 'device_act' && typeof args.snapshotId === 'string' ? 'screen.act.conditional' : tool.capability;
+  if (capability !== tool.capability && !(device.capabilities ?? []).includes(capability)) return errorResult('DEVICE_CAPABILITY_MISSING', `${device.name} does not offer ${capability} right now`);
+  const call = await deps.devices.call({ sessionId: session.id, deviceId, capability, args, timeoutMs: timeout * 1000, ...(signal ? { signal } : {}) });
   if (tool.audit) deps.devices.audit.record(tool.audit, call);
   const screen = SCREEN_TOOLS.includes(tool);
   // annotateRefs is server-only: screen.ts validates it but never forwards it to the device.
@@ -52,7 +54,10 @@ async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall,
   if (!outcome) return errorResult(call.error?.code ?? 'DEVICE_UNREACHABLE', `${name}: ${call.error?.message ?? 'The call ended without an answer'}`);
   if (!outcome.ok) return errorResult(outcome.code, `${name}: ${outcome.message ?? 'The device could not complete the call'}`);
   const json = (value: Record<string, unknown>) => compact ? JSON.stringify(value) : JSON.stringify(value, null, 2);
-  const fileIds = Array.isArray(outcome.result.fileIds) ? outcome.result.fileIds as string[] : [];
+  const fileIds = Array.isArray(outcome.result.fileIds) ? [...outcome.result.fileIds] as string[] : [];
+  for (const id of [outcome.result.fileId, outcome.result.screenshotFileId]) {
+    if (typeof id === 'string' && call.fileIds?.includes(id) && !fileIds.includes(id)) fileIds.push(id);
+  }
   if (!fileIds.length) {
     const somOverlay = som ? { boxes: som.boxes.length, annotated: false } : undefined;
     const value = { device: { id: call.deviceId, name }, result: somOverlay ? { ...outcome.result, somOverlay } : outcome.result };

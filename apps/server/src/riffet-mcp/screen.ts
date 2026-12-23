@@ -1,4 +1,5 @@
 import type { DeviceCapability } from '../../../../packages/contracts/src/index.js';
+import { DEVICE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
 import { deviceObserveDescription, screenRules } from '../prompts/index.js';
@@ -18,10 +19,13 @@ export const isScreenDevice = (device: PublicDevice) => device.platform === 'and
 export const SCREEN_ERRORS = 'DEVICE_LOCKED (ask the user to unlock), DEVICE_STOPPED (the owner pressed stop or touched the screen: end the task, ask the user), DEVICE_HANDOFF_REQUIRED (only the owner may do it: tell the user, do not retry)';
 
 const STEP_ACTIONS = ['tap', 'long_press', 'type', 'swipe', 'scroll', 'back', 'home', 'wait_stable'] as const;
+const CONDITIONAL_ACTIONS = ['wait_for', 'tap_when', 'type_when', 'wait_change'] as const;
 const DIRECTIONS = ['up', 'down', 'left', 'right'] as const;
 const REF = /^@e\d{1,6}$/;
 const PACKAGE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const MAX_STEPS = 20;
+const SNAPSHOT_CHARS = 100;
+const TYPE_CHARS = 5000;
 
 const invalid = (message: string) => new AppError('INVALID_ARGUMENT', message);
 const given = (value: unknown) => value !== undefined && value !== null;
@@ -48,20 +52,26 @@ function oneOf<T extends string>(value: unknown, name: string, options: readonly
   return value as T;
 }
 
-/** One step, rebuilt from the fields its action uses; anything else the agent sent is dropped. */
-function step(raw: unknown, index: number): Record<string, unknown> {
-  const at = `steps[${index}]`;
+function objectAt(raw: unknown, at: string): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid(`${at} must be an object`);
-  const input = raw as Record<string, unknown>;
+  return raw as Record<string, unknown>;
+}
+
+/** Older batches keep their original argument handling. */
+function step(input: Record<string, unknown>, index: number): Record<string, unknown> {
+  const at = `steps[${index}]`;
+  if (Object.hasOwn(input, 'target')) throw invalid(`${at}.target requires a conditional step`);
+  if (Object.hasOwn(input, 'guard')) throw invalid(`${at}.guard requires tap_when or type_when`);
+  if (Object.hasOwn(input, 'method')) throw invalid(`${at}.method requires an opening tap followed by type_when in a conditional batch`);
   const action = oneOf(input.action, `${at}.action`, STEP_ACTIONS);
   if (!action) throw invalid(`${at}.action is required`);
   const ref = str(input.ref, `${at}.ref`, 8, REF);
   const x = int(input.x, `${at}.x`, 0, 999), y = int(input.y, `${at}.y`, 0, 999);
   if ((x === undefined) !== (y === undefined)) throw invalid(`${at}: give both x and y, or neither`);
-  const text = str(input.text, `${at}.text`, 5000);
+  const text = str(input.text, `${at}.text`, TYPE_CHARS);
   const submit = bool(input.submit, `${at}.submit`);
   const direction = oneOf(input.direction, `${at}.direction`, DIRECTIONS);
-  const timeoutMs = int(input.timeoutMs, `${at}.timeoutMs`, 0, 10_000);
+  const timeoutMs = int(input.timeoutMs, `${at}.timeoutMs`, 0, DEVICE_BUDGET.screenStepTimeoutMs);
   const refPart = ref ? { ref } : {};
   switch (action) {
     case 'tap': case 'long_press':
@@ -80,6 +90,62 @@ function step(raw: unknown, index: number): Record<string, unknown> {
   }
 }
 
+function checkFields(input: Record<string, unknown>, at: string, fields: readonly string[]): void {
+  for (const [key, value] of Object.entries(input)) {
+    if (!fields.includes(key)) throw invalid(`${at}.${key} is not supported in a conditional batch`);
+    if (!given(value)) throw invalid(`${at}.${key} cannot be null`);
+  }
+}
+
+function conditionalStep(input: Record<string, unknown>, index: number, batch: Record<string, unknown>[]): Record<string, unknown> {
+  const at = `steps[${index}]`;
+  const action = input.action;
+  if (action === 'tap' && index === 0) {
+    checkFields(input, at, ['action', 'ref', 'method']);
+    const { method, ...tap } = input;
+    if (method === undefined) return step(tap, index);
+    if (method !== 'gesture' || batch[1]?.action !== 'type_when') {
+      throw invalid(`${at}.method must be gesture and followed immediately by type_when`);
+    }
+    return { ...step(tap, index), method };
+  }
+  if (action !== 'wait_for' && action !== 'tap_when' && action !== 'type_when' && action !== 'wait_change') {
+    throw invalid(`${at}.action must be wait_for, tap_when, type_when, or wait_change after the optional opening tap`);
+  }
+  if (action === 'tap_when' && index === batch.length - 1) {
+    throw invalid(`${at}.action tap_when requires a subsequent conditional step`);
+  }
+  if (action === 'wait_change' && index !== batch.length - 1) {
+    throw invalid(`${at}.action wait_change must be the last step`);
+  }
+  const fields = ['action', 'target', 'timeoutMs'];
+  if (action === 'tap_when' || action === 'type_when') fields.push('guard');
+  if (action === 'type_when') fields.push('text');
+  checkFields(input, at, fields);
+  const target = objectAt(input.target, `${at}.target`);
+  checkFields(target, `${at}.target`, action === 'wait_change' ? ['resourceId'] : ['resourceId', 'label', 'focused']);
+  const resourceId = str(target.resourceId, `${at}.target.resourceId`, DEVICE_BUDGET.screenTargetChars);
+  const label = str(target.label, `${at}.target.label`, DEVICE_BUDGET.screenTargetChars);
+  if (resourceId !== undefined && !resourceId.trim()) throw invalid(`${at}.target.resourceId must not be blank`);
+  if (label !== undefined && !label.trim()) throw invalid(`${at}.target.label must not be blank`);
+  if (resourceId === undefined && (action === 'type_when' || label === undefined)) {
+    throw invalid(`${at}.target requires ${action === 'type_when' || action === 'wait_change' ? 'resourceId' : 'resourceId or label'}`);
+  }
+  if (target.focused !== undefined && target.focused !== true) throw invalid(`${at}.target.focused must be true`);
+  int(input.timeoutMs, `${at}.timeoutMs`, 1, DEVICE_BUDGET.screenStepTimeoutMs);
+  if (action === 'type_when' && str(input.text, `${at}.text`, TYPE_CHARS) === undefined) throw invalid(`${at}.text is required`);
+  if (Object.hasOwn(input, 'guard')) {
+    const guard = objectAt(input.guard, `${at}.guard`);
+    checkFields(guard, `${at}.guard`, ['resourceId', 'label']);
+    for (const field of ['resourceId', 'label'] as const) {
+      if (!str(guard[field], `${at}.guard.${field}`, DEVICE_BUDGET.screenTargetChars)?.trim()) {
+        throw invalid(`${at}.guard.${field} is required and must not be blank`);
+      }
+    }
+  }
+  return input;
+}
+
 const STEP_SCHEMA = {
   type: 'object', additionalProperties: false, required: ['action'],
   properties: {
@@ -89,9 +155,46 @@ const STEP_SCHEMA = {
     text: { type: 'string', description: 'type: the whole new content of the field.' },
     submit: { type: 'boolean', description: 'type: then press the keyboard\'s enter key.' },
     direction: { type: 'string', enum: DIRECTIONS, description: 'swipe: finger direction; scroll: where the content you want is.' },
-    timeoutMs: { type: 'integer', minimum: 0, maximum: 10_000, description: 'wait_stable only.' },
+    timeoutMs: { type: 'integer', minimum: 0, maximum: DEVICE_BUDGET.screenStepTimeoutMs, description: 'wait_stable only.' },
   },
 };
+
+const GESTURE_TAP_SCHEMA = {
+  type: 'object', additionalProperties: false, required: ['action', 'ref', 'method'],
+  properties: {
+    action: { type: 'string', enum: ['tap'] },
+    ref: STEP_SCHEMA.properties.ref,
+    method: { type: 'string', enum: ['gesture'], description: 'Only on the opening tap of a conditional batch, immediately followed by type_when for the same editable field.' },
+  },
+};
+
+const TARGET_PROPERTIES = {
+  resourceId: { type: 'string', minLength: 1, maxLength: DEVICE_BUDGET.screenTargetChars, description: 'Exact resourceId.' },
+  label: { type: 'string', minLength: 1, maxLength: DEVICE_BUDGET.screenTargetChars, description: 'Exact visible label.' },
+  focused: { type: 'boolean', enum: [true] },
+};
+
+const CONDITIONAL_STEP_SCHEMAS = CONDITIONAL_ACTIONS.map(action => ({
+  type: 'object', additionalProperties: false,
+  required: action === 'type_when' ? ['action', 'target', 'text'] : ['action', 'target'],
+  properties: {
+    action: { type: 'string', enum: [action] },
+    target: {
+      type: 'object', additionalProperties: false,
+      properties: action === 'wait_change' ? { resourceId: TARGET_PROPERTIES.resourceId } : TARGET_PROPERTIES,
+      ...(action === 'type_when' || action === 'wait_change' ? { required: ['resourceId'] } : { anyOf: [{ required: ['resourceId'] }, { required: ['label'] }] }),
+    },
+    timeoutMs: { type: 'integer', minimum: 1, maximum: DEVICE_BUDGET.screenStepTimeoutMs },
+    ...(action === 'tap_when' || action === 'type_when' ? {
+      guard: {
+        type: 'object', additionalProperties: false, required: ['resourceId', 'label'],
+        description: 'Exact resourceId and label from the latest observation. Requires observe: true. Reassess from the returned observation on GUARD_CHANGED.',
+        properties: { resourceId: TARGET_PROPERTIES.resourceId, label: TARGET_PROPERTIES.label },
+      },
+    } : {}),
+    ...(action === 'type_when' ? { text: { type: 'string', maxLength: TYPE_CHARS } } : {}),
+  },
+}));
 
 export const SCREEN_TOOLS: readonly DeviceTool[] = [
   {
@@ -111,17 +214,31 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
   },
   {
     name: 'device_act', capability: 'screen.act', wait: { initial: 90, max: 300 }, audit: 'act',
-    description: 'Run 1–20 UI steps on the phone in order (tap, long_press, type, swipe, scroll, back, home, wait_stable); the first failure stops the batch (`stoppedAt`). Batch the steps you are sure of in one call; prefer refs over x/y; add wait_stable after launching or navigating; `observe: true` returns the screen afterwards. Each step reports an effect (place_changed, done, small_change, no_effect). Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
+    description: 'Run 1–20 UI steps on the phone in order. The first failure stops the batch (`stoppedAt`). Conditional batches require the latest snapshotId and allow wait_for, tap_when, type_when, wait_change, and one optional opening tap with ref. A tap_when requires a subsequent conditional step. Put wait_change last to observe a changed label for a known resourceId. wait_change and guarded actions require observe: true. Use wait_stable after launching or navigating when you do not know the next target. Set `observe: true` to return the screen afterwards. Prefer refs over x/y. Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
     properties: {
-      steps: { type: 'array', minItems: 1, maxItems: MAX_STEPS, items: STEP_SCHEMA },
+      steps: { type: 'array', minItems: 1, maxItems: MAX_STEPS, items: { anyOf: [STEP_SCHEMA, GESTURE_TAP_SCHEMA, ...CONDITIONAL_STEP_SCHEMAS] } },
+      snapshotId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'The latest observation snapshotId. Required for a conditional batch.' },
       observe: { type: 'boolean', description: 'Return the screen after the steps.' },
     },
     required: ['steps'],
     args: input => {
       const steps = input.steps;
       if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_STEPS) throw invalid(`steps must list 1 to ${MAX_STEPS} steps`);
+      const batch = steps.map((raw, index) => objectAt(raw, `steps[${index}]`));
       const observe = bool(input.observe, 'observe');
-      return { steps: steps.map(step), ...(observe !== undefined ? { observe } : {}) };
+      const observation = observe === undefined ? {} : { observe };
+      if (!batch.some(({ action }) => CONDITIONAL_ACTIONS.some(conditional => action === conditional))) {
+        if (Object.hasOwn(input, 'snapshotId')) throw invalid('snapshotId requires a conditional step');
+        return { steps: batch.map(step), ...observation };
+      }
+      checkFields(input, 'arguments', ['device', 'timeoutSeconds', 'steps', 'snapshotId', 'observe']);
+      const snapshotId = str(input.snapshotId, 'snapshotId', SNAPSHOT_CHARS);
+      if (!snapshotId?.trim()) throw invalid('snapshotId is required for a conditional batch');
+      const validated = batch.map(conditionalStep);
+      if (observe !== true && validated.some(step => step.action === 'wait_change' || Object.hasOwn(step, 'guard'))) {
+        throw invalid('observe: true is required for wait_change and guarded actions');
+      }
+      return { snapshotId, steps: validated, ...observation };
     },
   },
   {

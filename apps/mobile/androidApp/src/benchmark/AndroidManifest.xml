@@ -4,5 +4,9 @@
     xmlns:tools="http://schemas.android.com/tools">
     <application>
         <profileable android:shell="true" tools:targetApi="29" />
+        <activity
+            android:name="riffet.android.ControlTargetActivity"
+            android:exported="true"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>
