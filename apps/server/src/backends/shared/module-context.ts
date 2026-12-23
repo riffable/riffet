@@ -373,11 +373,12 @@ export function resolveModuleRepoRoot(
   if (!gitRoot) return canonicalWorkspace;
   if (!canonicalWorkspace) return gitRoot;
 
+  const target = canonicalPathSync(canonicalTarget);
   const workspace = canonicalPathSync(canonicalWorkspace);
   const git = canonicalPathSync(gitRoot);
 
   // Target outside the workspace (sibling worktree / another repo): its own git root is the root.
-  if (!isWithinPath(workspace, canonicalTarget)) return git;
+  if (!isWithinPath(workspace, target)) return git;
 
   // Target inside the workspace. A git root at or below the workspace (nested worktree) is exact.
   if (isWithinPath(workspace, git)) return git;
