@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class ToolRowPresentationTest {
     private val root = "/Users/dev/workspace/riffet"
@@ -159,7 +160,8 @@ class ToolRowPresentationTest {
         assertEquals("actions/runs/…/jobs", gh1.mergedSecondary)
 
         assertEquals("~/.cursor/…/terminals/426378.txt", compactDisplayPath("/Users/dev/.cursor/projects/Users-dev-workspace-riffet/terminals/426378.txt", root))
-        assertEquals("/tmp/…/pack.log", compactDisplayPath("/tmp/riffet-release-0.10.0.QkaHBlRC/pack.log", root))
+        assertEquals("/tmp/riffet-release-0.10.0…/pack.log", compactDisplayPath("/tmp/riffet-release-0.10.0.QkaHBlRC/pack.log", root))
+        assertEquals("/tmp/riffet-a15…/17884", compactDisplayPath("/tmp/riffet-a15.gxdK5rvB/17884", root))
 
         val gradleJob = describeJobRow(
             "./gradlew :client:jvmTest --tests \"riffet.ui.timeline.TimelineRowsTest\" :shared:compileCommonMainKotlinMetadata",
@@ -246,5 +248,295 @@ class ToolRowPresentationTest {
         assertEquals("a.ts", stripRoot("/private/var/folders/x/a.ts", "/var/folders/x"))
         assertEquals("a.ts", stripRoot("/var/folders/x/a.ts", "/private/var/folders/x"))
         assertEquals("/a/b", stripRoot("/a/b", "/"))
+    }
+
+    @Test
+    fun leadingPrologueStrippedByShellRole() {
+        val guard = "[ ! -f \$RUN5/env ] || source \$RUN5/env"
+
+        val chained = describeToolRow(
+            obj(
+                "kind" to "execute",
+                "toolName" to "Command",
+                "title" to "export RUN5=/tmp/riffet-a7; $guard; tail -7 \"\$RUN5/claude.log\"|cut -c1-260; date; head -9 scripts/probe.ts; ls \"\$RUN5\"/frame-*.png|wc -l",
+                "rawInput" to obj(
+                    "command" to "export RUN5=/tmp/riffet-a7; export ANDROID_HOME=/home/u/Android/Sdk; $guard; tail -7 \"\$RUN5/claude.log\"|cut -c1-260; date; head -9 scripts/probe.ts; ls \"\$RUN5\"/frame-*.png|wc -l",
+                ),
+            ),
+            "Tool",
+            root,
+        )
+        assertEquals("Read", chained.verb)
+        assertEquals("\$RUN5/claude.log", chained.primary)
+        assertEquals(3, chained.extraCommands)
+
+        val single = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "$guard; ls -lh \"\$RUN5/game.apk\"")),
+            "Tool",
+            root,
+        )
+        assertEquals("List", single.verb)
+        assertEquals("game.apk", single.primary)
+        assertEquals(null, single.extraCommands)
+
+        val dotForm = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "test -f \"\$X/env\" || . \"\$X/env\"; adb devices")),
+            "Tool",
+            root,
+        )
+        assertEquals("Run", dotForm.verb)
+        assertEquals("adb devices", dotForm.primary)
+
+        val ifBlock = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "if [ ! -f \$RUN5/env ]; then source \$RUN5/env; fi; tail -5 x.log")),
+            "Tool",
+            root,
+        )
+        assertEquals("Read", ifBlock.verb)
+        assertEquals("x.log", ifBlock.primary)
+        assertEquals(null, ifBlock.extraCommands)
+
+        // Role-based stripping is independent of file/variable names and guard spelling.
+        val bracketed = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "[[ -f /etc/app/config ]] && . /etc/app/config; systemctl restart app")),
+            "Tool",
+            root,
+        )
+        assertEquals("Run", bracketed.verb)
+        assertEquals("systemctl restart app", bracketed.primary)
+
+        val assigned = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "BOOTSTRAP=1; source scripts/init-dev.sh; rg foo src")),
+            "Tool",
+            root,
+        )
+        assertEquals("Search", assigned.verb)
+        assertEquals("foo", assigned.primary)
+
+        val builtins = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "pushd /opt/app; shopt -s nullglob; ./build.sh")),
+            "Tool",
+            root,
+        )
+        assertEquals("./build.sh", builtins.primary)
+
+        // An if block whose body does real work is kept rather than stripped.
+        val realIf = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "if [ -f migrate ]; then ./migrate.sh; fi; git status")),
+            "Tool",
+            root,
+        )
+        assertTrue(realIf.primary.startsWith("if [ -f migrate ]"))
+
+        // A call that is only a guard falls back to the raw headline instead of disappearing.
+        val onlyGuard = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "[ ! -f /tmp/x ]")),
+            "Tool",
+            root,
+        )
+        assertEquals("[ ! -f /tmp/x ]", onlyGuard.primary)
+
+        val guardAndSilent = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "[ ! -f /tmp/x ] && echo missing")),
+            "Tool",
+            root,
+        )
+        assertEquals("[ ! -f /tmp/x ] && echo missing", guardAndSilent.primary)
+
+        val bareSource = describeToolRow(
+            obj(
+                "kind" to "execute",
+                "rawInput" to obj(
+                    "command" to "export RUN5=/tmp/riffet-a7; source \"\$RUN5/env\"; umask 077; mkdir -p \"\$RUN5/work\"; cat > start.mjs <<'EOT'\nbody\nEOT",
+                ),
+            ),
+            "Tool",
+            root,
+        )
+        assertEquals("mkdir -p \"\$RUN5/work\"", bareSource.primary)
+        assertEquals(1, bareSource.extraCommands)
+
+        val multilineBootstrap = describeToolRow(
+            obj(
+                "kind" to "execute",
+                "rawInput" to obj(
+                    "command" to "export RUN5=/tmp/riffet-a7; export ANDROID_HOME=/home/u/Android/Sdk; $guard; set -e\nexport DEST=\"\$PWD/out\"\numask 077; mkdir -p \"\$DEST\"\ncd \"\$RUN5\"",
+                ),
+            ),
+            "Tool",
+            root,
+        )
+        assertEquals("mkdir -p \"\$DEST\"", multilineBootstrap.primary)
+    }
+
+    @Test
+    fun heredocMarkerIsNotAFilePath() {
+        val write = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "cat > \"\$D/form\" <<'EOF'\nbody\nEOF")),
+            "Tool",
+            root,
+        )
+        assertEquals("edit", write.icon)
+        assertEquals("Write", write.verb)
+        assertEquals("\$D/form", write.primary)
+        assertEquals("path", write.primaryKind)
+        assertEquals("write:\$D/form", write.mergeKey)
+
+        val tee = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "tee \"\$D/relay.mjs\" <<'JS'\ncode\nJS")),
+            "Tool",
+            root,
+        )
+        assertEquals("Write", tee.verb)
+        assertEquals("\$D/relay.mjs", tee.primary)
+
+        val markerOnly = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "cat <<'EOF'\nhello\nEOF")),
+            "Tool",
+            root,
+        )
+        assertEquals("Run", markerOnly.verb)
+        assertEquals("cat", markerOnly.primary)
+        assertTrue(!markerOnly.primary.contains("EOF"))
+
+        val split = describeToolRow(
+            obj(
+                "kind" to "execute",
+                "rawInput" to obj(
+                    "command" to "export D=/tmp/x; [ ! -f \$D/env ] || source \$D/env; cat >\n\"\$D/form\" <<'EOF'\nbody\nEOF",
+                ),
+            ),
+            "Tool",
+            root,
+        )
+        assertEquals("Write", split.verb)
+        assertEquals("\$D/form", split.primary)
+
+        val python = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "python3 - <<'PY'\n# Verify the build\nprint(1)\nPY")),
+            "Tool",
+            root,
+        )
+        assertEquals("python3", python.prefix)
+        assertEquals("Verify the build", python.primary)
+    }
+
+    @Test
+    fun markerAndBareHelperDoNotOwnHeadline() {
+        val polling = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "date; cat \"\$D/ilog3\"; tail -8 \"\$D/verify\"; git status -sb")),
+            "Tool",
+            root,
+        )
+        assertEquals("Read", polling.verb)
+        assertEquals("\$D/ilog3", polling.primary)
+
+        val helper = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "set -e; own; send12 quit; sleep 1; mv \"\$D/v\" \"\$D/vC\"")),
+            "Tool",
+            root,
+        )
+        assertEquals("send12 quit", helper.primary)
+
+        val guardExit = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "test -s \"\$D/server\" || exit 1; node \"\$D/relay.mjs\" 2>\"\$D/err\"")),
+            "Tool",
+            root,
+        )
+        assertEquals("node", guardExit.prefix)
+        assertEquals("\$D/relay.mjs", guardExit.primary)
+
+        // A lone marker stays visible via the raw-headline fallback.
+        val loneDate = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "date")),
+            "Tool",
+            root,
+        )
+        assertEquals("date", loneDate.primary)
+
+        // A path-like bare invocation is a real action, not a helper.
+        val barePath = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "pushd /opt; ./build.sh")),
+            "Tool",
+            root,
+        )
+        assertEquals("./build.sh", barePath.primary)
+    }
+
+    @Test
+    fun runCommonPrologueCountFactorsSharedBootstrap() {
+        val prefix = "export D=/tmp/x; [ ! -f \$D/env ] || source \$D/env; "
+        val commands = listOf(
+            prefix + "date; cat \$D/a",
+            prefix + "date; tail \$D/b",
+            prefix + "git status",
+        )
+        // Four raw lead segments are shared: export, the guard test, its `||` source branch, ...
+        val skip = runCommonPrologueSegmentCount(commands, null)
+        assertTrue(skip >= 3)
+        val first = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to commands[0])),
+            "Tool",
+            null,
+            skip,
+        )
+        assertEquals("Read", first.verb)
+        assertEquals("\$D/a", first.primary)
+    }
+
+    @Test
+    fun corpusAuditRegressions() {
+        // FD-aware heredoc target
+        assertEquals(
+            "f",
+            describeToolRow(
+                obj("kind" to "execute", "rawInput" to obj("command" to "cat 2>/dev/null > f <<'EOF'\nbody\nEOF")),
+                "T", root,
+            ).primary,
+        )
+        val fd3 = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "cat 2>/dev/null <<'EOF'\nx\nEOF")),
+            "T", root,
+        )
+        assertEquals("Run", fd3.verb)
+        assertEquals("cat", fd3.primary)
+
+        // multiline marker skipped to later action
+        val multi = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "sleep 2\nadb -s 10.0.0.1:45893 shell input tap 663 2082")),
+            "T", root,
+        )
+        assertTrue(multi.primary.contains("input tap"))
+
+        // search value flag not read as query
+        val flag = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "rg --color never -n \"expired\" src/Kt.kt")),
+            "T", root,
+        )
+        assertEquals("Search", flag.verb)
+        assertEquals("expired", flag.primary)
+
+        // substitution args not fake files
+        val subst = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "sed -n '108,144p' \$(find apps/x -name A.kt)")),
+            "T", root,
+        )
+        assertEquals("Run", subst.verb)
+
+        // balanced assignment
+        assertEquals(
+            "npm test",
+            describeToolRow(
+                obj("kind" to "execute", "rawInput" to obj("command" to "FOO=\$(echo hi) npm test")),
+                "T", root,
+            ).primary,
+        )
+
+        // nested if does not collapse to stray fi
+        val nested = describeToolRow(
+            obj("kind" to "execute", "rawInput" to obj("command" to "if [ -f a ]; then if [ -f b ]; then source b; fi; source a; fi")),
+            "T", root,
+        )
+        assertTrue(nested.primary != "fi")
     }
 }

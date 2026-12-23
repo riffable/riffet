@@ -394,8 +394,9 @@ private fun RegularToolRow(
     // opens on it). Anything else unfolds as before.
     val subagentOpen = LocalSubagentOpen.current
     val opensPage = view.kind == "agent" && subagentOpen != null
+    val prologueSkip = LocalRunPrologueSkip.current
 
-    val row = remember(item.event, activity?.kind, activity?.title, activity?.task?.command, view.kind, view.command, title, subagentType, isCommand, root, environment) {
+    val row = remember(item.event, activity?.kind, activity?.title, activity?.task?.command, view.kind, view.command, title, subagentType, isCommand, root, environment, prologueSkip) {
         when {
             view.kind == "agent" -> ToolRowPresentation(
                 icon = "agent",
@@ -409,7 +410,7 @@ private fun RegularToolRow(
                 command = view.command ?: activity.task?.command,
                 root = root,
             )
-            else -> describeToolRow(item.event.data, L10n.uiText("core.tool.call"), root)
+            else -> describeToolRow(item.event.data, L10n.uiText("core.tool.call"), root, prologueSkip)
         }
     }
     val showDiffStats = !failed && !dangling && stats != null && (stats.added > 0 || stats.removed > 0 || stats.files > 1)

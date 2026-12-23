@@ -61,7 +61,7 @@ private val VERSION_TEMP_RE = Regex("-[0-9]+\\.[0-9]+\\.[0-9]+\\.")
 private val ENV_ASSIGNMENT_RE = Regex("[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|\"[^\"]*\"|\\S*)\\s+")
 private val REDIR_OP_RE = Regex("^(?:\\d*>>?|&>>?)")
 private val FORMAT_PIPE_RE = Regex("^(?:tail|head|sed|awk|cut|sort|uniq|wc|tr|tee|jq|cat|less|more|column|xargs|nl|fold|fmt|grep|rg)\\b")
-private val HEREDOC_OP_RE = Regex("^<<-?\\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+private val HEREDOC_OP_RE = Regex("^<<-?\\s*\\\\?['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
 private val LINE_RANGE_TITLE_RE = Regex("\\s+(?:lines?\\s+|L)(\\d+)(?:\\s*[-–]\\s*(\\d+))?$", RegexOption.IGNORE_CASE)
 private val SCRIPT_API_RE = Regex("\\b(?:Path|open|readFileSync|writeFileSync|readFile|writeFile|connect|glob|unlink|remove|stat)\\s*\\(\\s*[rfbu]?(['\"])([^'\"\\n]{2,180})\\1")
 private val SCRIPT_LITERAL_RE = Regex("(['\"])((?:~/)?[A-Za-z0-9_./-]+\\.[A-Za-z0-9]{1,12})\\1")
@@ -73,7 +73,7 @@ private val IMPORT_STMT_RE = Regex("^(?:import|from)\\s+\\S+")
 private val SIMPLE_EXT_RE = Regex("\\.[a-z0-9]{1,10}$", RegexOption.IGNORE_CASE)
 private val PATH_SPLIT_RE = Regex("[\\\\/]")
 private val RUNNER_VALUE_FLAG_RE = Regex("^(?:-C|--cwd|--prefix|--pack-destination|--reporter|--config)$")
-private val SEARCH_LONG_VALUE_FLAG_RE = Regex("^--(?:glob|iglob|type|type-not|include|exclude|max-count|max-depth|context|after-context|before-context|file|ignore-file)$")
+private val SEARCH_LONG_VALUE_FLAG_RE = Regex("^--(?:glob|iglob|type|type-not|include|exclude|max-count|max-depth|max-columns|max-columns-duration|context|after-context|before-context|file|ignore-file|color|encoding|sort|sortr|threads|field-match-separator|path-separator|colorscheme|replace|column)$")
 private val FIND_NAME_FLAG_RE = Regex("^-(?:i?name|i?path|i?regex)$")
 private val NUMERIC_RE = Regex("^\\d+$")
 private val SED_PRINT_RE = Regex("^\\d+(?:,\\d+)?p;?$")
@@ -104,7 +104,7 @@ private val LIST_TITLE_PREFIX_RE = Regex("^(?:ls|List files)\\s*", RegexOption.I
 private val SEARCH_TITLE_PREFIX_RE = Regex("^(?:Search|grep|glob|find)\\s+", RegexOption.IGNORE_CASE)
 private val SEARCH_IN_RE = Regex("^(.+?)\\s+in\\s+(.+)$")
 
-private val SILENT_PROGRAMS = setOf("cd", "echo", "printf", "true", ":", "pwd", "export", "set", "unset")
+private val SILENT_PROGRAMS = setOf("cd", "echo", "printf", "true", ":", "pwd", "export", "set", "unset", "umask")
 private val INLINE_RUNTIMES = setOf("python", "python3", "node", "ruby", "perl", "tsx", "bun", "deno")
 private val GIT_ACTION_PRIORITY = setOf("merge", "rebase", "commit", "push", "pull", "cherry-pick", "checkout", "switch", "reset", "tag", "stash")
 private val GIT_GLOBAL_VALUE_FLAGS = setOf("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env")
@@ -127,6 +127,15 @@ private fun unwrapShell(raw: String): String {
     return inner
 }
 
+private val LONG_RUN_RANDOM_TAIL_RE = Regex("^(.{4,}?)[._-][A-Za-z0-9]{6,}$")
+
+/** Keep the readable prefix of a long temp/run dir, dropping its random tail (`riffet-a15.gxdK5rvB` -> `riffet-a15…`). */
+private fun compactLongRunSegment(segment: String): String {
+    if (segment.length <= 18) return segment
+    val match = LONG_RUN_RANDOM_TAIL_RE.matchEntire(segment)
+    return if (match != null) "${match.groupValues[1]}…" else "${segment.take(10)}…"
+}
+
 /** Collapse long absolute paths outside the project root (`~/.cursor/…/terminals/426378.txt`, `/tmp/…/pack.log`). */
 fun compactDisplayPath(path: String, root: String? = null): String {
     val rel = stripRoot(path.trim(), root).removePrefix("./")
@@ -135,7 +144,7 @@ fun compactDisplayPath(path: String, root: String? = null): String {
     val leadingSlash = home.startsWith("/")
     val parts = home.split('/').filter { it.isNotEmpty() }
     if (parts.size == 3 && leadingSlash && (parts[0] == "tmp" || parts[0] == "var") && parts[1].length > 18) {
-        return "/${parts[0]}/…/${parts[2]}"
+        return "/${parts[0]}/${compactLongRunSegment(parts[1])}/${parts[2]}"
     }
     if (parts.size <= 3) return home
     val first = if (leadingSlash) "/${parts[0]}" else parts[0]
@@ -298,6 +307,29 @@ private fun shellWords(segment: String): List<String> {
             i += 2
             continue
         }
+        // Keep an unquoted command substitution (`$(…)` / `$((…))`) as one word.
+        if (ch == '$' && segment.charOr(i + 1) == '(') {
+            var j = i + 2
+            var depth = 1
+            var substQuote: Char? = null
+            while (j < segment.length && depth > 0) {
+                val c = segment[j]
+                if (substQuote == '\'') { if (c == '\'') substQuote = null; j += 1; continue }
+                if (substQuote == '"') {
+                    if (c == '"') substQuote = null else if (c == '\\') j += 1
+                    j += 1
+                    continue
+                }
+                if (c == '\'' || c == '"') { substQuote = c; j += 1; continue }
+                if (c == '(') depth += 1
+                else if (c == ')') { depth -= 1; if (depth == 0) { j += 1; break } }
+                j += 1
+            }
+            current.append(segment.substring(i, j))
+            hasWord = true
+            i = j
+            continue
+        }
         if (ch == '\'' || ch == '"') {
             quote = ch
             hasWord = true
@@ -400,16 +432,39 @@ private fun stripRedirections(segment: String): String {
     return out.toString().trim()
 }
 
-private fun cleanSegment(segment: String): String {
-    // Match one assignment at a time. A repeated group consumes a stack frame per
-    // assignment on Kotlin/Native, even though only the end of the prefix is needed.
-    val trimmed = segment.trim()
-    var start = 0
-    while (start < trimmed.length) {
-        val assignment = ENV_ASSIGNMENT_RE.matchAt(trimmed, start) ?: break
-        start = assignment.range.last + 1
+/** Remove leading `NAME=value` assignments with balanced quotes/`$()`/`${}` values. */
+private fun stripLeadingAssignments(seg: String): String {
+    var i = 0
+    var removed = false
+    while (true) {
+        while (i < seg.length && seg[i].isWhitespace()) i += 1
+        if (!ASSIGNMENT_PREFIX_RE.containsMatchIn(seg.substring(i))) break
+        removed = true
+        val eq = seg.indexOf('=', i)
+        i = eq + 1
+        var quote: Char? = null
+        var depth = 0
+        while (i < seg.length) {
+            val c = seg[i]
+            if (quote == '\'') { if (c == '\'') quote = null; i += 1; continue }
+            if (quote == '"') {
+                if (c == '\\' && i + 1 < seg.length) { i += 2; continue }
+                if (c == '"') quote = null
+                i += 1
+                continue
+            }
+            if (c == '\'' || c == '"') { quote = c; i += 1; continue }
+            if (c == '(' || c == '{') depth += 1
+            else if (c == ')' || c == '}') { if (depth > 0) depth -= 1 }
+            else if (c.isWhitespace() && depth == 0) break
+            i += 1
+        }
     }
-    var out = trimmed.substring(start)
+    return if (removed) seg.substring(i).trim() else seg.trim()
+}
+
+private fun cleanSegment(segment: String): String {
+    var out = segment.trim()
     val pipeIndex = findTopLevelPipe(out)
     if (pipeIndex > 0) {
         val right = out.substring(pipeIndex + 1).trim()
@@ -417,7 +472,21 @@ private fun cleanSegment(segment: String): String {
             out = out.substring(0, pipeIndex).trim()
         }
     }
-    return stripRedirections(out)
+    // Drop output redirections like `> /tmp/foo.log 2>&1`, `2>/dev/null`, `1>&2`.
+    out = stripRedirections(out)
+    // Drop heredoc introducers/delimiters so they are not parsed as file arguments.
+    out = stripHeredocIntroducers(out)
+    // Drop leading env assignments with balanced values (`FOO=$(… …) npm test` -> `npm test`).
+    return stripLeadingAssignments(out)
+}
+
+/** True for a literal path arg, excluding flags/stdin/ranges/`$(…)` substitutions. */
+private fun isConcreteFileArg(arg: String, program: String): Boolean {
+    if (arg.isEmpty() || arg.startsWith("-") || arg == "-") return false
+    if (NUMERIC_RE.matches(arg)) return false
+    if (arg.contains("\$(") || arg.contains('`') || arg.startsWith("<")) return false
+    if (program == "sed" && SED_PRINT_RE.matches(arg)) return false
+    return true
 }
 
 private fun programOf(word: String?): String {
@@ -472,6 +541,51 @@ private fun gitSubcommand(args: List<String>): GitSubcommand {
 
 private data class PickedSegment(val primary: String, val fetchRef: String?)
 
+/** Pure variable assignment (`PORT=$(… …)`) vs env-prefixed command (`FOO=bar npm test`). */
+private fun isPureAssignmentSegment(segment: String): Boolean {
+    val s = segment.trim()
+    if (!ASSIGNMENT_PREFIX_RE.containsMatchIn(s)) return false
+    var quote: Char? = null
+    var depth = 0
+    var i = 0
+    while (i < s.length) {
+        val ch = s[i]
+        if (quote == '\'') { if (ch == '\'') quote = null; i += 1; continue }
+        if (ch == '\\' && quote != '"' && i + 1 < s.length) { i += 2; continue }
+        if (quote == '"') { if (ch == '"') quote = null; i += 1; continue }
+        if (ch == '\'' || ch == '"') { quote = ch; i += 1; continue }
+        if (ch == '(' && s.charOr(i - 1) == '$') depth += 1
+        else if (ch == '{' && s.charOr(i - 1) == '$') depth += 1
+        else if ((ch == ')' || ch == '}') && depth > 0) depth -= 1
+        else if (ch.isWhitespace() && depth == 0) {
+            val rest = s.substring(i + 1).trim()
+            return rest.isEmpty() || ASSIGNMENT_PREFIX_RE.containsMatchIn(rest)
+        }
+        i += 1
+    }
+    return true
+}
+
+/** Bare build/action verbs that are real default-target commands, not opaque helpers. */
+private val BARE_ACTION_TOOLS = setOf(
+    "make", "gmake", "build", "deploy", "serve", "dev", "start", "stop", "restart", "run",
+    "lint", "test", "check", "clean", "install", "release", "ship", "up", "down", "logs",
+    "doctor", "format", "typecheck", "bundle", "watch", "publish",
+)
+
+/** Filler that should not own the headline when a substantive segment follows. */
+private fun isPrimaryFillerSegment(segment: String): Boolean {
+    if (isPureAssignmentSegment(segment)) return true
+    val rawWords = shellWords(segment)
+    val program = programOf(rawWords.firstOrNull())
+    if (program in MARKER_PROGRAMS || program in FLOW_PROGRAMS || program in GUARD_PROGRAMS) return true
+    if (rawWords.size == 1 && program.isNotEmpty() && !program.startsWith("-") &&
+        program.none { it == '/' || it == '$' || it == '.' || it == '~' } &&
+        program !in BARE_ACTION_TOOLS
+    ) return true
+    return false
+}
+
 private fun pickPrimarySegment(segments: List<String>): PickedSegment {
     var fetchRef: String? = null
     for (seg in segments) {
@@ -492,6 +606,10 @@ private fun pickPrimarySegment(segments: List<String>): PickedSegment {
             if (sub.name == "tag" && ("--list" in rest || "-l" in rest || sub.operands.isEmpty())) continue
             if (sub.name in GIT_ACTION_PRIORITY) return PickedSegment(seg, fetchRef)
         }
+    }
+    // Prefer the first substantive segment over a leading marker/flow/assignment/bare helper.
+    for (seg in segments) {
+        if (!isPrimaryFillerSegment(seg)) return PickedSegment(seg, fetchRef)
     }
     return PickedSegment(segments.first(), fetchRef)
 }
@@ -558,6 +676,113 @@ private fun findUnquotedHeredoc(segment: String): HeredocRef? {
         i += 1
     }
     return null
+}
+
+/**
+ * Remove heredoc/herestring introducers (`<<[-]DELIM`, `<<<WORD`) quote-aware so the delimiter is
+ * never parsed as a positional file argument (`cat <<'EOF'` must not become `Read <<EOF`).
+ */
+private fun stripHeredocIntroducers(segment: String): String {
+    val out = StringBuilder()
+    var quote: Char? = null
+    var i = 0
+    while (i < segment.length) {
+        val ch = segment[i]
+        if (quote == '\'') { out.append(ch); if (ch == '\'') quote = null; i += 1; continue }
+        if (ch == '\\' && quote != '"' && i + 1 < segment.length) { out.append(ch).append(segment[i + 1]); i += 2; continue }
+        if (quote == '"') { out.append(ch); if (ch == '"') quote = null; i += 1; continue }
+        if (ch == '\'' || ch == '"') { quote = ch; out.append(ch); i += 1; continue }
+        if (ch == '<' && segment.charOr(i + 1) == '<') {
+            if (segment.charOr(i + 2) == '<') {
+                var j = i + 3
+                while (j < segment.length && segment[j].isWhitespace()) j += 1
+                while (j < segment.length && segment[j] !in " \t;|&<>()\n") j += 1
+                i = j
+                continue
+            }
+            var j = i + 2
+            if (segment.charOr(j) == '-') j += 1
+            while (j < segment.length && segment[j].isWhitespace()) j += 1
+            if (segment.charOr(j) == '\'' || segment.charOr(j) == '"') {
+                val q = segment[j]
+                j += 1
+                while (j < segment.length && segment[j] != q) j += 1
+                if (j < segment.length) j += 1
+            } else {
+                if (segment.charOr(j) == '\\') j += 1 // `<<\EOF` backslash-quoted delimiter
+                while (j < segment.length && (segment[j].isLetterOrDigit() || segment[j] == '_')) j += 1
+            }
+            out.append(' ')
+            i = j
+            continue
+        }
+        out.append(ch)
+        i += 1
+    }
+    return out.toString()
+}
+
+/** Target of the first top-level output redirection (`> file` / `>> file`); FD targets ignored. */
+private fun extractOutputRedirectTarget(segment: String): String? {
+    var quote: Char? = null
+    var i = 0
+    while (i < segment.length) {
+        val ch = segment[i]
+        if (quote == '\'') { if (ch == '\'') quote = null; i += 1; continue }
+        if (ch == '\\' && i + 1 < segment.length) { i += 2; continue }
+        if (quote == '"') { if (ch == '"') quote = null; i += 1; continue }
+        if (ch == '\'' || ch == '"') { quote = ch; i += 1; continue }
+        if (ch == '>' && segment.charOr(i - 1) != '<' && !segment.charOr(i - 1).isDigit()) {
+            var j = i + 1
+            if (segment.charOr(j) == '>') j += 1
+            if (segment.charOr(j) == '&') {
+                if (segment.charOr(j + 1).isDigit()) { i += 1; continue }
+                j += 1
+            }
+            while (j < segment.length && segment[j].isWhitespace()) j += 1
+            val target = StringBuilder()
+            var targetQuote: Char? = null
+            while (j < segment.length) {
+                val c = segment[j]
+                if (targetQuote == '\'') { if (c == '\'') targetQuote = null else target.append(c); j += 1; continue }
+                if (targetQuote == '"') {
+                    if (c == '"') targetQuote = null
+                    else if (c == '\\' && j + 1 < segment.length) { target.append(segment[j + 1]); j += 2; continue }
+                    else target.append(c)
+                    j += 1
+                    continue
+                }
+                if (c == '\'' || c == '"') { targetQuote = c; j += 1; continue }
+                if (c.isWhitespace() || c in ";|&<>()") break
+                target.append(c)
+                j += 1
+            }
+            val value = target.toString()
+            if (value.isNotEmpty() && !value.all { it.isDigit() } && value != "/dev/null" && !value.endsWith("/dev/null")) return value
+        }
+        i += 1
+    }
+    return null
+}
+
+/** Join lines continued by a trailing operator so a split heredoc introducer is one construct. */
+private fun joinShellContinuations(text: String): List<String> {
+    val logical = mutableListOf<String>()
+    var buffer = ""
+    for (rawLine in text.split(Regex("\\r?\\n"))) {
+        val line = rawLine.trim()
+        buffer = if (buffer.isEmpty()) line else "$buffer $line"
+        val trimmed = buffer.trimEnd()
+        val continues = trimmed.endsWith('\\') || trimmed.lastOrNull() in "|<>".toSet() || trimmed.endsWith("&&")
+        if (continues) {
+            if (trimmed.endsWith('\\')) buffer = trimmed.dropLast(1)
+            continue
+        }
+        logical.add(buffer)
+        buffer = ""
+    }
+    if (buffer.isNotBlank()) logical.add(buffer)
+    return logical
 }
 
 private data class InlineScript(val body: String, val lines: Int)
@@ -675,7 +900,8 @@ private fun presentInlineScript(
         val statements = script.body.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         val nonImports = statements.filterNot { IMPORT_STMT_RE.containsMatchIn(it) }
         val expr = cleanLabel((nonImports.ifEmpty { statements }).joinToString("; "))
-        if (expr.isNotEmpty() && expr.length <= 32) {
+        val isFragment = expr.contains("<<") || Regex("^[\"']?\\$\\(").containsMatchIn(expr)
+        if (expr.isNotEmpty() && expr.length <= 32 && !isFragment) {
             return ToolRowPresentation(
                 icon = "execute", verb = "Run", prefix = program, primary = expr, primaryKind = "code",
                 extraCommands = extraCommands,
@@ -891,18 +1117,160 @@ private fun presentRunnerSegment(
     )
 }
 
+private val ASSIGNMENT_PREFIX_RE = Regex("^[A-Za-z_][A-Za-z0-9_]*=")
+/** Setup builtins that only prepare the environment and are never the intended action when leading. */
+private val SETUP_PROGRAMS = setOf("source", ".", "pushd", "popd", "shopt")
+/** Shell test builtins used by guards (`[ … ]`, `test …`, `[[ … ]]`). */
+private val GUARD_PROGRAMS = setOf("[", "test", "[[")
+/** Timestamp/wait/identity markers agents prepend to composite checks (`date; …`, `sleep .6; …`). */
+private val MARKER_PROGRAMS = setOf("date", "sleep", "wait", "whoami", "who", "hostname", "uptime", "id", "tty", "wall")
+/** Guard-consequence / flow builtins that carry no task payload when leading (`test … || exit 1`). */
+private val FLOW_PROGRAMS = setOf("exit", "return", "break", "continue")
+/** Shell control-flow keywords that may prefix a segment after the `;` splitter flattens a block. */
+private val CONTROL_KEYWORDS = setOf("then", "else", "elif", "do")
+
+private enum class SegmentRole { EMPTY, SETUP, GUARD, CONTROL, ACTION }
+
+/**
+ * Command words of one chain segment after dropping leading `VAR=value` assignments and, for an
+ * `if` body, a leading `then`/`else`/… keyword. `cleanSegment` has already cut formatter pipes and
+ * redirections.
+ */
+private fun segmentCommandWords(segment: String): List<String> {
+    val words = shellWords(cleanSegment(segment))
+    var i = 0
+    while (i < words.size && ASSIGNMENT_PREFIX_RE.containsMatchIn(words[i])) i++
+    if (i < words.size && words[i] in CONTROL_KEYWORDS) i++
+    return words.drop(i)
+}
+
+private fun segmentRole(segment: String): SegmentRole {
+    val words = segmentCommandWords(segment)
+    if (words.isEmpty()) return SegmentRole.EMPTY
+    val program = programOf(words.first())
+    if (program in SILENT_PROGRAMS || program in SETUP_PROGRAMS) return SegmentRole.SETUP
+    if (program in GUARD_PROGRAMS || (program == "!" && words.any { it in GUARD_PROGRAMS })) return SegmentRole.GUARD
+    if (program == "if" || program == "fi") return SegmentRole.CONTROL
+    return SegmentRole.ACTION
+}
+
+/** Index of the `fi` closing the `if` segment at `start`, counting nested `if`s in the flattened list. */
+private fun findMatchingFi(segments: List<String>, start: Int): Int {
+    var depth = 0
+    for (j in start until segments.size) {
+        // Count every `if`/`fi` keyword, including `then if …` for nested blocks after `;` splitting.
+        for (word in shellWords(cleanSegment(segments[j]))) {
+            if (word == "if") depth += 1
+            else if (word == "fi") {
+                depth -= 1
+                if (depth == 0) return j
+            }
+        }
+    }
+    return -1
+}
+
+/**
+ * Remove a *leading run* of shell setup/prologue segments by their grammatical role, not by any
+ * specific filename or idiom. The run stops at the first real action; an `if` block whose body does
+ * real work is kept intact. A command consisting only of prologue yields an empty list so callers
+ * fall back to the raw headline rather than hiding the call.
+ */
+private fun stripLeadingPrologue(segments: List<String>): List<String> {
+    var i = 0
+    while (i < segments.size) {
+        val role = segmentRole(segments[i])
+        if (role == SegmentRole.EMPTY || role == SegmentRole.SETUP || role == SegmentRole.GUARD) {
+            i++
+            continue
+        }
+        if (role == SegmentRole.CONTROL && programOf(segmentCommandWords(segments[i]).firstOrNull()) == "if") {
+            val end = findMatchingFi(segments, i)
+            if (end == -1) break
+            // The splitter flattens the whole block, so any action between `if` and `fi` means the
+            // conditional itself does real work.
+            val bodyIsSetup = (i + 1 until end).all { segmentRole(segments[it]) != SegmentRole.ACTION }
+            if (bodyIsSetup) {
+                i = end + 1
+                continue
+            }
+        }
+        break
+    }
+    return segments.drop(i)
+}
+
+/** Split one logical line into chain segments, dropping globally silent noise, then strip prologue. */
+private fun activeSegmentsOfLine(line: String): List<String> {
+    val segments = splitChainedCommands(line).filter { seg ->
+        val words = shellWords(cleanSegment(seg))
+        words.isNotEmpty() && programOf(words.firstOrNull()) !in SILENT_PROGRAMS
+    }
+    return stripLeadingPrologue(segments)
+}
+
+/**
+ * When the headline line is nothing but prologue (`export …; set -e; …`), the real action starts on
+ * a later logical line. Join operator-continued lines first so a split heredoc introducer is one
+ * segment, then return the first logical line carrying a real command.
+ */
+private fun meaningfulSegmentsAfterHeadline(full: String): List<String> {
+    for (logicalLine in joinShellContinuations(full)) {
+        val trimmed = logicalLine.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+        val active = activeSegmentsOfLine(trimmed)
+        if (active.isEmpty()) continue
+        // Skip a line that is only a marker/flow/assignment/bare helper; scan later lines.
+        if (active.all { isPrimaryFillerSegment(it) }) continue
+        return active
+    }
+    return emptyList()
+}
+
+private fun normalizeShellCommand(rawCommand: String, root: String?): String =
+    stripRoot(unwrapShell(rawCommand), root).replace(ROOT_CD_RE, "")
+
+/** Raw lead chain segments, aligned with what `presentShellCommand` filters. */
+private fun commandLeadSegments(rawCommand: String, root: String?): List<String> {
+    val full = normalizeShellCommand(rawCommand, root)
+    val headline = commandHeadline(full)
+    val lead = joinShellContinuations(full).firstOrNull {
+        val trimmed = it.trim()
+        trimmed.isNotEmpty() && !trimmed.startsWith("#")
+    } ?: headline
+    return splitChainedCommands(lead)
+}
+
+/** Identical leading segments shared by every command in a run (run-common prologue). */
+fun runCommonPrologueSegmentCount(rawCommands: List<String?>, root: String?): Int {
+    val lists = rawCommands.mapNotNull { command ->
+        if (command.isNullOrBlank()) null else commandLeadSegments(command, root)
+    }.filter { it.isNotEmpty() }
+    if (lists.size < 2) return 0
+    val shortest = lists.minOf { it.size }
+    val first = lists.first()
+    var count = 0
+    while (count < shortest && lists.all { it[count] == first[count] }) count++
+    return count
+}
+
 private fun presentShellCommand(
     rawCommand: String,
     diffPaths: List<String>,
     root: String?,
+    skipLeadingSegments: Int = 0,
 ): ToolRowPresentation {
-    val unwrapped = unwrapShell(rawCommand)
-    val full = stripRoot(unwrapped, root).replace(ROOT_CD_RE, "")
+    val full = normalizeShellCommand(rawCommand, root)
     val headline = commandHeadline(full)
-    val rawSegments = splitChainedCommands(headline)
-    val activeSegments = rawSegments.filter { seg ->
+    val leadSegments = commandLeadSegments(rawCommand, root)
+    val rawSegments = if (skipLeadingSegments > 0) leadSegments.drop(skipLeadingSegments) else leadSegments
+    var activeSegments = stripLeadingPrologue(rawSegments.filter { seg ->
         val words = shellWords(cleanSegment(seg))
         words.isNotEmpty() && programOf(words.firstOrNull()) !in SILENT_PROGRAMS
+    })
+    if (activeSegments.isEmpty() || activeSegments.all { isPrimaryFillerSegment(it) }) {
+        val later = meaningfulSegmentsAfterHeadline(full)
+        if (later.isNotEmpty()) activeSegments = later
     }
     if (activeSegments.isEmpty()) {
         return ToolRowPresentation(icon = "execute", verb = "Run", primary = headline.take(48), primaryKind = "code")
@@ -926,13 +1294,28 @@ private fun presentShellCommand(
     if (program in setOf("rg", "grep", "egrep", "fgrep", "find", "fd", "fdfind")) {
         presentSearchSegment(program, args, extraCommands, root)?.let { return it }
     }
+    // 4b. Heredoc file writes (`cat > file <<'EOF'`, `tee file <<EOF`): the artifact is the redirect
+    //     target (cat) or first positional file (tee); the delimiter is syntax, not a path.
+    if ((program == "cat" || program == "tee") && findUnquotedHeredoc(picked.primary) != null) {
+        val outFile = if (program == "cat") {
+            extractOutputRedirectTarget(picked.primary)
+        } else {
+            args.firstOrNull { !it.startsWith("-") }
+        }
+        if (outFile != null) {
+            val target = compactDisplayPath(outFile, root)
+            return ToolRowPresentation(
+                icon = "edit", verb = "Write", primary = target, primaryKind = "path",
+                extraCommands = extraCommands,
+                mergeKey = if (extraCommands == null) "write:$target" else null,
+            )
+        }
+    }
     // 5. File reading commands
     if (program in setOf("cat", "head", "tail", "nl", "less") ||
         (program == "sed" && args.any { it == "-n" || SED_QUIET_FLAG_RE.matches(it) })
     ) {
-        val files = args.filter {
-            !it.startsWith("-") && it != "-" && !NUMERIC_RE.matches(it) && !(program == "sed" && SED_PRINT_RE.matches(it))
-        }
+        val files = args.filter { isConcreteFileArg(it, program) }
         if (files.size == 1) {
             return ToolRowPresentation(
                 icon = "read", verb = "Read", primary = compactDisplayPath(files[0], root),
@@ -948,12 +1331,22 @@ private fun presentShellCommand(
     }
     // 6. Directory listings
     if (program == "ls" || program == "tree") {
-        val dirs = args.filter { !it.startsWith("-") }
-        return ToolRowPresentation(
-            icon = "read", verb = "List",
-            primary = compactSearchScope(dirs.firstOrNull(), root) ?: ".",
-            primaryKind = "code", extraCommands = extraCommands,
-        )
+        val positional = args.filter { !it.startsWith("-") }
+        if (positional.isEmpty()) {
+            return ToolRowPresentation(
+                icon = "read", verb = "List", primary = ".",
+                primaryKind = "code", extraCommands = extraCommands,
+            )
+        }
+        val concrete = positional.filter { !it.contains("\$(") && !it.contains('`') && !it.startsWith("<(") }
+        if (concrete.isNotEmpty()) {
+            return ToolRowPresentation(
+                icon = "read", verb = "List",
+                primary = compactSearchScope(concrete.first(), root) ?: ".",
+                primaryKind = "code", extraCommands = extraCommands,
+            )
+        }
+        // Only substitution args (`ls $(dirname …)`): fall through to the generic Run label.
     }
     // 7. Package managers, test runners & build tools
     if (program in RUNNER_TOOLS) return presentRunnerSegment(program, args, extraCommands, root)
@@ -1168,6 +1561,7 @@ fun describeToolRow(
     data: JsonObject,
     fallbackTitle: String,
     root: String? = null,
+    skipLeadingSegments: Int = 0,
 ): ToolRowPresentation {
     val rawInput = data["rawInput"] ?: data["input"]
     val input = rawInput as? JsonObject
@@ -1305,7 +1699,7 @@ fun describeToolRow(
                 return ToolRowPresentation(icon = "search", verb = "Search", primary = compactSearchQuery(query), primaryKind = "code", secondary = scope)
             }
         }
-        return presentShellCommand(rawCommand, diffPaths, root)
+        return presentShellCommand(rawCommand, diffPaths, root, skipLeadingSegments)
     }
 
     // 8. Native Search / Glob / Grep / List

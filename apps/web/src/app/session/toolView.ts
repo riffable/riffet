@@ -1,12 +1,28 @@
 import type { NativeActivity, WorkbenchEvent } from '@contracts';
 import { msg } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
+import { createContext } from 'react';
 import { records, str } from '@/lib/utils';
 import { commandLabel, isCommandTitle, shortFileLabels, stripRoot, toolDataKind, toolTitleOf } from '../../../../../packages/timeline/src/toolTitle';
 import { describeJobRow, describeToolRow, type ToolRowPresentation } from '../../../../../packages/timeline/src/toolPresentation';
 import { lineDiff } from './lineDiff';
 import { contentDiffStats } from '../../../../../packages/timeline/src/lineDiff';
 import type { TimelineItem } from './model';
+
+/** Run-common prologue segment count supplied by the enclosing ToolRun; 0 outside a run. */
+export const RunPrologueSkipContext = createContext(0);
+
+/** Raw shell command of a tool event, without root stripping or title clipping. Mirrors describeToolRow's resolution. */
+export function rawToolCommand(event: WorkbenchEvent): string | undefined {
+  const data = event.data as Record<string, unknown>;
+  const input = (data.rawInput ?? data.input) as Record<string, unknown> | undefined;
+  const command = input?.command ?? data.command;
+  if (typeof command === 'string') return command;
+  if (Array.isArray(command)) return command.map(value => (typeof value === 'string' ? value : '')).join(' ');
+  return undefined;
+}
+
+export { runCommonPrologueSegmentCount } from '../../../../../packages/timeline/src/toolPresentation';
 
 /** The raw link stays for deduplication; only a matching activity supplies the current turn's clock and controls. */
 export function currentToolActivity(item: Extract<TimelineItem, { kind: 'tool' }>): NativeActivity | undefined {
@@ -37,8 +53,8 @@ export const toolDiffStats = (view: ToolView) => contentDiffStats(view.contents,
 export { describeJobRow, isCommandTitle, shortFileLabels, stripRoot, type ToolRowPresentation };
 
 /** Unified 4-slot presentation for a single tool event. */
-export function toolRowPresentation(event: WorkbenchEvent, root?: string): ToolRowPresentation {
-  return describeToolRow(event.data, i18n._(msg`工具调用`), root);
+export function toolRowPresentation(event: WorkbenchEvent, root?: string, skipLeadingSegments = 0): ToolRowPresentation {
+  return describeToolRow(event.data, i18n._(msg`工具调用`), root, { skipLeadingSegments });
 }
 
 /**
@@ -104,14 +120,14 @@ const RUN_VERB: Record<RunBucket, string> = { execute: 'Run', read: 'Read', edit
  * Verbs and counts for a tool run, derived from the same unified row presentation
  * (`describeToolRow`) so a shell `rg` counts as a search and a file-editing `python3` counts as an edit.
  */
-export function toolRunSummary(items: Extract<TimelineItem, { kind: 'tool' }>[], root?: string): { label: string; kind: string } {
+export function toolRunSummary(items: Extract<TimelineItem, { kind: 'tool' }>[], root?: string, skipLeadingSegments = 0): { label: string; kind: string } {
   const counts = new Map<RunBucket, number>();
   const readFiles = new Set<string>();
   const editedFiles = new Set<string>();
   let unkeyedReads = 0;
   let unkeyedEdits = 0;
   for (const item of items) {
-    const presentation = toolRowPresentation(item.event, root);
+    const presentation = toolRowPresentation(item.event, root, skipLeadingSegments);
     const bucket = bucketForPresentation(presentation);
     if (bucket === 'edit') {
       const view = toolView(item.event, root);

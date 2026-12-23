@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import riffet.core.TimelineItem
+import riffet.core.runCommonPrologueSegmentCount
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
+
+/** Run-common prologue segment count for the rows inside one [ToolRun]; 0 outside a run. */
+val LocalRunPrologueSkip = compositionLocalOf { 0 }
+
+private fun rawToolCommand(data: JsonObject): String? {
+    val input = (data["rawInput"] ?: data["input"]) as? JsonObject ?: return null
+    return (input["command"] as? JsonPrimitive)?.content
+        ?: (input["command"] as? JsonArray)?.joinToString(" ") { (it as? JsonPrimitive)?.content.orEmpty() }
+}
 
 /*
  * Ported from `ToolRun` in apps/web/src/app/session/TranscriptView.tsx (the Mac's `toolRun`).
@@ -62,6 +77,9 @@ internal fun ToolRun(
     val environment = rememberResourceEnvironment()
     val stale = !turnActive
     val tools = remember(items) { items.filterIsInstance<TimelineItem.Tool>() }
+    val prologueSkip = remember(tools, root) {
+        runCommonPrologueSegmentCount(tools.map { rawToolCommand(it.event.data) }, root)
+    }
     // The run's item list is new on every lane update while a turn streams; a tool whose row did not
     // change keeps its presentation, which for an edit includes a line diff of the whole file.
     val memo = remember(root, stale, environment) { HashMap<String, Pair<TimelineItem.Tool, ToolPresentation>>() }
@@ -83,6 +101,7 @@ internal fun ToolRun(
     val title = summary.title
     val expandMillis = motionDuration(rememberReducedMotion(), motion.MEDIUM)
 
+    CompositionLocalProvider(LocalRunPrologueSkip provides prologueSkip) {
     Column(Modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -132,6 +151,7 @@ internal fun ToolRun(
                 }
             }
         }
+    }
     }
 }
 

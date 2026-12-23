@@ -19,7 +19,7 @@ import { timelineItemTime, type TimelineItem } from './model';
 import type { FailureNavigation } from './failurePresentation';
 import { RememberedScope, RememberedValues, useRemembered } from './rememberedState';
 import { AnswerActions, AssistantMessage, ImageBlock, MergedToolRow, MessageFooter, PlanBlock, StatusRow, TaskNotificationRow, ThoughtRow, toolIcons, ToolRow, TopicDivider, TurnTriggerBlock, useItemsDiffStats, UserMessage, type CallSenderInfo, type TurnAction } from './Timeline';
-import { groupAdjacentToolRunEntries, toolKind, toolRunSummary } from './toolView';
+import { groupAdjacentToolRunEntries, rawToolCommand, RunPrologueSkipContext, runCommonPrologueSegmentCount, toolKind, toolRunSummary } from './toolView';
 import { shareModelKey, shareModelLabel, useTranscriptResources } from './transcriptResources';
 import type { TranscriptRow } from './transcriptRows';
 import { TranscriptCatchUp, TurnProcess } from './TurnProcess';
@@ -98,7 +98,13 @@ function hasOpenProcessDetail(remembered: ReadonlyMap<string, unknown> | undefin
 function ToolRun({ items, entries, followedByContent, latestTurn, root, children, reveal }: { items: Extract<TimelineItem, { kind: 'tool' }>[]; entries: readonly TimelineItem[]; followedByContent: boolean; latestTurn: boolean; root?: string; children: ReactNode; reveal?: number }) {
   const remembered = useContext(RememberedValues);
   const [, refresh] = useState(0);
-  const summary = useMemo(() => toolRunSummary(items, root), [items, root]);
+  // Factor out the prefix every call in this run shares (the agent's repeated bootstrap), so each
+  // row names its own action rather than the common wrapper. Data-driven: no boilerplate vocabulary.
+  const prologueSkip = useMemo(
+    () => runCommonPrologueSegmentCount(items.map(item => rawToolCommand(item.event)), root),
+    [items, root],
+  );
+  const summary = useMemo(() => toolRunSummary(items, root, prologueSkip), [items, root, prologueSkip]);
   const diffStats = useItemsDiffStats(items, root);
   const Icon = toolIcons[summary.kind] ?? IconWrench;
   const [choice, setChoice] = useRemembered<boolean | undefined>('tool-run-choice', undefined);
@@ -126,6 +132,7 @@ function ToolRun({ items, entries, followedByContent, latestTurn, root, children
   const contentsId = useId();
   useLayoutEffect(() => { if (reveal !== undefined) setChoice(true); }, [reveal, setChoice]);
   return (
+    <RunPrologueSkipContext.Provider value={prologueSkip}>
     <div data-tool-run-open={open} data-tool-run-choice={choice === true ? 'true' : undefined} className="flex min-w-0 flex-col">
       <button type="button" aria-expanded={open} aria-controls={open ? contentsId : undefined} onClick={() => {
         setChoice(!open);
@@ -147,6 +154,7 @@ function ToolRun({ items, entries, followedByContent, latestTurn, root, children
         <div className="ml-2 mt-0.5 mb-1.5 flex min-w-0 flex-col edge-l pl-4 pt-0.5" onClick={() => refresh((n) => n + 1)}>{children}</div>
       </Collapse>
     </div>
+    </RunPrologueSkipContext.Provider>
   );
 }
 

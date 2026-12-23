@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactDisplayPath, compactSearchQuery, describeJobRow, describeToolRow } from './toolPresentation.js';
+import { compactDisplayPath, compactSearchQuery, describeJobRow, describeToolRow, runCommonPrologueSegmentCount } from './toolPresentation.js';
 import { stripRoot } from './toolTitle.js';
 
 const ROOT = '/Users/dev/workspace/riffet';
@@ -178,7 +178,10 @@ describe('describeToolRow', () => {
     expect(compactDisplayPath('/Users/dev/.cursor/projects/Users-dev-workspace-riffet/terminals/426378.txt', ROOT))
       .toBe('~/.cursor/…/terminals/426378.txt');
     expect(compactDisplayPath('/tmp/riffet-release-0.10.0.QkaHBlRC/pack.log', ROOT))
-      .toBe('/tmp/…/pack.log');
+      .toBe('/tmp/riffet-release-0.10.0…/pack.log');
+    // Opaque PID-named artifact keeps the readable run prefix, not just the number.
+    expect(compactDisplayPath('/tmp/riffet-a15.gxdK5rvB/17884', ROOT))
+      .toBe('/tmp/riffet-a15…/17884');
 
     const readLines = describeToolRow({
       kind: 'read',
@@ -319,5 +322,258 @@ describe('stripRoot', () => {
     expect(stripRoot('/private/var/folders/x/a.ts', '/var/folders/x')).toBe('a.ts');
     expect(stripRoot('/var/folders/x/a.ts', '/private/var/folders/x')).toBe('a.ts');
     expect(stripRoot('/a/b', '/')).toBe('/a/b');
+  });
+});
+
+describe('shell leading prologue', () => {
+  it('does not let a repeated bootstrap prefix become the headline or chain count', () => {
+    const command = `export RUN5=/tmp/riffet-a7; export ANDROID_HOME=/home/u/Android/Sdk; [ ! -f $RUN5/env ] || source $RUN5/env; tail -7 "$RUN5/claude.log"|cut -c1-260; date; head -9 scripts/probe.ts; ls "$RUN5"/frame-*.png|wc -l`;
+    const p = describeToolRow({ kind: 'execute', toolName: 'Command', title: command, rawInput: { command } }, 'Tool', ROOT);
+    expect(p).toMatchObject({ verb: 'Read', primary: '$RUN5/claude.log', extraCommands: 3 });
+  });
+
+  it('strips setup by shell role, independent of file names, variables or guard spelling', () => {
+    // `[[ … ]]` guard + dot-source of an arbitrary script: no `env`/`RUN5` token.
+    const bracketed = describeToolRow(
+      { kind: 'execute', rawInput: { command: `[[ -f /etc/app/config ]] && . /etc/app/config; systemctl restart app` } },
+      'Tool',
+      ROOT,
+    );
+    expect(bracketed).toMatchObject({ verb: 'Run', primary: 'systemctl restart app' });
+
+    // Bare assignment + unconditional source of a non-env bootstrap script.
+    const assigned = describeToolRow(
+      { kind: 'execute', rawInput: { command: `BOOTSTRAP=1; source scripts/init-dev.sh; rg foo src` } },
+      'Tool',
+      ROOT,
+    );
+    expect(assigned).toMatchObject({ verb: 'Search', primary: 'foo' });
+
+    // Directory/option setup builtins.
+    const builtins = describeToolRow(
+      { kind: 'execute', rawInput: { command: `pushd /opt/app; shopt -s nullglob; ./build.sh` } },
+      'Tool',
+      ROOT,
+    );
+    expect(builtins.primary).toBe('./build.sh');
+  });
+
+  it('reveals the single real command after a guard with one action', () => {
+    const guard = `[ ! -f $RUN5/env ] || source $RUN5/env`;
+    const p = describeToolRow({ kind: 'execute', rawInput: { command: `${guard}; ls -lh "$RUN5/game.apk"` } }, 'Tool', ROOT);
+    expect(p).toMatchObject({ verb: 'List', primary: 'game.apk' });
+    expect(p.extraCommands).toBeUndefined();
+
+    const dotForm = describeToolRow({ kind: 'execute', rawInput: { command: `test -f "$X/env" || . "$X/env"; adb devices` } }, 'Tool', ROOT);
+    expect(dotForm).toMatchObject({ verb: 'Run', primary: 'adb devices' });
+  });
+
+  it('drops an if/then/fi block whose body is only setup, for any sourced file', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `if [ ! -f cfg.sh ]; then source cfg.sh; fi; tail -5 x.log` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p).toMatchObject({ verb: 'Read', primary: 'x.log' });
+    expect(p.extraCommands).toBeUndefined();
+  });
+
+  it('does not strip an if block whose body carries real work', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `if [ -f migrate ]; then ./migrate.sh; fi; git status` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p.primary.startsWith('if [ -f migrate ]')).toBe(true);
+  });
+
+  it('drops an unconditional leading source and umask setup', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `export RUN5=/tmp/riffet-a7; source "$RUN5/env"; umask 077; mkdir -p "$RUN5/work"; cat > start.mjs <<'EOT'\nbody\nEOT` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p.primary).toBe('mkdir -p "$RUN5/work"');
+    expect(p.extraCommands).toBe(1);
+  });
+
+  it('skips an all-prologue headline to the first real later line', () => {
+    const command = `export RUN5=/tmp/riffet-a7; export ANDROID_HOME=/home/u/Android/Sdk; [ ! -f $RUN5/env ] || source $RUN5/env; set -e\nexport DEST="$PWD/out"\numask 077; mkdir -p "$DEST"\ncd "$RUN5"`;
+    const p = describeToolRow({ kind: 'execute', rawInput: { command } }, 'Tool', ROOT);
+    expect(p).toMatchObject({ verb: 'Run', primary: 'mkdir -p "$DEST"' });
+  });
+
+  it('falls back to the raw line when the whole call is only a guard', () => {
+    const onlyGuard = describeToolRow({ kind: 'execute', rawInput: { command: `[ ! -f /tmp/x ]` } }, 'Tool', ROOT);
+    expect(onlyGuard.primary).toBe('[ ! -f /tmp/x ]');
+
+    const guardAndSilent = describeToolRow({ kind: 'execute', rawInput: { command: `[ ! -f /tmp/x ] && echo missing` } }, 'Tool', ROOT);
+    expect(guardAndSilent.primary).toBe('[ ! -f /tmp/x ] && echo missing');
+  });
+});
+
+describe('shell heredoc', () => {
+  it('names the file a cat heredoc writes instead of the delimiter marker', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `cat > "$D/form" <<'EOF'\nda dump\nEOF` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p).toMatchObject({ icon: 'edit', verb: 'Write', primary: '$D/form', primaryKind: 'path' });
+    expect(p.mergeKey).toBe('write:$D/form');
+  });
+
+  it('handles any delimiter spelling and spacing', () => {
+    for (const command of [
+      `cat > $D/relay.mjs <<JS\ncode\nJS`,
+      `cat >> "$D/log" <<-EOT\nline\nEOT`,
+      `cat > f.txt << "EOF"\nbody\nEOF`,
+    ]) {
+      const p = describeToolRow({ kind: 'execute', rawInput: { command } }, 'Tool', ROOT);
+      expect(p.verb).toBe('Write');
+      expect(p.primary).not.toMatch(/^<</);
+    }
+    expect(describeToolRow({ kind: 'execute', rawInput: { command: `cat > $D/relay.mjs <<JS\nc\nJS` } }, 'Tool', ROOT).primary).toBe('$D/relay.mjs');
+    expect(describeToolRow({ kind: 'execute', rawInput: { command: `cat >> "$D/log" <<-EOT\nl\nEOT` } }, 'Tool', ROOT).primary).toBe('$D/log');
+  });
+
+  it('uses the positional file for tee heredoc writes', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `tee "$D/relay.mjs" <<'JS'\ncode\nJS` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p).toMatchObject({ icon: 'edit', verb: 'Write', primary: '$D/relay.mjs' });
+  });
+
+  it('does not label a marker-only cat heredoc as Read <<DELIM', () => {
+    const p = describeToolRow({ kind: 'execute', rawInput: { command: `cat <<'EOF'\nhello\nEOF` } }, 'Tool', ROOT);
+    expect(p).toMatchObject({ verb: 'Run', primary: 'cat' });
+    expect(p.primary).not.toContain('EOF');
+  });
+
+  it('joins a heredoc introducer split across lines by a trailing redirect operator', () => {
+    const command = `export D=/tmp/x; [ ! -f $D/env ] || source $D/env; cat >\n"$D/form" <<'EOF'\nbody\nEOF`;
+    const p = describeToolRow({ kind: 'execute', rawInput: { command } }, 'Tool', ROOT);
+    expect(p).toMatchObject({ verb: 'Write', primary: '$D/form' });
+  });
+
+  it('keeps interpreter heredocs on the inline-script path', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `python3 - <<'PY'\n# Verify the build\nprint(1)\nPY` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p).toMatchObject({ verb: 'Run', prefix: 'python3', primary: 'Verify the build' });
+  });
+});
+
+describe('shell primary selection skips filler', () => {
+  it('leads with the inspected file rather than a leading date marker', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `date;cat "$D/ilog3";tail -8 "$D/verify";git status -sb` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p).toMatchObject({ verb: 'Read', primary: '$D/ilog3' });
+  });
+
+  it('skips a bare unknown helper when a concrete action follows', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `set -e;own;send12 quit;sleep 1;mv "$D/v" "$D/vC"` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p.primary).toBe('send12 quit');
+  });
+
+  it('skips a guard exit branch and assignments to reach the real command', () => {
+    const p = describeToolRow(
+      { kind: 'execute', rawInput: { command: `test -s "$D/server" || exit 1;node "$D/relay.mjs" 2>"$D/err"` } },
+      'Tool',
+      ROOT,
+    );
+    expect(p).toMatchObject({ verb: 'Run', prefix: 'node', primary: '$D/relay.mjs' });
+  });
+
+  it('keeps a lone marker and a path-like bare invocation', () => {
+    expect(describeToolRow({ kind: 'execute', rawInput: { command: 'date' } }, 'Tool', ROOT).primary).toBe('date');
+    expect(describeToolRow({ kind: 'execute', rawInput: { command: 'pushd /opt; ./build.sh' } }, 'Tool', ROOT).primary).toBe('./build.sh');
+  });
+});
+
+describe('run common prologue', () => {
+  const prefix = `export D=/tmp/x; [ ! -f $D/env ] || source $D/env; `;
+  const commands = [
+    prefix + 'date; cat $D/a',
+    prefix + 'date; tail $D/b',
+    prefix + 'git status',
+  ];
+
+  it('counts the shared leading segments', () => {
+    expect(runCommonPrologueSegmentCount(commands, undefined)).toBeGreaterThanOrEqual(3);
+    expect(runCommonPrologueSegmentCount(['only one command'], undefined)).toBe(0);
+  });
+
+  it('lets describeToolRow skip the shared prefix to reach the action', () => {
+    const skip = runCommonPrologueSegmentCount(commands, undefined);
+    const p = describeToolRow({ kind: 'execute', rawInput: { command: commands[0] } }, 'Tool', undefined, { skipLeadingSegments: skip });
+    expect(p).toMatchObject({ verb: 'Read', primary: '$D/a' });
+  });
+});
+
+describe('shell parser false-positive regressions (corpus audit)', () => {
+  const row = (command: string) => describeToolRow({ kind: 'execute', toolName: 'Command', rawInput: { command } }, 'Tool', ROOT);
+
+  it('does not title a bare group opener/closer as ( or {', () => {
+    const p = row('(\n  cd /tmp/x\n  node scripts/check.mjs\n)\ngit commit -m x');
+    expect(p.primary).toContain('check.mjs');
+    expect(p.primary).not.toBe('(');
+    const b = row('{\n  "$IOS_CLI" recover --name a\n} > "$DH/logs/r.log" 2>&1');
+    expect(b.primary).toContain('recover');
+    expect(b.primary).not.toBe('{');
+  });
+
+  it('skips a multi-line marker line to reach the later action', () => {
+    expect(row('sleep 2\nadb -s 10.0.0.1:45893 shell input tap 663 2082').primary).toContain('input tap');
+    const tsx = row('date +%H:%M:%S\npnpm exec tsx /tmp/eff.ts');
+    expect(`${tsx.primary} ${tsx.secondary ?? ''}`).toContain('eff.ts');
+  });
+
+  it('consumes values of value-taking search flags', () => {
+    expect(row('rg --color never -n "expired" src/Kt.kt')).toMatchObject({ verb: 'Search', primary: 'expired' });
+    expect(row("rg -n --max-columns 240 'a|b' apps/x")).toMatchObject({ verb: 'Search', primary: 'a|b' });
+  });
+
+  it('does not turn command-substitution args into comma-split fake files', () => {
+    const a = row("sed -n '108,144p' $(find apps/mobile/shared/src -name HtmlPreview.android.kt)");
+    expect(a.verb).toBe('Run');
+    expect(a.primary).not.toContain('$(find,');
+    const b = row('head -15 $(find apps/mobile -name ConversationComposer.swift)');
+    expect(b.verb).toBe('Run');
+  });
+
+  it('strips balanced substitution assignments without leaking interior fragments', () => {
+    expect(row('FOO=$(echo hi) npm test')).toMatchObject({ verb: 'Run', primary: 'npm test' });
+    expect(row('SHA=$(git rev-parse HEAD) make release').primary).toBe('make release');
+    expect(row('A=$(echo 1) B=$(echo 2) npm test').primary).toBe('npm test');
+  });
+
+  it('names the stdout heredoc target, not an FD stderr redirect or /dev/null', () => {
+    expect(row("cat 2>/dev/null > f <<'EOF'\nbody\nEOF")).toMatchObject({ verb: 'Write', primary: 'f' });
+    expect(row("cat 2>err.log > out.txt <<'EOF'\nx\nEOF")).toMatchObject({ verb: 'Write', primary: 'out.txt' });
+    expect(row("cat 2>/dev/null <<'EOF'\nx\nEOF")).toMatchObject({ verb: 'Run', primary: 'cat' });
+  });
+
+  it('matches nested if depth so the title is not a stray fi', () => {
+    const p = row('if [ -f a ]; then if [ -f b ]; then source b; fi; source a; fi');
+    expect(p.primary).not.toBe('fi');
+    expect(p.primary).toContain('if');
+  });
+
+  it('keeps real bare build tools, backslash heredocs and input redirects', () => {
+    expect(row('date; make').primary).toBe('make');
+    expect(row("cat > f <<\\EOF\nx\nEOF")).toMatchObject({ verb: 'Write', primary: 'f' });
+    expect(row('cat < /etc/hosts')).toMatchObject({ verb: 'Read', primary: '/etc/hosts' });
   });
 });

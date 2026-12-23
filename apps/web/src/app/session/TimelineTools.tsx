@@ -28,7 +28,7 @@ import {
   CodeBlock, compactDuration, compactTokens, Disclosure, FileDiffView, FileDownloadButton,
   pathActionClass, PathRevealButton, PathLink, ToolPathText,
 } from './TimelineBlocks';
-import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
+import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, RunPrologueSkipContext, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
 import { useTranscriptResources } from './transcriptResources';
 import { ZoomableImage } from './ImageViewer';
 
@@ -357,8 +357,9 @@ function useDiffStats(view: ToolView): ReturnType<typeof toolDiffStats> {
 
 const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onRevealPath, root, stale, more }: { item: Extract<TimelineItem, { kind: 'tool' }>; onOpenPath?: (path: string, line?: number) => void; onRevealPath?: (path: string) => void; root?: string; stale?: boolean; more?: ReactNode }) {
   const { t } = useLingui();
+  const prologueSkip = useContext(RunPrologueSkipContext);
   const view = useMemo(() => toolView(item.event, root), [item.event, root]);
-  const presentation = useMemo(() => toolRowPresentation(item.event, root), [item.event, root]);
+  const presentation = useMemo(() => toolRowPresentation(item.event, root, prologueSkip), [item.event, root, prologueSkip]);
   const subagent = view.kind === 'agent' && isRecord(item.event.data.subagent) ? item.event.data.subagent : undefined;
   // Every agent call can have a transcript: some backends send no `subagent` record, and a Task
   // whose description was generic still has its own first prompt to be named by.
