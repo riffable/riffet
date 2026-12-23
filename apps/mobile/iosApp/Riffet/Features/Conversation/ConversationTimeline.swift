@@ -333,15 +333,8 @@ struct ConversationTimelineItem: View {
             let sendFailure = user.failureShown || noticeOwnsRecovery || messageOwnsCheck ? nil : TimelineFormatKt.presentSendFailure(run: user.run)
             let needsCheck = blockageCheck != nil || (!noticeOwnsRecovery && runNeedsCheck)
             VStack(alignment: .trailing, spacing: 8) {
-                ForEach(Array(user.attachments.enumerated()), id: \.offset) { _, attachment in
-                    if let id = attachment.id {
-                        if !conversationAttachmentIsImage(attachment), attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
-                            ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name)
-                        } else if conversationAttachmentIsImage(attachment) { ConversationImage(workbench: workbench, projectID: projectID, source: "", label: attachment.name, attachmentID: id, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true) }
-                        else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name, mimeType: attachment.mimeType) }
-                    } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
-                        ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true)
-                    } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }
+                if !user.attachments.isEmpty {
+                    ConversationUserAttachments(workbench: workbench, projectID: projectID, attachments: user.attachments)
                 }
                 ForEach(user.references, id: \.snapshotRef) { reference in
                     ConversationSessionReferenceChip(workbench: workbench, recipientID: user.event.sessionId, reference: reference)
@@ -799,18 +792,20 @@ func conversationAttachmentIsImage(_ attachment: UserAttachment) -> Bool {
 
 /// An attachment the timeline knows only by id (native runs): shown as a chip until its
 /// metadata arrives, then as the picture or a file chip with the real name.
-private struct ConversationUnresolvedAttachment: View {
+struct ConversationUnresolvedAttachment: View {
     let workbench: Workbench
     let projectID: String
     let id: String
     let name: String
+    var tileSize: CGFloat? = nil
+    var singleLongEdge: CGFloat = 240
     @State private var metadata: Attachment?
     var body: some View {
         let known = metadata ?? ConversationLayoutMemo.shared.metadata(attachment: id)
         Group {
             if let known {
                 if known.mimeType.lowercased().hasPrefix("image/"), known.mimeType.lowercased() != "image/svg+xml" {
-                    ConversationImage(workbench: workbench, projectID: projectID, source: "", label: known.name, attachmentID: id, pixelSize: conversationPixelSize(known.width?.doubleValue, known.height?.doubleValue), trailing: true)
+                    ConversationImage(workbench: workbench, projectID: projectID, source: "", label: known.name, attachmentID: id, pixelSize: conversationPixelSize(known.width?.doubleValue, known.height?.doubleValue), trailing: true, maxHeight: singleLongEdge, maxWidth: singleLongEdge, tileSize: tileSize)
                 } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name, mimeType: known.mimeType) }
             } else { ConversationAttachmentLink(workbench: workbench, id: id, name: name) }
         }
@@ -824,7 +819,7 @@ private struct ConversationUnresolvedAttachment: View {
     }
 }
 
-private struct ConversationAttachmentLink: View {
+struct ConversationAttachmentLink: View {
     let workbench: Workbench
     let id: String
     let name: String

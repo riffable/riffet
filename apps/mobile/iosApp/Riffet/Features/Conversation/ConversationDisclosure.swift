@@ -33,7 +33,7 @@ enum TranscriptRowMetrics {
     static let detailBottomPad: CGFloat = 6
     static let imageIndent: CGFloat = textColumn
     static let foldedImageMaxHeight: CGFloat = 192
-    static let openImageMaxHeight: CGFloat = 448
+    static let openImageMaxHeight: CGFloat = 300
     static let codeBlockPadH: CGFloat = 12
     static let codeBlockPadV: CGFloat = 8
     static let chipHeight: CGFloat = 32

@@ -201,11 +201,15 @@ extension ConversationView {
     @ToolbarContentBuilder func conversationToolbar(_ session: Session) -> some ToolbarContent {
         let serverBadge = workbench.serverBadge(for: session.id)
         let resumingHere = resuming && !restarting
-        // The principal slot spans from the back button to the trailing buttons; a leading item
-        // would only get its content's width and cut the title to a character or two.
+        let showsConnection = !(shownConnection is ConnectionViewCurrent)
+        if let teamAvatars {
+            ToolbarItem(placement: .topBarLeading) { teamAvatars }.sharedBackgroundHidden()
+        }
         if let teamTitle {
             ToolbarItem(placement: .principal) { teamTitle }.sharedBackgroundHidden()
         } else {
+        // The principal slot spans from the back button to the trailing buttons; a leading item
+        // would only get its content's width and cut the title to a character or two.
         ToolbarItem(placement: .principal) {
             Button { information = true } label: {
                 // A generated sentence, not a page name: list-title size, so it reads as content and truncates later.
@@ -223,7 +227,7 @@ extension ConversationView {
         }
         .sharedBackgroundHidden()
         }
-        if !(shownConnection is ConnectionViewCurrent) {
+        if showsConnection {
             ToolbarItem(placement: .topBarTrailing) {
                 ConnectionIndicator(view: shownConnection) { workbench.store.retryConnection() }
             }

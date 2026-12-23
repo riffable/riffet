@@ -49,6 +49,7 @@ struct WorkbenchPanel: View {
         // The system sheet's own material (Liquid Glass on iOS 26), as every panel: no page colour, no paper; the
         // pages pushed in here stand on it too.
         .environment(\.riffetPanelSheet, true)
+        .riffetToastHost()
         .presentationDetents([.large])
         .task(id: workbench?.baseURL) {
             guard let workbench else { return }

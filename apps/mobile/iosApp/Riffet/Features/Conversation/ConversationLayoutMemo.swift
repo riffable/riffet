@@ -99,34 +99,147 @@ func conversationPixelSize(_ width: Double?, _ height: Double?) -> CGSize? {
 }
 
 /// Lays an image out at a height known before it loads: the exact aspect when known, else a
-/// fixed box. The picture and its placeholder are fitted inside and centred, or hug the
-/// trailing edge on the user's side of the conversation.
+/// fixed box. Respects both its configured bounds and any parent height proposal so a folded
+/// tool preview can never overflow onto the row above it.
 struct ConversationImageFrame: Layout {
     let shape: ConversationLayoutMemo.ImageShape
-    var trailing = false
-    static let maximumHeight: CGFloat = 360
+    var alignment: HorizontalAlignment = .center
+    var maxHeight: CGFloat = ConversationImageFrame.maximumHeight
+    var maxWidth: CGFloat? = nil
+    static let maximumHeight: CGFloat = 300
     static let boxHeight: CGFloat = 220
 
-    private func size(width: CGFloat) -> CGSize {
+    init(
+        shape: ConversationLayoutMemo.ImageShape,
+        trailing: Bool = false,
+        alignment: HorizontalAlignment? = nil,
+        maxHeight: CGFloat = ConversationImageFrame.maximumHeight,
+        maxWidth: CGFloat? = nil
+    ) {
+        self.shape = shape
+        self.alignment = alignment ?? (trailing ? .trailing : .center)
+        self.maxHeight = maxHeight
+        self.maxWidth = maxWidth
+    }
+
+    private func size(width: CGFloat, heightCap: CGFloat) -> CGSize {
+        let cap = max(1, min(maxHeight, heightCap))
+        let w = maxWidth.map { min(width, $0) } ?? width
         switch shape {
         case let .aspect(aspect):
-            let height = min(Self.maximumHeight, width / max(aspect, 0.01))
-            return CGSize(width: min(width, height * aspect), height: height)
+            let height = min(cap, w / max(aspect, 0.01))
+            return CGSize(width: min(w, height * aspect), height: height)
         case .box:
-            return CGSize(width: width, height: min(Self.boxHeight, width * 0.75))
+            return CGSize(width: w, height: min(min(Self.boxHeight, cap), w * 0.75))
         }
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width.map { $0.isFinite ? $0 : 320 } ?? 320
-        return CGSize(width: width, height: size(width: width).height)
+        let heightCap = proposal.height.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? maxHeight
+        return CGSize(width: width, height: size(width: width, heightCap: heightCap).height)
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let fitted = size(width: bounds.width)
+        let heightCap = bounds.height.isFinite && bounds.height > 0 ? bounds.height : maxHeight
+        let fitted = size(width: bounds.width, heightCap: heightCap)
         for subview in subviews {
             let offered = ProposedViewSize(fitted)
-            let width = min(fitted.width, subview.sizeThatFits(offered).width)
-            let x = trailing ? bounds.maxX - width : bounds.midX - width / 2
-            subview.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: offered)
+            let measured = subview.sizeThatFits(offered)
+            let width = min(fitted.width, measured.width)
+            let height = min(fitted.height, measured.height)
+            let x: CGFloat
+            switch alignment {
+            case .leading: x = bounds.minX
+            case .trailing: x = bounds.maxX - width
+            default: x = bounds.midX - width / 2
+            }
+            subview.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: height))
         }
+    }
+}
+
+/// Wraps items into right-aligned rows (used for user attachment tiles and file chips).
+struct TrailingWrapLayout: Layout {
+    var spacing: CGFloat = 6
+
+    private struct Row {
+        var indices: [Int] = []
+        var sizes: [CGSize] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func rows(for subviews: Subviews, maxWidth: CGFloat) -> [Row] {
+        var result: [Row] = []
+        var current = Row()
+        let offered = ProposedViewSize(width: maxWidth, height: nil)
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(offered)
+            let extra = current.indices.isEmpty ? size.width : spacing + size.width
+            if !current.indices.isEmpty && current.width + extra > maxWidth {
+                result.append(current)
+                current = Row()
+            }
+            current.indices.append(index)
+            current.sizes.append(size)
+            current.width += current.indices.count == 1 ? size.width : spacing + size.width
+            current.height = max(current.height, size.height)
+        }
+        if !current.indices.isEmpty { result.append(current) }
+        return result
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width.map { $0.isFinite ? $0 : 320 } ?? 320
+        let built = rows(for: subviews, maxWidth: maxWidth)
+        let height = built.reduce(0) { $0 + $1.height } + CGFloat(max(0, built.count - 1)) * spacing
+        let width = built.map(\.width).max() ?? 0
+        return CGSize(width: min(maxWidth, width), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let built = rows(for: subviews, maxWidth: bounds.width)
+        var y = bounds.minY
+        for row in built {
+            var x = bounds.maxX - row.width
+            for (offset, index) in row.indices.enumerated() {
+                let size = row.sizes[offset]
+                let itemY = y + (row.height - size.height) / 2
+                subviews[index].place(at: CGPoint(x: x, y: itemY), anchor: .topLeading, proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+}
+
+/// Right-aligned user attachments: single image capped at 240pt long edge; multiple images pack into 76pt tiles.
+struct ConversationUserAttachments: View {
+    let workbench: Workbench
+    let projectID: String
+    let attachments: [UserAttachment]
+    @Environment(\.palette) private var palette
+    private static let singleLongEdge: CGFloat = 240
+    private static let multiTileSize: CGFloat = 76
+
+    private func isImageOrUnresolved(_ attachment: UserAttachment) -> Bool {
+        conversationAttachmentIsImage(attachment) || (attachment.id != nil && (attachment.name == attachment.id || (attachment.mimeType == nil && attachment.type == nil)))
+    }
+
+    var body: some View {
+        let tileSize: CGFloat? = attachments.filter(isImageOrUnresolved).count > 1 ? Self.multiTileSize : nil
+        TrailingWrapLayout(spacing: 6) {
+            ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
+                if let id = attachment.id {
+                    if !conversationAttachmentIsImage(attachment), attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
+                        ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name, tileSize: tileSize, singleLongEdge: Self.singleLongEdge)
+                    } else if conversationAttachmentIsImage(attachment) {
+                        ConversationImage(workbench: workbench, projectID: projectID, source: "", label: attachment.name, attachmentID: id, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+                    } else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name, mimeType: attachment.mimeType) }
+                } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
+                    ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+                } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }

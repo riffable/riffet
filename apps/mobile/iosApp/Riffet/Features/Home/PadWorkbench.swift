@@ -8,10 +8,16 @@ struct PadLayout: Equatable {
     var previousWidth: CGFloat = 0
     var inspectorRequested = false
     var windowed = false
+    /// Phone landscape windows are wider than `tabletMinWidth` (667–932pt) while staying compact vertically;
+    /// keep tablet chrome limited to actual iPad idioms with regular height.
+    var isPad = true
 
     var controlInset: CGFloat { windowed ? RiffetMetrics.windowControlsInset : 0 }
 
-    var isTablet: Bool { width >= RiffetMetrics.tabletMinWidth }
+    var isTablet: Bool {
+        isPad && width >= RiffetMetrics.tabletMinWidth
+            && (height == 0 || height >= RiffetMetrics.smallWindowHeightThreshold)
+    }
     var inspectorDocked: Bool { showsInspector && Self.canDockInspector(width) }
     var sidebarDocked: Bool {
         width >= RiffetMetrics.dockedSidebarMinWidth &&

@@ -36,60 +36,49 @@ struct TeamTopicLine: Equatable {
     let pickable: Bool
 }
 
-/// The principal slot of the 团队 bar: the stack opens the members sheet; the title opens the topic sheet where there
-/// is one, else the members sheet too. The name gives up avatars behind it before it is cut short.
-struct TeamBarTitle: View {
+/// The leading slot of the 团队 bar: stacked avatars opening the members sheet.
+struct TeamBarAvatars: View {
     let workbench: Workbench
     let current: AgentMember
     /// The team in its order; the two behind the stack are the first two that are not `current`.
     let members: [AgentMember]
     let waiting: Bool
+    let openMembers: () -> Void
+
+    var body: some View {
+        let behind = max(0, min(2, members.count - 1))
+        let others = Array(members.filter { $0.id != current.id }.prefix(behind))
+        Button(action: openMembers) {
+            TeamAvatarStack(workbench: workbench, current: current, behind: others, waiting: waiting)
+                .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
+        }
+        .buttonStyle(RiffetDimPressStyle())
+        .accessibilityLabel(String(localized: "切换成员", bundle: .riffet))
+        .accessibilityValue(waiting ? String(localized: "待确认", bundle: .riffet) : "")
+    }
+}
+
+/// The principal slot of the 团队 bar: the member's name and optional topic, opening the topic sheet where there
+/// is one, else the members sheet.
+struct TeamBarTitle: View {
+    let current: AgentMember
     let topic: TeamTopicLine?
     let openMembers: () -> Void
     let openTopics: () -> Void
 
-    /// The title's ideal width, more than any bar has.
+    /// Wider than any bar: with `TeamBarAvatars` filling `.topBarLeading` and ⓘ on `.topBarTrailing`, the system
+    /// bar clamps `.principal` cleanly between them so the title starts right beside the avatars.
     private static let ideal: CGFloat = 2_000
-    /// The slot's width and the name's, for how many avatars fit behind the front one.
-    @State private var available: CGFloat = 0
-    @State private var nameWidth: CGFloat = 0
 
     var body: some View {
-        let behind = fitting
-        let others = Array(members.filter { $0.id != current.id }.prefix(behind))
-        // Wider than any bar: the system bar clamps the title to the room between its leading margin and the buttons,
-        // so it starts at the leading edge as a conversation's title does, rather than centred.
-        HStack(spacing: RiffetMetrics.floatingGap) {
-            Button(action: openMembers) {
-                TeamAvatarStack(workbench: workbench, current: current, behind: others, waiting: waiting)
-                    .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
-            }
-            .buttonStyle(RiffetDimPressStyle())
-            .accessibilityLabel(String(localized: "切换成员", bundle: .riffet))
-            .accessibilityValue(waiting ? String(localized: "待确认", bundle: .riffet) : "")
-            Button(action: topic?.pickable == true ? openTopics : openMembers) {
-                // Takes the rest of the slot, so the topic runs up to the buttons before it is cut short.
-                TeamBarName(name: current.name, topic: topic)
-                    .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading).contentShape(Rectangle())
-            }
-            .buttonStyle(RiffetDimPressStyle())
-            .accessibilityLabel([current.name, topic?.label].compactMap { $0 }.joined(separator: "，"))
-            .accessibilityHint(topic?.pickable == true ? String(localized: "话题", bundle: .riffet) : String(localized: "切换成员", bundle: .riffet))
+        Button(action: topic?.pickable == true ? openTopics : openMembers) {
+            TeamBarName(name: current.name, topic: topic)
+                .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget, alignment: .leading).contentShape(Rectangle())
         }
+        .buttonStyle(RiffetDimPressStyle())
+        .accessibilityLabel([current.name, topic?.label].compactMap { $0 }.joined(separator: "，"))
+        .accessibilityHint(topic?.pickable == true ? String(localized: "话题", bundle: .riffet) : String(localized: "切换成员", bundle: .riffet))
         .frame(minWidth: 0, idealWidth: Self.ideal, maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { available = $0 }
-        .background(alignment: .leading) {
-            Text(current.name).riffetFont(.barTitle, weight: .medium).fixedSize().hidden()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { nameWidth = $0 }
-        }
-    }
-
-    /// The most avatars behind (two at most) that leave the name whole; none, and the name cut short, when even that
-    /// does not fit.
-    private var fitting: Int {
-        let most = max(0, min(2, members.count - 1))
-        guard available > 0 else { return most }
-        return (0...most).reversed().first { TeamStack.width(behind: $0) + RiffetMetrics.floatingGap + nameWidth <= available } ?? 0
     }
 }
 

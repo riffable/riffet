@@ -560,6 +560,11 @@ struct ConversationImage: View {
     /// Pixel size when the producer recorded it (uploads, tool images); reserves the exact frame.
     var pixelSize: CGSize? = nil
     var trailing = false
+    var alignment: HorizontalAlignment? = nil
+    var maxHeight: CGFloat = ConversationImageFrame.maximumHeight
+    var maxWidth: CGFloat? = nil
+    /// Non-nil when rendered as a uniform square tile in a multi-image user attachment strip.
+    var tileSize: CGFloat? = nil
     @State private var image: UIImage?
     @State private var error: String?
     @State private var retry = 0
@@ -579,8 +584,37 @@ struct ConversationImage: View {
         Group {
             if let vectorURL {
                 ConversationWebPage(workbench: workbench, url: vectorURL).frame(height: 320)
+            } else if let tileSize {
+                Group {
+                    if let shown {
+                        Button { preview = true } label: {
+                            Image(uiImage: shown).resizable().scaledToFill()
+                                .frame(width: tileSize, height: tileSize)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius))
+                        }.buttonStyle(.plain).accessibilityLabel(label.isEmpty ? String(localized: "查看图片", bundle: .riffet) : label)
+                            .transition(.opacity)
+                    } else if let error {
+                        Button { retry += 1 } label: {
+                            Image(systemName: "photo.badge.exclamationmark").riffetFont(.body).foregroundStyle(palette.fg3)
+                                .frame(width: tileSize, height: tileSize)
+                                .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius))
+                        }.buttonStyle(.plain).accessibilityLabel(error)
+                    } else {
+                        ProgressView().frame(width: tileSize, height: tileSize)
+                            .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius))
+                            .transition(.opacity)
+                    }
+                }
+                .frame(width: tileSize, height: tileSize)
             } else {
-                ConversationImageFrame(shape: ConversationLayoutMemo.shared.imageShape(key, pixelSize: pixelSize), trailing: trailing) {
+                ConversationImageFrame(
+                    shape: ConversationLayoutMemo.shared.imageShape(key, pixelSize: pixelSize),
+                    trailing: trailing,
+                    alignment: alignment,
+                    maxHeight: maxHeight,
+                    maxWidth: maxWidth
+                ) {
                     if let shown {
                         Button { preview = true } label: { Image(uiImage: shown).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 10)) }.buttonStyle(.plain).accessibilityLabel(label.isEmpty ? String(localized: "查看图片", bundle: .riffet) : label)
                             .transition(.opacity)

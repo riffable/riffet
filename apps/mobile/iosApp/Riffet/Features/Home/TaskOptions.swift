@@ -634,7 +634,7 @@ struct ConfigurationChoiceRow: View {
                 }
                 if let detail, !detail.isEmpty { Text(detail).riffetFont(.caption).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true) }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if let trailing { Text(trailing).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).monospacedDigit() }
+            if let trailing { Text(trailing).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3).monospacedDigit().lineLimit(1) }
             if !padLayout.isTablet && selected { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent).accessibilityLabel("已选择") }
             else if !padLayout.isTablet && trailing != nil { Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).hidden() }
         }

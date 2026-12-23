@@ -94,6 +94,9 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
     private var codePool: [TranscriptCodeBlockView] = []
     private var footer: TranscriptProseFooterView?
     private var selecting: (view: ConversationParagraphTextView, drawn: UIView)?
+    /// Same-row relayout deferred while the reader holds an active text selection so streaming chunks,
+    /// highlights, or arriving formulas do not tear down their selection handles mid-copy.
+    private var pendingApply: (layout: TranscriptProseLayout, id: String, highlight: ConversationFindHighlight?, palette: Palette)?
     private weak var dismissHost: UIView?
     private var dismissTap: UITapGestureRecognizer?
     private var insideTap: UITapGestureRecognizer?
@@ -119,6 +122,7 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
     }
 
     func prepareForReuse() {
+        pendingApply = nil
         endSelection()
         for view in realized.values { recycle(view) }
         realized.removeAll()
@@ -135,6 +139,11 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
     func apply(_ layout: TranscriptProseLayout, row id: String, highlight: ConversationFindHighlight?, palette: Palette) {
         if rowID != id { prepareForReuse() } else if self.layout === layout { return }
         let sameRow = rowID == id
+        if sameRow, selecting != nil {
+            pendingApply = (layout, id, highlight, palette)
+            return
+        }
+        pendingApply = nil
         rowID = id
         let previous = realized
         realized.removeAll()
@@ -495,6 +504,12 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         if Self.activeSelection === self { Self.activeSelection = nil }
         drawn.isHidden = false
         view.recycle()
+        if let deferred = pendingApply {
+            pendingApply = nil
+            if rowID == deferred.id {
+                apply(deferred.layout, row: deferred.id, highlight: deferred.highlight, palette: deferred.palette)
+            }
+        }
     }
 
     func textViewDidChangeSelection(_ textView: UITextView) {

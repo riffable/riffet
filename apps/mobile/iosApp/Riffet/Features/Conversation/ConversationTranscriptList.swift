@@ -211,8 +211,20 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// What was left after the last trim when the rows it may not drop held more than the budget: no trim
         /// again until the cost grows past it by a quarter of the budget, or every layout stored would sort all rows.
         var proseTrimFloor = 0
-        /// Fingerprints on the layout queue.
-        var proseQueued: Set<String> = []
+        /// Coalesced background prose layout request (at most one in-flight and one pending per row).
+        struct PendingProseJob {
+            let content: TranscriptProseContent
+            let fingerprint: String
+            let style: TranscriptProseStyle
+            let width: CGFloat
+            let replacing: Bool
+            let generation: Int
+        }
+        var proseInFlight: Set<String> = []
+        var proseInFlightFingerprints: [String: String] = [:]
+        var prosePending: [String: PendingProseJob] = [:]
+        var proseNextGeneration: [String: Int] = [:]
+        var proseAppliedGeneration: [String: Int] = [:]
         var proseScheduled = false
         var proseStyle: (revision: Int, codeTheme: String?, palette: String, style: TranscriptProseStyle)?
         /// Inline formulas already asked for, so a formula that fails to render is not asked for on every pass.
@@ -1123,6 +1135,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             pendingRequest = nil; pendingAlignment = nil; readingAnchor = nil; heldRow = nil; deferredRows = false
             sizingHost = nil
             proseLayouts.removeAll(); proseCost = 0; proseTrimFloor = 0; requestedHighlights.removeAll()
+            proseInFlight.removeAll(); proseInFlightFingerprints.removeAll(); prosePending.removeAll()
+            proseNextGeneration.removeAll(); proseAppliedGeneration.removeAll()
             interactionEvents.removeAll(); pendingPosition = nil; reportedHeights.removeAll()
             revealDeadline?.cancel(); revealDeadline = nil
             pendingParentEnvironment = nil

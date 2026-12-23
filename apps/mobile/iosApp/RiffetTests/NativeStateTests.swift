@@ -247,4 +247,72 @@ final class KmpBridgeScalingTests: XCTestCase {
         XCTAssertEqual(prefs.string(key: legacyKey), "legacy-payload")
         XCTAssertNil(UserDefaults.standard.string(forKey: legacyFullKey))
     }
+
+    @MainActor
+    func testConnectionMessageDistinguishesLocalNetworkWifiCellularAndOffline() {
+        let localDenied = "Exception in http request: Error Domain=NSURLErrorDomain Code=-1009 \"The Internet connection appears to be offline.\" UserInfo={_NSURLErrorNWPathKey=unsatisfied (Local network prohibited), interface: en0[802.11]}"
+        XCTAssertTrue(AppModel.isNetworkSettingsError(localDenied))
+        XCTAssertEqual(
+            AppModel.connectionMessage(localDenied),
+            String(localized: "未允许 Riffet 访问本地网络。请在系统设置中打开「本地网络」，再重试连接。", bundle: .riffet)
+        )
+
+        let wifiDenied = "Exception in http request: Error Domain=NSURLErrorDomain Code=-1009 UserInfo={_NSURLErrorNWPathKey=unsatisfied (Denied over Wi-Fi interface)}"
+        XCTAssertTrue(AppModel.isNetworkSettingsError(wifiDenied))
+        XCTAssertEqual(
+            AppModel.connectionMessage(wifiDenied),
+            String(localized: "无法通过无线局域网连接。请检查网络连接，或确认系统设置中已允许 Riffet 使用无线数据。", bundle: .riffet)
+        )
+
+        let cellularDenied = "Exception in http request: Error Domain=NSURLErrorDomain Code=-1009 UserInfo={_NSURLErrorNWPathKey=unsatisfied (Denied over cellular interface)}"
+        XCTAssertTrue(AppModel.isNetworkSettingsError(cellularDenied))
+        XCTAssertEqual(
+            AppModel.connectionMessage(cellularDenied),
+            String(localized: "无法连接网络。请连接无线局域网，或在系统设置中允许 Riffet 使用蜂窝数据后再试。", bundle: .riffet)
+        )
+
+        // Low Data Mode / expensive-interface restrictions must fall through to the offline/network message
+        // rather than claiming the system blocked Riffet from using the network.
+        let constrainedDenied = "Exception in http request: Error Domain=NSURLErrorDomain Code=-1009 UserInfo={_NSURLErrorNWPathKey=unsatisfied (Denied over constrained interface)}"
+        XCTAssertFalse(AppModel.isNetworkSettingsError(constrainedDenied))
+        XCTAssertEqual(
+            AppModel.connectionMessage(constrainedDenied),
+            String(localized: "iPhone 当前没有可用的网络。请检查网络连接，再重试。", bundle: .riffet)
+        )
+
+        let noRoute = "Exception in http request: Error Domain=NSURLErrorDomain Code=-1009 UserInfo={_NSURLErrorNWPathKey=unsatisfied (No network route)}"
+        XCTAssertFalse(AppModel.isNetworkSettingsError(noRoute))
+        XCTAssertEqual(
+            AppModel.connectionMessage(noRoute),
+            String(localized: "iPhone 当前没有可用的网络。请检查网络连接，再重试。", bundle: .riffet)
+        )
+    }
+
+    func testPadLayoutKeepsPhoneLandscapeOutOfTabletMode() {
+        XCTAssertFalse(PadLayout(width: 852, height: 393, isPad: false).isTablet)
+        XCTAssertFalse(PadLayout(width: 932, height: 430, isPad: false).isTablet)
+        XCTAssertFalse(PadLayout(width: 667, height: 375, isPad: true).isTablet)
+        XCTAssertTrue(PadLayout(width: 820, height: 1180, isPad: true).isTablet)
+        XCTAssertFalse(PadLayout(width: 390, height: 844, isPad: true).isTablet)
+    }
+
+    @MainActor
+    func testToastClearanceDoesNotLetOutgoingPageClobberActivePage() {
+        let center = RiffetToastCenter.shared
+        let first = UUID()
+        let second = UUID()
+        defer {
+            center.removeClearance(owner: first)
+            center.removeClearance(owner: second)
+        }
+        center.setClearance(88, owner: first)
+        XCTAssertEqual(center.clearance, 88)
+        center.setClearance(64, owner: second)
+        XCTAssertEqual(center.clearance, 64)
+        // Out-of-order disappear of the previous tab must leave the active tab's clearance intact.
+        center.removeClearance(owner: first)
+        XCTAssertEqual(center.clearance, 64)
+        center.removeClearance(owner: second)
+        XCTAssertEqual(center.clearance, 0)
+    }
 }

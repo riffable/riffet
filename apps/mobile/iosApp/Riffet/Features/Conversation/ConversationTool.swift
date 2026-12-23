@@ -78,6 +78,7 @@ struct ConversationTool: View {
                             )
                         }
                     }
+                    .padding(.top, TranscriptRowMetrics.detailTopPad + 2)
                     .padding(.leading, TranscriptRowMetrics.imageIndent)
                     .padding(.bottom, TranscriptRowMetrics.detailBottomPad)
                 }
@@ -423,9 +424,10 @@ private struct ConversationToolImage: View {
                 projectID: projectID,
                 source: source,
                 label: image.caption,
-                pixelSize: conversationPixelSize(image.width?.doubleValue, image.height?.doubleValue)
+                pixelSize: conversationPixelSize(image.width?.doubleValue, image.height?.doubleValue),
+                alignment: .leading,
+                maxHeight: maxHeight
             )
-            .frame(maxHeight: maxHeight, alignment: .leading)
         } else if image.omitted {
             Label(image.placeholder, systemImage: "photo").riffetFont(.caption).foregroundStyle(palette.fg3)
         }

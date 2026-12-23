@@ -141,9 +141,22 @@ final class RiffetToastCenter {
 
     private(set) var current: Toast?
     private var waiting: [Toast] = []
-    /// What a page keeps at the bottom edge above the hosting safe area (a conversation's composer), so the
+    private var clearances: [UUID: CGFloat] = [:]
+    private var clearanceOrder: [UUID] = []
+    /// What the active page keeps at the bottom edge above the hosting safe area (a conversation's composer), so the
     /// toast clears it. Pages set it through `riffetToastClearance(_:)`.
-    var clearance: CGFloat = 0
+    var clearance: CGFloat { clearanceOrder.last.flatMap { clearances[$0] } ?? 0 }
+
+    func setClearance(_ height: CGFloat, owner: UUID) {
+        clearances[owner] = height
+        clearanceOrder.removeAll { $0 == owner }
+        clearanceOrder.append(owner)
+    }
+
+    func removeClearance(owner: UUID) {
+        clearances.removeValue(forKey: owner)
+        clearanceOrder.removeAll { $0 == owner }
+    }
 
     func show(_ text: String, kind: Kind = .info, actionTitle: String? = nil, action: (() -> Void)? = nil) {
         guard !text.isEmpty else { return }
@@ -213,12 +226,23 @@ struct RiffetToastHost: ViewModifier {
 
 struct RiffetToastClearance: ViewModifier {
     let height: CGFloat
+    @State private var owner = UUID()
+    @State private var visible = false
     func body(content: Content) -> some View {
         content
-            .onChange(of: height, initial: true) { _, value in RiffetToastCenter.shared.clearance = value }
+            .onChange(of: height) { _, value in
+                guard visible else { return }
+                RiffetToastCenter.shared.setClearance(value, owner: owner)
+            }
             // Back from a pushed page or another tab, the composer is in the way again.
-            .onAppear { RiffetToastCenter.shared.clearance = height }
-            .onDisappear { RiffetToastCenter.shared.clearance = 0 }
+            .onAppear {
+                visible = true
+                RiffetToastCenter.shared.setClearance(height, owner: owner)
+            }
+            .onDisappear {
+                visible = false
+                RiffetToastCenter.shared.removeClearance(owner: owner)
+            }
     }
 }
 

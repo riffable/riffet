@@ -10,8 +10,9 @@ struct ConversationView: View {
     var assistant: AssistantSetup? = nil
     /// Set for a team member's main conversation: its avatar and name stand in the title.
     var member: AgentMember? = nil
-    /// Set on the phone's 团队 tab (mobile.md §9.12): the team's bar title stands in the principal slot, ⓘ opens the
-    /// details, and the ⋯ menu is left to the details' head.
+    /// Set on the phone's 团队 tab (mobile.md §9.12): stacked avatars sit in the leading slot and the title stands
+    /// in the principal slot, ⓘ opens the details, and the ⋯ menu is left to the details' head.
+    var teamAvatars: AnyView? = nil
     var teamTitle: AnyView? = nil
     @Environment(\.padLayout) var padLayout
     @Environment(\.padScene) var padScene

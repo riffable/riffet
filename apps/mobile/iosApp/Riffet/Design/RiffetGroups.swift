@@ -268,7 +268,7 @@ struct SettingsRowLabel: View {
     var body: some View {
         HStack(spacing: 12) {
             if let symbol { SettingsIcon(symbol: symbol) }
-            Text(title).riffetFont(.body).foregroundStyle(tint ?? palette.fg).lineLimit(1)
+            Text(title).riffetFont(.body).foregroundStyle(tint ?? palette.fg).lineLimit(1).layoutPriority(1)
             Spacer(minLength: 8)
             if let value { Text(value).riffetFont(.body).foregroundStyle(palette.fg3).lineLimit(1) }
         }

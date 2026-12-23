@@ -116,19 +116,21 @@ struct TeamTab: View {
             pickable: true) : nil
         let othersWaiting = workbench.listPresentation.hasOtherWaitingMember(memberId: member.id)
         let barState = TeamBarState(current: member, members: members, waiting: othersWaiting, topic: topicLine)
-        let title = bar.view(workbench)
+        let avatars = bar.avatarsView(workbench)
+        let title = bar.titleView()
         return Group {
             if let shown {
                 // A member of a project works in code like any conversation there; the others have the assistant's restrictions.
                 ConversationView(workbench: workbench, sessionID: shown, focusApproval: attention == shown,
-                                 assistant: member.scope.kind == "project" ? nil : setup, member: member, teamTitle: title)
+                                 assistant: member.scope.kind == "project" ? nil : setup, member: member,
+                                 teamAvatars: avatars, teamTitle: title)
                     .id(shown)
             } else {
                 NewTaskView(workbench: workbench, onStart: { [owner = member.id] session in begin(session.id, owner: owner) }, onOpenSession: { navigator.open($0) },
                             assistant: setup, member: member,
                             pageContent: AnyView(TeamMemberIntro(workbench: workbench, member: member)))
                     .id("compose." + member.id)
-                    .toolbar { composeToolbar(title) }
+                    .toolbar { composeToolbar(avatars: avatars, title: title) }
                     .sheet(isPresented: $detailsOpen) {
                         MemberPanel(workbench: workbench, member: member, setup: setup, open: { navigator.open($0) }, onDeleted: { switchTo(nil) })
                     }
@@ -175,7 +177,9 @@ struct TeamTab: View {
         return picked ?? topics.first?.id
     }
 
-    @ToolbarContentBuilder private func composeToolbar(_ title: AnyView) -> some ToolbarContent {
+    @ToolbarContentBuilder private func composeToolbar(avatars: AnyView, title: AnyView) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { avatars }
+            .teamTitleBackgroundHidden()
         ToolbarItem(placement: .principal) { title }
             .teamTitleBackgroundHidden()
         ToolbarItem(placement: .topBarTrailing) {
@@ -283,26 +287,44 @@ struct TeamBarState: Equatable {
     @ObservationIgnored var openTopics: () -> Void = {}
 }
 
-/// The bar's title as one view for the tab's life, reading its model: handed to the conversation, a new view on each
-/// pass would count as a change to it and run its body again (ios-performance.md §2.3).
+/// The bar's leading avatars and principal title as stable views for the tab's life, reading its model: handed to
+/// the conversation, new views on each pass would count as a change to it and run its body again (ios-performance.md §2.3).
 @MainActor private final class TeamBarSlot {
     let model = TeamBarModel()
-    private var built: AnyView?
-    func view(_ workbench: Workbench) -> AnyView {
-        if let built { return built }
-        let view = AnyView(TeamBarHost(workbench: workbench, model: model))
-        built = view
+    private var builtAvatars: AnyView?
+    private var builtTitle: AnyView?
+    func avatarsView(_ workbench: Workbench) -> AnyView {
+        if let builtAvatars { return builtAvatars }
+        let view = AnyView(TeamBarAvatarsHost(workbench: workbench, model: model))
+        builtAvatars = view
+        return view
+    }
+    func titleView() -> AnyView {
+        if let builtTitle { return builtTitle }
+        let view = AnyView(TeamBarTitleHost(model: model))
+        builtTitle = view
         return view
     }
 }
 
-private struct TeamBarHost: View {
+private struct TeamBarAvatarsHost: View {
     let workbench: Workbench
     let model: TeamBarModel
 
     var body: some View {
         if let state = model.state {
-            TeamBarTitle(workbench: workbench, current: state.current, members: state.members, waiting: state.waiting, topic: state.topic,
+            TeamBarAvatars(workbench: workbench, current: state.current, members: state.members, waiting: state.waiting,
+                           openMembers: { model.openMembers() })
+        }
+    }
+}
+
+private struct TeamBarTitleHost: View {
+    let model: TeamBarModel
+
+    var body: some View {
+        if let state = model.state {
+            TeamBarTitle(current: state.current, topic: state.topic,
                          openMembers: { model.openMembers() }, openTopics: { model.openTopics() })
         }
     }

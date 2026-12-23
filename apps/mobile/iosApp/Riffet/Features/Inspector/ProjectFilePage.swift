@@ -462,6 +462,7 @@ struct ProjectImagePreview: UIViewRepresentable {
 /// Plain project HTML has no script execution, network resources or navigation privileges.
 private struct InspectorHTMLPreview: UIViewRepresentable {
     let data: Data
+    @Environment(\.palette) private var palette
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
@@ -469,6 +470,11 @@ private struct InspectorHTMLPreview: UIViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let view = WKWebView(frame: .zero, configuration: configuration)
+        let bg = UIColor(palette.bg)
+        view.isOpaque = false
+        view.backgroundColor = bg
+        view.scrollView.backgroundColor = bg
+        view.underPageBackgroundColor = bg
         view.navigationDelegate = context.coordinator
         let policy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'"
         // The trusted policy is parsed before any tag in the untrusted document. Later policies
@@ -477,7 +483,12 @@ private struct InspectorHTMLPreview: UIViewRepresentable {
         view.loadHTMLString(prefix + (String(data: data, encoding: .utf8) ?? ""), baseURL: URL(string: "about:blank"))
         return view
     }
-    func updateUIView(_ view: WKWebView, context: Context) {}
+    func updateUIView(_ view: WKWebView, context: Context) {
+        let bg = UIColor(palette.bg)
+        view.backgroundColor = bg
+        view.scrollView.backgroundColor = bg
+        view.underPageBackgroundColor = bg
+    }
     final class Coordinator: NSObject, WKNavigationDelegate {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             decisionHandler(action.request.url?.scheme == "about" ? .allow : .cancel)

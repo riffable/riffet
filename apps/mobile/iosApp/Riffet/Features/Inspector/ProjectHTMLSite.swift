@@ -10,6 +10,7 @@ struct ProjectHTMLSite: UIViewRepresentable {
     let reload: Int
     let onPage: (String) -> Void
     let failed: (String) -> Void
+    @Environment(\.palette) private var palette
 
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> WKWebView {
@@ -18,6 +19,11 @@ struct ProjectHTMLSite: UIViewRepresentable {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         let view = WKWebView(frame: .zero, configuration: configuration)
+        let bg = UIColor(palette.bg)
+        view.isOpaque = false
+        view.backgroundColor = bg
+        view.scrollView.backgroundColor = bg
+        view.underPageBackgroundColor = bg
         view.navigationDelegate = context.coordinator
         let coordinator = context.coordinator
         coordinator.attach(view, workbench: workbench, projectID: projectID, onPage: onPage, failed: failed)
@@ -26,6 +32,10 @@ struct ProjectHTMLSite: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {
+        let bg = UIColor(palette.bg)
+        view.backgroundColor = bg
+        view.scrollView.backgroundColor = bg
+        view.underPageBackgroundColor = bg
         let coordinator = context.coordinator
         coordinator.onPage = onPage
         coordinator.failed = failed

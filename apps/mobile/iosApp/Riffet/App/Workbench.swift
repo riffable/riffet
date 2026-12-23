@@ -317,6 +317,7 @@ final class Workbench {
         let force = userInitiated || (forceNextHomeList && next.list === store.list.value)
         if force { forceNextHomeList = false }
         guard force || listPresentation !== next else { return }
+        let wasReachable = serverReachable
         if list !== next.list {
             let nextProjects = next.list.projects
             projectRoots = Dictionary(nextProjects.map { ($0.id, $0.cwd) }, uniquingKeysWith: { first, _ in first })
@@ -327,6 +328,9 @@ final class Workbench {
             plugins.syncApprovalServers([""] + linked.filter { !$0.isSelf && $0.usable }.map(\.id))
         }
         listPresentation = next
+        if !wasReachable, serverReachable, backendError != nil, backendErrorTransport {
+            Task { await retryBackendsIfNeeded() }
+        }
         homeListRefresh.submit(immediate: force || homeListPresentation.mustPublish(next: next)) { [weak self] in
             guard let self else { return }
             homeListPresentation = next

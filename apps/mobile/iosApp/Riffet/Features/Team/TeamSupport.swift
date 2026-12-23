@@ -117,7 +117,7 @@ struct MemberBarTitle: View {
             MemberAvatarView(workbench: workbench, member: member, size: 24)
             VStack(spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(member.name).riffetFont(.barTitle).foregroundStyle(palette.fg).lineLimit(1)
+                    Text(member.name).riffetFont(.barTitle).foregroundStyle(palette.fg).lineLimit(1).layoutPriority(1)
                     if let project = workbench.boundProjectName(member) { Text(project).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }
                 }
                 if let status, !status.isEmpty { Text(status).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1) }

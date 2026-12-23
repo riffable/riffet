@@ -97,6 +97,12 @@ extension ConversationTranscriptList.Controller {
     /// Lays a row out again now, in place: a code block was expanded or collapsed, formulas arrived.
     private func relayoutProse(_ id: String) {
         guard active else { return }
+        // Advance applied generation and drop any stale pending job so an in-flight background layout
+        // from before this synchronous relayout cannot overwrite it when it returns to the main queue.
+        let generation = (proseNextGeneration[id] ?? 0) + 1
+        proseNextGeneration[id] = generation
+        proseAppliedGeneration[id] = generation
+        prosePending.removeValue(forKey: id)
         dropProse(id)
         guard let row = rowsByID[id], let path = dataSource.indexPath(for: id),
               let cell = collection.cellForItem(at: path) as? TranscriptProseCell, cell.prose.rowID == id,
@@ -178,33 +184,61 @@ extension ConversationTranscriptList.Controller {
     }
 
     /// `replacing` lays out again rows whose layout is current: what they drew without has arrived.
+    /// Coalesces per row id so fast streaming keeps at most one layout job in flight and one latest pending
+    /// revision, applying each finished layout in order instead of piling up or discarding superseded frames.
     private func queueProse(_ jobs: [(String, TranscriptProseContent, String)], style: TranscriptProseStyle, width: CGFloat, replacing: Bool = false) {
-        let fresh = replacing ? jobs : jobs.filter { !proseQueued.contains($0.2) }
-        guard !fresh.isEmpty else { return }
-        proseQueued.formUnion(fresh.map(\.2))
-        let token = lifetime
+        guard !jobs.isEmpty else { return }
         Self.proseQueue.maxConcurrentOperationCount = IOSTempo.shared.recommendedLayoutConcurrency
+        for (id, content, fingerprint) in jobs {
+            if !replacing {
+                if proseLayouts[id]?.fingerprint == fingerprint { continue }
+                if prosePending[id]?.fingerprint == fingerprint { continue }
+                if proseInFlightFingerprints[id] == fingerprint && prosePending[id] == nil { continue }
+            }
+            let generation = (proseNextGeneration[id] ?? 0) + 1
+            proseNextGeneration[id] = generation
+            let job = PendingProseJob(content: content, fingerprint: fingerprint, style: style, width: width, replacing: replacing, generation: generation)
+            if proseInFlight.contains(id) {
+                prosePending[id] = job
+            } else {
+                startProseJob(id: id, job: job)
+            }
+        }
+    }
+
+    private func startProseJob(id: String, job: PendingProseJob) {
+        proseInFlight.insert(id)
+        proseInFlightFingerprints[id] = job.fingerprint
+        let token = lifetime
         // Fan out prose layouts across the bounded concurrent pool (up to 3 workers on A18 Pro)
         // so initial open and history prepends prepare multiple replies in parallel.
-        for (id, content, fingerprint) in fresh {
-            Self.proseQueue.addOperation { [weak self] in
-                let layout = TranscriptProse.layout(content, width: width, style: style)
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.proseQueued.remove(fingerprint)
-                    guard self.active, self.lifetime == token, let row = self.rowsByID[id], row.prose != nil,
-                          replacing || self.proseLayouts[id]?.fingerprint != fingerprint,
-                          let current = self.currentProseStyle(), self.proseFingerprint(row, width: self.proseWidth, style: current) == fingerprint else { return }
+        Self.proseQueue.addOperation { [weak self] in
+            let layout = TranscriptProse.layout(job.content, width: job.width, style: job.style)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.proseInFlight.remove(id)
+                self.proseInFlightFingerprints.removeValue(forKey: id)
+                let nextPending = self.prosePending.removeValue(forKey: id)
+                guard self.active, self.lifetime == token, let row = self.rowsByID[id], row.prose != nil,
+                      let current = self.currentProseStyle() else { return }
+                let matchesCurrent = self.proseFingerprint(row, width: self.proseWidth, style: current) == job.fingerprint
+                let sameMetrics = Int(self.proseWidth) == Int(job.width) && current.key == job.style.key
+                let newer = job.generation > (self.proseAppliedGeneration[id] ?? 0)
+                if sameMetrics && newer && (matchesCurrent || nextPending != nil) && (job.replacing || self.proseLayouts[id]?.fingerprint != job.fingerprint) {
                     let shownHeight = self.layout.knownHeight(id)?.height
-                    self.storeProse(id, fingerprint: fingerprint, layout: layout)
+                    self.proseAppliedGeneration[id] = job.generation
+                    self.storeProse(id, fingerprint: job.fingerprint, layout: layout)
                     if let path = self.dataSource.indexPath(for: id) {
                         if let cell = self.collection.cellForItem(at: path) as? TranscriptProseCell {
                             cell.prose.apply(layout, row: id, highlight: row.prose?.highlight, palette: self.hostingEnvironment.values.palette)
                             self.updateVisibleProse(cell)
-                            self.proseShown(id, layout)
+                            if matchesCurrent { self.proseShown(id, layout) }
                         }
                         if shownHeight.map({ abs($0 - layout.height) > 0.5 }) ?? true { self.contentHeightChanged(id, layout.height) }
                     }
+                }
+                if let nextPending {
+                    self.startProseJob(id: id, job: nextPending)
                 }
             }
         }

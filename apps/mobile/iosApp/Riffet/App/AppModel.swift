@@ -132,14 +132,25 @@ final class AppModel {
             return true
         } catch {
             let message = error.riffetMessage
-            needsNetworkSettings = message.contains("Denied over") || message.contains("Local network prohibited")
+            needsNetworkSettings = Self.isNetworkSettingsError(message)
             self.error = Self.connectionMessage(message)
             return false
         }
     }
+    static func isNetworkSettingsError(_ message: String) -> Bool {
+        message.contains("Local network prohibited")
+            || message.contains("Denied over Wi-Fi")
+            || message.contains("Denied over cellular")
+    }
     static func connectionMessage(_ message: String) -> String {
-        if message.contains("Denied over") || message.contains("Local network prohibited") {
-            return String(localized: "系统阻止了 Riffet 使用网络。请在系统设置中允许无线数据和本地网络，再重试连接。", bundle: .riffet)
+        if message.contains("Local network prohibited") {
+            return String(localized: "未允许 Riffet 访问本地网络。请在系统设置中打开「本地网络」，再重试连接。", bundle: .riffet)
+        }
+        if message.contains("Denied over Wi-Fi") {
+            return String(localized: "无法通过无线局域网连接。请检查网络连接，或确认系统设置中已允许 Riffet 使用无线数据。", bundle: .riffet)
+        }
+        if message.contains("Denied over cellular") {
+            return String(localized: "无法连接网络。请连接无线局域网，或在系统设置中允许 Riffet 使用蜂窝数据后再试。", bundle: .riffet)
         }
         if message.contains("NSURLErrorDomain") {
             if message.contains("Code=-1009") { return String(localized: "iPhone 当前没有可用的网络。请检查网络连接，再重试。", bundle: .riffet) }

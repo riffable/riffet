@@ -11516,12 +11516,32 @@
         }
       }
     },
-    "系统阻止了 Riffet 使用网络。请在系统设置中允许无线数据和本地网络，再重试连接。" : {
+    "未允许 Riffet 访问本地网络。请在系统设置中打开「本地网络」，再重试连接。" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The system blocked Riffet from using the network. Allow cellular data and local network access in Settings, then try again."
+            "value" : "Riffet isn't allowed to access the local network. Enable Local Network in Settings, then try again."
+          }
+        }
+      }
+    },
+    "无法通过无线局域网连接。请检查网络连接，或确认系统设置中已允许 Riffet 使用无线数据。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to connect over Wi-Fi. Check your network connection, or make sure Wireless Data is allowed for Riffet in Settings."
+          }
+        }
+      }
+    },
+    "无法连接网络。请连接无线局域网，或在系统设置中允许 Riffet 使用蜂窝数据后再试。" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to connect to the network. Connect to Wi-Fi, or allow cellular data for Riffet in Settings, then try again."
           }
         }
       }

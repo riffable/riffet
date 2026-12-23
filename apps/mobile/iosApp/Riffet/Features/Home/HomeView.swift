@@ -97,7 +97,7 @@ struct RiffetRootView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = PadLayout(width: geometry.size.width, height: geometry.size.height, previousWidth: previousWidth, inspectorRequested: pad.inspectorOpen, windowed: windowed)
+            let layout = PadLayout(width: geometry.size.width, height: geometry.size.height, previousWidth: previousWidth, inspectorRequested: pad.inspectorOpen, windowed: windowed, isPad: UIDevice.current.userInterfaceIdiom == .pad)
             let floating = layout.isTablet && !layout.sidebarDocked && pad.sidebarOpen && layout.width >= previousWidth
             @Bindable var pad = pad
             tabs
@@ -202,6 +202,7 @@ struct RiffetRootView: View {
                             )
                             .navigationDestination(for: MobileRoute.self) { destination($0) }
                         }
+                        .riffetToastHost()
                     }
                 }
         }

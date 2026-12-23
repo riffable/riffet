@@ -476,6 +476,7 @@ struct ServerPickerSheet: View {
                                     .riffetFont(.body)
                                     .foregroundStyle(item.usable ? palette.fg : palette.fg3)
                                     .lineLimit(1)
+                                    .layoutPriority(1)
                                 if item.reason == nil, !item.subtitle.isEmpty {
                                     Text(item.subtitle)
                                         .riffetFont(.caption)
@@ -485,7 +486,7 @@ struct ServerPickerSheet: View {
                             }
                             Spacer(minLength: 8)
                             if let reason = item.reason {
-                                Text(reason).riffetFont(.caption).foregroundStyle(palette.fg3)
+                                Text(reason).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(2).multilineTextAlignment(.trailing)
                             } else if item.id == selectedID {
                                 Image(systemName: "checkmark").riffetFont(.label, weight: .semibold).foregroundStyle(palette.accent)
                             } else {
