@@ -161,7 +161,7 @@ describe('screen tools (T1)', () => {
       const waitChange = { action: 'wait_change', target: { resourceId: 'status' }, timeoutMs: 2000 };
       const batch = {
         ...CONDITIONAL_BATCH,
-        steps: [{ ...type, guard }, { ...wait, action: 'tap_when', guard }, waitChange],
+        steps: [{ ...type, guard }, { ...wait, action: 'tap_when', guard: { resourceId: 'input', label: '' } }, waitChange],
       };
       const phone = await booted.device(CONDITIONAL, () => ({
         snapshotId: 's2', observation: { snapshotId: 's2' },
@@ -195,6 +195,9 @@ describe('screen tools (T1)', () => {
         withSteps({ ...waitChange, target: { resourceId: ' ' } }),
         { ...withSteps({ ...type, guard }), observe: undefined },
         withSteps({ ...type, guard: { resourceId: 'status' } }),
+        withSteps({ ...type, guard: { ...guard, label: '' } }),
+        withSteps({ ...tapWhen, guard: { ...guard, label: ' ' } }, wait),
+        withSteps({ ...tapWhen, guard: { label: '' } }, wait),
         withSteps({ ...type, guard: { ...guard, ref: '@e1' } }),
         withSteps({ ...wait, guard }),
         withSteps({ ...tap, guard }, wait),

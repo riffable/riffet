@@ -389,14 +389,14 @@ try {
   await server.app.listen({ host: '127.0.0.1', port: 0 });
   const address = server.app.server.address();
   if (!address || typeof address === 'string') throw Error('Missing TCP port');
-  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
+  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | task <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
   for await (const line of input) {
     const [name, mode = 'batch', ...args] = line.trim().split(/\s+/);
     const [n = '5'] = args;
     const previous = pendingRoute;
     pendingRoute = undefined;
     if (name === 'quit') break;
-    if (name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
+    if (name === 'task' || name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
       const controller = new AbortController();
       currentTask = controller;
       const stop = () => controller.abort();
@@ -404,11 +404,17 @@ try {
       const cwd = await mkdtemp(join(tmpdir(), 'riffet-vision-'));
       try {
         await connect();
+        if ((name === 'task' || name === 'transfer') && !phones()[0]?.capabilities.includes('screen.act.conditional')) {
+          throw Error('This probe needs Android conditional actions');
+        }
         const scope = {
           devices: createPluginDevicesHost(server), sessionId: binding!.sessionId, deviceId: binding!.id,
           cwd, signal: controller.signal,
         };
-        if (name === 'transfer') {
+        if (name === 'task') {
+          const { runAndroidTask } = await import('./probe-android-task.js');
+          console.log(JSON.stringify(await runAndroidTask({ ...scope, request, model: mode, goal: args.join(' ') })));
+        } else if (name === 'transfer') {
           const [count, model = ''] = args;
           if ((mode !== 'local' && mode !== 'cold' && mode !== 'warm') || (mode !== 'local' && !model)) {
             throw Error('Expected transfer local|cold|warm <2..9> [model]');

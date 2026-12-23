@@ -76,7 +76,9 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
         val guard = item["guard"]?.let {
             require(it is JsonObject && it.keys == setOf("resourceId", "label"))
             val watched = origin.observedControl(requireNotNull(it.stringField("resourceId", DEVICE_BUDGET_SCREEN_TARGET_CHARS)))
-            require(watched.fullLabel() == requireNotNull(it.stringField("label", DEVICE_BUDGET_SCREEN_TARGET_CHARS)))
+            val expected = if (tap && it["label"] == JsonPrimitive("")) "" else
+                requireNotNull(it.stringField("label", DEVICE_BUDGET_SCREEN_TARGET_CHARS))
+            require(watched.guardLabel() == expected)
             ScreenGuard(watched)
         }
         val label = target.stringField("label", DEVICE_BUDGET_SCREEN_TARGET_CHARS)
@@ -102,6 +104,10 @@ private fun fullLabel(text: CharSequence?, description: CharSequence?, showingHi
 
 private fun ScreenElement.fullLabel() = fullLabel(node.text, node.desc, node.showingHint)
 
+// Normalization drops whitespace and hints. Neither proves that a control is empty.
+private fun ScreenElement.guardLabel() =
+    if (node.text.isNullOrEmpty() && node.desc.isNullOrEmpty()) "" else fullLabel()
+
 /** Bind the plan to the caller's observation before the first side effect. */
 private fun ScreenSnapshot.observedControl(id: String): ScreenElement {
     val window = checkedWindow(requireNotNull(foreground))
@@ -114,7 +120,7 @@ internal class ScreenGuard(private val seen: ScreenElement) {
     fun check(screen: ScreenSnapshot): ScreenElement {
         val window = screen.checkedWindow(requireNotNull(seen.packageName))
         val current = screen.elements.singleOrNull { it.windowId == window && it.resourceId == seen.resourceId }
-        if (current == null || current.secret || current.key != seen.key || current.fullLabel() != seen.label) changed()
+        if (current == null || current.secret || current.key != seen.key || current.guardLabel() != seen.label) changed()
         return current
     }
 

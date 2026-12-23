@@ -52,10 +52,14 @@ function start({ model, cwd, instructions, outputSchema, effort }: VisionOptions
     }
   });
   return {
-    async decide(path: string, prompt: string, signal: AbortSignal) {
+    async decide(path: string | null, prompt: string, signal: AbortSignal) {
       signal.throwIfAborted();
-      const data = await readFile(path, { signal });
-      const media_type = data[0] === 0x89 ? 'image/png' : 'image/jpeg';
+      const content: object[] = [{ type: 'text', text: prompt }];
+      if (path !== null) {
+        const data = await readFile(path, { signal });
+        const media_type = data[0] === 0x89 ? 'image/png' : 'image/jpeg';
+        content.push({ type: 'image', source: { type: 'base64', media_type, data: data.toString('base64') } });
+      }
       signal.throwIfAborted();
       if (active || stopped) throw Error('Claude vision session unavailable');
       const cancel = () => { void close(); };
@@ -63,10 +67,7 @@ function start({ model, cwd, instructions, outputSchema, effort }: VisionOptions
       try {
         return await new Promise<string>((resolve, reject) => {
           active = { resolve, reject };
-          child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: [
-            { type: 'text', text: prompt },
-            { type: 'image', source: { type: 'base64', media_type, data: data.toString('base64') } },
-          ] } }) + '\n');
+          child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
         });
       } finally { signal.removeEventListener('abort', cancel); }
     },
@@ -77,7 +78,7 @@ function start({ model, cwd, instructions, outputSchema, effort }: VisionOptions
 export function openClaudeVisionModel(options: VisionOptions): VisionSession {
   let session: ReturnType<typeof start> | undefined = start(options);
   return {
-    async decide(path: string, prompt: string, signal: AbortSignal) {
+    async decide(path: string | null, prompt: string, signal: AbortSignal) {
       signal.throwIfAborted();
       const current = session ??= start(options);
       try { return await current.decide(path, prompt, signal); }

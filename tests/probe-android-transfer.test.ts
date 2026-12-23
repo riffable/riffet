@@ -4,7 +4,7 @@ import { openVisionModel } from '../scripts/probe-android-model.js';
 
 vi.mock('../scripts/probe-android-model.js', () => ({ openVisionModel: vi.fn() }));
 
-it.each(['complete', 'changed', 'occupied', 'wrong-device', 'launch-failed', 'partial', 'mismatch'])(
+it.each(['complete', 'changed', 'occupied', 'wrong-device', 'launch-failed', 'partial', 'mismatch', 'replaced'])(
   'binds the source, fresh keypad and proof to one device (%s)', async scenario => {
     const source = 'com.android.settings';
     const target = 'com.darkempire78.opencalculator';
@@ -52,14 +52,16 @@ it.each(['complete', 'changed', 'occupied', 'wrong-device', 'launch-failed', 'pa
             node('resultDisplay', acts ? scenario === 'mismatch' ? '31' : '30' : ''),
             ...[...'10×3'].map(key => node('key' + key, key, 0, true))];
         return { structuredContent: { device, result: {
-          package: pkg, snapshotId: String(reads), windows: [{ active: true, type: 'app', package: pkg, nodes }],
+          package: pkg, snapshotId: String(reads), windows: [{
+            id: scenario === 'replaced' && acts ? 2 : 1, active: true, type: 'app', package: pkg, nodes,
+          }],
         } } };
       },
     });
     if (scenario === 'complete') await expect(run).resolves.toMatchObject({ formula: '10×3', result: '30' });
     else await expect(run).rejects.toThrow();
     expect(launches).toBe(['changed', 'wrong-device'].includes(scenario) ? 0 : 1);
-    expect(acts).toBe(['complete', 'partial', 'mismatch'].includes(scenario) ? 1 : 0);
+    expect(acts).toBe(['complete', 'partial', 'mismatch', 'replaced'].includes(scenario) ? 1 : 0);
     if (scenario === 'changed') expect(close).toHaveBeenCalledOnce();
   },
 );

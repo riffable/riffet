@@ -11,7 +11,7 @@ export interface VisionOptions {
 }
 
 export interface VisionSession {
-  decide(path: string, prompt: string, signal: AbortSignal): Promise<string>;
+  decide(path: string | null, prompt: string, signal: AbortSignal): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -71,7 +71,7 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
     });
     threadId = thread.id;
     let previous = Promise.resolve();
-    async function run(path: string, prompt: string, signal: AbortSignal) {
+    async function run(path: string | null, prompt: string, signal: AbortSignal) {
       signal.throwIfAborted();
       const done = new Promise<string>((finish, fail) => { active = { text: '', finish, fail }; });
       void done.catch(() => {}); // A notification may arrive before turn/start resolves.
@@ -89,7 +89,7 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
       try {
         const started = await transport.request<{ turn: { id: string } }>('turn/start', {
           threadId, model, outputSchema: options.outputSchema, effort: options.effort ?? 'low', sandboxPolicy: { type: 'readOnly', networkAccess: false },
-          input: [{ type: 'text', text: prompt, text_elements: [] }, { type: 'localImage', path }],
+          input: [{ type: 'text', text: prompt, text_elements: [] }, ...(path === null ? [] : [{ type: 'localImage', path }])],
         });
         acknowledged = started.turn.id;
         if (!acknowledged || !active || (active.id && active.id !== acknowledged)) {
@@ -107,7 +107,7 @@ export async function openVisionModel(options: VisionOptions): Promise<VisionSes
       }
     }
     return {
-      decide(path: string, prompt: string, signal: AbortSignal) {
+      decide(path: string | null, prompt: string, signal: AbortSignal) {
         const task = previous.then(() => run(path, prompt, signal));
         previous = task.then(() => {}, () => {});
         return task;

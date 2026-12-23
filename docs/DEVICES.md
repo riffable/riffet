@@ -258,6 +258,7 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 - **Android 主屏条件批次**。同一个 `device_act` 带最近一次观察的 `snapshotId`。可用一次 `tap(ref)` 开头，随后只能是 `wait_for`、`tap_when`、`type_when` 或 `wait_change`，整批最多 20 步。`target` 按已知的 `resourceId` 或控件标签 `label` 精确匹配，可加 `focused: true`。每步 `timeoutMs` 默认 3000，范围 1–10000。
   - `wait_change` 只放在批末，要求 `observe: true` 和 `target: {resourceId}`。资源 ID 在最近观察的活动窗口中必须唯一。手机等这个窗口内该 ID 的文字或描述变成不同的非空标签，再返回观察。
   - `tap_when` 和 `type_when` 可以带 `guard: {resourceId, label}`，要求 `observe: true`。两项都取自最近观察中唯一的控件。等待时和提交前都核对。控件消失、重复或标签变化时返回 `GUARD_CHANGED`，从返回的观察重新决定；若观察被屏蔽则先处理限制。前面已完成的步骤不回滚。
+  - 仅 `tap_when` 的 `guard.label` 可以传空字符串 `""`，要求原观察和点击前的控件文本与描述都为空。空格不算空，旧版手机会在执行前拒绝该批次。
   - `tap_when` 等待唯一、启用、可点击的控件，重新核对后点击一次，沿用点击的风险判断和确认。后面必须有条件步骤。控件点击失败时停止。
   - 已知输入框需要触摸才能聚焦时，开头的 `tap(ref)` 可指定 `method: "gesture"`，紧接的 `type_when` 必须指向同一个资源 ID。手机复核输入框、位置和遮挡后点击中心一次。
   - `wait_for` 等待唯一目标出现，`type_when` 要求 `resourceId` 和 `text`，只向已聚焦、可编辑、启用的非密码框写入，回读一致才继续。条件批次不接受坐标和自动提交。

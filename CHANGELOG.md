@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Android, an Agent can check that a field is still empty before tapping a button.
 - On Android, Agents can wait for a specific value to change. They can also check a screen region for changes before tapping or dragging, even when the app exposes no control labels.
 - On Web, Mac, iOS, and Android, use × under a pending follow-up to cancel it. Web also removes the repeated follow-up label while a tool is running.
 - On iPhone, new sessions keep drafts by project, Team opens on the current member, and session search includes cached messages. Long-press a session to preview it, or jump back to pending approvals while reading. Settings groups servers, team and inbox together.

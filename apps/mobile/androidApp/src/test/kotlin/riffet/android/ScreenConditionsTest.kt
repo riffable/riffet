@@ -109,6 +109,31 @@ class ScreenConditionsTest {
     }
 
     @Test
+    fun anEmptyTapGuardRequiresAUniqueEmptyControlAtObservationAndBeforeTheTap() {
+        val steps = """{"action":"tap_when","target":{"label":"1"},"guard":{"resourceId":"query","label":""}},
+            {"action":"wait_for","target":{"label":"1"}}"""
+        val origin = screen(window(root = field))
+        val guard = requireNotNull(decode(origin, steps).first().guard)
+        guard.check(screen(window(root = field.copy(text = ""))))
+        for (node in listOf(
+            field.copy(text = "7"), field.copy(text = " "), field.copy(desc = "7"),
+            field.copy(text = "hint", showingHint = true), field.copy(password = true),
+            field.copy(children = listOf(field)), field.copy(resourceId = "other"),
+        )) {
+            val changed = screen(window(root = node))
+            assertFailsWith<IllegalArgumentException> { decode(changed, steps) }
+            assertEquals("GUARD_CHANGED", assertFailsWith<ConditionFailure> { guard.check(changed) }.code)
+        }
+        val inactive = screen(window(active = false, root = field))
+        assertFailsWith<ConditionFailure> { decode(inactive, steps) }
+        assertFailsWith<ConditionFailure> { guard.check(inactive) }
+        assertFailsWith<IllegalArgumentException> { decode(origin, steps.replace("\"\"", "\" \"")) }
+        assertFailsWith<IllegalArgumentException> {
+            decode(origin, """{"action":"type_when","target":{"resourceId":"query"},"text":"1","guard":{"resourceId":"query","label":""}}""")
+        }
+    }
+
+    @Test
     fun delayedTouchMatchesItsOwnClickExactlyOnce() {
         val clicks = NodeClicks()
         clicks.record(100, 255)

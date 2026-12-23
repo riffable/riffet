@@ -138,6 +138,7 @@ function conditionalStep(input: Record<string, unknown>, index: number, batch: R
     const guard = objectAt(input.guard, `${at}.guard`);
     checkFields(guard, `${at}.guard`, ['resourceId', 'label']);
     for (const field of ['resourceId', 'label'] as const) {
+      if (action === 'tap_when' && field === 'label' && guard.label === '') continue;
       if (!str(guard[field], `${at}.guard.${field}`, DEVICE_BUDGET.screenTargetChars)?.trim()) {
         throw invalid(`${at}.guard.${field} is required and must not be blank`);
       }
@@ -189,7 +190,12 @@ const CONDITIONAL_STEP_SCHEMAS = CONDITIONAL_ACTIONS.map(action => ({
       guard: {
         type: 'object', additionalProperties: false, required: ['resourceId', 'label'],
         description: 'Exact resourceId and label from the latest observation. Requires observe: true. Reassess from the returned observation on GUARD_CHANGED.',
-        properties: { resourceId: TARGET_PROPERTIES.resourceId, label: TARGET_PROPERTIES.label },
+        properties: {
+          resourceId: TARGET_PROPERTIES.resourceId,
+          label: action === 'tap_when'
+            ? { ...TARGET_PROPERTIES.label, minLength: 0, description: 'Exact visible label. Use "" to require empty text and description.' }
+            : TARGET_PROPERTIES.label,
+        },
       },
     } : {}),
     ...(action === 'type_when' ? { text: { type: 'string', maxLength: TYPE_CHARS } } : {}),

@@ -33,6 +33,8 @@ verify:
 
 ## 排障
 
+- Android 计算器探针在减号后停止时，先核对按键标签和输入框里的实际字符。OpenCalc 键帽是“−”，算式里是“-”。两处分别精确匹配，部分执行的按键批次不能重放。
+
 - `gen-i18n.ts#collectErrorSites` 对新增静态错误码要求中英文齐备。历史缺项补译后用 `pnpm gen:i18n` 缩减基线，不能把新码加入例外。
 
 - `pnpm build:prose --android --check` 检查各 ABI 已放入打包目录的 JNI 库内嵌哈希。无库或存在旧库时退出码为 1。
