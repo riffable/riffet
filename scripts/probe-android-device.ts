@@ -4,12 +4,13 @@ export const settings = 'com.android.settings';
 export const calculator = 'com.darkempire78.opencalculator';
 
 interface ScreenNode {
-  desc?: string; editable?: boolean; scrollable?: boolean; checked?: boolean;
+  role?: string; desc?: string; editable?: boolean; scrollable?: boolean; checked?: boolean;
   ref?: string; in?: string;
   resourceId?: string; text?: string; clickable?: boolean; disabled?: boolean; secret?: boolean;
   bounds: [number, number, number, number];
 }
 interface Screen {
+  observation?: Screen; base?: string; diff?: unknown;
   package?: string; snapshotId?: string; foreground?: boolean; stoppedAt?: number;
   windows?: { id?: number; title?: string; type: string; package?: string; active?: boolean; nodes: ScreenNode[] }[];
   steps?: { ok: boolean; stable?: boolean; code?: string }[];
@@ -38,7 +39,10 @@ function activeWindow(screen: Screen, pkg: string) {
   if (screen.package !== pkg || !screen.snapshotId) throw new DeviceStop('SCREEN_CHANGED', 'Wrong foreground or missing snapshot');
   const window = one((screen.windows ?? []).filter(w => w.active && w.type === 'app' && w.package === pkg));
   if (!Number.isInteger(window.id)) throw new DeviceStop('MISSING_REFERENCE', 'Missing window identity');
-  return { id: window.id, title: window.title, nodes: window.nodes.filter(n => !n.disabled && !n.secret) };
+  // Filtering a sensitive child must not turn its parent into an apparently safe menu row.
+  const blocked = new Set(window.nodes.filter(n => n.in && (n.disabled || n.secret)).map(n => n.in));
+  const nodes = window.nodes.filter(n => !n.disabled && !n.secret && !blocked.has(n.ref));
+  return { id: window.id, title: window.title, nodes };
 }
 
 // OpenCalc displays the minus key as U+2212, but appends ASCII "-" to the expression.
@@ -102,11 +106,20 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
     return { first: await observe(pkg), launched: true };
   }
 
-  async function navigate(snapshotId: string, step: NavigationStep) {
+  async function navigate(pkg: string, snapshotId: string, step: NavigationStep) {
     const receipt = await call('device_act', { snapshotId, steps: [step], observe: true });
     if (receipt.steps?.length !== 1 || !receipt.steps[0]?.ok) {
       throw new DeviceStop('INCOMPLETE_BATCH', 'Missing navigation receipt');
     }
+    const next = receipt.observation;
+    if (receipt.package !== pkg || next?.package !== pkg || !next.snapshotId || next.snapshotId === snapshotId ||
+        next.snapshotId !== receipt.snapshotId) {
+      throw new DeviceStop('SCREEN_CHANGED', 'Missing or inconsistent navigation observation');
+    }
+    // A delta omits window metadata and ordering. Read a complete page without replaying the action.
+    if (next.diff && next.base === snapshotId && !next.windows) return observe(pkg);
+    if (next.diff || next.base !== undefined) throw new DeviceStop('SCREEN_CHANGED', 'Unexpected observation base');
+    return page(pkg, next);
   }
 
   async function observeSettings() {
