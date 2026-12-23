@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useMemo, type ReactNode }
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
+import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert, IconX } from '@/components/icons';
 import type { AgentMember, CapturedSessionReference, NativeBackendId, NativeRunRecovery, Run, RunMetrics } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
@@ -224,8 +224,11 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
   const resources = useTranscriptResources();
   const taskOutcome = run ? nativeTaskOutcome(run) : undefined;
   const status = run ? nativeDeliveryStatus(run, stopShown, hasTurnOutput) : '';
-  const indicatorOwnsSend = progressShown && status !== 'steer_fallback' && !isSteerRun(run) && isInFlight(run);
+  const steer = isSteerRun(run);
+  const indicatorOwnsSend = progressShown && status !== 'steer_fallback' && !steer && isInFlight(run);
   const delivery = !taskOutcome && !failureShown && !indicatorOwnsSend ? nativeDeliveryLabel(status) : '';
+  const steerDelivery = steer && status === 'waiting_boundary' ? delivery : '';
+  const cancelLabel = runAllows(run, 'cancel') && (steer ? t`取消补充` : t`取消发送`);
   const rest = useRestReveal();
   // A message that is nothing but a quote stays as it was written: there would be no bubble to hang the chip from.
   const quoted = useMemo(() => {
@@ -307,13 +310,22 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           )}
           {branch && <span className="font-mono text-fg-4">{branch}</span>}
           {!peerSender && from && <span className="inline-flex items-center gap-1"><IconBot aria-hidden className="size-3" />{from === 'coordinator' ? <Trans>主对话</Trans> : <Trans>另一个 Agent</Trans>}</span>}
-          {isSteerRun(run) && <span className="inline-flex items-center gap-1"><IconCornerUpRight aria-hidden className="size-3" /><Trans>补充</Trans></span>}
-          {delivery && !sendFailure && (deliveryError ? <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'inline-flex items-center gap-0.5 text-fg-3 hover:text-fg')}>{delivery}<IconChevronRight aria-hidden className={cn('size-3 transition-transform', errorOpen && 'rotate-90')} /></button> : <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{delivery}</span>)}
+          {steer && <span className="inline-flex min-w-0 items-center gap-1">
+            <IconCornerUpRight aria-hidden className="size-3 shrink-0" />
+            {steerDelivery ? <span role="status" className="[overflow-wrap:anywhere]">{steerDelivery}</span> : <Trans>补充</Trans>}
+          </span>}
+          {delivery && !steerDelivery && !sendFailure && (deliveryError ? <button type="button" aria-expanded={errorOpen} onClick={() => setErrorOpen(!errorOpen)} className={cn(statusAction, 'inline-flex items-center gap-0.5 text-fg-3 hover:text-fg')}>{delivery}<IconChevronRight aria-hidden className={cn('size-3 transition-transform', errorOpen && 'rotate-90')} /></button> : <span role="status" className="min-w-0 [overflow-wrap:anywhere]">{delivery}</span>)}
           {!taskOutcome && openTerminal}
           {!sendFailure && retry}
           {!taskOutcome && needsCheck && run && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {!taskOutcome && continueAction}
-          {run && runAllows(run, 'cancel') && onCancelNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCancelNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-danger disabled:opacity-50')}><Trans>取消</Trans></button>}
+          {run && cancelLabel && onCancelNativeRun && (
+            <Tip label={cancelLabel}>
+              <Button variant="quiet" size="xs" className="px-1.5 no-hover:size-11 no-hover:px-0" aria-label={cancelLabel} busy={runActionPending} onClick={() => onCancelNativeRun(run)}>
+                <IconX className="size-3.5" />
+              </Button>
+            </Tip>
+          )}
           {!sendFailure && restore}
           {metaSlot}
           {time && !sending && <time dateTime={time} className="shrink-0 tabular-nums">{formatDateTime(time)}</time>}

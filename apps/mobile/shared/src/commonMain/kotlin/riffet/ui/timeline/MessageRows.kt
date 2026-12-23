@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import riffet.ui.focus.SelectableText
 import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
+import riffet.core.canCancel
 import riffet.core.isInFlight
 import riffet.core.isSteer
 import riffet.core.timelineItemTime
@@ -206,7 +207,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
             if (sendFailure == null && recoverableRun != null && restore != null) {
                 MessageMenuButton(shownText, onRestore = { restore(recoverableRun) })
             } else {
-                CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message))
+                CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message), size = designMetrics.inlineControlHeight)
             }
             val showDelivery = delivery != null && sendFailure == null
             if (showDelivery || time != null || item.from != null) {
@@ -269,6 +270,15 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                 if (showTime) {
                     Text(text = time, style = type.caption, color = colors.fg3, softWrap = false)
                 }
+            }
+            if (messageRun != null && messageRun.isSteer() && messageRun.canCancel() && controlStore != null) {
+                val sendState by controlStore.sendState.collectAsState()
+                IconAction(
+                    icon = RiffetIcons.Close,
+                    label = stringResource(Res.string.timeline_cancel_steer),
+                    size = designMetrics.inlineControlHeight,
+                    enabled = controlConnection is riffet.ui.state.RiffetConnectionState.Live && messageRun.id !in sendState.pendingRunIds,
+                ) { scope.launch { controlStore.cancelRun(messageRun) } }
             }
         }
         if (sendFailure != null) {

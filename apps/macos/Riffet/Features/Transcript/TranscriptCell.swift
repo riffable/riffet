@@ -310,8 +310,12 @@ final class TranscriptCell: NSView, FragmentHost {
     }
 
     private func enrichedFooter(_ spec: FooterSpec) -> FooterSpec {
-        guard !spec.trailing, spec.clock == nil else { return spec }
         var enriched = spec
+        if let run = spec.cancellableSteer {
+            if controller?.actions.cancelSteer == nil { enriched.cancellableSteer = nil }
+            enriched.cancelPending = controller?.pendingRunIds.contains(run.id) == true
+        }
+        guard !spec.trailing, spec.clock == nil else { return enriched }
         if enriched.tokens == nil { enriched.tokens = controller?.footerTokens(for: key) }
         if enriched.model == nil { enriched.model = controller?.footerModelLabel(for: spec.turnRunId) }
         return enriched

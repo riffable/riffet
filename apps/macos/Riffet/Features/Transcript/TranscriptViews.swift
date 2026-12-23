@@ -720,6 +720,7 @@ final class FooterView: FragmentView {
         let shown = alphaValue > 0
         copy.isHidden = !shown || spec?.copy.isEmpty != false || leadsWithMore
         more.isHidden = !shown || !showsMore
+        cancel?.isHidden = !shown || spec?.cancellableSteer == nil
     }
 
     /// The pieces are placed from the width (a trailing footer from its right edge), and the layer
@@ -731,6 +732,26 @@ final class FooterView: FragmentView {
     }
     private var clockText: String?
     private let copy = CopyIcon.make()
+    private var cancel: IconButton?
+
+    private func configureCancel(_ spec: FooterSpec) {
+        guard spec.cancellableSteer != nil else { return }
+        if cancel == nil {
+            let button = IconButton()
+            button.symbol = "xmark"
+            button.help = String(localized: "取消补充")
+            button.onClick = { [weak self] in
+                guard let self, let spec = self.spec, !spec.cancelPending, let run = spec.cancellableSteer else { return }
+                self.host?.perform(.cancelSteer(run))
+            }
+            addSubview(button)
+            cancel = button
+        }
+        cancel?.host = host
+        cancel?.alphaValue = spec.cancelPending ? 0.5 : 1
+        cancel?.setAccessibilityEnabled(!spec.cancelPending)
+    }
+
     /// The row's menu (the same as its right-click menu), next to copy.
     private let more = IconButton(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
     /// The answer can be saved (收藏回复) or exported (导出为图片): the "more" button shows the row's menu.
@@ -781,16 +802,17 @@ final class FooterView: FragmentView {
            current.tokens?.label == spec.tokens?.label, current.tokens?.estimated == spec.tokens?.estimated,
            current.copy == spec.copy, current.trailing == spec.trailing,
            current.speed?.label == spec.speed?.label, current.status?.0 == spec.status?.0, current.status?.1 === spec.status?.1, current.statusSymbol == spec.statusSymbol,
+           current.cancellableSteer?.id == spec.cancellableSteer?.id, current.cancelPending == spec.cancelPending,
            current.turnRunId == spec.turnRunId, current.keepsShown == spec.keepsShown, current.source == spec.source {
             self.spec = spec
             tick()
             return
         }
         self.spec = spec
+        configureCancel(spec)
         updateVisibility()
         copy.host = host
         more.host = host
-        updateButtons()
         tick()
         needsLayout = true
         needsDisplay = true
@@ -816,11 +838,11 @@ final class FooterView: FragmentView {
         needsDisplay = true
     }
 
-    private func pieces() -> [(NSAttributedString, String?)] {
+    private func pieces() -> [(NSAttributedString, IconButton?)] {
         guard let spec, let style = host?.style else { return [] }
         let font = NSFont.riffetDigits(size: style.s(11))
         let labelFont = style.font(11)
-        var result: [(NSAttributedString, String?)] = []
+        var result: [(NSAttributedString, IconButton?)] = []
         // A leading glyph and a label in one colour: the sender, then the delivery status.
         func labelled(_ text: String, symbol: String?, color: NSColor) -> NSAttributedString {
             let label = NSMutableAttributedString(string: "")
@@ -834,25 +856,26 @@ final class FooterView: FragmentView {
             label.append(NSAttributedString(string: text, attributes: [.font: labelFont, .foregroundColor: color]))
             return label
         }
-        if let source = spec.source { result.append((labelled(source, symbol: "person.crop.square", color: style.color(\.fg3)), "source")) }
-        if let status = spec.status { result.append((labelled(status.0, symbol: spec.statusSymbol, color: status.1), "status")) }
+        if let source = spec.source { result.append((labelled(source, symbol: "person.crop.square", color: style.color(\.fg3)), nil)) }
+        if let status = spec.status { result.append((labelled(status.0, symbol: spec.statusSymbol, color: status.1), nil)) }
         if let time = formatDateTime(value: spec.time) {
-            result.append((NSAttributedString(string: time, attributes: [.font: font, .foregroundColor: style.color(\.fg3)]), "time"))
+            result.append((NSAttributedString(string: time, attributes: [.font: font, .foregroundColor: style.color(\.fg3)]), nil))
         }
         if let model = spec.model, !model.isEmpty {
-            result.append((NSAttributedString(string: model, attributes: [.font: labelFont, .foregroundColor: style.color(\.fg3)]), "model"))
+            result.append((NSAttributedString(string: model, attributes: [.font: labelFont, .foregroundColor: style.color(\.fg3)]), nil))
         }
-        if let clockText { result.append((NSAttributedString(string: clockText, attributes: [.font: font, .foregroundColor: style.color(\.fg3)]), "stats")) }
+        if let clockText { result.append((NSAttributedString(string: clockText, attributes: [.font: font, .foregroundColor: style.color(\.fg3)]), nil)) }
         // A provider's own count reads as the time does; an estimate (~) a step quieter.
         if let tokens = spec.tokens {
-            result.append((NSAttributedString(string: tokens.label, attributes: [.font: font, .foregroundColor: style.color(tokens.estimated ? \.fg4 : \.fg3)]), "tokens"))
+            result.append((NSAttributedString(string: tokens.label, attributes: [.font: font, .foregroundColor: style.color(tokens.estimated ? \.fg4 : \.fg3)]), nil))
         }
-        if let speed = spec.speed { result.append((NSAttributedString(string: speed.label, attributes: [.font: font, .foregroundColor: style.color(speed.estimated ? \.fg4 : \.fg3)]), "speed")) }
+        if let speed = spec.speed { result.append((NSAttributedString(string: speed.label, attributes: [.font: font, .foregroundColor: style.color(speed.estimated ? \.fg4 : \.fg3)]), nil)) }
         if leadsWithMore {
-            if showsMore { result.insert((NSAttributedString(string: "\u{FFFC}"), "more"), at: 0) }
+            if showsMore { result.insert((NSAttributedString(string: ""), more), at: 0) }
         } else {
-            if !spec.copy.isEmpty { result.append((NSAttributedString(string: "\u{FFFC}"), "copy")) }
-            if hasMore { result.append((NSAttributedString(string: "\u{FFFC}"), "more")) }
+            if spec.cancellableSteer != nil, let cancel { result.append((NSAttributedString(string: ""), cancel)) }
+            if !spec.copy.isEmpty { result.append((NSAttributedString(string: ""), copy)) }
+            if hasMore { result.append((NSAttributedString(string: ""), more)) }
         }
         return result
     }
@@ -863,26 +886,26 @@ final class FooterView: FragmentView {
     /// The web's spacing: a message's pieces 8 apart; an answer's texts 12 apart (4 of gap and 4 of
     /// padding each side), the ⋯ glyph 14 from the time, and the glyph on the column's edge — the
     /// button's 4pt inset hangs outside, as the web's row hangs 6px out under its padded button.
-    private func spacing(after kind: String?) -> CGFloat {
+    private func spacing(after button: IconButton?) -> CGFloat {
         guard leadsWithMore else { return 8 }
-        return kind == "more" ? 10 : 12
+        return button === more ? 10 : 12
     }
 
-    private func frames() -> [(NSAttributedString, String?, NSRect)] {
+    private func frames() -> [(NSAttributedString, IconButton?, NSRect)] {
         let items = pieces()
-        var widths = items.map { $0.1 == "copy" || $0.1 == "more" ? 20 : ceil($0.0.lineWidth) }
+        var widths = items.map { $0.1 != nil ? 20 : ceil($0.0.lineWidth) }
         let gaps = items.dropLast().reduce(CGFloat(0)) { $0 + spacing(after: $1.1) }
-        let hang: CGFloat = leadsWithMore && items.first?.1 == "more" ? -4 : 0
+        let hang: CGFloat = leadsWithMore && items.first?.1 === more ? -4 : 0
         var overflow = max(0, widths.reduce(0, +) + gaps + hang - bounds.width)
         // Keep the action reachable when a failure explanation is wider than the column.
-        for index in items.indices where items[index].1 != "copy" && items[index].1 != "more" && overflow > 0 {
+        for index in items.indices where items[index].1 == nil && overflow > 0 {
             let reduction = min(widths[index], overflow)
             widths[index] -= reduction
             overflow -= reduction
         }
         let total = widths.reduce(0, +) + gaps
         var x = spec?.trailing == true ? bounds.width - total : hang
-        var result: [(NSAttributedString, String?, NSRect)] = []
+        var result: [(NSAttributedString, IconButton?, NSRect)] = []
         for (item, width) in zip(items, widths) {
             result.append((item.0, item.1, NSRect(x: x, y: 0, width: width, height: bounds.height)))
             x += width + spacing(after: item.1)
@@ -892,16 +915,13 @@ final class FooterView: FragmentView {
 
     override func layout() {
         super.layout()
-        if let copyFrame = frames().first(where: { $0.1 == "copy" })?.2 {
-            copy.frame = NSRect(x: copyFrame.minX, y: (bounds.height - 20) / 2, width: 20, height: 20)
-        }
-        if let moreFrame = frames().first(where: { $0.1 == "more" })?.2 {
-            more.frame = NSRect(x: moreFrame.minX, y: (bounds.height - 20) / 2, width: 20, height: 20)
+        for (_, button, rect) in frames() {
+            button?.frame = NSRect(x: rect.minX, y: (bounds.height - 20) / 2, width: 20, height: 20)
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        for (text, kind, rect) in frames() where kind != "copy" && kind != "more" {
+        for (text, button, rect) in frames() where button == nil {
             text.drawLine(in: rect)
         }
     }

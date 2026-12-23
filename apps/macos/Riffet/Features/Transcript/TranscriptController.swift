@@ -98,6 +98,12 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     let ui: TranscriptUIStore
     let scrollState: TranscriptScrollState
     var actions = TranscriptActions()
+    var pendingRunIds: Set<String> = [] {
+        didSet {
+            guard pendingRunIds != oldValue, isViewLoaded else { return }
+            for cell in visibleCells() { cell.refreshFooters() }
+        }
+    }
     /// Kept under the home page or a page, off screen: its shortcuts stand down.
     var covered = false {
         didSet {
@@ -1280,6 +1286,9 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
             actions.checkRun?(run)
         case let .retryRun(run):
             actions.retryRun?(run)
+        case let .cancelSteer(run):
+            guard run.sessionId == feed?.sessionId, !pendingRunIds.contains(run.id) else { return }
+            actions.cancelSteer?(run)
         case let .restoreFailedInput(run):
             if SessionComposerKt.canRestoreUnsentMessage(run: run) { actions.restoreInput?(run) }
         case let .openFailureRecovery(sessionId, target):

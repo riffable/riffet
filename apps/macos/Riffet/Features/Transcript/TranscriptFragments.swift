@@ -14,6 +14,7 @@ enum TranscriptAction {
     case retryHistory
     case checkRun(Run)
     case retryRun(Run)
+    case cancelSteer(Run)
     case restoreFailedInput(Run)
     case openFailureRecovery(sessionId: String, target: String)
     case openFile(path: String, line: Int?)
@@ -147,6 +148,8 @@ struct FooterSpec {
     var copy: String
     var trailing: Bool
     var statusSymbol: String? = nil
+    var cancellableSteer: Run?
+    var cancelPending = false
     /// The Riffet run behind a finished answer: what "fork from here" and "rewind code" name.
     /// Nil for a turn the app did not send; the footer then keeps only its copy button.
     var turnRunId: String? = nil

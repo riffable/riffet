@@ -373,12 +373,23 @@ struct ConversationTimelineItem: View {
                     let status = Label { Text(label) } icon: {
                         if run.isSteer() { Image(systemName: "arrow.turn.up.right") }
                     }
-                    Group {
+                    HStack(spacing: 0) {
                         if !messageOwnsCheck, let error = TimelineFormatKt.deliveryErrorDetails(run: run) {
                             DisclosureGroup {
                                 Text(error).foregroundStyle(palette.fg3).frame(maxWidth: .infinity, alignment: .leading)
                             } label: { status }
                         } else { status }
+                        if run.isSteer(), run.canCancel(), run.sessionId == workbench.selected?.id {
+                            Button {
+                                Task { await workbench.perform { _ = try await workbench.store.cancelRun(run: run) } }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
+                            }
+                            .buttonStyle(RiffetDimPressStyle())
+                            .accessibilityLabel(String(localized: "取消补充", bundle: .riffet))
+                            .disabled(workbench.sendState.pendingRunIds.contains(run.id))
+                        }
                     }
                     .riffetFont(.caption)
                     .foregroundStyle(messageOwnsCheck ? palette.warning : run.isFailedRun() ? palette.danger : run.isUncertainRun() ? palette.warning : palette.fg3)

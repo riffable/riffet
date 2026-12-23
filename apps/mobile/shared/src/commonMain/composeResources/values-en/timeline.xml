@@ -47,6 +47,7 @@
     <!-- Messages -->
     <string name="timeline_copy_message">Copy message</string>
     <string name="timeline_steer">Follow-up</string>
+    <string name="timeline_cancel_steer">Cancel follow-up</string>
     <string name="timeline_from_coordinator">Main conversation</string>
     <string name="timeline_from_peer">Another agent</string>
     <string name="timeline_thinking">Thinking…</string>

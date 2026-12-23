@@ -6113,6 +6113,16 @@
         }
       }
     },
+    "取消补充" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel follow-up"
+          }
+        }
+      }
+    },
     "变化率对比前一个等长周期；此前为 0 时显示「新增」。" : {
       "localizations" : {
         "en" : {

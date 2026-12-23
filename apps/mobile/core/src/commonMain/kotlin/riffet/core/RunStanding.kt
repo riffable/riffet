@@ -76,6 +76,7 @@ fun Run.isWritten(): Boolean {
 /** The CLI's echo, the provider's acknowledgement or the turn's outcome says it was taken. */
 fun Run.hasInputReceipt(): Boolean = native?.standing?.input == RunInput.RECEIVED
 
+fun Run.canCancel(): Boolean = native?.standing?.actions?.contains(RunAction.CANCEL) == true
 fun Run.canCheck(): Boolean = native?.standing?.actions?.contains(RunAction.CHECK) == true
 fun Run.canRestore(): Boolean = native?.standing?.actions?.contains(RunAction.RESTORE) == true
 fun Run.canRetry(): Boolean = native?.standing?.actions?.contains(RunAction.RETRY) == true

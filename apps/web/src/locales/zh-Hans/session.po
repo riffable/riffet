@@ -1011,7 +1011,6 @@ msgstr "发送设置"
 #: src/app/model-chat/ModelChatTranscript.tsx
 #: src/app/session/DictationBar.tsx
 #: src/app/session/NativeInteractionCard.tsx
-#: src/app/session/Timeline.tsx
 msgid "取消"
 msgstr "取消"
 
@@ -1026,6 +1025,10 @@ msgstr "取消"
 msgid "取消上传 {0}"
 msgstr "取消上传 {0}"
 
+#: src/app/session/Timeline.tsx
+msgid "取消发送"
+msgstr "取消发送"
+
 #: src/app/session/ComposerCollaborationMenu.tsx
 msgid "取消固定"
 msgstr "取消固定"
@@ -1038,6 +1041,10 @@ msgstr "取消收藏"
 #: src/app/session/ProseRichBlocks.tsx
 msgid "取消自动换行"
 msgstr "取消自动换行"
+
+#: src/app/session/Timeline.tsx
+msgid "取消补充"
+msgstr "取消补充"
 
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "取消钉住"

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Web, Mac, iOS, and Android, use × under a pending follow-up to cancel it. Web also removes the repeated follow-up label while a tool is running.
 - On iPhone, new sessions keep drafts by project, Team opens on the current member, and session search includes cached messages. Long-press a session to preview it, or jump back to pending approvals while reading. Settings groups servers, team and inbox together.
 - Web provider setup now suggests an editable name and can fetch models before saving. Model menus can show remaining amounts, supplemental balances, and cost multipliers when a provider reports them.
 

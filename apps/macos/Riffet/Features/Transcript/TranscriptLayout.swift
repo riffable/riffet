@@ -410,7 +410,11 @@ struct RowBuilder {
         case "peer": String(localized: "另一个 Agent")
         default: nil
         }
-        let footer = FooterSpec(status: footerStatus, time: time, copy: displayText, trailing: true, statusSymbol: item.run?.isSteer() == true ? "arrow.turn.up.right" : nil, keepsShown: !actions.isEmpty || source != nil, source: source)
+        let steer = item.run.flatMap { $0.isSteer() ? $0 : nil }
+        let footer = FooterSpec(status: footerStatus, time: time, copy: displayText, trailing: true,
+                                statusSymbol: steer == nil ? nil : "arrow.turn.up.right",
+                                cancellableSteer: steer?.canCancel() == true ? steer : nil,
+                                keepsShown: !actions.isEmpty || source != nil, source: source)
         if actions.isEmpty {
             fragments.append(Fragment(frame: CGRect(x: x, y: cursor, width: width, height: 20), kind: .footer(footer)))
             cursor += 20

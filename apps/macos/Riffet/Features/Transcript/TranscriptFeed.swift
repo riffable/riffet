@@ -83,6 +83,7 @@ struct TranscriptActions {
     var restoreInput: ((Run) -> Void)?
     var checkRun: ((Run) -> Void)?
     var retryRun: ((Run) -> Void)?
+    var cancelSteer: ((Run) -> Void)?
     var openFailureRecovery: ((String, String) -> Void)?
     var openVisualization: (String, String, Bool) -> Void = { _, _, _ in }
     /// A click on a path or a file link (path, line): previews it in the window the transcript is in.

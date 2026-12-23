@@ -303,16 +303,16 @@ internal fun MessageMenuButton(
 }
 
 @Composable
-private fun IconAction(icon: ImageVector, label: String, size: Dp, tint: Color? = null, swap: Boolean = false, onClick: () -> Unit) {
+internal fun IconAction(icon: ImageVector, label: String, size: Dp, tint: Color? = null, swap: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val motion = LocalRiffetMotion.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(size)
             .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
+            .clickable(role = Role.Button, enabled = enabled, onClickLabel = label, onClick = onClick),
     ) {
-        val tinted = tint ?: TimelineTheme.colors.fg3
+        val tinted = if (enabled) tint ?: TimelineTheme.colors.fg3 else LocalRiffetSurfaces.current.disabledContent
         if (swap) {
             // The icon changing in place (copy to check) cross-fades instead of snapping.
             Crossfade(targetState = icon to tinted, animationSpec = motion.short(), label = "icon") { (shown, color) ->

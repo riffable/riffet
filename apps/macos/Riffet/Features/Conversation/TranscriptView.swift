@@ -58,6 +58,9 @@ struct TranscriptView: View {
             restoreInput: session.archivedAt == nil ? restoreInput : nil,
             checkRun: { [workbench] run in Task { await workbench.checkRun(run) } },
             retryRun: { [workbench] run in Task { await workbench.retryRun(run) } },
+            cancelSteer: session.archivedAt == nil ? { [workbench] run in
+                Task { await workbench.cancelRun(run) }
+            } : nil,
             openFailureRecovery: { [workbench] sessionId, target in
                 guard let current = workbench.selected, current.id == sessionId,
                       TranscriptHost.failureActions(workbench, session: current).contains(target) else { return }
@@ -200,6 +203,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
 
     func updateNSViewController(_ controller: TranscriptController, context: Context) {
         controller.actions = actions
+        controller.pendingRunIds = workbench.sendState.pendingRunIds
         controller.covered = context.environment.covered
         controller.railHidden = railHidden
         controller.bottomInset = bottomInset
