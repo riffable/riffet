@@ -1011,6 +1011,7 @@ msgstr "Send settings"
 #: src/app/model-chat/ModelChatTranscript.tsx
 #: src/app/session/DictationBar.tsx
 #: src/app/session/NativeInteractionCard.tsx
+#: src/app/session/Timeline.tsx
 msgid "取消"
 msgstr "Cancel"
 
@@ -2410,6 +2411,10 @@ msgstr "Server is offline. Try again later."
 #: src/app/session/nativeRunCommands.ts
 msgid "服务器离线，重连后可发送"
 msgstr "Server is offline. Reconnect to send."
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务端未收到该消息，可重试发送"
+msgstr "The server has not received this message yet; you can retry sending"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "未允许"

@@ -70,21 +70,39 @@ function failure(response: http.ServerResponse, status: number, code: string, me
 }
 
 export function forwardHttp(links: LinkService, serverId: string, path: string, request: http.IncomingMessage, body: Readable | undefined, response: http.ServerResponse, origin?: string) {
-  let connection;
-  try { connection = links.open(serverId); }
-  catch (error) {
+  const send = (connection: import('node:stream').Duplex) => {
+    if (response.destroyed || response.writableEnded) { connection.destroy(); return; }
+    const upstream = http.request({ method: request.method, path, headers: forwardedHeaders(request.headers, origin), createConnection: () => connection as never }, answer => {
+      response.writeHead(answer.statusCode ?? 502, answerHeaders(answer.headers));
+      answer.pipe(response);
+      answer.once('error', () => response.destroy());
+    });
+    upstream.once('error', error => failure(response, 502, 'LINK_FAILED', `The linked server could not answer: ${error.message}`));
+    response.once('close', () => { if (!response.writableFinished) upstream.destroy(); });
+    if (body) body.pipe(upstream); else upstream.end();
+  };
+  const failOpen = (error: unknown) => {
+    if (response.destroyed || response.writableEnded) return;
     const appError = error as { statusCode?: number; code?: string; message?: string; params?: unknown };
     failure(response, appError.statusCode ?? 502, appError.code ?? 'LINK_FAILED', appError.message ?? 'The linked server could not be reached', appError.params);
+  };
+  if (typeof links.openReady !== 'function') {
+    try { send(links.open(serverId)); } catch (error) { failOpen(error); }
     return;
   }
-  const upstream = http.request({ method: request.method, path, headers: forwardedHeaders(request.headers, origin), createConnection: () => connection as never }, answer => {
-    response.writeHead(answer.statusCode ?? 502, answerHeaders(answer.headers));
-    answer.pipe(response);
-    answer.once('error', () => response.destroy());
+  // Hold the incoming body until the CONNECT tunnel is confirmed `:status 200`, so a dead/half-open
+  // tunnel fails cleanly as `503 LINK_OFFLINE` before a single request byte crosses the wire.
+  body?.pause();
+  const controller = new AbortController();
+  const abort = () => { if (!response.writableFinished) controller.abort(); };
+  response.once('close', abort);
+  void links.openReady(serverId, controller.signal).then(connection => {
+    response.off('close', abort);
+    send(connection);
+  }, error => {
+    response.off('close', abort);
+    failOpen(error);
   });
-  upstream.once('error', error => failure(response, 502, 'LINK_FAILED', `The linked server could not answer: ${error.message}`));
-  response.once('close', () => { if (!response.writableFinished) upstream.destroy(); });
-  if (body) body.pipe(upstream); else upstream.end();
 }
 
 /** Relays one WebSocket message by message; the peer's close code and reason come back unchanged. */

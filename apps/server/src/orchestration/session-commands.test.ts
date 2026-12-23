@@ -51,6 +51,12 @@ describe('submission admission receipts', () => {
     cleanup.push(() => restored.close());
     const action = vi.fn(async () => 'must not execute');
     const commands = new SessionCommands();
+    expect(commands.findRejection(restored, 'future-session', 'command')).toMatchObject({
+      code: 'INVALID_INPUT',
+      status: 422,
+      params: { count: 3, token: '[REDACTED]' },
+    });
+    expect(commands.findRejection(restored, 'future-session', 'missing')).toBeUndefined();
     await expect(commands.submit(restored, 'future-session', 'command', identity, action)).rejects.toMatchObject({ code: 'INVALID_INPUT', statusCode: 422, params: { count: 3, token: '[REDACTED]' } });
     await expect(commands.submit(restored, 'future-session', 'command', { ...identity, text: 'new input' }, action)).rejects.toMatchObject({ code: 'COMMAND_ID_CONFLICT' });
     expect(action).not.toHaveBeenCalled();

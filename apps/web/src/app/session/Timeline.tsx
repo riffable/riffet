@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useMemo, type ReactNode }
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert, IconX } from '@/components/icons';
+import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
 import type { AgentMember, CapturedSessionReference, NativeBackendId, NativeRunRecovery, Run, RunMetrics } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
@@ -21,7 +21,7 @@ import { useAnswerShare } from '../marks/ShareImage';
 import { MemberAvatar } from '../team/MemberAvatar';
 import { MessageWithMentions, unwrittenMentions } from './agentMentions';
 import { nativeDeliveryStatus, nativeTaskOutcome, sendPhase, type NativeDeliveryStatus } from './delivery';
-import { canContinueFrom, hasDeliveryError, isInFlight, isSteerRun, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
+import { canContinueFrom, hasDeliveryError, isDispatched, isInFlight, isSteerRun, runAllows, runStatusIn } from '../../../../../packages/timeline/src/standing';
 import { FailureDetails } from './FailureDetails';
 import { presentSendFailure, type FailureNavigation } from './failurePresentation';
 import { FileAccessContext, resolveCallFilePath, useFileAccess } from './fileAccess';
@@ -257,7 +257,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
     <Button size="xs" {...recoveryButton} disabled={runActionPending} onClick={() => onRestoreNativeRun(run)}><Trans>恢复到输入框</Trans></Button>
   );
   const needsCheck = runAllows(run, 'check');
-  const openTerminal = needsCheck && onOpenTerminal && <button type="button" onClick={onOpenTerminal} className={cn(statusAction, 'text-fg underline underline-offset-2')}><Trans>打开终端</Trans></button>;
+  const openTerminal = needsCheck && isDispatched(run) && onOpenTerminal && <button type="button" onClick={onOpenTerminal} className={cn(statusAction, 'text-fg underline underline-offset-2')}><Trans>打开终端</Trans></button>;
   const continueAction = run && recovery && canContinueFrom(recovery.canContinue, run) && onContinueNativeRun
     ? <button type="button" disabled={runActionPending} onClick={() => onContinueNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}>{recovery.queuedRunIds.length ? <Trans>继续发送 {recovery.queuedRunIds.length} 条消息</Trans> : <Trans>继续对话</Trans>}</button>
     : null;
@@ -320,16 +320,20 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           {!taskOutcome && needsCheck && run && onCheckNativeRun && <button type="button" disabled={runActionPending} onClick={() => onCheckNativeRun(run)} className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}><Trans>检查状态</Trans></button>}
           {!taskOutcome && continueAction}
           {run && cancelLabel && onCancelNativeRun && (
-            <Tip label={cancelLabel}>
-              <Button variant="quiet" size="xs" className="px-1.5 no-hover:size-11 no-hover:px-0" aria-label={cancelLabel} busy={runActionPending} onClick={() => onCancelNativeRun(run)}>
-                <IconX className="size-3.5" />
-              </Button>
-            </Tip>
+            <button
+              type="button"
+              aria-label={cancelLabel}
+              disabled={runActionPending}
+              onClick={() => onCancelNativeRun(run)}
+              className={cn(statusAction, 'text-fg-3 underline underline-offset-2 hover:text-fg disabled:opacity-50')}
+            >
+              <Trans>取消</Trans>
+            </button>
           )}
           {!sendFailure && restore}
           {metaSlot}
           {time && !sending && <time dateTime={time} className="shrink-0 tabular-nums">{formatDateTime(time)}</time>}
-          {text && <CopyButton text={text} label={t`复制消息`} />}
+          {text && <CopyButton text={text} label={t`复制消息`} size="xs" />}
         </div>
       )}
       {sendFailure && (

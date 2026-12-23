@@ -33,6 +33,12 @@ const steerQueuedNotice = () => i18n._(msg`未能补充到当前任务，已排�
 const lostStopResponse = (error: unknown, streamed: boolean) =>
   isUncertainRequest(error) && !(streamed && error instanceof HttpError && error.code === 'NATIVE_STOP_UNCONFIRMED');
 
+function isPersistedCommandRejection(error: unknown, commandId: string): boolean {
+  if (!(error instanceof HttpError) || error.status < 400 || error.status >= 500 || error.status === 408) return false;
+  const details = error.details as { rejectedCommandId?: unknown } | undefined;
+  return details?.rejectedCommandId === commandId;
+}
+
 export function startingStopRun(runs: readonly Run[], status: NativeStatus, control?: SessionControlSnapshot, initialRun?: Run): Run | undefined {
   const active = status.activeTurn;
   return runs.find(run => {
@@ -207,10 +213,17 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
   }, [session.id, store, tracking]);
 
   const rejectSubmission = useCallback((entry: NativeSendOutboxEntry, error: unknown) => {
-    const rejected = { ...entry, failure: nativeSubmissionFailure(error) };
+    const { uncertainReason: _uncertain, ...base } = entry;
+    const rejected = { ...base, failure: nativeSubmissionFailure(error) };
     try { saveNativeSendRequest(rejected, true); } catch { /* The original submission stays recoverable if storage is blocked. */ }
     updateRun(optimisticRun(session, rejected.body, rejected.createdAt, false, rejected));
   }, [session, updateRun]);
+
+  const markSubmissionUncertain = useCallback((entry: NativeSendOutboxEntry, error: unknown) => {
+    const uncertainEntry = { ...entry, uncertainReason: nativeSubmissionFailure(error) };
+    try { saveNativeSendRequest(uncertainEntry, true); } catch { /* Keep the original outbox entry intact. */ }
+    if (tracking.sessionId === session.id) updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, uncertainEntry.body, uncertainEntry.createdAt, true, uncertainEntry)));
+  }, [session, store, tracking]);
 
   const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision = session.configRevision ?? 0) => {
     const prompt = text.trim();
@@ -265,7 +278,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         rejectSubmission(entry, error);
         return true;
       }
-      if (tracking.sessionId === session.id) updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, body, entry.createdAt, true, entry)));
+      markSubmissionUncertain(entry, error);
       // The saved submission owns this input even when the HTTP response is lost.
       return true;
     } finally {
@@ -273,7 +286,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       tracking.inFlightCommandId = undefined;
       if (tracking.sessionId === session.id) store.set({ sending: false });
     }
-  }, [session, store, tracking, latest, isOfflineNow, rejectSubmission]);
+  }, [session, store, tracking, latest, isOfflineNow, rejectSubmission, markSubmissionUncertain]);
 
   useEffect(() => {
     let active = true;
@@ -285,7 +298,10 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
         if (!active || tracking.sessionId !== session.id || !match) return;
         removeNativeSendRequest(session.id, entry.body.commandId);
         updateRuns(store, tracking, current => mergeRun(settleQueuedSource(current, entry.sourceRunId), match));
-      }).catch(() => {});
+      }).catch(error => {
+        if (!active || tracking.sessionId !== session.id) return;
+        if (isPersistedCommandRejection(error, entry.body.commandId)) rejectSubmission(entry, error);
+      });
     }
     const changed = (event: StorageEvent) => {
       const stopPrefix = `riffet.stop.${session.id}`;
@@ -385,13 +401,13 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       }
       if (!isUncertainRequest(error)) {
         rejectSubmission(entry, error);
-      } else if (tracking.sessionId === session.id) {
-        updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, entry.body, entry.createdAt, true, entry)));
+      } else {
+        markSubmissionUncertain(entry, error);
       }
     } finally {
       if (!streamedStop && tracking.sessionId === session.id) setRunActionPending(store, run.id, false);
     }
-  }, [session, store, tracking, latest, isOfflineNow, rejectSubmission, updateRun]);
+  }, [session, store, tracking, latest, isOfflineNow, rejectSubmission, markSubmissionUncertain, updateRun]);
 
   const cancelNativeRun = useCallback(async (run: Run, stream = true): Promise<boolean> => {
     if (hasPendingQueuedSteer(run.id) || stopInProgress() || store.get().runActionIds.has(run.id) || tracking.sessionId !== session.id) return false;
@@ -484,13 +500,30 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
       if (capabilities?.supportsRecovery === false) throw new Error(i18n._(msg`服务器版本过旧，请更新后重试`));
       let accepted = run;
       if (run.native?.fingerprint === 'client-pending') {
-        const matches = await api.runs(session.id, run.commandId);
+        let matches: Run[];
+        try {
+          matches = await api.runs(session.id, run.commandId);
+        } catch (error) {
+          if (tracking.sessionId !== session.id) return undefined;
+          if (isPersistedCommandRejection(error, run.commandId)) {
+            const entry = listNativeSendRequests(session.id).find(item => item.body.commandId === run.commandId);
+            if (entry) {
+              rejectSubmission(entry, error);
+              return undefined;
+            }
+          }
+          throw error;
+        }
         if (tracking.sessionId !== session.id) return undefined;
         // A stream receipt can replace the local copy while the query is still returning an empty list.
         const match = matches.find(item => item.sessionId === session.id && item.commandId === run.commandId)
           ?? store.get().runs.find(item => item.sessionId === session.id && item.commandId === run.commandId && item.native && item.native.fingerprint !== 'client-pending');
-        // Absence never permits a new identity or a second editable draft.
-        if (!match) return undefined;
+        // Absence never permits a new identity or a second editable draft, but tell the user clearly
+        // instead of failing silently.
+        if (!match) {
+          toast.info(i18n._(msg`服务端未收到该消息，可重试发送`));
+          return undefined;
+        }
         accepted = match;
         removeNativeSendRequest(session.id, run.commandId);
         updateRun(accepted);

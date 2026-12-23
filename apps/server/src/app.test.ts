@@ -651,6 +651,12 @@ describe('app route surface after ACP removal', () => {
     const newCommand = await call('POST', `/api/sessions/${sessionId}/native/send`, { ...payload, attachments: [], commandId: 'new-after-archive' });
     expect(newCommand.statusCode).toBe(409);
     expect(newCommand.json().error.code).toBe('ARCHIVED_SESSION');
+    const rejectedLookup = await call('GET', `/api/sessions/${sessionId}/runs?commandId=new-after-archive`);
+    expect(rejectedLookup.statusCode).toBe(409);
+    expect(rejectedLookup.json().error).toMatchObject({
+      code: 'ARCHIVED_SESSION',
+      details: { accepted: false, rejectedCommandId: 'new-after-archive' },
+    });
   });
 
   it('saves any setting while a backend is off: its stored defaults pass unchecked, changing them is refused', async () => {

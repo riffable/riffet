@@ -248,4 +248,36 @@ describe('snapshotWithLocalOutbox', () => {
     expect(snapshotWithLocalOutbox(session, [accepted])).toEqual([accepted]);
     expect(snapshotWithLocalOutbox(session, [])).toEqual([]);
   });
+
+  it('persists sanitized uncertainReason on local unconfirmed copies without treating them as send_failed', () => {
+    const body = { commandId: 'cmd-other', text: 'check tunnel failure' };
+    const entry = { sessionId: session.id, body, createdAt: at };
+    vi.stubGlobal('localStorage', {
+      get length() { return storage.size; },
+      key: (index: number) => [...storage.keys()][index] ?? null,
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    });
+    saveNativeSendRequest(entry);
+    const uncertainReason = { error: 'The linked server could not answer: ECONNRESET', errorRef: { code: 'LINK_FAILED' } };
+    saveNativeSendRequest({ ...entry, uncertainReason }, true);
+
+    const [unconfirmed] = snapshotWithLocalOutbox(session, []);
+    expect(unconfirmed?.native?.standing).toEqual({
+      status: 'unconfirmed',
+      kind: 'message',
+      input: 'unwritten',
+      occupying: true,
+      actions: ['retry', 'check'],
+    });
+    expect(unconfirmed?.error).toBe('The linked server could not answer: ECONNRESET');
+    expect(unconfirmed?.errorRef).toEqual({ code: 'LINK_FAILED' });
+
+    // While a retry is actively in flight, the placeholder stays `submitting` without surfacing the prior uncertain error.
+    const [retrying] = snapshotWithLocalOutbox(session, [], undefined, 'cmd-other');
+    expect(retrying?.native?.standing?.status).toBe('submitting');
+    expect(retrying?.error).toBeUndefined();
+    expect(retrying?.errorRef).toBeUndefined();
+  });
 });

@@ -1,6 +1,6 @@
 import { PENDING_ROW_POS, type Run, type RunStanding, type Session, type TimelineRow } from '@contracts';
 import { isSteerRun, runFailed, runOpen, runStatusIn } from '../../../../../packages/timeline/src/standing';
-import { HttpError, listNativeSendRequests, nativeOutboxFailure, removeNativeSendRequest, SERVER_UNAVAILABLE_CODES, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
+import { HttpError, listNativeSendRequests, nativeOutboxFailure, nativeOutboxUncertainReason, removeNativeSendRequest, SERVER_UNAVAILABLE_CODES, type NativeMessageInput, type NativeSendOutboxEntry } from '@/lib/api';
 import { updateRuns, type NativeSessionStore, type NativeSessionTracking } from './nativeSessionStore';
 
 /*
@@ -22,6 +22,7 @@ function localStanding(status: 'submitting' | 'unconfirmed' | 'send_failed', kin
 export function optimisticRun(session: Session, body: NativeMessageInput, at: string, uncertain: boolean, entry?: NativeSendOutboxEntry): Run {
   const steer = Boolean(entry?.steerTarget || entry?.version !== undefined || entry?.sourceRunId !== undefined);
   const failure = entry && nativeOutboxFailure(entry);
+  const uncertainReason = !failure && uncertain && entry ? nativeOutboxUncertainReason(entry) : undefined;
   const standing = localStanding(failure ? 'send_failed' : uncertain ? 'unconfirmed' : 'submitting', steer ? 'steer' : 'message');
   return {
     id: body.commandId,
@@ -29,7 +30,7 @@ export function optimisticRun(session: Session, body: NativeMessageInput, at: st
     commandId: body.commandId,
     prompt: body.text,
     state: failure ? 'failed' : uncertain ? 'interrupted' : 'queued',
-    ...failure,
+    ...(failure ?? uncertainReason),
     createdAt: at,
     updatedAt: at,
     native: {

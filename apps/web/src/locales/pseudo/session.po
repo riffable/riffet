@@ -1011,6 +1011,7 @@ msgstr ""
 #: src/app/model-chat/ModelChatTranscript.tsx
 #: src/app/session/DictationBar.tsx
 #: src/app/session/NativeInteractionCard.tsx
+#: src/app/session/Timeline.tsx
 msgid "取消"
 msgstr ""
 
@@ -2409,6 +2410,10 @@ msgstr ""
 
 #: src/app/session/nativeRunCommands.ts
 msgid "服务器离线，重连后可发送"
+msgstr ""
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务端未收到该消息，可重试发送"
 msgstr ""
 
 #: src/app/session/ToolsPicker.tsx

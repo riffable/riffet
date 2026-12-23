@@ -1011,6 +1011,7 @@ msgstr "发送设置"
 #: src/app/model-chat/ModelChatTranscript.tsx
 #: src/app/session/DictationBar.tsx
 #: src/app/session/NativeInteractionCard.tsx
+#: src/app/session/Timeline.tsx
 msgid "取消"
 msgstr "取消"
 
@@ -2410,6 +2411,10 @@ msgstr "服务器离线，请稍后重试"
 #: src/app/session/nativeRunCommands.ts
 msgid "服务器离线，重连后可发送"
 msgstr "服务器离线，重连后可发送"
+
+#: src/app/session/nativeRunCommands.ts
+msgid "服务端未收到该消息，可重试发送"
+msgstr "服务端未收到该消息，可重试发送"
 
 #: src/app/session/ToolsPicker.tsx
 msgid "未允许"

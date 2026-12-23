@@ -23,6 +23,7 @@ interface NativeOutboxFailure {
 
 interface NativeOutboxRecovery {
   failure?: NativeOutboxFailure;
+  uncertainReason?: NativeOutboxFailure;
   invalidReason?: string;
 }
 
@@ -41,6 +42,10 @@ export function nativeSubmissionFailure(error: unknown): NativeOutboxFailure {
 export function nativeOutboxFailure(record: NativeOutboxRecovery): NativeOutboxFailure | undefined {
   if (record.invalidReason) return safeFailure(record.invalidReason);
   if (record.failure) return safeFailure(record.failure.error, record.failure.errorRef);
+}
+
+export function nativeOutboxUncertainReason(record: NativeOutboxRecovery): NativeOutboxFailure | undefined {
+  if (record.uncertainReason) return safeFailure(record.uncertainReason.error, record.uncertainReason.errorRef);
 }
 
 export interface NativeSessionCreateInput extends NativeOutboxRecovery {

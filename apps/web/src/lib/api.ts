@@ -60,7 +60,7 @@ export {
 } from './api/context-references';
 export {
   listNativeCreateRequests, listNativeSendRequests, nativeSteerInput, removeNativeCreateRequest, removeNativeSendRequest, saveNativeCreateRequest, saveNativeSendRequest,
-  nativeOutboxFailure, nativeSubmissionFailure,
+  nativeOutboxFailure, nativeOutboxUncertainReason, nativeSubmissionFailure,
   type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput,
 } from './api/native-outbox';
 export { HttpError };

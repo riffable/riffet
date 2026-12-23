@@ -249,8 +249,12 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     const session=store.getSession(request.params.id);
     if(session.kind!=='native')throw new AppError('NOT_NATIVE','Only native conversations have runs',409);
     if(request.query.commandId!==undefined){
-      const run=store.findRunByCommand(session.id,requireString(request.query.commandId,'commandId',100));
-      return run?[run]:[];
+      const commandId=requireString(request.query.commandId,'commandId',100);
+      const run=store.findRunByCommand(session.id,commandId);
+      if(run)return [run];
+      const rejection=sessionCommands.findRejection(store,session.id,commandId);
+      if(rejection)throw new AppError(rejection.code,rejection.message,rejection.status,{accepted:false,rejectedCommandId:commandId},rejection.params);
+      return [];
     }
     return nativeRuns(request.params.id);
   });

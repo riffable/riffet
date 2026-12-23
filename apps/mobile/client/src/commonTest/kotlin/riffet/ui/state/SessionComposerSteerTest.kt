@@ -338,15 +338,50 @@ class SessionComposerSteerTest {
             val original = outbox.entries("s").single()
             val unknown = core.value.runs.single()
             assertNull(composer.checkRun(unknown))
+            assertEquals(riffet.i18n.L10n.uiText("composer.notice.notReceivedYet"), core.value.send.notice)
             assertEquals(original, outbox.entries("s").single())
             assertEquals(1, posts)
             assertEquals(0, checks)
             acceptedNow = true
             assertNotNull(composer.checkRun(unknown))
+            assertNull(core.value.send.notice)
             assertTrue(outbox.entries("s").isEmpty())
             assertEquals(RunStatus.RECEIVED, core.value.runs.single().native?.standing?.status)
             assertEquals(1, posts)
             assertEquals(1, checks)
+        } finally { client.close() }
+    }
+
+    @Test fun `checking a client-pending command that the server definitively rejected converts it to send_failed`() = runTest {
+        val outbox = NativeSendOutbox(InMemoryOutboxStore())
+        val core = openCore(session(), emptyList())
+        var command = ""
+        val client = HttpClient(MockEngine { request ->
+            when {
+                request.url.encodedPath.endsWith("/native/catalog") ->
+                    respond(stopCatalog, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                request.url.encodedPath.endsWith("/runs") -> {
+                    command = request.url.parameters["commandId"]!!
+                    respond(
+                        """{"error":{"code":"SESSION_REFERENCE_UNAVAILABLE","message":"Reference unavailable","details":{"accepted":false,"rejectedCommandId":"$command"}}}""",
+                        HttpStatusCode.Conflict,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+                else -> error("response lost")
+            }
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(client, "http://localhost")
+            val composer = SessionComposer(api, CoroutineScope(UnconfinedTestDispatcher(testScheduler)), outbox, core, MutableStateFlow(SessionListState()), SessionInteractions(api, core))
+            assertTrue(composer.send("hello", emptyList(), emptyList(), false))
+            val unknown = core.value.runs.single()
+            assertEquals(RunStatus.UNCONFIRMED, unknown.native?.standing?.status)
+            assertNull(composer.checkRun(unknown))
+            val updated = core.value.runs.single()
+            assertEquals(RunStatus.SEND_FAILED, updated.native?.standing?.status)
+            assertEquals("SESSION_REFERENCE_UNAVAILABLE", updated.errorRef?.code)
+            assertEquals("SESSION_REFERENCE_UNAVAILABLE", outbox.entries("s").single().failureRef?.code)
         } finally { client.close() }
     }
 

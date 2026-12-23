@@ -76,6 +76,12 @@ export class SessionCommands {
     } catch (error) { return Promise.reject(error); }
   }
 
+  /** Returns a persisted definitive 4xx rejection for `(sessionId, commandId)`, if the command was previously refused. */
+  findRejection(store: Store, sessionId: string, commandId: string): SubmissionRejection | undefined {
+    const key = digest(JSON.stringify([sessionId, commandId]));
+    return store.getSetting<SubmissionRejection | undefined>(`native-command-rejection:${key}`, undefined);
+  }
+
   /** `action` only words the refusal: a steer is guidance for the running turn, not a new message. */
   admit(session: Session, action: 'send' | 'steer' = 'send'): void {
     if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', action === 'send' ? 'Restore this conversation before running it' : 'This conversation is archived', 409);

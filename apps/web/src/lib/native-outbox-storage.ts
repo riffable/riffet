@@ -30,10 +30,11 @@ interface RecoveryAnnotations {
   draftCleared?: boolean;
   rejected?: boolean;
   failure?: unknown;
+  uncertainReason?: unknown;
 }
 
 export function nativeOutboxPayload<T extends RecoveryAnnotations>(record: T) {
-  const { invalidReason: _reason, draftCleared: _draft, rejected: _rejected, failure: _failure, ...input } = record;
+  const { invalidReason: _reason, draftCleared: _draft, rejected: _rejected, failure: _failure, uncertainReason: _uncertain, ...input } = record;
   return input;
 }
 
@@ -48,6 +49,7 @@ export function writeNativeOutbox(key: string, value: string, updateOnly = false
     if (JSON.stringify(nativeOutboxPayload(old)) !== JSON.stringify(nativeOutboxPayload(next))) throw new Error(i18n._(msg`保存的消息存在冲突，无法重试`));
     value = JSON.stringify({ ...next, ...(old.draftCleared ? { draftCleared: true } : {}),
       ...(old.rejected ? { rejected: true } : {}), ...(old.failure && !next.failure ? { failure: old.failure } : {}),
+      ...(old.uncertainReason && !next.uncertainReason && !next.failure && !old.failure ? { uncertainReason: old.uncertainReason } : {}),
       ...(old.invalidReason ? { invalidReason: old.invalidReason } : {}) });
   }
   // perf-rules: allow outbox write is followed by a read-back and throws a user-facing quota error

@@ -289,13 +289,80 @@ export class LinkService {
 
   /** A connection to the peer's HTTP server through the tunnel, for forwarding one request or WebSocket. */
   open(serverId: string): Duplex {
+    const { stream } = this.openConnect(serverId);
+    return plain(stream as unknown as Duplex);
+  }
+
+  /**
+   * Like `open`, but waits for the peer's `CONNECT :status 200` before handing back the byte stream.
+   * Any failure before `:status 200` proves zero HTTP request bytes reached the peer (`503 LINK_OFFLINE`),
+   * whereas a drop afterwards is reported as an uncertain `502 LINK_FAILED`.
+   */
+  openReady(serverId: string, signal?: AbortSignal): Promise<Duplex> {
+    let opened: { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream };
+    try { opened = this.openConnect(serverId); }
+    catch (error) { return Promise.reject(error); }
+    const { client, label, stream } = opened;
+    // Keep a sink for late RST_STREAM / ERR_HTTP2_STREAM_CANCEL emissions after cleanup or destroy.
+    stream.on('error', () => undefined);
+    return new Promise<Duplex>((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+        stream.off('response', onResponse);
+        stream.off('error', onError);
+        stream.off('close', onClose);
+      };
+      const fail = (error: AppError) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (!stream.destroyed) stream.destroy();
+        reject(error);
+      };
+      const onAbort = () => fail(new AppError('LINK_ABORTED', 'The request was cancelled before reaching the linked server', 499));
+      const onError = () => fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+      const onClose = () => fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+      const onResponse = (headers: http2.IncomingHttpHeaders) => {
+        if (settled) return;
+        const status = Number(headers[':status'] ?? 0);
+        if (status === 200) {
+          settled = true;
+          cleanup();
+          resolve(plain(stream as unknown as Duplex));
+          return;
+        }
+        if (status === 403) {
+          fail(new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label }));
+          return;
+        }
+        fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+      };
+      const timer = setTimeout(() => {
+        if (settled) return;
+        // A CONNECT that never answered within the handshake deadline means the HTTP/2 session is half-open;
+        // tearing down the client session immediately accelerates reconnect instead of waiting for ping misses.
+        if (!client.destroyed) client.destroy();
+        fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+      }, LINK_BUDGET.handshakeMs);
+      timer.unref();
+      if (signal?.aborted) { onAbort(); return; }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      stream.once('response', onResponse);
+      stream.once('error', onError);
+      stream.once('close', onClose);
+    });
+  }
+
+  private openConnect(serverId: string): { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream } {
     const record = this.records.get(serverId);
     if (!record || record.removedByPeer) throw new AppError('LINK_NOT_FOUND', 'No such linked server', 404);
     const label = this.displayName(record);
     if (!record.outbound) throw new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label });
     const client = this.live.get(serverId)?.client;
     if (!client || client.destroyed || client.closed) throw new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label });
-    return plain(client.request({ ':method': 'CONNECT', ':authority': 'riffet.link:80' }) as unknown as Duplex);
+    return { client, label, stream: client.request({ ':method': 'CONNECT', ':authority': 'riffet.link:80' }) };
   }
 
   /** A browser's connection to the peer's own web app through the tunnel (`web-ports.ts`). */

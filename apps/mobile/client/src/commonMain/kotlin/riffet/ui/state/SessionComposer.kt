@@ -806,9 +806,28 @@ internal class SessionComposer(
         core.updateSend(epoch) { it.copy(error = null, notice = null) }
         try {
             if (api.sessionCatalog(session.id).capabilities.supportsRecovery != true) return@async null
-            val known = if (messageRecovery(run).canRetry) api.runByCommand(session.id, run.commandId) else run
-            // An absent exact result does not prove that an in-flight POST was never accepted.
-            if (known == null) return@async null
+            val known = if (messageRecovery(run).canRetry) {
+                try {
+                    api.runByCommand(session.id, run.commandId)
+                } catch (error: RiffetHttpException) {
+                    if (error.status in 400..499 && error.status != 408 && error.detail("rejectedCommandId") == run.commandId) {
+                        val entry = outbox.access { find(session.id, run.commandId) }
+                        if (entry != null) {
+                            val rejected = entry.rejected(error, L10n.uiText("composer.error.originalRejected"))
+                            outbox.access { persist(rejected) }
+                            core.reduce(epoch) { it.upsertRun(optimisticRun(session, rejected, uncertain = false)) }
+                            return@async null
+                        }
+                    }
+                    throw error
+                }
+            } else run
+            // An absent exact result does not prove that an in-flight POST was never accepted,
+            // but tell the user clearly instead of returning silently.
+            if (known == null) {
+                core.updateSend(epoch) { it.copy(notice = L10n.uiText("composer.notice.notReceivedYet")) }
+                return@async null
+            }
             upsertEntries(known)
             core.reduce(epoch) { it.upsertRun(known) }
             val checked = api.checkNativeRun(session.id, known.id)
