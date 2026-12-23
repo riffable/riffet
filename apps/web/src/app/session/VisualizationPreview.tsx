@@ -102,7 +102,7 @@ export function VisualizationPreview({ reference }: { reference: VisualizationRe
         disabled={!projectId}
         onClick={() => setOpen(true)}
         className={cn(
-          'inline-flex min-w-0 flex-1 items-center gap-3 rounded-card border border-line bg-elevated px-3.5 py-3 text-left shadow-sm transition-colors',
+          'inline-flex min-w-0 flex-1 items-center gap-3 rounded-card border border-line bg-elevated px-3.5 py-3 text-left transition-colors',
           projectId ? 'hover:border-accent/40 hover:bg-hover' : 'cursor-default opacity-80',
         )}
         aria-label={projectId ? t`打开交互预览：${name}` : t`交互预览不可用：${reference.path}`}

@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Interactive preview cards in Web conversations now use a thin border and hover highlight without a drop shadow.
 - On iPhone, opening a team member or session with nested tool output no longer crashes. All four tabs share a bottom bar. The glass effect returns as sessions scroll behind the navigation bar. Team keeps the tabs visible while reading and leaves approval actions out of the message field. In session details, only empty replies collapse. File diffs have a smaller header.
 - The Web terminal opens with less flicker, keeps your exact scroll position when you stop, and moves search and terminal actions into the conversation header so the first line stays visible.
 - Plugin market entries now serve localized `README.<tag>.md` files matching your client language (falling back to `README.md`), and both the plugin overview tab and market dialog hide trailing developer sections while placing plugin action buttons and feature badges above the README.
