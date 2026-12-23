@@ -18,6 +18,8 @@ import riffet.contracts.RiffetJson
 import riffet.sync.FakeResponse
 import riffet.sync.FakeServer
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertFalse
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -29,6 +31,8 @@ class DeviceChannelTest {
         val bound = listOf("conditional", "watch_frame", "act_if_unchanged")
         val started = bound.associateWith { CompletableDeferred<Unit>() }
         val ended = bound.associateWith { CompletableDeferred<Unit>() }
+        val keys = mutableMapOf<String, String>()
+        val reconnected = CompletableDeferred<String>()
         val normalStarted = CompletableDeferred<Unit>()
         val finishNormal = CompletableDeferred<Unit>()
         val normalAnswered = CompletableDeferred<Unit>()
@@ -38,7 +42,7 @@ class DeviceChannelTest {
             args = buildJsonObject {
                 if (id != "conditional") {
                     put("pluginId", "riffet.mobile.screen-agent")
-                    put("op", if (id == "cancelled") "act_if_unchanged" else id)
+                    put("op", if (id in listOf("cancelled", "new-write")) "act_if_unchanged" else id)
                 }
             }, deadline = "2999-01-01T00:00:00Z", createdAt = "2026-11-04T00:00:00Z",
         )
@@ -46,6 +50,12 @@ class DeviceChannelTest {
         val executor = object : DeviceExecutor {
             override fun capabilities() = listOf(DeviceCapability.SCREEN_ACT_CONDITIONAL, DeviceCapability.PLUGIN_CALL)
             override suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome {
+                val key = screenObservationKey(call.sessionId)
+                if (call.callId == "new-write") {
+                    reconnected.complete(key)
+                    awaitCancellation()
+                }
+                keys[call.callId] = key
                 if (call.callId == "cancelled") cancelledRan = true
                 if (call.callId in bound) {
                     try {
@@ -94,7 +104,7 @@ class DeviceChannelTest {
                     allowed = { true }, installationId = { "test" })
                 val stream = launch { channel.run() }
                 try {
-                    gate.handle(call("cancelled"), stream)
+                    gate.handle(call("cancelled"), DeviceDial(stream))
                     gate.cancel("cancelled")
                     yield()
                     assertFalse(cancelledRan)
@@ -105,6 +115,13 @@ class DeviceChannelTest {
                     normalStarted.await()
                     frames.add("" to "") // End the SSE connection while all calls are waiting.
                     ended.values.forEach { it.await() }
+                    // New call id, same conversation and executor. Neither frames nor snapshots from
+                    // the old connection are available to this new write.
+                    assertEquals(1, keys.values.toSet().size)
+                    val next = DeviceDial(stream)
+                    gate.handle(call("new-write"), next)
+                    assertNotEquals(keys.getValue("status"), reconnected.await())
+                    next.job.cancel()
                     finishNormal.complete(Unit)
                     normalAnswered.await()
                     assertFalse(conditionalAnswered.isCompleted)

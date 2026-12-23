@@ -25,20 +25,24 @@ internal object AndroidScreen {
                 val packageName = root?.packageName?.toString()
                 // Our own accessibility overlays are not part of what the owner sees as the screen.
                 if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY && packageName == own) return@mapNotNull null
-                val budget = intArrayOf(MAX_NODES)
+                val budget = WindowBudget()
+                val tree = root?.let { node(it, budget, 0) }
                 ScreenWindow(
                     id = window.id,
                     type = type(window.type),
                     packageName = packageName,
                     title = window.title?.toString(),
                     active = window.isActive,
-                    root = root?.let { node(it, budget, 0) },
+                    root = tree,
+                    truncated = budget.truncated,
                 )
             }
         // No window list (the flag was refused): the active window alone.
         if (windows.isEmpty()) {
             val root = service.rootInActiveWindow ?: return ScreenRead(emptyList(), width, height)
-            return ScreenRead(listOf(ScreenWindow(root.windowId, "app", root.packageName?.toString(), null, true, node(root, intArrayOf(MAX_NODES), 0))), width, height)
+            val budget = WindowBudget()
+            val tree = node(root, budget, 0)
+            return ScreenRead(listOf(ScreenWindow(root.windowId, "app", root.packageName?.toString(), null, true, tree, budget.truncated)), width, height)
         }
         return ScreenRead(windows, width, height)
     }
@@ -51,14 +55,26 @@ internal object AndroidScreen {
         else -> "other"
     }
 
+    private class WindowBudget {
+        var remaining = MAX_NODES
+        var truncated = false
+    }
+
     @Suppress("DEPRECATION") // isChecked: the tri-state replacement is API 36 only.
-    private fun node(info: AccessibilityNodeInfo, budget: IntArray, depth: Int): ScreenNode {
-        budget[0]--
+    private fun node(info: AccessibilityNodeInfo, budget: WindowBudget, depth: Int): ScreenNode {
+        budget.remaining--
         val rect = Rect().also(info::getBoundsInScreen)
-        val children = if (depth >= MAX_DEPTH) emptyList() else buildList {
+        val children = buildList {
             for (index in 0 until info.childCount) {
-                if (budget[0] <= 0) break
-                val child = runCatching { info.getChild(index) }.getOrNull() ?: continue
+                if (depth >= MAX_DEPTH || budget.remaining <= 0) {
+                    budget.truncated = true
+                    break
+                }
+                val child = runCatching { info.getChild(index) }.getOrNull()
+                if (child == null) {
+                    budget.truncated = true
+                    continue
+                }
                 if (!child.isVisibleToUser) continue
                 add(node(child, budget, depth + 1))
             }

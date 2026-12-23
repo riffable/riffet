@@ -62,6 +62,7 @@ data class ScreenWindow(
     val title: String? = null,
     val active: Boolean = false,
     val root: ScreenNode?,
+    val truncated: Boolean = false,
 )
 
 /** One read of the main display; [windows] top first. */
@@ -115,7 +116,7 @@ data class ScreenElement(
     }
 }
 
-data class WindowView(val id: Int, val type: String, val packageName: String?, val title: String?, val active: Boolean)
+data class WindowView(val id: Int, val type: String, val packageName: String?, val title: String?, val active: Boolean, val truncated: Boolean = false)
 
 /** A read with refs assigned. [foreground] is the package of the top app window. */
 class ScreenSnapshot(
@@ -192,22 +193,22 @@ class ScreenRefs {
     /** Turns a read into a snapshot, reusing the ref of every node seen before. */
     fun snapshot(read: ScreenRead): ScreenSnapshot {
         val elements = mutableListOf<ScreenElement>()
-        for (window in read.windows) {
-            val root = window.root ?: continue
-            walk(window, root, "w${window.id}", null, read, elements, 0)
+        val views = read.windows.map { window ->
+            val complete = window.root?.let { walk(window, it, "w${window.id}", null, read, elements, 0) } == true
+            WindowView(window.id, window.type, window.packageName, window.title, window.active, window.truncated || !complete)
         }
         if (refs.size > MAX_REFS) {
             val live = elements.mapTo(HashSet()) { it.key }
             refs.keys.retainAll(live)
         }
-        val views = read.windows.map { WindowView(it.id, it.type, it.packageName, it.title, it.active) }
         val foreground = read.windows.firstOrNull { it.type == "app" && it.active }?.packageName
             ?: read.windows.firstOrNull { it.type == "app" }?.packageName
         return ScreenSnapshot(views, elements, foreground, read.windows.any { it.type == "ime" }, read.width, read.height)
     }
 
-    private fun walk(window: ScreenWindow, node: ScreenNode, path: String, clickableParent: String?, read: ScreenRead, out: MutableList<ScreenElement>, depth: Int) {
-        if (out.size >= MAX_ELEMENTS || depth > MAX_DEPTH) return
+    /** An incomplete window can still be observed, but cannot establish that a target is unique. */
+    private fun walk(window: ScreenWindow, node: ScreenNode, path: String, clickableParent: String?, read: ScreenRead, out: MutableList<ScreenElement>, depth: Int): Boolean {
+        if (out.size >= MAX_ELEMENTS || depth > MAX_DEPTH) return false
         val text = node.text?.takeUnless { node.password || node.showingHint }?.clean()
         val desc = node.desc?.clean()
         val hint = (node.hint ?: node.text?.takeIf { node.showingHint })?.clean()
@@ -230,7 +231,12 @@ class ScreenRefs {
             )
             if (node.clickable) parent = ref
         }
-        node.children.forEachIndexed { index, child -> walk(window, child, "$path/$index", parent, read, out, depth + 1) }
+        var complete = true
+        node.children.forEachIndexed { index, child ->
+            if (out.size >= MAX_ELEMENTS) return false
+            if (!walk(window, child, "$path/$index", parent, read, out, depth + 1)) complete = false
+        }
+        return complete
     }
 
     /** The observation for the agent: a diff when [since] is the last one sent and the windows held, else everything. Recorded as sent. */

@@ -30,7 +30,10 @@ import riffet.contracts.DeviceLease
 import riffet.contracts.DeviceMobilePluginInfo
 import riffet.contracts.DeviceReport
 import riffet.contracts.RiffetJson
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
+import kotlin.uuid.Uuid
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -377,6 +380,18 @@ class DeviceCallJournal private constructor(private val log: Log, private val bi
     }
 }
 
+/** A dial owns the lifetime of pending writes and the namespace of screen evidence.
+ * A late read from a previous dial cannot overwrite the new dial's observations. */
+internal class DeviceDial(parent: Job?) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<DeviceDial>
+    val job = Job(parent)
+    val id = Uuid.random()
+}
+
+/** For in-memory screen caches only. Keep the wire session id and call journal unchanged. */
+suspend fun screenObservationKey(sessionId: String): String =
+    currentCoroutineContext()[DeviceDial]?.let { "${it.id}:$sessionId" } ?: sessionId
+
 /** Only these operations depend on the original screen observation or frame. */
 private fun DeviceCall.boundToConnection(): Boolean =
     capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
@@ -402,10 +417,17 @@ class DeviceGate(
     private val lock = Mutex()
 
     /** Register in stream order so a following cancel cannot overtake the call. Execution stays asynchronous. */
-    fun handle(call: DeviceCall, connection: Job? = null) {
-        val owner = if (call.boundToConnection()) {
-            CoroutineScope(scope.coroutineContext + (connection ?: return))
-        } else scope
+    fun handle(call: DeviceCall) = handle(call, null)
+
+    internal fun handle(call: DeviceCall, connection: DeviceDial?) {
+        val owner = when {
+            call.boundToConnection() -> {
+                if (connection == null) return
+                CoroutineScope(scope.coroutineContext + connection + connection.job)
+            }
+            connection != null -> CoroutineScope(scope.coroutineContext + connection)
+            else -> scope
+        }
         owner.launch(start = CoroutineStart.UNDISPATCHED) {
             ensureActive()
             run(call, owner)
@@ -576,7 +598,7 @@ class DeviceChannel(
         val opened = api.deviceStream(beforeDial = ::report)
         session = opened
         val channelJob = currentCoroutineContext()[Job]
-        var connection: Job? = null
+        var connection: DeviceDial? = null
         val seen = mutableSetOf<String>()
         var replaying = false
         try {
@@ -590,12 +612,12 @@ class DeviceChannel(
                     }
                     is DeviceStreamEvent.LeaseCancel -> leases.cancel(event.id)
                     DeviceStreamEvent.Connected -> {
-                        connection = Job(channelJob)
+                        connection = DeviceDial(channelJob)
                         replaying = true
                         seen.clear()
                     }
                     DeviceStreamEvent.Disconnected -> {
-                        connection?.cancel()
+                        connection?.job?.cancel()
                         connection = null
                     }
                     DeviceStreamEvent.Heartbeat -> if (replaying) {
@@ -605,7 +627,7 @@ class DeviceChannel(
                 }
             }
         } finally {
-            connection?.cancel()
+            connection?.job?.cancel()
             session = null
         }
     }

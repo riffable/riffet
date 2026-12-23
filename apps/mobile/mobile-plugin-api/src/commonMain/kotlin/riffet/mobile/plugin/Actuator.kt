@@ -87,8 +87,13 @@ object GesturePlanner {
 }
 
 /** Revalidate the source frame after host safety checks, immediately before input dispatch. */
-class GestureFrame(private val expectedPlace: ForegroundPlace, private val expiresAt: TimeMark) {
+class GestureFrame(
+    private val expectedPlace: ForegroundPlace,
+    private val expiresAt: TimeMark,
+    private val isCurrent: () -> Boolean,
+) {
     fun rejection(activePlace: ForegroundPlace?): ActResult? = when {
+        !isCurrent() -> ActResult.failure("DEVICE_NOT_ALLOWED", "The plugin activation ended")
         expiresAt.hasPassedNow() -> ActResult.failure("FRAME_EXPIRED", "Capture a fresh frame for this session")
         activePlace != expectedPlace -> ActResult.failure("FRAME_CHANGED", "The active window changed before input")
         else -> null

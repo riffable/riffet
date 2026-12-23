@@ -7,6 +7,8 @@ import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.PointNorm
 import riffet.mobile.plugin.SafetyVerdict
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -159,10 +161,69 @@ class ScreenAgentVisualTest {
         plugin.onRemoteCall(ctx("act_if_unchanged", action)).data()
         val tap = assertIs<ActuatorOp.TapPoint>(host.actuator.ops.single())
         assertEquals(PointNorm(100, 200), tap.point)
-        assertNotNull(tap.frame)
+        val dispatchedFrame = assertNotNull(tap.frame)
 
         val repeated = plugin.onRemoteCall(ctx("act_if_unchanged", action))
         assertEquals("FRAME_EXPIRED", repeated.errorCode())
+        assertEquals(1, host.actuator.ops.size)
+
+        // The same check also runs at the Android input boundary after reading overlay texts.
+        plugin.revoke()
+        plugin.onActivate(host)
+        assertEquals(ScreenAgentErrors.NOT_ALLOWED, dispatchedFrame.rejection(host.signals.activePlace())?.code)
+    }
+
+    @Test
+    fun `rapid disable and reenable revokes pending leases and old frame ids`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val action = ctx("act_if_unchanged", args("""{"frameId":"$id","gestures":[{"type":"tap","point":[100,200]}]}"""))
+        val (pending, _) = host.arbiter.withExclusiveLease("another-session") {
+            val wait = async(start = CoroutineStart.UNDISPATCHED) { plugin.onRemoteCall(action) }
+            plugin.revoke()
+            plugin.onActivate(host)
+            wait
+        }
+        assertEquals(ScreenAgentErrors.NOT_ALLOWED, pending.await().errorCode())
+        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(action).errorCode())
+        assertEquals(1, host.vision.captures.size)
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `deactivation during frame comparison prevents input even with the same host and screen`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        host.vision.onCapture = { _, _, _ ->
+            plugin.onDeactivate()
+            plugin.onActivate(host)
+            host.vision.frame
+        }
+        val action = ctx("act_if_unchanged", args("""{"frameId":"$id","gestures":[{"type":"tap","point":[100,200]}]}"""))
+        assertEquals(ScreenAgentErrors.NOT_ALLOWED, plugin.onRemoteCall(action).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `late capture cannot upload or replace a new activation's baseline`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val uploads = mutableListOf<UploadedFile>()
+        lateinit var newId: String
+        host.vision.onCapture = { _, _, _ ->
+            host.vision.onCapture = null
+            plugin.onDeactivate()
+            plugin.onActivate(host)
+            newId = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+            host.vision.frame
+        }
+        val late = plugin.onRemoteCall(ctx("capture_frame", args("{}"), uploads = uploads))
+        assertEquals(ScreenAgentErrors.NOT_ALLOWED, late.errorCode())
+        assertTrue(uploads.isEmpty())
+        val action = ctx("act_if_unchanged", args("""{"frameId":"$newId","gestures":[{"type":"tap","point":[100,200]}]}"""))
+        plugin.onRemoteCall(action).data()
         assertEquals(1, host.actuator.ops.size)
     }
 

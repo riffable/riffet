@@ -67,28 +67,35 @@ class ScreenAgentPlugin : MobilePlugin {
             ops = OPERATIONS,
         )
 
-    private var host: MobilePluginHost? = null
+    private inner class Activation(val host: MobilePluginHost) {
+        val visual = ScreenAgentVisual { activation === this }
+    }
+
+    @Volatile private var activation: Activation? = null
+    val isActive: Boolean get() = activation != null
 
     /** One stable-ref tracker per conversation session, LRU-capped at 8 sessions. */
     private val tracker = ScreenRefTracker()
 
-    /** Generic visual/canvas ops with their own per-session grayscale baseline LRU. */
-    private val visual = ScreenAgentVisual()
-
     override suspend fun onActivate(host: MobilePluginHost) {
-        this.host = host
+        activation = Activation(host)
         host.log("screen-agent activated")
     }
 
-    override suspend fun onDeactivate() {
-        host = null
+    /** The owner switch must revoke pending input before asynchronous lifecycle reconciliation. */
+    fun revoke() {
+        activation = null
     }
 
+    override suspend fun onDeactivate() = revoke()
+
     override suspend fun onRemoteCall(ctx: PluginCallContext): PluginCallResult {
-        val h = host ?: return PluginCallResult.Error(
+        val current = activation ?: return PluginCallResult.Error(
             ScreenAgentErrors.FAILED,
             "screen-agent is not activated",
         )
+        val h = current.host
+        val visual = current.visual
         return when (ctx.op) {
             OP_OBSERVE -> observe(h, ctx)
             OP_ACT -> act(h, ctx)

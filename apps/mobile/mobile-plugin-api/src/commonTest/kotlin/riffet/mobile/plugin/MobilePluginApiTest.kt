@@ -37,7 +37,7 @@ class MobilePluginApiTest {
     fun gestureFrameRejectsLateDispatchAndWindowChanges() {
         val clock = TestTimeSource()
         val place = ForegroundPlace("demo", windowId = 1)
-        val frame = GestureFrame(place, clock.markNow() + 30.seconds)
+        val frame = GestureFrame(place, clock.markNow() + 30.seconds) { true }
         assertNull(frame.rejection(place))
         assertEquals("FRAME_CHANGED", frame.rejection(place.copy(windowId = 2))?.code)
         clock += 30.seconds

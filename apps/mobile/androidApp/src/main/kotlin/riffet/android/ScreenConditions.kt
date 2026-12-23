@@ -16,6 +16,8 @@ import riffet.shared.ScreenElement
 import riffet.shared.ScreenSnapshot
 import riffet.shared.normalizedScreenText
 
+private const val MAX_INPUT_CHARS = 5000
+
 /** A conditional call is decoded in full before even the optional opening tap is allowed. */
 internal data class ScreenStep(
     val action: String,
@@ -82,7 +84,7 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
         require("focused" !in target || target["focused"] == JsonPrimitive(true))
         val text = if (input) {
             val value = item["text"]
-            require(value is JsonPrimitive && value.isString && value.content.length <= 5000)
+            require(value is JsonPrimitive && value.isString && value.content.length <= MAX_INPUT_CHARS)
             value.content
         } else null
         ScreenStep(action, text = text, timeoutMs = timeout, conditional = true, guard = guard,
@@ -126,7 +128,20 @@ internal fun ScreenSnapshot.checkedWindow(pkg: String): Int {
         windows.any { it.active && it.type != "app" && it.type != "ime" }) {
         throw ConditionFailure("SCREEN_CHANGED", "The app or active window changed; observe again")
     }
+    if (active.truncated) throw ConditionFailure("SCREEN_CHANGED", "The active window was only partially read")
     return active.id
+}
+
+/** Confirmation needs one identifiable draft, including whitespace and text beyond the observation preview. */
+internal fun ScreenSnapshot.sendDraft(expected: ScreenElement? = null): ScreenElement {
+    val window = checkedWindow(requireNotNull(foreground))
+    val field = elements.singleOrNull { it.windowId == window && it.editable }
+    val text = field?.node?.text
+    if (field == null || field.secret || field.node.showingHint || text == null || text.length > MAX_INPUT_CHARS || text.isBlank() ||
+        (expected != null && (field.key != expected.key || text != expected.node.text))) {
+        throw ConditionFailure("SCREEN_CHANGED", "Cannot verify the exact message to send")
+    }
+    return field
 }
 
 internal class ScreenTarget(

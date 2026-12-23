@@ -33,6 +33,7 @@ import kotlinx.serialization.json.put
 import riffet.shared.AppLog
 import riffet.shared.LocalReflexRuleItem
 import riffet.shared.RiffetApi
+import riffet.shared.screenObservationKey
 import riffet.shared.uploadDeviceCallFile
 import java.time.Instant
 
@@ -144,6 +145,7 @@ internal object MobilePluginManager {
     fun setEnabled(pluginId: String, enabled: Boolean) {
         if (!initialized || pluginId !in byId) return
         prefs().edit().putBoolean("enabled.$pluginId", enabled).apply()
+        if (!enabled && pluginId == ScreenAgentPlugin.PLUGIN_ID) screenAgentPlugin.revoke()
         refreshStatuses()
         scope.launch {
             syncLocked()
@@ -172,7 +174,8 @@ internal object MobilePluginManager {
                 else -> serviceConnected
             }
             val shouldBeActive = runtimeReady && isEnabled(id)
-            if (shouldBeActive && id !in active) {
+            // A rapid off/on can revoke the activation before either lifecycle job runs.
+            if (shouldBeActive && (id !in active || plugin is ScreenAgentPlugin && !plugin.isActive)) {
                 runCatching {
                     val host = AndroidMobilePluginHost(
                         context = appContext,
@@ -294,7 +297,8 @@ internal object MobilePluginManager {
         val deadlineMs = runCatching { Instant.parse(call.deadline).toEpochMilli() }.getOrElse { System.currentTimeMillis() + 60_000L }
         val ctx = PluginCallContext(
             callId = call.callId,
-            sessionId = call.sessionId,
+            // Only the built-in screen agent scopes its trackers to this live device stream.
+            sessionId = if (pluginId == ScreenAgentPlugin.PLUGIN_ID) screenObservationKey(call.sessionId) else call.sessionId,
             op = op,
             args = args,
             deadlineEpochMs = deadlineMs,

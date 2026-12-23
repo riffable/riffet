@@ -377,6 +377,13 @@ async function routeCommand(mode: string, args: string[], previous: Route | unde
   }
 }
 
+// This readline interface runs in line mode. Ctrl+C is delivered to the process.
+let currentTask: AbortController | undefined;
+function interrupt() {
+  if (currentTask) currentTask.abort();
+  else input.close();
+}
+process.on('SIGINT', interrupt);
 try {
   await server.dispatch.close();
   await server.app.listen({ host: '127.0.0.1', port: 0 });
@@ -391,10 +398,10 @@ try {
     if (name === 'quit') break;
     if (name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
       const controller = new AbortController();
+      currentTask = controller;
       const stop = () => controller.abort();
-      const cwd = await mkdtemp(join(tmpdir(), 'riffet-vision-'));
-      input.once('SIGINT', stop);
       input.once('close', stop);
+      const cwd = await mkdtemp(join(tmpdir(), 'riffet-vision-'));
       try {
         await connect();
         const scope = {
@@ -420,7 +427,7 @@ try {
         }
       } catch (error) { console.error(error instanceof Error ? error.message : 'Vision probe failed'); }
       finally {
-        input.off('SIGINT', stop);
+        currentTask = undefined;
         input.off('close', stop);
         await rm(cwd, { recursive: true, force: true });
       }
@@ -447,4 +454,5 @@ try {
   server.devices.close();
   await server.app.close();
   await rm(dir, { recursive: true, force: true });
+  process.off('SIGINT', interrupt);
 }

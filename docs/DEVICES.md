@@ -184,7 +184,7 @@ Codex 的两条实测结论：
 
 **调用队列**：存在设置表 `riffet-mcp:device-calls`，`{…DeviceCall, deviceId, status: pending | answered | expired | cancelled, deliveredAt?, fileIds?, receipt?, error?}`。先写入再下发；服务启动时为未结束的调用重新设截止定时器，重启后设备连上照样收到重放，结果没人等就只留记录。截止时写过 `deliveredAt` 的记 `DEVICE_TIMEOUT`，否则 `DEVICE_UNREACHABLE`，两者都给设备流发 `cancel`。Agent 的请求中断（shim 连接断开）时调用记为 `cancelled` 并发 `cancel`。撤销设备时它的待处理调用立即以 `DEVICE_UNREACHABLE` 结束。已结束的保留 24 小时、最多 500 条。
 
-外观写入、`screen.act.conditional`、主屏插件的 `watch_frame` 和 `act_if_unchanged` 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。若返回 `DEVICE_RESULT_UNKNOWN`，重新观察确认上次操作的结果，避免重复执行。
+外观写入、`screen.act.conditional`、主屏插件的 `watch_frame` 和 `act_if_unchanged` 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
 
 **预约**：不另存，由待触发的唤醒推导：会话未归档、快照含 `device:<id>`、`dueAt` 在未来。调度器在唤醒创建与离开 `pending`（取消、触发、失败、错过）时通知 `DeviceChannel`，后者向快照里的设备发 `lease` / `lease-cancel`。会话中途改了工具组不补发撤销，设备到点连上即可。
 
@@ -254,6 +254,7 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
   - `scroll`：`direction` 是想看到的内容方向（`down` 看下面），`ref` 为可滚动容器，省略取屏上最大的那个；先走无障碍滚动，失败再按反向手势。
   - `back`、`home`：系统全局动作。
   - `wait_stable`：等界面安静（500 ms 无变化），`timeoutMs` 默认 3000，最多 10000。
+- 条件操作只在活动窗口的控件树读取完整时判断目标是否唯一。条件发送要求能核对唯一的非密码草稿，最长 5000 字符。输入框身份、完整原文或空白字符变化都会停止发送。
 - **Android 主屏条件批次**。同一个 `device_act` 带最近一次观察的 `snapshotId`。可用一次 `tap(ref)` 开头，随后只能是 `wait_for`、`tap_when`、`type_when` 或 `wait_change`，整批最多 20 步。`target` 按已知的 `resourceId` 或控件标签 `label` 精确匹配，可加 `focused: true`。每步 `timeoutMs` 默认 3000，范围 1–10000。
   - `wait_change` 只放在批末，要求 `observe: true` 和 `target: {resourceId}`。资源 ID 在最近观察的活动窗口中必须唯一。手机等这个窗口内该 ID 的文字或描述变成不同的非空标签，再返回观察。
   - `tap_when` 和 `type_when` 可以带 `guard: {resourceId, label}`，要求 `observe: true`。两项都取自最近观察中唯一的控件。等待时和提交前都核对。控件消失、重复或标签变化时返回 `GUARD_CHANGED`，从返回的观察重新决定；若观察被屏蔽则先处理限制。前面已完成的步骤不回滚。

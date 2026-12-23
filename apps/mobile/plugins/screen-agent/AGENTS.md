@@ -24,7 +24,7 @@ KMP `:plugins:screen-agent`：把 R3 通用读屏/操控能力从 `androidApp` �
 - `act` 整段运行在 `ScreenArbiter.withExclusiveLease("screen-agent:<sessionId>", allowObstacleClear = true)` 内；步骤硬上限 20，每步复查急停与安全，失败即写 `stoppedAt` 短路。
 - `@eN` 点击先按结构签名（`className + viewId + depth + indexInParent`）定位，再比对最近一次下发文字（可编辑节点豁免），不一致按 `REF_EXPIRED` 中止防误点。
 - 清障反射在租约期间记录的 tag 经租约返回值汇总到 `intervenedBy`。
-- 视觉基线按 `ctx.sessionId` 隔离，`SessionBaselines` LRU 上限 8 个会话，并行会话互不覆盖。
+- 每次启用各自持有视觉基线，按 `ctx.sessionId` 隔离，`SessionBaselines` LRU 上限 8 个会话。关闭时同步调用 `revoke()`，即使随即重新启用，旧截图、帧 ID 和等待操作权的条件手势仍然失效。
 - `capture_frame` / `wait_visual` / `act_gestures` 入口与轮询/每手势前都复查 `isStopped()` 与 `SafetyGate.checkAction`；`act_gestures` 的全部手势在单次 `withExclusiveLease` 内执行，`allowObstacleClear` 透传租约，中止即返回安全错误且不做 settle/上传。
 
 ## 外部行为

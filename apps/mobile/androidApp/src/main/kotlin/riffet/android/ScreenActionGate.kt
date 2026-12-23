@@ -49,6 +49,7 @@ import riffet.shared.RiskClassifier
 import riffet.shared.ScreenEffect
 import riffet.shared.ScreenElement
 import riffet.shared.ScreenRefs
+import riffet.shared.screenObservationKey
 import riffet.shared.ScreenSnapshot
 import riffet.shared.StepDecision
 import riffet.shared.RiffetApi
@@ -94,7 +95,8 @@ internal class ScreenActionGate(private val rawContext: Context) {
         if (call.capability == DeviceCapability.SCREEN_ACT) {
             (call.args["authorize"] as? JsonObject)?.let { return authorize(call, it) }
         }
-        val refs = synchronized(sessions) { sessions.getOrPut(call.sessionId) { ScreenRefs() } }
+        val key = screenObservationKey(call.sessionId)
+        val refs = synchronized(sessions) { sessions.getOrPut(key) { ScreenRefs() } }
         return lock.withLock {
             when (call.capability) {
                 DeviceCapability.SCREEN_OBSERVE -> observe(service, refs, call, api)
@@ -363,7 +365,12 @@ internal class ScreenActionGate(private val rawContext: Context) {
         val label = element?.let { it.label.ifEmpty { before.innerText(it) } }?.takeIf { it.isNotBlank() }?.take(80)
         // A long press opens menus; what it would do is decided by the tap that follows.
         val category = if (long || element == null) null else RiskClassifier.ofTap(element, before)
-        val content = if (category == RiskCategory.SEND) composed(before) else null
+        val draft = if (step.conditional && category == RiskCategory.SEND) before.sendDraft() else null
+        val content = when {
+            draft != null -> draft.node.text
+            category == RiskCategory.SEND -> composed(before)
+            else -> null
+        }
         val gate = authorize(call, index, step.action, before.foreground, category, label, content)
         if (gate.failure != null) return StepOutcome(gate.failure, false, null)
         // Asking the owner covered the screen: find the target again once the app is back.
@@ -392,11 +399,13 @@ internal class ScreenActionGate(private val rawContext: Context) {
                 !handle.isVisibleToUser || handle.window?.isActive != true || handle.isPassword) {
                 throw ConditionFailure("SCREEN_CHANGED", "The button is no longer available")
             }
-            if (gate.asked && (category != RiskClassifier.ofTap(requireNotNull(current), screen) ||
-                    (category == RiskCategory.SEND && composed(screen) != content))) {
+            if (gate.asked && category != RiskClassifier.ofTap(button, screen)) {
                 throw ConditionFailure("SCREEN_CHANGED", "The action changed during confirmation")
             }
             step.guard?.checkLive(screen)
+            if (draft != null && !screen.sendDraft(draft).matchesLiveNode()) {
+                throw ConditionFailure("SCREEN_CHANGED", "The message is no longer available")
+            }
             currentCoroutineContext().ensureActive()
             if (deadline != null && !gate.asked && SystemClock.uptimeMillis() >= deadline) {
                 throw ConditionFailure("TARGET_TIMEOUT", "The button was late")
@@ -422,12 +431,15 @@ internal class ScreenActionGate(private val rawContext: Context) {
 
     /** Refresh the decision input after validating the action target, including after owner confirmation. */
     private fun ScreenGuard.checkLive(screen: ScreenSnapshot) {
-        val field = check(screen)
-        val node = field.node.handle as? AccessibilityNodeInfo ?: changed()
-        if (!node.refresh() || !node.isVisibleToUser || node.isPassword || node.window?.isActive != true ||
-            node.windowId != field.windowId || node.packageName?.toString() != field.packageName ||
-            node.viewIdResourceName != field.node.resourceId || node.text?.toString() != field.node.text ||
-            node.contentDescription?.toString() != field.node.desc || node.isShowingHintText != field.node.showingHint) changed()
+        if (!check(screen).matchesLiveNode()) changed()
+    }
+
+    private fun ScreenElement.matchesLiveNode(): Boolean {
+        val live = node.handle as? AccessibilityNodeInfo ?: return false
+        return live.refresh() && live.isVisibleToUser && !live.isPassword && live.window?.isActive == true &&
+            live.windowId == windowId && live.packageName?.toString() == packageName && live.isEditable == editable &&
+            live.viewIdResourceName == node.resourceId && live.text?.toString() == node.text &&
+            live.contentDescription?.toString() == node.desc && live.isShowingHintText == node.showingHint
     }
 
     private fun RiffetAccessibilityService.canTouchField(handle: AccessibilityNodeInfo, field: ScreenElement, screen: ScreenSnapshot): Boolean {

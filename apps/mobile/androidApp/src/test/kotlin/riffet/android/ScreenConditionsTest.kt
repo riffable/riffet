@@ -27,7 +27,7 @@ class ScreenConditionsTest {
     private val target = ScreenTarget(id = "query", label = null, focused = true, input = true)
     private val refs = ScreenRefs()
 
-    private fun window(id: Int = 1, active: Boolean = true, root: ScreenNode? = null) =
+    private fun window(id: Int = 1, active: Boolean = true, root: ScreenNode = ScreenNode()) =
         ScreenWindow(id, "app", pkg, active = active, root = root)
 
     private fun screen(vararg windows: ScreenWindow) = refs.snapshot(ScreenRead(windows.toList(), 100, 100))
@@ -35,6 +35,41 @@ class ScreenConditionsTest {
     private fun decode(origin: riffet.shared.ScreenSnapshot, steps: String): List<ScreenStep> {
         val args = Json.parseToJsonElement("""{"snapshotId":"id","steps":[$steps],"observe":true}""").jsonObject
         return conditionalSteps(args, args.getValue("steps").jsonArray, origin)
+    }
+
+    @Test
+    fun conditionalSendRequiresOneExactNonSecretDraftThroughoutConfirmation() {
+        val text = "a  b\n" + "x".repeat(4950)
+        val draft = field.copy(text = text)
+        fun read(node: ScreenNode) = screen(window(root = node))
+        val approved = read(draft).sendDraft()
+        assertEquals(text, read(draft).sendDraft(approved).node.text)
+        for (changed in listOf(
+            draft.copy(text = text + "!"), draft.copy(text = text.replace("  ", " ")),
+            draft.copy(resourceId = "other"), draft.copy(password = true), draft.copy(showingHint = true),
+            draft.copy(text = null), draft.copy(text = "x".repeat(5001)), draft.copy(children = listOf(field)),
+        )) {
+            val failure = assertFailsWith<ConditionFailure> { read(changed).sendDraft(approved) }
+            assertEquals("SCREEN_CHANGED", failure.code)
+        }
+        assertFailsWith<ConditionFailure> { read(draft.copy(password = true)).sendDraft() }
+        assertFailsWith<ConditionFailure> { read(draft.copy(text = "x".repeat(5001))).sendDraft() }
+    }
+
+    @Test
+    fun incompleteWindowsCannotProveAUniqueTargetOrSupplyAGuard() {
+        val first = field.copy(text = "query")
+        val full = window(root = first.copy(children = List(1499) { ScreenNode(text = "item") }))
+        assertEquals("query", target.resolve(screen(full), pkg)?.label)
+        val hiddenDuplicate = first.copy(children = requireNotNull(full.root).children + first)
+        val partial = screen(window(root = hiddenDuplicate))
+        val platformLimit = screen(window(root = first).copy(truncated = true))
+        for (snapshot in listOf(partial, platformLimit)) {
+            assertEquals("SCREEN_CHANGED", assertFailsWith<ConditionFailure> { target.resolve(snapshot, pkg) }.code)
+            assertFailsWith<ConditionFailure> {
+                decode(snapshot, """{"action":"type_when","target":{"resourceId":"query"},"text":"test","guard":{"resourceId":"query","label":"query"}}""")
+            }
+        }
     }
 
     @Test

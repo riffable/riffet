@@ -76,7 +76,7 @@ internal class SessionBaselines(private val maxSessions: Int = MAX_SESSIONS) {
  * [ScreenAgentPlugin]. All domain logic lives here so the plugin's dispatch file stays under the
  * module line ratchet; nothing in this file names a vertical scenario.
  */
-internal class ScreenAgentVisual {
+internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
     private val baselines = SessionBaselines()
 
     // -- capture_frame -----------------------------------------------------------------------
@@ -94,6 +94,7 @@ internal class ScreenAgentVisual {
         if (place != (after as VGuard.Allow).place || frame.secure) return changed()
         val token = frame.luma?.let { baselines.put(ctx.sessionId, it, place, maxEdge) }
         val fileId = upload(h, ctx, frame, "frame")
+        if (!isCurrent()) return expired()
 
         return PluginCallResult.Ok(
             buildJsonObject {
@@ -178,7 +179,11 @@ internal class ScreenAgentVisual {
             if (!baselines.consume(ctx.sessionId, base)) return@withExclusiveLease expired()
             if (failure != null) return@withExclusiveLease failure
             currentCoroutineContext().ensureActive()
-            val frame = GestureFrame(base.place ?: return@withExclusiveLease expired(), base.captured + DEFAULT_TIMEOUT_MS.milliseconds)
+            val frame = GestureFrame(
+                base.place ?: return@withExclusiveLease expired(),
+                base.captured + DEFAULT_TIMEOUT_MS.milliseconds,
+                isCurrent,
+            )
             val report = runGestures(h, listOf(gesture), frame)
             report.abort ?: PluginCallResult.Ok(buildJsonObject { put("executed", report.executed) })
         }
@@ -541,6 +546,7 @@ internal class ScreenAgentVisual {
         prefix: String,
     ): String? {
         val bytes = frame.jpegBytes ?: return null
+        if (!isCurrent()) return null
         return ctx.uploadFile(
             "screen-agent-$prefix-${frame.timestampMs}.jpg",
             "image/jpeg",
@@ -585,6 +591,7 @@ internal class ScreenAgentVisual {
     }
 
     private fun guard(h: MobilePluginHost, targetLabel: String? = null): VGuard {
+        if (!isCurrent()) return VGuard.Reject(PluginCallResult.Error(ScreenAgentErrors.NOT_ALLOWED, "Screen agent was disabled"))
         if (h.safety.isStopped()) {
             return VGuard.Reject(
                 PluginCallResult.Error(ScreenAgentErrors.STOPPED, "Owner emergency stop is active"),
