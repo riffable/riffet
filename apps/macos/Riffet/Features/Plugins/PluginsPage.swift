@@ -146,14 +146,12 @@ struct PluginsPage: View {
         let enabled = switching ?? item.enabled
         let showStatus = item.rejected || item.stopping != nil || (item.status != nil && item.status?.state != "ready")
         let detail = item.status?.message?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let tone: PluginTile.StatusTone = item.stopping != nil ? .quiet
-            : item.rejected || item.status?.state == "unavailable" ? .danger
-            : item.status?.state == "attention" ? .warning
-            : .quiet
         return PluginTile(title: item.displayTitle, source: source(item), version: item.installed?.selected ?? item.version,
                           summary: localizedText(item.description_, fallback: ""), installed: item, api: store.client,
                           enabled: enabled, problem: showStatus ? (item.stopping == nil && detail?.isEmpty == false ? detail : status(item)) : nil,
-                          problemTone: tone,
+                          problemTone: item.stopping != nil ? .quiet
+                              : item.rejected || item.status?.state == "unavailable" ? .danger
+                              : item.status?.state == "attention" ? .warning : .quiet,
                           open: { if switching == nil { select(item, tab: item.enabled && Self.hasPage(item) ? "page" : "overview") } }) { reveal in
             if let update = store.update(for: item) { marketAction(update).disabled(switching != nil) }
             if !item.rejected {
