@@ -99,6 +99,7 @@ private val SEARCH_TITLE_RE = Regex("^(?:Search|grep|glob|find|ls|List files)\\b
 private val LIST_TITLE_RE = Regex("^(?:ls|List files)\\b", RegexOption.IGNORE_CASE)
 private val ALTERNATION_SPLIT_RE = Regex("\\\\?\\|")
 private val LINE_BREAK_RE = Regex("\\r?\\n")
+private val COMMAND_SUBSTITUTION_RE = Regex("^[\"']?\\$\\(")
 internal val BACKTICKED_TITLE_RE = Regex("^`([^`]*)`$")
 private val LIST_TITLE_PREFIX_RE = Regex("^(?:ls|List files)\\s*", RegexOption.IGNORE_CASE)
 private val SEARCH_TITLE_PREFIX_RE = Regex("^(?:Search|grep|glob|find)\\s+", RegexOption.IGNORE_CASE)
@@ -769,7 +770,7 @@ private fun extractOutputRedirectTarget(segment: String): String? {
 private fun joinShellContinuations(text: String): List<String> {
     val logical = mutableListOf<String>()
     var buffer = ""
-    for (rawLine in text.split(Regex("\\r?\\n"))) {
+    for (rawLine in text.split(LINE_BREAK_RE)) {
         val line = rawLine.trim()
         buffer = if (buffer.isEmpty()) line else "$buffer $line"
         val trimmed = buffer.trimEnd()
@@ -900,7 +901,7 @@ private fun presentInlineScript(
         val statements = script.body.split(';').map { it.trim() }.filter { it.isNotEmpty() }
         val nonImports = statements.filterNot { IMPORT_STMT_RE.containsMatchIn(it) }
         val expr = cleanLabel((nonImports.ifEmpty { statements }).joinToString("; "))
-        val isFragment = expr.contains("<<") || Regex("^[\"']?\\$\\(").containsMatchIn(expr)
+        val isFragment = expr.contains("<<") || COMMAND_SUBSTITUTION_RE.containsMatchIn(expr)
         if (expr.isNotEmpty() && expr.length <= 32 && !isFragment) {
             return ToolRowPresentation(
                 icon = "execute", verb = "Run", prefix = program, primary = expr, primaryKind = "code",

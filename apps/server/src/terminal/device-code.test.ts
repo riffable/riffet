@@ -37,7 +37,7 @@ describe('detectDeviceAuthInText', () => {
 
   it('ignores hyphen-joined worktree paths and UUID fragments', () => {
     const releaseNotes = [
-      'check:privacy：测试假 URL https://user@peer.test/ 被误报为邮箱（verify.yml 扫工作树）。',
+      'check:privacy：测试假 URL https://user@example.test/ 被误报为邮箱（verify.yml 扫工作树）。',
       '我已在独立 worktree /tmp/riffet-push-prep 启动修复。',
     ].join('\n');
     expect(detectDeviceAuthInText(releaseNotes)).toEqual([]);
@@ -48,7 +48,7 @@ describe('detectDeviceAuthInText', () => {
 
   it('does not turn unrelated URLs into verification pages', () => {
     const found = detectDeviceAuthInText(
-      'device code: ABCD-EFGH\nsee https://user@peer.test/ and https://example.test/docs',
+      'device code: ABCD-EFGH\nsee https://user@example.test/ and https://example.test/docs',
     );
     expect(found).toHaveLength(1);
     expect(found[0]?.code).toBe('ABCD-EFGH');

@@ -33,7 +33,7 @@ it('consumes bounded, attributed batches once on explicit report, across failure
   for (let i = 1; i <= 30; ++i) append(first.id, `message-${i}`, `start-${i} ${'X'.repeat(1980)} end-${i}`);
   store.journal.append(first.id, [{kind:'user_message_chunk', nativeId:'hidden', at: stamp,
     payload:{type:'user_message_chunk',data:{hidden:true,content:{type:'text',text:'Hidden system reminder'}}}}]);
-  const syntheticSecret = 'sk-proj-syntheticcredential12345678';
+  const syntheticSecret = 'sk-proj-testcredential12345678';
   append(first.id, 'long', `${'L'.repeat(52_000)} END-OF-LONG-MESSAGE ${syntheticSecret}`);
   append(other.id, 'different-project', 'Check only links');
   for (let i = 0; i < 50; ++i) sessions.push(store.createSession({ projectId: a.id, agentMemberId: memberId, kind: 'native' }).id);

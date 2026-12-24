@@ -71,7 +71,7 @@ class LinkedServerRoutingTest {
                     {"serverId":"relative","webUrl":"/settings"},
                     {"serverId":"empty-host","webUrl":"http:///settings"},
                     {"serverId":"wrong-scheme","webUrl":"ws://peer.test/"},
-                    {"serverId":"userinfo","webUrl":"https://user@peer.test/"},
+                    {"serverId":"userinfo","webUrl":"https://user@example.test/"},
                     {"serverId":"query","webUrl":"https://peer.test/?token=x"},
                     {"serverId":"fragment","webUrl":"https://peer.test/#token=x"}
                 ]}""",
