@@ -27,6 +27,9 @@ struct TeamMembersSheet: View {
     var body: some View {
         let list = workbench.list
         let pending = teamPending(sessions: sessions, list: list, members: members)
+        // All sessions here belong to the entry server. The pending section already
+        // lists each member's waiting conversations.
+        let remaining = pending.isEmpty ? sessions : sessions.filter { $0.state != .waiting }
         NavigationStack {
             RiffetPaneList(scroll: scroll) {
                 if !pending.isEmpty {
@@ -39,7 +42,7 @@ struct TeamMembersSheet: View {
                 }
                 Section {
                     ForEach(Array(members.enumerated()), id: \.element.id) { index, member in
-                        TeamMemberSheetRow(workbench: workbench, member: member, members: members, sessions: sessions, current: member.id == currentID,
+                        TeamMemberSheetRow(workbench: workbench, member: member, members: members, sessions: remaining, current: member.id == currentID,
                                            first: index == 0) { close { actions.switchTo(member) } }
                     }
                     TeamNewMemberRow { close { actions.newMember() } }
@@ -153,13 +156,16 @@ private struct TeamMemberSheetRow: View {
     /// for. One waiting on the reader is already at the top of the sheet: its row speaks for its latest other one.
     private var card: Card {
         let list = workbench.list
-        let state = workbench.listPresentation.teamMemberRowStateOf(memberId: member.id)
-            ?? memberRowState(member: member, list: list)
-        let waiting = state.mark == .waiting
-        let mark: MemberRowMark = waiting ? .none : state.mark
-        let owned = memberSessions(member: member, sessions: sessions)
-        let session = waiting ? owned.first { $0.id != state.session?.id }
-            : state.session ?? owned.first
+        let cached = workbench.listPresentation.teamMemberRowStateOf(memberId: member.id)
+        let state: MemberRowState
+        if let cached, cached.mark != .waiting, cached.session.map({ list.serverOf(objectId: $0.id).isEmpty }) ?? true {
+            state = cached
+        } else {
+            state = memberRowState(member: member, projects: list.projects, sessions: sessions,
+                                   members: members, objectServers: [:])
+        }
+        let mark = state.mark
+        let session = state.session
         let activity = session.flatMap { ServerTime.date(SidebarModelKt.activityAt(session: $0)) }
         let recent = session != nil && (mark == .running || activity.map { Date.now.timeIntervalSince($0) < Self.recent } == true)
         let description = member.description_.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
@@ -218,19 +224,18 @@ private struct TeamPendingRow: View {
     private static let refuse: Set<String> = ["deny", "decline", "reject", "cancel", "no"]
 
     var body: some View {
-        let choices = interaction.map { SessionActivityKt.interactionChoices(interaction: $0, limit: 2) }.flatMap { $0.count == 2 ? $0 : nil } ?? []
+        let choices = approvalChoices
         let time = sessionRowTime(SidebarModelKt.activityAt(session: session))
         let title = session.shownTitle.isEmpty ? String(localized: "未命名会话", bundle: .riffet) : session.shownTitle
         Button(action: open) {
             HStack(spacing: RiffetMetrics.groupGap) {
                 MemberAvatarView(workbench: workbench, member: member, size: TeamSheetMetrics.avatar)
-                TeamAvatarRowText(title: title, time: choices.isEmpty ? time : nil,
-                                  line: choices.isEmpty || time.isEmpty ? member.name : "\(member.name) · \(time)", lineColor: palette.fg3) { EmptyView() }
-                if !choices.isEmpty {
-                    let (no, yes) = Self.order(choices)
-                    Button(label(no, accept: false)) { answer(no) }
+                TeamAvatarRowText(title: title, time: choices == nil ? time : nil,
+                                  line: choices == nil || time.isEmpty ? member.name : "\(member.name) · \(time)", lineColor: palette.fg3) { EmptyView() }
+                if let (no, yes) = choices {
+                    Button(String(localized: "拒绝", bundle: .riffet)) { answer(no) }
                         .buttonStyle(.bordered).tint(palette.fg).controlSize(.small).disabled(answering)
-                    Button(label(yes, accept: true)) { answer(yes) }
+                    Button(String(localized: "批准", bundle: .riffet)) { answer(yes) }
                         .buttonStyle(.borderedProminent).tint(palette.primary).foregroundStyle(palette.primaryFg).controlSize(.small).disabled(answering)
                 }
             }
@@ -243,20 +248,13 @@ private struct TeamPendingRow: View {
         }
     }
 
-    /// The refusal first and the acceptance last, as the buttons stand; the server's order when neither is known.
-    private static func order(_ choices: [InteractionChoice]) -> (InteractionChoice, InteractionChoice) {
-        let yes = choices.first { accept.contains($0.action) && $0.selectedIds == nil }
-        let no = choices.first { refuse.contains($0.action) && $0.selectedIds == nil }
-        if let yes, let no { return (no, yes) }
-        return (choices[0], choices[1])
-    }
-
-    /// 批准 / 拒绝 for the dialog's plain yes and no; any other choice keeps the CLI's own words.
-    private func label(_ choice: InteractionChoice, accept: Bool) -> String {
-        let plain = choice.selectedIds == nil
-        if accept && plain && Self.accept.contains(choice.action) { return String(localized: "批准", bundle: .riffet) }
-        if !accept && plain && Self.refuse.contains(choice.action) { return String(localized: "拒绝", bundle: .riffet) }
-        return choice.label
+    /// A custom pair needs the full question and labels in the conversation.
+    private var approvalChoices: (InteractionChoice, InteractionChoice)? {
+        guard let interaction else { return nil }
+        let choices = SessionActivityKt.interactionChoices(interaction: interaction, limit: 2)
+        guard let no = choices.first(where: { Self.refuse.contains($0.action) && $0.selectedIds == nil }),
+              let yes = choices.first(where: { Self.accept.contains($0.action) && $0.selectedIds == nil }) else { return nil }
+        return (no, yes)
     }
 
     private func answer(_ choice: InteractionChoice) {

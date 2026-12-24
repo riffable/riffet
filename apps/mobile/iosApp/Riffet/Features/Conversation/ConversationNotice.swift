@@ -81,7 +81,7 @@ struct ConversationBlockageNotice: View {
 }
 
 /// One thing worth saying about the whole session (mobile.md §9.1). Several can hold at once; the page
-/// shows the most severe as its one notice under the bar.
+/// shows the most severe under the bar or above the composer.
 struct SessionNotice: Identifiable {
     let id: String
     /// Higher wins.
@@ -95,14 +95,25 @@ struct SessionNotice: Identifiable {
     var entry: ConversationFeedback.Entry? = nil
     /// Opens the longer text the notice cuts short.
     var details: (() -> Void)? = nil
+    var aboveDock = false
+    var blockage: SessionBlockage?
+
+    /// Keep the text being read if the cause clears. Never retain actions in sheet state.
+    struct Detail: Identifiable {
+        let id: String
+        let title: String?
+        let message: String
+        let diagnostic: String?
+    }
+
+    var detail: Detail { Detail(id: id, title: title, message: message, diagnostic: entry?.value.detail) }
 }
 
 extension Collection where Element == SessionNotice {
     var mostSevere: SessionNotice? { self.max { $0.severity < $1.severity } }
 }
 
-/// The session's notice, boxed, under the top bar. A feedback notice opens whole on tap, its text and any
-/// diagnostic, since three lines may cut either short.
+/// A feedback notice opens whole on tap, including its diagnostic.
 struct PinnedSessionNotice: View {
     let notice: SessionNotice
     let feedback: ConversationFeedback

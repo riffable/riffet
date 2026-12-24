@@ -373,18 +373,6 @@ struct WorkflowRunSheet: View {
     var sheetOpen = false
 }
 
-/// Docked inline card wrapper so `ConversationView` stays compact.
-struct WorkflowRunDockRow: View {
-    let collaboration: ConversationCollaborationState
-    var body: some View {
-        if let activeRun = collaboration.workflow.activeRun {
-            WorkflowRunCardView(run: activeRun) { collaboration.sheetOpen = true }
-                .padding(.horizontal, RiffetMetrics.groupGap)
-                .padding(.bottom, RiffetMetrics.floatingGap)
-        }
-    }
-}
-
 /// Hosts `AgentCallSessionModel` + `WorkflowSessionModel` lifecycle, environment values, and sheet
 /// presentation outside `ConversationView` to keep the conversation root compact.
 struct ConversationCollaborationHost: ViewModifier {

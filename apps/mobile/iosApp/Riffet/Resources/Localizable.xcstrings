@@ -4594,16 +4594,6 @@
         }
       }
     },
-    "上次提交尚未取得确认。重试会使用同一个请求，不会重新创建任务。" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The previous submission is not confirmed yet. Retrying uses the same request and will not create another task."
-          }
-        }
-      }
-    },
     "上移" : {
       "localizations" : {
         "en" : {
@@ -5330,16 +5320,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stop tracking"
-          }
-        }
-      }
-    },
-    "停止跟踪这次提交" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stop tracking this submission"
           }
         }
       }
@@ -14346,6 +14326,16 @@
     "回复" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Reply" } }
+      }
+    },
+    "结果未确认，重试不会重复创建任务" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unconfirmed. Retrying won’t create a duplicate task."
+          }
+        }
       }
     },
     "结果未确认，请打开会话查看" : {

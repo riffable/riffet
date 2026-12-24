@@ -57,9 +57,19 @@ extension ConversationView {
 
     /// Everything the page could say about the session; it shows the most severe one (mobile.md §9.1). The
     /// question the agent waits on is not here: it sits at the end of the transcript.
-    private var sessionNotices: [SessionNotice] {
+    private func sessionNotices(_ draft: MessageDraft) -> [SessionNotice] {
         guard workbench.selected?.id == sessionID else { return [] }
         var result: [SessionNotice] = []
+        if let error = draft.error ?? workbench.sendState.error {
+            result.append(.init(id: "send", severity: 90, kind: .error, message: error, aboveDock: true))
+        }
+        // A release that only offers a status check already has that action on the message.
+        if let blockage,
+           blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
+               || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty }) {
+            result.append(.init(id: "blockage." + blockage.id, severity: 72, kind: .info,
+                                message: L10n.shared.blockageTitle(blockage: blockage), aboveDock: true, blockage: blockage))
+        }
         let retryTitle = String(localized: "重试", bundle: .riffet)
         let source = feedbackSource
         // The agent's connection failed and the server sent no words for it: the feedback below has nothing to show.
@@ -73,10 +83,10 @@ extension ConversationView {
             if blockage != nil && value.key != "connection" && value.key != "history" { continue }
             if entry.current && source.contains(where: { $0.key == value.key && $0.text == value.text }) {
                 let severity = value.key == "connection" ? 80 : value.key == "history" ? 70 : value.error ? 75 : 40
-                result.append(.init(id: "feedback." + value.key, severity: severity, kind: value.error ? .error : .warning, message: value.text,
+                result.append(.init(id: "feedback." + entry.id.uuidString, severity: severity, kind: value.error ? .error : .warning, message: value.text,
                                     actionTitle: value.retry ? retryTitle : nil,
                                     action: value.retry ? { if feedbackSource.contains(where: { $0.key == value.key && $0.text == value.text }) { workbench.store.retry() } } : nil,
-                                    entry: entry, details: { feedbackDetail = entry }))
+                                    entry: entry))
             } else if entry.recovered {
                 result.append(.init(id: "recovered." + value.key, severity: 5, kind: .success, message: String(localized: "已恢复", bundle: .riffet), entry: entry))
             } else {
@@ -138,7 +148,58 @@ extension ConversationView {
         }
         return result
     }
-    var pinnedNotice: SessionNotice? { sessionNotices.mostSevere }
+    /// Only the winner is mounted, so a covered entry doesn't spend its reading time.
+    func primaryNotice(_ draft: MessageDraft) -> SessionNotice? {
+        let notices = sessionNotices(draft)
+        guard var notice = notices.mostSevere else { return nil }
+        let selected = notice.detail
+        let open = { self.feedbackDetail = selected }
+        if notice.entry != nil { notice.details = open }
+        if notices.contains(where: { $0.id != selected.id && $0.entry?.current != false }) {
+            notice.blockage = nil  // The detail sheet owns its exits while other issues are present.
+            notice.actionTitle = String(localized: "详情", bundle: .riffet)
+            notice.action = open
+        }
+        return notice
+    }
+
+    func noticeDetails(_ selected: SessionNotice.Detail, session: Session, draft: MessageDraft) -> some View {
+        let live = sessionNotices(draft).filter { $0.entry?.current != false }
+        let details = [live.first { $0.id == selected.id }?.detail ?? selected]
+            + live.filter { $0.id != selected.id }.map(\.detail)
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: RiffetMetrics.groupGap) {
+                    ForEach(details) { detail in
+                        let notice = live.first { $0.id == detail.id }
+                        if let blockage = notice?.blockage {
+                            ConversationBlockageNotice(
+                                workbench: workbench, sessionID: sessionID, blockage: blockage,
+                                openTerminal: supportsTerminal ? { feedbackDetail = nil; openSessionTerminal(session) } : nil
+                            )
+                            .id(blockage.id)
+                        } else {
+                            VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap) {
+                                if let title = detail.title { Text(title).riffetFont(.label) }
+                                Text(detail.message).textSelection(.enabled)
+                                if let diagnostic = detail.diagnostic {
+                                    Text(diagnostic).riffetFont(.monoSmall).foregroundStyle(palette.fg3).textSelection(.enabled)
+                                }
+                                if let label = notice?.actionTitle, let action = notice?.action {
+                                    Button(label) { feedbackDetail = nil; action() }
+                                }
+                            }
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding()
+            }
+            .navigationTitle(String(localized: "详情", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { feedbackDetail = nil } } }
+        }
+        .presentationDetents([.medium, .large])
+        .riffetTypeBoundary()
+    }
     /// The notice rests below the find bar when that is open.
     var noticeTop: CGFloat { findState?.open == true ? findReach : RiffetMetrics.floatingGap }
     /// How far the transcript starts below the bar: only the find bar reserves space; transient

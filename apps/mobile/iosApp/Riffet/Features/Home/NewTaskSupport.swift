@@ -2,12 +2,11 @@ import SwiftUI
 import RiffetKit
 
 extension MessageDraft {
+    /// Only an explicit rejection settles the request. Otherwise the pending draft already
+    /// explains that retrying is safe, including when we could not decode the response.
     func handleCreationFailure(_ error: Error, store: SessionStore) {
         guard let response = (error as NSError).userInfo["KotlinException"] as? RiffetHttpException,
-              let failure = TimelineFormatKt.presentCreationFailure(error: response), let id = pendingCreationID else {
-            self.error = error.riffetMessage
-            return
-        }
+              let failure = TimelineFormatKt.presentCreationFailure(error: response), let id = pendingCreationID else { return }
         do {
             try store.discardPreparedCreation(id: id)
             pendingCreationID = nil
@@ -63,7 +62,10 @@ enum PendingTaskRecovery {
             let pending: PendingSessionCreation?
             if let id = draft.pendingCreationID {
                 guard let saved = try store.pendingCreation(id: id),
-                      belongs(saved, to: draft, key: key, serverID: serverID, hasPointer: true) else { return }
+                      belongs(saved, to: draft, key: key, serverID: serverID, hasPointer: true) else {
+                    draft.error = String(localized: "任务可能已创建，请先查看会话列表", bundle: .riffet)
+                    return
+                }
                 pending = saved
             } else {
                 pending = try store.pendingCreations().first {

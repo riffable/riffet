@@ -29,7 +29,7 @@ struct ConversationView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State var feedback = ConversationFeedback()
     @State private var feedbackRowVisible = false
-    @State var feedbackDetail: ConversationFeedback.Entry?
+    @State var feedbackDetail: SessionNotice.Detail?
     @State var restored = false
     /// The connection the bar shows: `workbench.connectionView` once it has held (`ConnectionIndicator.settle`).
     @State var shownConnection: ConnectionView = ConnectionViewCurrent.shared
@@ -197,6 +197,7 @@ struct ConversationView: View {
 
     private func conversation(_ session: Session) -> some View {
         let draft = workbench.drafts.draft("session.\(sessionID)")
+        let notice = primaryNotice(draft)
         let transcript = Group {
             if ready {
                 let builtRows = transcriptRows(session, draft: draft)
@@ -261,7 +262,7 @@ struct ConversationView: View {
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background(palette.bg)
-        .modifier(SessionNoticeLayer(notice: pinnedNotice, feedback: feedback, top: noticeTop))
+        .modifier(SessionNoticeLayer(notice: notice?.aboveDock == true ? nil : notice, feedback: feedback, top: noticeTop))
         .modifier(ConversationLinkSheets(target: $linkTarget, workbench: workbench, projectID: session.projectId))
         .modifier(ConversationFindLayer(find: workbench.store.find, state: $findState, land: landFind, topRowKey: { probe.topRowKey() }, window: findWindow, retry: resolveFind, reach: $findReach))
         .onChange(of: lastVersion) { _, _ in
@@ -322,7 +323,9 @@ struct ConversationView: View {
             scrollRequest = .init(target: key, anchor: .top); jumpTarget = nil
         }
         .task { if ready { observeInteraction() } }
-        .safeAreaInset(edge: .bottom, spacing: 0) { composer(session, draft: draft) }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            composer(session, draft: draft, notice: notice?.aboveDock == true ? notice : nil)
+        }
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, sessionID: session.id, terminalID: session.terminalId).id(session.id) }
         .navigationDestination(isPresented: $openGitChanges) {
@@ -337,21 +340,7 @@ struct ConversationView: View {
         .sheet(isPresented: $outline) { turnOutline }
         .sheet(isPresented: $terminalResume) { TerminalResumeSheet(workbench: workbench, sessionID: sessionID) }
         .sheet(item: $selection) { ConversationSelectionSheet(selection: $0) }
-        .sheet(item: $feedbackDetail) { entry in
-            NavigationStack {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text(entry.value.text)
-                        if let detail = entry.value.detail { Text(detail).riffetFont(.monoSmall).foregroundStyle(palette.fg3) }
-                    }
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding()
-                }
-                .navigationTitle(String(localized: "详情", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { feedbackDetail = nil } } }
-            }
-            .presentationDetents([.medium, .large])
-        }
+        .sheet(item: $feedbackDetail) { noticeDetails($0, session: session, draft: draft) }
         .sheet(item: $slashQuery) { query in
             ConversationSlashQuerySheet(
                 kind: query, session: session, workbench: workbench, catalog: catalog,

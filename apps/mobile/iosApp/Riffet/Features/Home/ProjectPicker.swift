@@ -13,6 +13,18 @@ func directoryHint(_ project: Project) -> String {
     return path
 }
 
+/// Show the directory when names collide or the path explains a search result.
+private func projectHints(_ projects: [Project], query: String, serverNames: [String: String] = [:]) -> [String: String] {
+    var hints = ProjectScopeEntry.disambiguations(projects, serverNames: serverNames)
+    let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !needle.isEmpty else { return hints }
+    for project in projects where hints[project.id] == nil {
+        guard !project.name.localizedCaseInsensitiveContains(needle), project.cwd.localizedCaseInsensitiveContains(needle) else { continue }
+        hints[project.id] = directoryHint(project)
+    }
+    return hints
+}
+
 /// The project bottom sheet shared by the new-session page and the tasks filter. Worktrees are not
 /// listed, except the selected one under its origin. [allLabel] adds a first row that selects nothing;
 /// [onBrowse] adds "选择其他目录…" and runs before the sheet closes.
@@ -52,6 +64,8 @@ struct ProjectSheet: View {
         return listed.filter { "\($0.0.name) \($0.0.worktree?.branch ?? "") \($0.0.cwd)".localizedCaseInsensitiveContains(needle) }
     }
     var body: some View {
+        let listed = rows
+        let hints = projectHints(listed.map(\.project), query: query, serverNames: serverNames)
         NavigationStack {
             List {
                 if query.isEmpty, let onBrowse {
@@ -71,15 +85,14 @@ struct ProjectSheet: View {
                         check(projectlessSelected)
                     } action: { onSelectProjectless(); dismiss() }
                 }
-                ForEach(rows, id: \.project.id) { row in
+                ForEach(listed, id: \.project.id) { row in
                     let project = row.project
                     plainRow(selected: project.id == selection) {
                         // A worktree sits under its origin: indented, its branch in place of the folder.
                         ProjectRowIcon(symbol: row.nested ? "arrow.triangle.branch" : "folder").padding(.leading, row.nested ? 16 : 0)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(row.nested ? (project.worktree?.branch ?? project.name) : project.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                            if project.worktree == nil {
-                                let hint = [serverNames[project.id], directoryHint(project)].compactMap { $0 }.joined(separator: " · ")
+                            if let hint = hints[project.id] {
                                 Text(hint).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
                             }
                         }
@@ -144,17 +157,24 @@ struct ProjectPicker: View {
     }
 
     var body: some View {
+        let listed = projects
+        let hints = projectHints(listed, query: search)
         NavigationStack {
             RiffetList {
                 RiffetNotice.section(.error, error)
-                ForEach(projects, id: \.id) { project in
+                ForEach(listed, id: \.id) { project in
                     Button { Task { await choose(project) } } label: {
                         HStack(spacing: 12) {
                             Image(systemName: project.archivedAt == nil ? "folder" : "archivebox").foregroundStyle(palette.fg2)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(project.name).riffetFont(.body).foregroundStyle(palette.fg).lineLimit(1)
-                                Text(project.archivedAt == nil ? directoryHint(project) : "\(String(localized: "已归档", bundle: .riffet)) · \(directoryHint(project))")
-                                    .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                                if project.archivedAt != nil || hints[project.id] != nil {
+                                    HStack(spacing: RiffetMetrics.floatingGap) {
+                                        if project.archivedAt != nil { Text(String(localized: "已归档", bundle: .riffet)).fixedSize() }
+                                        if let hint = hints[project.id] { Text(hint).truncationMode(.head) }
+                                    }
+                                    .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                                }
                             }
                             Spacer(minLength: 4)
                             if mutating == project.id { ProgressView() }
@@ -180,7 +200,7 @@ struct ProjectPicker: View {
                         Button { editing = ProjectEditTarget(project: project, kind: .name) } label: { Label("重命名", systemImage: "pencil") }.tint(palette.accent)
                     }
                 }
-                if projects.isEmpty {
+                if listed.isEmpty {
                     Group {
                         if search.isEmpty { ContentUnavailableView("没有项目", systemImage: "folder") }
                         else { ContentUnavailableView.search(text: search) }

@@ -29,6 +29,7 @@ extension PluginState {
 /// An approval in the task list's 待处理 group: the plugin's mark where a conversation has its Agent's; it opens the detail.
 struct PluginApprovalRow: View {
     let entry: ServerApproval
+    let workbench: Workbench
     let open: () -> Void
     private var approval: PluginApproval { entry.approval }
     @Environment(\.pluginState) private var plugins
@@ -36,33 +37,48 @@ struct PluginApprovalRow: View {
 
     var body: some View {
         let name = plugins?.pluginTitle(approval, serverID: entry.serverId) ?? approval.pluginLabel(locale: AppLocalization.shared.language)
+        let peers = workbench.linkedServers
+        let server = peers.first { $0.id == entry.serverId }
+        let offline = server.map { !workbench.linkedServerOnline($0) } ?? false
+        let waiting = String(localized: "等待你", bundle: .riffet)
         Button(action: open) {
-            HStack(spacing: 12) {
+            HStack(spacing: RiffetMetrics.groupGap) {
                 PluginGlyph(plugin: plugins?.plugin(of: approval, serverID: entry.serverId), name: name, size: SessionMark.size, serverID: entry.serverId)
                     .frame(width: SessionMark.size, height: SessionMark.size)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    HStack(alignment: .firstTextBaseline, spacing: RiffetMetrics.floatingGap) {
                         Text(approval.title).riffetFont(.rowTitle).foregroundStyle(palette.fg).lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(sessionRowTime(approval.createdAt)).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit()
+                        Text(sessionRowTime(approval.createdAt)).riffetFont(.caption).foregroundStyle(palette.fg3).monospacedDigit().fixedSize()
                     }
-                    (Text(String(localized: "等待你", bundle: .riffet)).fontWeight(.medium).foregroundStyle(palette.warning)
-                        + Text(name.isEmpty ? "" : " · " + name))
-                        .riffetFont(.rowDetail).foregroundStyle(palette.fg3).lineLimit(1)
+                    HStack(spacing: RiffetMetrics.floatingGap) {
+                        (Text(waiting).fontWeight(.medium).foregroundStyle(palette.warning)
+                            + Text(name.isEmpty ? "" : " · " + name))
+                            .riffetFont(.rowDetail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if let server {
+                            if peers.count > 1 {
+                                Text(server.alias.flatMap { $0.isEmpty ? nil : $0 } ?? server.name)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
+                            }
+                            if offline || peers.count == 1 {
+                                Image(systemName: offline ? "icloud.slash" : "link")
+                            }
+                        }
+                    }
+                    .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
                 }
             }
-            // design-rules: allow the session row's insets (HomeView), so approvals line up with conversations
-            .padding(.horizontal, 8).padding(.vertical, 4)
+            .padding(.horizontal, RiffetMetrics.floatingGap)
             .frame(maxWidth: .infinity, minHeight: RiffetMetrics.sessionRowHeight, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(RiffetRowPressStyle(radius: 10))
-        .listRowInsets(EdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8))
-        .listRowSeparator(.hidden)
-        .listRowBackground(Color.clear)
+        .buttonStyle(RiffetRowPressStyle.rounded)
+        .padding(.horizontal, RiffetMetrics.floatingGap)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([approval.title, name, String(localized: "等待你", bundle: .riffet)].filter { !$0.isEmpty }.joined(separator: "，"))
+        .accessibilityLabel([approval.title, name, waiting, server?.name ?? "", offline ? String(localized: "离线", bundle: .riffet) : ""]
+            .filter { !$0.isEmpty }.joined(separator: "，"))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("approval.\(entry.serverId).\(approval.key)")
         .task { plugins?.server?.plugins.ensureLoaded() }
@@ -146,12 +162,15 @@ struct PluginApprovalView: View {
     }
 
     private func meta(_ approval: PluginApproval) -> String {
-        var parts = [plugins.pluginTitle(approval, serverID: serverID), sessionRowTime(approval.createdAt)].filter { !$0.isEmpty }
+        var parts = [plugins.pluginTitle(approval, serverID: serverID), sessionRowTime(approval.createdAt)]
+        if let server = workbench.linkedServers.first(where: { $0.id == serverID }) {
+            parts.insert(server.name, at: 1)
+        }
         if let expires = approval.expiresAt.flatMap(ServerTime.date) {
             let when = expires.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened).locale(AppLocalization.shared.locale))
             parts.append(String(localized: "\(when) 过期", bundle: .riffet))
         }
-        return parts.joined(separator: " · ")
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private func consumeOutcome() {

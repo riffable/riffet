@@ -282,6 +282,7 @@ extension NewTaskView {
                 try workbench.store.discardPreparedCreation(id: id)
             }
             draft.pendingCreationID = nil
+            draft.error = nil
         } catch { draft.error = error.riffetMessage }
     }
 
@@ -346,7 +347,11 @@ extension NewTaskView {
             prewarm.sent()
             let session: Session
             do { session = try await workbench.store.createPreparedSession(request: request) }
-            catch { prewarm.sendFailed(); throw error }
+            catch {
+                prewarm.sendFailed()
+                draft.handleCreationFailure(error, store: workbench.store)
+                return
+            }
             let input = request.body.initialMessage
             let ids = Set(input?.attachments?.map(\.id) ?? [])
             let submittedReferences = draft.references.filter { reference in
@@ -369,6 +374,6 @@ extension NewTaskView {
                 }
             }
             onStart(session)
-        } catch { draft.handleCreationFailure(error, store: workbench.store) }
+        } catch { draft.error = error.riffetMessage }
     }
 }

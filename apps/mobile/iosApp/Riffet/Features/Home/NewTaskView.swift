@@ -401,11 +401,6 @@ struct NewTaskView: View {
             Button("停止跟踪", role: .destructive, action: discardTaskCreation)
         } message: { Text("任务可能已创建，请先查看会话列表") }
     }
-    private var hasNotes: Bool {
-        serverUnavailableReason != nil || (catalog?.available == false && catalog?.reason != nil)
-            || draft.error != nil || draft.pendingCreationID != nil
-    }
-
     /// Any sheet of this page is up: a keyboard rising in it is not the page's.
     private var sheetShown: Bool {
         plusOpen || toolsSheet || panelOpen || projects || sceneProjects || servers || directories || modelPanel || importing || files || photos || downloadsOpen || downloaded != nil
@@ -417,7 +412,7 @@ struct NewTaskView: View {
             NewSessionPage(place: place, travel: travel, tablet: padLayout.isTablet, covered: sheetShown, onTitle: openProjects, onServer: openServers,
                            dismissKeyboard: { writing = false }) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if hasNotes { notes.padding(.bottom, RiffetMetrics.floatingGap).riffetTypeBoundary() }
+                    notes.riffetTypeBoundary()
                     menuDock.riffetTypeBoundary()
                     cardSlot.riffetTypeBoundary()
                 }
@@ -743,23 +738,37 @@ struct NewTaskView: View {
             }.padding(.horizontal, 12)
         }.disabled(locked)
     }
-    /// Catalog, draft and recovery notes sit under the card.
-    @ViewBuilder private var notes: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let reason = serverUnavailableReason {
-                RiffetNotice(kind: .warning, message: activeServer.map { "\($0.name) · \(reason)" } ?? reason, boxed: true)
-            }
-            if let reason = catalog?.reason, catalog?.available == false { RiffetNotice(kind: .warning, message: reason, boxed: true) }
-            if let failure = draft.rejectedCreation {
-                ConversationFailureNotice(failure: failure, stateID: "creation-failure")
-                    .riffetTypeBoundary()
-            } else if let error = draft.error { RiffetNotice(kind: .error, message: error, boxed: true) }
-            if draft.pendingCreationID != nil, draft.rejectedCreation == nil {
-                RiffetNotice(kind: .info, message: String(localized: "上次提交尚未取得确认。重试会使用同一个请求，不会重新创建任务。", bundle: .riffet),
-                             actionTitle: String(localized: "停止跟踪这次提交", bundle: .riffet), action: { if !sending { discardPending = true } }, boxed: true)
-            }
+    /// A prepared request exists during the initial send, before there is anything to recover.
+    private var creationNote: (kind: RiffetNoticeKind, message: String)? {
+        guard !sending else { return nil }
+        if let error = draft.error { return (.error, error) }
+        if let reason = serverUnavailableReason {
+            return (.warning, activeServer.map { "\($0.name) · \(reason)" } ?? reason)
         }
-        .padding(.top, 8)
+        if draft.pendingCreationID != nil {
+            return (.info, String(localized: "结果未确认，重试不会重复创建任务", bundle: .riffet))
+        }
+        if let reason = catalog?.reason, catalog?.available == false { return (.warning, reason) }
+        return nil
     }
+
+    @ViewBuilder private var notes: some View {
+        if let note = creationNote {
+            let actions: [RiffetNoticeAction] = draft.pendingCreationID == nil ? [] : [
+                RiffetNoticeAction(id: "discard", title: String(localized: "停止跟踪", bundle: .riffet)) {
+                    if !sending { discardPending = true }
+                }
+            ]
+            Group {
+                if let failure = draft.rejectedCreation {
+                    ConversationFailureNotice(failure: failure, stateID: "creation-failure", actions: actions)
+                } else {
+                    RiffetNotice(kind: note.kind, message: note.message, boxed: true, additionalActions: actions)
+                }
+            }
+            .padding(sceneLayout ? .bottom : .top, RiffetMetrics.floatingGap)
+        }
+    }
+
     private var catalogStatus: String { loadingCatalog ? String(localized: "正在加载", bundle: .riffet) : catalogError ?? "" }
 }

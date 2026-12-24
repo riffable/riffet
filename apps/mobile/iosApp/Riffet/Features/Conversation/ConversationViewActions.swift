@@ -127,16 +127,15 @@ extension ConversationView {
         }.buttonStyle(RiffetDimPressStyle()).foregroundStyle(palette.fg).accessibilityLabel(title)
     }
 
-    func composer(_ session: Session, draft: MessageDraft) -> some View {
+    func composer(_ session: Session, draft: MessageDraft, notice: SessionNotice?) -> some View {
         let slashKey = slash.key(catalogCacheKey, session: session, workbench: workbench)
         return VStack(spacing: 0) {
-            WorkflowRunDockRow(collaboration: collaboration)
-            ConversationDock(workbench: workbench, draft: draft,
+            ConversationDock(workbench: workbench, draft: draft, collaboration: collaboration,
                              capabilities: catalog?.capabilities,
                              slash: slash.catalog(for: slashKey),
                              supportsSteer: catalog?.capabilities.supportsSteer == true,
-                             supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true,
-                             maxCards: collaboration.workflow.activeRun != nil ? 1 : 2)
+                             supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true)
+                .id(session.id)
             ConversationComposer(workbench: workbench, session: session, draft: draft, supportsInterrupt: catalog?.capabilities.supportsInterrupt == true, catalog: catalog,
                                  catalogLoading: catalogLoading, catalogError: catalogError,
                                  onOptionsClosed: { if catalogError != nil, !catalogLoading { Task { await loadCatalog(session) } } },
@@ -170,7 +169,7 @@ extension ConversationView {
         .overlay(alignment: .top) {
             ConversationAboveDockOverlay(
                 workbench: workbench, session: session, draft: draft,
-                blockage: blockage,
+                notice: notice,
                 openTerminal: supportsTerminal ? { openSessionTerminal(session) } : nil,
                 supportsSessionReferences: catalog?.capabilities.supportsSessionReferences == true,
                 menu: menu, slashKey: slashKey, slash: $slash,

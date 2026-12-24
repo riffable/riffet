@@ -1,45 +1,106 @@
 import SwiftUI
 import RiffetKit
 
-/// Persistent cards docked above the composer (mobile.md §9.1): the queue, the todos, and the goal.
-/// At most two cards at a time; each collapses to one line with its own control. The dock lives in the
+/// The queue keeps its controls. If the workflow, goal and todos would take the dock past two
+/// cards, they share one summary with their full contents in a sheet (mobile.md §9.1). The dock lives in the
 /// measured bottom inset so its height contributes to `collection.contentInset.bottom`.
 /// Transient overlays (`ComposerMenuDock`, `ConversationBlockageNotice`, send error feedback) live in
 /// `ConversationAboveDockOverlay` instead so opening or dismissing them never shifts the transcript.
 struct ConversationDock: View {
     let workbench: Workbench
     let draft: MessageDraft
+    let collaboration: ConversationCollaborationState
     var capabilities: NativeBackendCapabilities? = nil
     var slash: NativeSlashCatalog? = nil
     var supportsSteer = false
     var supportsTargetedStop = false
-    /// Shared cap with `WorkflowRunDockRow`: at most two persistent dock cards total (mobile.md §1.2, §9.1).
-    var maxCards = 2
-
-    private enum Card { case queue, todos, goal }
-
-    /// The persistent cards that fit, by priority; capped by `maxCards`.
-    private var shown: [Card] {
-        var wanted: [Card] = []
-        if !workbench.queued.isEmpty { wanted.append(.queue) }
-        if workbench.goal != nil { wanted.append(.goal) }
-        if !workbench.todos.isEmpty { wanted.append(.todos) }
-        let kept = Set(wanted.prefix(max(0, maxCards)))
-        return [Card.queue, .todos, .goal].filter(kept.contains)
-    }
+    @State private var showingProgress = false
+    @State private var requestedRunID: String?
+    @Environment(\.palette) private var palette
 
     var body: some View {
+        let run = collaboration.workflow.activeRun
+        let queued = !workbench.queued.isEmpty
+        let cards = [queued, run != nil, !workbench.todos.isEmpty, workbench.goal != nil]
+        let count = cards.filter { $0 }.count
+        let merged = count > 2
         VStack(spacing: RiffetMetrics.floatingGap) {
-            ForEach(shown, id: \.self) { card in
-                switch card {
-                case .queue: QueueDockCard(workbench: workbench, draft: draft, capabilities: capabilities, slash: slash, supportsSteer: supportsSteer, supportsTargetedStop: supportsTargetedStop)
-                case .todos: TodosDockCard(entries: workbench.todos)
-                case .goal: if let goal = workbench.goal { GoalDockCard(goal: goal) }
-                }
+            if !merged, let run {
+                WorkflowRunCardView(run: run) { collaboration.sheetOpen = true }
+            }
+            if queued {
+                QueueDockCard(workbench: workbench, draft: draft, capabilities: capabilities, slash: slash, supportsSteer: supportsSteer, supportsTargetedStop: supportsTargetedStop)
+            }
+            if merged {
+                summary(run)
+            } else {
+                if !workbench.todos.isEmpty { TodosDockCard(entries: workbench.todos) }
+                if let goal = workbench.goal { GoalDockCard(goal: goal) }
             }
         }
         .padding(.horizontal, RiffetMetrics.groupGap)
-        .riffetAnimation(RiffetMotion.spatial, value: shown.map(String.init(describing:)))
+        .riffetAnimation(RiffetMotion.spatial, value: cards)
+        .onChange(of: cards) {
+            if count == (queued ? 1 : 0) { showingProgress = false }
+        }
+        .sheet(isPresented: $showingProgress, onDismiss: {
+            // The workflow may have changed while the sheet was closing.
+            if let requestedRunID, requestedRunID == collaboration.workflow.activeRun?.id {
+                collaboration.sheetOpen = true
+            }
+            requestedRunID = nil
+        }) { progressSheet }
+        .riffetTypeBoundary()
+    }
+
+    private func summary(_ run: WorkflowRun?) -> some View {
+        let waiting = run?.status == .waiting || run?.waitingHumanSteps.isEmpty == false
+        let goal = workbench.goal
+        var parts: [String] = []
+        if waiting { parts.append(String(localized: "待确认", bundle: .riffet)) }
+        if let goal { parts.append(goal.status == "blocked" ? goalStatusLabel(goal: goal) : String(localized: "目标", bundle: .riffet)) }
+        if !workbench.todos.isEmpty {
+            let done = workbench.todos.filter { $0.status == .completed }.count
+            parts.append(String(localized: "待办", bundle: .riffet) + " \(done)/\(workbench.todos.count)")
+        }
+        if let run, !waiting { parts.append(run.plan.name.isEmpty ? "Workflow" : run.plan.name) }
+        let title = parts.joined(separator: " · ")
+        return Button { showingProgress = true } label: {
+            HStack(spacing: RiffetMetrics.floatingGap) {
+                Image(systemName: "square.stack.3d.up").foregroundStyle(waiting || goal?.status == "blocked" ? palette.warning : palette.fg3)
+                Text(title).foregroundStyle(palette.fg).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").foregroundStyle(palette.fg3)
+            }
+            .riffetFont(.label, weight: .regular)
+            .padding(.horizontal, RiffetMetrics.groupInset)
+            .frame(minHeight: RiffetMetrics.hitTarget - RiffetMetrics.floatingGap)
+            .dockSurface()
+            .frame(minHeight: RiffetMetrics.hitTarget).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(title)
+    }
+
+    private var progressSheet: some View {
+        NavigationStack {
+            RiffetFittedSheet {
+                VStack(alignment: .leading, spacing: RiffetMetrics.groupGap) {
+                    if let run = collaboration.workflow.activeRun {
+                        WorkflowRunCardView(run: run) { requestedRunID = run.id; showingProgress = false }
+                    }
+                    if let goal = workbench.goal {
+                        RiffetSectionTitle(String(localized: "目标", bundle: .riffet), figure: goalStatusLabel(goal: goal))
+                        GoalDetail(goal: goal)
+                    }
+                    if !workbench.todos.isEmpty {
+                        RiffetSectionTitle(String(localized: "待办", bundle: .riffet))
+                        ConversationTodoList(entries: workbench.todos)
+                    }
+                }
+                .padding(.horizontal, RiffetMetrics.pageInset)
+            }
+            .navigationTitle(String(localized: "详情", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showingProgress = false } } }
+        }
     }
 }
 
@@ -50,7 +111,7 @@ struct ConversationAboveDockOverlay: View {
     let workbench: Workbench
     let session: Session
     let draft: MessageDraft
-    let blockage: SessionBlockage?
+    let notice: SessionNotice?
     var openTerminal: (() -> Void)?
     var supportsSessionReferences = false
     let menu: ComposerMenuToken?
@@ -61,20 +122,8 @@ struct ConversationAboveDockOverlay: View {
     let floatingAbove: ConversationComposerHeight
     @Environment(\.palette) private var palette
 
-    private var shownBlockage: SessionBlockage? {
-        guard let blockage,
-              blockage.operation != "release_input" || blockage.deadline != nil || blockage.target?.runId == nil
-                  || blockage.actions.isEmpty || !blockage.actions.allSatisfy({ $0.kind == "check-status" && !$0.token.isEmpty })
-        else { return nil }
-        return blockage
-    }
-
-    private var feedbackError: String? { draft.error ?? workbench.sendState.error }
-
     var body: some View {
-        let blockage = shownBlockage
-        let error = feedbackError
-        let hasContent = menu != nil || blockage != nil || error != nil
+        let hasContent = menu != nil || notice != nil
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
         VStack(spacing: 0) {
             if hasContent {
@@ -94,13 +143,7 @@ struct ConversationAboveDockOverlay: View {
                         .riffetFloatingShadow()
                         .transition(.opacity)
                     }
-                    // Enforce at most one above-dock notice at a time; send/draft error takes precedence over blockage (mobile.md §5).
-                    if let error {
-                        RiffetNotice(kind: .error, message: error, boxed: true)
-                            .background(palette.bg, in: shape)
-                            .riffetFloatingShadow()
-                            .transition(.opacity)
-                    } else if let blockage {
+                    if let blockage = notice?.blockage {
                         ConversationBlockageNotice(
                             workbench: workbench, sessionID: session.id,
                             blockage: blockage, openTerminal: openTerminal
@@ -110,6 +153,12 @@ struct ConversationAboveDockOverlay: View {
                         .riffetFloatingShadow()
                         .riffetTypeBoundary()
                         .transition(.opacity)
+                    } else if let notice {
+                        RiffetNotice(kind: notice.kind, message: notice.message, actionTitle: notice.actionTitle,
+                                     action: notice.action, boxed: true)
+                            .background(palette.bg, in: shape)
+                            .riffetFloatingShadow()
+                            .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, RiffetMetrics.groupGap)
@@ -119,8 +168,7 @@ struct ConversationAboveDockOverlay: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { floatingAbove.value = $0 }
         .onDisappear { floatingAbove.value = 0 }
         .riffetAnimation(RiffetMotion.release, value: menu != nil)
-        .riffetAnimation(RiffetMotion.release, value: blockage?.id)
-        .riffetAnimation(RiffetMotion.release, value: error)
+        .riffetAnimation(RiffetMotion.release, value: notice?.id)
     }
 }
 
@@ -285,12 +333,20 @@ private struct GoalDockCard: View {
             Label("目标 · \(goalStatusLabel(goal: goal))", systemImage: "target").riffetFont(.label, weight: .regular).foregroundStyle(palette.fg)
             if !expanded { Text(goal.objective).riffetFont(.label, weight: .regular).foregroundStyle(palette.fg3) }
         } content: {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(goal.objective)
-                if goal.status == "blocked", let reason = goal.reason { Text(reason).foregroundStyle(palette.warning) }
-            }
-            .riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).frame(maxWidth: .infinity, alignment: .leading)
+            GoalDetail(goal: goal)
         }
+    }
+}
+
+private struct GoalDetail: View {
+    let goal: SessionGoal
+    @Environment(\.palette) private var palette
+    var body: some View {
+        VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap) {
+            Text(goal.objective)
+            if goal.status == "blocked", let reason = goal.reason { Text(reason).foregroundStyle(palette.warning) }
+        }
+        .riffetFont(.label, weight: .regular).foregroundStyle(palette.fg).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

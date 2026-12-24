@@ -412,14 +412,6 @@ struct SessionHomeView: View {
             CachedSearchView(workbench: workbench, query: trimmedQuery)
         }
     }
-    private func sessionRow(_ session: Session, underProject: Bool, workItem: WorkItemSummary?) -> some View {
-        // When waiting or failure takes precedence in the row's label, VoiceOver can still read the task state.
-        let priorityStatus = session.state == .waiting || (session.state == .failed && session.id != openSessionID && SidebarModelKt.isDoneUnseen(session: session))
-        return SessionRow(session: session, workbench: workbench, projectIndex: projectIndex, openSessionID: openSessionID,
-                          showsProject: scope == nil && !underProject, actions: rowActions, sidebar: sidebar)
-            .accessibilityValue(priorityStatus ? workItem.map { TaskStatusIcon.label($0.status) } ?? "" : "")
-    }
-
     /// 项目 ▾ opens the project sheet; with a project picked it shows its name, highlighted.
     private var projectChip: some View {
         let picked = scopedProject

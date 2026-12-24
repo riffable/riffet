@@ -238,8 +238,9 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     cell.contentConfiguration = UIHostingConfiguration { search.environment(\.self, env) }.margins(.all, 0)
                 } else if case let .approval(entry) = self.config.cache.itemsByID[id] {
                     let actions = self.config.actions
+                    let workbench = self.config.workbench
                     cell.contentConfiguration = UIHostingConfiguration {
-                        PluginApprovalRow(entry: entry) { actions.open(.approval(entry.serverId, entry.approval.key)) }
+                        PluginApprovalRow(entry: entry, workbench: workbench) { actions.open(.approval(entry.serverId, entry.approval.key)) }
                             .environment(\.self, env)
                     }.margins(.all, 0)
                 } else if case let .message(hit) = self.config.cache.itemsByID[id] {
@@ -860,23 +861,28 @@ private final class SessionItemCell: UICollectionViewCell {
         titleLabel.textColor = session.archivedAt == nil ? palette.uiColor(\.fg) : palette.uiColor(\.fg2)
         titleLabel.text = name
 
-        // Server badge
-        let badge = sidebar ? nil : HomeServersKt.serverBadgeFor(objectId: session.id, list: workbench.homeList)
+        // Put the icon before the alias so even a truncated label keeps the offline state.
+        let badge = HomeServersKt.serverBadgeFor(objectId: session.id, list: presentation.list)
+        serverBadgeLabel.isHidden = badge == nil
         if let badge {
-            serverBadgeLabel.isHidden = false
-            serverBadgeLabel.font = captionFont
-            serverBadgeLabel.textColor = badge.offline ? palette.uiColor(\.danger) : palette.uiColor(\.fg3)
-            if badge.offline || badge.multiPeer {
-                serverBadgeLabel.text = badge.offline ? "\(badge.alias) · \(String(localized: "离线", bundle: .riffet))" : badge.alias
-            } else {
-                let link = NSTextAttachment()
-                link.image = UIImage(systemName: "link", withConfiguration: UIImage.SymbolConfiguration(font: captionFont))?
-                    .withTintColor(palette.uiColor(\.fg3), renderingMode: .alwaysOriginal)
-                serverBadgeLabel.attributedText = NSAttributedString(attachment: link)
+            let font = RiffetText.caption.uiFont(compatibleWith: traitCollection)
+            let color = palette.uiColor(\.fg3)
+            let source = NSMutableAttributedString(string: "")
+            if sidebar || badge.offline || !badge.multiPeer {
+                let icon = NSTextAttachment()
+                icon.image = UIImage(systemName: badge.offline ? "icloud.slash" : "link",
+                                     withConfiguration: UIImage.SymbolConfiguration(font: font))?
+                    .withTintColor(color, renderingMode: .alwaysOriginal)
+                source.append(NSAttributedString(attachment: icon))
             }
+            if !sidebar && badge.multiPeer {
+                source.append(NSAttributedString(string: (badge.offline ? " " : "") + badge.alias,
+                                                 attributes: [.font: font, .foregroundColor: color]))
+            }
+            serverBadgeLabel.font = font
+            serverBadgeLabel.attributedText = source
         } else {
-            serverBadgeLabel.isHidden = true
-            serverBadgeLabel.text = nil
+            serverBadgeLabel.attributedText = nil
         }
 
         // Unread dot
@@ -943,7 +949,8 @@ private final class SessionItemCell: UICollectionViewCell {
         accessibilityTraits = isOpen ? [.button, .selected] : .button
         accessibilityLabel = "\(name)，\(timeText)"
         let statusLabel = subtitleLabel.attributedText?.string ?? subtitleLabel.text
-        accessibilityValue = phone ? statusLabel : nil
+        let values = [phone ? statusLabel : nil, badge?.label].compactMap { $0 }
+        accessibilityValue = values.isEmpty ? nil : values.joined(separator: "，")
         setNeedsLayout()
     }
 
@@ -1019,15 +1026,19 @@ private final class SessionItemCell: UICollectionViewCell {
             unreadDot.frame = CGRect(x: trailingX - d, y: topY + (titleH - d) / 2, width: d, height: d)
             trailingX = unreadDot.frame.minX - RiffetMetrics.floatingGap
         }
+        let detailY = topY + titleH + 2
+        var detailEnd = rightLimit
         if !serverBadgeLabel.isHidden {
-            let bw = min(100, ceil(serverBadgeLabel.sizeThatFits(CGSize(width: 100, height: titleH)).width))
-            serverBadgeLabel.frame = CGRect(x: trailingX - bw, y: topY + (titleH - ceil(serverBadgeLabel.font.lineHeight)) / 2, width: bw, height: ceil(serverBadgeLabel.font.lineHeight))
-            trailingX = serverBadgeLabel.frame.minX - RiffetMetrics.floatingGap
+            let end = sidebar ? trailingX : rightLimit
+            let height = sidebar ? titleH : detailH
+            let width = min(max(0, end - textX) / 2, ceil(serverBadgeLabel.intrinsicContentSize.width))
+            serverBadgeLabel.frame = CGRect(x: end - width, y: sidebar ? topY : detailY, width: width, height: height)
+            if sidebar { trailingX = serverBadgeLabel.frame.minX - padX }
+            else { detailEnd = serverBadgeLabel.frame.minX - padX }
         }
-
         titleLabel.frame = CGRect(x: textX, y: topY, width: max(0, trailingX - textX), height: titleH)
         if !sidebar {
-            subtitleLabel.frame = CGRect(x: textX, y: titleLabel.frame.maxY + 2, width: max(0, rightLimit - textX), height: detailH)
+            subtitleLabel.frame = CGRect(x: textX, y: detailY, width: max(0, detailEnd - textX), height: detailH)
         }
     }
 
