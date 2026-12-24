@@ -137,7 +137,7 @@ struct AgentCallCardView: View {
                         // perf-rules: allow 仅在 isWorking 分支渲染，结束即移除
                         ProgressView().controlSize(.small).frame(width: 18, height: 18)
                     } else if let member {
-                        MemberAvatarView(workbench: workbench, member: member, size: 20)
+                        MemberAvatarView(workbench: workbench, member: member, size: 18)
                     } else if let backendId = projection.backendId {
                         AgentGlyph(agent: backendId, size: 16, color: agentMarkColor(backendId, palette))
                             .frame(width: 18, height: 18)
@@ -171,25 +171,13 @@ struct AgentCallCardView: View {
                         }
                     }
 
-                    if hasDetails {
-                        Button {
-                            withAnimation(RiffetMotion.effects) { previewOpen.toggle() }
-                        } label: {
-                            Image(systemName: previewOpen ? "chevron.up" : "chevron.down")
-                                .riffetFont(.caption, weight: .medium)
-                                .foregroundStyle(palette.fg3)
-                                .frame(width: 24, height: 24)
-                                .contentShape(Rectangle().inset(by: -10))
-                        }
-                        .buttonStyle(.plain)
-                    }
-
                     if canOpen {
                         Image(systemName: "chevron.right")
                             .riffetFont(.caption)
                             .foregroundStyle(palette.fg3)
                     }
                 }
+                .frame(minHeight: 24)
 
                 if previewOpen && hasDetails {
                     VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap / 2) {

@@ -225,7 +225,7 @@ internal fun GroupRow(
                     // Capped like the grouped row's value: a long value ellipsizes rather than squeezing the title.
                     // Material's trailing text is Label Small (11sp), too small beside a 16sp title for a
                     // value people read (a mode, a figure); the secondary 14 keeps the row one scale.
-                    if (value != null) Text(value, style = LocalRiffetTypography.current.bodySmall, color = LocalRiffetColors.current.fg3,
+                    if (value != null) Text(value, style = LocalRiffetTypography.current.bodySmall.copy(fontFeatureSettings = "tnum"), color = LocalRiffetColors.current.fg3,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
                     trailing?.invoke()
                     if (chevron) Icon(chevronIcon, null, Modifier.size(metrics.smallIconSize))
@@ -259,7 +259,7 @@ internal fun GroupRow(
                 overflow = if (subtitleMono) TextOverflow.StartEllipsis else TextOverflow.Ellipsis, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
         }
         // A step below the title in size as well as ink: at the title's own size the two read as one line of text.
-        if (value != null) Text(value, style = type.bodySmall, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
+        if (value != null) Text(value, style = type.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
         trailing?.invoke()
         if (chevron) Icon(chevronIcon, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(metrics.smallIconSize))
     }

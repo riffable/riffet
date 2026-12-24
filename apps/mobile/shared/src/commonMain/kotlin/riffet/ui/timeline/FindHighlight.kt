@@ -261,7 +261,15 @@ internal fun isMarkableLeaf(type: IElementType): Boolean = type in VISIBLE_LEAVE
  * (code, a row not parsed yet), where the transcript flashes the row instead.
  */
 internal fun markDrawn(item: riffet.core.TimelineItem, highlight: FindHighlight): Boolean = when (item) {
-    is riffet.core.TimelineItem.User -> highlightedText(item.text, highlight, Color.Unspecified).spanStyles.isNotEmpty()
+    is riffet.core.TimelineItem.User -> {
+        val peer = if (item.senderName == null) riffet.shared.parsePeerMessage(item.text) else null
+        val delivery = if (item.senderName == null && peer == null) riffet.shared.parseCallDelivery(item.text) else null
+        when {
+            peer != null -> markedInMarkdown(peer.body.trimEnd(), highlight)
+            delivery != null -> markedInMarkdown(delivery.body, highlight)
+            else -> highlightedText(item.text, highlight, Color.Unspecified).spanStyles.isNotEmpty()
+        }
+    }
     is riffet.core.TimelineItem.Assistant -> markedInMarkdown(item.text, highlight)
     is riffet.core.TimelineItem.Thought -> markedInMarkdown(item.text, highlight)
     else -> false

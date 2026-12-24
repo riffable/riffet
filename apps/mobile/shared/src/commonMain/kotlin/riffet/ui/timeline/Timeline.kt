@@ -951,16 +951,16 @@ private fun SingleRow(
             stopped = stopped && row.settled,
         )
 
-        is TimelineItem.Tool -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        is TimelineItem.Tool -> Column {
             ToolRow(item, root = root, stale = row.footer != TurnFooter.HELD, onOpenFile = onOpenFile)
-            if (row.footer == TurnFooter.SHOWN) TurnFooterRow(row.answerText, timelineItemTime(item))
+            AnimatedTurnFooter(visible = row.footer == TurnFooter.SHOWN, text = row.answerText, endedAt = timelineItemTime(item))
         }
 
         is TimelineItem.TaskNotification -> TaskNotificationRow(item)
         is TimelineItem.Activity -> ActivityRow(item)
-        is TimelineItem.Status -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        is TimelineItem.Status -> Column {
             StatusRow(item)
-            if (row.footer == TurnFooter.SHOWN) TurnFooterRow(row.answerText, timelineItemTime(item))
+            AnimatedTurnFooter(visible = row.footer == TurnFooter.SHOWN, text = row.answerText, endedAt = timelineItemTime(item))
         }
         // Remaining process kinds are always folded into a Process row, so this is unreachable; it
         // is spelled out rather than using `else` so that adding a ninth variant is a compile

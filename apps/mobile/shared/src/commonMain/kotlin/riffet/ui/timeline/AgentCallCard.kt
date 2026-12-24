@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -32,7 +33,6 @@ import riffet.shared.agentCalls
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -162,20 +162,22 @@ internal fun AgentCallCard(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            when {
-                isWorking -> RiffetProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                member != null -> MemberAvatar(member, size = 18.dp)
-                projection.backendId != null -> AgentGlyph(projection.backendId, size = 16.dp)
-                else -> Icon(
-                    RiffetIcons.Bot,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = if (isFailed) colors.danger else colors.fg3,
-                )
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                when {
+                    isWorking -> RiffetProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    member != null -> MemberAvatar(member, size = 18.dp)
+                    projection.backendId != null -> AgentGlyph(projection.backendId, size = 16.dp)
+                    else -> Icon(
+                        RiffetIcons.Bot,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = if (isFailed) colors.danger else colors.fg3,
+                    )
+                }
             }
 
             Text(
@@ -209,25 +211,6 @@ internal fun AgentCallCard(
                         style = type.caption,
                         color = if (isFailed) colors.danger else colors.fg3,
                         maxLines = 1,
-                    )
-                }
-            }
-
-            if (hasDetails) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) { previewOpen = !previewOpen },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        RiffetIcons.ChevronDown,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(14.dp)
-                            .graphicsLayer { rotationZ = if (previewOpen) 180f else 0f },
-                        tint = colors.fg3,
                     )
                 }
             }

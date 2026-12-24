@@ -1,8 +1,11 @@
 package riffet.ui.timeline
 
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.rememberVisualWorkVisibility
 import riffet.ui.theme.visualWorkVisibility
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -103,8 +106,12 @@ internal fun TurnProcessHeader(
 @Composable
 internal fun TurnFooterRow(text: String?, endedAt: String?) {
     val colors = TimelineTheme.colors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        text?.let { CopyTextButton(it, stringResource(Res.string.timeline_copy_answer)) }
+    val buttonSize = LocalInterfaceStyle.current.metrics.inlineControlHeight
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.heightIn(min = buttonSize),
+    ) {
+        text?.let { CopyTextButton(it, stringResource(Res.string.timeline_copy_answer), size = buttonSize) }
         formatDateTime(endedAt)?.let { time ->
             if (text != null) Spacer(Modifier.width(4.dp))
             Text(
@@ -113,6 +120,17 @@ internal fun TurnFooterRow(text: String?, endedAt: String?) {
                 color = colors.fg3,
                 modifier = Modifier.padding(horizontal = 4.dp),
             )
+        }
+    }
+}
+
+/** Expands a settled turn's footer in place so non-prose turns match [AssistantRow]'s reveal. */
+@Composable
+internal fun AnimatedTurnFooter(visible: Boolean, text: String?, endedAt: String?) {
+    val topGap = LocalInterfaceStyle.current.metrics.controlInset / 3
+    AnimatedVisibility(visible = visible, enter = LocalRiffetMotion.current.expandIn(), exit = ExitTransition.None) {
+        Box(Modifier.padding(top = topGap)) {
+            TurnFooterRow(text, endedAt)
         }
     }
 }

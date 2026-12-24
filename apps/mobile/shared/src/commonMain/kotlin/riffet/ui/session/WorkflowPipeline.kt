@@ -1,5 +1,6 @@
 package riffet.ui.session
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -63,6 +64,7 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.SheetInset
 import riffet.ui.theme.LocalRiffetColors
+import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.formatElapsed
 import riffet.ui.timeline.instantMillis
@@ -271,7 +273,7 @@ internal fun WorkflowRunCard(
         } else {
             val meta = listOfNotNull(statusText.takeIf { it.isNotEmpty() }, elapsed).joinToString(" · ")
             if (meta.isNotEmpty()) {
-                Text(text = meta, style = type.caption, color = statusColor, maxLines = 1)
+                Text(text = meta, style = type.caption.copy(fontFeatureSettings = "tnum"), color = statusColor, maxLines = 1)
             }
         }
         Icon(RiffetIcons.ChevronRight, contentDescription = null, modifier = Modifier.size(14.dp), tint = colors.fg3)
@@ -293,6 +295,7 @@ internal fun WorkflowRunSheet(
 ) {
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
+    val metrics = LocalInterfaceStyle.current.metrics
     val stages = remember(run.plan) { workflowStages(run.plan) }
     val total = run.plan.steps.size.coerceAtLeast(1)
     val completed = remember(run) {
@@ -316,7 +319,7 @@ internal fun WorkflowRunSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = metrics.chipHeight),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -421,6 +424,7 @@ private fun WorkflowStepCard(
     onOpenSession: (String) -> Unit,
 ) {
     val colors = LocalRiffetColors.current
+    val motion = LocalRiffetMotion.current
     val type = LocalRiffetTypography.current
     val metrics = LocalInterfaceStyle.current.metrics
     val status = attempt?.status ?: WorkflowAttemptStatus.UNKNOWN
@@ -446,7 +450,6 @@ private fun WorkflowStepCard(
                 sessionId?.let(onOpenSession)
             }
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -485,63 +488,94 @@ private fun WorkflowStepCard(
             }
         }
 
+        val stepGap = metrics.controlInset * 2 / 3
         if (!attempt?.error.isNullOrBlank()) {
-            Text(text = attempt?.error.orEmpty(), style = type.caption, color = colors.danger, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = attempt?.error.orEmpty(),
+                style = type.caption,
+                color = colors.danger,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = stepGap),
+            )
         } else if (!attempt?.reportedSummary.isNullOrBlank()) {
-            Text(text = attempt?.reportedSummary.orEmpty(), style = type.caption, color = colors.fg2, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = attempt?.reportedSummary.orEmpty(),
+                style = type.caption,
+                color = colors.fg2,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = stepGap),
+            )
         }
 
         if (needsDecision && attempt != null) {
-            RiffetTextField(
-                value = decisionNote,
-                onValueChange = { decisionNote = it },
-                placeholder = stringResource(Res.string.wf_decision_note_hint),
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = stepGap),
+                verticalArrangement = Arrangement.spacedBy(stepGap),
             ) {
-                val note = decisionNote.trim().takeIf { it.isNotEmpty() }
-                ChipButton(
-                    label = stringResource(Res.string.wf_verdict_pass),
-                    active = true,
-                    trailingIcon = null,
-                    onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.PASS, note)) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
+                RiffetTextField(
+                    value = decisionNote,
+                    onValueChange = { decisionNote = it },
+                    placeholder = stringResource(Res.string.wf_decision_note_hint),
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
                 )
-                ChipButton(
-                    label = stringResource(Res.string.wf_verdict_fail),
-                    active = false,
-                    trailingIcon = null,
-                    onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.FAIL, note)) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                )
-                ChipButton(
-                    label = stringResource(Res.string.wf_verdict_unclear),
-                    active = false,
-                    trailingIcon = null,
-                    onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.UNCLEAR, note)) },
-                    enabled = !busy,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        } else if (attempt != null && (status == WorkflowAttemptStatus.FAILED || status == WorkflowAttemptStatus.CANCELLED || status == WorkflowAttemptStatus.RUNNING)) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                if (status == WorkflowAttemptStatus.RUNNING) {
-                    RiffetTextButton(
-                        onClick = { onAction(WorkflowAction.Stop(step.id, attempt.id)) },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(stepGap),
+                ) {
+                    val note = decisionNote.trim().takeIf { it.isNotEmpty() }
+                    ChipButton(
+                        label = stringResource(Res.string.wf_verdict_pass),
+                        active = true,
+                        trailingIcon = null,
+                        onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.PASS, note)) },
                         enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChipButton(
+                        label = stringResource(Res.string.wf_verdict_fail),
+                        active = false,
+                        trailingIcon = null,
+                        onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.FAIL, note)) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    )
+                    ChipButton(
+                        label = stringResource(Res.string.wf_verdict_unclear),
+                        active = false,
+                        trailingIcon = null,
+                        onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.UNCLEAR, note)) },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        val showStepAction = !needsDecision && attempt != null &&
+            (status == WorkflowAttemptStatus.FAILED || status == WorkflowAttemptStatus.CANCELLED || status == WorkflowAttemptStatus.RUNNING)
+        // Freeze the last visible action kind so collapsing out after RUNNING→COMPLETED never flashes "Retry".
+        val lastStop = remember(attempt?.id) { booleanArrayOf(status == WorkflowAttemptStatus.RUNNING) }
+        if (showStepAction) lastStop[0] = status == WorkflowAttemptStatus.RUNNING
+        val stopAction = lastStop[0]
+        AnimatedVisibility(visible = showStepAction, enter = motion.expandIn(), exit = motion.collapseOut()) {
+            val activeAttempt = attempt ?: return@AnimatedVisibility
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = stepGap),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                if (stopAction) {
+                    RiffetTextButton(
+                        onClick = { onAction(WorkflowAction.Stop(step.id, activeAttempt.id)) },
+                        enabled = !busy && status == WorkflowAttemptStatus.RUNNING,
                     ) {
                         Text(stringResource(Res.string.wf_action_stop), style = type.caption)
                     }
                 } else {
                     RiffetTextButton(
-                        onClick = { onAction(WorkflowAction.Retry(step.id, attempt.id)) },
-                        enabled = !busy,
+                        onClick = { onAction(WorkflowAction.Retry(step.id, activeAttempt.id)) },
+                        enabled = !busy && (status == WorkflowAttemptStatus.FAILED || status == WorkflowAttemptStatus.CANCELLED),
                     ) {
                         Text(stringResource(Res.string.wf_action_retry), style = type.caption)
                     }

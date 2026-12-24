@@ -215,7 +215,7 @@ enum TranscriptNativeRow {
                   !user.text.isEmpty,
                   user.run == nil,
                   !single.stopped,
-                  user.senderName != nil || CallDeliveryKt.parseCallDelivery(text: user.text) == nil else { return nil }
+                  user.senderName != nil || (CallDeliveryKt.parsePeerMessage(text: user.text) == nil && CallDeliveryKt.parseCallDelivery(text: user.text) == nil) else { return nil }
             let stripped = user.senderName == nil ? CallDeliveryKt.stripCallBrief(text: user.text) : user.text
             guard !stripped.isEmpty, !stripped.contains("http://"), !stripped.contains("https://"), !stripped.contains("www.") else { return nil }
             let sender = user.senderName ?? conversationAgentSender(user.from)

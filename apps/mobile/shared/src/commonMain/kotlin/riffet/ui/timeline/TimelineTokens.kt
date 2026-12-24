@@ -141,10 +141,6 @@ internal object TimelineRhythm {
     val nesting: Dp
         @Composable @ReadOnlyComposable get() = LocalInterfaceStyle.current.metrics.controlInset * scale
 
-    /** The minimum touch target used by actions inside a disclosure. */
-    val touchTarget: Dp
-        @Composable @ReadOnlyComposable get() = LocalInterfaceStyle.current.metrics.controlHeight
-
     /** Compact transcript disclosures (a tool call, a run's line, folded thinking) on one pitch: two thirds of a control, at least 32. */
     val toolRowHeight: Dp
         @Composable @ReadOnlyComposable get() = (LocalInterfaceStyle.current.metrics.controlHeight * 2 / 3).coerceAtLeast(32.dp)

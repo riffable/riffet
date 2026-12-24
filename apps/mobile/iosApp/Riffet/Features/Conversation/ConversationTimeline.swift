@@ -332,7 +332,17 @@ struct ConversationTimelineItem: View {
             let blockageCheck = messageOwnsCheck ? blockage?.actions.first : nil
             let sendFailure = user.failureShown || noticeOwnsRecovery || messageOwnsCheck ? nil : TimelineFormatKt.presentSendFailure(run: user.run)
             let needsCheck = blockageCheck != nil || (!noticeOwnsRecovery && runNeedsCheck)
-            let callDelivery = user.senderName == nil ? CallDeliveryKt.parseCallDelivery(text: user.text) : nil
+            let peerMessage = user.senderName == nil ? CallDeliveryKt.parsePeerMessage(text: user.text) : nil
+            let callDelivery = user.senderName == nil && peerMessage == nil ? CallDeliveryKt.parseCallDelivery(text: user.text) : nil
+            let copyableText: String = {
+                if let peer = peerMessage {
+                    var body = peer.body
+                    while body.last?.isNewline == true { body.removeLast() }
+                    return body
+                }
+                if let delivery = callDelivery { return delivery.body }
+                return user.senderName == nil ? CallDeliveryKt.stripCallBrief(text: user.text) : user.text
+            }()
             VStack(alignment: .trailing, spacing: 8) {
                 if !user.attachments.isEmpty {
                     ConversationUserAttachments(workbench: workbench, projectID: projectID, attachments: user.attachments)
@@ -340,12 +350,15 @@ struct ConversationTimelineItem: View {
                 ForEach(user.references, id: \.snapshotRef) { reference in
                     ConversationSessionReferenceChip(workbench: workbench, recipientID: user.event.sessionId, reference: reference)
                 }
-                if let delivery = callDelivery {
+                if let peer = peerMessage {
+                    PeerMessageBubble(workbench: workbench, projectID: projectID, itemKey: user.key,
+                                      peer: peer, at: user.event.createdAt)
+                } else if let delivery = callDelivery {
                     CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
                                        delivery: delivery, at: user.event.createdAt)
                 } else if !user.text.isEmpty {
                     Text(conversationUserMessageText(
-                        user.senderName == nil ? CallDeliveryKt.stripCallBrief(text: user.text) : user.text,
+                        copyableText,
                         linkColor: palette.accent,
                         underlineColor: palette.lineStrong,
                         agents: user.run?.native?.input.agents,
@@ -355,7 +368,7 @@ struct ConversationTimelineItem: View {
                         .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .frame(maxWidth: 300, alignment: .trailing)
                 }
-                if callDelivery == nil && (!user.text.isEmpty || user.senderName != nil) {
+                if peerMessage == nil && callDelivery == nil && (!user.text.isEmpty || user.senderName != nil) {
                     let sender = conversationAgentSender(user.from)
                     let date = ServerTime.date(user.event.createdAt)
                     if user.senderName != nil || sender != nil || date != nil {
@@ -442,16 +455,16 @@ struct ConversationTimelineItem: View {
                     }
                 } message: { Text("上一条消息是否已执行仍无法确认") }
                 .contextMenu {
-                    if !user.text.isEmpty {
-                        Button("复制消息", systemImage: "doc.on.doc") { UIPasteboard.general.string = user.text }
-                        if let selectText { Button("选择文字", systemImage: "selection.pin.in.out") { selectText(user.text) } }
-                        if let quote { Button("引用", systemImage: "text.quote") { quote(user.text) } }
+                    if !copyableText.isEmpty {
+                        Button("复制消息", systemImage: "doc.on.doc") { UIPasteboard.general.string = copyableText }
+                        if let selectText { Button("选择文字", systemImage: "selection.pin.in.out") { selectText(copyableText) } }
+                        if let quote { Button("引用", systemImage: "text.quote") { quote(copyableText) } }
                     }
                     if sendFailure == nil, let run = user.run, canRestore(run) {
                         Button("恢复未发送内容", systemImage: "arrow.uturn.backward") { restore(run) }
                     }
                 }
-                .accessibilityAction(named: "复制消息") { UIPasteboard.general.string = user.text }
+                .accessibilityAction(named: "复制消息") { UIPasteboard.general.string = copyableText }
         case let .assistant(assistant):
             let marked = markActions?.isMarked(assistant) == true
             let canMark = markActions != nil && SessionMarksKt.markable(item: assistant)

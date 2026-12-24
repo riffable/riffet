@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.design.ConfirmDialog
 import androidx.compose.material3.Text
-import riffet.ui.design.RiffetTextButton as TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
@@ -131,18 +130,9 @@ internal fun ActivityRow(item: TimelineItem.Activity) {
                 // A compaction's own label already reads 正在停止压缩.
                 if (view.stopping && background) StoppingLabel()
                 if (view.canStop && actions != null) {
-                    Text(
-                        text = stringResource(Res.string.timeline_stop),
-                        style = type.caption,
-                        color = colors.danger,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                            .clickable(role = Role.Button) { if (view.stopWarning != null) confirming = true else actions.onStop(activity.id) }
-                            .heightIn(min = TimelineRhythm.touchTarget)
-                            // Text draws its line at the top of a taller box; centre it in the tap target.
-                            .wrapContentHeight(Alignment.CenterVertically)
-                            .padding(horizontal = 6.dp, vertical = 5.dp),
-                    )
+                    TimelineStopAction {
+                        if (view.stopWarning != null) confirming = true else actions.onStop(activity.id)
+                    }
                 }
             }
         } else null,
@@ -301,6 +291,29 @@ internal fun RowOutcome(failed: Boolean) {
 internal fun StoppingLabel() {
     rememberResourceEnvironment()
     Text(L10n.uiText("activity.state.stopping"), style = TimelineTheme.type.caption, color = TimelineTheme.colors.fg4, maxLines = 1)
+}
+
+/**
+ * Inline stop control for a running disclosure row (subagent, background task, compaction).
+ * Sized to [TimelineRhythm.toolRowHeight] rather than a taller control height so transitioning
+ * between stoppable, stopping and settled never shifts the row vertically.
+ */
+@Composable
+internal fun TimelineStopAction(onClick: () -> Unit) {
+    Text(
+        text = stringResource(Res.string.timeline_stop),
+        style = TimelineTheme.type.caption,
+        color = TimelineTheme.colors.danger,
+        maxLines = 1,
+        softWrap = false,
+        modifier = Modifier
+            .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+            .clickable(role = Role.Button, onClick = onClick)
+            .heightIn(min = TimelineRhythm.toolRowHeight)
+            // Text draws its line at the top of a taller box; centre it in the row's own height.
+            .wrapContentHeight(Alignment.CenterVertically)
+            .padding(horizontal = 6.dp),
+    )
 }
 
 /** A finished compaction's `43.5 万 → 1.3 万`, without its duration; null otherwise. */

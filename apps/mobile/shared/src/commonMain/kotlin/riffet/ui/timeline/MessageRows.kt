@@ -101,11 +101,16 @@ private fun userMessageText(
 /** The prompt: right-aligned bubble, attachments, delivery state and time. */
 @Composable
 internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurnOutput: Boolean = false) {
-    // An answer another member handed back reads as theirs; a called conversation's first message shows the request, not the brief.
+    // A peer session message or a called member/Agent's answer reads as theirs; a called conversation's first message shows the request, not the brief.
     val senderName = item.senderName
+    val peerMessage = remember(item.text, senderName) { if (senderName == null) riffet.shared.parsePeerMessage(item.text) else null }
+    if (peerMessage != null) {
+        PeerMessageRow(item, peerMessage, stopShown = stopShown, hasTurnOutput = hasTurnOutput)
+        return
+    }
     val callDelivery = remember(item.text, senderName) { if (senderName == null) riffet.shared.parseCallDelivery(item.text) else null }
     if (callDelivery != null) {
-        CallDeliveryRow(item, callDelivery)
+        CallDeliveryRow(item, callDelivery, stopShown = stopShown, hasTurnOutput = hasTurnOutput)
         return
     }
     val shownText = remember(item.text, senderName) { if (senderName == null) riffet.shared.stripCallBrief(item.text) else item.text }
@@ -241,7 +246,8 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             modifier = Modifier.weight(1f, fill = false)
-                                .heightIn(min = designMetrics.controlHeight)
+                                .heightIn(min = designMetrics.inlineControlHeight)
+                                .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
                                 .clickable(
                                     role = Role.Button,
                                     onClickLabel = stringResource(if (errorOpen) Res.string.settings_collapse else Res.string.settings_expand),

@@ -260,7 +260,7 @@ internal fun MessageMenuButton(
                     val overhang = MessageMenuInkInset.roundToPx()
                     layout(slot, target.height) { target.place(-overhang, 0) }
                 }
-                .size(32.dp)
+                .size(LocalInterfaceStyle.current.metrics.inlineControlHeight)
                 .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
                 .clickable(onClickLabel = moreActions, role = Role.Button) { open = true },
         ) {

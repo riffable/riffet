@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -268,10 +269,23 @@ internal fun AttachmentImage(
     }
 }
 
+private const val IMAGE_ASPECT_CACHE_MAX = 256
+private val decodedImageAspects = LinkedHashMap<String, Float>()
+
+private fun rememberDecodedImageAspect(url: String?, ratio: Float) {
+    if (url.isNullOrEmpty() || !ratio.isFinite() || ratio <= 0f) return
+    decodedImageAspects.remove(url)
+    decodedImageAspects[url] = ratio
+    if (decodedImageAspects.size > IMAGE_ASPECT_CACHE_MAX) {
+        val oldest = decodedImageAspects.keys.firstOrNull()
+        if (oldest != null) decodedImageAspects.remove(oldest)
+    }
+}
+
 /**
  * An image whose size is not known up front — a tool's screenshot, a markdown image — sizes cleanly
- * to its decoded natural aspect ratio (falling back to 16:10 while loading) with no letterbox strips
- * or harsh borders.
+ * to its decoded natural aspect ratio (reusing producer metadata or an earlier decode for the same
+ * URL, falling back to 16:10) with no letterbox strips or harsh borders.
  */
 @Composable
 internal fun FlexibleImage(
@@ -280,6 +294,7 @@ internal fun FlexibleImage(
     maxHeight: Dp,
     modifier: Modifier = Modifier,
     detail: String? = null,
+    initialAspectRatio: Float? = null,
     onDownload: (() -> Unit)? = null,
 ) {
     riffet.ui.page.TraceLifecycle("image")
@@ -301,11 +316,18 @@ internal fun FlexibleImage(
         val succeeded = state is AsyncImagePainter.State.Success
         val failed = state is AsyncImagePainter.State.Error
         val intrinsic = (state as? AsyncImagePainter.State.Success)?.painter?.intrinsicSize
-        val aspect = if (intrinsic != null && intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
-            (intrinsic.width / intrinsic.height).coerceIn(0.4f, 3.0f)
+        val decodedAspect = if (intrinsic != null && intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
+            intrinsic.width / intrinsic.height
         } else {
-            16f / 10f
+            null
         }
+        if (url != null && decodedAspect != null) {
+            SideEffect { rememberDecodedImageAspect(url, decodedAspect) }
+        }
+        val aspect = (decodedAspect
+            ?: initialAspectRatio?.takeIf { it.isFinite() && it > 0f }
+            ?: url?.let { decodedImageAspects[it] }
+            ?: (16f / 10f)).coerceIn(0.4f, 3.0f)
         val (frameWidth, frameHeight) = if (maxFrameWidth / aspect <= maxFrameHeight) {
             maxFrameWidth to (maxFrameWidth / aspect)
         } else {

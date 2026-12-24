@@ -149,7 +149,7 @@ internal fun WorkingIndicator(
                 tooltip = { PlainTooltip { Text(speed.description) } },
                 state = rememberTooltipState(),
             ) {
-                Text(text = speed.label, style = typography.caption, color = if (speed.estimated) colors.fg4 else colors.fg3, maxLines = 1)
+                Text(text = speed.label, style = elapsedStyle, color = if (speed.estimated) colors.fg4 else colors.fg3, maxLines = 1)
             }
         }
     }

@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -463,11 +461,9 @@ private fun RegularToolRow(
                 {
                     if (stopping) StoppingLabel()
                     if (stoppable != null) {
-                        Text(
-                            text = stringResource(Res.string.timeline_stop), style = type.caption, color = colors.danger,
-                            modifier = Modifier.clickable(role = Role.Button) { if (activityState?.stopWarning != null) confirming = true else actions?.onStop(stoppable.id) }
-                                .heightIn(min = TimelineRhythm.touchTarget).wrapContentHeight(Alignment.CenterVertically).padding(horizontal = 6.dp, vertical = 5.dp),
-                        )
+                        TimelineStopAction {
+                            if (activityState?.stopWarning != null) confirming = true else actions?.onStop(stoppable.id)
+                        }
                     }
                 }
             } else null,
@@ -611,11 +607,15 @@ private fun ToolImage(content: JsonObject, root: String?, sessionId: String, max
     val snapshotPath = image.snapshotPath(sessionId)
     val source = toolImageSource(snapshotPath, path, dataUrl, files?.projectId)
     if (source != null) {
+        val knownAspect = image.width?.takeIf { it > 0 }?.let { width ->
+            image.height?.takeIf { it > 0 }?.let { height -> width.toFloat() / height.toFloat() }
+        }
         FlexibleImage(
             source = source,
             label = caption,
             maxHeight = maxHeight,
             detail = image.mimeType,
+            initialAspectRatio = knownAspect,
             onDownload = if (snapshotPath == null && path != null && files?.canDownload == true) ({ files.download(path) }) else null,
         )
         return
