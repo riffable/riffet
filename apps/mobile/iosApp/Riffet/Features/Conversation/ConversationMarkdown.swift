@@ -402,6 +402,7 @@ struct ConversationCode: View {
         }
     }
     private static let headerHeight = RiffetTranscript.codeLabel
+    @ViewBuilder
     private func code(_ displayed: AttributedString) -> some View {
         // Reply code blocks share PingFang with prose; tool output stays in JetBrains Mono.
         if output {
