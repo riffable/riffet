@@ -807,8 +807,8 @@ private fun Modifier.pickerFocus(source: MutableInteractionSource): Modifier {
 /**
  * One selectable line: a label, an optional explanation, and a check when it is the current value.
  *
- * [disabledReason] is what makes a control honest. An option this build cannot act on is rendered
- * dimmed with the reason spelled out instead of disappearing or silently doing nothing.
+ * [disabledReason] explains and disables this option. When a whole sheet is read-only, explain
+ * once in the sheet and set [enabled] to false so each option keeps its own description.
  */
 @Composable
 internal fun OptionRow(
@@ -844,13 +844,15 @@ internal fun OptionRow(
     singleLine: Boolean = true,
     /** Part of [label] a search matched, set in 500 without colour. */
     match: String? = null,
+    enabled: Boolean = true,
+    descriptionOverflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val source = remember { MutableInteractionSource() }
-    val enabled = disabledReason == null
+    val canSelect = enabled && disabledReason == null
     val style = LocalInterfaceStyle.current
     // The current value is marked by its check alone (mobile.md §1.1): a filled row reads as
     // pressed, and fill plus check says the same thing twice. Grouped styles set rows on the card.
@@ -858,7 +860,7 @@ internal fun OptionRow(
     val action = style.components.sheets.actionSheet && !LocalPickerNavigationPanel.current && description.isNullOrBlank() && icon == null && leading == null && trailing == null
     val surfaces = LocalRiffetSurfaces.current
     val labelColor = when {
-        !enabled -> LocalRiffetSurfaces.current.disabledContent
+        !canSelect -> LocalRiffetSurfaces.current.disabledContent
         tone != null -> tone
         else -> colors.fg
     }
@@ -883,9 +885,9 @@ internal fun OptionRow(
                     Offset(metrics.focusWidth.toPx(), size.height * 0.75f), strokeWidth = metrics.focusWidth.toPx())
             } else Modifier)
             .pickerFocus(source)
-            .then(if (multiple) Modifier.toggleable(value = selected, enabled = enabled, role = Role.Checkbox,
+            .then(if (multiple) Modifier.toggleable(value = selected, enabled = canSelect, role = Role.Checkbox,
                 interactionSource = source, indication = LocalIndication.current, onValueChange = { onClick() })
-            else Modifier.selectable(selected = selected, enabled = enabled, role = Role.RadioButton,
+            else Modifier.selectable(selected = selected, enabled = canSelect, role = Role.RadioButton,
                 interactionSource = source, indication = LocalIndication.current, onClick = onClick))
             .heightIn(min = maxOf(metrics.controlHeight, minHeight))
             .pickerRowDivider(if (action) 0.dp else SheetInset)
@@ -900,7 +902,7 @@ internal fun OptionRow(
                     leading()
                 } else if (icon != null) {
                     Icon(icon, contentDescription = null,
-                        tint = iconTint ?: if (!enabled) surfaces.disabledContent else tone ?: colors.fg2,
+                        tint = iconTint ?: if (!canSelect) surfaces.disabledContent else tone ?: colors.fg2,
                         modifier = Modifier.size(metrics.iconSize))
                 }
             }
@@ -908,30 +910,30 @@ internal fun OptionRow(
         }
         Column(modifier = Modifier.weight(1f)) {
             val shownLabel = remember(label, match) { matchHighlight(label, match) }
-            if (annotation == null) Text(text = shownLabel, style = SheetRowText, color = if (action && enabled && tone == null) colors.accent else labelColor,
+            if (annotation == null) Text(text = shownLabel, style = SheetRowText, color = if (action && canSelect && tone == null) colors.accent else labelColor,
                 textAlign = if (action) TextAlign.Center else TextAlign.Start,
                 modifier = if (action) Modifier.fillMaxWidth() else Modifier,
                 maxLines = if (singleLine) 1 else 2, overflow = TextOverflow.Ellipsis)
             else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
                 Text(text = label, style = SheetRowText, color = labelColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false))
-                CompositionLocalProvider(LocalContentColor provides (if (!enabled) surfaces.disabledContent else colors.fg3)) { annotation() }
+                CompositionLocalProvider(LocalContentColor provides (if (!canSelect) surfaces.disabledContent else colors.fg3)) { annotation() }
             }
             if (!detail.isNullOrBlank()) {
                 Text(
                     text = detail,
                     style = typography.bodySmall,
-                    color = if (!enabled) surfaces.disabledContent else colors.fg3,
+                    color = if (!canSelect) surfaces.disabledContent else colors.fg3,
                     // Why an option is off is the one line worth a second.
                     maxLines = if (!singleLine) 3 else if (disabledReason != null) 2 else 1,
-                    overflow = TextOverflow.Ellipsis,
+                    overflow = descriptionOverflow,
                     modifier = Modifier.padding(top = metrics.hairlineWidth * 2),
                 )
             }
         }
         if (trailing != null) {
             Spacer(Modifier.width((metrics.controlInset / 2)))
-            CompositionLocalProvider(LocalContentColor provides (if (!enabled) surfaces.disabledContent else colors.fg3)) {
+            CompositionLocalProvider(LocalContentColor provides (if (!canSelect) surfaces.disabledContent else colors.fg3)) {
                 trailing()
             }
         }
@@ -941,14 +943,14 @@ internal fun OptionRow(
         if (value != null && !checked) {
             // The figure ends where the check would: the check takes its place, never a second column.
             Text(value, style = typography.caption.copy(fontFeatureSettings = "tnum"),
-                color = if (!enabled) surfaces.disabledContent else valueTone ?: colors.fg3,
+                color = if (!canSelect) surfaces.disabledContent else valueTone ?: colors.fg3,
                 fontWeight = if (valueTone != null) FontWeight.Medium else null, maxLines = 1)
         } else {
             // A check on what is chosen and nothing on the rest, single or multiple: a column of empty
             // circles or boxes is noise. The empty slot keeps every row's trailing edge in line.
             Box(Modifier.size(metrics.iconSize), contentAlignment = Alignment.Center) {
                 if (checked) Icon(RiffetIcons.Check, contentDescription = null,
-                    tint = if (enabled) surfaces.primaryAction else surfaces.disabledContent, modifier = Modifier.size(metrics.iconSize))
+                    tint = if (canSelect) surfaces.primaryAction else surfaces.disabledContent, modifier = Modifier.size(metrics.iconSize))
             }
         }
     }

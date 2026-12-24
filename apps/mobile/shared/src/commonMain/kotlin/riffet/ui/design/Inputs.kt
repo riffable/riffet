@@ -89,6 +89,7 @@ internal fun RiffetSearchField(
     modifier: Modifier = Modifier,
     onFocusChange: (Boolean) -> Unit = {},
     requestFocus: Boolean = false,
+    onSearch: (() -> Unit)? = null,
     /** How far a [SearchReveal] has unfolded it, read while drawing: the pill shortens about its middle, its fill fades in first, then its contents. */
     reveal: (() -> Float)? = null,
 ) {
@@ -138,7 +139,7 @@ internal fun RiffetSearchField(
             value = query, onValueChange = onQueryChange, singleLine = true, textStyle = text,
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); onSearch?.invoke() }),
             interactionSource = source,
             modifier = contents.weight(1f).heightIn(min = metrics.controlHeight).focusRequester(requester).horizontalSwipeChild()
                 .semantics { contentDescription = placeholder },

@@ -285,6 +285,7 @@ internal fun ModelPickerPages(
                 fullHeight = false,
                 onBack = { listParamId = null },
             ) {
+                if (!disabledReason.isNullOrEmpty()) SheetNotice(disabledReason, SettingsNoticeKind.INFO)
                 shownParam.description?.let { description ->
                     Text(
                         text = description,
@@ -302,7 +303,7 @@ internal fun ModelPickerPages(
                                 applyParam(shownParam.id, option.value)
                                 listParamId = null
                             },
-                            disabledReason = disabledReason,
+                            enabled = disabledReason == null,
                         )
                     }
                 }
@@ -416,7 +417,7 @@ internal fun ModelPickerPages(
                                     if (profileId != null && choose != null) choose(profileId, next) else onSelect(next)
                                     dismiss()
                                 },
-                                disabledReason = disabledReason ?: if (shownGroup?.available == false) "" else null,
+                                enabled = disabledReason == null && shownGroup?.available != false,
                                 annotation = if (modelStatus != null || model.costMultiplier != null) {
                                     { ModelStatusTags(modelStatus, model.costMultiplier) }
                                 } else null,

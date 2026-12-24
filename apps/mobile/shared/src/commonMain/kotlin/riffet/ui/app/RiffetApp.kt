@@ -641,7 +641,13 @@ fun RiffetApp(
                                     } else {
                                         LaunchedEffect(page) { back() }
                                     }
-                                    is RiffetPage.PluginApproval -> riffet.ui.plugins.PluginApprovalPage(page.key, onBack = back, serverId = page.serverId)
+                                    is RiffetPage.PluginApproval -> {
+                                        val list by store.list.collectAsState()
+                                        riffet.ui.plugins.PluginApprovalPage(
+                                            page.key, onBack = back, serverId = page.serverId,
+                                            serverName = list.servers.firstOrNull { it.id == page.serverId }?.name,
+                                        )
+                                    }
                                 }
                                 }
                             }

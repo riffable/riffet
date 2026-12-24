@@ -226,7 +226,7 @@ internal fun WorkflowRunCard(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .heightIn(min = metrics.controlHeight)
+            .heightIn(min = metrics.buttonHeight)
             .clip(shape)
             .background(colors.bgMuted)
             .border(1.dp, if (waitingCount > 0) colors.warning.copy(alpha = 0.45f) else colors.lineSoft, shape)

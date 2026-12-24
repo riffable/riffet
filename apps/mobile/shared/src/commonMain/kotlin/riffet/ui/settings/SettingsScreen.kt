@@ -297,7 +297,7 @@ internal fun SettingsScreen(
                     if ((section.serverSettings || section == SettingsSection.SERVICE || section == SettingsSection.DEVICES) && controller.state.value.settings == null) controller.load()
                 }
                 SettingsPage(section.label, back, searchTarget = sectionSearchTarget(route.searchTargetId)) {
-                    if (section.serverSettings) ControllerMessages(controller)
+                    if (section.serverSettings && state.settings != null) ControllerMessages(controller)
                     if (section.serverSettings && state.settings == null) {
                         ServerSettingsLoad(controller)
                     } else when (section) {
@@ -553,14 +553,11 @@ internal fun ControllerMessages(controller: SettingsController) {
 @Composable
 internal fun ServerSettingsLoad(controller: SettingsController) {
     val state by controller.state.collectAsStateWhileShown()
-    if (state.loading) {
+    val failure = state.error
+    if (state.loading || failure == null) {
         Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) { Spinner(size = 20.dp) }
     } else {
-        PageBanner(stringResource(Res.string.settings_load_failed_title), SettingsNoticeKind.ERROR)
-        SettingsGroup(stringResource(Res.string.settings_server_settings)) {
-            SettingsActionRow(stringResource(Res.string.settings_retry), controller::load)
-        }
-        SettingsFootnote(stringResource(Res.string.settings_load_failed_desc))
+        SettingsMessageBanner(failure, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry), controller::load, maxLines = 1)
     }
 }
 

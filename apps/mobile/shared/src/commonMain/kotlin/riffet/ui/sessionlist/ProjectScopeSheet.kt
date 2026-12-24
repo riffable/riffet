@@ -18,12 +18,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Project
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetSearchField
-import riffet.ui.home.directoryHint
+import riffet.ui.home.projectDisambiguations
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerPage
@@ -94,7 +95,7 @@ internal fun ProjectScopeSheet(
             entries.sortedWith(compareBy<ProjectScopeEntry> { it.project.name.lowercase() }.thenBy { it.project.name })
         }
         // A second line only where two rows would otherwise read the same.
-        val seconds = remember(entries, serverNames) { disambiguations(entries.map { it.project }, serverNames) }
+        val seconds = remember(entries, serverNames) { projectDisambiguations(entries.map { it.project }, serverNames) }
         var query by remember { mutableStateOf("") }
         val needle = query.trim()
         val matches = remember(entries, needle) {
@@ -122,9 +123,11 @@ internal fun ProjectScopeSheet(
             val row: LazyListScope.(String, List<ProjectScopeEntry>, Boolean) -> Unit = { section, shown, counts ->
                 items(shown, key = { "$section:${it.project.id}" }) { entry ->
                     val state = if (counts) null else scopeState(entry, now)
+                    val detail = seconds[entry.project.id]
                     OptionRow(
                         label = entry.project.name,
-                        description = seconds[entry.project.id],
+                        description = detail,
+                        descriptionOverflow = if (detail == serverNames[entry.project.id]) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
                         selected = entry.project.id == selectedId,
                         onClick = { pick(entry.project) },
                         value = if (counts) entry.sessions.takeIf { it > 0 }?.toString() else state?.first,
@@ -170,21 +173,6 @@ private fun scopeState(entry: ProjectScopeEntry, now: Long): Pair<String, Color?
         else -> null
     }
 }
-
-/**
- * A second line for each project whose name another one shares: the server when that alone tells
- * them apart (the same checkout on two linked servers), otherwise where it lives.
- */
-internal fun disambiguations(projects: List<Project>, serverNames: Map<String, String>): Map<String, String> =
-    projects.groupBy { it.name }.values.filter { it.size > 1 }.flatMap { same ->
-        val servers = same.map { serverNames[it.id] }
-        val byServer = servers.none { it == null } && servers.distinct().size == same.size
-        same.mapNotNull { project ->
-            val path = directoryHint(project).takeIf { project.cwd.isNotEmpty() }
-            val line = if (byServer) serverNames[project.id] else listOfNotNull(serverNames[project.id], path).joinToString(" · ")
-            line?.takeIf { it.isNotEmpty() }?.let { project.id to it }
-        }
-    }.toMap()
 
 /** Sets 全部项目 apart from the projects. */
 @Composable

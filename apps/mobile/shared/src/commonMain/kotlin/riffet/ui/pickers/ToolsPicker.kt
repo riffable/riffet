@@ -290,14 +290,14 @@ internal fun ToolsPickerPage(
                     label = stringResource(Res.string.pickers_tools_call_agents),
                     selected = ToolGroups.AGENT_CALL_GROUP in value,
                     onClick = { toggle(ToolGroups.AGENT_CALL_GROUP, ToolGroups.AGENT_CALL_GROUP !in value) },
-                    disabledReason = "".takeUnless { enabled },
+                    enabled = enabled,
                     multiple = true,
                 )
                 OptionRow(
                     label = stringResource(Res.string.pickers_tools_message_sessions),
                     selected = ToolGroups.SESSION_MESSAGE_GROUP in value,
                     onClick = { toggle(ToolGroups.SESSION_MESSAGE_GROUP, ToolGroups.SESSION_MESSAGE_GROUP !in value) },
-                    disabledReason = "".takeUnless { enabled },
+                    enabled = enabled,
                     multiple = true,
                 )
             }
@@ -307,7 +307,7 @@ internal fun ToolsPickerPage(
                     selected = group.id in value,
                     description = if (group.enabled) null else stringResource(Res.string.settings_disabled),
                     onClick = { toggle(group.id, group.id !in value) },
-                    disabledReason = "".takeUnless { enabled },
+                    enabled = enabled,
                     multiple = true,
                 )
             }
@@ -318,7 +318,7 @@ internal fun ToolsPickerPage(
                     label = stringResource(Res.string.pickers_tools_control, device.name),
                     selected = group in value,
                     onClick = { toggle(group, group !in value) },
-                    disabledReason = "".takeUnless { enabled },
+                    enabled = enabled,
                     multiple = true,
                 )
             }
@@ -334,7 +334,7 @@ internal fun ToolsPickerPage(
                         else -> null
                     },
                     onClick = { toggle(group, false) },
-                    disabledReason = "".takeUnless { enabled },
+                    enabled = enabled,
                     multiple = true,
                 )
             }
@@ -355,7 +355,7 @@ internal fun ToolsPickerPage(
                     selected = selected,
                     description = description,
                     onClick = { toggle(group, !selected) },
-                    disabledReason = "".takeUnless { enabled },
+                    enabled = enabled,
                     multiple = true,
                 )
             }
@@ -426,7 +426,7 @@ private fun ExtensionRows(
             label = name,
             selected = on,
             onClick = { pick.onChange(ExtensionsOff.toggled(pick.off, item, !on)) },
-            disabledReason = "".takeUnless { enabled },
+            enabled = enabled,
             trailing = toolCounts[name]?.let { count -> { Text(count.toString(), style = typography.caption.copy(fontFeatureSettings = "tnum")) } },
             multiple = true,
         )

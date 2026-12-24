@@ -49,7 +49,7 @@ private val NoApprovals: StateFlow<PluginApprovalsState> = MutableStateFlow(Plug
  * button is pressed.
  */
 @Composable
-internal fun PluginApprovalPage(approvalKey: String, onBack: () -> Unit, serverId: String = "") {
+internal fun PluginApprovalPage(approvalKey: String, onBack: () -> Unit, serverId: String, serverName: String?) {
     val server = rememberPluginServer(serverId)
     val store = server?.approvals
     LaunchedEffect(store) { store?.refresh() }
@@ -114,7 +114,8 @@ internal fun PluginApprovalPage(approvalKey: String, onBack: () -> Unit, serverI
             verticalArrangement = Arrangement.spacedBy(metrics.controlInset),
         ) {
             Text(approval.title, style = type.title, color = colors.fg)
-            relativeTimeAgo(approval.createdAt, now)?.let { Text(it, style = type.caption, color = colors.fg3) }
+            val meta = listOfNotNull(serverName, relativeTimeAgo(approval.createdAt, now)).joinToString(" · ")
+            if (meta.isNotEmpty()) Text(meta, style = type.caption, color = colors.fg3)
             if (approval.body.isNotBlank()) {
                 MarkdownBody(approval.body, color = colors.fg, style = type.body, codeStyle = type.mono,
                     modifier = Modifier.padding(top = metrics.controlInset))

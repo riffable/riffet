@@ -35,9 +35,7 @@
     <string name="settings_version_summary">版本 %1$s</string>
 
     <!-- Server settings load -->
-    <string name="settings_server_settings">服务器设置</string>
     <string name="settings_load_failed_title">暂时无法加载</string>
-    <string name="settings_load_failed_desc">检查连接后重试。本机偏好仍可使用。</string>
 
     <!-- Appearance -->
     <string name="settings_preview">预览</string>

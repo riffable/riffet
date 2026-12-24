@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Project
 import riffet.ui.design.LocalInterfaceStyle
@@ -36,7 +37,7 @@ import riffet_mobile.shared.generated.resources.*
 private const val SearchThreshold = 8
 
 /**
- * Every directory a session can start in, as a sheet, each with where it lives on the line below.
+ * A directory needs its path only to tell names apart or explain a path match.
  * Worktrees stay out of it unless one is the current choice, nested under its origin. Shared by the home's directory row,
  * a member's project and the first-run setup; the session list's project scope is [riffet.ui.sessionlist.ProjectScopeSheet].
  *
@@ -65,6 +66,7 @@ internal fun ProjectPickerSheet(
         val needle = query.trim()
         // Worktrees are where sessions ran, not places to start one: only the current one is listed.
         val rows = remember(projects, selectedId) { directoryRows(projects).filter { (project, _) -> project.worktree == null || project.id == selectedId } }
+        val hints = remember(rows) { projectDisambiguations(rows.map { it.first }) }
         val shown = remember(rows, needle) {
             if (needle.isEmpty()) rows else rows.filter { (project, _) ->
                 project.name.contains(needle, ignoreCase = true) ||
@@ -124,11 +126,14 @@ internal fun ProjectPickerSheet(
                     )
                 }
                 shown.forEach { (project, nested) ->
-                    val description = if (project.worktree != null) null else directoryHint(project)
+                    val label = project.worktree?.branch?.takeIf { nested } ?: project.name
+                    val pathMatch = needle.isNotEmpty() && !label.contains(needle, ignoreCase = true)
+                    val description = if (pathMatch) directoryHint(project) else hints[project.id]
                     Box(if (nested && needle.isEmpty()) Modifier.padding(start = metrics.iconSlot) else Modifier) {
                         OptionRow(
-                            label = project.worktree?.branch?.takeIf { nested } ?: project.name,
+                            label = label,
                             description = description,
+                            descriptionOverflow = TextOverflow.StartEllipsis,
                             icon = if (nested) RiffetIcons.Branch else RiffetIcons.Folder,
                             iconTint = colors.fg3,
                             selected = project.id == selectedId,
@@ -169,10 +174,25 @@ internal fun directoryRows(projects: List<Project>): List<Pair<Project, Boolean>
 }
 
 /**
+ * A second line for each project whose name another one shares: the server when that alone tells
+ * them apart (the same checkout on two linked servers), otherwise where it lives.
+ */
+internal fun projectDisambiguations(projects: List<Project>, serverNames: Map<String, String> = emptyMap()): Map<String, String> =
+    projects.groupBy { it.name }.values.filter { it.size > 1 }.flatMap { same ->
+        val servers = same.map { serverNames[it.id] }
+        val byServer = servers.none { it == null } && servers.distinct().size == same.size
+        same.mapNotNull { project ->
+            val path = directoryHint(project).takeIf { project.cwd.isNotEmpty() }
+            val line = if (byServer) serverNames[project.id] else listOfNotNull(serverNames[project.id], path).joinToString(" · ")
+            line?.takeIf { it.isNotEmpty() }?.let { project.id to it }
+        }
+    }.toMap()
+
+/**
  * Where a directory lives, without repeating its name: the parent folder when the last segment is
  * the project's name (the usual case), otherwise the whole path.
  */
-internal fun directoryHint(project: Project): String {
+private fun directoryHint(project: Project): String {
     val path = tildePath(project.cwd.trimEnd('/'))
     val leaf = path.substringAfterLast('/')
     return if (leaf == project.name && '/' in path) path.substringBeforeLast('/').ifEmpty { "/" } else path

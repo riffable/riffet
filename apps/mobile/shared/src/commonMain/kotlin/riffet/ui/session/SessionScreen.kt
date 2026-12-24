@@ -97,6 +97,8 @@ import riffet.shared.gitBranch
 import androidx.compose.runtime.produceState
 import riffet.ui.composer.Composer
 import riffet.ui.composer.Reveal
+import riffet.ui.design.NoticeKind
+import riffet.ui.feedback.FeedbackValue
 import riffet.ui.feedback.FeedbackVisible
 import riffet.ui.feedback.rememberFeedback
 import riffet.i18n.L10n
@@ -172,6 +174,8 @@ import riffet_mobile.shared.generated.resources.session_open_sidebar
 import riffet_mobile.shared.generated.resources.session_permission
 import riffet_mobile.shared.generated.resources.session_rename_session
 import riffet_mobile.shared.generated.resources.session_retry
+import riffet_mobile.shared.generated.resources.session_older_failed
+import riffet_mobile.shared.generated.resources.session_history_sync_failed
 import riffet_mobile.shared.generated.resources.session_select_model
 import riffet_mobile.shared.generated.resources.session_turn_image
 import riffet_mobile.shared.generated.resources.session_turn_plan
@@ -740,12 +744,21 @@ fun SessionScreen(
         }
     }
     val (notice, noticeLevel) = noticeState
-    var noticeDetail by remember(store, current.id) { mutableStateOf<Pair<String, SessionBanner>?>(null) }
+    var noticeDetail by remember(store, current.id) { mutableStateOf<FeedbackValue<SessionBanner>?>(null) }
     // `control` belongs to the single open lane and rides in the same atomic OpenSessionState as
     // sessionId; during the one-frame navigation hand-off that lane is still the previous session's,
     // so gate on this screen's lane to keep its fallback/approval warning from bleeding over.
     val laneControl = openSession.value.control?.takeIf { openSession.value.sessionId == current.id }
-    val bannerSource = buildSessionBannerSource(
+    val waiting = if (smallWindow && !findOpen) null else waitingBanner(
+        current, roster, status, blockage, interactionCard != null, openSessionTerminal, onOpenAgentSettings, store::retry,
+    )
+    val pageFailure = if (entered && visible.isNotEmpty() && selected?.id == current.id &&
+        (historyError != null || newerHistoryError != null)) {
+        val label = stringResource(if (cachedAt != null || historyError == null) Res.string.session_history_sync_failed else Res.string.session_older_failed)
+        val kind = if (historyError != null) "older" else "newer"
+        FeedbackValue(kind, SessionBanner(kind, label, NoticeKind.WARNING, actionLabel = stringResource(Res.string.session_retry)))
+    } else null
+    val bannerSource = listOfNotNull(waiting?.first, pageFailure) + buildSessionBannerSource(
         current = current,
         selectedId = selected?.id,
         status = status,
@@ -760,24 +773,79 @@ fun SessionScreen(
         runtimePending = runtimePending,
         hasController = controller != null,
     )
+    // A send error and a blockage last for exactly as long as their owner reports them. Top
+    // banners retain their own read time, even when a more urgent notice takes their place.
+    val sendNotice = composerError?.let { FeedbackValue("send:$it", SessionBanner("send", it, NoticeKind.ERROR)) }
+    val blockedNotice = visibleBlockage?.let {
+        FeedbackValue("blockage:${it.id}", SessionBanner("blockage", L10n.blockageTitle(it), NoticeKind.WARNING))
+    }
+    val notices = (listOfNotNull(sendNotice, blockedNotice) + bannerSource).sortedBy { noticeSeverity(it.value.tone) }
+    val primary = notices.firstOrNull()
+    val bottom = primary?.takeIf { it.value.kind == "send" || it.value.kind == "blockage" }
     val feedbackVisible = sheet == null && !contextOpen && profileRestartTarget == null && noticeDetail == null
-    // Every notice stays in the feedback source, so one that is only hidden is not read as resolved.
-    // One is drawn per page (mobile.md §5): a live one before a resolved one, ranked by severity
-    // (error, warning, info); among equals connection and history lead before runtime/profile info.
-    val presentedBanners = rememberFeedback(store to current.id, bannerSource, visible = feedbackVisible)
-        .filter { blockage == null || it.value.kind == "connection" || it.value.kind == "history" }
-        .sortedWith(compareBy({ !it.current }, { noticeSeverity(it.value.tone) }))
-        .take(1)
-    var bannersEntered by remember(store, current.id) { mutableStateOf(false) }
-    noticeDetail?.let { (key, banner) ->
+    val feedback = rememberFeedback(store to current.id, bannerSource, visible = feedbackVisible)
+    val top = if (primary == null) feedback.firstOrNull() else feedback.firstOrNull { it.key == primary.key }
+    val performNoticeAction: (SessionBanner) -> Unit = { banner ->
+        when (banner.kind) {
+            "connection", "history" -> store.retry()
+            "older" -> store.retryHistory()
+            "newer" -> store.retryNewerHistory()
+            "profile" -> profileRestartTarget = current.nativeRuntime
+            "waiting" -> waiting?.second?.invoke()
+            "runtime" -> {
+                val action = banner.runtimeAction
+                val revision = banner.runtimeRevision
+                if (action != null && revision != null) controller?.runRuntimeAction(action, revision)
+            }
+        }
+    }
+    val renderBlockage: @Composable (Boolean) -> Unit = { floating ->
+        visibleBlockage?.let { wait ->
+            androidx.compose.runtime.key(wait.id) {
+                BlockageNotice(
+                    blockage = wait,
+                    pending = blockagePending,
+                    enabled = connection is RiffetConnectionState.Live,
+                    floating = floating,
+                    terminalToken = control?.terminalBinding?.let { "${it.terminalId}:${it.terminalEpoch}" },
+                    onOpenTerminal = control?.terminalBinding?.let { binding -> onOpenTerminal?.let { open -> {
+                        if (store.control.value?.blockage == wait && store.control.value?.terminalBinding == binding) {
+                            noticeDetail = null
+                            open(binding.terminalId)
+                        }
+                    } } },
+                    onAction = { action -> scope.launch {
+                        try { store.runBlockageAction(wait, action) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
+                    } },
+                )
+            }
+        }
+    }
+    val renderNotice: @Composable (String, SessionBanner) -> Unit = { key, banner ->
+        Box(Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2)) {
+            if (banner.kind == "blockage" && notices.size == 1) {
+                renderBlockage(true)
+            } else {
+                SessionBannerNotice(
+                    key = key,
+                    banner = banner,
+                    source = notices,
+                    status = status,
+                    onShowDetail = { noticeDetail = FeedbackValue(key, banner) },
+                    onAction = performNoticeAction,
+                )
+            }
+        }
+    }
+    noticeDetail?.let { selectedNotice ->
         SessionNoticeDetailOverlay(
-            key = key,
-            banner = banner,
-            bannerSource = bannerSource,
+            selected = selectedNotice,
+            source = notices,
             onDismiss = { noticeDetail = null },
-            onRetry = store::retry,
-            onRestartProfile = { profileRestartTarget = current.nativeRuntime },
-            onRunRuntimeAction = { action, revision -> controller?.runRuntimeAction(action, revision) },
+            onAction = performNoticeAction,
+            blockage = { renderBlockage(false) },
         )
     }
     val truncatedKeys = store.truncatedRows.collectAsState()
@@ -923,7 +991,7 @@ fun SessionScreen(
                 },
                 bottomBar = {
                     val tightDock = LocalTightTabletopDock.current
-                    // Persistent dock only (measured in `chromePadding.bottom`): compact WorkflowRunCard + Composer.
+                    // Only persistent cards and the input are measured in `chromePadding.bottom`.
                     // BlockageNotice and Composer errors float in `overlay`; InteractionCard lives at the transcript tail.
                     // A wide single pane (Pad, an unfolded phone) keeps the transcript's reading column.
                     Column(
@@ -935,16 +1003,6 @@ fun SessionScreen(
                             // Inside a tab the bar sits under the composer.
                             .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current),
                     ) {
-                        workflowState?.activeRun?.let { activeRun ->
-                            WorkflowRunCard(
-                                run = activeRun,
-                                onOpen = { workflowSheetOpen = true },
-                                modifier = Modifier.padding(
-                                    horizontal = designMetrics.pageInset,
-                                    vertical = designMetrics.controlInset / 2,
-                                ),
-                            )
-                        }
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
                         // and the send button reports the disconnected state instead of disappearing.
                         Composer(
@@ -1044,9 +1102,17 @@ fun SessionScreen(
                                 error = detail?.catalogError != null,
                                 anchorModifier = Modifier.pickerAnchor(modelAnchor),
                             ),
-                            // The dock above the input card owns the plan rows the transcript hides.
-                            todos = if (tightDock || smallWindow) emptyList() else presentation?.todos.orEmpty(),
-                            goal = presentation?.goal.takeUnless { tightDock || smallWindow },
+                            progress = { hasQueue ->
+                                androidx.compose.runtime.key(store, current.id) {
+                                    SessionProgressDock(
+                                        workflow = workflowState?.activeRun,
+                                        goal = presentation?.goal.takeUnless { tightDock || smallWindow },
+                                        todos = if (tightDock || smallWindow) emptyList() else presentation?.todos.orEmpty(),
+                                        hasQueue = hasQueue,
+                                        onWorkflow = { workflowSheetOpen = true },
+                                    )
+                                }
+                            },
                             quote = quote,
                             restoreRun = restoreRun,
                             onRestoreHandled = { run -> if (restoreRun?.id == run.id) restoreRun = null },
@@ -1065,7 +1131,7 @@ fun SessionScreen(
                     // Above the recorded transcript, so their material frosts the rows beneath them.
                     // Top notices and above-dock overlays float without resizing `chromePadding`.
                     Box(Modifier.fillMaxSize().padding(chromePadding)) {
-                        // Top floating overlay: session/connection/history/profile/runtime/startup notices + HistoryPill.
+                        // Top floating overlay: session/connection/history/profile/runtime/startup notices and history loading.
                         Column(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
@@ -1079,53 +1145,15 @@ fun SessionScreen(
                                     .onSizeChanged { topNoticeHeight = with(scaffoldDensity) { it.height.toDp() } },
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
-                                if (!(smallWindow && !findOpen)) {
-                                    WaitingStrip(
-                                        session = current,
-                                        roster = roster,
-                                        status = status,
-                                        blockage = blockage,
-                                        scope = store to current.id,
-                                        visible = feedbackVisible,
-                                        cardShown = interactionCard != null,
-                                        onOpenAgentSettings = onOpenAgentSettings,
-                                        onSync = store::retry,
-                                        floating = true,
-                                    )
-                                }
-                                androidx.compose.runtime.key(store, current.id) {
-                                    Reveal(presentedBanners.takeIf { it.isNotEmpty() }, onEnteredChanged = { bannersEntered = it }) { banners ->
-                                        Column(
-                                            Modifier.fillMaxWidth().padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
-                                            verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 3),
-                                        ) {
-                                            banners.forEach { entry ->
-                                                FeedbackVisible(entry, bannersEntered) {
-                                                    SessionBannerNotice(
-                                                        entry = entry,
-                                                        bannerSource = bannerSource,
-                                                        status = status,
-                                                        onShowDetail = { detailKey, detailBanner -> noticeDetail = detailKey to detailBanner },
-                                                        onRetry = store::retry,
-                                                        onRestartProfile = { profileRestartTarget = current.nativeRuntime },
-                                                        onRunRuntimeAction = { action, revision -> controller?.runRuntimeAction(action, revision) },
-                                                    )
-                                                }
-                                            }
-                                        }
+                                if (bottom == null) androidx.compose.runtime.key(store, current.id) {
+                                    var bannersEntered by remember { mutableStateOf(false) }
+                                    Reveal(top, onEnteredChanged = { bannersEntered = it }) { entry ->
+                                        FeedbackVisible(entry, bannersEntered) { renderNotice(entry.key, entry.value) }
                                     }
                                 }
                             }
-                            if (entered && visible.isNotEmpty()) {
-                                HistoryPill(
-                                    error = historyError ?: newerHistoryError,
-                                    onRetry = {
-                                        if (historyError != null) store.retryHistory() else store.retryNewerHistory()
-                                    },
-                                    modifier = Modifier.padding(top = 8.dp),
-                                    syncing = cachedAt != null,
-                                    loading = loadingHistory || loadingNewerHistory,
-                                )
+                            if (entered && visible.isNotEmpty() && top == null && bottom == null) {
+                                HistoryLoading(loadingHistory || loadingNewerHistory, Modifier.padding(top = designMetrics.controlInset * 2 / 3))
                             }
                         }
 
@@ -1167,31 +1195,8 @@ fun SessionScreen(
                                 .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) }
                                 .onSizeChanged { floatingAboveHeight = with(scaffoldDensity) { it.height.toDp() } },
                         ) {
-                            Reveal(visibleBlockage.takeIf { composerError == null }) { wait ->
-                                androidx.compose.runtime.key(wait.id) {
-                                    BlockageNotice(
-                                        blockage = wait,
-                                        pending = blockagePending,
-                                        enabled = connection is RiffetConnectionState.Live,
-                                        modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
-                                        floating = true,
-                                        terminalToken = control?.terminalBinding?.let { "${it.terminalId}:${it.terminalEpoch}" },
-                                        onOpenTerminal = control?.terminalBinding?.let { binding -> onOpenTerminal?.let { open -> {
-                                            if (store.control.value?.blockage == wait && store.control.value?.terminalBinding == binding) open(binding.terminalId)
-                                        } } },
-                                        onAction = { action -> scope.launch {
-                                            try { store.runBlockageAction(wait, action) }
-                                            catch (cancelled: CancellationException) { throw cancelled }
-                                            catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
-                                        } },
-                                    )
-                                }
-                            }
-                            Reveal(composerError) { message ->
-                                FloatingComposerErrorNotice(
-                                    message = message,
-                                    modifier = Modifier.padding(horizontal = designMetrics.pageInset, vertical = designMetrics.controlInset / 2),
-                                )
+                            if (top == null) androidx.compose.runtime.key(store, current.id) {
+                                Reveal(bottom) { entry -> renderNotice(entry.key, entry.value) }
                             }
                         }
 

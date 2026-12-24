@@ -1,5 +1,7 @@
 package riffet.ui.settings
 
+import riffet.ui.design.GroupRow
+import riffet.ui.design.NoticeActionLink
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.groupDividerInset
@@ -124,7 +126,7 @@ internal fun PairedServersSection(
                     Modifier
                         .groupDividerInset(metrics.rowPadding + metrics.iconSlot + metrics.controlInset)
                         .fillMaxWidth()
-                        .heightIn(min = maxOf(metrics.controlHeight, metrics.rowSubtitleHeight))
+                        .heightIn(min = maxOf(metrics.controlHeight, if (hostLabel == shownName) metrics.rowHeight else metrics.rowSubtitleHeight))
                         .semantics { selected = isCurrent }
                         .clickable(enabled = busy == null, role = Role.RadioButton) { connect(server) }
                         .padding(start = metrics.rowPadding, end = metrics.controlInset / 3, top = metrics.rowPadding / 2, bottom = metrics.rowPadding / 2),
@@ -136,8 +138,10 @@ internal fun PairedServersSection(
                     Spacer(Modifier.width(metrics.controlInset))
                     Column(Modifier.weight(1f)) {
                         Text(shownName, style = typography.row, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(metrics.hairlineWidth * 2))
-                        Text(hostLabel, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (hostLabel != shownName) {
+                            Spacer(Modifier.height(metrics.hairlineWidth * 2))
+                            Text(hostLabel, style = typography.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         error?.takeIf { it.first == server.origin }?.let {
                             if (it.second == needsRepair) {
                                 // The one remedy is pairing again, so the state is that action.
@@ -181,7 +185,7 @@ internal fun PairedServersSection(
             }
         }
         if (ordered.isNotEmpty() && !LocalInterfaceStyle.current.components.lists.dividers) RiffetMenuSeparator()
-        riffet.ui.design.GroupRow(
+        GroupRow(
             title = stringResource(Res.string.settings_pair_new_server),
             leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
             titleColor = colors.accent,
@@ -266,6 +270,26 @@ internal fun PairedServersSection(
     }
 }
 
+/** A failed section keeps its own retry and details without adding a page-level notice. */
+@Composable
+private fun ConnectionGroup(title: String, error: String?, onRetry: () -> Unit, content: @Composable () -> Unit) {
+    SettingsGroup(title, action = if (error == null) null else ({
+        NoticeActionLink(stringResource(Res.string.settings_retry), onRetry)
+    })) {
+        if (error != null) {
+            var expanded by remember(error) { mutableStateOf(false) }
+            GroupRow(
+                title = error,
+                titleLines = if (expanded) Int.MAX_VALUE else 1,
+                chevron = true,
+                chevronIcon = if (expanded) RiffetIcons.ChevronDown else RiffetIcons.ChevronRight,
+                onClick = { expanded = !expanded },
+            )
+        }
+        content()
+    }
+}
+
 /** Servers linked with the currently connected server (`GET /api/servers`). */
 @Composable
 internal fun LinkedServersSection(api: RiffetApi) {
@@ -273,6 +297,7 @@ internal fun LinkedServersSection(api: RiffetApi) {
     var revision by remember(api) { mutableIntStateOf(0) }
     var peers by remember(api) { mutableStateOf<List<riffet.contracts.ServerInfo>?>(null) }
     var error by remember(api) { mutableStateOf<String?>(null) }
+    val loadFailed = stringResource(Res.string.settings_load_failed_title)
     LaunchedEffect(api, revision) {
         try {
             peers = api.servers().filter { it.self != true }
@@ -280,17 +305,14 @@ internal fun LinkedServersSection(api: RiffetApi) {
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
-            error = failure.message?.takeIf { it.isNotBlank() }
+            error = failure.settingsMessage(loadFailed)
             if (peers == null) peers = emptyList()
         }
     }
     val metrics = LocalInterfaceStyle.current.metrics
     val list = peers.orEmpty()
     if (list.isEmpty() && error == null) return
-    SettingsGroup(stringResource(Res.string.settings_linked_servers)) {
-        error?.let { msg ->
-            PageBanner(msg, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { revision++ }
-        }
+    ConnectionGroup(stringResource(Res.string.settings_linked_servers), error, { revision++ }) {
         list.forEach { server ->
             val dotColor = when {
                 !server.compatible -> colors.danger
@@ -312,7 +334,7 @@ internal fun LinkedServersSection(api: RiffetApi) {
                 server.note?.takeIf { it.isNotBlank() },
                 direction,
             ).joinToString(" · ")
-            riffet.ui.design.GroupRow(
+            GroupRow(
                 title = server.alias?.takeIf { it.isNotBlank() } ?: server.name,
                 subtitle = subtitle,
                 leading = { Icon(RiffetIcons.Monitor, contentDescription = null, tint = colors.fg2, modifier = Modifier.size(metrics.iconSize)) },
@@ -366,6 +388,7 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
     val revokeFailed = stringResource(Res.string.settings_device_revoke_failed)
     val now = riffet.ui.timeline.rememberTickingNow(active = true, intervalMillis = 60_000L)
 
+    val loadFailed = stringResource(Res.string.settings_load_failed_title)
     LaunchedEffect(api, revision) {
         try {
             devices = api.devices().sortedWith(
@@ -376,7 +399,7 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (failure: Throwable) {
-            error = failure.message?.takeIf { it.isNotBlank() }
+            error = failure.settingsMessage(loadFailed)
             if (devices == null) devices = emptyList()
         }
     }
@@ -396,7 +419,7 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
                 stringResource(Res.string.settings_device_control_on).takeIf { device.allowControl },
             )
             var menu by remember { mutableStateOf(false) }
-            riffet.ui.design.GroupRow(
+            GroupRow(
                 title = device.name,
                 subtitle = statusParts.joinToString(" · ").takeIf { it.isNotEmpty() },
                 leading = {
@@ -439,17 +462,14 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
         }
     }
 
-    SettingsGroup(stringResource(Res.string.settings_connected_devices)) {
-        error?.let { msg ->
-            PageBanner(msg, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { revision++ }
-        }
+    ConnectionGroup(stringResource(Res.string.settings_connected_devices), error, { revision++ }) {
         if (all == null) {
             Box(Modifier.fillMaxWidth().heightIn(min = 56.dp), contentAlignment = Alignment.Center) { Spinner(size = 18.dp) }
         } else {
             activeDevices.forEach { deviceRow(it) }
             if (activeDevices.isNotEmpty() && !LocalInterfaceStyle.current.components.lists.dividers) RiffetMenuSeparator()
         }
-        riffet.ui.design.GroupRow(
+        GroupRow(
             title = stringResource(Res.string.settings_pair_device),
             leading = { Icon(RiffetIcons.Plus, null, tint = colors.accent, modifier = Modifier.size(metrics.iconSize)) },
             titleColor = colors.accent,
@@ -461,7 +481,7 @@ internal fun ConnectedDevicesSection(api: RiffetApi, onPairDevice: () -> Unit) {
 
     if (idleDevices.isNotEmpty()) {
         SettingsGroup("") {
-            riffet.ui.design.GroupRow(
+            GroupRow(
                 title = stringResource(Res.string.settings_devices_inactive, idleDevices.size),
                 leading = { Icon(if (idleOpen) RiffetIcons.ChevronDown else RiffetIcons.ChevronRight, null, tint = colors.fg3, modifier = Modifier.size(metrics.smallIconSize)) },
                 trailing = if (idleOpen) ({

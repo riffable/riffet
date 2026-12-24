@@ -7,7 +7,6 @@ import riffet.ui.app.AndroidShortcutAction
 import riffet.ui.page.dockHangRoom
 import riffet.ui.page.dockHangSurface
 import riffet.ui.gesture.riffetHorizontalScroll
-import riffet.contracts.SessionGoal
 import riffet.ui.design.RiffetMaterialBackdrop
 import riffet.ui.design.materialContentBackground
 import riffet.ui.design.MaterialRole
@@ -242,10 +241,8 @@ fun Composer(
     session: Session,
     modifier: Modifier = Modifier,
     settings: ComposerSettings? = null,
-    /** The newest plan, projected by the caller; it becomes the todo dock above the input card. */
-    todos: List<TodoEntry> = emptyList(),
-    /** The session's goal, projected by the caller; it sits above the todo dock. */
-    goal: SessionGoal? = null,
+    /** The page combines progress cards when the queue needs its own row. */
+    progress: @Composable (hasQueue: Boolean) -> Unit = {},
     quote: ComposerQuote? = null,
     restoreRun: Run? = null,
     onRestoreHandled: (Run) -> Unit = {},
@@ -595,13 +592,9 @@ fun Composer(
             // In the 团队 tab's dock the card stands right on the bar it runs on into, and later on the keyboard.
             .padding(start = metrics.pageInset, end = metrics.pageInset,
                 top = metrics.controlInset / 2, bottom = if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.composerBottomGap),
-        verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
+        verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 2),
     ) {
-        // Dock order matches the web's `ComposerDock`: the goal, then the todos, then the queue. A
-        // goal is what the session is *for*, so it reads above the checklist that serves it.
-        goal?.let { GoalDock(goal = it) }
-        TodoDock(todos = todos)
-
+        progress(queued.isNotEmpty())
         if (queued.isNotEmpty()) {
             QueueSection(
                 queued = queued,

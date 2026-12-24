@@ -35,9 +35,7 @@
     <string name="settings_version_summary">Version %1$s</string>
 
     <!-- Server settings load -->
-    <string name="settings_server_settings">Server settings</string>
     <string name="settings_load_failed_title">Could not load</string>
-    <string name="settings_load_failed_desc">Check the connection and try again. Local preferences still work.</string>
 
     <!-- Appearance -->
     <string name="settings_preview">Preview</string>

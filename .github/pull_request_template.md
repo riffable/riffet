@@ -18,4 +18,4 @@ Delete this section if the change has no visible interface.
 - [ ] Built from existing components and patterns; a new one is specified in `docs/design/system/` and shown on the design page
 - [ ] `pnpm check:design` and `pnpm check:motion` pass; new strings extracted and translated
 - [ ] Compared against the design page: states, light and dark, narrow width
-- [ ] Screenshots attached
+Attach a full-screen screenshot and describe what you checked. For changes to lists, labels, or actions, include a case that could expose a mistake in the design, such as similar items from different sources. Note any unverified states.

@@ -66,7 +66,7 @@ internal fun GroupTitle(text: String, modifier: Modifier = Modifier, value: Stri
         Text(text, style = LocalRiffetTypography.current.footnote, color = if (heading) colors.fg else colors.fg3,
             fontWeight = if (heading) riffet.ui.theme.EmphasisWeight else null, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (!value.isNullOrEmpty()) Text(value, style = LocalRiffetTypography.current.bodySmall, color = colors.fg3, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = metrics.controlInset))
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = metrics.controlInset).widthIn(max = metrics.menuMaxWidth * 0.4f))
         action?.invoke()
     }
 }

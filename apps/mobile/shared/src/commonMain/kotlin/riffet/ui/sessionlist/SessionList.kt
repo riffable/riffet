@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -94,6 +93,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
@@ -1270,14 +1270,7 @@ internal fun SessionRow(
         }
         val failure = session.error?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
         val backend = riffet.ui.agents.agentName(session.agent, serverId)
-        // The plain row is one line: the mark says who, the row's end says how it stands. A second
-        // line appears only for what the row cannot otherwise say: the project in a flat list, a failure.
         val plain = LocalInterfaceStyle.current.components.lists.plainObjectMarks
-        val plainDetail = when {
-            failedUnseen && failure != null -> failure
-            showProject && projectName != null -> projectName
-            else -> null
-        }
         val running = session.state == SessionState.RUNNING || session.state == SessionState.STARTING || session.state == SessionState.CANCELLING
         val unseen = !selected && isDoneUnseen(session)
         // A failure says what failed; otherwise the project, or under its own heading the agent.
@@ -1285,15 +1278,6 @@ internal fun SessionRow(
             failedUnseen && failure != null -> failure
             showProject && projectName != null -> projectName
             else -> backend
-        }
-        val subtitle = remember(word, wordColor, detail) {
-            buildAnnotatedString {
-                if (word != null) {
-                    withStyle(SpanStyle(color = wordColor, fontWeight = FontWeight.Medium)) { append(word) }
-                    append(" · ")
-                }
-                append(detail)
-            }
         }
         val agent = session.agent ?: "cursor"
         val time = relativeTimeLabel(activityAt(session), now)
@@ -1346,7 +1330,7 @@ internal fun SessionRow(
                     if (marked) {
                         Icon(RiffetIcons.Bookmark, contentDescription = null, tint = colors.accent, modifier = Modifier.size(14.dp).alignBy { it.measuredHeight })
                     }
-                    if (serverBadge != null) ServerBadgeMark(serverBadge, timeStyle)
+                    if (compact && serverBadge != null) ServerIcon(serverBadge, Modifier.align(Alignment.CenterVertically))
                     if (unseen && !compact) {
                         val unread = stringResource(Res.string.session_filter_unread)
                         Box(Modifier.align(Alignment.CenterVertically).size(metrics.controlInset * 2 / 3).background(if (plain) colors.accent else colors.fg, CircleShape).semantics { contentDescription = unread })
@@ -1361,19 +1345,14 @@ internal fun SessionRow(
                         Text(text = time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
                     }
                 }
-                if (compact) Unit
-                else if (plain) StatusLine(rowStatus(session, task, failedUnseen, now), plainDetail ?: backend, Modifier.padding(top = metrics.hairlineWidth * 2))
-                else Text(
-                    text = subtitle,
-                    style = typography.objectDetail,
-                    color = colors.fg3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+                if (!compact) {
+                    val status = if (plain) rowStatus(session, task, failedUnseen, now) else word?.let { RowStatus(it, wordColor) }
+                    StatusLine(status, detail, serverBadge, Modifier.padding(top = metrics.hairlineWidth * 2))
+                }
             }
         }
         if (menuOpen) SessionActionsSheet(
+            serverLabel = serverBadge?.label,
             session = session,
             serverId = serverId,
             task = task,
@@ -1423,19 +1402,30 @@ private fun rowStatus(session: Session, task: WorkItemSummary?, failedUnseen: Bo
 
 /** A row's second line: the status word, then where it runs (or, for an unseen failure, why). */
 @Composable
-private fun StatusLine(status: RowStatus?, detail: String?, modifier: Modifier = Modifier) {
+private fun StatusLine(status: RowStatus?, detail: String, server: ServerBadgeInfo?, modifier: Modifier) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val text = remember(status?.word, status?.tone, detail, colors) {
         buildAnnotatedString {
             if (status != null) withStyle(SpanStyle(color = status.tone ?: colors.fg3, fontWeight = if (status.tone != null) FontWeight.Medium else null)) { append(status.word) }
-            if (!detail.isNullOrEmpty()) {
+            if (detail.isNotEmpty()) {
                 if (status != null) withStyle(SpanStyle(color = colors.fg4)) { append(" · ") }
                 append(detail)
             }
         }
     }
-    Text(text = text, style = typography.objectDetail, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LocalInterfaceStyle.current.metrics.controlInset / 2)) {
+        Text(text, style = typography.objectDetail, color = colors.fg3, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (server != null) {
+            if (server.multiPeer) {
+                Text(server.alias, style = typography.objectMeta, color = colors.fg3, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f).clearAndSetSemantics { contentDescription = server.label })
+            }
+            if (!server.multiPeer || server.offline) ServerIcon(server, describe = !server.multiPeer)
+        }
+    }
 }
 
 /**
@@ -1487,19 +1477,14 @@ private fun avatarTint(agent: String, colors: RiffetColors): Color =
     colors.agentMarkTint(agent)?.takeIf { it.isSpecified }
         ?: if (agent == "droid") colors.fg else colors.fg2
 
-/** A linked server's mark in a row's title line: its name when there are several peers or it is offline, else the link glyph. */
 @Composable
-private fun RowScope.ServerBadgeMark(badge: ServerBadgeInfo, style: androidx.compose.ui.text.TextStyle) {
-    val colors = LocalRiffetColors.current
-    val tint = if (badge.offline) colors.danger else colors.fg3
-    if (badge.multiPeer || badge.offline) {
-        Text(
-            text = if (badge.offline) "${badge.alias} · ${L10n.uiText("servers.offline")}" else badge.alias,
-            style = style, color = tint, maxLines = 1, modifier = Modifier.alignByBaseline(),
-        )
-    } else {
-        Icon(RiffetIcons.Link, contentDescription = badge.name, tint = tint, modifier = Modifier.size(13.dp).align(Alignment.CenterVertically))
-    }
+private fun ServerIcon(server: ServerBadgeInfo, modifier: Modifier = Modifier, describe: Boolean = true) {
+    Icon(
+        if (server.offline) RiffetIcons.ServerOff else RiffetIcons.Link,
+        contentDescription = if (describe) server.label else null,
+        tint = LocalRiffetColors.current.fg3,
+        modifier = modifier.size(LocalInterfaceStyle.current.metrics.smallIconSize),
+    )
 }
 
 /** The badge of a linked server's approval, as [serverBadgeFor] draws a linked server's conversation; null for the entry server. */
@@ -1559,10 +1544,9 @@ private fun ApprovalRow(entry: riffet.ui.plugins.ServerApproval, serverBadge: Se
             Row(horizontalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
                 Text(approval.title, style = typography.objectTitle, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).alignByBaseline())
-                if (serverBadge != null) ServerBadgeMark(serverBadge, timeStyle)
                 if (time != null) Text(time, style = timeStyle, color = colors.fg3, maxLines = 1, modifier = Modifier.alignByBaseline())
             }
-            StatusLine(RowStatus(stringResource(Res.string.session_waiting_for_you), colors.warning), source, Modifier.padding(top = metrics.hairlineWidth * 2))
+            StatusLine(RowStatus(stringResource(Res.string.session_waiting_for_you), colors.warning), source, serverBadge, Modifier.padding(top = metrics.hairlineWidth * 2))
         }
     }
 }

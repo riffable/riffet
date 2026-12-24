@@ -1,10 +1,7 @@
 package riffet.ui.session
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,7 +14,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.NativeRuntimeAction
 import riffet.contracts.NativeStatus
@@ -33,12 +29,7 @@ import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.Notice
 import riffet.ui.design.floatingShadow
-import riffet.ui.composer.Reveal
 import riffet.ui.feedback.FeedbackValue
-import riffet.ui.feedback.FeedbackVisible
-import riffet.ui.feedback.VisibleFeedback
-import riffet.ui.feedback.rememberFeedback
-import riffet.ui.interaction.LocalTerminalOpen
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.SheetInset
 import riffet.ui.settings.SettingsNoticeKind
@@ -158,134 +149,100 @@ internal fun buildSessionBannerSource(
 }
 
 @Composable
+private fun SessionBanner.actionText(): String? = when (kind) {
+    "connection", "history" -> stringResource(Res.string.session_retry)
+    else -> actionLabel
+}
+
+@Composable
 internal fun SessionBannerNotice(
-    entry: VisibleFeedback<SessionBanner>,
-    bannerSource: List<FeedbackValue<SessionBanner>>,
+    key: String,
+    banner: SessionBanner,
+    source: List<FeedbackValue<SessionBanner>>,
     status: NativeStatus?,
-    onShowDetail: (String, SessionBanner) -> Unit,
-    onRetry: () -> Unit,
-    onRestartProfile: () -> Unit,
-    onRunRuntimeAction: (NativeRuntimeAction, String) -> Unit,
+    onShowDetail: () -> Unit,
+    onAction: (SessionBanner) -> Unit,
 ) {
-    org.jetbrains.compose.resources.rememberResourceEnvironment()
-    val designMetrics = LocalInterfaceStyle.current.metrics
-    val liveEntry = if (entry.current) bannerSource.firstOrNull { it.key == entry.key }?.value else null
-    val live = liveEntry != null
-    val shown = liveEntry ?: entry.value
-    val recovered = !live && when (shown.kind) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val live = source.firstOrNull { it.key == key }?.value
+    val shown = live ?: banner
+    val recovered = live == null && when (shown.kind) {
         "connection" -> status?.connection?.state == "connected"
         "history" -> status?.history?.state == "ready"
         else -> false
     }
-    var overflow by remember(entry.key) { mutableStateOf(false) }
-    val floating = shown.kind == "notice"
-    val detailsLabel = stringResource(Res.string.session_details)
-    val retryLabel = stringResource(Res.string.session_retry)
-    val text = if (recovered) L10n.uiText("feedback.recovered") + " · " + shown.text else shown.text
-    val actionText = when {
-        overflow -> detailsLabel
-        !live || floating -> null
-        shown.kind == "connection" || shown.kind == "history" -> retryLabel
-        else -> shown.actionLabel
-    }
-    val onAction: (() -> Unit)? = when {
-        overflow -> ({ onShowDetail(entry.key, shown) })
-        !live || floating -> null
-        shown.kind == "connection" || shown.kind == "history" -> ({ if (bannerSource.any { it.key == entry.key }) onRetry() })
-        shown.kind == "profile" -> onRestartProfile
-        shown.kind == "runtime" -> ({
-            val action = shown.runtimeAction
-            val revision = shown.runtimeRevision
-            if (action != null && revision != null) onRunRuntimeAction(action, revision)
-        })
-        else -> null
-    }
+    var overflow by remember(key, shown.text) { mutableStateOf(false) }
+    val details = overflow || source.size > 1
     Notice(
-        message = text,
-        kind = if (!live) SettingsNoticeKind.INFO else shown.tone,
+        message = if (recovered) L10n.uiText("feedback.recovered") + " · " + shown.text else shown.text,
+        kind = if (live == null) SettingsNoticeKind.INFO else shown.tone,
         title = shown.title,
-        action = actionText,
-        onAction = onAction,
+        action = if (details) stringResource(Res.string.session_details) else live?.actionText(),
+        onAction = if (details) onShowDetail else live?.let { { onAction(it) } },
         background = LocalRiffetSurfaces.current.floating,
-        modifier = Modifier.floatingShadow(RoundedCornerShape(designMetrics.groupRadius)),
-        maxLines = 3,
-        onOverflow = { overflow = it },
+        modifier = Modifier.floatingShadow(RoundedCornerShape(metrics.groupRadius)),
+        maxLines = 1,
+        // The shorter details label may itself make the text fit. Keep it until the text changes.
+        onOverflow = { if (it) overflow = true },
     )
 }
 
+/** Only the opened text is retained. Actions and other pending notices follow the live source. */
 @Composable
 internal fun SessionNoticeDetailOverlay(
-    key: String,
-    banner: SessionBanner,
-    bannerSource: List<FeedbackValue<SessionBanner>>,
+    selected: FeedbackValue<SessionBanner>,
+    source: List<FeedbackValue<SessionBanner>>,
     onDismiss: () -> Unit,
-    onRetry: () -> Unit,
-    onRestartProfile: () -> Unit,
-    onRunRuntimeAction: (NativeRuntimeAction, String) -> Unit,
+    onAction: (SessionBanner) -> Unit,
+    blockage: @Composable () -> Unit,
 ) {
-    val designMetrics = LocalInterfaceStyle.current.metrics
+    val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
+    val live = source.firstOrNull { it.key == selected.key }
     PickerOverlay(title = stringResource(Res.string.session_details), onDismiss = onDismiss) {
-        SelectionContainer {
-            Column(
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(horizontal = SheetInset),
-                verticalArrangement = Arrangement.spacedBy(designMetrics.controlInset / 2),
-            ) {
-                banner.title?.let { Text(it, style = LocalRiffetTypography.current.label, color = colors.fg) }
-                Text(banner.text)
-            }
-        }
-        val liveBanner = bannerSource.firstOrNull { it.key == key }?.value
-        if (liveBanner != null && liveBanner.kind != "notice") {
-            val detailActionLabel = when (liveBanner.kind) {
-                "connection", "history" -> stringResource(Res.string.session_retry)
-                else -> liveBanner.actionLabel
-            }
-            if (detailActionLabel != null) {
-                GroupRow(
-                    title = detailActionLabel,
-                    titleColor = LocalRiffetColors.current.accent,
-                    onClick = {
-                        when (liveBanner.kind) {
-                            "connection", "history" -> onRetry()
-                            "profile" -> onRestartProfile()
-                            "runtime" -> {
-                                val action = liveBanner.runtimeAction
-                                val revision = liveBanner.runtimeRevision
-                                if (action != null && revision != null) onRunRuntimeAction(action, revision)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = SheetInset, vertical = metrics.controlInset),
+            verticalArrangement = Arrangement.spacedBy(metrics.controlInset),
+        ) {
+            val entries = listOf(live ?: selected) + source.filterNot { it.key == selected.key }
+            entries.forEach { entry ->
+                androidx.compose.runtime.key(entry.key) {
+                    val banner = entry.value
+                    val active = live != null || entry.key != selected.key
+                    if (banner.kind == "blockage" && active) {
+                        blockage()
+                    } else {
+                        SelectionContainer {
+                            Column {
+                                banner.title?.let { Text(it, style = LocalRiffetTypography.current.label, color = colors.fg) }
+                                Text(banner.text)
                             }
                         }
-                        onDismiss()
-                    },
-                )
+                        if (active) banner.actionText()?.let { action ->
+                            GroupRow(
+                                title = action, titleColor = colors.accent,
+                                onClick = { onDismiss(); onAction(banner) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/**
- * The single most useful thing a phone can show: the agent has stopped and needs the human. A
- * waiting session state and an `attention` status are the two ways the server expresses that, and
- * an interaction carries the question that is actually being asked.
- *
- * One fact in one place (mobile.md §5): while the question is on its card above the composer
- * ([cardShown]), the card is where it is read and answered, and this strip stays away. It shows
- * only for a wait the app cannot answer, with the way to the terminal.
- */
+/** Keep the callback out of the timed feedback queue, so a resolved wait has no action. */
 @Composable
-internal fun WaitingStrip(
+internal fun waitingBanner(
     session: Session,
-    /** The roster of the server the conversation lives on, for the Agent's name. */
     roster: AgentRoster,
     status: NativeStatus?,
     blockage: SessionBlockage?,
-    scope: Any,
-    visible: Boolean,
     cardShown: Boolean,
+    terminal: (() -> Unit)?,
     onOpenAgentSettings: ((Boolean) -> Unit)?,
     onSync: () -> Unit,
-    floating: Boolean = false,
-) {
+): Pair<FeedbackValue<SessionBanner>, (() -> Unit)?>? {
     val requiredAction = status?.requiredAction?.takeIf { session.archivedAt == null && !cardShown &&
         (blockage == null || it.reason != "terminal") }
     val requiredLabel = requiredAction?.let {
@@ -296,7 +253,7 @@ internal fun WaitingStrip(
     // Live status wins over the session snapshot, which can still say WAITING after an answer.
     val waiting = session.archivedAt == null && !cardShown && (label != null || blockage == null && sessionIsWaiting(status?.phase, session.state))
     val interaction = status?.interaction
-    val terminal = LocalTerminalOpen.current
+    if (!waiting) return null
     val openTerminal = terminal.takeIf {
         if (requiredLabel != null) requiredAction.target == "terminal" && status.phase != NativeStatusPhase.OFFLINE
         else status != null && interaction == null
@@ -314,44 +271,13 @@ internal fun WaitingStrip(
         L10n.requiredActionDetail(requiredAction.target, action != null, status.phase == NativeStatusPhase.ATTENTION && status.queue?.next != null)
     } else interaction?.message?.takeIf { it.isNotBlank() } ?: interaction?.title?.takeIf { it.isNotBlank() }
     val key = "waiting:${requiredAction?.reason ?: interaction?.id.orEmpty()}:${text.orEmpty()}"
-    val source = if (waiting) listOf(FeedbackValue(key, WaitingContent(label, text))) else emptyList()
-    val entries = rememberFeedback(scope, source, visible)
-        .filter { blockage == null || requiredLabel != null && it.key == key }
-    var entered by remember(scope) { mutableStateOf(false) }
-    androidx.compose.runtime.key(scope) {
-        Reveal(entries.takeIf { it.isNotEmpty() }, onEnteredChanged = { entered = it }) { retained ->
-            Column {
-                retained.forEach { entry ->
-                    val current = entry.current && waiting && entry.key == key
-                    FeedbackVisible(entry, entered) {
-                        WaitingRow(entry.value, action.takeIf { current }, current, floating = floating)
-                    }
-                }
-            }
-        }
-    }
-}
-
-private data class WaitingContent(val label: String?, val text: String?)
-
-@Composable
-private fun WaitingRow(content: WaitingContent, action: Pair<String, () -> Unit>?, current: Boolean, floating: Boolean = false) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val surfaces = LocalRiffetSurfaces.current
-    val fallbackTitle = stringResource(Res.string.session_waiting_for_you)
-    val heading = if (current || content.label != null) content.label ?: fallbackTitle else null
-    val message = content.text ?: heading ?: fallbackTitle
-    val title = if (content.text != null) heading else null
-    Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)) {
-        Notice(
-            message = message,
-            title = title,
-            kind = if (current) SettingsNoticeKind.WARNING else SettingsNoticeKind.INFO,
-            action = action?.first,
-            onAction = action?.second,
-            background = if (floating) surfaces.floating else surfaces.card,
-            modifier = if (floating) Modifier.floatingShadow(RoundedCornerShape(metrics.groupRadius)) else Modifier,
-            maxLines = 3,
-        )
-    }
+    val heading = label ?: stringResource(Res.string.session_waiting_for_you)
+    val banner = SessionBanner(
+        kind = "waiting",
+        text = text ?: heading,
+        title = heading.takeIf { text != null },
+        tone = if (startupLabel != null && requiredLabel == null) SettingsNoticeKind.INFO else SettingsNoticeKind.WARNING,
+        actionLabel = action?.first,
+    )
+    return FeedbackValue(key, banner) to action?.second
 }

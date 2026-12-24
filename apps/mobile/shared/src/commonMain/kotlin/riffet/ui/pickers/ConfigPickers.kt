@@ -89,7 +89,7 @@ internal fun ModePickerPage(
                         onSelect(option.id)
                         host?.dismiss?.invoke()
                     },
-                    disabledReason = disabledReason,
+                    enabled = disabledReason == null,
                 )
             }
         }
@@ -147,7 +147,7 @@ internal fun ApprovalPickerPage(
                         onSelect(option.id)
                         host?.dismiss?.invoke()
                     },
-                    disabledReason = disabledReason,
+                    enabled = disabledReason == null,
                 )
             }
         }

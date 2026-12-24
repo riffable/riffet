@@ -877,7 +877,7 @@ private fun HomeContent(
     val composerError = error ?: creationError?.message
     val noticeText = composerError
         ?: serverUnavailableReason?.let { activeServerName?.let { name -> "$name · $it" } ?: it }
-        ?: if (target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
+        ?: if (!projectless && target == null && activeServerName != null) L10n.uiText("servers.needDirectory", activeServerName) else null
     val noticeColor = if (composerError != null || serverUnavailableReason != null) colors.danger else colors.fg3
     // Local objects have no locator entry. Reuse the published list on a standalone server.
     val sameServerSessions = when {

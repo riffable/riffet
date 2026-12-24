@@ -53,7 +53,6 @@ import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.TimelineRow
 import riffet_mobile.shared.generated.resources.Res
-import riffet_mobile.shared.generated.resources.session_history_sync_failed
 import riffet_mobile.shared.generated.resources.session_jump_messages
 import riffet_mobile.shared.generated.resources.session_older_failed
 import riffet_mobile.shared.generated.resources.session_retry
@@ -346,36 +345,15 @@ internal fun HistoryPill(
     error: String?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    syncing: Boolean = false,
     loading: Boolean = false,
 ) {
-    var showLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(loading, error) {
-        if (loading && error == null) {
-            delay(LOADING_PILL_DELAY_MS)
-            showLoading = true
-        } else {
-            showLoading = false
-        }
+    if (error == null) {
+        HistoryLoading(loading, modifier)
+        return
     }
-    if (error == null && (!loading || !showLoading)) return
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val pill = RoundedCornerShape(LocalInterfaceStyle.current.selectionRadius)
-    if (error == null) {
-        Box(
-            modifier = modifier
-                .height(28.dp)
-                .floatingShadow(pill)
-                .clip(pill)
-                .riffetMaterial(MaterialRole.CONTROL, pill, LocalRiffetSurfaces.current.floating)
-                .padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            RiffetProgressIndicator(strokeWidth = 1.5.dp, modifier = Modifier.size(14.dp))
-        }
-        return
-    }
     Row(
         modifier = modifier
             .height(28.dp)
@@ -389,10 +367,33 @@ internal fun HistoryPill(
         Icon(RiffetIcons.Refresh, contentDescription = null, tint = colors.danger, modifier = Modifier.size(12.dp))
         Spacer(Modifier.width(6.dp))
         Text(
-            text = stringResource(if (syncing) Res.string.session_history_sync_failed else Res.string.session_older_failed),
+            text = stringResource(Res.string.session_older_failed),
             style = typography.caption,
             color = colors.danger,
         )
+    }
+}
+
+@Composable
+internal fun HistoryLoading(loading: Boolean, modifier: Modifier) {
+    if (!loading) return
+    var showLoading by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(LOADING_PILL_DELAY_MS)
+        showLoading = true
+    }
+    if (!showLoading) return
+    val pill = RoundedCornerShape(LocalInterfaceStyle.current.selectionRadius)
+    Box(
+        modifier = modifier
+            .height(28.dp)
+            .floatingShadow(pill)
+            .clip(pill)
+            .riffetMaterial(MaterialRole.CONTROL, pill, LocalRiffetSurfaces.current.floating)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        RiffetProgressIndicator(strokeWidth = 1.5.dp, modifier = Modifier.size(14.dp))
     }
 }
 

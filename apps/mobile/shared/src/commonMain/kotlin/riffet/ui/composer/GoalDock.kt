@@ -79,10 +79,10 @@ fun GoalDock(goal: SessionGoal, modifier: Modifier = Modifier) {
             .clip(shape)
             .background(LocalRiffetSurfaces.current.card)
             .cardEdge(shape)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = metrics.controlInset / 2),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = metrics.controlHeight)
+            modifier = Modifier.fillMaxWidth().heightIn(min = metrics.buttonHeight)
                 .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
                 .clickable(role = Role.Button, onClickLabel = if (open) stringResource(Res.string.composer_goal_collapse) else stringResource(Res.string.composer_goal_expand)) { open = !open }
                 .padding(horizontal = 6.dp),

@@ -54,9 +54,7 @@ import riffet.ui.theme.LocalRiffetTypography
  */
 
 /**
- * The web's `TodoDock`: one card above the input, a single header row that expands. Collapsed on a
- * phone by default — a checklist is not worth the transcript space until asked for — and the header
- * itself is the 44dp touch target where the web uses `max-md:h-11`.
+ * A collapsed checklist expands in place when requested.
  */
 @Composable
 fun TodoDock(todos: List<TodoEntry>, modifier: Modifier = Modifier) {
@@ -87,12 +85,12 @@ fun TodoDock(todos: List<TodoEntry>, modifier: Modifier = Modifier) {
             .clip(shape)
             .background(LocalRiffetSurfaces.current.card)
             .cardEdge(shape)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = metrics.controlInset / 2),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = metrics.controlHeight)
+                .heightIn(min = metrics.buttonHeight)
                 .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
                 .clickable(role = Role.Button, onClickLabel = if (open) stringResource(Res.string.composer_collapse) else stringResource(Res.string.composer_expand)) { open = !open }
                 .padding(horizontal = 6.dp),

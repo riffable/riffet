@@ -53,6 +53,7 @@ internal fun SessionActionsSheet(
     session: Session,
     /** The linked server the conversation lives on ("" for the entry server). */
     serverId: String = "",
+    serverLabel: String?,
     task: WorkItemSummary?,
     projectName: String?,
     now: Long,
@@ -108,6 +109,7 @@ internal fun SessionActionsSheet(
                     Column(Modifier.weight(1f).padding(top = firstLine)) {
                         Text(session.shownTitle, style = typography.barTitle, color = colors.fg,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (serverLabel != null) Text(serverLabel, style = typography.subhead, color = colors.fg3)
                         Text(meta, style = typography.subhead, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
                         // Only show the task status line in the header when the editable action row below isn't shown.

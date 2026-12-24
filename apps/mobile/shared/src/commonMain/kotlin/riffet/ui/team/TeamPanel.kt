@@ -64,7 +64,7 @@ import riffet.shared.MemberRowMark
 import riffet.shared.MemberRowState
 import riffet.shared.callerMember
 import riffet.shared.memberOf
-import riffet.shared.memberSessions
+import riffet.shared.memberRowState
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.page.PageBackHandler
 import riffet.ui.design.LocalInterfaceStyle
@@ -238,7 +238,19 @@ private fun PanelBody(
             .sortedByDescending { (session, _) -> activityAt(session) }
             .toList()
     }
-    val cards = remember(members, states, list.sessions, list.projects, now) { members.map { memberCard(it, states[it.id], list.projects, list.sessions, now) } }
+    // The pending section already owns every waiting conversation. Rank the remaining
+    // conversations as usual so an unrelated running or unread one keeps its mark.
+    val shownStates = remember(members, states, list.sessions, list.projects, list.objectServers, pending) {
+        if (pending.isEmpty()) states else {
+            val pendingIds = pending.mapTo(hashSetOf()) { it.first.id }
+            val remaining = list.sessions.filterNot { it.id in pendingIds || it.id in list.objectServers }
+            members.associate { member ->
+                val state = states[member.id]?.takeUnless { it.mark == MemberRowMark.WAITING || it.session?.id in pendingIds }
+                member.id to (state ?: memberRowState(member, list.projects, remaining, members, list.objectServers))
+            }
+        }
+    }
+    val cards = remember(members, shownStates, now) { members.map { memberCard(it, shownStates[it.id], now) } }
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = metrics.controlInset / 2)) {
         if (pending.isNotEmpty()) {
             PanelLabel(stringResource(Res.string.team_waiting), pending.size)
@@ -267,12 +279,9 @@ private class MemberCard(
  * for. One waiting on the reader is already at the top of the panel: its row speaks for its latest other
  * conversation instead.
  */
-private fun memberCard(member: AgentMember, state: MemberRowState?, projects: List<riffet.contracts.Project>, sessions: List<Session>, now: Long): MemberCard {
-    val waiting = state?.mark == MemberRowMark.WAITING
-    val mark = if (waiting) MemberRowMark.NONE else state?.mark ?: MemberRowMark.NONE
-    val owned = memberSessions(member, sessions)
-    val session = if (waiting) owned.firstOrNull { it.id != state?.session?.id }
-        else state?.session ?: owned.firstOrNull()
+private fun memberCard(member: AgentMember, state: MemberRowState?, now: Long): MemberCard {
+    val mark = state?.mark ?: MemberRowMark.NONE
+    val session = state?.session
     val recent = session != null && (mark == MemberRowMark.RUNNING ||
         (instantMillis(activityAt(session))?.let { now - it < RecentMillis } ?: false))
     val description = member.description?.takeIf { it.isNotBlank() }
@@ -413,7 +422,7 @@ private fun PendingRow(store: SessionStore, session: Session, member: AgentMembe
             null
         }
     }
-    val choices = remember(interaction) { interaction?.let { interactionChoices(it, limit = 2) }?.takeIf { it.size == 2 }.orEmpty() }
+    val choices = remember(interaction) { interaction?.let(::approvalChoices) }
     var answering by remember(session.id) { mutableStateOf(false) }
     fun answer(choice: InteractionChoice) {
         val asked = interaction ?: return
@@ -444,14 +453,14 @@ private fun PendingRow(store: SessionStore, session: Session, member: AgentMembe
         val time = dayTimeLabel(activityAt(session), now, dayStart)
         AvatarRowText(
             title = session.shownTitle,
-            time = time.takeIf { choices.isEmpty() },
-            line = if (choices.isEmpty() || time == null) member.name else "${member.name} · $time",
+            time = time.takeIf { choices == null },
+            line = if (choices == null || time == null) member.name else "${member.name} · $time",
             lineColor = colors.fg3,
         )
-        if (choices.isNotEmpty()) {
-            val (refuse, accept) = orderChoices(choices)
-            RiffetButton(choiceLabel(refuse, accept = false), onClick = { answer(refuse) }, enabled = !answering)
-            RiffetButton(choiceLabel(accept, accept = true), onClick = { answer(accept) }, enabled = !answering, primary = true)
+        if (choices != null) {
+            val (refuse, accept) = choices
+            RiffetButton(stringResource(Res.string.team_reject), onClick = { answer(refuse) }, enabled = !answering)
+            RiffetButton(stringResource(Res.string.team_approve), onClick = { answer(accept) }, enabled = !answering, primary = true)
         }
     }
 }
@@ -459,17 +468,10 @@ private fun PendingRow(store: SessionStore, session: Session, member: AgentMembe
 private val AcceptIds = setOf("approve", "allow", "allow-once", "accept", "yes")
 private val RefuseIds = setOf("deny", "decline", "reject", "cancel", "no")
 
-/** The refusal first and the acceptance last, as the buttons stand; the server's order when neither is known. */
-private fun orderChoices(choices: List<InteractionChoice>): Pair<InteractionChoice, InteractionChoice> {
-    val accept = choices.firstOrNull { it.action in AcceptIds && it.selectedIds == null }
-    val refuse = choices.firstOrNull { it.action in RefuseIds && it.selectedIds == null }
-    return if (accept != null && refuse != null) refuse to accept else choices[0] to choices[1]
-}
-
-/** 批准 / 拒绝 for the dialog's plain yes and no; any other choice keeps the CLI's own words. */
-@Composable
-private fun choiceLabel(choice: InteractionChoice, accept: Boolean): String = when {
-    accept && choice.action in AcceptIds && choice.selectedIds == null -> stringResource(Res.string.team_approve)
-    !accept && choice.action in RefuseIds && choice.selectedIds == null -> stringResource(Res.string.team_reject)
-    else -> choice.label
+/** A custom pair of answers needs the question and full labels in the conversation. */
+private fun approvalChoices(interaction: NativeInteraction): Pair<InteractionChoice, InteractionChoice>? {
+    val choices = interactionChoices(interaction, limit = 2)
+    val accept = choices.firstOrNull { it.action in AcceptIds && it.selectedIds == null } ?: return null
+    val refuse = choices.firstOrNull { it.action in RefuseIds && it.selectedIds == null } ?: return null
+    return refuse to accept
 }

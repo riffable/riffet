@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -45,7 +44,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
-import riffet.contracts.MailAccount
 import riffet.contracts.MailDraft
 import riffet.contracts.MailDraftInput
 import riffet.contracts.MailFolder
@@ -69,18 +67,22 @@ import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetIconButton
 import riffet.ui.design.RiffetSearchField
 import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.StyleTopBar
 import riffet.ui.design.ToggleChip
 import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBackHandler
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageBarProgress
 import riffet.ui.page.PageHost
+import riffet.ui.page.PageMoreAction
 import riffet.ui.page.PageStack
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.plus
+import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.preview.PlatformHtmlPreview
 import riffet.ui.preview.htmlPreviewDocument
 import riffet.ui.preview.htmlPreviewSupported
@@ -94,6 +96,7 @@ import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.platformNowMillis
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.app_close_search
 import riffet_mobile.shared.generated.resources.app_operation_failed
 import riffet_mobile.shared.generated.resources.mail_archive
 import riffet_mobile.shared.generated.resources.mail_attachments
@@ -260,29 +263,55 @@ private fun MailListView(
     onCompose: () -> Unit,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
-    val colors = LocalRiffetColors.current
     val failed = stringResource(Res.string.app_operation_failed)
     val account = state.activeAccount
     val isReady = account?.status == "ready"
     val now = remember(state.messages, state.drafts) { platformNowMillis() }
-
+    val focusManager = LocalFocusManager.current
+    var searching by remember(controller) { mutableStateOf(state.searchQuery.isNotEmpty()) }
+    val canSearch = state.searchQuery.isNotBlank() && state.searchQuery.trim() != state.appliedQuery
+    val closeSearch = {
+        searching = false
+        controller.updateSearchQuery("")
+    }
+    PageBackHandler(enabled = searching && isReady, onBack = closeSearch)
     RiffetPageScaffold(
         solidTopBar = true,
         topBar = {
-            PageTopBar(
+            if (searching && isReady) StyleTopBar(
+                title = {
+                    RiffetSearchField(
+                        query = state.searchQuery,
+                        onQueryChange = controller::updateSearchQuery,
+                        placeholder = stringResource(Res.string.mail_search_placeholder),
+                        clearDescription = stringResource(Res.string.mail_clear_search),
+                        requestFocus = true,
+                        onSearch = if (canSearch) controller::submitSearch else null,
+                    )
+                },
+                navigation = { PageBarAction(RiffetIcons.ArrowLeft, stringResource(Res.string.app_close_search), closeSearch) },
+                actions = {
+                    PageBarAction(
+                        RiffetIcons.Search, stringResource(Res.string.mail_search_placeholder),
+                        onClick = {
+                            focusManager.clearFocus()
+                            controller.submitSearch()
+                        },
+                        enabled = canSearch,
+                    )
+                },
+            ) else PageTopBar(
                 title = title,
-                subtitle = account?.email?.takeIf { it.isNotBlank() },
+                subtitle = account?.email?.takeIf { state.accounts.size == 1 && it.isNotBlank() },
                 onBack = onBack,
                 actions = {
-                    if (isReady) {
-                        PageBarAction(RiffetIcons.FilePenLine, stringResource(Res.string.mail_compose), onCompose)
+                    if (isReady) PageBarAction(RiffetIcons.Search, stringResource(Res.string.mail_search_placeholder), { searching = true })
+                    PageMoreAction { close ->
+                        if (isReady) RiffetMenuItem(stringResource(Res.string.mail_compose), { close(); onCompose() }, icon = RiffetIcons.FilePenLine)
+                        RiffetMenuItem(stringResource(Res.string.mail_refresh), { close(); controller.refresh() }, icon = RiffetIcons.Refresh,
+                            enabled = !state.loadingState && !state.loadingList && !state.refreshingList)
+                        RiffetMenuItem(stringResource(Res.string.mail_settings), { close(); onOpenSettings() }, icon = RiffetIcons.Settings)
                     }
-                    if (state.loadingState || state.refreshingList || (state.loadingList && state.messages.isEmpty() && state.drafts.isEmpty())) {
-                        PageBarProgress()
-                    } else {
-                        PageBarAction(RiffetIcons.Refresh, stringResource(Res.string.mail_refresh), controller::refresh)
-                    }
-                    PageBarAction(RiffetIcons.Settings, stringResource(Res.string.mail_settings), onOpenSettings)
                 },
             )
         },
@@ -330,89 +359,63 @@ private fun MailListView(
                             )
                         }
                     } else {
-                        val focusManager = LocalFocusManager.current
-                        Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)) {
-                            RiffetSearchField(
-                                query = state.searchQuery,
-                                onQueryChange = controller::updateSearchQuery,
-                                placeholder = stringResource(Res.string.mail_search_placeholder),
-                                clearDescription = stringResource(Res.string.mail_clear_search),
-                            )
-                        }
-                        if (state.searchQuery.trim() != state.appliedQuery && state.searchQuery.isNotBlank()) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset),
-                                horizontalArrangement = Arrangement.End,
-                            ) {
-                                RiffetTextButton(onClick = {
-                                    focusManager.clearFocus()
-                                    controller.submitSearch()
-                                }) {
-                                    Text(stringResource(Res.string.mail_search_placeholder))
-                                }
-                            }
-                        }
-                        FilterChipStrip(state = state, controller = controller)
-                        state.listError?.let { error ->
-                            Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2)) {
-                                Notice(
-                                    message = error.ifBlank { failed },
-                                    kind = NoticeKind.ERROR,
-                                    action = stringResource(Res.string.settings_retry),
-                                    onAction = controller::refresh,
-                                )
-                            }
-                        }
                         PullToRefreshBox(
                             isRefreshing = state.refreshingList || (state.loadingList && (state.messages.isNotEmpty() || state.drafts.isNotEmpty())),
                             onRefresh = controller::refresh,
                             modifier = Modifier.weight(1f).fillMaxWidth(),
                         ) {
-                            when {
-                                state.loadingList && state.messages.isEmpty() && state.drafts.isEmpty() -> CenteredSpinner()
-                                state.bucket == MailBucket.DRAFTS -> DraftListContent(
-                                    drafts = state.drafts,
-                                    hasMore = state.hasMore,
-                                    loadingMore = state.loadingMore,
-                                    now = now,
-                                    onOpenDraft = onOpenDraft,
-                                    onLoadMore = controller::loadMore,
-                                )
-                                state.messages.isEmpty() -> EmptyState(
-                                    icon = RiffetIcons.Inbox,
-                                    title = if (state.appliedQuery.isNotEmpty()) null else stringResource(Res.string.mail_empty_title),
-                                    message = if (state.appliedQuery.isNotEmpty()) stringResource(Res.string.mail_empty_search) else null,
-                                )
-                                else -> LazyColumn(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(bottom = metrics.sectionGap * 2),
-                                ) {
-                                    items(state.messages, key = { it.id }) { msg ->
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(bottom = metrics.sectionGap * 2),
+                            ) {
+                                item { FilterChipStrip(state, controller) }
+                                val error = state.listError
+                                if (error != null) item {
+                                    Notice(
+                                        message = error.ifBlank { failed },
+                                        kind = NoticeKind.ERROR,
+                                        action = stringResource(Res.string.settings_retry),
+                                        onAction = controller::refresh,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = metrics.pageInset, vertical = metrics.controlInset / 2),
+                                    )
+                                }
+                                val drafts = state.bucket == MailBucket.DRAFTS
+                                val empty = if (drafts) state.drafts.isEmpty() else state.messages.isEmpty()
+                                when {
+                                    empty && state.loadingList -> item { CenteredSpinner() }
+                                    empty && error != null -> Unit
+                                    empty && drafts -> item {
+                                        EmptyState(message = null, icon = RiffetIcons.FilePenLine, title = stringResource(Res.string.mail_empty_drafts), fill = false)
+                                    }
+                                    empty -> item {
+                                        val filtered = state.appliedQuery.isNotEmpty()
+                                        EmptyState(
+                                            icon = if (filtered) null else RiffetIcons.Inbox,
+                                            title = if (filtered) null else stringResource(Res.string.mail_empty_title),
+                                            message = if (filtered) stringResource(Res.string.mail_empty_search) else null,
+                                            fill = false,
+                                        )
+                                    }
+                                    drafts -> items(state.drafts, key = { "draft:${it.id}" }) { draft ->
+                                        DraftRow(draft, now, onOpenDraft)
+                                    }
+                                    else -> items(state.messages, key = { "message:${it.id}" }) { msg ->
                                         MailMessageRow(
                                             message = msg,
                                             now = now,
                                             onClick = { onOpenMessage(msg) },
                                             onToggleFlag = { controller.toggleFlag(msg.id, msg.flagged) },
                                         )
-                                        HorizontalDivider(
-                                            color = colors.lineSoft,
-                                            thickness = metrics.hairlineWidth,
-                                            modifier = Modifier.padding(start = metrics.pageInset + metrics.rowPadding),
-                                        )
                                     }
-                                    if (state.hasMore) {
-                                        item(key = "load-more") {
-                                            Box(
-                                                Modifier.fillMaxWidth().padding(vertical = metrics.rowPadding),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                RiffetButton(
-                                                    text = stringResource(Res.string.mail_load_more),
-                                                    enabled = !state.loadingMore,
-                                                    onClick = controller::loadMore,
-                                                )
-                                            }
-                                        }
+                                }
+                                if (!empty && state.hasMore) item {
+                                    Box(Modifier.fillMaxWidth().padding(vertical = metrics.rowPadding), contentAlignment = Alignment.Center) {
+                                        RiffetButton(
+                                            text = stringResource(Res.string.mail_load_more),
+                                            enabled = !state.loadingMore,
+                                            onClick = controller::loadMore,
+                                        )
                                     }
                                 }
                             }
@@ -625,85 +628,47 @@ private fun MailMessageRow(
 }
 
 @Composable
-private fun DraftListContent(
-    drafts: List<MailDraft>,
-    hasMore: Boolean,
-    loadingMore: Boolean,
-    now: Long,
-    onOpenDraft: (MailDraft) -> Unit,
-    onLoadMore: () -> Unit,
-) {
+private fun DraftRow(draft: MailDraft, now: Long, onOpenDraft: (MailDraft) -> Unit) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
-    if (drafts.isEmpty()) {
-        EmptyState(
-            message = null,
-            icon = RiffetIcons.FilePenLine,
-            title = stringResource(Res.string.mail_empty_drafts),
-        )
-        return
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = metrics.sectionGap * 2),
+    val timeLabel = relativeTimeLabel(draft.updatedAt, now).orEmpty()
+    val recipients = draft.to.joinToString(", ") { it.shortName() }.ifBlank { "—" }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenDraft(draft) }
+            .padding(horizontal = metrics.pageInset, vertical = metrics.rowPadding * 3 / 4),
+        verticalArrangement = Arrangement.spacedBy(metrics.hairlineWidth * 2),
     ) {
-        items(drafts, key = { it.id }) { draft ->
-            val timeLabel = relativeTimeLabel(draft.updatedAt, now).orEmpty()
-            val recipients = draft.to.joinToString(", ") { it.shortName() }.ifBlank { "—" }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenDraft(draft) }
-                    .padding(horizontal = metrics.pageInset, vertical = metrics.rowPadding * 3 / 4),
-                verticalArrangement = Arrangement.spacedBy(metrics.hairlineWidth * 2),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = recipients,
-                        style = type.row,
-                        color = colors.fg2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (timeLabel.isNotEmpty()) {
-                        Text(text = timeLabel, style = type.caption, color = colors.fg3, maxLines = 1)
-                    }
-                }
-                Text(
-                    text = draft.subject.ifBlank { stringResource(Res.string.mail_draft_untitled) },
-                    style = type.bodySmall.copy(fontWeight = EmphasisWeight),
-                    color = colors.fg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                draft.bodyText?.trim()?.takeIf { it.isNotEmpty() }?.let { snippet ->
-                    Text(
-                        text = snippet,
-                        style = type.bodySmall,
-                        color = colors.fg3,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            HorizontalDivider(
-                color = colors.lineSoft,
-                thickness = metrics.hairlineWidth,
-                modifier = Modifier.padding(start = metrics.pageInset),
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = recipients,
+                style = type.row,
+                color = colors.fg2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-        }
-        if (hasMore) {
-            item(key = "drafts-load-more") {
-                Box(Modifier.fillMaxWidth().padding(vertical = metrics.rowPadding), contentAlignment = Alignment.Center) {
-                    RiffetButton(
-                        text = stringResource(Res.string.mail_load_more),
-                        enabled = !loadingMore,
-                        onClick = onLoadMore,
-                    )
-                }
+            if (timeLabel.isNotEmpty()) {
+                Text(text = timeLabel, style = type.caption, color = colors.fg3, maxLines = 1)
             }
+        }
+        Text(
+            text = draft.subject.ifBlank { stringResource(Res.string.mail_draft_untitled) },
+            style = type.bodySmall.copy(fontWeight = EmphasisWeight),
+            color = colors.fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        draft.bodyText?.trim()?.takeIf { it.isNotEmpty() }?.let { snippet ->
+            Text(
+                text = snippet,
+                style = type.bodySmall,
+                color = colors.fg3,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
