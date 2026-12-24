@@ -171,7 +171,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var needsSnapshot = false
         private var appliedTopKey: String?
         private var pendingRequest: Request?
-        private var pendingRequestStartedAt: CFTimeInterval = 0
         private var lastRequestID: UUID?
         private var pendingAlignment: Alignment?
         /// One reading position per list, released by the next gesture or destination.
@@ -203,7 +202,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// The list stays transparent until the first position and visible heights have settled.
         private enum Opening { case waitingForGeometry, measuring, visible }
         private var opening: Opening = .waitingForGeometry
-        private var revealDeadline: DispatchWorkItem?
         private var revealed: Bool { opening == .visible }
         private var feedbackRevealed = false
         private var proseRegistration: UICollectionView.CellRegistration<TranscriptProseCell, String>!
@@ -351,11 +349,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 return collection.dequeueConfiguredReusableCell(using: self.registration, for: indexPath, item: id)
             }
             update(configuration, environment: pendingParentEnvironment ?? hostingEnvironment.values)
-            // Geometry or continuous streaming updates can keep the fit gate busy; never leave the
-            // transcript invisible past the fallback. The normal gate reveals sooner once settled.
-            let deadline = DispatchWorkItem { [weak self] in self?.reveal() }
-            revealDeadline = deadline
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0, execute: deadline)
         }
 
         override func viewSafeAreaInsetsDidChange() { super.viewSafeAreaInsetsDidChange(); if isViewLoaded { collection.setNeedsLayout() } }
@@ -474,8 +467,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// Opening a conversation shows it once, already at its reading position.
         private func reveal() {
             guard active, !revealed else { return }
-            revealDeadline?.cancel()
-            revealDeadline = nil
             opening = .visible
             scheduleProse()
             #if DEBUG || RIFFET_BENCHMARK
@@ -596,7 +587,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 lastRequestID = request.id
                 cancelPlacement()
                 pendingRequest = request
-                pendingRequestStartedAt = CACurrentMediaTime()
                 detachedByUser = request.target != nil
                 findCell = request.anchor == .find ? request.target : nil
             }
@@ -958,11 +948,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 pendingAlignment = nil
                 align(alignment)
             } else if let request = pendingRequest {
-                if let target = request.target, dataSource.indexPath(for: target) == nil {
-                    // Rows can arrive with the next snapshot; keep the request briefly instead of
-                    // dropping it, but don't block tail following on a target that never appears.
-                    if needsSnapshot || CACurrentMediaTime() - pendingRequestStartedAt < 2.0 { return }
-                }
+                if let target = request.target, dataSource.indexPath(for: target) == nil, needsSnapshot { return }
                 pendingRequest = nil
                 if let target = request.target {
                     startAlignment(Alignment(target: target, anchor: request.anchor))
@@ -1225,8 +1211,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         func tearDown() {
             setScrollInteraction(false)
             active = false; lifetime = UUID()
-            revealDeadline?.cancel()
-            revealDeadline = nil
             collection?.delegate = nil
             collection?.panGestureRecognizer.removeTarget(self, action: #selector(panStateChanged(_:)))
             collection?.didLayout = nil; collection?.didChangeContentSize = nil; collection?.didScrollForAccessibility = nil
