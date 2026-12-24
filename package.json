@@ -51,6 +51,7 @@
     "check:design": "node scripts/check-design-rules.mjs",
     "check:a11y": "node scripts/check-a11y.mjs",
     "check:web-ui": "tsx scripts/check-web-ui.ts",
+    "snap:web-ui": "tsx scripts/snap-web-ui.ts",
     "check:perf": "node scripts/check-perf-rules.mjs",
     "check:paths": "node scripts/check-path-rules.mjs",
     "check:servers": "node scripts/check-servers.mjs",
