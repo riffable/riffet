@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.17.0 - 2026-12-24
+
 ### Workbench
 
 - On iPhone, Android and Mac, opening a long conversation for the first time shows the latest messages without scrolling through batches of older ones.
