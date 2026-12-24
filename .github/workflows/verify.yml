@@ -191,6 +191,14 @@ jobs:
         run: pnpm test
       - name: Production build
         run: pnpm build
+      - name: Web UI health and isolated-frame invariants
+        if: runner.os == 'Linux'
+        run: |
+          if [ ! -f scripts/check-web-ui.ts ]; then exit 0; fi
+          if [ ! -x /usr/bin/google-chrome ] && [ ! -x /usr/bin/chromium ] && [ ! -x /usr/bin/chromium-browser ]; then
+            pnpm exec playwright-core install chromium
+          fi
+          pnpm check:web-ui
       - name: No denied markers in build artifacts
         # Marker-driven (excluded vendors / private words). Generic CI holds no list, so pass
         # --allow-empty to skip; an explicitly configured but empty marker source still exits 2.
