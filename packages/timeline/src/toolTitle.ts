@@ -279,3 +279,92 @@ export function toolTitleOf(data: Record<string, unknown>, fallback: string, roo
   const title = stripRoot(cleanLabel(rawTitle), root).replace(/^`([^`]*)`$/, '$1');
   return { title: command && isCommandTitle(title, command) ? commandHeadline(command) : title, ...(command ? { command } : {}) };
 }
+
+/*
+ * Path/query compaction shared by tool-row presentation and the shell presenter.
+ */
+
+/**
+ * Shorten a long temp/run directory segment while keeping its human-readable prefix.
+ * `riffet-a15.gxdK5rvB` -> `riffet-a15…` (drop the random base62 tail); a segment with no
+ * recognizable random tail is clipped to a fixed prefix. Generalizes across run naming schemes.
+ */
+function compactLongRunSegment(segment: string): string {
+  if (segment.length <= 18) return segment;
+  const randomTail = /^(.{4,}?)[._-][A-Za-z0-9]{6,}$/.exec(segment);
+  if (randomTail) return `${randomTail[1]}…`;
+  return `${segment.slice(0, 10)}…`;
+}
+
+/** Collapse long absolute paths outside the project root (`~/.cursor/…/terminals/426378.txt`, `/tmp/…/pack.log`). */
+export function compactDisplayPath(path: string, root?: string): string {
+  const rel = stripRoot(path.trim(), root).replace(/^\.\//, '');
+  if (!rel.startsWith('/') && !rel.startsWith('~')) return rel;
+  const home = rel.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+  const leadingSlash = home.startsWith('/');
+  const parts = home.split('/').filter(Boolean);
+  if (parts.length === 3 && leadingSlash && (parts[0] === 'tmp' || parts[0] === 'var') && parts[1]!.length > 18) {
+    return `/${parts[0]}/${compactLongRunSegment(parts[1]!)}/${parts[2]}`;
+  }
+  if (parts.length <= 3) return home;
+  const first = leadingSlash ? `/${parts[0]}` : parts[0]!;
+  const second = parts[1]!;
+  const last = parts[parts.length - 1]!;
+  const parent = parts[parts.length - 2]!;
+  // Keep `~/.cursor/…/terminals/file.txt` when the leading dir is a short dot-dir or `/tmp`.
+  const head = first === '~' && second.startsWith('.') && second.length <= 16 ? `${first}/${second}` : first;
+  const tail = parent.length <= 18 && !/^[0-9a-f-]{16,}$/i.test(parent) && !/-[0-9]+\.[0-9]+\.[0-9]+\./.test(parent)
+    ? `${parent}/${last}`
+    : last;
+  return `${head}/…/${tail}`;
+}
+
+/** Compact a search regex or query for one-line display: no shell quotes, bounded OR branches. */
+export function compactSearchQuery(raw: string): string {
+  const fallback = cleanLabel(raw);
+  let q = fallback.replace(/^['"]|['"]$/g, '');
+  q = q.replace(/^\\b|\\b$/g, '');
+  if (q.startsWith('(?:') && q.endsWith(')') && isWrappedGroup(q)) {
+    q = q.slice(3, -1);
+  } else if (q.startsWith('(') && q.endsWith(')') && isWrappedGroup(q)) {
+    q = q.slice(1, -1);
+  }
+  if (q.includes('|')) {
+    const parts = q.split(/\\?\|/).map(part => part.trim()).filter(Boolean);
+    if (parts.length > 2) {
+      const two = `${parts[0]}|${parts[1]}`;
+      q = two.length <= 20 ? `${two}…` : `${parts[0]!.slice(0, 18)}…`;
+    }
+  }
+  if (!q) q = fallback;
+  if (q.length > 24) q = `${q.slice(0, 22)}…`;
+  return q;
+}
+
+/** True when the opening `(` at index 0 closes only at the final character of `text`. */
+function isWrappedGroup(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '\\') { i += 1; continue; }
+    if (ch === '(') depth += 1;
+    else if (ch === ')') {
+      depth -= 1;
+      if (depth === 0) return i === text.length - 1;
+    }
+  }
+  return false;
+}
+
+/** Compact a search target path: basename for a single file, last 2 segments for a directory. */
+export function compactSearchScope(path: string | undefined, root?: string): string | undefined {
+  if (!path) return undefined;
+  const clean = stripRoot(path.trim(), root).replace(/^\.\//, '').replace(/\/+$/, '');
+  if (!clean || clean === '.') return undefined;
+  if (clean.startsWith('/') || clean.startsWith('~')) return compactDisplayPath(clean, root);
+  const parts = clean.split('/').filter(Boolean);
+  if (parts.length <= 1) return clean;
+  const last = parts[parts.length - 1]!;
+  if (/\.[a-z0-9]{1,10}$/i.test(last)) return last;
+  return parts.slice(-2).join('/');
+}

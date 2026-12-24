@@ -8,6 +8,14 @@ co-change:
     with:
       - apps/mobile/core/src/commonMain/kotlin/riffet/core/ToolRowPresentation.kt#describeToolRow
     reason: 四槽位工具行呈现规则在 Kotlin core 有一份同构端口，修改解析或归类规则须同步更新两侧与测试
+  - when: shellCommandParsing.ts
+    with:
+      - apps/mobile/core/src/commonMain/kotlin/riffet/core/ShellCommandParsing.kt
+    reason: shell 命令解析规则与 Kotlin 端口同构，修改引号、heredoc 或命令段切分须同步
+  - when: shellToolPresentation.ts#presentShellCommand
+    with:
+      - apps/mobile/core/src/commonMain/kotlin/riffet/core/ShellToolPresentation.kt#presentShellCommand
+    reason: shell 内联脚本和文件引用呈现规则与 Kotlin 端口同构，修改呈现层级须同步
 ---
 
 ## 职责
@@ -20,6 +28,8 @@ co-change:
 - `projectEvents.ts`：原始事件流归一化与实体合并规则。
 - `timelineTurns.ts`：回合切分、锚点与页脚归属计算。
 - `toolPresentation.ts#describeToolRow`：工具调用统一四槽位呈现与 `mergeKey` 规则（新增命令展示规则落于此）。
+- `shellCommandParsing.ts`：shell 链式命令、引号、heredoc 与命令段解析。
+- `shellToolPresentation.ts`：shell 内联脚本、文件引用和命令段的呈现规则。
 - `toolTitle.ts`：命令名、文件路径缩短与标题提取。
 
 ## 不变量

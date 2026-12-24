@@ -7,6 +7,14 @@ co-change:
     with:
       - packages/timeline/src/toolPresentation.ts#describeToolRow
     reason: Kotlin core 的工具行呈现规则是 packages/timeline 的同构端口，修改归类或 mergeKey 须两边同步
+  - when: ShellCommandParsing.kt
+    with:
+      - packages/timeline/src/shellCommandParsing.ts
+    reason: shell 命令解析规则与 TypeScript 端口同构，修改引号、heredoc 或命令段切分须同步
+  - when: ShellToolPresentation.kt#presentShellCommand
+    with:
+      - packages/timeline/src/shellToolPresentation.ts#presentShellCommand
+    reason: shell 内联脚本和文件引用呈现规则与 TypeScript 端口同构，修改呈现层级须同步
 ---
 
 ## 职责
@@ -16,6 +24,8 @@ co-change:
 ## 入口
 
 - `ToolRowPresentation.kt#describeToolRow`：统一工具行动词、图标与 `mergeKey` 计算（与 TS 单一真源保持同构）。
+- `ShellCommandParsing.kt`：shell 链式命令、引号、heredoc 与命令段解析。
+- `ShellToolPresentation.kt`：shell 内联脚本、文件引用和命令段的呈现规则。
 
 ## 不变量
 
