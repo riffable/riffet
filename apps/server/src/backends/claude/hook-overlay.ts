@@ -9,7 +9,7 @@ import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
 import { shellQuote, readStatusLineForward, readOwnerConnection, configDirOf, gatewayBearer, apiKeyHelper, providerEnv } from './launch.js';
-import { standingDirectories, standingLaunchArgs } from './standing.js';
+import { CLAUDE_MEMBER_MEMORY_ENV, standingDirectories, standingLaunchArgs } from './standing.js';
 import { selectedFast } from './models.js';
 
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -155,9 +155,15 @@ export class ClaudeHookOverlay {
     const additionalDirectories = standing ? standingDirectories(standing, this.deps.project.cwd) : [];
     const overlay = {
       ...owner.settings,
-      ...(Object.keys(provider).length || owner.env ? { env: { ...owner.env, ...provider } } : {}),
+      ...(standing || Object.keys(provider).length || owner.env ? {
+        env: { ...owner.env, ...provider, ...(standing ? CLAUDE_MEMBER_MEMORY_ENV : {}) },
+      } : {}),
       skillOverrides: Object.fromEntries(offSkills.map(name => [name, 'off'])),
       ...(standing ? { disableBundledSkills: true } : {}),
+      // The member home's CLAUDE.md imports the private profile. Restricted launches receive AGENTS.md explicitly.
+      ...(standing?.publicStateRoot && standing.instructionFiles[0] ? {
+        claudeMdExcludes: [join(dirname(standing.instructionFiles[0]), 'CLAUDE.md')],
+      } : {}),
       ...(offMcp.length ? { deniedMcpServers: offMcp.map(serverName => ({ serverName })) } : {}),
       // The workbench's own tools act only on this conversation; asking before each would make a
       // wake-up or notice wait for a reader who may be away. Permission rules merge across sources.
@@ -175,10 +181,8 @@ export class ClaudeHookOverlay {
       // command reads the child's scoped environment, so it also survives server restarts that
       // detach the still-running CLI and remove its temporary settings file.
       ...(helper ? { apiKeyHelper: helper } : {}),
-      // A standing conversation keeps its notes in its own directory. Its launches read no user settings, so
-      // without a period of their own they would clean the whole config directory at the CLI's 30-day default,
-      // whatever the reader had set. Other conversations' CLIs still clean by their own setting.
-      ...(standing ? { autoMemoryDirectory: standing.memoryDir, cleanupPeriodDays: STANDING_TRANSCRIPT_DAYS } : {}),
+      // The shared transcript directory retains its existing lifetime. Member memory comes from Riffet.
+      ...(standing ? { autoMemoryEnabled: false, cleanupPeriodDays: STANDING_TRANSCRIPT_DAYS } : {}),
       ...(fastMode === undefined ? {} : { fastMode }),
       // Publishing to claude.ai requires Anthropic account auth, absent from this bearer gateway.
       ...(gateway || modelSourceOf(this.deps.profile().config) ? { enableArtifact: false } : {}),

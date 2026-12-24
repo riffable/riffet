@@ -14,7 +14,7 @@ import { readConfiguredMcpNames } from './extensions.js';
 import type { CodexFlavor } from './flavors.js';
 import { newThreadRequest, type ThreadStart } from './launch.js';
 import { findCodexRollout } from './rollout-usage.js';
-import { codexStanding, standingThreadConfig, useStandingSkillRoots, type CodexStanding } from './standing.js';
+import { CODEX_MEMBER_MEMORY_CONFIG, codexStanding, standingThreadConfig, useStandingSkillRoots, type CodexStanding } from './standing.js';
 import { traeStandingProvider } from './standing-home.js';
 import type { RpcThread } from './types.js';
 import { str } from './util.js';
@@ -176,6 +176,7 @@ export class CodexThread {
           const response = active
             ? await transport.request<{ thread: RpcThread } & Record<string, unknown>>('thread/resume', {
               threadId: existingId, cwd: project.cwd, excludeTurns: true,
+              ...(this.standingLaunch() ? { config: flavor.id === 'codex' ? CODEX_MEMBER_MEMORY_CONFIG : { 'features.memories': false } } : {}),
             })
             : await this.resumeWithConfiguration(existingId, selection,
               flavor.id === 'traex' && override?.approval === undefined && !current.configPending && !this.standingLaunch() ? undefined : permission);

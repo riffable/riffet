@@ -7,6 +7,27 @@ msgstr ""
 "X-Generator: @lingui/cli\n"
 "Language: pseudo\n"
 
+#. placeholder {0}: info.tokens
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "{0, plural, other {# token}}"
+msgstr ""
+
+#. placeholder {0}: info.sessions
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "{0, plural, other {# 个会话}}"
+msgstr ""
+
+#. placeholder {0}: info.messages
+#. placeholder {0}: status.pending
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "{0, plural, other {# 条消息}}"
+msgstr ""
+
+#. placeholder {0}: actionLabels[change.action]
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "{0} · {name}"
+msgstr ""
+
 #. placeholder {0}: server.name
 #: src/app/useServerLabel.tsx
 msgid "{0} · 离线"
@@ -185,6 +206,10 @@ msgstr ""
 msgid "上一条消息尚未确认，请先检查状态"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "上一页"
+msgstr ""
+
 #. placeholder {0}: formatTokens(model.contextWindow)
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "上下文 {0}"
@@ -198,12 +223,32 @@ msgstr ""
 msgid "上下文长度"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "上次已更新记忆"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "上次整理失败"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "上次无变化"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "上次运行已完成"
+msgstr ""
+
 #: src/app/FolderFavorites.tsx
 msgid "上移"
 msgstr ""
 
 #: src/app/hostShortcuts.ts
 msgid "下一个标签"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "下一页"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -253,6 +298,7 @@ msgstr ""
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
+#: src/app/team/MemberMemory.tsx
 msgid "个人事务"
 msgstr ""
 
@@ -468,6 +514,7 @@ msgstr ""
 #: src/app/FolderFavorites.tsx
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/team/MemberConfigDialog.tsx
+#: src/app/team/MemberMemory.tsx
 #: src/app/use-project-actions.ts
 #: src/app/use-session-actions.ts
 #: src/app/WorkbenchHeader.tsx
@@ -613,6 +660,10 @@ msgstr ""
 #: src/app/tabs/TabBar.tsx
 #: src/app/workspace/PaneTabBar.tsx
 msgid "关闭右侧标签"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+msgid "关闭后，成员仍能在对话中记录记忆。"
 msgstr ""
 
 #: src/app/hostShortcuts.ts
@@ -856,6 +907,10 @@ msgstr ""
 msgid "卸载插件？"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "原会话、已加载的上下文、Git 历史、备份和 Agent 单独保存的记忆仍可能保留原文。"
+msgstr ""
+
 #: src/app/use-session-actions.ts
 msgid "原会话已不存在，只能查看收藏里保存的内容"
 msgstr ""
@@ -866,6 +921,19 @@ msgstr ""
 
 #: src/app/use-session-actions.ts
 msgid "原文已找不到，已打开所在会话"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "原消息"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+#: src/app/use-session-actions.ts
+msgid "原消息已不可用"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "原项目"
 msgstr ""
 
 #: src/app/Header.tsx
@@ -894,6 +962,7 @@ msgstr ""
 #: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
+#: src/app/team/MemberMemory.tsx
 #: src/plugins/TaskConfirmDialog.tsx
 #: src/plugins/taskControls.tsx
 #: src/plugins/TasksView.tsx
@@ -946,6 +1015,10 @@ msgstr ""
 msgid "变更"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "变更正文已不可用"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 msgid "只看未读"
 msgstr ""
@@ -971,6 +1044,15 @@ msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "后台委托"
+msgstr ""
+
+#: src/app/team/MemberConfigDialog.tsx
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "后台整理"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "后台整理已关闭"
 msgstr ""
 
 #: src/app/ImportSessionDialog.tsx
@@ -1157,6 +1239,7 @@ msgid "多个标签用逗号分隔"
 msgstr ""
 
 #: src/app/plugins/PluginTasksBlock.tsx
+#: src/app/team/MemberMemoryRecords.tsx
 #: src/plugins/TasksView.tsx
 msgid "失败"
 msgstr ""
@@ -1393,12 +1476,20 @@ msgstr ""
 msgid "已恢复默认规则"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "已撤销"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 msgid "已收藏"
 msgstr ""
 
 #: src/main.tsx
 msgid "已更新，刷新后继续"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "已更新记忆"
 msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
@@ -1418,6 +1509,10 @@ msgstr ""
 #. placeholder {0}: result.workItem.number
 #: src/app/use-session-actions.ts
 msgid "已转为任务 #{0}"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "已达每日上限"
 msgstr ""
 
 #: src/app/plugins/PluginFlowDialog.tsx
@@ -1505,6 +1600,10 @@ msgstr ""
 msgid "当前项目"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "待整理"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 msgctxt "workbench-session-pending"
 msgid "待确认"
@@ -1519,12 +1618,14 @@ msgstr ""
 msgid "忘掉"
 msgstr ""
 
-#: src/app/team/MemberMemory.tsx
-msgid "忘掉「{title}」"
+#: src/app/team/MemberMemoryRecords.tsx
+msgctxt "member-memory-change-action"
+msgid "忘掉"
 msgstr ""
 
+#. placeholder {0}: topic.title
 #: src/app/team/MemberMemory.tsx
-msgid "忘掉「{title}」？"
+msgid "忘掉「{0}」？"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -1566,6 +1667,14 @@ msgstr ""
 msgid "成功"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "成员会话"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "成员推断"
+msgstr ""
+
 #: src/app/Sidebar.tsx
 msgid "成员操作"
 msgstr ""
@@ -1588,6 +1697,10 @@ msgstr ""
 
 #: src/app/state/catalogStore.ts
 msgid "所选后端不可用"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "手动修改"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -1725,6 +1838,7 @@ msgid "排序"
 msgstr ""
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
+#: src/app/team/MemberMemoryRecords.tsx
 msgid "排队中"
 msgstr ""
 
@@ -1860,8 +1974,21 @@ msgstr ""
 msgid "撤销"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgctxt "member-memory-change-action"
+msgid "撤销"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "撤销变更"
+msgstr ""
+
 #: src/app/use-session-actions.ts
 msgid "撤销失败"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "撤销整理"
 msgstr ""
 
 #: src/app/plugins/PluginPageView.tsx
@@ -1982,6 +2109,14 @@ msgstr ""
 msgid "数据统计"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "整理失败"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "整理记录"
+msgstr ""
+
 #: src/app/hostShortcuts.ts
 #: src/app/SessionInfo.tsx
 msgid "文件"
@@ -2022,6 +2157,11 @@ msgstr ""
 #: src/app/Sidebar.tsx
 msgctxt "workbench-sidebar-new-action"
 msgid "新会话"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgctxt "member-memory-change-action"
+msgid "新增"
 msgstr ""
 
 #: src/app/workspace/SessionOutputPill.tsx
@@ -2088,6 +2228,14 @@ msgstr ""
 msgid "无"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "无变化"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "无待整理内容"
+msgstr ""
+
 #: src/app/onboarding/Onboarding.tsx
 msgid "无法使用该目录"
 msgstr ""
@@ -2097,6 +2245,7 @@ msgid "无法使用该目录开始会话"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
+#: src/app/team/MemberMemory.tsx
 msgid "无法保存"
 msgstr ""
 
@@ -2237,6 +2386,10 @@ msgstr ""
 msgid "无法导出成员"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "无法开始整理"
+msgstr ""
+
 #: src/app/Workbench.tsx
 msgid "无法开始这个任务"
 msgstr ""
@@ -2268,6 +2421,10 @@ msgstr ""
 
 #: src/app/plugins/PluginSharesBlock.tsx
 msgid "无法撤下"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "无法撤销"
 msgstr ""
 
 #: src/plugins/host.ts
@@ -2302,6 +2459,10 @@ msgstr ""
 msgid "无法确认授权状态"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "无法确认记忆"
+msgstr ""
+
 #: src/app/state/navStore.ts
 msgid "无法离开当前页面"
 msgstr ""
@@ -2326,6 +2487,10 @@ msgstr ""
 msgid "无法读取分享"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "无法读取变更详情"
+msgstr ""
+
 #: src/app/ResumeInTerminalDialog.tsx
 msgid "无法读取恢复命令"
 msgstr ""
@@ -2345,6 +2510,10 @@ msgstr ""
 #: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginsPage.tsx
 msgid "无法读取插件目录"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "无法读取整理记录"
 msgstr ""
 
 #: src/app/plugins/PluginChannelsBlock.tsx
@@ -2499,6 +2668,15 @@ msgstr ""
 msgid "更早"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgctxt "member-memory-change-action"
+msgid "更正"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "更正记忆"
+msgstr ""
+
 #: src/app/plugins/PluginsNav.tsx
 #: src/app/plugins/PluginsPage.tsx
 #: src/app/Sidebar.tsx
@@ -2616,6 +2794,7 @@ msgid "材料 {activeDocCount}"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
+#: src/app/team/MemberMemoryRecords.tsx
 msgid "来源"
 msgstr ""
 
@@ -2728,16 +2907,16 @@ msgstr ""
 msgid "正在运行的进程和监听端口会关闭。"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "此处只显示部分内容。"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "此配置在当前客户端不可用"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每日运行上限"
-msgstr ""
-
-#: src/app/team/MemberConfigDialog.tsx
-msgid "每晚，以及主对话压缩前"
 msgstr ""
 
 #: src/plugins/CodeFile.tsx
@@ -2987,6 +3166,10 @@ msgstr ""
 msgid "直接添加为项目"
 msgstr ""
 
+#: src/app/team/MemberMemory.tsx
+msgid "确认记忆"
+msgstr ""
+
 #: src/app/plugins/PluginClientPreview.tsx
 msgid "视图"
 msgstr ""
@@ -3069,6 +3252,11 @@ msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "立即处理"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgctxt "member-memory-action"
+msgid "立即整理"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -3307,8 +3495,9 @@ msgstr ""
 msgid "要在 {0} 做什么？"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "要增加或更正，直接告诉「{displayName}」"
+#. placeholder {0}: member.name
+#: src/app/team/MemberMemory.tsx
+msgid "要增加或更正，直接告诉「{0}」"
 msgstr ""
 
 #: src/plugins/CodeFile.tsx
@@ -3328,8 +3517,12 @@ msgctxt "team-member-tab"
 msgid "记忆"
 msgstr ""
 
-#: src/app/team/MemberConfigDialog.tsx
-msgid "记忆整理"
+#: src/app/team/MemberMemory.tsx
+msgid "记忆内容"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "记忆已有新版本。请复制你的修改，再重新打开更正。"
 msgstr ""
 
 #: src/app/SessionInfo.tsx
@@ -3459,6 +3652,7 @@ msgstr ""
 #: src/app/team/CreateMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
+#: src/app/team/MemberMemory.tsx
 msgid "跨项目通用"
 msgstr ""
 
@@ -3487,6 +3681,7 @@ msgstr ""
 #: src/app/SessionHoverCard.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
+#: src/app/team/MemberMemoryRecords.tsx
 #: src/app/workspace/PaneTabItems.tsx
 #: src/plugins/TasksView.tsx
 msgid "运行中"
@@ -3514,6 +3709,10 @@ msgstr ""
 msgid "运行失败 · {0}"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "运行已完成"
+msgstr ""
+
 #: src/app/team/MemberConfigDialog.tsx
 msgid "运行设置"
 msgstr ""
@@ -3532,6 +3731,10 @@ msgstr ""
 
 #: src/app/Sidebar.tsx
 msgid "近 7 天"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "近期变更"
 msgstr ""
 
 #: src/app/ImportSessionDialog.tsx
@@ -3580,6 +3783,10 @@ msgstr ""
 msgid "还没有提供商使用 {pluginName}"
 msgstr ""
 
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "还没有整理记录"
+msgstr ""
+
 #: src/app/team/MemberMemory.tsx
 msgid "还没有记忆"
 msgstr ""
@@ -3602,6 +3809,10 @@ msgstr ""
 
 #: src/plugins/CodeFile.tsx
 msgid "这个文件在你编辑时被改过"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "这条记忆已不可用"
 msgstr ""
 
 #: src/app/Sidebar.tsx
@@ -3633,6 +3844,10 @@ msgstr ""
 
 #: src/app/App.tsx
 msgid "退出登录失败"
+msgstr ""
+
+#: src/app/team/MemberMemory.tsx
+msgid "适用范围"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx
@@ -3767,6 +3982,8 @@ msgstr ""
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/app/Sidebar.tsx
+#: src/app/team/MemberMemory.tsx
+#: src/app/team/MemberMemoryRecords.tsx
 #: src/app/Workbench.tsx
 #: src/plugins/CodeFile.tsx
 msgid "重试"
@@ -3774,6 +3991,10 @@ msgstr ""
 
 #: src/app/ProjectHome.tsx
 msgid "重试发送"
+msgstr ""
+
+#: src/app/team/MemberMemoryRecords.tsx
+msgid "重试整理"
 msgstr ""
 
 #: src/app/plugins/PluginsPage.tsx

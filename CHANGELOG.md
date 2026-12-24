@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Team members keep project memories separate. On Web you can trace sources, confirm inferences, correct or forget notes, and retry or undo background consolidation.
 - Group conversations now show who sent each message. Agents can distinguish participants and tag someone in their reply. Feishu bots mention the sender on failures and questions, with an option to do so on completion.
 - Agents can start calls, follow up and send guidance without fixed turn or message limits. Calls queue when the server is busy and free up capacity while waiting for your input.
 - Session Info on Mac and Web keeps the linked task and drops the workflow shortcut. On Mac, open member settings from the team member menu, and workflows and linked server settings from the command palette.

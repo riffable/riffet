@@ -394,9 +394,12 @@ describe('assistant background runs', () => {
       scope: { kind: 'personal' },
       target: { backendId: 'cursor' },
     });
-    const run = server.assistantRuns!.enqueue('consolidate', `consolidate:${pm.id}:2026-11-28`, {
-      since: '2026-11-27 10:00', until: '2026-11-28 04:00', note: '每晚整理', messages: '[2026-11-27 10:00] 用户：记住发布节奏', userChars: 0, indexLines: 0,
-    }, undefined, pm.id);
+    const enqueueConsolidation = (member: typeof pm) => {
+      const session = server.store.createSession({ projectId: member.projectId, agentMemberId: member.id, kind: 'native', backendId: 'cursor' });
+      server.store.indexMessages([{ sessionId: session.id, messageId: 'user-1', kind: 'user', text: '记住发布节奏', at: '2026-11-27T10:00:00.000Z' }]);
+      return server.consolidation.trigger(member.id).latest!;
+    };
+    const run = enqueueConsolidation(pm);
     await settled(() => {
       const current = server.assistantRuns!.get(run.id);
       if (!current) return false;
@@ -415,9 +418,7 @@ describe('assistant background runs', () => {
       scope: { kind: 'personal' },
       target: { backendId: 'cursor' },
     });
-    const failed = server.assistantRuns!.enqueue('consolidate', `consolidate:${unavailableMember.id}:2026-11-29`, {
-      since: '2026-11-28 10:00', until: '2026-11-29 04:00', note: '每晚整理', messages: '[2026-11-28 10:00] 用户：测试', userChars: 0, indexLines: 0,
-    }, undefined, unavailableMember.id);
+    const failed = enqueueConsolidation(unavailableMember);
     await settled(() => server.assistantRuns!.get(failed.id)?.state !== 'queued', 2_000);
     expect(server.assistantRuns!.get(failed.id)).toMatchObject({ state: 'failed' });
     expect(server.assistantRuns!.get(failed.id)?.sessionId).toBeUndefined();
@@ -442,6 +443,7 @@ describe('assistant background runs', () => {
     const store = new Store(join(dir, 'workbench.db'));
     cleanups.push(async () => { store.close(); });
 
+    store.setSetting('member-memory-v2-started-at', '2026-01-01T00:00:00.000Z');
     const project = store.createProject(dir, 'Assistant');
     const zhSession = store.createSession({ projectId: project.id, kind: 'native' });
     const enSession = store.createSession({ projectId: project.id, kind: 'native' });
@@ -463,8 +465,8 @@ describe('assistant background runs', () => {
         { memberId: 'm-en', cwd: dir, sessionIds: [enSession.id], enabled: true },
         { memberId: 'm-code', cwd: dir, sessionIds: [codeOnlySession.id], enabled: true },
       ],
-      has: () => false,
-      enqueue: (_key, brief, memberId) => { enqueued.push({ memberId, brief }); return true; },
+      latest: () => undefined,
+      enqueue: (batch, brief) => { enqueued.push({ memberId: batch.memberId, brief }); },
     });
     consolidation.nightly(new Date('2026-12-01T05:00:00.000Z'));
     expect(enqueued.find(e => e.memberId === 'm-zh')?.brief).toMatchObject({ replyLanguage: 'Simplified Chinese', note: 'nightly consolidation' });

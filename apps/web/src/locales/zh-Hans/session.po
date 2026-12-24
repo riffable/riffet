@@ -2541,6 +2541,10 @@ msgstr "查看完整日志"
 msgid "查看引用时的记录"
 msgstr "查看引用时的记录"
 
+#: src/app/session/MemberMemoryRead.tsx
+msgid "查看当前记忆"
+msgstr "查看当前记忆"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "查看摘要"
 msgstr "查看摘要"

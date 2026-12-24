@@ -60,6 +60,6 @@ export const toolObject = (properties: Record<string, unknown> = {}, required: s
 
 export interface BoundAssistantTool {
   definition: ToolDefinition;
-  audience: 'assistant' | 'task-read' | 'run' | 'supervise';
+  audience: 'assistant' | 'task-read' | 'run' | 'supervise' | 'memory';
   call(args: Record<string,unknown>, context: {sessionId: string; taskScope?: string}): Promise<Record<string,unknown>>;
 }

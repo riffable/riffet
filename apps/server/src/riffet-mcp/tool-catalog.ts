@@ -176,6 +176,7 @@ export const ROOM_READ_TOOL: ToolDefinition = {
 export type AssistantRole = 'main' | 'assistant' | 'run' | 'consolidate' | 'task-watch' | 'supervise';
 export function allowsAssistantTool(role: AssistantRole | undefined, audience: BoundAssistantTool['audience']): boolean {
   if (!role) return false;
+  if (audience === 'memory') return role === 'main' || role === 'consolidate';
   if (audience === 'run') return role === 'run' || role === 'consolidate' || role === 'task-watch' || role === 'supervise';
   if (audience === 'supervise') return role === 'supervise';
   if (role === 'consolidate') return false;

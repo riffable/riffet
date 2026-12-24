@@ -6,6 +6,8 @@ import type { AppSettings, ClientAccess, NativeRunInput, Run, SecurityEvent, Sec
 import type { Auth } from '../auth.js';
 import type { AssistantDelegations } from '../assistant/delegations.js';
 import type { WebhookEndpoints } from '../assistant/webhooks.js';
+import type { MemberMemoryService } from '../assistant/member-memory.js';
+import type { Consolidation } from '../assistant/consolidation.js';
 import type { AssistantRuns } from '../assistant/runs.js';
 import type { AgentTeamService } from '../assistant/team.js';
 import type { NativeBackendService } from '../backends/service.js';
@@ -63,6 +65,8 @@ export interface RouteDeps {
   /** Inbound webhook endpoints (docs/WEBHOOKS.md). */
   webhooks: WebhookEndpoints;
   /** The 助理's background runs (docs/ASSISTANT.md §7.1); made after the routes' dependencies. */
+  consolidation?: () => Consolidation | undefined;
+  memberMemory: MemberMemoryService;
   assistantRuns?: () => AssistantRuns | undefined;
   /** Restarts continuous team members' standing CLIs once they rest, so they pick up changed shared packs. */
   restartMemberSessions?: () => void;

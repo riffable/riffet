@@ -449,7 +449,7 @@ export class CursorBackend implements AgentBackend {
         const [pluginArgs, toolsLaunch, standing] = await Promise.all([
           steering.launchArgs(session).catch(() => []),
           tools.forSession(session.id).catch(() => undefined),
-          sessionExtras(session, project).catch(() => undefined),
+          sessionExtras(session, project),
         ]);
         const args = [...pluginArgs, ...standing?.args ?? [], ...toolsLaunch?.args ?? []];
         const env = standing?.env;

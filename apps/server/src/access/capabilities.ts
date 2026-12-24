@@ -155,6 +155,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/code-hosting', prefix: true, methods: READ, access: 'read' },
   { path: '/api/code-hosting', methods: READ, access: 'read' },
   { path: '/api/code-hosting', prefix: true, access: 'admin' },
+  // Change details can reveal earlier versions of private notes, beyond the current team snapshot.
+  { path: '/api/team/members/:id/memory/changes/:changeId', methods: READ, access: 'admin' },
   { path: '/api/team', prefix: true, methods: READ, access: 'read' },
   { path: '/api/team/delegations/:id/end', methods: ['POST'], access: 'chat' },
   { path: '/api/team', prefix: true, access: 'admin' },

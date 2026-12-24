@@ -887,6 +887,7 @@ export class Store {
   firstIndexedText(sessionId: string, kind: IndexedMessage['kind']): string | undefined { return derivedSearch.firstIndexedText(this.port, sessionId, kind); }
   latestIndexedPromptBefore(sessionId: string, at: string): string | undefined { return derivedSearch.latestIndexedPromptBefore(this.port, sessionId, at); }
   indexedCandidatesForMark(sessionId: string, includeTools: boolean) { return derivedSearch.indexedCandidatesForMark(this.port, sessionId, includeTools); }
+  indexedMessageSources(sessionId: string, messageId?: string) { return derivedSearch.indexedMessageSources(this.port, sessionId, messageId); }
   indexedMessages(sessionId: string, options: { tools?: boolean } = {}) { return derivedSearch.indexedMessages(this.port, sessionId, options); }
   recentIndexedMessages(sessionId: string, limit: number, characters: number) { return derivedSearch.recentIndexedMessages(this.port, sessionId, limit, characters); }
   searchIndexedMessages(pattern: string, limit: number, sessionId?: string, excludedBackendIds?: readonly string[], excludeTaskWorkspaces = false, hidePluginAgents = false, assistantHistory = false): MessageSearchHit[] {

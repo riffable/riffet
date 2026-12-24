@@ -10,6 +10,7 @@ import { isMissingTerminalError } from './errors.js';
 import type { CodexFlavor } from './flavors.js';
 import type { CodexObservation } from './observation.js';
 import { prepareTraeStandingHome } from './standing-home.js';
+import { CODEX_MEMBER_MEMORY_ARGS } from './standing.js';
 import type { TerminalEndpointState } from './types.js';
 
 /** What `CodexTerminal` needs from the runtime that owns it. */
@@ -109,8 +110,10 @@ export class CodexTerminal {
     // remains the CLI's own prompt, lifted into Riffet by TerminalDialogObserver; the CLI persists
     // each trusted hook hash. Disable the separate startup update prompt, which otherwise returns
     // after every Codex release until the reader dismisses it in the terminal.
+    const standing = this.ctx.host.standing?.launch(project, this.ctx.session());
     const args = [
       ...flavor.args(profile.config), ...codexTrustArgs(project.cwd), '-c', 'check_for_update_on_startup=false',
+      ...(standing && flavor.id === 'codex' ? CODEX_MEMBER_MEMORY_ARGS : []),
       '--remote', address, ...(token ? ['--remote-auth-token-env', TUI_TOKEN_ENV] : []),
       // Riffet scrolls tmux history. A full-screen TUI leaves that history empty, so use the
       // CLI's inline mode when this installed build advertises it.
@@ -118,11 +121,10 @@ export class CodexTerminal {
       '--cd', project.cwd, 'resume', this.ctx.threadId()!,
     ];
     const invocation = codexInvocation([command, ...args], project.cwd, this.ctx.threadId()!);
-    const standing = flavor.id === 'traex' && this.ctx.host.standing?.launch(project, this.ctx.session());
     return {
       command,
       args,
-      env: standing ? { ...flavor.env(profile.config), ...await prepareTraeStandingHome(standing, profile) } : flavor.env(profile.config),
+      env: standing && flavor.id === 'traex' ? { ...flavor.env(profile.config), ...await prepareTraeStandingHome(standing, profile) } : flavor.env(profile.config),
       ...(token ? { secretEnv: { [TUI_TOKEN_ENV]: token } } : {}),
       cwd: project.cwd,
       title: this.label,

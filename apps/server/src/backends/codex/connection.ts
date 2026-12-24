@@ -11,6 +11,7 @@ import type { CodexFlavor } from './flavors.js';
 import { NotificationGate, type CodexObservation, type CodexUntrustedHook } from './observation.js';
 import { conversationServerOptions, spawnConversationServer, type CodexWarm } from './launch.js';
 import { prepareTraeStandingHome } from './standing-home.js';
+import { CODEX_MEMBER_MEMORY_ARGS } from './standing.js';
 import { credentialDirFor, matchesRuntimeFingerprint, runtimeFingerprintFor, runtimeScopeFingerprintFor } from './config.js';
 import { isActiveWriterError, isUnavailableSocket, safeProviderError } from './errors.js';
 import type { CodexTerminal } from './terminal.js';
@@ -422,9 +423,10 @@ export class CodexConnection {
         } else {
           await this.prepareAttachment();
           if (this.sidecar) options.env = { ...options.env, ...this.sidecar.value.launchEnv };
-          if (ctx.flavor.id === 'traex') {
-            const launch = ctx.host.standing?.launch(ctx.project, ctx.host.getSession(ctx.session().id));
-            if (launch) options.env = { ...options.env, ...await prepareTraeStandingHome(launch, ctx.profile) };
+          const standing = ctx.host.standing?.launch(ctx.project, ctx.host.getSession(ctx.session().id));
+          if (standing) {
+            if (ctx.flavor.id === 'traex') options.env = { ...options.env, ...await prepareTraeStandingHome(standing, ctx.profile) };
+            else options.args = [...options.args ?? [], ...CODEX_MEMBER_MEMORY_ARGS];
           }
           const spawned = await spawnConversationServer(ctx.startAppServer, ctx.flavor, options);
           spawnedTransport = spawned.transport;

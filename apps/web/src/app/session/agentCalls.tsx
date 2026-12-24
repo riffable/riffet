@@ -19,7 +19,7 @@ import { MemberAvatar } from '../team/MemberAvatar';
 import type { TimelineItem } from './model';
 import { selectionTags } from './ModelPicker';
 import { Disclosure } from './Timeline';
-import { activeToolStates, toolView } from './toolView';
+import { activeToolStates, parseToolOutput, toolView } from './toolView';
 
 const AGENT_CALL_PUSH_FALLBACK_MS = 30_000;
 const AGENT_CALL_PUSH_DEBOUNCE_MS = 120;
@@ -194,23 +194,6 @@ export function AgentCallsProvider({ sessionId, projectId, activeCallId, onOpenS
   return <AgentCallsContext.Provider value={value}>{children}</AgentCallsContext.Provider>;
 }
 
-function extractOutputText(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (Array.isArray(value)) {
-    return value.map(item => {
-      if (!isRecord(item)) return '';
-      if (typeof item.text === 'string') return item.text;
-      if (isRecord(item.content) && typeof item.content.text === 'string') return item.content.text;
-      return '';
-    }).join('');
-  }
-  if (isRecord(value)) {
-    if (Array.isArray(value.content)) return extractOutputText(value.content);
-    if (isRecord(value.content) && typeof value.content.text === 'string') return value.content.text;
-  }
-  return '';
-}
-
 function parseJsonStringField(text: string, field: string): string | undefined {
   const match = new RegExp(`"${field}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`).exec(text);
   if (!match) return undefined;
@@ -243,14 +226,7 @@ function parseCallJsonPrefix(text: string): Record<string, unknown> | undefined 
 }
 
 function parsedOutput(rawOutput: unknown): Record<string, unknown> | undefined {
-  if (isRecord(rawOutput)) {
-    if (isRecord(rawOutput.structuredContent)) return rawOutput.structuredContent;
-    if (typeof rawOutput.call === 'string') return rawOutput;
-  }
-  const text = extractOutputText(rawOutput);
-  if (!text) return undefined;
-  try { const parsed = JSON.parse(text) as unknown; return isRecord(parsed) ? parsed : undefined; }
-  catch { return parseCallJsonPrefix(text); }
+  return parseToolOutput(rawOutput, (record) => typeof record.call === 'string', parseCallJsonPrefix);
 }
 
 export function parsedCallOutput(data: Record<string, unknown>): Record<string, unknown> | undefined {

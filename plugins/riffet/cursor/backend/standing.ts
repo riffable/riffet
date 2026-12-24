@@ -11,12 +11,13 @@ import { withCursorConfigDir, type CursorLaunchProfile } from '../cli-driver.js'
  *
  * Cursor takes its user configuration from `CURSOR_CONFIG_DIR` (`cli-config.json`, `chats/`) and its project
  * state (including `mcp-disabled.json`) from `CURSOR_DATA_DIR`. A standing conversation runs against its own
- * isolated directory (`<stateDir>/cursor-standing`) for both variables:
+ * shared member chat store (`<stateDir>/cursor-standing`) and separate project state:
+ * `CURSOR_DATA_DIR` is keyed by member and audience.
  *
  * - Transport settings (`network`, e.g. HTTP/1 relay) are copied from the owner's `cli-config.json`;
  *   approval modes and other preferences are never inherited.
  * - Non-member MCP servers from `~/.cursor/mcp.json` and `<cwd>/.cursor/mcp.json` are disabled via
- *   `<standingDir>/projects/<slug>/mcp-disabled.json`, while the member's own `.mcp.json`, Riffet's tools,
+ *   `<dataDir>/projects/<slug>/mcp-disabled.json`, while the member's own `.mcp.json`, Riffet's tools,
  *   and capability packs (`packs/*`) are mounted via `--plugin-dir` with `--approve-mcps`.
  * - Member identity, member `AGENTS.md`, shared `USER.md`, `memory/MEMORY.md`, and the system prompt are
  *   seeded once per fresh chat (and after compaction) as a leading `<riffet-member>` block on the first prompt
@@ -33,6 +34,7 @@ const STANDING_PROMPT_MAX_CHARS = 36_000;
 const STANDING_MEMBER_TAG = /^\s*<riffet-member>[\s\S]*?<\/riffet-member>\s*/;
 const STANDING_MCP_PLUGIN = 'riffet-assistant-mcp';
 
+const PATH_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'Write', 'Delete', 'StrReplace', 'Edit', 'MultiEdit']);
 const EDIT_TOOLS = new Set(['Write', 'Delete', 'StrReplace', 'Edit', 'MultiEdit']);
 const BACKGROUND_ALLOWED_TOOLS = new Set(['Read', 'Glob', 'Grep', 'LS', 'Write', 'StrReplace', 'Edit', 'MultiEdit', 'WebFetch', 'WebSearch']);
 
@@ -308,9 +310,14 @@ export function evaluateStandingToolUse(
   cwd: string,
   isBackgroundRun: boolean,
 ): StandingToolDecision {
-  if (EDIT_TOOLS.has(toolName)) {
-    const rawPath = [toolInput?.file_path, toolInput?.path].find((value): value is string => typeof value === 'string' && value.length > 0);
-    if (rawPath && standingProtectsPath(rawPath, launch, cwd)) {
+  if (PATH_TOOLS.has(toolName)) {
+    const rawPath = [toolInput?.file_path, toolInput?.path, toolInput?.target_directory]
+      .find((value): value is string => typeof value === 'string' && value.length > 0);
+    const path = rawPath ? resolve(cwd, rawPath) : cwd;
+    if (launch.hiddenPaths?.some(hidden => isWithinPath(canonicalPathSync(hidden), canonicalPathSync(path)))) {
+      return { allowed: false, agentMessage: 'This path is private to the team member.' };
+    }
+    if (rawPath && EDIT_TOOLS.has(toolName) && standingProtectsPath(rawPath, launch, cwd)) {
       return {
         allowed: false,
         userMessage: 'This file is protected and can only be edited by the owner.',
@@ -353,12 +360,14 @@ export function prepareStandingLaunch(options: {
 
   const memberDir = memberHomeDir(options.launch, options.cwd);
   const memberKey = standingMemberKey(options.launch);
+  const dataDir = join(standingDir, 'data', memberKey);
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const mcpPlugin = writeStandingMcpPlugin(standingDir, options.launch.mcpConfigFiles, memberKey);
   const keepServers = new Set<string>(mcpPlugin.serverNames);
   for (const dir of options.launch.pluginDirs) {
     for (const name of mcpServerNamesFromFile(join(dir, '.mcp.json'))) keepServers.add(name);
   }
-  writeStandingMcpDisabled(standingDir, options.cwd, keepServers);
+  writeStandingMcpDisabled(dataDir, options.cwd, keepServers);
 
   const args: string[] = ['--approve-mcps'];
   // For project-scoped members, cwd is the code repo while memory and delivered files live in `memberDir`.
@@ -373,6 +382,6 @@ export function prepareStandingLaunch(options: {
   return {
     profile: standingProfile,
     args,
-    env: { CURSOR_DATA_DIR: standingDir },
+    env: { CURSOR_DATA_DIR: dataDir },
   };
 }

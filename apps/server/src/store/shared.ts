@@ -28,7 +28,8 @@ export const PENDING_FORK_BRIEF_PREFIX = 'pending-fork-brief:';
 export interface PendingForkBrief { brief: string; language: 'zh' | 'en'; }
 /** Settings a conversation owns outright, by key; removed with it. */
 export const PENDING_NATIVE_CONFIG_PREFIX = 'native-config-base:';
-export const SESSION_SETTING_PREFIXES = ['native-context:', 'native-interactions:', 'native-stops:', PENDING_FORK_BRIEF_PREFIX, 'riffet-mcp:binding:', 'session-reference-creation:', 'task-workspace-creation:', 'terminal-hold:', 'session-messages:', PENDING_NATIVE_CONFIG_PREFIX];
+export const MEMBER_MEMORY_TRIM_PREFIX = 'member-memory-trim-through:';
+export const SESSION_SETTING_PREFIXES = ['native-context:', 'native-interactions:', 'native-stops:', PENDING_FORK_BRIEF_PREFIX, 'riffet-mcp:binding:', 'session-reference-creation:', 'task-workspace-creation:', 'terminal-hold:', 'session-messages:', PENDING_NATIVE_CONFIG_PREFIX, MEMBER_MEMORY_TRIM_PREFIX];
 export const ACTIVE_SESSION_STATES: ReadonlySet<Session['state']> = new Set(['starting', 'running', 'waiting', 'cancelling']);
 
 /** What remains of a deleted conversation: no title, message or transcript, only enough to refuse its id. */

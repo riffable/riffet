@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { ASSISTANT_BUDGET, TEAM_BUDGET, type AppSettings, type AssistantChoice, type AssistantJob, type AssistantRunSummary, type AssistantRunUsage, type NativeBackendCatalogEntry, type Project, type Session, type SessionOrigin } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_BUDGET, TEAM_BUDGET, type MemoryReport, type AppSettings, type AssistantChoice, type AssistantJob, type AssistantRunSummary, type AssistantRunUsage, type NativeBackendCatalogEntry, type Project, type Session, type SessionOrigin } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { assistantRunBrief } from '../prompts/index.js';
 import type { Store } from '../store.js';
 import { LEGACY_DEFAULT_MEMBER_ID } from './team.js';
+import type { ConsolidationBatch } from './consolidation.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 
 /*
@@ -28,6 +29,9 @@ export interface AssistantRun {
   subject?: string;
   /** The brief's values; the text is rendered at launch. */
   brief: Record<string, string | number>;
+  memoryBatch?: ConsolidationBatch;
+  memoryAttempt?: number;
+  memoryResult?: MemoryReport['result'];
   sessionId?: string;
   /** Conversation where a `tell`/`ask` notice and push were delivered; when equal to `sessionId`, the run stays unarchived. */
   noticeSessionId?: string;
@@ -78,6 +82,9 @@ export interface AssistantRunsDeps {
   push(sessionId: string, body: string, key: string): Promise<boolean>;
   /** Asked as a queued run's turn comes: false when its switch went off or what it was for has moved on, and it ends unstarted. */
   wanted?(run: AssistantRun): boolean;
+  /** Applies a checked report and confirms its source progress in the receipt transaction. */
+  completeMemory?(run: AssistantRun, report: MemoryReport): void;
+  renderMemory?(batch: ConsolidationBatch): string;
   /**
    * The run's conversation asked the owner with `ask_user` and waits for the answer (docs/TASK-BOARD.md §7): it is not
    * archived when the run ends, and an `ask` report adds no notice or push of its own, the question being both.
@@ -137,6 +144,8 @@ export class AssistantRuns {
         id TEXT PRIMARY KEY, key TEXT NOT NULL UNIQUE, state TEXT NOT NULL, session_id TEXT, created_at INTEGER NOT NULL, json TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS assistant_runs_state ON assistant_runs(state, created_at);
       CREATE INDEX IF NOT EXISTS assistant_runs_session ON assistant_runs(session_id);
+      CREATE INDEX IF NOT EXISTS assistant_runs_memory ON assistant_runs(json_extract(json,'$.memberId'),created_at)
+        WHERE json_extract(json,'$.job')='consolidate';
       CREATE TABLE IF NOT EXISTS assistant_pending (
         id INTEGER PRIMARY KEY, run_id TEXT, member_id TEXT NOT NULL DEFAULT 'default', text TEXT NOT NULL, created_at INTEGER NOT NULL, offered_at INTEGER);`);
     const columns = this.db.prepare('PRAGMA table_info(assistant_pending)').all() as Array<{ name: string }>;
@@ -168,7 +177,7 @@ export class AssistantRuns {
    */
   reopen(sessionId: string): void {
     const run = this.bySession(sessionId);
-    if (!run || run.state === 'running' || run.state === 'queued') return;
+    if (!run || run.job === 'consolidate' || run.state === 'running' || run.state === 'queued') return;
     const { outcome: _outcome, text: _text, pushed: _pushed, error: _error, endedAt: _endedAt, noticeSessionId: _noticeSessionId, ...rest } = run;
     this.write({ ...rest, state: 'running', reopenedAt: new Date().toISOString() });
   }
@@ -189,8 +198,33 @@ export class AssistantRuns {
 
   /** Latest runs summarized for the UI, omitting any `sessionId` whose conversation does not exist. */
   recentSummaries(limit = 20, memberId?: string): AssistantRunSummary[] {
-    return this.recent(limit, memberId).map(run => summarizeAssistantRun(run, id => this.hasSession(id)));
+    return this.recent(limit, memberId).map(run => this.summary(run));
   }
+
+  latestConsolidation(memberId: string) {
+    const run = this.parse(this.db.prepare(`SELECT json FROM assistant_runs
+      WHERE (json_extract(json,'$.memberId')=? OR (?='default' AND json_extract(json,'$.memberId') IS NULL))
+        AND json_extract(json,'$.job')='consolidate' ORDER BY created_at DESC,rowid DESC LIMIT 1`).get(memberId, memberId));
+    return run ? { ...this.summary(run), attempt: run.memoryAttempt } : undefined;
+  }
+
+  private summary(run: AssistantRun): AssistantRunSummary {
+    const summary = summarizeAssistantRun(run, id => this.hasSession(id));
+    const sources = run.memoryBatch?.sources;
+    if (!sources) return summary;
+    const session = run.sessionId ? this.deps.store.findSession(run.sessionId) : undefined;
+    const usage = session ? this.db.prepare(`SELECT SUM(COALESCE(input_tokens,0)+COALESCE(cache_read_tokens,0)+COALESCE(cache_write_tokens,0)+COALESCE(output_tokens,0)) AS tokens
+      FROM usage_steps WHERE session_id=? AND suppressed_by IS NULL`).get(session.id) as { tokens: number | null } : undefined;
+    return { ...summary, memory: {
+      ...(run.memoryResult ? { result: run.memoryResult } : {}),
+      messages: new Set(sources.map(source => JSON.stringify([source.sessionId, source.messageId]))).size,
+      sessions: new Set(sources.map(source => source.sessionId)).size,
+      ...(session?.model ? { model: session.model } : {}),
+      ...(usage?.tokens != null ? { tokens: usage.tokens } : {}),
+    } };
+  }
+
+  atLimit(memberId: string): boolean { return this.startedSince(Date.now() - DAY_MS, memberId) >= this.limit(memberId); }
 
   /** Whether [session] is one of these runs: it is not the main conversation, and nothing is pushed for it. */
   static isRun(session: Pick<Session, 'origin'>): boolean { return session.origin?.kind === 'assistant'; }
@@ -201,11 +235,11 @@ export class AssistantRuns {
    * Queues a run unless one already has [key]. A failed one is tried again after an hour; anything else under
    * the key means this piece of work is done or under way. Returns the run, new or not.
    */
-  enqueue(job: AssistantJob, key: string, brief: Record<string, string | number>, subject: string | undefined, memberId: string): AssistantRun {
+  enqueue(job: AssistantJob, key: string, brief: Record<string, string | number>, subject: string | undefined, memberId: string, memory?: { batch: ConsolidationBatch; attempt: number }): AssistantRun {
     if (!memberId) throw new AppError('INVALID_ARGUMENT', 'memberId is required');
     const existing = this.byKey(key);
     if (existing && !(existing.state === 'failed' && Date.now() - Date.parse(existing.endedAt ?? existing.createdAt) > RETRY_AFTER_MS)) return existing;
-    const run: AssistantRun = { id: existing?.id ?? randomUUID(), memberId, job, key, state: 'queued', brief, ...(subject ? { subject } : {}), createdAt: new Date().toISOString() };
+    const run: AssistantRun = { id: existing?.id ?? randomUUID(), memberId, job, key, state: 'queued', brief, ...(memory ? { memoryBatch: memory.batch, memoryAttempt: memory.attempt } : {}), ...(subject ? { subject } : {}), createdAt: new Date().toISOString() };
     // A retry keeps the id but not the old conversation: it starts a new one.
     this.write(run);
     this.deps.store.afterTransaction(committed => { if (committed) void this.pump(); });
@@ -245,7 +279,7 @@ export class AssistantRuns {
         let launched = false;
         for (const next of queued) {
           if (this.deps.wanted && !this.deps.wanted(next)) {
-            this.write({ ...next, state: 'done', outcome: 'silent', error: 'No longer needed', endedAt: new Date().toISOString() });
+            this.write({ ...next, state: 'done', ...(next.memoryBatch ? {} : { outcome: 'silent' as const }), error: 'No longer needed', endedAt: new Date().toISOString() });
             launched = true;
             break;
           }
@@ -294,18 +328,26 @@ export class AssistantRuns {
   private async launch(run: AssistantRun): Promise<void> {
     const ids = { sessionId: run.sessionId ?? `assistant-run-${run.id}-${randomUUID().slice(0, 8)}`, commandId: `assistant-run-${run.id}` };
     // The conversation's id is written first, so a restart during the launch finds the same one.
-    this.write({ ...run, state: 'running', sessionId: ids.sessionId, startedAt: run.startedAt ?? new Date().toISOString() });
+    this.write({ ...run, state: 'running', sessionId: ids.sessionId, ...(!run.memoryBatch ? { startedAt: run.startedAt ?? new Date().toISOString() } : {}) });
     try {
       const owner = this.ownerOf(run);
       const backends = await this.deps.backends();
+      if (run.memoryBatch && this.deps.wanted && !this.deps.wanted(run)) {
+        this.fail(run.id, 'Memory sources or settings changed before launch');
+        return;
+      }
       const target = this.deps.resolveMember(owner, backends);
       if (!target) throw new AppError('TEAM_MEMBER_NOT_FOUND', `Team member ${owner} is unavailable`);
       const choice = target.choice;
       if (!choice) throw new AppError('ASSISTANT_UNAVAILABLE', 'No agent can run this member');
       const project = target.project;
+      const brief = run.memoryBatch && this.deps.renderMemory
+        ? { ...run.brief, messages: this.deps.renderMemory(run.memoryBatch) }
+        : run.brief;
+      if (run.memoryBatch) this.write({ ...run, state: 'running', sessionId: ids.sessionId, startedAt: run.startedAt ?? new Date().toISOString() });
       await this.deps.start(
         { projectId: project.id, agentMemberId: owner, backendId: choice.backendId, ...(choice.profileId ? { backendProfileId: choice.profileId } : {}), ...(choice.model ? { model: choice.model } : {}), approval: RUN_APPROVAL, title: TITLES[run.job] },
-        assistantRunBrief(run.job, run.brief),
+        assistantRunBrief(run.job, brief),
         { kind: 'assistant', job: run.job, assistantRunId: run.id },
         ids,
       );
@@ -329,12 +371,28 @@ export class AssistantRuns {
    * `run_report` from the run's conversation. The outcome and where it goes are one write; a second report of
    * the same run returns the first. The push, for `ask`, follows the write.
    */
-  report(sessionId: string, outcome: RunOutcome, text: string | undefined, targetSessionOverride?: string): AssistantRun {
+  report(sessionId: string, outcome: RunOutcome, text: string | undefined, targetSessionOverride?: string, memory?: MemoryReport): AssistantRun {
     const run = this.bySession(sessionId);
     if (!run) throw new AppError('NOT_A_RUN', 'run_report is for background runs');
-    if (run.outcome) return run;
+    if (run.memoryResult || (run.job !== 'consolidate' && run.outcome)) return run;
+    if (run.job === 'consolidate') {
+      if (outcome !== 'silent') throw new AppError('INVALID_ARGUMENT', 'Memory consolidation reports use silent');
+      if (!run.memoryBatch || !this.deps.completeMemory || !memory || !['updated', 'unchanged'].includes(memory.result)) {
+        throw new AppError('INVALID_ARGUMENT', 'A memory batch requires an explicit result');
+      }
+      const session = this.deps.store.findSession(sessionId);
+      const command = this.deps.store.findRunByCommand(sessionId, `assistant-run-${run.id}`);
+      const life = command && lifecycleOf(command);
+      const execution = life && executionOfLifecycle(life);
+      if (run.state !== 'running' || !session || session.archivedAt || ['cancelling', 'archived'].includes(session.state)
+        || !command || ['cancelled', 'failed', 'interrupted'].includes(command.state)
+        || execution?.kind === 'unresolved' || (execution?.kind === 'running' && execution.stopUnconfirmed)
+        || (execution?.kind === 'settled' && execution.outcome !== 'completed')) {
+        throw new AppError('MEMORY_BATCH_CLOSED', 'This memory batch can no longer report', 409);
+      }
+    } else if (memory) throw new AppError('INVALID_ARGUMENT', 'A memory result requires a consolidation run');
     if (outcome !== 'silent' && !text?.trim()) throw new AppError('INVALID_ARGUMENT', 'text is required unless the outcome is silent');
-    const clean = text?.trim().slice(0, 2000);
+    const clean = memory ? undefined : text?.trim().slice(0, 2000);
     const owner = this.ownerOf(run);
     // Asked with `ask_user`: the question in the inbox is the notice and the push.
     const asked = outcome === 'ask' && Boolean(this.deps.waitsOnOwner?.(sessionId));
@@ -343,11 +401,13 @@ export class AssistantRuns {
     const reported: AssistantRun = {
       ...run,
       outcome,
+      ...(memory ? { memoryResult: memory.result } : {}),
       ...(clean ? { text: clean } : {}),
       ...(noticeSessionId ? { noticeSessionId } : {}),
       ...(outcome === 'ask' && !asked ? { pushed: false } : {}),
     };
     this.deps.store.transaction(() => {
+      if (memory) this.deps.completeMemory!(run, memory);
       this.write(reported);
       if (outcome === 'silent' || !clean) return;
       if (outcome === 'ask' && run.job === 'supervise' && run.subject) { this.deps.markStuck(run.subject, clean); return; }
@@ -401,8 +461,13 @@ export class AssistantRuns {
     try {
       // A run that never reported has nothing to say; one that stopped on a question it may not ask, or on an
       // error, failed.
-      const failed = !run.outcome && (!session || session.state === 'failed' || session.state === 'waiting');
-      this.write({ ...run, state: failed ? 'failed' : 'done', ...(run.outcome ? {} : { outcome: 'silent' as const }), ...(failed ? { error: session?.error ?? (session?.state === 'waiting' ? 'Stopped on a prompt nobody answers' : 'Its conversation is gone') } : {}), endedAt: new Date().toISOString() });
+      const failed = !run.outcome && (!session || session.state === 'failed' || session.state === 'waiting' || Boolean(run.memoryBatch));
+      const error = failed
+        ? session?.error ?? (session?.state === 'waiting' ? 'Stopped on a prompt nobody answers'
+          : run.memoryBatch ? 'Memory batch ended without a report' : 'Its conversation is gone')
+        : undefined;
+      this.write({ ...run, state: failed ? 'failed' : 'done', ...(run.outcome || run.memoryBatch ? {} : { outcome: 'silent' as const }),
+        ...(error ? { error } : {}), endedAt: new Date().toISOString() });
       const keepForNotice = run.noticeSessionId === sessionId;
       if (session && !session.archivedAt && !keepForNotice && !this.deps.waitsOnOwner?.(sessionId)) { try { await this.deps.archive(sessionId); } catch { /* the next sweep */ } }
     } finally { this.finishing.delete(run.id); }
@@ -460,7 +525,8 @@ export class AssistantRuns {
       try { session = this.deps.store.getSession(run.sessionId); } catch { session = undefined; }
       if (!session) {
         // Written as running before its conversation was made: the launch did not finish.
-        if (Date.now() - Date.parse(run.createdAt) > 60_000) { this.write({ ...run, state: 'queued' }); }
+        if (run.memoryBatch && this.deps.store.deletedSession(run.sessionId)) { this.fail(run.id, 'Its conversation was deleted'); }
+        else if (Date.now() - Date.parse(run.createdAt) > 60_000) { this.write({ ...run, state: 'queued' }); }
         continue;
       }
       const current = this.trackSetupWait(run, session);

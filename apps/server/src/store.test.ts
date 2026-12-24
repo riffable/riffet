@@ -612,7 +612,7 @@ describe('native backend session identity', () => {
     } finally { store.close(); }
   });
 
-  it('selects idle member conversations for cold trimming bounded by consolidation cursor', () => {
+  it('selects idle member conversations for cold trimming bounded by successful memory coverage', () => {
     const store = new Store(':memory:');
     try {
       const memberProject = store.createProject('/tmp/member-trim', '研究助手');
@@ -633,6 +633,11 @@ describe('native backend session identity', () => {
       expect(store.memberMainsForTrimming(now)).toEqual([{
         sessionId: main.id,
         beforeAt: '2026-11-01T04:00:00.000Z',
+      }]);
+      store.setSetting(`member-memory-trim-through:${main.id}`, { memberId: 'member-1', at: '2026-11-03T04:00:00.000Z' });
+      expect(store.memberMainsForTrimming(now)).toEqual([{
+        sessionId: main.id,
+        beforeAt: '2026-11-03T04:00:00.000Z',
       }]);
       store.updateSession(main.id, { state: 'running' });
       expect(store.memberMainsForTrimming(now)).toEqual([]);

@@ -2564,6 +2564,16 @@ msgstr "This team member only works in its own projects"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_BATCH_CLOSED"
+msgstr "This memory run has ended"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_BATCH_STALE"
+msgstr "The notes or source conversation changed. Start consolidation again."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.MEMORY_NOT_FOUND"
 msgstr "No such memory"
 

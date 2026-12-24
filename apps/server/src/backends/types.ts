@@ -248,7 +248,7 @@ export interface NativeBackendHost {
 export interface StandingLaunch {
   /** Replaces the CLI's built-in system prompt, which is about writing code. */
   systemPromptFile: string;
-  /** Where the CLI keeps the notes it writes for later. */
+  /** Where Riffet keeps this member’s memory, scoped to what the conversation can use. */
   memoryDir: string;
   /** MCP server files of the conversation's own directory; the owner's are not loaded. */
   mcpConfigFiles: string[];
@@ -261,8 +261,7 @@ export interface StandingLaunch {
   /** Permission rules allowed without asking, for a conversation nobody answers (the 助理's background runs). */
   allow?: string[];
   /**
-   * For a CLI that reads none of the directory's Claude Code files (Codex), which Claude Code reads itself: what its
-   * `CLAUDE.md` and memory bring into every session, in order (the rules, the owner's profile, the memory index)...
+   * The files supplied to the model for this conversation, in order: member rules, owner profile, and permitted memory indexes.
    */
   instructionFiles: string[];
   /** ...and the folder of the skills the owner added, one `<name>/SKILL.md` each. */

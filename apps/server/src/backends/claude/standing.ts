@@ -8,6 +8,9 @@ import { cliTrustEnabled } from '../shared/cli-trust.js';
 import type { StandingLaunch } from '../types.js';
 import { STANDING_ISOLATION } from './launch.js';
 
+/** A launch-scoped override, including when local or managed settings enable auto memory. */
+export const CLAUDE_MEMBER_MEMORY_ENV = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' } as const;
+
 /** A project member runs in the repository. A shared chat has its own memory outside the member home. */
 function outsideCwd(standing: StandingLaunch, cwd: string): boolean {
   return !samePathSync(dirname(standing.memoryDir), cwd);
@@ -80,23 +83,24 @@ export async function withStandingProbe<T>(standing: StandingLaunch | undefined,
   }
 }
 
-/** The repository supplies CLAUDE.md. Append the member rules and profile, leaving memory to autoMemoryDirectory. */
+/** The member home loads its own rules and local profile through CLAUDE.md. Memory is always supplied explicitly. */
 export async function standingLaunchArgs(standing: StandingLaunch, cwd: string, tempDir: string, disabled: string[]): Promise<string[]> {
   const args = ['--system-prompt-file', standing.systemPromptFile, ...await extensionArgs(standing, memberSkills(standing, cwd), tempDir, disabled)];
-  if (!outsideCwd(standing, cwd)) return args;
+  const outside = outsideCwd(standing, cwd);
   const home = canonicalPathSync(dirname(standing.memoryDir));
   // An explicit opt-out keeps Claude's interactive directory trust prompt.
-  if (!cliTrustEnabled()) args.push('--add-dir', home);
+  if (outside && !cliTrustEnabled()) args.push('--add-dir', home);
   const memory = canonicalPathSync(standing.memoryDir);
   const sections: string[] = [];
   for (const file of standing.instructionFiles) {
     const path = canonicalPathSync(file);
-    if (isWithinPath(memory, path)) continue;
+    if (!outside && !isWithinPath(memory, path)) continue;
     let text: string;
     try { text = readFileSync(file, 'utf8').trim(); } catch { continue; }
     if (!text) continue;
     const heading = isWithinPath(home, path) ? relative(home, path).split(sep).join('/') : basename(file);
-    sections.push(`# ${heading}\n\n${text}`);
+    const clipped = text.length > 20_000 ? `${text.slice(0, 20_000)}\n[…]` : text;
+    sections.push(`# ${heading}\n\n${clipped}`);
   }
   if (sections.length) {
     const appendFile = join(tempDir, 'member-instructions.md');

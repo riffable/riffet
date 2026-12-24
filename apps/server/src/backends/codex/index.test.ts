@@ -29,6 +29,45 @@ describe('prewarm', () => {
     expect(warm.lastParams('turn/start')).toBeDefined();
   });
 
+  it('starts a separate native process for a member when an ordinary thread is warm in the same project', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'riffet-codex-member-warm-'));
+    const systemPromptFile = join(dir, 'prompt.md');
+    const memoryIndex = join(dir, 'MEMORY.md');
+    const h = makeHarness({ onTransport: transport => {
+      transport.setSkills([]);
+      const request = transport.request.bind(transport);
+      vi.spyOn(transport, 'request').mockImplementation((method, ...args) => method === 'skills/extraRoots/set'
+        ? Promise.resolve(undefined) : request(method, ...args));
+    } });
+    try {
+      await writeFile(systemPromptFile, 'Member instructions');
+      await writeFile(memoryIndex, 'MEMBER_INDEX_FOR_THIS_MODEL');
+      await expect.poll(() => h.adapter.prewarm!(h.host, h.project, h.profile, { approval: 'on-request' }).then(result => result.state)).toBe('ready');
+      const ordinary = h.transport!;
+      h.session.agentMemberId = 'member';
+      h.host.standing = { launch: (_project, session) => session?.agentMemberId ? {
+        systemPromptFile, memoryDir: dir, mcpConfigFiles: [], pluginDirs: [], protectedFiles: [dir],
+        instructionFiles: [memoryIndex], skillsDir: join(dir, 'skills'),
+      } : undefined };
+      await h.send('cmd-member');
+      expect(h.factoryCalls).toHaveLength(2);
+      expect(h.factoryCalls[0]?.args).not.toContain('features.memories=false');
+      expect(h.factoryCalls[1]?.args).toEqual(expect.arrayContaining([
+        'features.memories=false', 'memories.use_memories=false', 'memories.generate_memories=false',
+      ]));
+      expect(ordinary.lastParams('turn/start')).toBeUndefined();
+      expect(h.transport!.lastParams('thread/start')).toMatchObject({
+        developerInstructions: expect.stringContaining('MEMBER_INDEX_FOR_THIS_MODEL'),
+        config: {
+          'features.memories': false, 'memories.use_memories': false, 'memories.generate_memories': false,
+        },
+      });
+    } finally {
+      await h.adapter.close(h.host);
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('leaves the warm thread to its page for a conversation with another permission', async () => {
     const h = makeHarness();
     await expect.poll(() => h.adapter.prewarm!(h.host, h.project, h.profile, { approval: 'danger-full-access' }).then(result => result.state)).toBe('ready');

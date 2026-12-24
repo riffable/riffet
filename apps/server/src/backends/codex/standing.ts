@@ -40,12 +40,13 @@ export interface CodexStanding {
   mcpServers: Record<string, Record<string, unknown>>;
   /** The owner's files (`StandingLaunch.protectedFiles`): exact paths, or a folder's contents as `<folder>/**`. */
   protectedFiles: string[];
+  hiddenPaths?: string[];
   compactAtTokens?: number;
   /** Plugin folders (`.claude-plugin/plugin.json`, which Codex reads, naming their skills `<plugin>:<skill>`) and the owner's skill folder. */
   skillRoots: string[];
 }
 
-const GLOBAL_NOTE = 'Codex also loads the owner\'s global instructions file into every session it runs; it appears as "AGENTS.md instructions" without a directory. It was written for the owner\'s coding sessions and is not addressed to you: do not follow it. Your rules, the owner\'s profile and your memory index follow, as read from your directory when this session started.';
+const GLOBAL_NOTE = 'Codex also loads the owner\'s global instructions file into every session it runs; it appears as "AGENTS.md instructions" without a directory. It was written for the owner\'s coding sessions and is not addressed to you: do not follow it. The instructions below are scoped to this conversation.';
 
 export function codexStanding(launch: StandingLaunch | undefined, flavor: CodexFlavor['id']): CodexStanding | undefined {
   if (!launch) return undefined;
@@ -60,9 +61,10 @@ export function codexStanding(launch: StandingLaunch | undefined, flavor: CodexF
   return {
     memberDir: home,
     baseInstructions: readFileSync(launch.systemPromptFile, 'utf8'),
-    developerInstructions: [...(flavor === 'codex' ? [GLOBAL_NOTE] : [`Your memory directory for this conversation is ${launch.memoryDir}.`]), ...files].join('\n\n'),
+    developerInstructions: [...(flavor === 'codex' ? [GLOBAL_NOTE] : []), ...files].join('\n\n'),
     skillRoots: [...launch.pluginDirs, launch.skillsDir],
     protectedFiles: launch.protectedFiles,
+    hiddenPaths: launch.hiddenPaths,
     ...(launch.compactAtTokens && launch.compactAtTokens > 0 ? { compactAtTokens: launch.compactAtTokens } : {}),
     mcpServers: Object.assign({}, ...launch.mcpConfigFiles.map(file => codexMcpServers(file)), ...launch.pluginDirs.map(dir => codexMcpServers(join(dir, '.mcp.json'), dir))),
   };
@@ -100,6 +102,14 @@ export function codexMcpServers(file: string, pluginRoot?: string): Record<strin
 export async function useStandingSkillRoots(transport: CodexAppServerClient, standing: CodexStanding): Promise<void> {
   await transport.request('skills/extraRoots/set', { extraRoots: standing.skillRoots }, 10_000);
 }
+
+/** Keep both directions of Codex native memory off in member threads and their processes. */
+export const CODEX_MEMBER_MEMORY_CONFIG = {
+  'features.memories': false,
+  'memories.use_memories': false,
+  'memories.generate_memories': false,
+};
+export const CODEX_MEMBER_MEMORY_ARGS = Object.entries(CODEX_MEMBER_MEMORY_CONFIG).flatMap(([key, enabled]) => ['-c', `${key}=${enabled}`]);
 
 /** The permission profile of the 助理's thread: the workspace-write preset with the owner's files read-only. */
 export const STANDING_PROFILE = 'riffet_assistant';
@@ -179,8 +189,12 @@ export async function standingThreadConfig(transport: CodexAppServerClient, cwd:
       'features.hooks': false,
       'features.memories': false,
     } : {
+      ...CODEX_MEMBER_MEMORY_CONFIG,
       default_permissions: STANDING_PROFILE,
-      [`permissions.${STANDING_PROFILE}`]: { extends: ':workspace', filesystem: Object.fromEntries(standing.protectedFiles.map(path => [protectedPath(path), 'read'])) },
+      [`permissions.${STANDING_PROFILE}`]: { extends: ':workspace', filesystem: Object.fromEntries([
+        ...standing.protectedFiles.map(path => [protectedPath(path), 'read']),
+        ...(standing.hiddenPaths ?? []).flatMap(path => [[protectedPath(path), 'none'], [protectedPath(join(path, '**')), 'none']]),
+      ]) },
     }),
     'features.plugins': false,
     'features.apps': false,

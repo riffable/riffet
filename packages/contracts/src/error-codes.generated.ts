@@ -513,6 +513,8 @@ const targets: Readonly<Record<string, ErrorRecoveryTarget | undefined>> = {
   MEMBER_CALL_FORBIDDEN: undefined,
   MEMBER_NOT_FOUND: undefined,
   MEMBER_PROJECT_MISMATCH: undefined,
+  MEMORY_BATCH_CLOSED: undefined,
+  MEMORY_BATCH_STALE: undefined,
   MEMORY_NOT_FOUND: undefined,
   MERGE_CONFLICT: undefined,
   MERGE_IN_PROGRESS: undefined,

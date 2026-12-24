@@ -1,7 +1,7 @@
 import { captureTranscriptFile, inheritedBytes } from '../shared/transcript-file.js';
 import { contextTranscriptRows } from '../shared/context-transcript.js';
 import { queryDirectory } from '../shared/query-directory.js';
-import { withStandingProbe } from './standing.js';
+import { CLAUDE_MEMBER_MEMORY_ENV, withStandingProbe } from './standing.js';
 import { extensionsOffNames } from '../../extension-toggles.js';
 import { probeClaudeLoadedExtensions } from './loaded-extensions.js';
 import { CLAUDE_EXTENSION_LAYOUT } from './extensions-layout.js';
@@ -194,7 +194,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     list: (host, profile, options) => this.listExternalSessions(host, profile, options),
     holder: (host, profile, id) => this.externalHolder(host, profile, id),
     terminalLaunch: (host, session, project, profile) => this.terminalLaunch(host, session, project, profile),
-    resumeCommand: (session, profile) => this.resumeCommand(session, profile),
+    resumeCommand: (session, profile, project) => this.resumeCommand(session, profile, project),
     follow: (host, session, profile) => this.followExternal(host, session, profile),
   };
   readonly stored: NativeDriverStored = {
@@ -295,7 +295,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     return (await claudeHolders(configDirOf(profile), paneProcesses ? { paneProcesses } : undefined)).get(nativeSessionId);
   }
 
-  private async terminalLaunch(_host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<{ spec: NativePtyLaunchSpec }> {
+  private async terminalLaunch(host: NativeBackendHost, session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<{ spec: NativePtyLaunchSpec }> {
     const configDir = configDirOf(profile);
     const id = session.nativeSessionId;
     if (!id || !await findClaudeTranscript(configDir, id)) throw new AppError('CLAUDE_SESSION_NOT_FOUND', 'The saved Claude session could not be found in this profile', 404);
@@ -304,18 +304,19 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     const { RIFFET_CLAUDE_API_KEY: _helperKey, ANTHROPIC_AUTH_TOKEN: _a, ANTHROPIC_API_KEY: _b, CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR: _c, ...provider } = providerEnv(profile);
     const { credential } = launchSource(profile.config);
     const secretEnv = credential?.kind === 'static' ? { [provider.ANTHROPIC_BASE_URL ? 'ANTHROPIC_AUTH_TOKEN' : 'ANTHROPIC_API_KEY']: credential.key } : undefined;
-    return { spec: { command: executableOf(profile), args: ['--resume', id], env: { ...profileEnv(profile), ...provider }, ...(secretEnv ? { secretEnv } : {}), cwd: project.cwd, title: 'Claude Agent' } };
+    return { spec: { command: executableOf(profile), args: ['--resume', id], env: { ...profileEnv(profile), ...provider, ...(host.standing?.launch(project, session) ? CLAUDE_MEMBER_MEMORY_ENV : {}) }, ...(secretEnv ? { secretEnv } : {}), cwd: project.cwd, title: 'Claude Agent' } };
   }
 
-  private resumeCommand(session: Session, profile: NativeBackendProfileConfig): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
+  private resumeCommand(session: Session, profile: NativeBackendProfileConfig, project: Project): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
     if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
     // The name the reader would type; the launch resolves it to a path only because the daemon's PATH may lack it.
     const command = string(profile.config.executable)?.trim() || process.env.CLAUDE_CLI?.trim() || 'claude';
     const configDir = string(profile.config.configDir)?.trim();
     const { ANTHROPIC_BASE_URL: endpoint, ANTHROPIC_CUSTOM_HEADERS: headers } = providerEnv(profile);
+    const member = session.agentMemberId || project.agentMemberId || project.system === 'assistant';
     return {
       argv: [command, '--resume', session.nativeSessionId],
-      env: { ...(configDir ? { CLAUDE_CONFIG_DIR: resolve(configDir) } : {}), ...(endpoint ? { ANTHROPIC_BASE_URL: endpoint } : {}) },
+      env: { ...(member ? CLAUDE_MEMBER_MEMORY_ENV : {}), ...(configDir ? { CLAUDE_CONFIG_DIR: resolve(configDir) } : {}), ...(endpoint ? { ANTHROPIC_BASE_URL: endpoint } : {}) },
       ...(launchSource(profile.config).credential || headers ? { credentialsOmitted: true } : {}),
     };
   }
@@ -842,6 +843,7 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
 
   async prewarm(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig, request: Omit<NativePrewarmRequest, 'project' | 'backendProfileId'>): Promise<NativePrewarmResult> {
     if (this.closing) return { state: 'skipped', reason: 'closing' };
+    if (project.system === 'assistant' || project.agentMemberId) return { state: 'skipped', reason: 'standing_unsupported' };
     // The tools are known once the CLI has its server; until then the key matches no conversation.
     const key = claudeWarmKey(project, profile, { ...request, tools: '?' });
     return await this.warm.request({ key, ...(request.claimId ? { claimId: request.claimId } : {}), ...(request.renewOnly ? { renewOnly: true } : {}) }, start => startClaudeWarm({

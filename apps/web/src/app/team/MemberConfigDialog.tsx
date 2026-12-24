@@ -12,6 +12,7 @@ import {
   type AgentMemberScopeKind,
   type AssistantDelegation,
   type ChannelsState,
+  type MemberMemorySource,
   type ToolGroupId,
 } from '@contracts';
 import { IconBrain, IconDownload, IconFileText, IconSettings2, IconShieldCheck, IconTrash2 } from '@/components/icons';
@@ -32,7 +33,7 @@ import { SettingsGroup, SettingsLinkRow, SettingsRow } from '../settings/Setting
 import { useCatalog, useLists, useStores } from '../state/stores';
 import { botName } from '../settings/channels/shared';
 import { ExportMemberDialog } from './ExportMemberDialog';
-import { MemberMemory } from './MemberMemory';
+import { MemberMemory, type MemberMemoryTarget } from './MemberMemory';
 import { avatarDraftFromMember, avatarInputFromDraft, MemberAvatar, MemberAvatarControls, type MemberAvatarDraft } from './MemberAvatar';
 
 /** A member's settings are its whole setup (docs/TEAM.md §5.2): what runs it, its duties, what it remembers, what it may do. */
@@ -43,8 +44,10 @@ interface Props {
   member: AgentMember | undefined;
   /** The page it opens on; 基础 when unset. */
   initialTab?: MemberConfigTab;
+  memoryTarget?: MemberMemoryTarget;
   projects: ProjectRecord[];
   onClose: () => void;
+  onOpenMemorySource: (source: MemberMemorySource, signal: AbortSignal) => Promise<boolean>;
   onUpdated: (member: AgentMember) => void;
   onDeleted: (memberId: string) => void;
 }
@@ -53,7 +56,7 @@ interface Props {
  * Workspace-sized configuration dialog for a team member (docs/TEAM.md §7.3, patterns.md §1.4 & §2.2):
  * fixed desktop height with a `bg-sidebar` left nav rail (`w-56`) and `SettingsGroup` / `SettingsRow` content.
  */
-export function MemberConfigDialog({ open, member, initialTab, projects, onClose, onUpdated, onDeleted }: Props) {
+export function MemberConfigDialog({ open, member, initialTab, projects, memoryTarget, onClose, onOpenMemorySource, onUpdated, onDeleted }: Props) {
   const { t } = useLingui();
   const backends = useCatalog((state) => state.backends);
   const isolatedBackends = useMemo(() => backends.filter((entry) => isStandingMemberBackend(entry)), [backends]);
@@ -532,11 +535,19 @@ export function MemberConfigDialog({ open, member, initialTab, projects, onClose
               {tab === 'memory' && (
                 <div className="flex flex-col gap-6">
                   <SettingsGroup>
-                    <SettingsRow title={t`记忆整理`} description={t`每晚，以及主对话压缩前`}>
-                      <Switch checked={consolidation} onCheckedChange={setConsolidation} aria-label={t`记忆整理`} />
+                    <SettingsRow title={t`后台整理`} description={t`关闭后，成员仍能在对话中记录记忆。`}>
+                      <Switch checked={consolidation} onCheckedChange={setConsolidation} aria-label={t`后台整理`} />
                     </SettingsRow>
                   </SettingsGroup>
-                  <MemberMemory member={member} note={t`要增加或更正，直接告诉「${displayName}」`} />
+                  <MemberMemory
+                    key={JSON.stringify([member.id, memoryTarget?.projectId, memoryTarget?.name])}
+                    member={member}
+                    target={memoryTarget}
+                    projects={projects}
+                    onOpenSource={async (source, signal) => {
+                      if (await discard.confirm() && !signal.aborted && await onOpenMemorySource(source, signal)) onClose();
+                    }}
+                  />
                 </div>
               )}
 

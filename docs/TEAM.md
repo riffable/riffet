@@ -64,7 +64,7 @@ A member consists of a persisted config plus an isolated directory. Creation req
 | `capabilities` | `AgentMemberCapabilities` | Member-specific permissions (§4.1): `workspace`, `orchestrate`, `delegations`, `workbenchAdmin`, layered over the regular session baseline and bounded by `scope` |
 | `dispatch?` | `'edits' \| 'all'` | Before starting tasks (§4.1): defaults to `edits` when unset |
 | `toolGroups?` | `ToolGroupId[]` | Default session tool groups inherited by the member (linked servers `server:<id>`, paired devices `device:<id>`, plugin tool groups, `riffet.agents`, `riffet.sessions`), applied across member interactive sessions, calls, and background delegations |
-| `memory` | `{ consolidation: boolean }` | Whether to join nightly automatic memory consolidation; enabled by default |
+| `memory` | `{ consolidation: boolean }` | Whether to enable background consolidation; enabled by default |
 | `budget` | `{ dailyRuns: number }` | Maximum background runs in any rolling 24-hour window (shared across follow-up, consolidation, and delegations), bounded by `TEAM_BUDGET` |
 | `pinned?` | `boolean` | Sidebar pin state |
 | `archivedAt?` | `number` | Archive timestamp; stops background triggers and hides from the default list while preserving memory and past sessions |
@@ -120,7 +120,7 @@ System prompts and built-in Riffet skills live in `<stateDir>/team-runtime/` (ou
 When a member is bound to code projects (`scope.kind === 'project'`, such as `Riffet QA` or `SCM Packaging`), the CLI's working directory `cwd` must be the **project directory or a worktree branched from it**, not `<stateDir>/team/<memberId>/`. Two `AGENTS.md` files exist at once:
 
 1. **Repository `AGENTS.md` / `CLAUDE.md`**: Read naturally by the CLI from `cwd`; governs repository architecture, coding conventions, and verification commands.
-2. **Member's own `AGENTS.md` + global `USER.md` + member `<stateDir>/team/<memberId>/memory/MEMORY.md`**: Injected by the server via isolated launch arguments into the system/developer instruction layer, with `autoMemoryDirectory` pointed at `<stateDir>/team/<memberId>/memory/`.
+2. Riffet provides the member instructions, shared profile and eligible memory indexes. See [backend support](guide/member-memory-backends.md).
 
 When launching Claude Code, `--settings` adds the member's `memory/` and `files/` to `permissions.additionalDirectories`, while writes still obey the session's permission mode. Group chats add only that chat's memory directory. Custom skills for project-bound members load separately from `.claude/skills/` under the `member-skills:` command prefix. Setting `RIFFET_CLI_TRUST=0` makes Claude Code prompt for directory trust.
 
@@ -133,12 +133,11 @@ System prompts assemble in three layers (`memberSystemPrompt` in `assistant/home
 
 For `personal` or `global` members (not bound to a specific project), `cwd` defaults to `<stateDir>/team/<memberId>/`, matching the legacy Assistant.
 
-### 3.4 Memory update loop
+### 3.4 Member memory
 
-Memory accumulates naturally during execution; all members share the same mechanism regardless of session style:
+Members read and save topics with `member_memory`. Project topics belong to that project. General notes belong to the member. Stated decisions require a quote from the user. The owner can confirm inferences.
 
-- **In-conversation self-logging**: Each private interactive session writes new conclusions, environment facts, pitfall workarounds, and updated baselines during the turn (explicitly distinguishing `Said` from `Inferred` with source dates), and auto-commits via git 5 seconds after each turn ends.
-- **Nightly and pre-compaction consolidation**: At 04:00 (user timezone) and before any private interactive session compacts, consolidation incrementally reads new messages across all of the member's unarchived private interactive sessions, deduplicates them, and compresses them back under the size cap. Members with no new messages since the last cycle are skipped at zero cost.
+Idle, pre-compaction, nightly and manual checks use the same queue. Failed batches remain pending. Disabling background consolidation leaves foreground saves available. See [memory rules](ASSISTANT.md#54-记忆的规则) and [consolidation](ASSISTANT.md#74-记忆整理).
 
 ## 4. Capability composition, isolation, and collaboration
 
@@ -220,10 +219,16 @@ All member configuration lives in the member settings dialog (`apps/web/src/app/
 
 1. **General**: Avatar and name; agent and model, scope and bound projects, code workspace access (only when project-bound), session mode, daily run limit; bound bots; export and delete.
 2. **Instructions**: Edit the member's `AGENTS.md`, taking effect on next launch. Global `USER.md` is edited under **Settings › Team › About me** and stays read-only across all members.
-3. **Memory**: Consolidation toggle; read-only **About you** and **Notes** lists with per-item forget actions (`team/MemberMemory.tsx`).
+3. **Memory** holds the **Background consolidation** switch, the member scope, the latest run, and the **About you** and **Notes** sections.
 4. **Capabilities**: Orchestration and pre-task dispatch, delegations, workbench admin; skills and tools (combined startup-loaded skills and MCPs, opening the extensions page; messaging other sessions, plugin tool groups, phones, linked servers).
 
 Accessible from **Member settings** in the header and four cards below the composer on the member home (Memory, Instructions, Capabilities, Settings), each opening its corresponding tab. Session info shows only details for that specific session, leaving just **Files** and **Delegations** rows when non-empty.
+
+In the **Memory** tab, the background switch leaves in-conversation memory writes available. The status shows pending messages and whether the member can consolidate now or retry. Open **Consolidation history** to see the run state, processed scope, model and reported token usage when available. An older run without a recorded memory result displays its run state.
+
+Open a topic or a recent change to see available sources. Selecting a source opens its original message in the local member's conversation. Recent change details show the before and after. Use **Confirm memory** to confirm an inference as it is. Expand a recorded member memory read in the conversation to open the current topic, inspect its sources, or correct it. An edit or undo uses the version shown to the user, so a concurrent change can require reloading. **Forget** removes the managed topic. The original conversation, already loaded context, Git history, backups, and memory stored separately by the Agent may still contain the information.
+
+Mac treats the expanded memory management as M-class and uses the Web member settings. iOS and Android keep their existing memory view and generic topic removal through the compatibility API.
 
 ### 5.3 Creation and iteration
 

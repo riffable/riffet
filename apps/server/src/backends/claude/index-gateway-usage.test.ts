@@ -40,27 +40,36 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     await mkdir(memoryDir, { recursive: true });
     await writeFile(rules, 'Member instructions');
     const memoryIndex = join(memoryDir, 'MEMORY.md');
-    await writeFile(memoryIndex, 'Already loaded as memory');
+    await writeFile(memoryIndex, 'Member memory provided by Riffet');
+    const managedProjects = join(privateMemory, 'projects');
+    const projectIndex = join(managedProjects, 'current-project', 'MEMORY.md');
+    await mkdir(join(managedProjects, 'current-project'), { recursive: true });
+    await writeFile(projectIndex, 'Current project memory provided by Riffet');
     h.host.standing = { launch: () => ({
       systemPromptFile: join(state, 'system.md'), memoryDir, skillsDir, mcpConfigFiles: [], pluginDirs: [],
-      protectedFiles: [rules], instructionFiles: [rules, memoryIndex], allow: ['Read'],
-      ...(shared ? { publicStateRoot: state, hiddenPaths: [privateMemory, join(home, 'files')] } : {}),
+      protectedFiles: [rules], instructionFiles: shared ? [rules] : [rules, memoryIndex, projectIndex], allow: ['Read'],
+      hiddenPaths: shared ? [privateMemory, join(home, 'files')] : [managedProjects],
+      ...(shared ? { publicStateRoot: state } : {}),
     }) };
     await h.open();
     const args = h.launches.at(-1)!.args;
     expect(args).not.toContain('--add-dir');
     const settings = await overlay(h);
-    expect(settings.autoMemoryDirectory).toBe(memoryDir);
+    expect(settings.autoMemoryEnabled).toBe(false);
+    expect(settings).not.toHaveProperty('autoMemoryDirectory');
+    expect(settings.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1');
     expect(settings.permissions.additionalDirectories).toEqual(shared ? [memoryDir] : [memoryDir, join(home, 'files')]);
     expect(settings.permissions.allow).toContain('Read');
     expect(settings.permissions.deny).toContain(`Edit(/${rules})`);
     const instructions = await readFile(flagValue(args, '--append-system-prompt-file')!, 'utf8');
     expect(instructions).toContain('Member instructions');
-    expect(instructions).not.toContain('Already loaded as memory');
+    expect(instructions.match(/Member memory provided by Riffet/g) ?? []).toHaveLength(shared ? 0 : 1);
+    expect(instructions.includes('Current project memory provided by Riffet')).toBe(!shared);
     if (shared) {
       expect(settings.permissions.deny).toContain(`Read(/${privateMemory}/**)`);
       expect(args).not.toContain('--plugin-dir');
     } else {
+      expect(settings.permissions.deny).toContain(`Read(/${managedProjects}/**)`);
       const plugin = flagValue(args, '--plugin-dir')!;
       expect(await realpath(join(plugin, 'skills', 'enabled'))).toBe(join(skillsDir, 'enabled'));
       expect(existsSync(join(plugin, 'skills', 'disabled'))).toBe(false);

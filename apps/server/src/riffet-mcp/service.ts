@@ -366,6 +366,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // A member someone called works for its caller (docs/AGENT-CALLS.md §3): it plans and supervises nothing.
     const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false }
       : (session.origin?.kind === 'call' || session.origin?.kind === 'room') ? { ...member.capabilities, orchestrate: false } : member.capabilities;
+    if (toolName === 'member_memory') return isPrivateMemberInteractiveSession(session) || (session.origin?.kind === 'assistant' && session.origin.job === 'consolidate');
     if (toolName === 'run_report' || toolName === 'history_search') return true;
     if (toolName.startsWith('delegation_')) return caps.delegations;
     if (toolName === 'server_status') return caps.workbenchAdmin;
@@ -652,7 +653,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       // A shared chat, a member called by another session, or a room guest seat do not orchestrate.
       const orchestrates = Boolean(member?.capabilities.orchestrate) && !publicChat && session.origin?.kind !== 'call' && session.origin?.kind !== 'room';
       const historyScope = !member ? { kind: 'global' as const }
-        : publicChat ? { kind: 'member' as const, memberId: member.id, ownSessionId: session.id, publicOnly: true as const }
+        : publicChat || session.origin?.kind === 'call' || session.origin?.kind === 'room' || session.origin?.kind === 'council' || session.origin?.kind === 'link' ? { kind: 'member' as const, memberId: member.id, ownSessionId: session.id, publicOnly: true as const }
         : !orchestrates ? { kind: 'member' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'project' ? { kind: 'projects' as const, projectIds: member.scope.projectIds ?? [], memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }
         : member.scope.kind === 'personal' ? { kind: 'work-and-self' as const, memberId: member.id, ...(ownSessionId ? { ownSessionId } : {}) }

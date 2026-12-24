@@ -6,6 +6,7 @@ import type { NativeBackendHost, NativeBackendProfileConfig, NativePtyLaunchSpec
 import { assertSupportedProfile, executableOf, probeAppServer } from './config.js';
 import type { CodexFlavor } from './flavors.js';
 import type { CodexSessionRuntime } from './runtime.js';
+import { CODEX_MEMBER_MEMORY_ARGS } from './standing.js';
 
 export interface TerminalLaunchContext {
   readonly flavor: CodexFlavor;
@@ -30,7 +31,8 @@ export async function terminalLaunch(ctx: TerminalLaunchContext, host: NativeBac
     });
     if (spec) return { spec, keepsRuntime: true };
   }
-  if (ctx.flavor.id === 'traex' && host.standing?.launch(project, session)) {
+  const standing = host.standing?.launch(project, session);
+  if (ctx.flavor.id === 'traex' && standing) {
     throw new AppError('TERMINAL_RESUME_UNSUPPORTED', 'A TRAE member needs its connected Riffet terminal to keep its tools and file permissions.', 409);
   }
   // No shared transport: a standalone CLI owns the thread and the core stops the runtime first.
@@ -41,7 +43,7 @@ export async function terminalLaunch(ctx: TerminalLaunchContext, host: NativeBac
   return {
     spec: {
       command: executableOf(profile, ctx.flavor),
-      args: [...ctx.flavor.args(profile.config), ...codexTrustArgs(project.cwd), '-c', 'check_for_update_on_startup=false', '--cd', project.cwd, 'resume', threadId],
+      args: [...ctx.flavor.args(profile.config), ...codexTrustArgs(project.cwd), '-c', 'check_for_update_on_startup=false', ...(standing ? CODEX_MEMBER_MEMORY_ARGS : []), '--cd', project.cwd, 'resume', threadId],
       env: own,
       ...(Object.keys(secret).length ? { secretEnv: secret } : {}),
       cwd: project.cwd,
@@ -52,7 +54,8 @@ export async function terminalLaunch(ctx: TerminalLaunchContext, host: NativeBac
 
 export function resumeCommand(ctx: TerminalLaunchContext, session: Session, profile: NativeBackendProfileConfig, project: Project): { argv: string[]; env: Record<string, string>; credentialsOmitted?: boolean } {
   if (!session.nativeSessionId) throw new AppError('NATIVE_SESSION_NOT_STARTED', 'This conversation has not started yet', 409);
-  if (ctx.flavor.id === 'traex' && (session.agentMemberId || project.agentMemberId || project.system === 'assistant')) {
+  const member = session.agentMemberId || project.agentMemberId || project.system === 'assistant';
+  if (ctx.flavor.id === 'traex' && member) {
     throw new AppError('TERMINAL_RESUME_UNSUPPORTED', 'Open the member’s terminal in Riffet to keep its tools and file permissions.', 409);
   }
   const command = typeof profile.config.executable === 'string' && profile.config.executable.trim() || ctx.flavor.command;
@@ -61,7 +64,7 @@ export function resumeCommand(ctx: TerminalLaunchContext, session: Session, prof
   // A gateway profile's provider settings carry its credential; the reader's own login is used instead.
   const gateway = ctx.flavor.args(profile.config).length > 0 || Object.keys(ctx.flavor.env(profile.config)).some(name => name !== home);
   return {
-    argv: [command, 'resume', session.nativeSessionId],
+    argv: [command, ...(member ? CODEX_MEMBER_MEMORY_ARGS : []), 'resume', session.nativeSessionId],
     env: configDir ? { [home]: configDir } : {},
     ...(gateway ? { credentialsOmitted: true } : {}),
   };

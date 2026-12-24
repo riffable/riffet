@@ -9,7 +9,7 @@ import { maintainDerivedSearch } from './derived-search.js';
 import { bucketOfRun, lifecycleOf } from './run-lifecycle.js';
 import { isRetiredUnconfirmed, LIFECYCLE_MODEL_SINCE, observedRun, queueReleasedRun, steerRun, unconfirmedRun } from './runs.js';
 import { executionOfLifecycle, type RunLifecycle } from './run-lifecycle.js';
-import { ACTIVE_SESSION_STATES, now, SESSION_SNAPSHOTS_KEPT, type StorePort } from './shared.js';
+import { ACTIVE_SESSION_STATES, MEMBER_MEMORY_TRIM_PREFIX, now, SESSION_SNAPSHOTS_KEPT, type StorePort } from './shared.js';
 import type { RunEvent } from './run-machine.js';
 
 /** Schema v2 cleanup: drop the ACP-only `interactions` table and every non-native conversation with its runs and events. */
@@ -243,6 +243,8 @@ export function memberMainsForTrimming(port: StorePort, nowMs = Date.now()): Arr
       if (consolidatedThrough === undefined && memberId === 'default') {
         consolidatedThrough = port.getSetting<string | undefined>('assistant-consolidated-through', undefined);
       }
+      const checked = port.getSetting<{ memberId: string; at: string } | undefined>(`${MEMBER_MEMORY_TRIM_PREFIX}${session.id}`, undefined);
+      if (checked?.memberId === memberId && (!consolidatedThrough || checked.at > consolidatedThrough)) consolidatedThrough = checked.at;
       if (consolidatedThrough && consolidatedThrough < beforeAt) beforeAt = consolidatedThrough;
     }
     targets.push({ sessionId: session.id, beforeAt });

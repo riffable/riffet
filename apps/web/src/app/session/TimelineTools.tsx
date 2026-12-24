@@ -21,6 +21,7 @@ import { alignmentCached } from './lineDiff';
 import { fileDiffs, type FileDiff } from '../../../../../packages/timeline/src/lineDiff';
 import { Markdown } from './Markdown';
 import { MarkSourceContext } from './marks';
+import { MemberMemoryReadAction } from './MemberMemoryRead';
 import type { TimelineItem } from './model';
 import { RememberedScope, useRemembered } from './rememberedState';
 import { promptFromTranscript, specificSubagentLabel, SubagentContext, useNativeJob, useSubagentRunning, useSubagentTranscript } from './subagents';
@@ -28,7 +29,7 @@ import {
   CodeBlock, compactDuration, compactTokens, Disclosure, FileDiffView, FileDownloadButton,
   pathActionClass, PathRevealButton, PathLink, ToolPathText,
 } from './TimelineBlocks';
-import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, RunPrologueSkipContext, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
+import { activeToolStates, currentToolActivity, describeJobRow, isCommandTitle, memberMemoryReadTarget, RunPrologueSkipContext, stripRoot, taskLabel, toolDiffStats, toolRowPresentation, toolView, type ToolRowPresentation, type ToolView } from './toolView';
 import { useTranscriptResources } from './transcriptResources';
 import { ZoomableImage } from './ImageViewer';
 
@@ -411,7 +412,8 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onReveal
   // even when the backend sent no `subagent` record to identify it by.
   const opensPage = Boolean(subagents && agentCall);
   const contents = toolContents(taskView, t`、`, root, onOpenPath, onRevealPath);
-  const expandable = Boolean(contents || backgroundTask || more);
+  const memory = useMemo(() => view.status === 'completed' ? memberMemoryReadTarget(item.event.data) : undefined, [item.event.data, view.status]);
+  const expandable = Boolean(contents || memory || backgroundTask || more);
   const rowTitle = agentCall ? title : <ToolVerbLabel verb={effectivePresentation.verb} />;
   const rowDetail = agentCall
     ? specificSubagentLabel(str(subagent?.type) ?? subagentTranscript?.subagentType)
@@ -443,6 +445,7 @@ const RegularToolRow = memo(function RegularToolRow({ item, onOpenPath, onReveal
         <BackgroundTaskMetadata activity={activity} fallbackStart={item.event.createdAt} />
       </>}
       {contents}
+      {memory && <MemberMemoryReadAction event={item.event} target={memory} />}
       {more}
     </Disclosure>
   );
@@ -476,6 +479,7 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
         const subView = views[idx]!;
         const running = activeToolStates.has(subView.status);
         const body = toolContents(subView, t`、`, root, onOpenPath, onRevealPath);
+        const memory = subView.status === 'completed' ? memberMemoryReadTarget(subItem.event.data) : undefined;
         const subMore = moreOf?.(subItem);
         return (
           <RememberedScope.Provider key={subItem.key} value={subItem.key}>
@@ -487,6 +491,7 @@ function MergedToolBody({ items, views, onOpenPath, onRevealPath, root, moreOf }
                   {subView.status === 'failed' && <RowOutcome failed />}
                 </div>
                 {body}
+                {memory && <MemberMemoryReadAction event={subItem.event} target={memory} />}
                 {subMore}
               </div>
             </MarkSourceContext.Provider>

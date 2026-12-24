@@ -2541,6 +2541,10 @@ msgstr "View full log"
 msgid "查看引用时的记录"
 msgstr "View captured messages"
 
+#: src/app/session/MemberMemoryRead.tsx
+msgid "查看当前记忆"
+msgstr "View current memory"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "查看摘要"
 msgstr "View summary"

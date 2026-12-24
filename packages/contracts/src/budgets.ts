@@ -359,8 +359,15 @@ export const ASSISTANT_BUDGET = {
   keptRuns: 200,
   /** Notes waiting for the main conversation; past it the oldest is dropped. */
   pendingNotices: 20,
-  /** Characters of the main conversation a memory consolidation is handed; past it the newest are kept. */
+  /** Characters of source material per memory consolidation run. */
   consolidationChars: 40_000,
+  consolidationFragmentChars: 2_000,
+  consolidationTitleChars: 180,
+  consolidationIdleChars: 2_000,
+  consolidationIdleMs: 30 * 60_000,
+  consolidationRetries: 3,
+  consolidationRetryMs: 60 * 60_000,
+  consolidationHistoryPage: 50,
   /** Delegations open at once. */
   delegations: 50,
   /** The shortest gap between two checks of a watched source. */
@@ -660,7 +667,7 @@ export const STORAGE_BUDGET = {
   archivedTrimDays: 30,
   /** Unarchived inactive conversations older than this (days) also become eligible for cold tool text output trimming. */
   inactiveTrimDays: 90,
-  /** Active personal-assistant main conversation turns older than this (days), and past consolidation when enabled, are eligible for cold tool output trimming. */
+  /** Age limit (days) for cold tool output trimming in idle member conversations, also bounded by recorded consolidation coverage. */
   assistantTrimDays: 14,
   /** Bytes kept at the head and tail (combined) when trimming an oversized archived/inactive tool output blob. */
   archivedTrimKeepBytes: 32 * KIB,
@@ -1422,6 +1429,13 @@ export const GIT_READ_BUDGET = {
 
 /** Team members and shared owner profile limits (docs/TEAM.md §8.2). */
 export const TEAM_BUDGET = {
+  memoryChanges: 100,
+  memoryEditChars: 20_000,
+  memoryChangeBatch: 12,
+  memorySources: 20,
+  memoryTopics: 200,
+  memoryIndexLines: 150,
+  memorySearchResults: 8,
   /** Maximum active (non-archived) members per server. */
   maxMembers: 24,
   /** Soft/enforced character cap on the cross-member global USER.md profile. */

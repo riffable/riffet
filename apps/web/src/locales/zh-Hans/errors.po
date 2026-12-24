@@ -2564,6 +2564,16 @@ msgstr "该团队成员只能在自己负责的项目中工作"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_BATCH_CLOSED"
+msgstr "本次记忆整理已结束"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_BATCH_STALE"
+msgstr "记忆或原会话已更改，请重新整理"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.MEMORY_NOT_FOUND"
 msgstr "找不到这条记忆"
 

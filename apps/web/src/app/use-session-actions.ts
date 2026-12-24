@@ -236,25 +236,38 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   }, [upsertSession, lists, ui, selectSession, nav, loadBootstrap, t]);
 
   const findSession = useCallback((id: string) => sessions.find((item) => item.id === id), [sessions]);
-  const openResolvedSession = useCallback((target: Session, options?: { recordReturn?: boolean; split?: boolean; fromPaneId?: string }) => {
-    if (options?.split && workspace.openSession(target.id, { split: true, ...(options.fromPaneId ? { fromPaneId: options.fromPaneId } : {}) })) {
+  const openResolvedSession = useCallback((target: Session, options?: { recordReturn?: boolean; split?: boolean; fromPaneId?: string; focus?: MessageFocus }) => {
+    if (!options?.focus && options?.split && workspace.openSession(target.id, { split: true, ...(options.fromPaneId ? { fromPaneId: options.fromPaneId } : {}) })) {
       ui.setMobileSidebar(false);
-      return;
+      return Promise.resolve(true);
     }
-    void selectSession(target, 'push', undefined, options);
+    return selectSession(target, 'push', options?.focus, options);
   }, [workspace, ui, selectSession]);
-  const openSessionById = useCallback((id: string, options?: { recordReturn?: boolean; split?: boolean; fromPaneId?: string }) => {
+  const openSessionById = useCallback(async (id: string, options?: {
+    recordReturn?: boolean; split?: boolean; fromPaneId?: string; focus?: MessageFocus;
+    signal?: AbortSignal; accepts?: (session: Session) => boolean;
+  }) => {
+    const open = (target: Session) => {
+      if (options?.signal?.aborted) return false;
+      if (options?.accepts && !options.accepts(target)) {
+        toast.info(t`原消息已不可用`);
+        return false;
+      }
+      return openResolvedSession(target, options);
+    };
     const target = lists.get().sessions.find((item) => item.id === id);
-    if (target) { openResolvedSession(target, options); return; }
+    if (target) return open(target);
     const intent = nav.beginNavigationIntent();
-    void loadBootstrap().then(() => {
-      if (intent !== nav.getNavigationRevision()) return;
+    try {
+      await loadBootstrap();
+      if (options?.signal?.aborted || intent !== nav.getNavigationRevision()) return false;
       const found = lists.get().sessions.find((item) => item.id === id);
-      if (found) openResolvedSession(found, options);
-      else toast.info(t`该会话已不存在`);
-    }).catch((error) => {
-      if (intent === nav.getNavigationRevision()) toast.error(errorMessage(error, t`无法刷新会话列表`));
-    });
+      if (found) return open(found);
+      toast.info(t`该会话已不存在`);
+    } catch (error) {
+      if (!options?.signal?.aborted && intent === nav.getNavigationRevision()) toast.error(errorMessage(error, t`无法刷新会话列表`));
+    }
+    return false;
   }, [lists, nav, openResolvedSession, loadBootstrap, t]);
 
   /** An imported conversation may have created its project, so the lists reload before it opens. */

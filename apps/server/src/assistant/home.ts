@@ -282,7 +282,7 @@ const MEMORY_SCANNED = 2000;
 export function readAssistantMemory(cwd: string, globalUserFile?: string): AssistantMemory {
   let updatedAt = '';
   const stamp = (path: string): string | undefined => {
-    try { const stat = lstatSync(path); return stat.isFile() ? stat.mtime.toISOString() : undefined; } catch { return undefined; }
+    try { const stat = lstatSync(path); return stat.isFile() && stat.nlink === 1 ? stat.mtime.toISOString() : undefined; } catch { return undefined; }
   };
   const file = (path: string, modifiedAt = stamp(path)): { text: string; modifiedAt: string } | undefined => {
     if (!modifiedAt) return undefined;
@@ -308,20 +308,6 @@ export function readAssistantMemory(cwd: string, globalUserFile?: string): Assis
   const profilePath = globalUserFile && existsSync(globalUserFile) ? globalUserFile : join(cwd, USER_FILE);
   return { profile: file(profilePath)?.text ?? '', index: own ? file(join(dir, MEMORY_INDEX))?.text ?? '' : '', entries, ...(updatedAt ? { updatedAt } : {}) };
 }
-/**
- * The owner removes one topic file of the 助理's memory. Only a regular Markdown file beside the index, named as
- * `readAssistantMemory` lists it; the removal is committed at once, so the history can bring it back.
- */
-export async function forgetAssistantMemory(cwd: string, name: string): Promise<void> {
-  const dir = join(cwd, MEMORY_DIR);
-  const valid = /^[^/\\\0]+\.md$/.test(name) && name !== MEMORY_INDEX && !name.startsWith('.');
-  let file = false;
-  try { file = valid && lstatSync(dir).isDirectory() && lstatSync(join(dir, name)).isFile(); } catch { file = false; }
-  if (!file) throw Object.assign(new Error('No such memory'), { code: 'MEMORY_NOT_FOUND' });
-  rmSync(join(dir, name));
-  await commitAssistantHome(cwd);
-}
-
 /** Where the 助理 leaves what it made for the owner: drafts, research, exports (docs/ASSISTANT.md §3.2). */
 export const FILES_DIR = 'files';
 const LISTED_FILES = 200;

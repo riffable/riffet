@@ -1,6 +1,6 @@
 import { isPublicSession } from '../session-audience.js';
 import { boardTools } from './assistant-tools.js';
-import { ASSISTANT_QUERY_BUDGET, TEAM_BUDGET, type AgentMember, type AssistantChoice, type AssistantDelegation, type Automation, type NativeBackendCatalogEntry, type NativeBackendId, type NativeInteraction, type NativeStatus, type Project, type Session, type WorkItem, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import { ASSISTANT_QUERY_BUDGET, TEAM_BUDGET, type MemoryReport, type AgentMember, type AssistantChoice, type AssistantDelegation, type Automation, type NativeBackendCatalogEntry, type NativeBackendId, type NativeInteraction, type NativeStatus, type Project, type Session, type WorkItem, type WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { isRunningSession, needsYou } from '../../../../packages/contracts/src/session-attention.js';
 import { AppError } from '../errors.js';
 import { servingKey } from '../journal/ingest.js';
@@ -94,7 +94,8 @@ export interface ToolContext {
 /** Background runs and delegations (docs/ASSISTANT.md §7, docs/TEAM.md), given by `app.ts`. */
 export interface AssistantWork {
   /** `run_report`: how the run calling it ended. */
-  report(sessionId: string, outcome: 'silent' | 'tell' | 'ask', text: string | undefined): { outcome: string };
+  report(sessionId: string, outcome: 'silent' | 'tell' | 'ask', text: string | undefined, memory?: MemoryReport): { outcome: string };
+  memory?(sessionId: string, args: Args): Record<string, unknown>;
   /** The task a supervision run is about, when [sessionId] is one. */
   boundWorkItem?(sessionId: string): string | undefined;
   supervised(sessionId: string): { workItemId: string; runId: string } | undefined;
@@ -354,7 +355,7 @@ export class AssistantBoard {
   }
 
   private historySessionAllowed(session: Pick<Session, 'id' | 'projectId' | 'agentMemberId' | 'origin'>, project: Pick<Project, 'id' | 'system' | 'agentMemberId'> | undefined, scope: HistoryScope): boolean {
-    if (scope.kind === 'global') return true;
+    if (scope.kind === 'global') return !isPublicSession(session);
     // A conversation in a shared chat is read by itself only: nothing of the owner's other conversations reaches it, and its content reaches no other.
     if (isPublicSession(session) || ('publicOnly' in scope && scope.publicOnly)) return session.id === scope.ownSessionId;
     if (this.sessionBelongsToMember(session, project, scope.memberId)) return true;
@@ -600,11 +601,16 @@ export class AssistantBoard {
         this.deps.workItems.addComment(item.id, args.text);
         return { commented: item.number };
       }
+      case 'member_memory': {
+        const work = this.work();
+        if (!context || !work.memory) throw invalid('Member memory requires a member session');
+        return work.memory(context.sessionId, args);
+      }
       case 'run_report': {
         if (!context) throw invalid('run_report needs its conversation');
         const outcome = args.outcome;
         if (outcome !== 'silent' && outcome !== 'tell' && outcome !== 'ask') throw invalid('outcome must be silent, tell or ask');
-        const reported = this.work().report(context.sessionId, outcome, optionalText(args, 'text'));
+        const reported = this.work().report(context.sessionId, outcome, optionalText(args, 'text'), args.memory as MemoryReport | undefined);
         return { reported: reported.outcome, next: 'End your turn.' };
       }
       case 'task_continue': return this.continueTask(args, context);

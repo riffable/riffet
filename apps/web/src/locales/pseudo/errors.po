@@ -2564,6 +2564,16 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_BATCH_CLOSED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
+msgid "error.MEMORY_BATCH_STALE"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/sessions.json
 msgid "error.MEMORY_NOT_FOUND"
 msgstr ""
 

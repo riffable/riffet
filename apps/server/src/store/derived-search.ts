@@ -131,6 +131,14 @@ export function indexedCandidatesForMark(port: StorePort, sessionId: string, inc
     .all(sessionId, includeTools ? 1 : 0) as Array<{ messageId: string; kind: IndexedMessageRow['kind']; text: string }>;
 }
 
+/** Conversation history that predates the journal, read independently of the search index's rowids. */
+export function* indexedMessageSources(port: StorePort, sessionId: string, messageId?: string): Generator<{ messageId: string; at: string; kind: 'user' | 'assistant'; text: string }> {
+  const filter = messageId === undefined ? '' : ' AND message_id=?';
+  yield* port.derivedSql(`SELECT message_id AS messageId,kind,text,at FROM message_index
+    WHERE session_id=? AND kind IN ('user','assistant') AND text<>''${filter} ORDER BY at,message_id`)
+    .iterate(sessionId, ...(messageId === undefined ? [] : [messageId])) as Iterable<{ messageId: string; at: string; kind: 'user' | 'assistant'; text: string }>;
+}
+
 /** Every indexed user and assistant message of a conversation, oldest first, with its tool calls when `tools` is set. */
 export function indexedMessages(port: StorePort, sessionId: string, options: { tools?: boolean } = {}): Array<{ kind: 'user' | 'assistant' | 'tool'; text: string; at: string }> {
   return port.derivedSql(`SELECT kind,text,at FROM message_index WHERE session_id=? AND kind IN (${options.tools ? "'user','assistant','tool'" : "'user','assistant'"}) AND text<>'' ORDER BY at, rowid`).all(sessionId) as Array<{ kind: 'user' | 'assistant' | 'tool'; text: string; at: string }>;

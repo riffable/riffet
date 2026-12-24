@@ -87,6 +87,7 @@ import { isStandingMemberBackend, memberChoice, sortTeamMembers, withAssistantDe
 import { CreateMemberDialog } from './team/CreateMemberDialog';
 import { ImportMemberDialog } from './team/ImportMemberDialog';
 import { MemberConfigDialog, type MemberConfigTab } from './team/MemberConfigDialog';
+import type { MemberMemoryTarget } from './team/MemberMemory';
 import { InboxAlertDock } from './work-items/InboxAlertDock';
 import { confirmDialog } from '@/lib/dialogs';
 const StatsPage = lazy(() => import('./stats/StatsPage').then((module) => ({ default: module.StatsPage })));
@@ -287,8 +288,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const [createMemberOpen, setCreateMemberOpen] = useState(nav.initialMemberDialog?.kind === 'create');
   const [importMemberFile, setImportMemberFile] = useState<File>();
   const [editingMemberId, setEditingMemberId] = useState(nav.initialMemberDialog?.kind === 'settings' ? nav.initialMemberDialog.id : undefined);
-  const [editingMemberTab, setEditingMemberTab] = useState<MemberConfigTab>();
-  const openMemberConfig = (memberId: string, tab?: MemberConfigTab) => { setEditingMemberTab(tab); setEditingMemberId(memberId); };
+  const [editingMemberView, setEditingMemberView] = useState<{ tab?: MemberConfigTab; memoryTarget?: MemberMemoryTarget }>();
+  const openMemberConfig = (memberId: string, tab?: MemberConfigTab, memoryTarget?: MemberMemoryTarget) => {
+    setEditingMemberView({ tab, memoryTarget });
+    setEditingMemberId(memberId);
+  };
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);
   const [customPanelChrome, setCustomPanelChrome] = useState<PanelChrome>();
   const isModelChatSession = Boolean(
@@ -1502,8 +1506,18 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <MemberConfigDialog
         open={Boolean(editingMember)}
         member={editingMember}
-        initialTab={editingMemberTab}
+        initialTab={editingMemberView?.tab}
+        memoryTarget={editingMemberView?.memoryTarget}
         projects={projects}
+        onOpenMemorySource={(source, signal) => openSessionById(source.sessionId, {
+          focus: { messageId: source.messageId, runId: source.runId },
+          signal,
+          accepts: (target) => !serverOfObject(target.id)
+            && nav.resolveSelection(target).memberId === editingMember?.id
+            && (!source.projectId || target.projectId === source.projectId)
+            && !target.archivedAt && target.state !== 'archived'
+            && !(target.origin?.kind === 'channel' && target.origin.channel?.audience === 'public'),
+        })}
         onClose={() => setEditingMemberId(undefined)}
         onUpdated={(updated) => lists.upsertTeamMember(updated)}
         onDeleted={(id) => {

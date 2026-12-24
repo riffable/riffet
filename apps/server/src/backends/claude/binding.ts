@@ -12,6 +12,7 @@ import type { ClaudeSurfaceReader } from './surface.js';
 import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { type ClaudeHookState, type ClaudeSignal, type Transition } from './session-state.js';
 import { string, executableOf, runHelp, CLAUDE_CLI_VERSIONS, CLAUDE_PERMISSIONS, apiKeyHelper, configDirOf, profileEnv, canUnwindLocalOverlay, inspectSavedTerminal, type ClaudeScreenState, permissionArgs, claudeAvailability } from './launch.js';
+import { CLAUDE_MEMBER_MEMORY_ENV } from './standing.js';
 import { ClaudeHookOverlay } from './hook-overlay.js';
 import { ClaudeInteractions } from './interactions.js';
 import { LaunchCrashGuard } from './launch-guard.js';
@@ -351,6 +352,7 @@ export class ClaudeTerminalBinding {
     // conversation, so it is put in the environment only where there is no descriptor to read.
     const env = {
       ...profileEnv(this.profile),
+      ...(standing ? CLAUDE_MEMBER_MEMORY_ENV : {}),
       ...(this.deps.bridge.descriptorPath ? {} : { RIFFET_CLAUDE_HOOK_URL: this.deps.overlay.hookUrl!, RIFFET_CLAUDE_HOOK_TOKEN: this.deps.overlay.hookToken! }),
     };
     const previousFile = oldTranscript ? await captureTranscriptFile(oldTranscript) : undefined;

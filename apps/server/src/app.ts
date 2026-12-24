@@ -103,6 +103,7 @@ import { WEBHOOK_ROUTE, WebhookEndpoints, webhooksRead } from './assistant/webho
 import { createAssistantWorkbenchQueries, workbenchReads } from './assistant/workbench-queries.js';
 import { assistantEventsRead } from './assistant/plugin-events.js';
 import { syncPluginPacks } from './assistant/plugin-packs.js';
+import { MemberMemoryService } from './assistant/member-memory.js';
 import { Consolidation } from './assistant/consolidation.js';
 import { briefLanguage } from './orchestration/brief.js';
 import { nextCronTime, parseCron } from './orchestration/cron.js';
@@ -591,6 +592,8 @@ export async function createApp(options: AppOptions = {}) {
     onMemberDeleted:id=>{
       assistantDelegationsRef?.endForMember(id,'owner');
       assistantRuns?.clearPending(id);
+      consolidation?.removeMember(id);
+      memberMemory.clear(id);
       if(settings.getSettings().workItems?.supervisor===id)settings.setSettings({workItems:{supervisor:null}});
     },
     isDevicePaired:deviceId=>Boolean(auth.device(deviceId)),
@@ -605,6 +608,7 @@ export async function createApp(options: AppOptions = {}) {
     ownerLocale,
   });
   teamRef=team;
+  const memberMemory=new MemberMemoryService(store,team,stateDir);
   const assistantStanding=new AssistantStanding({store,team:()=>team,
     compacting:sessionId=>consolidation?.compacting(sessionId)});
   const conversationRules=new ConversationRulesService({store,settings,resolveProfile:session=>{
@@ -863,7 +867,7 @@ export async function createApp(options: AppOptions = {}) {
     const member=team.resolveFor(project,session);
     const allowed=Boolean(member && !member.archivedAt && member.capabilities.workbenchAdmin);
     if(allowed) workbenchAppearance.bind(request,run);
-  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,restartMemberSessions,restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,mediaHub,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
+  },assistantDelegations:()=>assistantDelegationsRef,assistantRuns:()=>assistantRuns,consolidation:()=>consolidation,memberMemory,restartMemberSessions,restartWhenRested:id=>reclaimerRef?.restartWhenRested(id),workItems,questions,pluginApprovals,council,channels,stateDir,contextReferences,store,auth,settings,taskWorkspaces,themes,owner,terminal,workspace,git,sessionLock,nativeBackends,plugins,diagrams,tasks,dispatch,orchestration,titles,riffetMcp,devices,mediaHub,adb,notices,streams,monitor,sessionCommands,allowOutsideRead,effectiveSettings,clientAccess:(request:FastifyRequest)=>{const {secure,granted}=accessOf(request);return {secure,capabilities:[...granted]};},recordSecurity,securityAudit,tlsFingerprint:serverTls.fingerprint,renameNative,readNativeInput,nativeRuns,externalSessions,terminalHolds,sweepColdTimeline:()=>timeline.sweepCold(),recordAuxiliaryCall};
   registerAuthRoutes(app,deps);
   registerBackendRoutes(app,deps);
   // `serverId` stays across restarts (pushes name it as `server`); `instanceId` is this process.
@@ -1072,12 +1076,22 @@ export async function createApp(options: AppOptions = {}) {
     markStuck:(workItemId,note)=>workItems.markStuck(workItemId,note),
     notice:(sessionId,body)=>{addingForRun=true;try{notices.add({sessionId,body,source:'agent'});}finally{addingForRun=false;}},
     push:(sessionId,body,key)=>push.notice(sessionId,body,key),
+    renderMemory:batch=>{
+      if(!consolidation)throw new AppError('SERVICE_STARTING','Memory consolidation is starting',503);
+      return consolidation.render(batch);
+    },
+    completeMemory:(run,report)=>{
+      const batch=run.memoryBatch;
+      if(!batch||!consolidation?.validate(batch))throw new AppError('MEMORY_BATCH_STALE','Memory sources or settings changed',409);
+      memberMemory.applyReport(run,report,(source,quote)=>consolidation!.quoted(source,quote));
+      consolidation.confirm(batch);
+    },
     wanted:run=>{
       const owner=run.memberId;
       const member=owner?team.find(owner):undefined;
       if(!member||member.archivedAt)return false;
       if(run.job==='supervise')return Boolean(run.subject&&supervision?.wanted(run.subject,run.key));
-      if(run.job==='consolidate')return memberConsolidationEnabled(member.id);
+      if(run.job==='consolidate')return Boolean(run.memoryBatch&&consolidation?.validate(run.memoryBatch));
       if(!member.capabilities.delegations)return false;
       try{return Boolean(run.subject&&assistantDelegationsRef?.wantsRun(run.subject,run.key));}catch{return false;}
     }});
@@ -1094,7 +1108,7 @@ export async function createApp(options: AppOptions = {}) {
     void push.notice(notice.sessionId,[notice.title,notice.body].filter(Boolean).join(' · '),`notice-${notice.id}`).catch(()=>undefined);
   });
   assistantRuns=runs;
-  const queue=(job:'supervise'|'consolidate'|'delegation',key:string,brief:Record<string,string|number>,subject:string|undefined,memberId:string)=>{const before=runs.has(key);return runs.enqueue(job,key,brief,subject,memberId).state==='queued'&&!before;};
+  const queue=(job:'supervise'|'delegation',key:string,brief:Record<string,string|number>,subject:string|undefined,memberId:string)=>{const before=runs.has(key);return runs.enqueue(job,key,brief,subject,memberId).state==='queued'&&!before;};
   const memberDelegationState=(memberId:string):'active'|'paused'|'deleted'=>{
     const member=team.find(memberId);
     if(!member)return 'deleted';
@@ -1123,14 +1137,22 @@ export async function createApp(options: AppOptions = {}) {
     }});
   assistantDelegationsRef=delegations;
   consolidation=new Consolidation({store,
-    targets:()=>team.list().flatMap(member=>{
-      const sessionIds=team.privateSessions(member.id).map(session=>session.id);
-      if(!sessionIds.length)return [];
-      return [{memberId:member.id,cwd:team.memberDir(member.id),userFile:globalUserProfilePath(stateDir),sessionIds,enabled:memberConsolidationEnabled(member.id)}];
+    targets:memberId=>team.list().filter(member=>!memberId||member.id===memberId).map(member=>{
+      const sessionIds=team.privateSessions(member.id,'all')
+        .filter(session=>{
+          const project=store.findProject(session.projectId);
+          return Boolean(project&&team.allowsMemoryProject(member,project)&&team.resolveFor(project,session)?.id===member.id);
+        })
+        .map(session=>session.id);
+      return {memberId:member.id,cwd:team.memberDir(member.id),userFile:globalUserProfilePath(stateDir),sessionIds,enabled:memberConsolidationEnabled(member.id)};
     }),
     timeZone:ownerZone,
     locale:ownerLocale,
-    enqueue:(key,brief,memberId)=>queue('consolidate',key,brief,undefined,memberId),has:key=>runs.has(key),
+    enqueue:(batch,{messages:_messages,...brief},attempt)=>{runs.enqueue('consolidate',`consolidate:${batch.id}`,brief,undefined,batch.memberId,{batch,attempt});},
+    latest:id=>runs.latestConsolidation(id),
+    atLimit:id=>runs.atLimit(id),
+    revision:id=>memberMemory.revision(id),
+    withdrawn:(memberId,sessionId,messageId)=>memberMemory.withdrawn(memberId,{sessionId,messageId}),
     keepAlive:async sessionId=>{
       const session=store.getSession(sessionId);
       if(!session.backendProfileId)return;
@@ -1155,7 +1177,12 @@ export async function createApp(options: AppOptions = {}) {
     agentLabel:backendId=>(backendId&&isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined)??backendId??'Agent',
     locale:ownerLocale});
   assistantWork={
-    report:(sessionId,outcome,text)=>runs.report(sessionId,outcome,text) as {outcome:string},
+    report:(sessionId,outcome,text,memory)=>runs.report(sessionId,outcome,text,undefined,memory) as {outcome:string},
+    memory:(sessionId,args)=>{
+      const run=runs.bySession(sessionId);
+      if(run?.memoryBatch&&!consolidation?.validate(run.memoryBatch))throw new AppError('MEMORY_BATCH_STALE','Memory sources or settings changed',409);
+      return memberMemory.tool(sessionId,args,run);
+    },
     boundWorkItem:sessionId=>{
       const run=runs.bySession(sessionId);
       if(run?.job==='supervise') return run.subject;
@@ -1220,6 +1247,6 @@ export async function createApp(options: AppOptions = {}) {
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }
   });
-  return {app,profile,workflows,cacheRegistry,links,registeredRoutes,workItems,pluginApprovals,team,assistant:assistantRef,assistantRuns:runs,assistantDelegations:delegations,channels,contextReferences,store,auth,riffetMcp,devices,push,notices,terminal,nativeBackends,plugins,tasks,dispatch,orchestration,workspace,git,settings,taskWorkspaces,themes,stateDir,timeline,ingest,quickChats};
+  return {app,profile,workflows,cacheRegistry,links,registeredRoutes,workItems,pluginApprovals,team,assistant:assistantRef,assistantRuns:runs,assistantDelegations:delegations,consolidation,channels,contextReferences,store,auth,riffetMcp,devices,push,notices,terminal,nativeBackends,plugins,tasks,dispatch,orchestration,workspace,git,settings,taskWorkspaces,themes,stateDir,timeline,ingest,quickChats};
 }
 const gzipAsync=promisify(gzip);

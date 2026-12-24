@@ -6,7 +6,7 @@ import type {
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
   AgentMember, AgentMemberCreate, AgentMemberList, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
-  AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, InboxNoticeList, SessionQuestion, SessionQuestionList,
+  AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, MemberMemoryChangeDetail, MemberMemoryEdit, MemberMemoryStatus, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
   CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, LinkAuditEntry, LinkInfo, LinkInviteRequest,
@@ -933,7 +933,19 @@ export const api = {
   saveTeamUserProfile: (text: string) => request<AgentMemberUserProfile>('/api/team/user-profile', json('PUT', { text })),
   teamMemberInstructions: (id: string) => request<AssistantInstructions>(`/api/team/members/${encodeURIComponent(id)}/instructions`),
   saveTeamMemberInstructions: (id: string, text: string | null) => request<AssistantInstructions>(`/api/team/members/${encodeURIComponent(id)}/instructions`, json('PUT', { text })),
-  teamMemberMemory: (id: string) => request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory`),
+  teamMemberMemory: (id: string, options?: { managed?: boolean; signal?: AbortSignal }) =>
+    request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory${queryString({ managed: options?.managed ? '1' : undefined })}`, { signal: options?.signal }),
+  teamMemberMemoryStatus: (id: string, signal?: AbortSignal) => request<MemberMemoryStatus>(`/api/team/members/${encodeURIComponent(id)}/memory/status`, { signal }),
+  teamMemberMemoryChange: (id: string, changeId: string, signal?: AbortSignal) =>
+    request<MemberMemoryChangeDetail>(`/api/team/members/${encodeURIComponent(id)}/memory/changes/${encodeURIComponent(changeId)}`, { signal }),
+  consolidateTeamMemberMemory: (id: string) =>
+    request<MemberMemoryStatus>(`/api/team/members/${encodeURIComponent(id)}/memory/consolidate`, { method: 'POST' }),
+  editTeamMemberMemory: (id: string, body: MemberMemoryEdit) =>
+    request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory/edit`, json('POST', body)),
+  undoTeamMemberMemoryChange: (id: string, changeId: string, revision: string) =>
+    request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory/changes/${encodeURIComponent(changeId)}/undo`, json('POST', { revision })),
+  undoTeamMemberMemoryRun: (id: string, runId: string, revision: string) =>
+    request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory/runs/${encodeURIComponent(runId)}/undo`, json('POST', { revision })),
   /** Member packages (docs/MEMBER-PACKAGES.md): the file travels as base64 in JSON. */
   previewMemberImport: (pkg: string) => request<MemberImportPreview>('/api/team/import/preview', json('POST', { package: pkg })),
   importMember: (body: MemberImportRequest) => request<MemberImportResult>('/api/team/import', json('POST', body)),
@@ -943,7 +955,7 @@ export const api = {
   revealTeamMemberFile: (id: string, path: string) => request<{ opened: true }>(`/api/team/members/${encodeURIComponent(id)}/files/reveal`, json('POST', { path })),
   teamMemberSessions: (id: string) => request<{ sessions: Session[] }>(`/api/team/members/${encodeURIComponent(id)}/sessions`),
   teamMemberDelegations: (id: string) => request<{ delegations: AssistantDelegation[] }>(`/api/team/members/${encodeURIComponent(id)}/delegations`),
-  teamMemberRuns: (id: string, limit = 20) => request<{ runs: AssistantRunSummary[] }>(`/api/team/members/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`),
+  teamMemberRuns: (id: string, limit = 20, signal?: AbortSignal) => request<{ runs: AssistantRunSummary[] }>(`/api/team/members/${encodeURIComponent(id)}/runs?limit=${encodeURIComponent(String(limit))}`, { signal }),
   startWorkItem: (id: string) => request<WorkItemStartResult>(`/api/work-items/${encodeURIComponent(id)}/start`, json('POST', {})),
   answerWorkItem: (id: string, questionId: string, body: WorkItemAnswer) => request<WorkItem>(`/api/work-items/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answer`, json('POST', body)),
   reworkWorkItem: (id: string, body: WorkItemRework) => request<WorkItem>(`/api/work-items/${encodeURIComponent(id)}/rework`, json('POST', body)),

@@ -30,10 +30,10 @@ function memberProfiles(launch: StandingLaunch, ownerConfig: string, ownerState:
   }
   const memory = protectedPath(launch.memoryDir);
   return {
-    [STANDING_PROFILE]: { extends: ':workspace', filesystem: { ...files, [memory]: 'write' } },
+    [STANDING_PROFILE]: { extends: ':workspace', filesystem: { ...files, [memory]: 'read' } },
     [STANDING_PROFILE + '_read_only']: { extends: ':read-only', filesystem: { ...files, [memory]: 'read' } },
     // TRAE refuses to extend :danger-full-access. A root write grant keeps the specific file exceptions.
-    [STANDING_PROFILE + '_full']: { filesystem: { ':root': 'write', ...files, [memory]: 'write' }, network: { enabled: true } },
+    [STANDING_PROFILE + '_full']: { filesystem: { ':root': 'write', ...files, [memory]: 'read' }, network: { enabled: true } },
   };
 }
 

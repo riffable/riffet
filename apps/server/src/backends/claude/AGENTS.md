@@ -7,15 +7,15 @@ verify:
 
 ## 职责
 
-Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 持实时请求，终端画面管按键、忙闲与后台。
+Claude Code TUI 驱动。Journal 管转写与回合，Hook 管实时请求，画面管按键、忙闲与后台。
 
 ## 入口
 
-- `index.ts#ClaudeBackendAdapter`（驱动入口、预热池、hook 桥）与 `runtime.ts#ClaudeSessionRuntime`（经 `session-state.ts#reduce` 归约发布状态）。
+- `index.ts#ClaudeBackendAdapter`（预热、hook）与 `runtime.ts#ClaudeSessionRuntime`（经 `session-state.ts#reduce` 归约发布状态）。
 - `interactions.ts#ClaudeInteractions`（审批/提问）、`sends.ts#ClaudeSends`（发送/回执）、`stops.ts#ClaudeStops`（中断）、`admission.ts#admit`（准入）。
 - `screen-watch.ts#ClaudeScreenWatch`、`surface-observation.ts#ClaudeSurfaceObservation`、`surface-navigation.ts#CLAUDE_NAVIGATION_GRAPH`（`composer.ts#ComposerDriver` 锁内走屏）。
 - `transcript-source.ts#ClaudeTranscriptSource`（唯一转写摄取、`lane-read.ts#LaneRead`）、`input-receipts.ts#ClaudeInputReceipts`、`transcript-repairs.ts#ClaudeTranscriptRepairs`。
-- `rows.ts#claudeRowSignals` 与 `row-mapper.ts#mapRow` 分别产回合边界与时间线事件，改行类型判断须两边同查。
+- `rows.ts#claudeRowSignals` 与 `row-mapper.ts#mapRow` 分别产回合边界和时间线事件，行分类同步改。
 
 ## 不变量
 
@@ -36,7 +36,7 @@ Claude Code 驱动：终端运行 TUI，Journal 持转写与回合结局，Hook 
 - [主动发送](../../../../../docs/DELIVERY.md#11-原生-tui-消息投递)用双 Esc 清输入，Ctrl+C 会误停后台 Agent。Enter 未入队时撤销待停止标记。
 - 停止确认遇 `NATIVE_HISTORY_CHANGED` 时，在原期限内重读，保留目标，禁止补按。
 - `sends.ts#promptConsistent` 只认原文、已知回显和 IDE、粘贴包装。未知改写交 Journal，禁止子串匹配。
-- [成员授权](../../../../../docs/TEAM.md)仅加记忆和产物目录，群聊只加本群记忆。
+- [成员授权](../../../../../docs/TEAM.md)仅加记忆和产物目录，群聊只加本群记忆。成员进程禁用自动记忆，索引由 Riffet 提供。
 
 - `index.ts#continuationKey` 取配置目录真实路径。同目录的提供商可跨模型家族用 `--resume` 续聊。
 - `models.ts#launchContext` 启动时取窗口（提供商 > 网关目录 > CLI）；`--mcp-config` 的 `timeout` 用毫秒。

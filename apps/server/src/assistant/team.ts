@@ -42,7 +42,6 @@ import {
   commitAssistantHome,
   ensureGlobalUserProfile,
   ensureMemberHome,
-  forgetAssistantMemory,
   listAssistantFiles,
   readAssistantMemory,
   readGlobalUserProfile,
@@ -386,6 +385,17 @@ export class AgentTeamService {
     return member;
   }
 
+  /** A session's stored member id can outlive a project binding. Check the current binding as well. */
+  allowsMemoryProject(member: AgentMember, project: Project): boolean {
+    if (member.archivedAt || project.archivedAt) return false;
+    if (member.scope.kind !== 'project') return project.id === member.projectId || !project.system;
+    const ids = member.scope.projectIds ?? [];
+    if (ids.includes(project.id)) return true;
+    if (!project.worktree) return false;
+    try { return this.deps.store.originChain(project.id).some(id => ids.includes(id)); }
+    catch { return false; }
+  }
+
   /** Resolves which team member owns a project/session pair, or undefined for ordinary conversations. */
   resolveFor(project: Pick<Project, 'id' | 'system' | 'agentMemberId'>, session?: Pick<Session, 'agentMemberId'>): AgentMember | undefined {
     const members = this.ensureReady();
@@ -614,7 +624,7 @@ export class AgentTeamService {
     if (renamed && next.scope.kind !== 'project') {
       try { this.deps.store.updateProject(next.projectId, { name: renamed }); } catch { /* missing */ }
     }
-    next.updatedAt = nowIso();
+    next.updatedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
     const updated = members.map((item, idx) => idx === index ? next : item);
     this.homes.clear();
     this.writeRaw(updated);
@@ -675,10 +685,10 @@ export class AgentTeamService {
    * Lists unarchived private interactive conversations belonging to a member (newest first, excluding background
    * runs, shared/public chats, calls, councils, discussions, and rooms).
    */
-  privateSessions(memberId: string, limit = 50): Session[] {
+  privateSessions(memberId: string, limit: number | 'all' = 50): Session[] {
     const member = this.find(memberId);
     if (!member || member.archivedAt) return [];
-    const capped = Math.max(1, Math.min(200, limit));
+    const capped = limit === 'all' ? undefined : Math.max(1, Math.min(200, limit));
     return this.deps.store.listSessions()
       .filter(session => {
         if (!isPrivateMemberInteractiveSession(session)) return false;
@@ -733,11 +743,6 @@ export class AgentTeamService {
     const member = this.get(memberId);
     const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir);
     return readAssistantMemory(this.memberDir(member.id), globalUserFile);
-  }
-
-  async forgetMemory(memberId: string, name: string): Promise<void> {
-    const member = this.get(memberId);
-    await forgetAssistantMemory(this.memberDir(member.id), name);
   }
 
   files(memberId: string): AssistantFile[] {

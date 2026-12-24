@@ -7,7 +7,10 @@ import { TEAM_BUDGET, type AgentMember } from '@contracts';
 import { createApp } from '../app.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
 import { OwnerService } from '../owner/index.js';
+import { classifyRoute } from '../access/capabilities.js';
 import { classifyLinkRoute, linkPolicy } from '../links/policy.js';
+import { digest, memoryFolder } from './memory-files.js';
+import { MemberMemoryService } from './member-memory.js';
 import { AgentTeamService } from './team.js';
 import { AssistantStanding } from './standing.js';
 import { claudeWarmKey } from '../backends/claude/warm.js';
@@ -60,6 +63,158 @@ async function mcpToolsOf(server: Awaited<ReturnType<typeof boot>>, sessionId: s
 }
 
 describe('team members (docs/TEAM.md)', () => {
+  it('applies a validated report once and protects owner decisions across scopes, rollback and restart', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-member-memory-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+    const { store, call, assistantRuns, assistant, team } = server;
+    const project = store.createProject(stateDir, 'A');
+    const other = store.createProject(join(stateDir, 'other'), 'B');
+    const created = await call('POST', '/api/team/members', {
+      name: 'Planner',
+      scope: { kind: 'project', projectIds: [project.id, other.id] },
+      target: { backendId: 'claude' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const member = created.json() as AgentMember;
+    const url = '/api/team/members/' + member.id + '/memory';
+    const session = store.createSession({ projectId: project.id, agentMemberId: member.id, kind: 'native', backendId: 'claude' });
+    const second = store.createSession({ projectId: other.id, agentMemberId: member.id, kind: 'native', backendId: 'claude' });
+    const at = new Date().toISOString();
+    store.journal.append(session.id, [
+      {
+        kind: 'user_message_chunk',
+        nativeId: 'user-1',
+        at,
+        payload: { type: 'user_message_chunk', data: { content: { type: 'text', text: 'Always test before release.' } } },
+      },
+    ]);
+    expect(await mcpToolsOf(server, session.id)).toContain('member_memory');
+    const queued = await call('POST', url + '/consolidate');
+    expect(queued.statusCode, queued.body).toBe(200);
+    const status = queued.json();
+    expect(status.latest, queued.body).toBeDefined();
+    const get = () => assistantRuns.get(status.latest.id)!;
+    await vi.waitFor(() => expect(store.findSession(get()?.sessionId ?? ''), get()?.error).toBeDefined(), { timeout: 5000 });
+    const run = get();
+    const sessionId = run.sessionId!;
+    expect(await mcpToolsOf(server, sessionId)).toEqual(expect.arrayContaining(['member_memory', 'run_report']));
+    const report = (changes: unknown[]) =>
+      assistant!.call('run_report', { outcome: 'silent', memory: { result: 'updated', changes } }, { sessionId });
+    const topic = {
+      name: 'deploy.md',
+      text: 'Test first',
+      sourceIds: [run.memoryBatch!.sources[0]!.sourceId],
+      inferred: false,
+      quote: 'Always test',
+    };
+    await expect(report([{ ...topic, quote: 'Deploy immediately' }])).rejects.toThrow();
+    await expect(report([topic, { ...topic, name: '../secret.md' }])).rejects.toThrow();
+    expect((await call('GET', url + '?managed=1')).json().entries).toHaveLength(0);
+    await report([topic, { ...topic, name: 'checks.md', inferred: true }]);
+    await report([topic]);
+    const current = (await call('GET', url + '?managed=1')).json();
+    expect(current.entries).toHaveLength(2);
+    expect(current.history).toHaveLength(2);
+    expect(current.status.pending).toBe(0);
+    expect(assistantRuns.recentSummaries(5, member.id)[0]?.memory).toMatchObject({ result: 'updated', sessions: 1, messages: 1 });
+    expect(current.entries[0].sources[0]).toMatchObject({ sessionId: session.id, projectId: project.id, available: true, messageId: 'user-1' });
+    expect((await call('GET', url)).json().entries).toHaveLength(0);
+    const read = { action: 'read', name: topic.name, projectId: project.id };
+    await expect(assistant!.call('member_memory', read, { sessionId: second.id })).rejects.toThrow();
+    await expect(assistant!.call('member_memory', read, { sessionId: session.id })).resolves.toMatchObject({ text: topic.text });
+    const service = new MemberMemoryService(store, team, stateDir);
+    const correction = { name: topic.name, projectId: project.id, text: 'Revised', revision: current.revision };
+    expect(() =>
+      store.transaction(() => {
+        service.edit(member.id, correction);
+        throw new Error('deliberate rollback');
+      })
+    ).toThrow('deliberate rollback');
+    const recovered = service.snapshot(member.id);
+    expect(recovered.entries.every((e) => e.text === topic.text)).toBe(true);
+    expect(recovered.history).toHaveLength(2);
+    const confirmed = (
+      await call('POST', url + '/edit', { ...correction, revision: recovered.revision, name: 'checks.md', text: topic.text, confirm: true })
+    ).json();
+    expect(confirmed.entries.find((e: { name: string }) => e.name === 'checks.md').inferred).toBe(false);
+    const edited = (await call('POST', url + '/edit', { ...correction, revision: confirmed.revision })).json();
+    expect((await call('POST', url + '/edit', correction)).statusCode).toBe(409);
+    expect((await call('POST', url + '/runs/' + run.id + '/undo', { revision: edited.revision })).statusCode).toBe(409);
+    const undone = (await call('POST', url + '/changes/' + edited.history[0].id + '/undo', { revision: edited.revision })).json();
+    expect(undone.entries.every((e: { text: string }) => e.text === topic.text)).toBe(true);
+    const dir = memoryFolder(team.memberDir(member.id), project.id);
+    const oldIndex = await readFile(join(dir, 'MEMORY.md'), 'utf8');
+    const forgotten = (await call('POST', url + '/edit', { ...correction, text: null, revision: undone.revision })).json();
+    expect(forgotten.entries).toHaveLength(1);
+    expect((await call('GET', url + '/changes/' + edited.history[0].id)).statusCode).toBe(404);
+    const restarted = new MemberMemoryService(store, team, stateDir);
+    expect(() =>
+      restarted.applyReport(
+        { ...run, memoryBatch: { ...run.memoryBatch!, revision: forgotten.revision } },
+        { result: 'updated', changes: [{ ...topic, name: 'renamed.md' }] },
+        () => true
+      )
+    ).toThrow();
+    expect(restarted.snapshot(member.id).entries).toHaveLength(1);
+    // Restoring Markdown alone must not reinstate a withdrawn topic in the active index or search.
+    await writeFile(join(dir, 'MEMORY.md'), oldIndex);
+    await writeFile(join(dir, topic.name), topic.text);
+    const standing = new AssistantStanding({ store, team: () => team });
+    expect(standing.launch(project, session)!.instructionFiles).not.toContain(join(dir, 'MEMORY.md'));
+    await expect(assistant!.call('member_memory', read, { sessionId: session.id })).rejects.toThrow();
+    expect(restarted.tool(session.id, { action: 'search', query: 'deploy.md' }).total).toBe(0);
+    expect((await call('POST', url + '/consolidate')).json().pending).toBe(0);
+  }, 15000);
+
+  it('keeps foreground writes private and recovers only interrupted file changes on restart', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-memory-restart-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const { store, team, call, assistant } = await boot(stateDir);
+    const member = (
+      await call('POST', '/api/team/members', { name: 'Writer', scope: { kind: 'personal' }, memory: { consolidation: false } })
+    ).json() as AgentMember;
+    const dir = memoryFolder(team.memberDir(member.id));
+    const session = store.createSession({ projectId: member.projectId, agentMemberId: member.id, kind: 'native', backendId: 'claude' });
+    const run = store.acceptNativeRun(
+      session.id,
+      'write-1',
+      { text: 'Remember to use plain text.', attachmentIds: [], context: [] },
+      { mode: 'default' }
+    );
+    seedRun(store, run.id, {
+      state: 'running',
+      native: { ...run.native!, delivery: 'observed', stage: 'executing', nativeMessageId: 'user-1', nativeTurnId: 't1' },
+    });
+    const tool = (args: Record<string, unknown>) => assistant!.call('member_memory', args, { sessionId: session.id });
+    const { revision } = (await tool({ action: 'list' })) as { revision: string };
+    const save = { action: 'save', name: 'a.md', text: 'Plain text', quote: 'plain text', revision };
+    await expect(tool({ ...save, quote: 'not present' })).rejects.toThrow();
+    await expect(tool(save)).resolves.toMatchObject({ saved: 'a.md' });
+    await expect(tool(save)).rejects.toThrow();
+    const other = (await call('POST', '/api/team/members', { name: 'Reviewer', scope: { kind: 'personal' } })).json() as AgentMember;
+    const second = store.createSession({ projectId: other.projectId, agentMemberId: other.id, kind: 'native' });
+    await expect(assistant!.call('member_memory', { action: 'read', name: save.name }, { sessionId: second.id })).rejects.toThrow();
+    // Recreate a crash after rename but before SQLite commit. An independent edit wins over rollback.
+    const path = join(stateDir, 'memory-intent-' + digest(member.id) + '.json');
+    const files = [
+      { name: 'a.md', before: save.text, after: 'interrupted' },
+      { name: 'data.md', before: 'initial', after: 'interrupted' },
+    ];
+    await writeFile(path, JSON.stringify({ id: 'uncommitted', files }), { mode: 0o600 });
+    await writeFile(join(dir, 'a.md'), 'interrupted');
+    await writeFile(join(dir, 'data.md'), 'user change');
+    const restored = new MemberMemoryService(store, team, stateDir);
+    expect(restored.tool(session.id, { action: 'read', name: 'a.md' })).toMatchObject({ text: save.text, inferred: false });
+    expect(existsSync(path)).toBe(false);
+    expect(await readFile(join(dir, 'data.md'), 'utf8')).toBe('user change');
+    const index = join(dir, 'MEMORY.md');
+    await writeFile(index, (await readFile(index, 'utf8')) + '- [Other](data.md)\n');
+    expect((await call('DELETE', '/api/team/members/' + member.id + '/memory/a.md')).statusCode).toBe(204);
+    expect(await readFile(index, 'utf8')).toContain('(data.md)');
+    expect(await readFile(index, 'utf8')).not.toContain('(a.md)');
+  });
+
   it('launches a member in a shared chat without the owner profile and memory, and never shares its warm process', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-public-'));
     cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
@@ -79,7 +234,7 @@ describe('team members (docs/TEAM.md)', () => {
     expect(standing.launch(project, { agentMemberId: member.id, origin: { kind: 'channel', channel: { ...origin.channel, chatId: 'other' } } })!.memoryDir).not.toBe(publicLaunch.memoryDir);
     expect(publicLaunch.memoryDir).not.toBe(privateLaunch.memoryDir);
     expect(publicLaunch.hiddenPaths).toEqual(expect.arrayContaining([privateLaunch.memoryDir, join(stateDir, 'team', 'USER.md')]));
-    expect(privateLaunch.hiddenPaths).toBeUndefined();
+    expect(privateLaunch.hiddenPaths).not.toContain(privateLaunch.memoryDir);
     const prompt = await readFile(publicLaunch.systemPromptFile, 'utf8');
     for (const secret of [server.team.memberDir(member.id), 'USER.md', 'memory/', 'files/', 'capability_find']) expect(prompt).not.toContain(secret);
     expect(await readFile(privateLaunch.systemPromptFile, 'utf8')).toContain('capability_find');
@@ -960,6 +1115,10 @@ describe('team members (docs/TEAM.md)', () => {
     expect(linkPolicy('POST', '/api/work-items/:id/watch-delegation')).toBe('deny');
     expect(linkPolicy('PUT', '/api/team/user-profile')).toBe('deny');
     expect(linkPolicy('GET', '/api/team/members/:id/memory')).toBe('deny');
+    const change = '/api/team/members/:id/memory/changes/:changeId';
+    expect(classifyRoute('GET', change)).toBe('admin');
+    expect(classifyLinkRoute('GET', change)).toBe('deny');
+    expect(classifyLinkRoute('POST', change + '/undo')).toBe('deny');
   });
 
   it('seeds member AGENTS.md, USER.md, MEMORY.md, and built-in packs according to request locale and ownerLocale fallback', async () => {

@@ -1148,6 +1148,8 @@ export interface AgentStandingLaunch {
   allow?: string[];
   instructionFiles: string[];
   skillsDir: string;
+  /** Paths unavailable to this audience, for drivers with file-tool guards. */
+  hiddenPaths?: string[];
 }
 
 export type AgentStandingMoment = 'prompt' | 'start' | 'compact';

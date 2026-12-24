@@ -280,6 +280,14 @@
     "zh": "该团队成员只能在自己负责的项目中工作",
     "en": "This team member only works in its own projects"
   },
+  "MEMORY_BATCH_CLOSED": {
+    "zh": "本次记忆整理已结束",
+    "en": "This memory run has ended"
+  },
+  "MEMORY_BATCH_STALE": {
+    "zh": "记忆或原会话已更改，请重新整理",
+    "en": "The notes or source conversation changed. Start consolidation again."
+  },
   "MEMORY_NOT_FOUND": {
     "zh": "找不到这条记忆",
     "en": "No such memory"

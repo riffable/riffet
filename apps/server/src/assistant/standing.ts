@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { lstatSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentMember, Project, Session } from '../../../../packages/contracts/src/index.js';
 import type { NativeStandingHost, StandingLaunch } from '../backends/types.js';
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import { commitAssistantHome } from './home.js';
+import { currentIndex, indexName, projectMemoryIndex, projectMemoryRoot } from './memory-files.js';
 import { publicScopeOf } from '../session-audience.js';
 import type { AgentTeamService } from './team.js';
 
@@ -27,10 +28,11 @@ export interface AssistantStandingDeps {
 }
 
 /** What a background run may do without asking: it never stops on a prompt, so the rest is refused (§7.1). */
-const RUN_ALLOWED = ['Read', 'Glob', 'Grep', 'Edit(/**)', 'Write(/**)', 'WebFetch', 'WebSearch'];
+const READ_ALLOWED = ['Read', 'Glob', 'Grep', 'WebFetch', 'WebSearch'];
+const RUN_ALLOWED = [...READ_ALLOWED, 'Edit(/**)', 'Write(/**)'];
 
-/** What the CLI notes in one shared chat stays with that chat: another group or person never loads it. */
-function publicMemoryDir(base: string, scope: string): string {
+/** Keep local backend state for each restricted audience outside the private member home. */
+function restrictedMemoryDir(base: string, scope: string): string {
   const dir = join(dirname(base), 'chats', createHash('sha256').update(scope).digest('hex').slice(0, 16), 'memory');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
@@ -60,14 +62,30 @@ export class AssistantStanding implements NativeStandingHost {
       return undefined;
     }
     if (!team) return undefined;
-    const scope = publicScopeOf(session);
+    const origin = session?.origin;
+    const guest = origin?.kind === 'call' || origin?.kind === 'room' || origin?.kind === 'council' || origin?.kind === 'link';
+    const projectOutsideScope = !team.allowsMemoryProject(member, project);
+    const scope = publicScopeOf(session) || (guest
+      ? JSON.stringify([origin.kind, origin.sessionId, origin.runId, origin.groupId, origin.serverId])
+      : projectOutsideScope ? JSON.stringify(['project', project.id]) : '');
     const home = team.memberHome(member, scope ? 'public' : undefined);
+    const memoryDir = scope ? restrictedMemoryDir(home.memoryDir, scope) : home.memoryDir;
+    const index = join(home.memoryDir, indexName);
+    const indexFile = scope ? undefined : lstatSync(index, { throwIfNoEntry: false });
+    const ownIndex = indexFile?.isFile() && indexFile.nlink === 1 && lstatSync(home.memoryDir, { throwIfNoEntry: false })?.isDirectory()
+      && currentIndex(this.deps.store, member.id, index);
     return {
-      systemPromptFile: home.systemPromptFile, memoryDir: scope ? publicMemoryDir(home.memoryDir, scope) : home.memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()], protectedFiles: home.protectedFiles,
-      instructionFiles: home.instructionFiles, skillsDir: home.skillsDir,
-      ...(home.hiddenPaths?.length ? { hiddenPaths: home.hiddenPaths } : {}),
+      systemPromptFile: home.systemPromptFile, memoryDir, mcpConfigFiles: home.mcpConfigFiles(), pluginDirs: [home.pluginDir, ...home.packDirs()],
+      protectedFiles: [...home.protectedFiles, memoryDir, join(memoryDir, '**')],
+      instructionFiles: scope ? home.instructionFiles : [
+        ...home.instructionFiles.filter(file => ownIndex || file !== index),
+        ...(origin?.kind === 'assistant' && origin.job === 'consolidate' ? [] :
+          projectMemoryIndex(home.memoryDir, project).filter(path => currentIndex(this.deps.store, member.id, path, project.id))),
+      ],
+      skillsDir: home.skillsDir,
+      hiddenPaths: scope ? home.hiddenPaths : [...home.hiddenPaths ?? [], projectMemoryRoot(home.memoryDir)],
       ...(home.publicStateRoot ? { publicStateRoot: home.publicStateRoot } : {}),
-      ...(session?.origin?.kind === 'assistant' ? { allow: RUN_ALLOWED } : {}),
+      ...(session?.origin?.kind === 'assistant' ? { allow: session.origin.job === 'consolidate' ? READ_ALLOWED : RUN_ALLOWED } : {}),
     };
   }
 

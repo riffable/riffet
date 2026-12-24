@@ -50,6 +50,8 @@ const WRITE_TOOLS = new Set([
   'delete',
 ]);
 
+const READ_TOOLS = new Set(['read_file', 'view_file', 'grep_search', 'list_dir', 'find_by_name', 'read', 'glob', 'grep', 'ls']);
+
 const SHELL_TOOLS = new Set([
   'run_command',
   'send_command_input',
@@ -88,6 +90,7 @@ export interface StandingGuardPolicy {
   memberDir: string;
   cwd: string;
   protectedFiles: string[];
+  hiddenPaths?: string[];
   isBackgroundRun: boolean;
 }
 
@@ -196,8 +199,12 @@ export function buildStandingInstructions(cwd: string, launch: AgentStandingLaun
   const cwdAgentsReal = canonicalPathSync(join(cwd, 'AGENTS.md'));
 
   const orderedFiles: Array<{ label: string; path: string; text: string }> = [];
+  const memory = canonicalPathSync(launch.memoryDir);
   for (const file of launch.instructionFiles) {
-    if (sameDir && canonicalPathSync(file) === cwdAgentsReal) continue;
+    const path = canonicalPathSync(file);
+    // These rules are shared by this member’s projects. Project memory is read via Riffet’s session-scoped tool.
+    if (isWithinPath(memory, path) && path !== join(memory, 'MEMORY.md')) continue;
+    if (sameDir && path === cwdAgentsReal) continue;
     let text: string;
     try {
       text = readFileSync(file, 'utf8').trim();
@@ -375,10 +382,15 @@ export function evaluateStandingToolUse(
   policy: StandingGuardPolicy,
 ): StandingToolDecision {
   const lower = toolName.trim().toLowerCase();
-  if (WRITE_TOOLS.has(toolName) || WRITE_TOOLS.has(lower)) {
+  const write = WRITE_TOOLS.has(toolName) || WRITE_TOOLS.has(lower);
+  if (write || READ_TOOLS.has(lower)) {
     for (const key of PATH_KEYS) {
       const raw = toolInput?.[key];
-      if (typeof raw === 'string' && raw.length > 0 && standingProtectsPath(raw, policy)) {
+      if (typeof raw !== 'string' || !raw) continue;
+      if (policy.hiddenPaths?.some(hidden => isWithinPath(canonicalPathSync(hidden), canonicalPathSync(resolve(policy.cwd, raw))))) {
+        return { decision: 'deny', reason: 'This path is private to the team member.' };
+      }
+      if (write && standingProtectsPath(raw, policy)) {
         return {
           decision: 'deny',
           reason: 'This file is protected and read-only for this team member.',
@@ -455,6 +467,7 @@ export function prepareStandingGeminiDir(options: {
     memberDir: canonicalPathSync(memberDir),
     cwd: realCwd,
     protectedFiles: [...options.launch.protectedFiles],
+    hiddenPaths: options.launch.hiddenPaths,
     isBackgroundRun: Boolean(options.isBackgroundRun ?? options.launch.allow),
   };
 

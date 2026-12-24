@@ -107,7 +107,8 @@ describe('Codex / TRAE standing path canonicalization', () => {
     expect(fsRules[join(realHome, 'state', 'assistant', 'skills', '**')]).toBe('read');
     expect(fsRules[join(realHome, 'state', 'assistant', 'AGENTS.md')]).toBe('read');
     expect(fsRules[join(realHome, 'state', 'traex')]).toBe('none');
-    expect(fsRules[join(realHome, 'state', 'assistant', 'memory')]).toBe('write');
+    expect(fsRules[join(realHome, 'state', 'assistant', 'memory')]).toBe('read');
+    expect(parsed).toMatchObject({ features: { memories: false } });
   });
 
   it('canonicalizes continuationKey and executable comparison across symlinked paths', () => {

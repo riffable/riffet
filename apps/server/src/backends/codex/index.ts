@@ -848,6 +848,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
 
   async prewarm(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig, request: Omit<NativePrewarmRequest, 'project' | 'backendProfileId'>): Promise<NativePrewarmResult> {
     if (this.closing) return { state: 'skipped', reason: 'closing' };
+    if (project.system === 'assistant' || project.agentMemberId) return { state: 'skipped', reason: 'standing_unsupported' };
     if (this.runtimeHooks?.runtimeHooks(this.flavor.id).length) return { state: 'skipped', reason: 'runtime_hooks' };
     if (this.flavor.unsupportedProfileSetting(profile.config)) return { state: 'skipped', reason: 'profile_unsupported' };
     const source = modelSourceOf(profile.config);

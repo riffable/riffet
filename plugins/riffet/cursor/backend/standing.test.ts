@@ -10,6 +10,7 @@ import {
   cursorStandingDir,
   evaluateStandingToolUse,
   isStandingSession,
+  prepareStandingLaunch,
   standingProtectsPath,
   syncStandingTransport,
   withoutStandingMemberContext,
@@ -17,6 +18,7 @@ import {
   writeStandingMcpDisabled,
   writeStandingMcpPlugin,
 } from './standing.js';
+import { cursorLaunchProfileOf } from '../cli-driver.js';
 import { userQuery } from '../native/chat-store.js';
 
 const temps: string[] = [];
@@ -31,6 +33,23 @@ function makeTemp(prefix: string): string {
 }
 
 describe('cursor standing isolation', () => {
+  it('gives each member and audience separate project data while reusing the chat store', () => {
+    const stateDir = makeTemp('riffet-cursor-standing-');
+    const cwd = makeTemp('riffet-cursor-shared-repo-');
+    const baseProfile = cursorLaunchProfileOf({ configDir: makeTemp('riffet-cursor-owner-') });
+    const prepare = (key: string) => {
+      const dir = join(stateDir, key);
+      return prepareStandingLaunch({ stateDir, cwd, baseProfile, launch: {
+        systemPromptFile: join(dir, 'system.md'), memoryDir: join(dir, 'memory'), mcpConfigFiles: [],
+        pluginDirs: [], protectedFiles: [], compactAtTokens: 0, instructionFiles: [], skillsDir: join(dir, 'skills'),
+      } });
+    };
+    const [memberA, memberB, shared] = ['a', 'b', 'a-public'].map(prepare);
+    expect(new Set([memberA.env.CURSOR_DATA_DIR, memberB.env.CURSOR_DATA_DIR, shared.env.CURSOR_DATA_DIR]).size).toBe(3);
+    expect(memberA.profile.configDir).toBe(memberB.profile.configDir);
+    expect(memberA.profile.configDir).not.toBe(baseProfile.configDir);
+  });
+
   it('copies only network transport settings and drops owner approval preferences', () => {
     const owner = makeTemp('riffet-cursor-owner-');
     const standing = makeTemp('riffet-cursor-standing-');
@@ -236,6 +255,9 @@ describe('cursor standing isolation', () => {
     expect(standingProtectsPath(existingLeafLink, launch, linkedMember)).toBe(true);
     expect(standingProtectsPath(join(linkedMember, 'memory', 'alias-agents.md'), launch, realMember)).toBe(true);
     expect(evaluateStandingToolUse('Write', { file_path: join(linkedMember, 'memory', 'alias-agents.md') }, launch, linkedMember, false).allowed).toBe(false);
+    const shared = { ...launch, hiddenPaths: [join(linkedMember, 'AGENTS.md')] };
+    expect(evaluateStandingToolUse('Read', { file_path: existingLeafLink }, shared, linkedMember, false).allowed).toBe(false);
+    expect(evaluateStandingToolUse('Read', { file_path: existingLeafLink }, launch, linkedMember, false).allowed).toBe(true);
 
     const danglingLeafLink = join(realMember, 'memory', 'alias-cursor-rule.mdc');
     symlinkSync(join(realMember, '.cursor', 'rules', 'evil.mdc'), danglingLeafLink);

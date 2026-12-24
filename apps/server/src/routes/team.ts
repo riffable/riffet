@@ -18,6 +18,7 @@ import {
   type AssistantPack,
   type AssistantRunSummary,
   type AssistantRunUsage,
+  type MemberMemoryEdit,
   type MemberExportRequest,
   type MemberImportPreview,
   type MemberImportRequest,
@@ -87,17 +88,36 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     return team().instructions(request.params.id, text, reqLang(request.headers));
   });
 
-  app.get<{ Params: { id: string } }>('/api/team/members/:id/memory', async (request): Promise<AssistantMemory> => (
-    team().memory(request.params.id)
-  ));
-
-  app.delete<{ Params: { id: string; name: string } }>('/api/team/members/:id/memory/:name', async (request, reply) => {
-    try {
-      await team().forgetMemory(request.params.id, request.params.name);
-    } catch (error) {
-      if ((error as { code?: string }).code === 'MEMORY_NOT_FOUND') throw new AppError('MEMORY_NOT_FOUND', 'No such memory', 404);
-      throw error;
-    }
+  // The /api/team policy covers all of these routes. Only the owner can mutate memory.
+  const memory = deps.memberMemory;
+  const consolidation = (id: string) => {
+    team().get(id);
+    const service = deps.consolidation?.();
+    if (!service) throw new AppError('SERVICE_STARTING', 'The workbench is starting', 503);
+    return service;
+  };
+  const snapshot = (id: string): AssistantMemory => ({ ...memory.snapshot(id), status:consolidation(id).status(id) });
+  type MemberParams = { id:string };
+  app.get<{ Params: MemberParams; Querystring:{ managed?:string } }>('/api/team/members/:id/memory', async (request, reply) =>
+    reply.header('Cache-Control','no-store').send(request.query.managed === '1' ? snapshot(request.params.id) : memory.legacy(request.params.id)));
+  app.get<{ Params: MemberParams }>('/api/team/members/:id/memory/status', async ({params}) => consolidation(params.id).status(params.id));
+  app.post<{ Params: MemberParams }>('/api/team/members/:id/memory/consolidate', async ({params}) => consolidation(params.id).trigger(params.id));
+  app.get<{ Params: MemberParams & {changeId:string} }>('/api/team/members/:id/memory/changes/:changeId', async ({params},reply) =>
+    reply.header('Cache-Control','no-store').send(memory.detail(params.id, params.changeId)));
+  app.post<{ Params: MemberParams; Body:MemberMemoryEdit }>('/api/team/members/:id/memory/edit', async ({params,body}) => {
+    memory.edit(params.id,body);
+    return snapshot(params.id);
+  });
+  app.post<{ Params: MemberParams & {changeId:string}; Body:{revision:string} }>('/api/team/members/:id/memory/changes/:changeId/undo', async ({params,body}) => {
+    memory.undo(params.id,body?.revision,{changeId:params.changeId});
+    return snapshot(params.id);
+  });
+  app.post<{ Params: MemberParams & {runId:string}; Body:{revision:string} }>('/api/team/members/:id/memory/runs/:runId/undo', async ({params,body}) => {
+    memory.undo(params.id,body?.revision,{runId:params.runId});
+    return snapshot(params.id);
+  });
+  app.delete<{ Params: MemberParams & {name:string} }>('/api/team/members/:id/memory/:name', async ({params},reply) => {
+    memory.edit(params.id,{name:params.name,revision:memory.revision(params.id),text:null});
     reply.code(204);
   });
 

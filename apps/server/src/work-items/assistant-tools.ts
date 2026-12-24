@@ -105,6 +105,12 @@ const RUN_TOOLS: readonly BoardDefinition[] = [
     name: 'run_report',
     description: 'End this background run with what it found. silent: nothing worth saying. tell: worth mentioning when the owner is next here. ask: the owner should know or decide soon; it reaches their phone. After it, end your turn.',
     inputSchema: object({
+      memory: object({
+        result: { type:'string', enum:['updated','unchanged'] },
+        changes: { type:'array', items:object({
+          name:{type:'string'}, text:{type:'string'}, quote:{type:'string'}, sourceIds:{type:'array',items:{type:'string'}}, inferred:{type:'boolean'},
+        }, ['name','text','sourceIds','inferred']) },
+      }, ['result']),
       outcome: { type: 'string', enum: ['silent', 'tell', 'ask'] },
       text: { type: 'string', description: 'For tell and ask: one or two sentences for the owner, saying what it is about. At most 2000 characters.' },
     }, ['outcome']),
@@ -123,6 +129,16 @@ export function boardTools(board: AssistantBoard): ReadonlyMap<string, BoundAssi
     entries.set(definition.name, { definition, audience: override ?? audience, call:(args, context)=>execute ? execute(board,args,context) : board.call(definition.name, args, context) });
   }
   for (const tool of [...ASSISTANT_TOOLS, ...DELEGATION_TOOLS]) register(tool, 'assistant');
+  register({
+    name: 'member_memory',
+    description: 'List, search or read current member topics. Use the revision from a fresh read to save one complete Markdown topic during a private interactive turn. Supply an exact quote from the current user message for explicit statements. Without it, the note is an inference. Project scope is assigned by the host. Consolidation runs only read here and submit changes in run_report.',
+    inputSchema: object({
+      action: { type: 'string', enum: ['list','search','read','save'] },
+      name: { type: 'string', description: 'Topic filename, e.g. release.md.' },
+      projectId: { type: 'string', description: 'Use the projectId returned by list or search for scoped topics.' },
+      query: { type: 'string' }, revision: { type: 'string' }, text: { type: 'string' }, quote: { type: 'string' },
+    }, ['action']),
+  }, 'memory');
   for (const tool of RUN_TOOLS) register(tool, 'run');
   for (const tool of SUPERVISE_TOOLS) register(tool, 'supervise');
   return entries;

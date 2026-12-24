@@ -20,6 +20,7 @@ import { DiagramListsContext } from '@/lib/diagram-catalog';
 import { useStore } from '@/lib/store';
 import type { SessionAction } from '../Sidebar';
 import type { MemberConfigTab } from '../team/MemberConfigDialog';
+import type { MemberMemoryTarget } from '../team/MemberMemory';
 
 /**
  * Callbacks the workbench re-binds every render. Stores and long-lived effects call through this
@@ -33,7 +34,7 @@ export interface WorkbenchHandlers {
   openMark: (id: string, history?: 'replace' | 'push') => void;
   openAssistant: () => boolean;
   /** The member's settings, on [tab] (基础 when unset). */
-  openMemberConfig: (memberId: string, tab?: MemberConfigTab) => void;
+  openMemberConfig: (memberId: string, tab?: MemberConfigTab, memoryTarget?: MemberMemoryTarget) => void;
   openPluginView: (id: string) => boolean;
   /** ⌃`: the shell used last in the panel, a new one when the project has none; from a shell, puts the panel away. */
   toggleTerminal: () => void;

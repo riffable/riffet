@@ -230,6 +230,8 @@ export interface AssistantRunUsage {
 }
 /** A background run of a team member or personal assistant shown in the session aside and info panel. */
 export interface AssistantRunSummary {
+  /** Only runs with a receipt can claim an update or a no-op. */
+  memory?: { result?: 'updated' | 'unchanged'; messages: number; sessions: number; model?: string; tokens?: number };
   id: string;
   memberId?: string;
   job: AssistantJob;
@@ -264,12 +266,40 @@ export interface AssistantInstructions { text: string; custom: boolean; }
 /** A file the 助理 made for the owner in its `files/` folder; `path` is relative to it. */
 export interface AssistantFile { path: string; size: number; modifiedAt: string }
 /** One topic file of the 助理's memory, as it wrote it. */
-export interface AssistantMemoryEntry { name: string; text: string; modifiedAt: string; }
+export interface MemoryReport {
+  result: 'updated' | 'unchanged';
+  changes?: unknown;
+}
+export interface MemberMemorySource {
+  /** Exact consumed version and offsets in the redacted evidence, when supplied by consolidation. */
+  version?: string; start?: number; end?: number;
+  sessionId: string; messageId: string; at: string; projectId?: string; title?: string; available?: boolean; runId?: string;
+}
+export interface MemberMemoryChange {
+  id: string; at: string; name: string; projectId?: string;
+  action: 'create' | 'update' | 'forget' | 'undo';
+  origin: 'owner' | 'conversation' | 'consolidation';
+  runId?: string; sources: MemberMemorySource[]; canUndo: boolean; canUndoRun?: boolean;
+}
+export interface MemberMemoryChangeDetail extends MemberMemoryChange { before?: string; after?: string; }
+export interface MemberMemoryStatus {
+  enabled: boolean; pending: number;
+  state: 'disabled' | 'idle' | 'pending' | 'queued' | 'running' | 'failed' | 'budget';
+  latest?: AssistantRunSummary;
+}
+export interface MemberMemoryEdit { revision: string; name: string; projectId?: string; text: string | null; confirm?: true; }
+export interface AssistantMemoryEntry {
+  name: string; text: string; modifiedAt: string; projectId?: string;
+  sources?: MemberMemorySource[]; inferred?: boolean; truncated?: boolean;
+}
 /**
  * What the 助理 remembers, for its owner to read (docs/ASSISTANT.md §2): its profile of them (`USER.md`), the
  * index it keeps, and the topic files beside the index, newest first. `updatedAt` is the latest change to any of them.
  */
-export interface AssistantMemory { profile: string; index: string; entries: AssistantMemoryEntry[]; updatedAt?: string; }
+export interface AssistantMemory {
+  profile: string; index: string; entries: AssistantMemoryEntry[]; updatedAt?: string;
+  revision?: string; status?: MemberMemoryStatus; history?: MemberMemoryChange[];
+}
 export interface QuickChatSettings {
   /**
    * Days a quick chat may go without a new message before it is archived; unset means

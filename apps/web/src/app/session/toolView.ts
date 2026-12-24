@@ -1,8 +1,8 @@
-import type { NativeActivity, WorkbenchEvent } from '@contracts';
+import type { AssistantMemoryEntry, NativeActivity, WorkbenchEvent } from '@contracts';
 import { msg } from '@lingui/core/macro';
 import { i18n } from '@lingui/core';
 import { createContext } from 'react';
-import { records, str } from '@/lib/utils';
+import { isRecord, records, str } from '@/lib/utils';
 import { commandLabel, isCommandTitle, shortFileLabels, stripRoot, toolDataKind, toolTitleOf } from '../../../../../packages/timeline/src/toolTitle';
 import { describeJobRow, describeToolRow, type ToolRowPresentation } from '../../../../../packages/timeline/src/toolPresentation';
 import { lineDiff } from './lineDiff';
@@ -92,6 +92,59 @@ export function toolView(event: WorkbenchEvent, root?: string): ToolView {
     rawInput,
     rawOutput: data.rawOutput ?? data.output,
   };
+}
+
+function extractOutputText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(item => {
+      if (!isRecord(item)) return '';
+      if (typeof item.text === 'string') return item.text;
+      if (isRecord(item.content) && typeof item.content.text === 'string') return item.content.text;
+      return '';
+    }).join('');
+  }
+  if (isRecord(value)) {
+    if (Array.isArray(value.content)) return extractOutputText(value.content);
+    if (isRecord(value.content) && typeof value.content.text === 'string') return value.content.text;
+  }
+  return '';
+}
+
+/** Recognizes MCP results as passed through by the CLI or embedded as text in an ACP row. */
+export function parseToolOutput(
+  value: unknown,
+  acceptsDirect?: (value: Record<string, unknown>) => boolean,
+  recover?: (text: string) => Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (isRecord(value)) {
+    if (isRecord(value.structuredContent)) return value.structuredContent;
+    if (acceptsDirect?.(value)) return value;
+  }
+  const text = extractOutputText(value);
+  if (!text) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return isRecord(parsed) ? parsed : undefined;
+  } catch {
+    return recover?.(text);
+  }
+}
+
+export type MemoryReadTarget = Pick<AssistantMemoryEntry, 'name' | 'projectId'> & { memberId: string };
+
+const MEMBER_MEMORY_TOOL = /^(?:mcp__riffet__|riffet\s*[·.:/]\s*)?member_memory$/;
+
+/** The Riffet MCP response identifies the topic that was returned to the Agent. */
+export function memberMemoryReadTarget(data: Record<string, unknown>): MemoryReadTarget | undefined {
+  if (!['toolName', 'name', 'title'].some((key) => MEMBER_MEMORY_TOOL.test(str(data[key])?.trim() ?? ''))) return;
+  const raw = data.rawOutput ?? data.output;
+  if (isRecord(raw) && raw.isError === true) return;
+  const result = parseToolOutput(raw, (record) => record.kind === 'member-memory-read') ?? parseToolOutput(data.content);
+  if (result?.kind !== 'member-memory-read' || typeof result.name !== 'string' || !/^[^/\\\0]+\.md$/.test(result.name)) return;
+  if (typeof result.memberId !== 'string' || !result.memberId) return;
+  if (result.projectId !== undefined && (typeof result.projectId !== 'string' || !result.projectId)) return;
+  return { name: result.name, projectId: result.projectId, memberId: result.memberId };
 }
 
 export const activeToolStates = new Set(['pending', 'in_progress', 'running', 'queued']);

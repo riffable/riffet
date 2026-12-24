@@ -142,6 +142,8 @@ const WRITE_TOOLS = new Set([
   'delete',
 ]);
 
+const READ_TOOLS = new Set(['read_file', 'view_file', 'grep_search', 'list_dir', 'find_by_name', 'read', 'glob', 'grep', 'ls']);
+
 const SHELL_TOOLS = new Set([
   'run_command',
   'send_command_input',
@@ -231,7 +233,7 @@ function evalPretool(p) {
   try {
     policy = read(path.join(root, 'standing-guard.json'));
   } catch {
-    if (WRITE_TOOLS.has(toolName) || WRITE_TOOLS.has(lower) || SHELL_TOOLS.has(toolName) || SHELL_TOOLS.has(lower)) {
+    if (WRITE_TOOLS.has(toolName) || WRITE_TOOLS.has(lower) || READ_TOOLS.has(lower) || SHELL_TOOLS.has(toolName) || SHELL_TOOLS.has(lower)) {
       return { decision: 'deny', reason: 'Standing guardrail policy could not be read.' };
     }
     return { decision: 'allow' };
@@ -251,10 +253,17 @@ function evalPretool(p) {
       if (record(parsed)) input = parsed;
     } catch {}
   }
-  if (WRITE_TOOLS.has(toolName) || WRITE_TOOLS.has(lower)) {
+  const write = WRITE_TOOLS.has(toolName) || WRITE_TOOLS.has(lower);
+  if (write || READ_TOOLS.has(lower)) {
+    const hidden = Array.isArray(policy.hiddenPaths) ? policy.hiddenPaths.map(canon) : [];
     for (const k of PATH_KEYS) {
       const v = input && input[k];
-      if (typeof v === 'string' && v.length > 0 && protects(v, policy)) {
+      if (typeof v !== 'string' || !v) continue;
+      const target = canon(path.resolve(policy.cwd || '.', v));
+      if (hidden.some(dir => target === dir || target.startsWith(dir + path.sep))) {
+        return { decision: 'deny', reason: 'This path is private to the team member.' };
+      }
+      if (write && protects(v, policy)) {
         return { decision: 'deny', reason: 'This file is protected and read-only for this team member.' };
       }
     }

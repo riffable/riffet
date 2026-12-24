@@ -603,6 +603,21 @@ export class Journal {
     return this.entitiesBefore(sessionId, Number.MAX_SAFE_INTEGER, limit, includeDrafts);
   }
 
+  /** Latest text-message versions without loading their bodies or treating log sequence as a durable cursor. */
+  *messageReferences(sessionId: string): Generator<{ messageId: string; kind: 'user' | 'assistant'; at: string; version: string }> {
+    const rows = this.sql(`SELECT first.native_id AS messageId, latest.kind, first.at, latest.digest AS version
+      FROM journal_events first JOIN journal_events latest ON latest.session_id=first.session_id AND latest.seq=(
+        SELECT seq FROM journal_events WHERE session_id=first.session_id AND native_id=first.native_id ORDER BY rev DESC LIMIT 1
+      )
+      WHERE first.session_id=? AND first.rev=1 AND first.kind IN ('user_message_chunk','agent_message_chunk','draft')
+        AND latest.kind IN ('user_message_chunk','agent_message_chunk')
+        AND json_extract(latest.payload,'$.data.content.type')='text'
+        AND COALESCE(json_extract(latest.payload,'$.data.hidden'),0)=0
+        AND trim(json_extract(latest.payload,'$.data.content.text'))<>''
+      ORDER BY first.seq`).iterate(sessionId) as Iterable<{ messageId: string; kind: string; at: string; version: string }>;
+    for (const row of rows) yield { ...row, kind: row.kind === 'user_message_chunk' ? 'user' : 'assistant' };
+  }
+
   recentMessages(sessionId: string, limit: number, characters: number): Array<{ role: 'user' | 'assistant'; text: string; at: string }> {
     const rows = this.sql(`SELECT latest.kind, latest.at, substr(json_extract(latest.payload,'$.data.content.text'),1,?) AS text
       FROM journal_events first JOIN journal_events latest ON latest.session_id=first.session_id AND latest.seq=(

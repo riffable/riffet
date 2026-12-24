@@ -169,10 +169,16 @@ describe('Antigravity observation bridge', () => {
   it('enforces standing PreToolUse guardrails and always returns explicit decision JSON', async () => {
     const f = await fixture();
     const protectedFile = join(f.paths.bridgeDir, 'AGENTS.md');
+    const hiddenDir = join(f.paths.bridgeDir, 'other-project');
+    await mkdir(hiddenDir);
+    await writeFile(join(hiddenDir, 'note.md'), 'PRIVATE_OTHER_PROJECT');
+    const readAlias = join(f.paths.bridgeDir, 'alias.md');
+    await symlink(join(hiddenDir, 'note.md'), readAlias);
     await prepareBridge(f.paths, f.nonce, {
       memberDir: f.paths.bridgeDir,
       cwd: f.paths.bridgeDir,
       protectedFiles: [protectedFile],
+      hiddenPaths: [hiddenDir],
       isBackgroundRun: true,
     });
     const hooks = await readJson(join(f.paths.bridgeDir, '.agents', 'plugins', 'riffet-antigravity', 'hooks.json'));
@@ -198,6 +204,12 @@ describe('Antigravity observation bridge', () => {
       timeoutMs: 6000,
     });
     expect(JSON.parse(allowRead.stdout)).toEqual({ decision: 'allow' });
+    const denyPrivateRead = await runProcess(process.execPath, [f.script, 'pretool'], {
+      cwd: f.paths.bridgeDir,
+      input: Buffer.from(JSON.stringify({ tool_name: 'view_file', tool_input: { AbsolutePath: readAlias } })),
+      timeoutMs: 6000,
+    });
+    expect(JSON.parse(denyPrivateRead.stdout)).toMatchObject({ decision: 'deny' });
 
     // Malformed stdin must still emit {"decision":"allow"}, never {}.
     const fallback = await runProcess(process.execPath, [f.script, 'pretool'], {
