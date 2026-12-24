@@ -646,10 +646,10 @@ enum ConversationProse {
     static let bodyLeading = Double(RiffetTranscript.proseLine / RiffetTranscript.proseSize)
     /// Thoughts and other compact prose, a notch tighter.
     static let compactLeading = bodyLeading
-    static let headingLeading = 1.35
+    static let headingLeading = 1.45
     /// Table cells read as data, not as running prose.
     static let tableLeading = 1.5
-    /// Inline code: the code face 15 on the body's 17, no fill.
+    /// Inline code: PingFang at the body's size (tabular digits), one ink step under prose, no fill.
     static let codeScale = Double(RiffetTranscript.inlineCodeSize / RiffetTranscript.proseSize)
 }
 
@@ -659,7 +659,7 @@ struct ConversationReadingFont: ViewModifier {
     @ScaledMetric(relativeTo: .body) private var size = RiffetTranscript.proseSize
     @ScaledMetric(relativeTo: .body) private var line = RiffetTranscript.proseLine
     func body(content: Content) -> some View {
-        content.font(.system(size: size)).lineSpacing(max(0, line - UIFont.systemFont(ofSize: size).lineHeight))
+        content.font(RiffetSans.font(size: size)).lineSpacing(max(0, line - RiffetSans.uiFont(size: size).lineHeight))
     }
 }
 
@@ -679,7 +679,7 @@ enum ConversationFormulaText {
     /// `heading` sets the whole text semibold.
     static func attributed(_ source: AttributedString, images: [String: ConversationInlineMathRenderer.Rendered], fontSize: Double, bold: Bool = false, heading: Bool = false, colors: ConversationParagraph.Colors, lineHeight: CGFloat, alignment: NSTextAlignment = .left, maximumWidth: CGFloat = 320) -> NSAttributedString {
         let result = NSMutableAttributedString(string: "")
-        let body = UIFont.systemFont(ofSize: fontSize)
+        let body = RiffetSans.uiFont(size: fontSize)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
         paragraph.lineBreakStrategy = .standard
@@ -698,11 +698,24 @@ enum ConversationFormulaText {
             let isScript = inlineTag == .sup || inlineTag == .sub
             let code = !isScript && intent.contains(.code)
             let size = isScript ? max(10.0, fontSize * 0.75) : fontSize
-            // Medium for headings and strong text alike: PingFang's semibold turns a sentence into a black bar.
-            var font = UIFont.systemFont(ofSize: size, weight: heading ? .semibold : bold || strong ? .medium : .regular)
-            if code { font = RiffetMono.uiFont(size: fontSize * ConversationProse.codeScale, weight: heading ? .semibold : strong ? .medium : .regular) }
-            if intent.contains(.emphasized), let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) { font = UIFont(descriptor: descriptor, size: font.pointSize) }
+            // Regular prose + Semibold emphasis/headings gives clean separation against PingFang Regular.
+            // Inline code in replies stays in PingFang (tabular digits) so reading stays in one face.
+            let resolvedWeight: UIFont.Weight = heading || bold || strong ? .semibold : .regular
+            var font = RiffetSans.uiFont(
+                size: code ? fontSize * ConversationProse.codeScale : size,
+                weight: resolvedWeight,
+                monospacedDigits: code
+            )
+            var syntheticItalic = false
+            if intent.contains(.emphasized) {
+                if let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) {
+                    font = UIFont(descriptor: descriptor, size: font.pointSize)
+                } else {
+                    syntheticItalic = true
+                }
+            }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: code ? colors.code : colors.text, .paragraphStyle: paragraph, .baselineOffset: centre]
+            if syntheticItalic { attributes[.obliqueness] = 0.2 }
             if isScript { attributes[.baselineOffset] = centre + (inlineTag == .sup ? fontSize * 0.35 : -fontSize * 0.18) }
             if inlineTag == .mention {
                 attributes[.foregroundColor] = colors.link

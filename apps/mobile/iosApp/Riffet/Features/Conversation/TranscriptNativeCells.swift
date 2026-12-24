@@ -530,7 +530,7 @@ final class TranscriptSingleLineNativeCell: UICollectionViewCell {
                 dotLayer.isHidden = false
             }
             objectLabel.attributedText = nil
-            objectLabel.font = UIFont.monospacedDigitSystemFont(ofSize: labelFont.pointSize, weight: .regular)
+            objectLabel.font = RiffetSans.uiFont(size: labelFont.pointSize, weight: .regular, monospacedDigits: true)
             objectLabel.textColor = palette.uiColor(\.fg2)
             objectLabel.text = text
             applyChevron(visible: true, open: open, palette: palette, iconSize: iconSize, animated: wasVisible)
@@ -854,7 +854,7 @@ final class TranscriptUserBubbleCell: UICollectionViewCell, UIContextMenuInterac
         self.onSelectText = onSelectText
         self.measuredWidth = 0
 
-        let bodyFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: .systemFont(ofSize: RiffetTranscript.proseSize), compatibleWith: traitCollection)
+        let bodyFont = UIFontMetrics(forTextStyle: .body).scaledFont(for: RiffetSans.uiFont(size: RiffetTranscript.proseSize), compatibleWith: traitCollection)
         let captionFont = RiffetText.caption.uiFont(compatibleWith: traitCollection)
 
         bubbleView.backgroundColor = palette.uiColor(\.accentSoft)

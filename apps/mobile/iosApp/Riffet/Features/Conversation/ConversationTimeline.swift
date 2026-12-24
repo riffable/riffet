@@ -929,7 +929,7 @@ private struct ConversationSelectableTextView: UIViewRepresentable {
         view.alwaysBounceVertical = true
         view.backgroundColor = .clear
         view.adjustsFontForContentSizeCategory = true
-        view.font = .preferredFont(forTextStyle: .body)
+        view.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: RiffetSans.uiFont(size: RiffetTranscript.proseSize))
         view.textColor = .label
         view.textContainerInset = UIEdgeInsets(top: 16, left: 14, bottom: 32, right: 14)
         return view

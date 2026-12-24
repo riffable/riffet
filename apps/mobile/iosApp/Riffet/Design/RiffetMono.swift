@@ -2,11 +2,9 @@ import CoreText
 import SwiftUI
 import UIKit
 
-/// The face code is set in: JetBrains Mono, the variable file the Mac app ships, so code reads the same on
-/// every client (DECISIONS 2026-12-09「手机的等宽字用 JetBrains Mono，只给代码」). Only code takes it: inline
-/// code, code blocks, commands and output, diffs, search patterns and hashes (the terminal keeps the system
-/// face, as on the Mac). Addresses, pairing
-/// codes, paths and branch names are text and use the system face.
+/// The code face used on secondary pages (file viewer/editor, diffs, tool output): JetBrains Mono,
+/// the variable file the Mac app ships. Conversation reply prose and inline/fenced code use `RiffetSans`
+/// so reading stays in one unified typeface; the terminal keeps the system monospace face.
 /// The file is registered for this process the first time a font is asked for; safe on any thread.
 enum RiffetMono {
     private static let family: String? = {

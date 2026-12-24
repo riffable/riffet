@@ -634,7 +634,7 @@ struct ConversationToolRowTitle: View {
     }
 
     private var codeFont: Font { RiffetMono.font(size: codeSize) }
-    private var proseFont: Font { .system(size: proseSize) }
+    private var proseFont: Font { RiffetSans.font(size: proseSize) }
 
     private var objectText: Text {
         var result = Text(verbatim: "")

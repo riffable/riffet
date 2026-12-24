@@ -64,7 +64,7 @@ struct NewSessionTitle: View {
         let shown = (fitted ?? size) * scale
         HStack(spacing: 4) {
             Text(title)
-                .font(.system(size: shown, weight: .medium))
+                .font(RiffetSans.font(size: shown, weight: .medium))
                 .foregroundStyle(palette.fg)
                 .lineLimit(1).truncationMode(.tail)
             if chevron {
@@ -84,7 +84,7 @@ struct NewSessionTitle: View {
         let room = key.width - (chevron ? 4 + 17 * key.scale : 0)
         var step = size
         while step > minSize {
-            let font = UIFont.systemFont(ofSize: step * key.scale, weight: .medium)
+            let font = RiffetSans.uiFont(size: step * key.scale, weight: .medium)
             if (key.title as NSString).size(withAttributes: [.font: font]).width <= room { break }
             step -= 1
         }

@@ -554,7 +554,7 @@ private final class SessionSectionHeaderCell: UICollectionViewCell {
         titleLabel.font = font
         titleLabel.textColor = palette.uiColor(\.fg)
         titleLabel.text = title
-        countLabel.font = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
+        countLabel.font = RiffetSans.uiFont(size: font.pointSize, weight: .regular, monospacedDigits: true)
         countLabel.textColor = palette.uiColor(\.fg3)
         countLabel.text = "\(count)"
         setNeedsLayout()
@@ -627,7 +627,7 @@ private final class SessionProjectHeaderCell: UICollectionViewCell {
         unreadLabel.isHidden = !showUnread
         if showUnread {
             unreadDot.backgroundColor = palette.uiColor(\.accent)
-            unreadLabel.font = UIFont.monospacedDigitSystemFont(ofSize: font.pointSize, weight: .regular)
+            unreadLabel.font = RiffetSans.uiFont(size: font.pointSize, weight: .regular, monospacedDigits: true)
             unreadLabel.textColor = palette.uiColor(\.accent)
             unreadLabel.text = "\(unreadCount)"
         }
@@ -797,7 +797,7 @@ private final class SessionItemCell: UICollectionViewCell {
         pillView.backgroundColor = isOpen ? palette.uiColor(\.bgActive) : .clear
 
         let titleFont = RiffetText.rowTitle.uiFont(weight: !sidebar && unseen ? .medium : nil, compatibleWith: traitCollection)
-        let captionFont = UIFont.monospacedDigitSystemFont(ofSize: RiffetText.caption.uiFont(compatibleWith: traitCollection).pointSize, weight: .regular)
+        let captionFont = RiffetText.caption.uiFont(monospacedDigits: true, compatibleWith: traitCollection)
         let detailFont = RiffetText.rowDetail.uiFont(compatibleWith: traitCollection)
         cachedHeight = sidebar
             ? max(RiffetMetrics.hitTarget, ceil(titleFont.lineHeight + 20))

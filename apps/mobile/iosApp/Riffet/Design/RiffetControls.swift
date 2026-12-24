@@ -423,7 +423,7 @@ struct RiffetDeferredMenu: UIViewRepresentable {
     }
     func updateUIView(_ button: RiffetDeferredMenuButton, context: Context) {
         button.items = items
-        button.show(symbol: symbol, font: role.uiFont(weight: weight, compatibleWith: button.traitCollection), color: UIColor(color))
+        button.show(symbol: symbol, font: role.symbolUIFont(weight: weight, compatibleWith: button.traitCollection), color: UIColor(color))
         button.accessibilityLabel = accessibilityLabel
     }
 }

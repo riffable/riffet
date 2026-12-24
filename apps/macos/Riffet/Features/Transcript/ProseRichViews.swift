@@ -58,43 +58,58 @@ struct ProseRenderContext {
 /// Explicit point-value type scale anchored to `bodyFontSize` (15pt macOS / 16pt iOS),
 /// avoiding ambiguous system `.caption`/`.subheadline` presets across platforms.
 enum ProseTypography {
+    private static func sans(_ size: CGFloat, weight: Font.Weight = .regular, monospacedDigits: Bool = false) -> Font {
+        #if os(iOS)
+        return RiffetSans.font(size: size, weight: weight, monospacedDigits: monospacedDigits)
+        #else
+        let base = Font.system(size: size, weight: weight)
+        return monospacedDigits ? base.monospacedDigit() : base
+        #endif
+    }
     static func body(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(11, bodySize); return Font.system(size: size, weight: weight)
+        sans(max(11, bodySize), weight: weight)
     }
     static func subheadline(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(11, bodySize - 1); return Font.system(size: size, weight: weight)
+        sans(max(11, bodySize - 1), weight: weight)
     }
     static func footnote(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(10, bodySize - 2); return Font.system(size: size, weight: weight)
+        sans(max(10, bodySize - 2), weight: weight)
     }
     static func caption(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(10, bodySize - 3); return Font.system(size: size, weight: weight)
+        sans(max(10, bodySize - 3), weight: weight)
     }
     static func caption2(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(9, bodySize - 4); return Font.system(size: size, weight: weight)
+        sans(max(9, bodySize - 4), weight: weight)
     }
     static func script(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(9, (bodySize * 0.75).rounded()); return Font.system(size: size, weight: weight)
+        sans(max(9, (bodySize * 0.75).rounded()), weight: weight)
     }
     static func metricValue(_ bodySize: CGFloat) -> Font {
-        let size = max(16, bodySize + 5); return Font.system(size: size, weight: .semibold).monospacedDigit()
+        sans(max(16, bodySize + 5), weight: .semibold, monospacedDigits: true)
     }
     static func heading(level: UInt8, bodySize: CGFloat) -> Font {
         let delta: CGFloat = switch level { case 1: 6; case 2: 3; case 3: 1; default: 0 }
-        let size = max(12, bodySize + delta); return Font.system(size: size, weight: .medium)
+        return sans(max(12, bodySize + delta), weight: .medium)
+    }
+    private static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        #if os(iOS)
+        return RiffetSans.font(size: size, weight: weight, monospacedDigits: true)
+        #else
+        return Font.system(size: size, weight: weight, design: .monospaced)
+        #endif
     }
     static func monoBody(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(11, bodySize - 1); return Font.system(size: size, weight: weight, design: .monospaced)
+        mono(max(11, bodySize - 1), weight: weight)
     }
     static func monoCode(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(10, bodySize - 2); return Font.system(size: size, weight: weight, design: .monospaced)
+        mono(max(10, bodySize - 2), weight: weight)
     }
     static func monoCodeItalic(_ bodySize: CGFloat) -> Font { monoCode(bodySize).italic() }
     static func monoCaption(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(10, bodySize - 3); return Font.system(size: size, weight: weight, design: .monospaced)
+        mono(max(10, bodySize - 3), weight: weight)
     }
     static func monoCaption2(_ bodySize: CGFloat, weight: Font.Weight = .regular) -> Font {
-        let size = max(9, bodySize - 4); return Font.system(size: size, weight: weight, design: .monospaced)
+        mono(max(9, bodySize - 4), weight: weight)
     }
 }
 

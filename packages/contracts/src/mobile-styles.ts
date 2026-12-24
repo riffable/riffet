@@ -262,7 +262,7 @@ export const MOBILE_SIDE_PANES = {
  * The iPhone transcript, in pt (DECISIONS 2026-12-09, the iPhone conversation page's type and rhythm).
  *
  * Prose is [proseSize] on a [proseLine] line; headings are [headingSize] (levels 1–2) or the prose size, both
- * semibold on the same line, [headingTop] above and [headingBottom] below. Inline code is [inlineCodeSize] in the code face, one
+ * semibold on the same line, [headingTop] above and [headingBottom] below. Inline code is [inlineCodeSize] in the prose face (tabular digits), one
  * ink step under the prose and without a fill. Blocks of a reply are
  * [paragraphGap] apart; one [blockGap] sits outside every block (a code block, a process fold, a tool row's detail);
  * a turn begins [turnGap] below the last one. Lists indent [listIndent] with [listItemGap] between items and a
@@ -283,10 +283,10 @@ export const MOBILE_SIDE_PANES = {
  */
 export const MOBILE_IOS_TRANSCRIPT = {
   inset: 18,
-  proseSize: 17, proseLine: 26, headingSize: 19, headingTop: 24, headingBottom: 6,
-  inlineCodeSize: 15,
-  paragraphGap: 12, blockGap: 16, turnGap: 32,
-  listIndent: 20, listItemGap: 4, listDot: 5, quoteBar: 2, quoteIndent: 12,
+  proseSize: 17, proseLine: 30, headingSize: 19, headingTop: 24, headingBottom: 6,
+  inlineCodeSize: 17,
+  paragraphGap: 16, blockGap: 16, turnGap: 32,
+  listIndent: 20, listItemGap: 6, listDot: 5, quoteBar: 2, quoteIndent: 12,
   codeSize: 14, codeLine: 22, codePadding: 12, codeRadius: 10, codeLabel: 32, codeFade: 36,
   rowPitch: 32, rowText: 15, rowLine: 20, rowIcon: 13, rowIconSlot: 24, metaGap: 8, chevron: 12, chevronGap: 4,
   detailCode: 13, detailLine: 20, detailRadius: 10, detailTop: 10, detailSide: 12, detailBottom: 12, detailAbove: 4, detailBelow: 8,

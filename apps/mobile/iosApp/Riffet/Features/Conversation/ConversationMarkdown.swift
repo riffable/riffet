@@ -402,9 +402,9 @@ struct ConversationCode: View {
     }
     private static let headerHeight = RiffetTranscript.codeLabel
     private func code(_ displayed: AttributedString) -> some View {
-        // Tool output stays a notch smaller than code the reply itself shows.
+        // Reply code blocks share PingFang with prose; tool output stays in JetBrains Mono.
         Text(displayed)
-            .riffetFont(output ? .monoSmall : .mono).lineSpacing(3).foregroundStyle(palette.fg).textSelection(.enabled)
+            .riffetFont(output ? .monoSmall : .rowDetail).monospacedDigit().lineSpacing(3).foregroundStyle(palette.fg).textSelection(.enabled)
     }
 }
 

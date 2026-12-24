@@ -81,17 +81,29 @@ extension RiffetText {
     var baseSize: CGFloat { size }
     /// The role as a UIKit font, scaled with Dynamic Type for `traits` the way `riffetFont` scales it.
     /// For UIKit drawing the transcript does off the main thread (`TranscriptProse`); safe on any thread.
-    func uiFont(weight: Font.Weight? = nil, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+    func uiFont(weight: Font.Weight? = nil, monospacedDigits: Bool = false, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
         let resolved = (weight ?? self.weight).uiWeight
-        let base: UIFont = design == .monospaced ? RiffetMono.uiFont(size: size, weight: resolved) : .systemFont(ofSize: size, weight: resolved)
-        let textStyle: UIFont.TextStyle = switch style {
+        let base: UIFont = design == .monospaced
+            ? RiffetMono.uiFont(size: size, weight: resolved)
+            : RiffetSans.uiFont(size: size, weight: resolved, monospacedDigits: monospacedDigits)
+        return UIFontMetrics(forTextStyle: uiTextStyle).scaledFont(for: base, compatibleWith: traits)
+    }
+
+    /// System font for SF Symbols sized to this role, keeping Apple's symbol weight curve and optical metrics.
+    func symbolUIFont(weight: Font.Weight? = nil, compatibleWith traits: UITraitCollection? = nil) -> UIFont {
+        let resolved = (weight ?? self.weight).uiWeight
+        let base = UIFont.systemFont(ofSize: size, weight: resolved)
+        return UIFontMetrics(forTextStyle: uiTextStyle).scaledFont(for: base, compatibleWith: traits)
+    }
+
+    private var uiTextStyle: UIFont.TextStyle {
+        switch style {
         case .headline: .headline
         case .subheadline: .subheadline
         case .footnote: .footnote
         case .caption: .caption1
         default: .body
         }
-        return UIFontMetrics(forTextStyle: textStyle).scaledFont(for: base, compatibleWith: traits)
     }
 }
 
@@ -105,7 +117,22 @@ struct RiffetFont: ViewModifier {
         _size = ScaledMetric(wrappedValue: role.size, relativeTo: role.style)
     }
     func body(content: Content) -> some View {
-        content.font(role.design == .monospaced ? RiffetMono.font(size: size, weight: weight ?? role.weight) : .system(size: size, weight: weight ?? role.weight))
+        let requested = weight ?? role.weight
+        content.font(role.design == .monospaced ? RiffetMono.font(size: size, weight: requested) : RiffetSans.font(size: size, weight: requested))
+    }
+}
+
+struct RiffetSymbolFont: ViewModifier {
+    let role: RiffetText
+    let weight: Font.Weight?
+    @ScaledMetric private var size: CGFloat
+    init(_ role: RiffetText, weight: Font.Weight?) {
+        self.role = role
+        self.weight = weight
+        _size = ScaledMetric(wrappedValue: role.size, relativeTo: role.style)
+    }
+    func body(content: Content) -> some View {
+        content.font(.system(size: size, weight: weight ?? role.weight))
     }
 }
 
@@ -116,6 +143,13 @@ extension View {
     /// deep pages overflowed the main thread's stack on iOS 27 (ios.md §2, 2026-11-15).
     func riffetFont(_ role: RiffetText, weight: Font.Weight? = nil) -> ModifiedContent<Self, RiffetFont> {
         modifier(RiffetFont(role, weight: weight))
+    }
+}
+
+extension Image {
+    /// Keeps SF Symbols on the system font so symbol weights and optical sizing stay exact.
+    func riffetFont(_ role: RiffetText, weight: Font.Weight? = nil) -> ModifiedContent<Self, RiffetSymbolFont> {
+        modifier(RiffetSymbolFont(role, weight: weight))
     }
 }
 
@@ -310,16 +344,16 @@ enum RiffetSidePanes {
 enum RiffetTranscript {
     static let inset: CGFloat = 18
     static let proseSize: CGFloat = 17
-    static let proseLine: CGFloat = 26
+    static let proseLine: CGFloat = 30
     static let headingSize: CGFloat = 19
     static let headingTop: CGFloat = 24
     static let headingBottom: CGFloat = 6
-    static let inlineCodeSize: CGFloat = 15
-    static let paragraphGap: CGFloat = 12
+    static let inlineCodeSize: CGFloat = 17
+    static let paragraphGap: CGFloat = 16
     static let blockGap: CGFloat = 16
     static let turnGap: CGFloat = 32
     static let listIndent: CGFloat = 20
-    static let listItemGap: CGFloat = 4
+    static let listItemGap: CGFloat = 6
     static let listDot: CGFloat = 5
     static let quoteBar: CGFloat = 2
     static let quoteIndent: CGFloat = 12

@@ -876,10 +876,7 @@ final class TranscriptProseFooterView: UIView {
             bookmarkView.tintColor = palette.map { UIColor($0.accent) } ?? .tintColor
         }
         label.text = value.time
-        label.font = UIFont.monospacedDigitSystemFont(
-            ofSize: RiffetText.caption.uiFont(compatibleWith: traitCollection).pointSize,
-            weight: .regular
-        )
+        label.font = RiffetText.caption.uiFont(monospacedDigits: true, compatibleWith: traitCollection)
         label.textColor = metaColor
         label.isHidden = value.time == nil
         refreshButton(color: buttonColor)

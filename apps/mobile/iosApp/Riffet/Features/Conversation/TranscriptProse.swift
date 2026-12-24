@@ -55,14 +55,17 @@ struct TranscriptProseStyle: @unchecked Sendable {
         code = palette.uiColor(\.fg2); codeMuted = palette.uiColor(\.fg3)
         marker = palette.uiColor(\.fg3); line = palette.uiColor(\.line)
         find = palette.warning.opacity(0.4)
-        markerFont = UIFont.monospacedDigitSystemFont(ofSize: bodySize, weight: .regular)
+        markerFont = RiffetSans.uiFont(size: bodySize, weight: .regular, monospacedDigits: true)
         self.origin = origin
         dark = traits.userInterfaceStyle == .dark
         scale = max(1, traits.displayScale)
         self.viewportHeight = viewportHeight
         codeLineHeight = UIFontMetrics(forTextStyle: .footnote).scaledValue(for: RiffetTranscript.codeLine, compatibleWith: traits)
         diagramWidth = ConversationCodePreview.pictureWidth
-        codeFont = RiffetMono.uiFont(size: UIFontMetrics(forTextStyle: .footnote).scaledValue(for: RiffetTranscript.codeSize, compatibleWith: traits))
+        codeFont = RiffetSans.uiFont(
+            size: UIFontMetrics(forTextStyle: .footnote).scaledValue(for: RiffetTranscript.codeSize, compatibleWith: traits),
+            monospacedDigits: true
+        )
         codeItalicFont = codeFont.fontDescriptor.withSymbolicTraits(.traitItalic).map { UIFont(descriptor: $0, size: 0) } ?? codeFont
         codeText = palette.uiColor(\.fg)
         commentItalic = (dark ? codeTheme.dark : codeTheme.light).commentItalic

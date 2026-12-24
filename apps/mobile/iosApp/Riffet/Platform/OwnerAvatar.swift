@@ -82,7 +82,7 @@ struct OwnerAvatarView: View {
             } else {
                 Circle().fill(palette.bgMuted)
                 if let monogram = owner?.monogram {
-                    Text(monogram).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(palette.fg2)
+                    Text(monogram).font(RiffetSans.font(size: size * 0.42, weight: .medium)).foregroundStyle(palette.fg2)
                 } else {
                     Image(systemName: "person.fill").font(.system(size: size * 0.46)).foregroundStyle(palette.fg2)
                 }

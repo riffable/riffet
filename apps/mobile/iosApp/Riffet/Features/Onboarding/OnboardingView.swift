@@ -12,7 +12,7 @@ private enum OnboardingPage { case welcome, connect, notify }
 private struct OnboardingTitle: ViewModifier {
     @ScaledMetric(relativeTo: .title) private var size: CGFloat = 28
     func body(content: Content) -> some View {
-        content.font(.system(size: size, weight: .semibold)) // design-rules: allow onboarding title is above the text scale
+        content.font(RiffetSans.font(size: size, weight: .semibold)) // design-rules: allow onboarding title is above the text scale
     }
 }
 
