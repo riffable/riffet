@@ -15,6 +15,27 @@ import riffet.contracts.*
 class RiffetApiExtensionsTest {
     private val headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
     @Test
+    fun keepsMemberLaunchSkillsSeparateFromOtherSessionsAndDraftsInTheSameProject() = runTest {
+        val seen = mutableListOf<HttpRequestData>()
+        val http = HttpClient(MockEngine { request ->
+            seen += request
+            val name = request.url.parameters["sessionId"] ?: "draft"
+            respond("""{"skills":[{"name":"$name"}],"checkedAt":"now"}""", HttpStatusCode.OK, headers)
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://127.0.0.1:9")
+            for (session in listOf(null, "first", "second", "first", null)) {
+                val loaded = LoadedExtensionsCache.load(api, "claude", "profile", "project", force = false, sessionId = session)
+                assertEquals(session ?: "draft", loaded.skills.single().name)
+                assertEquals(loaded, LoadedExtensionsCache.peek(api, "claude", "profile", "project", session))
+            }
+            assertEquals(listOf("project", "project", "project"), seen.map { it.url.parameters["projectId"] })
+            assertEquals(listOf(null, "launch", "launch"), seen.map { it.url.parameters["view"] })
+            assertEquals(listOf(null, "first", "second"), seen.map { it.url.parameters["sessionId"] })
+        } finally { http.close() }
+    }
+
+    @Test
     fun savesInTheSelectedProfileAndPreservesTheRevisionOnTheWire() = runTest {
         val seen = mutableListOf<HttpRequestData>()
         val http = HttpClient(MockEngine { request ->

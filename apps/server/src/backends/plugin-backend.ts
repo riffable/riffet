@@ -322,9 +322,9 @@ export class PluginBackendDriver implements NativeBackendDriver {
     const extensions: NativeDriverExtensions = {};
     if (backend.extensionLayout) extensions.layout = profile => backend.extensionLayout!(profileView(profile));
     if (backend.extensionRuntime) extensions.runtime = (host, project, profile) => backend.extensionRuntime!(this.hostFor(host), project && projectView(project), profileView(profile));
-    if (backend.loadedExtensions) extensions.loaded = async (host, project, profile) => {
+    if (backend.loadedExtensions) extensions.loaded = async (host, project, profile, session) => {
       if (this.retired) return { mcp: [], skills: [] };
-      const raw = await backend.loadedExtensions!(this.hostFor(host), projectView(project), profileView(profile));
+      const raw = await backend.loadedExtensions!(this.hostFor(host), projectView(project), profileView(profile), session && sessionView(session));
       if (this.retired || !raw) return { mcp: [], skills: [] };
       const mcp = Array.isArray(raw.mcp) ? raw.mcp.flatMap(item => {
         const name = item && typeof item.name === 'string' ? item.name.trim() : '';

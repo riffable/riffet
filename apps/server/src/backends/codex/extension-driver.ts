@@ -15,7 +15,7 @@ interface ExtensionDriverContext {
   readonly runtimes: ReadonlyMap<string, CodexSessionRuntime>;
   withTransport<T>(project: Project | undefined, profile: NativeBackendProfileConfig, session: undefined, read: (transport: CodexAppServerClient) => Promise<T>): Promise<T>;
   withManagementTransport<T>(project: Project | undefined, profile: NativeBackendProfileConfig, action: (transport: CodexAppServerClient) => Promise<T>): Promise<T>;
-  standingOf(host: NativeBackendHost, project: Project): CodexStanding | undefined;
+  standingOf(host: NativeBackendHost, project: Project, session?: Session): CodexStanding | undefined;
 }
 
 /**
@@ -26,9 +26,9 @@ interface ExtensionDriverContext {
 export class CodexExtensionDriver {
   constructor(private readonly ctx: ExtensionDriverContext) {}
 
-  async loaded(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+  async loaded(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig, session?: Session): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
     const cwd = await queryDirectory(project, profile);
-    const standing = this.ctx.standingOf(host, project);
+    const standing = this.ctx.standingOf(host, project, session);
     return await this.ctx.withTransport(project, profile, undefined, async transport => {
       if (standing) await useStandingSkillRoots(transport, standing);
       const [servers, configured, skills] = await Promise.all([readMcpServers(transport), readConfiguredMcpNames(transport, cwd), listSkills(transport, cwd, standing)]);

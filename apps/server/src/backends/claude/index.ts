@@ -188,7 +188,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
 export class ClaudeBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
     layout: () => CLAUDE_EXTENSION_LAYOUT,
-    loaded: (host, project, profile) => this.loadedExtensions(host, project, profile),
+    loaded: (host, project, profile, session) => this.loadedExtensions(host, project, profile, session),
   };
   readonly external: NativeDriverExternal = {
     list: (host, profile, options) => this.listExternalSessions(host, profile, options),
@@ -394,10 +394,10 @@ export class ClaudeBackendAdapter implements NativeBackendDriver {
     return await claudeSlashItems(profile, await queryDirectory(project, profile), 0, project ? host.standing?.launch(project, session) : undefined);
   }
 
-  private async loadedExtensions(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig) {
+  private async loadedExtensions(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig, session?: Session) {
     // A standing conversation loads its own directory's extensions only, so that is what is listed for it.
     const cwd = await queryDirectory(project, profile);
-    return await withStandingProbe(host.standing?.launch(project), cwd, args => probeClaudeLoadedExtensions(executableOf(profile), cwd, profileEnv(profile), args));
+    return await withStandingProbe(host.standing?.launch(project, session), cwd, args => probeClaudeLoadedExtensions(executableOf(profile), cwd, profileEnv(profile), args));
   }
 
   async available(_host: NativeBackendHost, profile: NativeBackendProfileConfig): Promise<NativeBackendAvailability> {

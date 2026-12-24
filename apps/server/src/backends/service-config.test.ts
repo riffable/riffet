@@ -620,6 +620,23 @@ it('keeps global model, usage and skill queries separate from project caches wit
   expect((await service.catalog.slashCatalog('dsh',project as never)).items[0]?.name).toBe('project-skill');
 });
 
+it('probes extensions with the session and caches each member and public chat separately in one cwd', async () => {
+  const { service, driver } = harness();
+  const loaded = vi.fn(async (_host: unknown, _project: unknown, _profile: unknown, current?: Session) => ({
+    mcp: [], skills: [{ name: current?.origin?.channel?.chatId ?? current?.agentMemberId ?? 'regular' }],
+  }));
+  Object.assign(driver, { extensions: { loaded } });
+  const read = async (current?: Session) => (await service.catalog.loadedExtensions('dsh', project as never, 'local', current)).skills[0]?.name;
+  const group = (chatId: string) => session({
+    id: chatId, agentMemberId: 'writer',
+    origin: { kind: 'channel', channel: { kind: 'feishu', account: 'bot', chatId, audience: 'public' } },
+  });
+  const sessions = [undefined, session(), session({ agentMemberId: 'writer' }), session({ agentMemberId: 'editor' }), group('a'), group('b')];
+  expect(await Promise.all(sessions.map(read))).toEqual(['regular', 'regular', 'writer', 'editor', 'a', 'b']);
+  expect(await read(group('a'))).toBe('a');
+  expect(loaded).toHaveBeenCalledTimes(5);
+});
+
 it('keeps session MCP observations out of the project launch cache, including an empty live list', async () => {
   const { service, driver } = harness();
   const loaded = vi.fn(async () => ({ mcp: [{ name: 'configured' }], skills: [] }));
@@ -628,7 +645,8 @@ it('keeps session MCP observations out of the project launch cache, including an
   const read = (current?: Session) => service.catalog.loadedExtensions('dsh', project as never, 'local', current);
   expect((await read(session())).runtimeMcp).toEqual([{ name: 'live', state: 'loaded' }]);
   expect(loaded).not.toHaveBeenCalled();
-  const launch = await read();
+  const launch = await service.catalog.loadedExtensions('dsh', project as never, 'local', session(), 'launch');
+  expect(sessionMcp).toHaveBeenCalledOnce();
   expect(launch.runtimeMcp).toBeUndefined();
   expect(launch.mcp).toEqual([{ name: 'configured' }]);
   expect((await read(session({ id: 'other' }))).runtimeMcp).toEqual([]);

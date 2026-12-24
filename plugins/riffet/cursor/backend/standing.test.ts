@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { AgentStandingLaunch } from '@riffet/plugin-api/experimental/agent';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AgentHost, AgentSessionView, AgentStandingLaunch } from '@riffet/plugin-api/experimental/agent';
 import {
   buildStandingSessionContext,
   cursorDataProjectSlug,
@@ -16,13 +16,18 @@ import {
   withoutStandingMemberContext,
   wrapStandingPrompt,
   writeStandingMcpDisabled,
-  writeStandingMcpPlugin,
+  writeStandingMemberPlugin,
 } from './standing.js';
+import { CursorBackend } from '../backend.js';
+import { cursorPort } from '../host-port.js';
+import { NativeRuntimeManager } from '../native/runtime.js';
+import { FakeHost } from '../testing/fake-host.js';
 import { cursorLaunchProfileOf } from '../cli-driver.js';
 import { userQuery } from '../native/chat-store.js';
 
 const temps: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -48,6 +53,111 @@ describe('cursor standing isolation', () => {
     expect(new Set([memberA.env.CURSOR_DATA_DIR, memberB.env.CURSOR_DATA_DIR, shared.env.CURSOR_DATA_DIR]).size).toBe(3);
     expect(memberA.profile.configDir).toBe(memberB.profile.configDir);
     expect(memberA.profile.configDir).not.toBe(baseProfile.configDir);
+  });
+
+  it('rejects a redirected standing root before touching the target', () => {
+    const stateDir = makeTemp('riffet-cursor-state-');
+    const target = makeTemp('riffet-cursor-redirect-');
+    symlinkSync(target, cursorStandingDir(stateDir), 'junction');
+    const baseProfile = cursorLaunchProfileOf({ configDir: makeTemp('riffet-cursor-owner-') });
+    expect(() => prepareStandingLaunch({ stateDir, cwd: target, baseProfile, launch: {
+      systemPromptFile: join(stateDir, 'system.md'), memoryDir: join(stateDir, 'memory'), mcpConfigFiles: [],
+      pluginDirs: [], protectedFiles: [], compactAtTokens: 0, instructionFiles: [], skillsDir: join(stateDir, 'skills'),
+    } })).toThrowError(expect.objectContaining({ code: 'PATH_OUTSIDE_PROJECT' }));
+    expect(existsSync(join(target, 'data'))).toBe(false);
+  });
+
+  it.each(['shared', 'project', 'home'] as const)('loads the %s member skills and MCP servers on launch and resume without granting the member home', async audience => {
+    const root = realpathSync(makeTemp('riffet-cursor-skills-'));
+    vi.stubEnv('HOME', root);
+    vi.stubEnv('PATH', '');
+    const stateDir = join(root, 'state');
+    const home = join(stateDir, 'team', 'writer');
+    const direct = audience === 'home';
+    const cwd = direct ? home : join(root, 'repo');
+    const skillsDir = join(home, '.claude', 'skills');
+    const pack = join(home, 'packs', 'docs');
+    const external = join(root, 'checkout', 'external');
+    const shared = audience === 'shared';
+    const memoryDir = join(shared ? join(stateDir, 'team-public', 'writer', 'chats', 'group') : home, 'memory');
+    for (const dir of [join(cwd, '.cursor'), join(skillsDir, 'local'), join(pack, 'skills', 'packed'), external, memoryDir]) {
+      mkdirSync(dir, { recursive: true });
+    }
+    writeFileSync(join(skillsDir, 'local', 'SKILL.md'), '---\nname: draft\n---\nLocal');
+    writeFileSync(join(external, 'SKILL.md'), 'Linked');
+    symlinkSync(external, join(skillsDir, 'linked'), 'junction');
+    writeFileSync(join(pack, 'skills', 'packed', 'SKILL.md'), 'Pack');
+    writeFileSync(join(home, '.mcp.json'), '{"mcpServers":{"member":{"command":"echo"}}}');
+    writeFileSync(join(pack, '.mcp.json'), '{"mcpServers":{"pack":{"command":"echo"}}}');
+    writeFileSync(join(cwd, '.cursor', 'mcp.json'), '{"mcpServers":{"project":{"command":"echo"}}}');
+    if (shared) {
+      const privateDir = join(home, 'memory');
+      mkdirSync(privateDir);
+      writeFileSync(join(privateDir, 'SKILL.md'), 'Private');
+      symlinkSync(privateDir, join(skillsDir, 'private'), 'junction');
+    }
+    const launch: AgentStandingLaunch = {
+      systemPromptFile: join(stateDir, 'system.md'), memoryDir, skillsDir, mcpConfigFiles: [join(home, '.mcp.json')],
+      pluginDirs: [pack], protectedFiles: [], instructionFiles: [join(home, 'AGENTS.md')], compactAtTokens: 0,
+      ...(shared ? { publicStateRoot: stateDir } : {}),
+    };
+    const project = { id: 'p', name: 'Repo', cwd };
+    const baseProfile = cursorLaunchProfileOf({ configDir: join(root, 'owner') });
+    const backend = new CursorBackend({ stateDir });
+    const profile = { id: 'local', name: 'Local', config: {} };
+    const chat = '29846c62-123d-4c49-bddc-7da93361b97a';
+    for (const resume of [false, true]) {
+      const session: AgentSessionView = {
+        id: 's', projectId: project.id, title: 'Thread', state: 'idle', mode: 'agent', agentMemberId: 'writer',
+        ...(resume ? { nativeSessionId: chat } : {}),
+      };
+      const host = new FakeHost({ sessions: [session], projects: [project] });
+      host.onLaunch = () => ({ id: 'terminal' });
+      const standing: AgentHost['standing'] = { launch: (_p, s) => s?.agentMemberId === 'writer' ? launch : undefined };
+      Object.assign(host, { standing });
+      const runtime = new NativeRuntimeManager({
+        port: cursorPort(host), cliPath: 'cursor-agent', prepareModel: async model => model, createChatId: async () => chat,
+        launchExtras: async (s, p) => ({ ...prepareStandingLaunch({ stateDir, cwd: p.cwd, baseProfile, launch: standing.launch(p, s)! }), skipWarm: true }),
+      });
+      try {
+        await runtime.ensure(session);
+        const args = host.launched[0]!.spec.args;
+        const values = (flag: string) => args.filter((_arg, i) => args[i - 1] === flag);
+        expect(values('--add-dir')).toEqual(direct ? [] : shared ? [memoryDir] : [memoryDir, join(home, 'files')]);
+        const [plugin, packed] = values('--plugin-dir');
+        expect(packed).toBe(pack);
+        expect(readFileSync(join(plugin!, '.mcp.json'), 'utf8')).toContain('"member"');
+        const rootSkills = join(plugin!, 'skills');
+        expect(existsSync(join(rootSkills, 'local'))).toBe(!direct);
+        expect(existsSync(join(rootSkills, 'private'))).toBe(false);
+        const linked = join(rootSkills, 'linked', 'SKILL.md');
+        expect(realpathSync(linked)).toBe(linked);
+        expect(readFileSync(linked, 'utf8')).toBe('Linked');
+        const menu = await backend.slashItems(host, project, profile, session);
+        const listing = await backend.loadedExtensions(host, project, profile, session);
+        const expected = [direct ? 'local' : 'draft', 'packed', 'linked'].sort();
+        expect(menu.map(skill => skill.name).sort()).toEqual(expected);
+        expect(listing.skills.map(skill => skill.name).sort()).toEqual(expected);
+        expect(listing.mcp).toEqual([{ name: 'member' }, { name: 'pack' }]);
+        const before = lstatSync(linked);
+        prepareStandingLaunch({ stateDir, cwd, baseProfile, launch });
+        expect(lstatSync(linked).ctimeMs).toBe(before.ctimeMs);
+        if (resume) {
+          rmSync(join(skillsDir, 'linked'));
+          prepareStandingLaunch({ stateDir, cwd, baseProfile, launch });
+          expect(existsSync(linked)).toBe(false);
+          expect(readFileSync(join(external, 'SKILL.md'), 'utf8')).toBe('Linked');
+        }
+      } finally { await runtime.close(); }
+    }
+  });
+
+  it('rejects redirected launch plugins before writing any member data', () => {
+    const root = makeTemp('riffet-cursor-guard-');
+    const other = makeTemp('riffet-cursor-outside-');
+    symlinkSync(other, join(root, 'plugins'), 'junction');
+    expect(() => writeStandingMemberPlugin(root, [], 'member', [{ name: 'linked', path: root }]))
+      .toThrow(expect.objectContaining({ code: 'PATH_OUTSIDE_PROJECT' }));
   });
 
   it('copies only network transport settings and drops owner approval preferences', () => {
@@ -100,8 +210,8 @@ describe('cursor standing isolation', () => {
       mcpServers: { finance: { command: 'node', args: ['fin.js'] } },
     }));
 
-    const packagedA = writeStandingMcpPlugin(standing, [mcpFileA], 'member-a');
-    const packagedB = writeStandingMcpPlugin(standing, [mcpFileB], 'member-b');
+    const packagedA = writeStandingMemberPlugin(standing, [mcpFileA], 'member-a');
+    const packagedB = writeStandingMemberPlugin(standing, [mcpFileB], 'member-b');
     expect(packagedA.serverNames).toEqual(['calendar']);
     expect(packagedB.serverNames).toEqual(['finance']);
     expect(packagedA.pluginDir).toBeDefined();

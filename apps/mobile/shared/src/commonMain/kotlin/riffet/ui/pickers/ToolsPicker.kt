@@ -58,6 +58,7 @@ internal class ExtensionsPick(
     val agent: String,
     val profileId: String?,
     val projectId: String,
+    val sessionId: String?,
     val toggles: ExtensionToggles,
     val off: List<String>,
     val onChange: (List<String>) -> Unit,
@@ -71,12 +72,13 @@ internal fun extensionsPick(
     agent: String?,
     profileId: String?,
     projectId: String?,
+    sessionId: String? = null,
     off: List<String>,
     onChange: (List<String>) -> Unit,
 ): ExtensionsPick? {
     val toggles = ExtensionsOff.toggles(capabilities)
     if (!allowed || api == null || agent == null || projectId == null || toggles == null) return null
-    return ExtensionsPick(api, agent, profileId, projectId, toggles, off, onChange)
+    return ExtensionsPick(api, agent, profileId, projectId, sessionId, toggles, off, onChange)
 }
 
 /**
@@ -86,15 +88,15 @@ internal fun extensionsPick(
  */
 @Composable
 internal fun rememberExtensionsListed(pick: ExtensionsPick?): Boolean? {
-    val readKey = pick?.let { "${it.agent}|${it.profileId}|${it.projectId}" }
+    val readKey = pick?.let { "${it.agent}|${it.profileId}|${it.projectId}|${it.sessionId}" }
     var loaded by remember(readKey, pick?.api) {
-        mutableStateOf(pick?.let { LoadedExtensionsCache.peek(it.api, it.agent, it.profileId, it.projectId) })
+        mutableStateOf(pick?.let { LoadedExtensionsCache.peek(it.api, it.agent, it.profileId, it.projectId, it.sessionId) })
     }
-    LaunchedEffect(readKey) {
+    LaunchedEffect(readKey, pick?.api) {
         val source = pick ?: return@LaunchedEffect
         if (loaded != null) return@LaunchedEffect
         try {
-            loaded = LoadedExtensionsCache.load(source.api, source.agent, source.profileId, source.projectId, force = false)
+            loaded = LoadedExtensionsCache.load(source.api, source.agent, source.profileId, source.projectId, force = false, sessionId = source.sessionId)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {
@@ -263,18 +265,18 @@ internal fun ToolsPickerPage(
         )
     }
     // Read when the page opens, and kept for the app session; the first frame already has what was read before.
-    val readKey = extensions?.let { "${it.agent}|${it.profileId}|${it.projectId}" }
+    val readKey = extensions?.let { "${it.agent}|${it.profileId}|${it.projectId}|${it.sessionId}" }
     var loaded by remember(readKey, extensions?.api) {
-        mutableStateOf(extensions?.let { LoadedExtensionsCache.peek(it.api, it.agent, it.profileId, it.projectId) })
+        mutableStateOf(extensions?.let { LoadedExtensionsCache.peek(it.api, it.agent, it.profileId, it.projectId, it.sessionId) })
     }
     var failed by remember(readKey) { mutableStateOf(false) }
     var attempt by remember(readKey) { mutableIntStateOf(0) }
-    LaunchedEffect(readKey, attempt) {
+    LaunchedEffect(readKey, extensions?.api, attempt) {
         val source = extensions ?: return@LaunchedEffect
         if (loaded != null && attempt == 0) return@LaunchedEffect
         failed = false
         try {
-            loaded = LoadedExtensionsCache.load(source.api, source.agent, source.profileId, source.projectId, force = attempt > 0)
+            loaded = LoadedExtensionsCache.load(source.api, source.agent, source.profileId, source.projectId, force = attempt > 0, sessionId = source.sessionId)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (_: Throwable) {

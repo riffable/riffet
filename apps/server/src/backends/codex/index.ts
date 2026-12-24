@@ -96,7 +96,7 @@ export const CODEX_TRAITS: NativeBackendTraits = {
 export class CodexBackendAdapter implements NativeBackendDriver {
   readonly extensions: NativeDriverExtensions = {
     layout: () => this.flavor.id === 'traex' ? TRAEX_EXTENSION_LAYOUT : CODEX_EXTENSION_LAYOUT,
-    loaded: (host, project, profile) => this.extensionDriver.loaded(host, project, profile),
+    loaded: (host, project, profile, session) => this.extensionDriver.loaded(host, project, profile, session),
     sessionMcp: (session, project, profile) => this.extensionDriver.sessionMcp(session, project, profile),
     runtime: (host, project, profile) => this.extensionDriver.runtime(host, project, profile),
     skillStates: (host, project, profile) => this.extensionDriver.skillStates(host, project, profile),
@@ -187,7 +187,7 @@ export class CodexBackendAdapter implements NativeBackendDriver {
       runtimes: this.runtimes,
       withTransport,
       withManagementTransport: (...args) => this.withManagementTransport(...args),
-      standingOf: (host, project) => this.standingOf(host, project),
+      standingOf: (host, project, session) => this.standingOf(host, project, session),
     });
     this.warm = new WarmPool<CodexWarm>({ label: flavor.id, stop: async warm => { warm.mcp?.revoke(); await warm.transport.dispose(); } });
     // TRAE background children outlive the foreground turn independently. Keep observing them,

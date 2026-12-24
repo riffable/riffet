@@ -216,8 +216,9 @@ export class CursorConfigSwitch {
     const next = { ...session, ...normalizedPatch };
     this.restartingSessions.add(session.id);
     try {
+      // A failed member launch must not replace the running CLI with the owner's profile.
+      const extras = await options.restartLaunch?.(next, project);
       await port.terminals.stop(session.terminalId);
-      const extras = await options.restartLaunch?.(next, project).catch(() => undefined);
       const launchProfile = extras?.profile ?? options.profileFor?.(next) ?? options.profile ?? options.cliPath;
       const effectiveConfigDir = extras?.profile?.configDir ?? this.deps.configDirFor(project, next);
       writeChatApproval(effectiveConfigDir, project.cwd, session.nativeSessionId, next.approval);

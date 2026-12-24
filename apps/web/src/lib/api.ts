@@ -788,7 +788,7 @@ export const api = {
     return request<NativeSlashCatalog>(`/api/backends/${encodeURIComponent(backendId)}/slash?${query}`, { signal: options.signal });
   },
   /** The MCP servers and skills a launch of this backend profile in the project loads; probes the CLI, so it can take seconds. */
-  loadedExtensions: (backendId: NativeBackendId, profileId: string | undefined, target: string | { sessionId: string }, signal?: AbortSignal) => {
+  loadedExtensions: (backendId: NativeBackendId, profileId: string | undefined, target: string | { sessionId: string; view?: 'launch' }, signal?: AbortSignal) => {
     const query = new URLSearchParams(typeof target === 'string' ? { projectId: target } : target);
     if (profileId) query.set('profileId', profileId);
     return request<LoadedExtensions>(`/api/backends/${encodeURIComponent(backendId)}/loaded-extensions?${query}`, { signal });

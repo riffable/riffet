@@ -38,7 +38,7 @@ import { detach, idle, loadContext, nativeStatus, owned, sessionRoot, waiting, t
 import { send } from './send.js';
 import { claimAgySteer, steer, steerReceipts } from './steer.js';
 import { AgySteerHookServer } from './steer-hooks.js';
-import { scanStandingSkills } from './standing.js';
+import { scanStandingSkills, standingMcpServers } from './standing.js';
 import { AntigravityTranscriptSource, agyStepIdentity, mapLiveSnapshot, readAgyHistory } from './transcript.js';
 
 const READY_PATTERN = /\? for shortcuts|Antigravity|Gemini.*Flash/;
@@ -187,20 +187,26 @@ export class AntigravityBackend implements AgentBackend {
     }
   }
 
-  async loadedExtensions(_host: AgentHost, _project: AgentProjectView, profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
-    const configPath = join(parseAgyProfile(profile.config).sourceDir, 'config', 'mcp_config.json');
-    try {
-      const parsed = JSON.parse(await readFile(configPath, 'utf8')) as { mcpServers?: Record<string, { disabled?: boolean; enabled?: boolean }> };
-      const servers = parsed?.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
-      const mcp = Object.entries(servers).flatMap(([name, value]) => {
-        const trimmed = name.trim();
-        if (!trimmed || trimmed.startsWith('riffet_') || value?.disabled === true || value?.enabled === false) return [];
-        return [{ name: trimmed }];
-      });
-      return { mcp, skills: [] };
-    } catch {
-      return { mcp: [], skills: [] };
+  async loadedExtensions(host: AgentHost, project: AgentProjectView, profile: AgentProfile, session?: AgentSessionView): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+    const standing = host.standing?.launch(project, session);
+    let servers: Record<string, { enabled?: unknown; disabled?: unknown }>;
+    if (standing) servers = standingMcpServers(standing);
+    else {
+      const configPath = join(parseAgyProfile(profile.config).sourceDir, 'config', 'mcp_config.json');
+      try {
+        const parsed = JSON.parse(await readFile(configPath, 'utf8'));
+        servers = agyRecord(parsed?.mcpServers) ? parsed.mcpServers : {};
+      } catch {
+        return { mcp: [], skills: [] };
+      }
     }
+    const mcp = Object.entries(servers).flatMap(([name, value]) => {
+      const trimmed = name.trim();
+      if (!trimmed || trimmed.startsWith('riffet_') || value?.disabled === true || value?.enabled === false) return [];
+      return [{ name: trimmed }];
+    });
+    const skills = standing ? (await scanStandingSkills(standing)).map(({ name, description }) => ({ name, description })) : [];
+    return { mcp, skills };
   }
 
   continuationKey(profile: AgentProfile): string {

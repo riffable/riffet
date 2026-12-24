@@ -32,6 +32,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Bot conversations now load the assigned member’s custom skills, including linked skills, across Claude Code, Codex, TRAE, Cursor and Antigravity. The tools menu follows the member selected for the conversation.
 - Feishu reply cards use the last measured Claude Code prompt when the live context meter reads zero. Missing usage no longer appears as 0%.
 - Group messages now require an @mention by default, including replies in threads. Private chats still need no mention. Feishu cards show why a task failed and update when the result arrives late.
 - Fixed the Team heading jumping in the Mac sidebar. Command and mention menus now stay aligned with the input as results change.

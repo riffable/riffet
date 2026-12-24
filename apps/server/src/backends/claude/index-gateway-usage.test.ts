@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { withStandingProbe } from './standing.js';
 import { chmod, mkdtemp, realpath, symlink } from 'node:fs/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClaudeKit, createClaudeRoot, removeClaudeRoot, randomUUID, execFile, mkdir, readFile, writeFile, join, fetchGatewayModels, provideModelSources, STUB_CLI, commitPick, pick, appendRows, rows, startBackgroundAgent, finishBackgroundAgent, flagValue } from '../../../../../tests/helpers/claude-backend-harness.js';
@@ -65,16 +66,45 @@ describe('Claude per-session Fast and gateway compatibility', () => {
     expect(instructions).toContain('Member instructions');
     expect(instructions.match(/Member memory provided by Riffet/g) ?? []).toHaveLength(shared ? 0 : 1);
     expect(instructions.includes('Current project memory provided by Riffet')).toBe(!shared);
-    if (shared) {
-      expect(settings.permissions.deny).toContain(`Read(/${privateMemory}/**)`);
-      expect(args).not.toContain('--plugin-dir');
-    } else {
-      expect(settings.permissions.deny).toContain(`Read(/${managedProjects}/**)`);
-      const plugin = flagValue(args, '--plugin-dir')!;
-      expect(await realpath(join(plugin, 'skills', 'enabled'))).toBe(join(skillsDir, 'enabled'));
-      expect(existsSync(join(plugin, 'skills', 'disabled'))).toBe(false);
-      expect(existsSync(join(home, 'files'))).toBe(true);
+    expect(settings.permissions.deny).toContain(`Read(/${shared ? privateMemory : managedProjects}/**)`);
+    expect(existsSync(join(home, 'files'))).toBe(!shared);
+    const plugin = flagValue(args, '--plugin-dir')!;
+    expect(plugin).toBeDefined();
+    expect(await realpath(join(plugin, 'skills', 'enabled'))).toBe(join(skillsDir, 'enabled'));
+    expect(existsSync(join(plugin, 'skills', 'disabled'))).toBe(false);
+  });
+
+  it('probes shared member skills including linked checkouts without following links into private state', async () => {
+    const state = await realpath(await mkdtemp(join(root, 'team-')));
+    const home = join(state, 'team', 'member');
+    const skillsDir = join(home, '.claude', 'skills');
+    const memoryDir = join(state, 'team-public', 'member', 'chats', 'room', 'memory');
+    const checkout = await realpath(await mkdtemp(join(root, 'checkout-')));
+    const privateMemory = join(home, 'memory');
+    for (const dir of [join(skillsDir, 'local'), privateMemory, checkout]) {
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, 'SKILL.md'), 'skill');
     }
+    await symlink(checkout, join(skillsDir, 'linked'), 'junction');
+    await symlink(privateMemory, join(skillsDir, 'private'), 'junction');
+    await mkdir(join(skillsDir, 'redirected'));
+    await symlink(join(privateMemory, 'SKILL.md'), join(skillsDir, 'redirected', 'SKILL.md'), 'file');
+    const standing = {
+      systemPromptFile: join(state, 'system.md'), memoryDir, skillsDir, publicStateRoot: state,
+      mcpConfigFiles: [], pluginDirs: [], protectedFiles: [], instructionFiles: [join(home, 'AGENTS.md')],
+      hiddenPaths: [privateMemory],
+    };
+    const plugin = await withStandingProbe(standing, root, async args => {
+      const dir = flagValue(args, '--plugin-dir')!;
+      expect(dir).toBeDefined();
+      expect(await realpath(join(dir, 'skills', 'linked'))).toBe(checkout);
+      expect(await realpath(join(dir, 'skills', 'local'))).toBe(join(skillsDir, 'local'));
+      expect(existsSync(join(dir, 'skills', 'private'))).toBe(false);
+      expect(existsSync(join(dir, 'skills', 'redirected'))).toBe(false);
+      expect(args).not.toContain('--add-dir');
+      return dir;
+    });
+    expect(existsSync(plugin)).toBe(false);
   });
 
   it('does not grant the target of a redirected member output folder', async () => {

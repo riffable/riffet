@@ -83,6 +83,19 @@ describe('Antigravity standing team member isolation', () => {
     expect(agyStandingDir('/tmp/state', { memoryDir: '/tmp/members/alice/memory' })).toBe(join('/tmp/state', 'standing', keyA));
   });
 
+  it('refuses a redirected config directory before synchronizing or pruning skills', async () => {
+    const f = await fixture();
+    const standing = agyStandingDir(f.stateDir, f.launch);
+    await mkdir(standing, { recursive: true });
+    await mkdir(join(f.repoDir, 'skills'));
+    const unrelated = join(f.repoDir, 'skills', 'unrelated.md');
+    await writeFile(unrelated, 'keep');
+    await symlink(f.repoDir, join(standing, 'config'), 'junction');
+    expect(() => prepareStandingGeminiDir({ stateDir: f.stateDir, cwd: f.repoDir, launch: f.launch }))
+      .toThrowError(expect.objectContaining({ code: 'PATH_OUTSIDE_PROJECT' }));
+    expect(await readFile(unrelated, 'utf8')).toBe('keep');
+  });
+
   it('prepares isolated --gemini_dir with member rules, expanded MCP, filtered skills, and extraDirs', async () => {
     const f = await fixture();
     const prepared = prepareStandingGeminiDir({

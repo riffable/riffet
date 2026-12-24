@@ -16,34 +16,37 @@ struct ExtensionsPick {
     let agent: String
     let profileId: String?
     let projectId: String
+    let sessionId: String?
     let toggles: ExtensionToggles
     let off: [String]
     let onChange: ([String]) -> Void
-    var key: String { "\(agent)|\(profileId ?? "")|\(projectId)" }
+    var key: String { "\(agent)|\(profileId ?? "")|\(projectId)|\(sessionId ?? "")" }
 
     /// The switches, when the backend has some and the conversation is not a quick chat or archived.
     @MainActor static func make(workbench: Workbench, allowed: Bool, capabilities: NativeBackendCapabilities?, agent: String?,
-                     profileId: String?, projectId: String?, off: [String], onChange: @escaping ([String]) -> Void) -> ExtensionsPick? {
+                     profileId: String?, projectId: String?, sessionId: String? = nil, off: [String], onChange: @escaping ([String]) -> Void) -> ExtensionsPick? {
         guard allowed, let api = workbench.api, let agent, let projectId,
               let toggles = ExtensionsOff.shared.toggles(capabilities: capabilities) else { return nil }
-        return ExtensionsPick(api: api, agent: agent, profileId: profileId, projectId: projectId, toggles: toggles, off: off, onChange: onChange)
+        return ExtensionsPick(api: api, agent: agent, profileId: profileId, projectId: projectId, sessionId: sessionId, toggles: toggles, off: off, onChange: onChange)
     }
     func cached() -> LoadedExtensions? {
-        LoadedExtensionsCache.shared.peek(api: api, agentId: agent, profileId: profileId, projectId: projectId)
+        LoadedExtensionsCache.shared.peek(api: api, agentId: agent, profileId: profileId, projectId: projectId, sessionId: sessionId)
     }
 }
 
 /// What a launch loads, read when the picker page opens; the cache keeps it for the app session.
 @MainActor @Observable final class ExtensionsReader {
+    private(set) var key: String?
     private(set) var loaded: LoadedExtensions?
     private(set) var failed = false
     func load(_ pick: ExtensionsPick, force: Bool) async {
+        if key != pick.key { key = pick.key; loaded = nil }
         failed = false
         do {
             let result = try await LoadedExtensionsCache.shared.load(api: pick.api, agentId: pick.agent, profileId: pick.profileId,
-                                                                      projectId: pick.projectId, force: force)
-            if !Task.isCancelled { loaded = result }
-        } catch { if !Task.isCancelled { failed = true } }
+                                                                      projectId: pick.projectId, force: force, sessionId: pick.sessionId)
+            if !Task.isCancelled && key == pick.key { loaded = result }
+        } catch { if !Task.isCancelled && key == pick.key { failed = true } }
     }
 }
 
@@ -254,7 +257,7 @@ struct ToolsPickerPage: View {
                     row(server.name, detail: detail, group: group, groups: groups)
                 }
             } header: { Text("互联机器", bundle: .riffet) } }
-            if let extensions { extensionSections(extensions, loaded: reader.loaded ?? extensions.cached()) }
+            if let extensions { extensionSections(extensions, loaded: (reader.key == extensions.key ? reader.loaded : nil) ?? extensions.cached()) }
             if let footnote { Section {} footer: { Text(footnote) } }
         }
         .task(id: extensions?.key) { if let extensions { await reader.load(extensions, force: false) } }
@@ -292,7 +295,7 @@ struct ToolsPickerPage: View {
                 extensionSection(String(localized: "Skills", bundle: .riffet), names: kit.listed(loaded: loaded.skills.map(\.name), value: pick.off, prefix: kit.SKILL_PREFIX),
                                  prefix: kit.SKILL_PREFIX, counts: [:], pick: pick)
             }
-        } else if reader.failed {
+        } else if reader.key == pick.key && reader.failed {
             Section {
                 RiffetNotice(kind: .error, message: String(localized: "无法读取技能与工具", bundle: .riffet),
                              actionTitle: String(localized: "重试", bundle: .riffet)) { Task { await reader.load(pick, force: true) } }

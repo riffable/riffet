@@ -32,7 +32,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 外部行为
 
-- 成员按其记忆目录为 Cursor 分配独立的项目数据目录，公开会话使用各自受众目录。已有聊天仍用成员专用配置目录恢复。当前只验证本机启动路径，账号侧记忆行为待独立验证。
+- 成员按其记忆目录为 Cursor 分配独立的项目数据目录，公开会话使用各自受众目录。Cursor 跳过软链接，`backend/standing.ts` 将链接技能和工作目录外的成员技能复制到本次启动的 MCP 插件。公开会话只额外授权当前聊天的记忆目录。当前只验证本机启动路径，账号侧记忆行为待独立验证。
 
 - `backend.ts#CURSOR_COMMANDS` 声明命令结果位置（终端输出或 `result: 'conversation'`），压缩用 `compactCommand`。`/clear` 和 `/summarize` 等同名菜单项选中后提交。
 - 终端 steer 核对完整可见的输入或托盘项，遇折叠文本、图片或截断托盘项时停止。普通发送遇到裸 `[200~`/`[201~` 由 `cli-adapter.ts#splitCursorPasteChunks` 分段，`assets/live-tap.cjs` 合并分段回执。

@@ -79,10 +79,10 @@ export function registerExtensionRoutes(app: FastifyInstance, deps: RouteDeps): 
     return { ...inventory, items: [...skills.items, ...installed.items.filter(item => scopeInEffect(ctx, item.scope))], diagnostics: [...inventory.diagnostics, ...installed.diagnostics, ...skills.diagnostics] };
   });
   // What a launch in this project loads, for the per-conversation switches (docs/EXTENSIONS.md); not the static catalog.
-  app.get<{ Params: Params; Querystring: Selection }>('/api/backends/:id/loaded-extensions', request => {
+  app.get<{ Params: Params; Querystring: Selection & { view?: 'launch' } }>('/api/backends/:id/loaded-extensions', request => {
     const ctx = context(request.params.id, request.query, request.headers);
     if (!ctx.project) throw new AppError('INVALID_PROJECT', 'projectId is required');
-    return deps.nativeBackends.catalog.loadedExtensions(ctx.backendId, ctx.project, request.query.profileId, ctx.session);
+    return deps.nativeBackends.catalog.loadedExtensions(ctx.backendId, ctx.project, request.query.profileId, ctx.session, request.query.view);
   });
   app.get<{ Params: Params; Querystring: Selection }>('/api/backends/:id/extensions/capabilities', request => {
     const ctx = context(request.params.id, request.query, request.headers);

@@ -120,6 +120,24 @@ describe('an Agent backend from a plugin', () => {
     expect(JSON.stringify(store.getSession(session.id))).not.toContain('private-profile-value');
   });
 
+  it('keeps member identity and audience on a plugin launch probe even with a live MCP connection', async () => {
+    const plugin = memoryPlugin();
+    const loaded = vi.fn<NonNullable<AgentBackend['loadedExtensions']>>(async (_host, _project, _profile, current) => ({
+      mcp: [], skills: [{ name: current?.agentMemberId ?? 'regular' }],
+    }));
+    plugin.backend.loadedExtensions = loaded;
+    plugin.backend.sessionMcp = async () => [];
+    const { plugins, service, store, session } = await build(plugin.plugin);
+    await plugins.update('test.agent', { enablement: 'on' });
+    const project = store.getProject(session.projectId);
+    const origin = { kind: 'channel' as const, channel: { account: 'bot', kind: 'feishu', chatId: 'room', audience: 'public' as const } };
+    const member = { ...session, origin, agentMemberId: 'writer' };
+    const list = await service.catalog.loadedExtensions('test.agent', project, 'default', member, 'launch');
+    expect(loaded.mock.calls[0]?.[3]).toMatchObject({ id: session.id, agentMemberId: 'writer', origin });
+    expect(list.skills).toEqual([{ name: 'writer' }]);
+    expect((await service.catalog.loadedExtensions('test.agent', project, 'default', member)).runtimeMcp).toEqual([]);
+  });
+
   it('queries one session without granting extension toggles or disclosing private MCP data', async () => {
     const plugin = memoryPlugin();
     const read = vi.fn<NonNullable<AgentBackend['sessionMcp']>>();

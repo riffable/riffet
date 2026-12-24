@@ -117,5 +117,8 @@ suspend fun RiffetApi.probeAgentModels(agentId: String, body: ProbeBackendModels
 
 /** `GET /api/backends/:id/loaded-extensions` for any Agent id. */
 @Throws(Exception::class)
-suspend fun RiffetApi.loadedAgentExtensions(agentId: String, profileId: String?, projectId: String): LoadedExtensions =
-    get("/api/backends/${agentId.enc()}/loaded-extensions", listOfNotNull(profileId?.let { "profileId" to it }, "projectId" to projectId), 30_000).decode()
+suspend fun RiffetApi.loadedAgentExtensions(agentId: String, profileId: String?, projectId: String, sessionId: String? = null): LoadedExtensions =
+    get("/api/backends/${agentId.enc()}/loaded-extensions", listOfNotNull(
+        profileId?.let { "profileId" to it }, "projectId" to projectId,
+        sessionId?.let { "sessionId" to it }, sessionId?.let { "view" to "launch" },
+    ), 30_000).decode()

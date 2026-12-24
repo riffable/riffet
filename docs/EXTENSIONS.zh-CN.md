@@ -39,7 +39,7 @@
 扩展管理改的是全局配置，影响所有会话；按对话开关只影响一个会话，放在输入框的「技能与工具」里，和选手机同一个入口（[DEVICES.md](DEVICES.md) §2）。
 
 - **数据**：会话字段 `extensionsOff`，元素为 `mcp:<名称>` 或 `skill:<名称>`，默认空（用户装的都开着）。创建请求与 `PATCH /api/sessions/:id` 都可写，和 `toolGroups` 一样是会话快照，下次启动 CLI 时生效。新对话不沿用上次的关闭项；想对所有对话都关，去扩展管理。Riffet 自己的 `riffet` MCP 不列出、不能关。
-- **列表**：`GET /api/backends/:id/loaded-extensions?profileId&projectId` 返回这个后端在这个项目里启动时实际会加载的 MCP 与 Skill，不用静态目录（目录含未安装的插件市场条目，也证明不了已加载）。
+- **列表**：`GET /api/backends/:id/loaded-extensions?profileId&projectId` 返回这个后端在这个项目里启动时实际会加载的 MCP 与 Skill，不用静态目录（目录含未安装的插件市场条目，也证明不了已加载）。 成员工具选择器传 `sessionId` 和 `view=launch`，按本会话的成员读取启动清单，已关闭的项仍可重新开启。仅传会话 ID 时优先读取实时 MCP 状态。
   - Claude Code：用该 profile 的环境在项目目录空跑一次 `claude -p --output-format stream-json --verbose`，`ANTHROPIC_BASE_URL` 指向不可达的本地端口、`--settings` 带 `disableAllHooks: true`，读到 `system/init` 的 `mcp_servers`、`skills` 后结束进程，不发模型请求、不跑用户的 hook。
   - Codex / TRAE：app-server 的 `mcpServerStatus/list`（不带线程）与 `skills/list {cwds}`。
   - 按 (profile, 项目) 缓存 5 分钟，扩展管理写入后失效。

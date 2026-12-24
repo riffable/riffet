@@ -332,6 +332,7 @@ struct SessionOptionsView: View {
     private func extensionsPick(_ catalog: NativeBackendCatalogEntry) -> ExtensionsPick? {
         ExtensionsPick.make(workbench: workbench, allowed: current.agentID != AgentID.chat && current.archivedAt == nil, capabilities: catalog.capabilities,
                             agent: current.agentID, profileId: current.backendProfileId, projectId: current.projectId,
+                            sessionId: current.agentMemberId != nil ? current.id : nil,
                             off: extensionsOff, onChange: setExtensionsOff)
     }
     private func toolsShown(_ catalog: NativeBackendCatalogEntry) -> Bool { phonesShown(catalog) || extensionsPick(catalog) != nil }

@@ -1,9 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { canonicalPathSync, isWithinPath, samePathSync, scanSkillRoots } from '@riffet/plugin-api/kit';
-import { AppError } from '../../errors.js';
+import { canonicalPathSync, checkedMemberPath, isWithinPath, samePathSync, memberSkillDirectories, scanSkillDirectories } from '@riffet/plugin-api/kit';
 import { cliTrustEnabled } from '../shared/cli-trust.js';
 import type { StandingLaunch } from '../types.js';
 import { STANDING_ISOLATION } from './launch.js';
@@ -16,31 +15,23 @@ function outsideCwd(standing: StandingLaunch, cwd: string): boolean {
   return !samePathSync(dirname(standing.memoryDir), cwd);
 }
 
-/** Never turn a link in a member's writable directory into a grant for its target. */
-function checkedPath(root: string, path: string): string {
-  const expected = join(canonicalPathSync(root, { strict: true }), relative(root, path));
-  if (!isWithinPath(root, path) || canonicalPathSync(path, { strict: true }) !== expected) {
-    throw new AppError('PATH_OUTSIDE_PROJECT', 'The member directory must stay inside its storage location', 403);
-  }
-  return expected;
-}
-
 /** Settings grant file access without discovering code in the member's repository as --add-dir does. */
 export function standingDirectories(standing: StandingLaunch, cwd: string): string[] {
   if (!outsideCwd(standing, cwd) || !cliTrustEnabled()) return [];
   const home = dirname(standing.memoryDir);
   const root = standing.publicStateRoot ?? dirname(home);
-  const memory = checkedPath(root, standing.memoryDir);
+  const memory = checkedMemberPath(root, standing.memoryDir);
   if (standing.publicStateRoot) return [memory];
-  const files = checkedPath(root, join(home, 'files'));
+  const files = checkedMemberPath(root, join(home, 'files'));
   mkdirSync(files, { recursive: true, mode: 0o700 });
   return [memory, files];
 }
 
 /** Only expose the member's skills to the plugin loader. Passing .claude itself could load hooks too. */
 function memberSkills(standing: StandingLaunch, cwd: string): string | undefined {
-  if (standing.publicStateRoot || !outsideCwd(standing, cwd) || !cliTrustEnabled() || !existsSync(standing.skillsDir)) return;
-  return checkedPath(dirname(dirname(standing.memoryDir)), standing.skillsDir);
+  if (!outsideCwd(standing, cwd) || !cliTrustEnabled() || !existsSync(standing.skillsDir)) return;
+  // Shared memory is under team-public, while the skills still belong to the member's own home.
+  return standing.publicStateRoot ? standing.skillsDir : checkedMemberPath(dirname(dirname(standing.memoryDir)), standing.skillsDir);
 }
 
 async function extensionArgs(standing: StandingLaunch, skills: string | undefined, tempDir?: string, disabled: string[] = []): Promise<string[]> {
@@ -51,19 +42,18 @@ async function extensionArgs(standing: StandingLaunch, skills: string | undefine
   // A relaunch can reuse its overlay after the owner changes which skills are enabled.
   await rm(plugin, { recursive: true, force: true });
   mkdirSync(plugin, { mode: 0o700 });
-  if (!disabled.length) symlinkSync(skills, link, 'junction');
-  else {
-    // Claude's skillOverrides does not cover plugins. Match both the old bare folder name and
-    // the namespaced command, which may take its name from the skill's front matter.
-    const off = new Set(disabled.map(name => name.replace(/^member-skills:/, '')));
-    for (const item of await scanSkillRoots([skills])) {
-      if (item.path && off.has(item.name)) off.add(basename(dirname(item.path)));
+  const dirs = memberSkillDirectories(skills, standing.publicStateRoot);
+  const off = new Set(disabled.map(name => name.replace(/^member-skills:/, '')));
+  // Plugin commands can be disabled by folder or by the alias in their manifest.
+  const disabledPaths = new Set<string>();
+  if (off.size) {
+    for (const item of await scanSkillDirectories(dirs)) {
+      if (item.path && off.has(item.name)) disabledPaths.add(dirname(item.path));
     }
-    mkdirSync(link, { mode: 0o700 });
-    for (const entry of await readdir(skills, { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || off.has(entry.name) || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
-      symlinkSync(join(skills, entry.name), join(link, entry.name), 'junction');
-    }
+  }
+  mkdirSync(link, { mode: 0o700 });
+  for (const dir of dirs) {
+    if (!off.has(dir.name) && !disabledPaths.has(dir.path)) symlinkSync(dir.path, join(link, dir.name), 'junction');
   }
   args.push('--plugin-dir', plugin);
   return args;

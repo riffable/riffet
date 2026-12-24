@@ -97,7 +97,7 @@ export async function listSkills(transport: CodexAppServerClient, cwd: string, s
     for (const skill of asArray<Record<string, unknown>>(entry.skills)) {
       const name = str(skill.name);
       const path = str(skill.path);
-      if (!name || !path || (standing ? !standingSkill(path, standing) : skill.enabled === false) || seen.has(name)) continue;
+      if (!name || !path || skill.enabled === false || (standing && !standingSkill(path, standing)) || seen.has(name)) continue;
       seen.add(name);
       const face = asRecord(skill.interface) ?? {};
       const description = str(face.shortDescription) ?? str(skill.shortDescription) ?? str(skill.description);

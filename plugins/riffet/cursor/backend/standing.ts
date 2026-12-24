@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { AgentProjectView, AgentSessionView, AgentStandingLaunch } from '@riffet/plugin-api/experimental/agent';
-import { canonicalPathSync, isWithinPath, samePathSync } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, checkedMemberPath, isWithinPath, MAX_SKILL_FILE_BYTES, memberSkillDirectories, samePathSync, scanSkillDirectories, packSkillDirectories, syncSkillDirectories } from '@riffet/plugin-api/kit';
 import { withCursorConfigDir, type CursorLaunchProfile } from '../cli-driver.js';
 
 /*
@@ -23,8 +23,8 @@ import { withCursorConfigDir, type CursorLaunchProfile } from '../cli-driver.js'
  *   seeded once per fresh chat (and after compaction) as a leading `<riffet-member>` block on the first prompt
  *   (`wrapStandingPrompt`) and stripped by `userQuery()` / receipt matching (`withoutStandingMemberContext`),
  *   so no `.cursor/rules/` files are written into code repositories or skipped by `.gitignore`.
- * - For project-scoped members whose `cwd` is a code repo, `--add-dir <memberDir>` grants tool access to the
- *   member's `memory/` and `files/` directories without leaving the bound repo.
+ * - Outside the member home, the launch plugin exposes member skills. Only memory and private
+ *   deliverables get directory grants. Shared chats use their separate memory directory.
  * - `preToolUse` enforces `protectedFiles` read-only guards and restricts background `dontAsk` runs to
  *   safe built-in tools plus the isolated MCP tools.
  */
@@ -155,11 +155,33 @@ function expandEnvValue(value: unknown, pluginRoot?: string): unknown {
   return value;
 }
 
-/**
- * Packages the member home's `.mcp.json` files (if any) into a dedicated Cursor plugin directory so they
- * load via `--plugin-dir` alongside Riffet tools and packs without colliding across members.
- */
-export function writeStandingMcpPlugin(standingDir: string, mcpConfigFiles: readonly string[], memberKey?: string): { pluginDir?: string; serverNames: string[] } {
+/** Cursor skips linked folders. Only regular project skills under cwd are discovered directly. */
+function memberSkills(launch: AgentStandingLaunch, cwd: string) {
+  const local = join(canonicalPathSync(cwd), '.claude', 'skills');
+  return memberSkillDirectories(launch.skillsDir, launch.publicStateRoot).flatMap(({ name, path }) => {
+    const direct = join(local, name) === path;
+    if (!direct) {
+      const manifest = lstatSync(join(path, 'SKILL.md'), { throwIfNoEntry: false });
+      if (!manifest?.isFile() || manifest.nlink !== 1 || manifest.size > MAX_SKILL_FILE_BYTES) return [];
+    }
+    return [{ name, path, direct }];
+  });
+}
+
+/** Both menus use the same approved folders as the CLI, with member skills taking precedence. */
+export async function standingSkills(launch: AgentStandingLaunch, cwd: string) {
+  const dirs = memberSkills(launch, cwd);
+  const localNames = new Map(dirs.filter(dir => dir.direct).map(dir => [join(dir.path, 'SKILL.md'), dir.name]));
+  const own = (await scanSkillDirectories(dirs)).map(skill => ({ ...skill, name: localNames.get(skill.path ?? '') ?? skill.name }));
+  const packs = await scanSkillDirectories(packSkillDirectories(launch.pluginDirs));
+  const names = new Set(own.map(skill => skill.name));
+  return [...own, ...packs.filter(skill => !names.has(skill.name))];
+}
+
+/** Keep MCP and the selected skills in the member's existing per-audience plugin. */
+export function writeStandingMemberPlugin(
+  standingDir: string, mcpConfigFiles: readonly string[], memberKey: string, skills: ReturnType<typeof memberSkillDirectories> = [],
+): { pluginDir?: string; serverNames: string[] } {
   const merged: Record<string, unknown> = {};
   for (const file of mcpConfigFiles) {
     const parsed = readJsonRecord(file);
@@ -172,14 +194,15 @@ export function writeStandingMcpPlugin(standingDir: string, mcpConfigFiles: read
     }
   }
   const serverNames = Object.keys(merged);
-  const pluginName = memberKey ? `${STANDING_MCP_PLUGIN}-${memberKey}` : STANDING_MCP_PLUGIN;
-  const pluginDir = join(standingDir, 'plugins', pluginName);
-  if (!serverNames.length) {
+  const pluginName = `${STANDING_MCP_PLUGIN}-${memberKey}`;
+  const pluginDir = checkedMemberPath(standingDir, join(standingDir, 'plugins', pluginName));
+  if (!serverNames.length && !skills.length) {
     try { rmSync(pluginDir, { recursive: true, force: true }); } catch { /* ignore */ }
     return { serverNames };
   }
-  writeAtomicSync(join(pluginDir, '.cursor-plugin', 'plugin.json'), `${JSON.stringify({ name: pluginName, version: '1.0.0' })}\n`);
+  writeAtomicSync(join(checkedMemberPath(pluginDir, join(pluginDir, '.cursor-plugin')), 'plugin.json'), `${JSON.stringify({ name: pluginName, version: '1.0.0' })}\n`);
   writeAtomicSync(join(pluginDir, '.mcp.json'), `${JSON.stringify({ mcpServers: merged }, null, 2)}\n`);
+  syncSkillDirectories(join(pluginDir, 'skills'), skills);
   return { pluginDir, serverNames };
 }
 
@@ -354,30 +377,37 @@ export function prepareStandingLaunch(options: {
   cwd: string;
   launch: AgentStandingLaunch;
 }): PreparedStandingLaunch {
-  const standingDir = cursorStandingDir(options.stateDir);
+  const standingDir = checkedMemberPath(options.stateDir, cursorStandingDir(options.stateDir));
   syncStandingTransport(options.baseProfile.configDir, standingDir);
   const standingProfile = withCursorConfigDir(options.baseProfile, standingDir);
 
   const memberDir = memberHomeDir(options.launch, options.cwd);
   const memberKey = standingMemberKey(options.launch);
-  const dataDir = join(standingDir, 'data', memberKey);
+  const dataDir = checkedMemberPath(standingDir, join(standingDir, 'data', memberKey));
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  const mcpPlugin = writeStandingMcpPlugin(standingDir, options.launch.mcpConfigFiles, memberKey);
-  const keepServers = new Set<string>(mcpPlugin.serverNames);
+  const { memoryDir, publicStateRoot } = options.launch;
+  const outside = !samePathSync(memberDir, options.cwd);
+  const skills = memberSkills(options.launch, options.cwd).filter(skill => !skill.direct);
+  const plugin = writeStandingMemberPlugin(standingDir, options.launch.mcpConfigFiles, outside ? memberKey : memberKey + '-home', skills);
+  const keepServers = new Set<string>(plugin.serverNames);
   for (const dir of options.launch.pluginDirs) {
     for (const name of mcpServerNamesFromFile(join(dir, '.mcp.json'))) keepServers.add(name);
   }
   writeStandingMcpDisabled(dataDir, options.cwd, keepServers);
 
   const args: string[] = ['--approve-mcps'];
-  // For project-scoped members, cwd is the code repo while memory and delivered files live in `memberDir`.
-  if (!samePathSync(memberDir, options.cwd) && existsSync(memberDir)) {
-    args.push('--add-dir', memberDir);
+  if (outside) {
+    const root = publicStateRoot ?? dirname(memberDir);
+    for (const dir of publicStateRoot ? [memoryDir] : [memoryDir, join(memberDir, 'files')]) {
+      const path = checkedMemberPath(root, dir);
+      mkdirSync(path, { recursive: true, mode: 0o700 });
+      args.push('--add-dir', path);
+    }
   }
+  if (plugin.pluginDir) args.push('--plugin-dir', plugin.pluginDir);
   for (const dir of options.launch.pluginDirs) {
     if (existsSync(dir)) args.push('--plugin-dir', dir);
   }
-  if (mcpPlugin.pluginDir) args.push('--plugin-dir', mcpPlugin.pluginDir);
 
   return {
     profile: standingProfile,

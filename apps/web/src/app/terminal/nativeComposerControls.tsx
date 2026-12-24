@@ -302,8 +302,9 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   const phonesOffered = (useControllablePhones(toolGroupsValue).offered || pluginToolRows > 0 || linkableServersOffered) && offersRiffetTools(backendCapabilities);
   const extensionToggles = session.projectId ? offersExtensionToggles(backendCapabilities) : undefined;
   const extensionPick = useMemo(() => (extensionToggles && session.projectId
-    ? { backendId, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}), projectId: session.projectId, toggles: extensionToggles, off: extensionsOffValue, onChange: changeExtensionsOff }
-    : undefined), [extensionToggles, backendId, session.backendProfileId, session.projectId, extensionsOffValue, changeExtensionsOff]);
+    ? { backendId, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}), projectId: session.projectId,
+        ...(session.agentMemberId ? { sessionId: session.id } : {}), toggles: extensionToggles, off: extensionsOffValue, onChange: changeExtensionsOff }
+    : undefined), [extensionToggles, backendId, session.backendProfileId, session.projectId, session.agentMemberId, session.id, extensionsOffValue, changeExtensionsOff]);
   const extensionsOffered = useExtensionsOffered(archived ? undefined : extensionPick);
   // A called conversation cannot call further (docs/AGENT-CALLS.md §3).
   const callsOffered = session.origin?.kind !== 'call' && session.origin?.kind !== 'room' && offersRiffetTools(backendCapabilities);

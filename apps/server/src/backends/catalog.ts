@@ -913,7 +913,7 @@ export class BackendCatalog {
   }
 
   /** Live MCP state belongs to one session only. The five-minute cache below holds launch probes only. */
-  async loadedExtensions(backendId: string, project: Project, profileId?: string, session?: Session): Promise<LoadedExtensions> {
+  async loadedExtensions(backendId: string, project: Project, profileId?: string, session?: Session, view?: 'launch'): Promise<LoadedExtensions> {
     if (!isNativeBackendId(backendId)) throw new AppError('INVALID_BACKEND', 'Choose a supported native backend');
     const driver = this.registry.require(backendId);
     if (session && (backendIdOf(session) !== backendId || session.projectId !== project.id)) {
@@ -921,7 +921,7 @@ export class BackendCatalog {
     }
     const profile = this.validateProfile(backendId, session ? this.sessionProfile(session).id : profileId);
     if (profileId && profile.id !== profileId) throw new AppError('NATIVE_BACKEND_MISMATCH', 'The conversation uses a different profile', 409);
-    if (session && driver.extensions?.sessionMcp) {
+    if (view !== 'launch' && session && driver.extensions?.sessionMcp) {
       const runtimeMcp = await withDeadline(driver.extensions.sessionMcp(session, project, profile),
         LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the MCP status took too long').catch(() => undefined);
       // A profile switch or /new while a plugin is reading invalidates this session's reply.
@@ -934,13 +934,16 @@ export class BackendCatalog {
     }
     if (!driver.extensions?.loaded) throw new AppError('MCP_QUERY_UNAVAILABLE', 'MCP status is unavailable for this conversation', 409);
     // Hashed with the profile's config, as the slash cache is: an edited profile is a new key, and no secret is kept in one.
-    const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project.cwd])).digest('hex');
+    // A shared cwd can host regular sessions and several members with different public and private launches.
+    const member = session?.agentMemberId ?? project.agentMemberId;
+    const scope = member || project.system === 'assistant' ? [project.id, member, session?.origin?.kind, publicScopeOf(session)] : undefined;
+    const key = createHash('sha256').update(JSON.stringify([driver.id, profile.id, profile.config, project.cwd, scope])).digest('hex');
     const entry = this.loadedListings.get(key) ?? { at: 0 };
     this.loadedListings.delete(key);
     this.loadedListings.set(key, entry);
     if (this.loadedListings.size > MAX_MODEL_LISTINGS) this.loadedListings.delete(this.loadedListings.keys().next().value!);
     if (entry.value && Date.now() - entry.at < LOADED_EXTENSIONS_FRESH_MS) return entry.value;
-    entry.request ??= withDeadline(driver.extensions.loaded(this.host, project, profile), LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the loaded extensions took too long')
+    entry.request ??= withDeadline(driver.extensions.loaded(this.host, project, profile, session), LOADED_EXTENSIONS_DEADLINE_MS, 'Reading the loaded extensions took too long')
       .then(({ mcp, skills }) => { const result = { mcp, skills, checkedAt: new Date().toISOString() }; entry.value = result; entry.at = Date.now(); return result; })
       .finally(() => { entry.request = undefined; });
     try { return await entry.request; }

@@ -122,7 +122,9 @@
 1. **项目仓库的 `AGENTS.md` / `CLAUDE.md`**：由 CLI 按工作目录自然读取，负责仓库架构、编码约定、校验命令。
 2. 成员规则、共享用户档案和可用的记忆索引由 Riffet 提供。详见[后端支持](guide/member-memory-backends.md)。
 
-Claude Code 启动时通过本次 `--settings` 的 `permissions.additionalDirectories` 加入成员的 `memory/` 和 `files/`，写入仍按会话权限模式处理。群聊只加入该聊天的记忆目录。项目成员的自定义技能从 `.claude/skills/` 单独加载，命令列表中带 `member-skills:` 前缀。设置 `RIFFET_CLI_TRUST=0` 时由 Claude Code 询问目录授权。
+Claude Code 启动时通过本次 `--settings` 的 `permissions.additionalDirectories` 加入成员的 `memory/` 和 `files/`，写入仍按会话权限模式处理。群聊只加入该聊天的记忆目录。项目成员和群聊中的成员都从 `.claude/skills/` 加载自定义技能，命令列表中带 `member-skills:` 前缀。设置 `RIFFET_CLI_TRUST=0` 时由 Claude Code 询问目录授权。
+
+成员可在 `.claude/skills/` 下为外部仓库的单个技能目录创建软链接。五个成员后端都会加载这些技能、本地技能和能力包。共享会话跳过指向 Riffet 私人数据的链接和被重定向的 `SKILL.md`。成员配置决定技能范围，模型决定何时使用。Cursor 和 Antigravity 在启动时复制技能文件，跳过隐藏文件、嵌套链接、凭据文件和超过 1 MiB 的单个文件。Linux 上的 TRAE 共享会话可向模型提供技能正文，Shell 受状态目录访问限制，可能无法读取技能的配套脚本。Codex 还会载入账号全局的 `AGENTS.md`。
 
 冲突优先级明确写入成员系统提示：
 - 涉及**代码风格、目录边界、仓库命令** → 服从项目仓库的 `AGENTS.md`；

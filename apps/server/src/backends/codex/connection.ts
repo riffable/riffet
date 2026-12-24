@@ -425,7 +425,7 @@ export class CodexConnection {
           if (this.sidecar) options.env = { ...options.env, ...this.sidecar.value.launchEnv };
           const standing = ctx.host.standing?.launch(ctx.project, ctx.host.getSession(ctx.session().id));
           if (standing) {
-            if (ctx.flavor.id === 'traex') options.env = { ...options.env, ...await prepareTraeStandingHome(standing, ctx.profile) };
+            if (ctx.flavor.id === 'traex') options.env = { ...options.env, ...await prepareTraeStandingHome(standing, ctx.profile, ctx.project.cwd) };
             else options.args = [...options.args ?? [], ...CODEX_MEMBER_MEMORY_ARGS];
           }
           const spawned = await spawnConversationServer(ctx.startAppServer, ctx.flavor, options);

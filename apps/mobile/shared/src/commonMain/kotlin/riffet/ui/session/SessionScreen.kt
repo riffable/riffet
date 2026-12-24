@@ -521,6 +521,7 @@ fun SessionScreen(
     val extensions = extensionsPick(
         api, allowed = !quickChat && current.archivedAt == null, capabilities = capabilities, agent = current.agent,
         profileId = current.backendProfileId, projectId = current.projectId, off = extensionsOff,
+        sessionId = current.id.takeIf { current.agentMemberId != null },
         onChange = { controller?.setExtensionsOff(it) },
     )
     val extensionsListed = rememberExtensionsListed(extensions)

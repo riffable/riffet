@@ -760,7 +760,7 @@ export interface AgentBackend {
    * Return undefined when unavailable, [] for an observed empty list. No configuration or credentials. */
   sessionMcp?(session: Pick<AgentSessionView, 'id' | 'projectId' | 'backendProfileId' | 'nativeSessionId'>): Promise<LoadedExtensions['runtimeMcp']>;
   /** Launch-time MCP servers and skills configured for a project (cached by the core). No credentials or command details. */
-  loadedExtensions?(host: AgentHost, project: AgentProjectView, profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
+  loadedExtensions?(host: AgentHost, project: AgentProjectView, profile: AgentProfile, session?: AgentSessionView): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
   skillStates?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<Array<{ path: string; enabled: boolean }>>;
   setSkillEnabled?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile, path: string, enabled: boolean): Promise<void>;
   reloadExtensions?(host: AgentHost, project: AgentProjectView | undefined, profile: AgentProfile): Promise<number>;
@@ -1148,6 +1148,8 @@ export interface AgentStandingLaunch {
   allow?: string[];
   instructionFiles: string[];
   skillsDir: string;
+  /** State directory to protect when loading a member's skills for a restricted audience. */
+  publicStateRoot?: string;
   /** Paths unavailable to this audience, for drivers with file-tool guards. */
   hiddenPaths?: string[];
 }

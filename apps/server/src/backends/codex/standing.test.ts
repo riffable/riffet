@@ -4,11 +4,13 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'smol-toml';
 import type { CodexAppServerClient } from '../shared/codex-app-server.js';
-import type { StandingLaunch } from '../types.js';
+import type { Project, Session } from '../../../../../packages/contracts/src/index.js';
+import type { NativeBackendHost, StandingLaunch } from '../types.js';
 import { CodexBackendAdapter } from './index.js';
-import { codexFlavor, traexFlavor } from './flavors.js';
+import * as configModule from './config.js';
+import { codexFlavor, readProbe, traexFlavor } from './flavors.js';
 import { CodexObservation } from './observation.js';
-import { protectedPath, standingProtects, standingSkill, STANDING_PROFILE, type CodexStanding } from './standing.js';
+import { codexStanding, protectedPath, standingProtects, standingSkill, standingSkills, standingThreadConfig, STANDING_PROFILE, type CodexStanding } from './standing.js';
 import { prepareTraeStandingHome } from './standing-home.js';
 
 const dirs: string[] = [];
@@ -43,6 +45,9 @@ describe('Codex / TRAE standing path canonicalization', () => {
     symlinkSync(uncreatedFile, leafSymlink);
     expect(protectedPath(leafSymlink)).toBe(join(realHome, 'assistant', 'AGENTS.md'));
 
+    const skillDir = join(logicalHome, 'assistant', 'skills', 'foo');
+    mkdirSync(skillDir, { recursive: true });
+    writeFileSync(join(skillDir, 'SKILL.md'), 'demo');
     const standing: CodexStanding = {
       memberDir: join(logicalHome, 'assistant'),
       baseInstructions: '',
@@ -50,7 +55,7 @@ describe('Codex / TRAE standing path canonicalization', () => {
       mcpServers: {},
       protectedFiles: [uncreatedFolderGlob, uncreatedFile],
       compactAtTokens: 200_000,
-      skillRoots: [join(logicalHome, 'assistant', 'skills')],
+      ...standingSkills({ skillsDir: join(logicalHome, 'assistant', 'skills'), pluginDirs: [] }),
     };
 
     // Physical write into uncreated protected folder must be blocked.
@@ -61,6 +66,95 @@ describe('Codex / TRAE standing path canonicalization', () => {
     expect(standingProtects(join(realHome, 'assistant', 'skills2', 'ok.md'), standing)).toBe(false);
     // Skill lookup matches physical skill path against logical skill root.
     expect(standingSkill(join(realHome, 'assistant', 'skills', 'foo', 'SKILL.md'), standing)).toBe(true);
+  });
+
+  it.each([codexFlavor, traexFlavor])('keeps $id member skills and disabled paths identical across the picker and thread launch', async flavor => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'riffet-standing-probe-')));
+    dirs.push(root);
+    const state = join(root, 'state');
+    const member = join(state, 'team', 'demo');
+    const skillsDir = join(member, '.claude', 'skills');
+    const memoryDir = join(state, 'team-public', 'demo', 'chats', 'one', 'memory');
+    const pack = join(member, 'packs', 'demo');
+    const linked = join(root, 'checkout', 'selected');
+    const workspace = join(root, 'workspace');
+    const owner = join(root, 'owner');
+    for (const path of [memoryDir, workspace, owner, skillsDir]) mkdirSync(path, { recursive: true });
+    const launch: StandingLaunch = {
+      systemPromptFile: join(state, 'public.md'), instructionFiles: [join(member, 'AGENTS.md')],
+      publicStateRoot: state, memoryDir, skillsDir, pluginDirs: [pack], mcpConfigFiles: [],
+      protectedFiles: [memoryDir, join(memoryDir, '**')], hiddenPaths: [join(member, 'memory')],
+    };
+    writeFileSync(launch.systemPromptFile, 'Shared');
+    writeFileSync(launch.instructionFiles[0]!, 'Member');
+    const skill = (path: string, name: string, enabled = true) => {
+      mkdirSync(path, { recursive: true });
+      const file = join(path, 'SKILL.md');
+      writeFileSync(file, name);
+      return { name, path: file, enabled };
+    };
+    const visible = [
+      skill(linked, 'linked'), skill(join(pack, 'skills', 'report'), 'demo:report'),
+      skill(join(pack, 'skills', 'group', 'grouped'), 'demo:grouped'),
+    ];
+    const hidden = [
+      skill(join(linked, 'nested'), 'nested'), skill(join(member, 'memory'), 'private'),
+      skill(join(skillsDir, 'disabled'), 'disabled', false), skill(join(owner, 'skills', 'outside'), 'outside'),
+      skill(join(pack, 'skills', 'report', 'nested'), 'demo:nested'),
+    ];
+    symlinkSync(linked, join(skillsDir, 'selected'), 'junction');
+    symlinkSync(join(member, 'memory'), join(skillsDir, 'private'), 'junction');
+    const request = vi.fn(async (method: string) => method === 'skills/list'
+      ? { data: [{ skills: [...visible, ...hidden] }] } : {});
+    const transport = { request, dispose: vi.fn() } as unknown as CodexAppServerClient;
+    const standing = codexStanding(launch, flavor.id)!;
+    expect(standing.skillRoots.sort()).toEqual([pack, linked, join(skillsDir, 'disabled')].sort());
+    const overrides = await standingThreadConfig(transport, workspace, standing, [], flavor);
+    expect(overrides['skills.config']).toEqual(hidden.map(({ path }) => ({ path, enabled: false })));
+    const profile = { id: 'local', backendId: flavor.id, name: flavor.label, isDefault: true, config: { configDir: owner } };
+    const session = { id: 'test', agentMemberId: 'demo' } as Session;
+    const project = { id: 'task', cwd: workspace } as Project;
+    const host = { standing: { launch: (_: Project, current?: Session) => current === session ? launch : undefined } } as NativeBackendHost;
+    const adapter = new CodexBackendAdapter(async () => transport, flavor);
+    const probe = vi.spyOn(configModule, 'probeAppServer').mockResolvedValue(readProbe('traecli 0.225.0', 'Usage: app-server --listen unix://', ''));
+    try {
+      const listing = await adapter.extensions.loaded!(host, project, profile, session);
+      expect(listing.skills).toEqual(visible.map(({ name }) => ({ name })));
+      expect(request).toHaveBeenCalledWith('skills/extraRoots/set', { extraRoots: expect.arrayContaining([linked, pack]) }, 10_000);
+    } finally { probe.mockRestore(); }
+    if (flavor.id === 'traex') {
+      delete process.env.TRAECLI_HOME;
+      writeFileSync(join(owner, 'traecli.toml'), 'skills.config = [{ path = ' + JSON.stringify(hidden[2]!.path) + ', enabled = false }]');
+      const derived = await prepareTraeStandingHome(launch, profile, workspace);
+      const config = parse(readFileSync(join(derived.TRAE_HOME, 'traecli.toml'), 'utf8'));
+      expect(config.skills).toEqual({ config: [{ path: hidden[2]!.path, enabled: false }] });
+      expect(config.features).not.toHaveProperty('codex_git_commit');
+      for (const settings of Object.values(config.permissions as Record<string, { filesystem: Record<string, string> }>)) {
+        const files = settings.filesystem;
+        expect(files[state]).toBe('none');
+        expect(files[linked]).toBe('read');
+        expect(files[memoryDir]).toBe('read');
+        if (process.platform === 'linux') {
+          expect(files[owner]).toBe('none');
+          expect(files[join(state, '**')]).toBeUndefined();
+          expect(files[join(owner, '**')]).toBeUndefined();
+          expect(files[join(owner, 'cli')]).toBeUndefined();
+          expect(files[member]).toBeUndefined();
+        }
+      }
+      if (process.platform === 'linux') {
+        const hook = join(owner, 'cli', 'hooks', 'commit-attribution', 'marker');
+        writeFileSync(hook, 'keep');
+        const nested = await prepareTraeStandingHome(launch, profile, member);
+        expect(nested.TRAE_HOME).not.toEqual(derived.TRAE_HOME);
+        expect(readFileSync(hook, 'utf8')).toBe('keep');
+        const other = parse(readFileSync(join(nested.TRAE_HOME, 'traecli.toml'), 'utf8'));
+        for (const settings of Object.values(other.permissions as Record<string, { filesystem: Record<string, string> }>)) {
+          expect(settings.filesystem[join(state, '**')]).toBe('none');
+          expect(settings.filesystem[owner]).toBe('none');
+        }
+      }
+    }
   });
 
   it('produces identical canonical TRAE standing homes and permission rules across symlinked spellings', async () => {
@@ -93,8 +187,8 @@ describe('Codex / TRAE standing path canonicalization', () => {
       config: { configDir: join(root, 'trae-home') },
     });
 
-    const fromLogical = await prepareTraeStandingHome(makeLaunch(logicalHome), makeProfile(logicalHome));
-    const fromPhysical = await prepareTraeStandingHome(makeLaunch(realHome), makeProfile(realHome));
+    const fromLogical = await prepareTraeStandingHome(makeLaunch(logicalHome), makeProfile(logicalHome), logicalHome);
+    const fromPhysical = await prepareTraeStandingHome(makeLaunch(realHome), makeProfile(realHome), realHome);
 
     expect(fromLogical).toEqual(fromPhysical);
     expect(fromLogical.TRAE_HOME.startsWith(join(realHome, 'state', 'traex'))).toBe(true);

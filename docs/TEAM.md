@@ -122,7 +122,9 @@ When a member is bound to code projects (`scope.kind === 'project'`, such as `Ri
 1. **Repository `AGENTS.md` / `CLAUDE.md`**: Read naturally by the CLI from `cwd`; governs repository architecture, coding conventions, and verification commands.
 2. Riffet provides the member instructions, shared profile and eligible memory indexes. See [backend support](guide/member-memory-backends.md).
 
-When launching Claude Code, `--settings` adds the member's `memory/` and `files/` to `permissions.additionalDirectories`, while writes still obey the session's permission mode. Group chats add only that chat's memory directory. Custom skills for project-bound members load separately from `.claude/skills/` under the `member-skills:` command prefix. Setting `RIFFET_CLI_TRUST=0` makes Claude Code prompt for directory trust.
+When launching Claude Code, `--settings` adds the member's `memory/` and `files/` to `permissions.additionalDirectories`, while writes still obey the session's permission mode. Group chats add only that chat's memory directory. Custom skills for project-bound members and shared chats load separately from `.claude/skills/` under the `member-skills:` command prefix. Setting `RIFFET_CLI_TRUST=0` makes Claude Code prompt for directory trust.
+
+A member can link a single skill folder from an external checkout into `.claude/skills/`. All five member backends load that folder alongside local skills and packs. A shared conversation skips links into private Riffet state and redirected `SKILL.md` files. Membership determines which skills are available. The model decides when to use them. Cursor and Antigravity copy skill files at launch, skipping hidden files, nested links, credential filenames and individual files larger than 1 MiB. In shared TRAE conversations on Linux, the model can receive skill instructions while the shell may lack access to scripts inside the state directory. Codex also loads the account’s global `AGENTS.md`.
 
 Conflict precedence is stated explicitly in the member system prompt:
 - For **code style, directory boundaries, and repository commands** → follow the repository `AGENTS.md`.

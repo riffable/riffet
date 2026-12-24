@@ -581,7 +581,7 @@ export interface NativeDriverExtensions {
    * The MCP servers and skills a launch in `project` would load, as the CLI reports them (Riffet's own server left out).
    * May start a short-lived probe process; it must send no model request and run no user hook. Behind `/api/backends/:id/loaded-extensions`.
    */
-  loaded?(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
+  loaded?(host: NativeBackendHost, project: Project, profile: NativeBackendProfileConfig, session?: Session): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>>;
   /** Inspect only the matching online session. No launch, project scan or reload. */
   sessionMcp?(session: Session, project: Project, profile: NativeBackendProfileConfig): Promise<LoadedExtensions['runtimeMcp']>;
   /** Inspect existing connections only. Must not launch a provider, thread, MCP or hook. */

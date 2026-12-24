@@ -1,10 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import {
-  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -14,7 +12,7 @@ import {
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { NativeSlashItem } from '@contracts';
 import type { AgentProjectView, AgentSessionView, AgentStandingLaunch } from '@riffet/plugin-api/experimental/agent';
-import { canonicalPathSync, isWithinPath, samePathSync, scanSkillRoots } from '@riffet/plugin-api/kit';
+import { canonicalPathSync, checkedMemberPath, isWithinPath, MAX_SKILL_FILE_BYTES, memberSkillDirectories, packSkillDirectories, samePathSync, scanSkillDirectories, syncSkillDirectories } from '@riffet/plugin-api/kit';
 
 /*
  * Standing team members on Antigravity (docs/ASSISTANT.md §4, docs/TEAM.md §3.3, docs/ANTIGRAVITY.md §25.5).
@@ -30,8 +28,6 @@ import { canonicalPathSync, isWithinPath, samePathSync, scanSkillRoots } from '@
 
 const INSTRUCTION_FILE_CHARS = 24_000;
 const STANDING_INSTRUCTIONS_MAX_CHARS = 48_000;
-const MAX_SKILL_FILE_BYTES = 1024 * 1024;
-const MAX_SKILL_DEPTH = 4;
 
 const WRITE_TOOLS = new Set([
   'write_to_file',
@@ -83,8 +79,6 @@ const PATH_KEYS = [
   'old_path',
   'oldPath',
 ] as const;
-
-const SECRET_FILE_PATTERN = /^(?:\.env(?:\..+)?|.*\.(?:pem|key|p12|pfx)|credentials\.json|secrets?\.json)$/i;
 
 export interface StandingGuardPolicy {
   memberDir: string;
@@ -253,109 +247,39 @@ export function buildStandingInstructions(cwd: string, launch: AgentStandingLaun
   return parts.length ? `${parts.join('\n\n')}\n` : '';
 }
 
-function syncMemberMcpConfig(standingDir: string, mcpConfigFiles: readonly string[]): string[] {
-  const merged: Record<string, unknown> = {};
-  for (const file of mcpConfigFiles) {
+/** A read-only probe and a launch must resolve the same servers, including pack overrides. */
+export function standingMcpServers(launch: AgentStandingLaunch): Record<string, Record<string, unknown>> {
+  const merged: Record<string, Record<string, unknown>> = Object.create(null);
+  for (const file of [...launch.mcpConfigFiles, ...launch.pluginDirs.map(dir => join(dir, '.mcp.json'))]) {
     const parsed = readJsonRecord(file);
     const servers = parsed?.mcpServers;
     if (!servers || typeof servers !== 'object' || Array.isArray(servers)) continue;
     const pluginRoot = dirname(file);
     for (const [name, definition] of Object.entries(servers)) {
       if (definition && typeof definition === 'object' && !Array.isArray(definition)) {
-        merged[name] = expandEnvValue(definition, pluginRoot);
+        merged[name] = expandEnvValue(definition, pluginRoot) as Record<string, unknown>;
       }
     }
   }
-  writeIfChangedSync(join(standingDir, 'config', 'mcp_config.json'), `${JSON.stringify({ mcpServers: merged }, null, 2)}\n`);
-  return Object.keys(merged);
+  return merged;
 }
 
-/** Directories scanned for a standing member's own skills and capability pack skills. */
-export function standingSkillRoots(launch: Pick<AgentStandingLaunch, 'skillsDir' | 'pluginDirs'>): string[] {
-  return [launch.skillsDir, ...launch.pluginDirs.map(dir => join(dir, 'skills'))];
+/** The directory names under config/skills are also the fallback command names. Member skills win over packs. */
+function standingSkills(launch: AgentStandingLaunch) {
+  const dirs = [...memberSkillDirectories(launch.skillsDir, launch.publicStateRoot), ...packSkillDirectories(launch.pluginDirs)];
+  const seen = new Set<string>();
+  return dirs.flatMap(({ name, path }) => {
+    const slug = name.replace(/[^A-Za-z0-9._-]+/g, '-');
+    if (!slug || slug.startsWith('.') || seen.has(slug)) return [];
+    const manifest = lstatSync(join(path, 'SKILL.md'), { throwIfNoEntry: false });
+    if (!manifest?.isFile() || manifest.nlink !== 1 || manifest.size > MAX_SKILL_FILE_BYTES) return [];
+    seen.add(slug);
+    return [{ name: slug, path }];
+  });
 }
 
-/** Lists slash-invocable skills belonging to a standing member. */
-export function scanStandingSkills(launch: Pick<AgentStandingLaunch, 'skillsDir' | 'pluginDirs'>): Promise<NativeSlashItem[]> {
-  return scanSkillRoots(standingSkillRoots(launch));
-}
-
-function copySafeSkillTree(srcDir: string, destDir: string, depth = 0): void {
-  if (depth > MAX_SKILL_DEPTH) return;
-  mkdirSync(destDir, { recursive: true, mode: 0o700 });
-  let entries;
-  try {
-    entries = readdirSync(srcDir, { withFileTypes: true });
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    if (entry.name.startsWith('.') || SECRET_FILE_PATTERN.test(entry.name)) continue;
-    const srcPath = join(srcDir, entry.name);
-    const destPath = join(destDir, entry.name);
-    let info;
-    try {
-      info = lstatSync(srcPath);
-    } catch {
-      continue;
-    }
-    if (info.isSymbolicLink()) continue;
-    if (info.isDirectory()) {
-      copySafeSkillTree(srcPath, destPath, depth + 1);
-    } else if (info.isFile() && info.size <= MAX_SKILL_FILE_BYTES) {
-      copyFileSync(srcPath, destPath);
-    }
-  }
-}
-
-function discoverSkillDirs(root: string, depth = 0, out: string[] = []): string[] {
-  if (depth > MAX_SKILL_DEPTH || !existsSync(root)) return out;
-  if (existsSync(join(root, 'SKILL.md'))) {
-    out.push(root);
-    return out;
-  }
-  let entries;
-  try {
-    entries = readdirSync(root, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  entries.sort((a, b) => a.name.localeCompare(b.name, 'en'));
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    const full = join(root, entry.name);
-    if (entry.isDirectory()) discoverSkillDirs(full, depth + 1, out);
-  }
-  return out;
-}
-
-function syncStandingSkillsDir(standingDir: string, launch: Pick<AgentStandingLaunch, 'skillsDir' | 'pluginDirs'>): void {
-  const targetRoot = join(standingDir, 'config', 'skills');
-  mkdirSync(targetRoot, { recursive: true, mode: 0o700 });
-  const keep = new Set<string>();
-  for (const root of standingSkillRoots(launch)) {
-    for (const skillDir of discoverSkillDirs(root)) {
-      const slug = basename(skillDir).replace(/[^A-Za-z0-9._-]+/g, '-');
-      if (!slug || keep.has(slug)) continue;
-      keep.add(slug);
-      const dest = join(targetRoot, slug);
-      try {
-        rmSync(dest, { recursive: true, force: true });
-      } catch {
-        /* ignore */
-      }
-      copySafeSkillTree(skillDir, dest);
-    }
-  }
-  try {
-    for (const entry of readdirSync(targetRoot, { withFileTypes: true })) {
-      if (!keep.has(entry.name)) {
-        rmSync(join(targetRoot, entry.name), { recursive: true, force: true });
-      }
-    }
-  } catch {
-    /* ignore */
-  }
+export function scanStandingSkills(launch: AgentStandingLaunch): Promise<NativeSlashItem[]> {
+  return scanSkillDirectories(standingSkills(launch));
 }
 
 /** Whether writing to [filePath] hits one of the protected files in [policy]. */
@@ -426,7 +350,7 @@ export function prepareStandingGeminiDir(options: {
     join(rawStandingDir, 'config', 'skills'),
     join(rawStandingDir, 'config', 'plugins'),
   ]) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    mkdirSync(checkedMemberPath(options.stateDir, dir), { recursive: true, mode: 0o700 });
   }
   const standingDir = canonicalPathSync(rawStandingDir);
   const memberDir = memberHomeDir(options.launch, options.cwd);
@@ -444,12 +368,10 @@ export function prepareStandingGeminiDir(options: {
     }
   }
 
-  const mcpFiles = [
-    ...options.launch.mcpConfigFiles,
-    ...options.launch.pluginDirs.map(dir => join(dir, '.mcp.json')),
-  ];
-  const mcpServerNames = syncMemberMcpConfig(standingDir, mcpFiles);
-  syncStandingSkillsDir(standingDir, options.launch);
+  const mcpServers = standingMcpServers(options.launch);
+  writeIfChangedSync(join(standingDir, 'config', 'mcp_config.json'), `${JSON.stringify({ mcpServers }, null, 2)}\n`);
+  const mcpServerNames = Object.keys(mcpServers);
+  syncSkillDirectories(join(standingDir, 'config', 'skills'), standingSkills(options.launch));
 
   const extraDirs: string[] = [];
   const seenDirs = new Set<string>([realCwd]);

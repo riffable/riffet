@@ -124,7 +124,7 @@ export class CodexTerminal {
     return {
       command,
       args,
-      env: standing && flavor.id === 'traex' ? { ...flavor.env(profile.config), ...await prepareTraeStandingHome(standing, profile) } : flavor.env(profile.config),
+      env: standing && flavor.id === 'traex' ? { ...flavor.env(profile.config), ...await prepareTraeStandingHome(standing, profile, project.cwd) } : flavor.env(profile.config),
       ...(token ? { secretEnv: { [TUI_TOKEN_ENV]: token } } : {}),
       cwd: project.cwd,
       title: this.label,

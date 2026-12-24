@@ -25,7 +25,7 @@ import { CursorLiveReceipts } from './backend/live-receipts.js';
 import { CursorProjectConfigs } from './backend/project-configs.js';
 import { CURSOR_DEFAULT_PROFILE_ID, cursorChatsKey, cursorProfileConfig, cursorProfileDir, prepareCursorProfileDir, shareCursorChats } from './backend/profiles.js';
 import { readCursorShare } from './backend/share-read.js';
-import { cursorDataProjectSlug, cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, wrapStandingPrompt } from './backend/standing.js';
+import { cursorDataProjectSlug, cursorProjectConfigDir, cursorStandingDir, isStandingProject, prepareStandingLaunch, standingSkills, wrapStandingPrompt } from './backend/standing.js';
 import { CursorSteerBridge } from './backend/steer.js';
 import { isCursorSteerBoundary, submitCursorTerminalSteer, withdrawCursorTerminalSteer } from './backend/terminal-steer.js';
 import { cursorTerminalSteerIdle } from './native/steer-surface.js';
@@ -543,7 +543,7 @@ export class CursorBackend implements AgentBackend {
 
   extensionLayout() { return CURSOR_EXTENSION_LAYOUT; }
 
-  async loadedExtensions(_host: AgentHost, project: AgentProjectView, _profile: AgentProfile): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
+  async loadedExtensions(host: AgentHost, project: AgentProjectView, _profile: AgentProfile, session?: AgentSessionView): Promise<Pick<LoadedExtensions, 'mcp' | 'skills'>> {
     const readMcpFile = async (filePath: string): Promise<string[]> => {
       try {
         const parsed = JSON.parse(await readFile(filePath, 'utf8')) as { mcpServers?: Record<string, { disabled?: boolean; enabled?: boolean }> };
@@ -556,6 +556,13 @@ export class CursorBackend implements AgentBackend {
         return [];
       }
     };
+    const standing = host.standing?.launch(project, session);
+    if (standing) {
+      const files = [...standing.mcpConfigFiles, ...standing.pluginDirs.map(dir => join(dir, '.mcp.json'))];
+      const names = new Set((await Promise.all(files.map(readMcpFile))).flat());
+      const skills = (await standingSkills(standing, project.cwd)).map(({ name, description }) => ({ name, description }));
+      return { mcp: [...names].map(name => ({ name })), skills };
+    }
     const dataDir = process.env.CURSOR_DATA_DIR?.trim() || join(homedir(), '.cursor');
     const disabled = new Set<string>();
     const slugs = new Set<string>([cursorDataProjectSlug(project.cwd), cursorDataProjectSlug(canonicalPathSync(project.cwd))]);
@@ -636,9 +643,7 @@ export class CursorBackend implements AgentBackend {
    */
   async slashItems(host: AgentHost, project: AgentProjectView | undefined, _profile: AgentProfile, session?: AgentSessionView): Promise<NativeSlashItem[]> {
     const standing = project ? host.standing?.launch(project, session) : undefined;
-    if (standing) {
-      return await scanSkillRoots([standing.skillsDir, ...standing.pluginDirs.map(dir => join(dir, 'skills'))]);
-    }
+    if (standing && project) return standingSkills(standing, project.cwd);
     const home = homedir();
     const skillDirs = ['.cursor/skills', '.agents/skills', '.claude/skills', '.codex/skills'];
     const [skills, commands] = await Promise.all([

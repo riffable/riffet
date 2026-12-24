@@ -23,7 +23,7 @@ final class ToolsPickerModel {
     var loaded: LoadedExtensions?
     var loadingExtensions = false
     var loadFailed = false
-    private var loadedKey: String?
+    private(set) var loadedKey: String?
     private var loadedAt = Date.distantPast
     private let remembersLastPick: Bool
     /// Where the linked servers picked here are remembered: the project id, or `projectlessScope`.
@@ -149,17 +149,16 @@ final class ToolsPickerModel {
         }
     }
 
-    func loadExtensions(api: RiffetApi?, agent: String, profileId: String?, projectId: String?, force: Bool = false) async {
-        guard let api, let backend = builtinBackend(agent), let projectId else { return }
-        let key = "\(agent)|\(profileId ?? "")|\(projectId)"
+    func loadExtensions(api: RiffetApi?, agent: String, profileId: String?, projectId: String?, sessionId: String?, key: String, force: Bool = false) async {
+        guard let api, let projectId else { return }
         if !force, loadedKey == key, loaded != nil, Date().timeIntervalSince(loadedAt) < Self.loadedFresh { return }
         if loadedKey != key { loaded = nil }
         loadedKey = key
         loadingExtensions = true
         loadFailed = false
-        defer { loadingExtensions = false }
+        defer { if loadedKey == key { loadingExtensions = false } }
         do {
-            let result = try await api.loadedExtensions(backendId: backend, profileId: profileId, projectId: projectId)
+            let result = try await api.loadedAgentExtensions(agentId: agent, profileId: profileId, projectId: projectId, sessionId: sessionId)
             guard loadedKey == key else { return }
             loaded = result
             loadedAt = Date()
@@ -270,6 +269,7 @@ struct ToolsPicker: View {
     let agent: String
     let profileId: String?
     let projectId: String?
+    var sessionId: String? = nil
     var servers: [ServerInfo] = []
     var linkedStatus: [String: LinkedServerStatus] = [:]
     /// Offers letting this conversation call other Agents and message other conversations.
@@ -368,7 +368,9 @@ struct ToolsPicker: View {
         return alias
     }
 
-    private var loadKey: String { "\(agent)|\(profileId ?? "")|\(projectId ?? "")|\(allowLocalTools)|\(toggles != nil)" }
+    private var extensionKey: String { "\(agent)|\(profileId ?? "")|\(projectId ?? "")|\(sessionId ?? "")" }
+    private var loadKey: String { "\(extensionKey)|\(allowLocalTools)|\(toggles != nil)" }
+    private var loaded: LoadedExtensions? { model.loadedKey == extensionKey ? model.loaded : nil }
 
     private func rows(_ listed: [String]?, prefix: String) -> [String] {
         var names = listed ?? []
@@ -376,8 +378,8 @@ struct ToolsPicker: View {
         return names
     }
 
-    private var mcpRows: [String] { toggles?.mcp == true ? rows(model.loaded?.mcp.map(\.name), prefix: Self.mcp) : [] }
-    private var skillRows: [String] { toggles?.skills == true ? rows(model.loaded?.skills.map(\.name), prefix: Self.skill) : [] }
+    private var mcpRows: [String] { toggles?.mcp == true ? rows(loaded?.mcp.map(\.name), prefix: Self.mcp) : [] }
+    private var skillRows: [String] { toggles?.skills == true ? rows(loaded?.skills.map(\.name), prefix: Self.skill) : [] }
     private var hasLaunchSections: Bool { allowAgentCalls || !phones.isEmpty || !linkedServers.isEmpty || !pluginGroups.isEmpty || !mcpRows.isEmpty || !skillRows.isEmpty }
     private var offered: Bool { hasLaunchSections || !rules.isEmpty }
 
@@ -422,7 +424,7 @@ struct ToolsPicker: View {
 
     private func reload(force: Bool = false) async {
         if allowLocalTools && capabilities.supportsRiffetTools { await model.loadDevices(api: api) }
-        if toggles != nil { await model.loadExtensions(api: api, agent: agent, profileId: profileId, projectId: projectId, force: force) }
+        if !Task.isCancelled, toggles != nil { await model.loadExtensions(api: api, agent: agent, profileId: profileId, projectId: projectId, sessionId: sessionId, key: extensionKey, force: force) }
     }
 
     /// Everything the menu rows show: a change republishes them.
@@ -432,11 +434,11 @@ struct ToolsPicker: View {
             + pluginGroups.map { "\($0.id)|\($0.name)|\($0.off)" }
             + rules.map { "\($0.id)|\($0.name)|\($0.reason)" }
             + groups + off + mcpRows + ["|"] + skillRows
-            + [loadKey, note ?? "", ruleNote ?? "", "\(onManageRules != nil)", "\(capabilities.supportsRiffetTools)", "\(allowAgentCalls)", "\(allowLocalTools)", "\(allowServers)", "\(model.devicesLoaded)", "\(model.loadingExtensions)", "\(model.loadFailed)", "\(model.loaded == nil)"]
+            + [loadKey, note ?? "", ruleNote ?? "", "\(onManageRules != nil)", "\(capabilities.supportsRiffetTools)", "\(allowAgentCalls)", "\(allowLocalTools)", "\(allowServers)", "\(model.devicesLoaded)", "\(model.loadingExtensions)", "\(model.loadFailed)", "\(loaded == nil)"]
     }
 
     private func publish(_ slot: ComposerToolsSlot) {
-        let loading = toggles != nil && model.loadingExtensions && model.loaded == nil
+        let loading = toggles != nil && model.loadingExtensions && loaded == nil
         let failed = toggles != nil && model.loadFailed
         let refresh: (() -> Void)? = (allowLocalTools && capabilities.supportsRiffetTools) || toggles != nil ? { Task { await reload() } } : nil
         if offered || loading || failed {
@@ -585,7 +587,7 @@ struct ToolsPicker: View {
                 if !mcpRows.isEmpty { header("MCP") }
                 ForEach(mcpRows, id: \.self) { name in
                     let item = Self.mcp + name
-                    let tools = model.loaded?.mcp.first { $0.name == name }?.tools
+                    let tools = loaded?.mcp.first { $0.name == name }?.tools
                     row(name, on: !off.contains(item), trailing: tools.map { "\($0)" }) {
                         markChanged(.launch)
                         toggleExtension(item, on: $0)
@@ -616,11 +618,11 @@ struct ToolsPicker: View {
                         }
                     }
                 }
-                if toggles != nil, model.loadingExtensions, model.loaded == nil {
+                if toggles != nil, model.loadingExtensions, loaded == nil {
                     HStack { Spinner(size: .mini) }.frame(height: 28).padding(.horizontal, Space.sm)
                 }
                 if toggles != nil, model.loadFailed {
-                    Button { Task { await model.loadExtensions(api: api, agent: agent, profileId: profileId, projectId: projectId, force: true) } } label: {
+                    Button { Task { await model.loadExtensions(api: api, agent: agent, profileId: profileId, projectId: projectId, sessionId: sessionId, key: extensionKey, force: true) } } label: {
                         HStack {
                             Text("无法读取技能与工具").foregroundStyle(palette.fg3).lineLimit(1)
                             Spacer(minLength: Space.sm)
@@ -816,6 +818,7 @@ struct SessionToolsPicker: View {
         ToolsPicker(
             model: model, api: workbench.host.api, capabilities: capabilities,
             agent: session.agentID, profileId: session.backendProfileId, projectId: session.projectId,
+            sessionId: session.agentMemberId != nil ? session.id : nil,
             servers: workbench.servers, linkedStatus: workbench.linkedStatus,
             allowAgents: session.origin?.kind != "call" && session.origin?.kind != "room",
             allowLocalTools: local,

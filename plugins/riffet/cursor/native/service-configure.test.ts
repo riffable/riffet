@@ -595,6 +595,22 @@ describe('NativeService.configure with no watch', () => {
     expect(next.configPending).toBe(false);
   });
 
+  it('keeps the old CLI if a member plugin cannot be prepared and carries the plugin through a successful switch', async () => {
+    const session = fakeSession({ agentMemberId: 'writer' });
+    const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1')], screen: idleScreen });
+    host.onLaunch = () => ({ id: 'terminal-2' });
+    const restartLaunch = vi.fn().mockRejectedValueOnce(new Error('Member plugin unavailable'))
+      .mockResolvedValueOnce({ args: ['--plugin-dir', '/tmp/test-member'], env: { CURSOR_DATA_DIR: '/tmp/test-member-data' } });
+    const service = new NativeService(cursorPort(host), { configDir: '/tmp/riffet-test', cliPath: 'cursor-agent', restartLaunch });
+    services.push(service);
+    await expect(service.configure(session, { approval: 'unrestricted' })).rejects.toThrow('Member plugin unavailable');
+    expect(host.stopped).toEqual([]);
+    expect(host.launched).toEqual([]);
+    await service.configure(session, { approval: 'unrestricted' });
+    expect(host.launched[0]!.spec.args).toEqual(expect.arrayContaining(['--resume', session.nativeSessionId!, '--plugin-dir', '/tmp/test-member']));
+    expect(host.launched[0]!.spec.env?.CURSOR_DATA_DIR).toBe('/tmp/test-member-data');
+  });
+
   it('relaunches a conversation moving to another profile with that profile, leaving the record of it to the core', async () => {
     const session = fakeSession({ backendProfileId: 'default' });
     const host = new FakeHost({ sessions: [session], projects: [project], terminals: [terminalRecord('terminal-1')], screen: idleScreen });

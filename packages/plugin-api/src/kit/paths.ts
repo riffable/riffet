@@ -136,6 +136,15 @@ export function isWithinPath(root: string, target: string): boolean {
   return relative === '' || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`));
 }
 
+/** Allow the configured root to be a link, but never redirect a managed path underneath it. */
+export function checkedMemberPath(root: string, target: string): string {
+  const expected = path.join(canonicalPathSync(root, { strict: true }), path.relative(root, target));
+  if (!isWithinPath(root, target) || canonicalPathSync(target, { strict: true }) !== expected) {
+    throw new AppError('PATH_OUTSIDE_PROJECT', 'The member directory must stay inside its storage location', 403);
+  }
+  return expected;
+}
+
 /** Canonical containment check: resolves existing ancestors and symlinks on both sides. */
 export async function isWithinCanonical(root: string, target: string): Promise<boolean> {
   const [realRoot, realTarget] = await Promise.all([canonicalPath(root), canonicalPath(target)]);

@@ -5,6 +5,7 @@ import riffet.contracts.ExtensionToggles
 import riffet.contracts.LoadedExtensions
 import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendId
+import riffet.contracts.TOOL_PICKER_BUDGET_REMEMBERED_PROJECTS
 
 /*
  * The MCP servers and Skills a conversation's agent is launched without (docs/EXTENSIONS.md, 按对话开关).
@@ -55,15 +56,16 @@ object ExtensionsOff {
 }
 
 /**
- * What a launch loads, kept in memory for the app session per backend, provider and project; the
+ * What a launch loads, kept in memory for the app session per backend, provider and project or member session; the
  * server caches it too, and a first read may take seconds. A different [RiffetApi] (another account
  * or server) starts empty.
  */
 object LoadedExtensionsCache {
     private var owner: RiffetApi? = null
-    private val entries = HashMap<String, LoadedExtensions>()
+    private val entries = LinkedHashMap<String, LoadedExtensions>()
 
-    private fun key(agentId: String, profileId: String?, projectId: String) = "$agentId|${profileId.orEmpty()}|$projectId"
+    private fun key(agentId: String, profileId: String?, projectId: String, sessionId: String?) =
+        "$agentId|${profileId.orEmpty()}|$projectId|${sessionId.orEmpty()}"
 
     private fun forApi(api: RiffetApi) {
         if (owner !== api) {
@@ -76,9 +78,9 @@ object LoadedExtensionsCache {
         peek(api, AgentIds.wire(backendId), profileId, projectId)
 
     /** [peek] for any Agent id, built-in or a plugin's. */
-    fun peek(api: RiffetApi, agentId: String, profileId: String?, projectId: String): LoadedExtensions? {
+    fun peek(api: RiffetApi, agentId: String, profileId: String?, projectId: String, sessionId: String? = null): LoadedExtensions? {
         forApi(api)
-        return entries[key(agentId, profileId, projectId)]
+        return entries[key(agentId, profileId, projectId, sessionId)]
     }
 
     @Throws(Exception::class)
@@ -87,12 +89,15 @@ object LoadedExtensionsCache {
 
     /** [load] for any Agent id. */
     @Throws(Exception::class)
-    suspend fun load(api: RiffetApi, agentId: String, profileId: String?, projectId: String, force: Boolean): LoadedExtensions {
+    suspend fun load(api: RiffetApi, agentId: String, profileId: String?, projectId: String, force: Boolean, sessionId: String? = null): LoadedExtensions {
         forApi(api)
-        val key = key(agentId, profileId, projectId)
+        val key = key(agentId, profileId, projectId, sessionId)
         if (!force) entries[key]?.let { return it }
-        val loaded = api.loadedAgentExtensions(agentId, profileId, projectId)
-        if (owner === api) entries[key] = loaded
+        val loaded = api.loadedAgentExtensions(agentId, profileId, projectId, sessionId)
+        if (owner === api) {
+            entries[key] = loaded
+            if (entries.size > TOOL_PICKER_BUDGET_REMEMBERED_PROJECTS) entries.remove(entries.keys.first())
+        }
         return loaded
     }
 }

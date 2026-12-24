@@ -173,11 +173,12 @@ export function offersExtensionToggles(capabilities?: { extensionToggles?: Exten
   return toggles && (toggles.mcp || toggles.skills) ? toggles : undefined;
 }
 
-/** What the extension rows are read for and written to: the loaded list depends on the profile and the project. */
+/** What the extension rows are read for and written to: member sessions can load different skills in the same project. */
 export interface ExtensionPick {
   backendId: NativeBackendId;
   profileId?: string;
   projectId: string;
+  sessionId?: string;
   toggles: ExtensionToggles;
   /** `mcp:<name>` / `skill:<name>` items switched off. */
   off: readonly string[];
@@ -199,15 +200,15 @@ const loadedInflight = new Map<string, Promise<LoadedExtensions>>();
 const loadedListeners = new Set<() => void>();
 const subscribeLoaded = (listener: () => void) => { loadedListeners.add(listener); return () => { loadedListeners.delete(listener); }; };
 
-const loadedKey = (pick: Pick<ExtensionPick, 'backendId' | 'profileId' | 'projectId'>) => JSON.stringify([pick.backendId, pick.profileId ?? '', pick.projectId]);
+const loadedKey = (pick: ExtensionPick) => JSON.stringify([pick.backendId, pick.profileId ?? '', pick.projectId, pick.sessionId]);
 
-function readLoaded(pick: Pick<ExtensionPick, 'backendId' | 'profileId' | 'projectId'>): Promise<LoadedExtensions> {
+function readLoaded(pick: ExtensionPick): Promise<LoadedExtensions> {
   const key = loadedKey(pick);
   const hit = loadedCache.get(key);
   if (hit && Date.now() - hit.at < LOADED_FRESH_MS) return Promise.resolve(hit.data);
   let inflight = loadedInflight.get(key);
   if (!inflight) {
-    inflight = api.loadedExtensions(pick.backendId, pick.profileId, pick.projectId)
+    inflight = api.loadedExtensions(pick.backendId, pick.profileId, pick.sessionId ? { sessionId: pick.sessionId, view: 'launch' } : pick.projectId)
       .then((data) => { loadedCache.set(key, { at: Date.now(), data }); loadedListeners.forEach((listener) => listener()); return data; })
       .finally(() => { loadedInflight.delete(key); });
     loadedInflight.set(key, inflight);

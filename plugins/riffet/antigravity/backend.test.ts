@@ -600,6 +600,66 @@ it('lists home skills only for the default Gemini root and gives its native skil
   }
 });
 
+it('keeps the group member’s probed skills and MCPs aligned with first launch and resume', async () => {
+  const { backend, context, host, cwd } = await fixture();
+  delete context.session.terminalId;
+  delete context.session.nativeSessionId;
+  context.session.agentMemberId = 'writer';
+  const state = join(cwd, 'state');
+  const member = join(state, 'team', 'writer');
+  const skillsDir = join(member, '.claude', 'skills');
+  const memoryDir = join(state, 'team-public', 'writer', 'chats', 'group', 'memory');
+  const privateMemory = join(member, 'memory');
+  const checkout = join(cwd, 'external', 'other-name');
+  const pack = join(state, 'packs', 'pack');
+  await mkdir(memoryDir, { recursive: true });
+  for (const dir of [join(skillsDir, 'local'), checkout, privateMemory, join(pack, 'skills', 'packed')]) {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'SKILL.md'), 'Skill body');
+  }
+  await symlink(checkout, join(skillsDir, 'linked'), 'junction');
+  await symlink(privateMemory, join(skillsDir, 'private'), 'junction');
+  await symlink(privateMemory, join(checkout, 'nested'), 'junction');
+  await writeFile(join(checkout, 'secret.key'), 'private');
+  await writeFile(join(member, 'AGENTS.md'), 'Writer instructions');
+  await writeJson(join(member, '.mcp.json'), { mcpServers: { docs: { command: 'docs' } } });
+  await writeJson(join(pack, '.mcp.json'), { mcpServers: { search: { command: 'search' } } });
+  host.standing = { launch: (_, session) => session?.agentMemberId === 'writer' ? {
+    memoryDir, skillsDir, publicStateRoot: state, hiddenPaths: [privateMemory], protectedFiles: [],
+    systemPromptFile: join(state, 'system.md'), instructionFiles: [join(member, 'AGENTS.md')], compactAtTokens: 0,
+    mcpConfigFiles: [join(member, '.mcp.json')], pluginDirs: [pack],
+  } : undefined };
+  context.profile.config.sourceDir = join(cwd, 'owner');
+  host.modelSources = { resolve: async () => undefined, models: async () => undefined };
+  host.riffetMcp = async () => undefined;
+  host.bindRiffetMcp = () => vi.fn();
+  const start = vi.fn().mockRejectedValue(new Error('Reached launch'));
+  host.terminals.launch = start;
+  const checkLaunch = async (names: string[]) => {
+    const slash = await backend.slashItems(host, context.project, context.profile, context.session);
+    expect(slash.map(item => item.name).sort()).toEqual(names);
+    const inventory = await backend.loadedExtensions(host, context.project, context.profile, context.session);
+    expect(inventory.skills.map(item => item.name).sort()).toEqual(names);
+    expect(inventory.mcp).toEqual([{ name: 'docs' }, { name: 'search' }]);
+    await expect(backend.open(host, context)).rejects.toThrow('Reached launch');
+    const args: string[] = start.mock.calls.at(-1)![1].args;
+    expect(args.includes('--conversation')).toBe(Boolean(context.session.nativeSessionId));
+    expect(args).not.toContain(member);
+    expect(args).not.toContain(checkout);
+    const config = join(args.find(arg => arg.startsWith('--gemini_dir='))!.slice('--gemini_dir='.length), 'config');
+    expect((await readdir(join(config, 'skills'))).sort()).toEqual(names);
+    const { mcpServers } = JSON.parse(await readFile(join(config, 'mcp_config.json'), 'utf8'));
+    expect(Object.keys(mcpServers)).toEqual(inventory.mcp.map(item => item.name));
+    expect(await readFile(join(config, 'rules', 'riffet-member.md'), 'utf8')).toContain('Writer instructions');
+    return config;
+  };
+  const config = await checkLaunch(['linked', 'local', 'packed']);
+  expect(await readdir(join(config, 'skills', 'linked'))).toEqual(['SKILL.md']);
+  await rm(join(skillsDir, 'linked'));
+  context.session.nativeSessionId = conversationId;
+  expect(await checkLaunch(['local', 'packed'])).toBe(config);
+});
+
 it('writes a 330-second tool timeout for the session Riffet MCP server before launch', async () => {
   const f = await fixture();
   delete f.context.session.terminalId;

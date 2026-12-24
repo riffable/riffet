@@ -36,7 +36,7 @@ Claude Code TUI 驱动。Journal 管转写与回合，Hook 管实时请求，画
 - [主动发送](../../../../../docs/DELIVERY.md#11-原生-tui-消息投递)用双 Esc 清输入，Ctrl+C 会误停后台 Agent。Enter 未入队时撤销待停止标记。
 - 停止确认遇 `NATIVE_HISTORY_CHANGED` 时，在原期限内重读，保留目标，禁止补按。
 - `sends.ts#promptConsistent` 只认原文、已知回显和 IDE、粘贴包装。未知改写交 Journal，禁止子串匹配。
-- [成员授权](../../../../../docs/TEAM.md)仅加记忆和产物目录，群聊只加本群记忆。成员进程禁用自动记忆，索引由 Riffet 提供。
+- [成员](../../../../../docs/TEAM.md)禁用自动记忆，由 Riffet 提供索引。群聊仅授权本群记忆，启动和探测都加载成员技能。
 
 - `index.ts#continuationKey` 取配置目录真实路径。同目录的提供商可跨模型家族用 `--resume` 续聊。
 - `models.ts#launchContext` 启动时取窗口（提供商 > 网关目录 > CLI）；`--mcp-config` 的 `timeout` 用毫秒。
