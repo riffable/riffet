@@ -69,7 +69,7 @@ struct ConversationMarkdown: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+        VStack(alignment: .leading, spacing: compact ? 8 : RiffetTranscript.paragraphGap) {
             ForEach(Array(content.segments.enumerated()), id: \.offset) { index, segment in
                 segmentView(segment, statePath: "segment.\(index)")
             }
@@ -120,8 +120,8 @@ struct ConversationMarkdown: View {
 
     /// `muted` is a quote's tone: prose draws its own colour, so it is passed down rather than styled from outside.
     private func partsView(_ parts: [MarkdownPart], statePath: String, muted: Bool = false) -> some View {
-        // 14 between blocks over a 26 line, as the web's `.md`: a paragraph break reads as one and a half lines.
-        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
+        // Paragraph gap follows the transcript token: 16pt over a 30pt line.
+        VStack(alignment: .leading, spacing: compact ? 8 : RiffetTranscript.paragraphGap) {
             ForEach(Array(parts.enumerated()), id: \.offset) { partIndex, part in
                 switch part {
                 case let .prose(run):
@@ -297,6 +297,7 @@ struct ConversationCode: View {
     var filePath: ((String) -> String?)? = nil
     @ScaledMetric(relativeTo: .footnote) private var outputLineHeight = 19.0
     @ScaledMetric(relativeTo: .body) private var codeLineHeight = 20.0
+    @ScaledMetric(relativeTo: .body) private var replyCodeSize = RiffetTranscript.codeSize
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
     @Environment(ThemeStore.self) private var themeStore
@@ -403,8 +404,21 @@ struct ConversationCode: View {
     private static let headerHeight = RiffetTranscript.codeLabel
     private func code(_ displayed: AttributedString) -> some View {
         // Reply code blocks share PingFang with prose; tool output stays in JetBrains Mono.
-        Text(displayed)
-            .riffetFont(output ? .monoSmall : .rowDetail).monospacedDigit().lineSpacing(3).foregroundStyle(palette.fg).textSelection(.enabled)
+        if output {
+            Text(displayed)
+                .riffetFont(.monoSmall)
+                .monospacedDigit()
+                .lineSpacing(3)
+                .foregroundStyle(palette.fg)
+                .textSelection(.enabled)
+        } else {
+            Text(displayed)
+                .font(RiffetSans.font(size: replyCodeSize, weight: .regular))
+                .monospacedDigit()
+                .lineSpacing(3)
+                .foregroundStyle(palette.fg)
+                .textSelection(.enabled)
+        }
     }
 }
 

@@ -228,7 +228,7 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
             let view = checkboxes.popLast() ?? UIImageView()
             view.image = UIImage(systemName: checked ? "checkmark.square" : "square")
             view.contentMode = .center
-            view.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: RiffetText.body.uiFont(compatibleWith: traitCollection))
+            view.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: RiffetText.body.symbolUIFont(compatibleWith: traitCollection))
             view.tintColor = environment.map { UIColor($0.values.palette.fg3) } ?? .secondaryLabel
             view.isAccessibilityElement = true
             view.accessibilityLabel = checked ? String(localized: "已完成", bundle: .riffet) : String(localized: "未完成", bundle: .riffet)
@@ -709,7 +709,7 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
     private func showDisclosure(_ text: String, symbol: String, color: UIColor) {
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: symbol)
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: RiffetText.caption.uiFont(compatibleWith: traitCollection))
+        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(font: RiffetText.caption.symbolUIFont(compatibleWith: traitCollection))
         configuration.imagePadding = 6
         configuration.baseForegroundColor = color
         configuration.attributedTitle = AttributedString(text, attributes: AttributeContainer([.font: RiffetText.caption.uiFont(compatibleWith: traitCollection)]))
@@ -720,7 +720,7 @@ final class TranscriptCodeBlockView: UIView, UIScrollViewDelegate {
     private func refreshCopy() {
         let done = copiedUntil != nil
         copy.setImage(UIImage(systemName: done ? "checkmark" : "doc.on.doc"), for: .normal)
-        copy.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: RiffetText.caption.uiFont(compatibleWith: traitCollection)), forImageIn: .normal)
+        copy.setPreferredSymbolConfiguration(UIImage.SymbolConfiguration(font: RiffetText.caption.symbolUIFont(compatibleWith: traitCollection)), forImageIn: .normal)
         copy.accessibilityLabel = done ? String(localized: "已复制", bundle: .riffet) : String(localized: "复制代码", bundle: .riffet)
     }
 
@@ -896,7 +896,7 @@ final class TranscriptProseFooterView: UIView {
 
     private func refreshButton(color: UIColor) {
         let copied = copiedUntil != nil
-        button.show(symbol: copied ? "checkmark" : "ellipsis", font: RiffetText.label.uiFont(weight: .medium, compatibleWith: traitCollection), color: color)
+        button.show(symbol: copied ? "checkmark" : "ellipsis", font: RiffetText.label.symbolUIFont(weight: .medium, compatibleWith: traitCollection), color: color)
         button.accessibilityLabel = copied ? String(localized: "已复制消息", bundle: .riffet) : String(localized: "更多", bundle: .riffet)
     }
 

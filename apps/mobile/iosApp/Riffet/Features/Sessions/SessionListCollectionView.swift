@@ -866,12 +866,13 @@ private final class SessionItemCell: UICollectionViewCell {
         serverBadgeLabel.isHidden = badge == nil
         if let badge {
             let font = RiffetText.caption.uiFont(compatibleWith: traitCollection)
+            let iconFont = RiffetText.caption.symbolUIFont(compatibleWith: traitCollection)
             let color = palette.uiColor(\.fg3)
             let source = NSMutableAttributedString(string: "")
             if sidebar || badge.offline || !badge.multiPeer {
                 let icon = NSTextAttachment()
                 icon.image = UIImage(systemName: badge.offline ? "icloud.slash" : "link",
-                                     withConfiguration: UIImage.SymbolConfiguration(font: font))?
+                                     withConfiguration: UIImage.SymbolConfiguration(font: iconFont))?
                     .withTintColor(color, renderingMode: .alwaysOriginal)
                 source.append(NSAttributedString(attachment: icon))
             }
