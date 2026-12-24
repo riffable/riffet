@@ -174,6 +174,18 @@ struct SettingsView: View {
         var result: [SettingsGroup] = []
         if !tablet {
             var workspace = [connection, team]
+            // Private network-channel providers (e.g. Feilian) register at launch in
+            // personal builds; absent in default/CI builds.
+            for channel in NetworkChannelRegistry.all {
+                workspace.append(
+                    SettingsEntry(
+                        title: channel.title,
+                        icon: channel.icon,
+                        identifier: "network-channel-\(channel.id)",
+                        kind: .link { channel.makeContentView() }
+                    )
+                )
+            }
             if workbench != nil, let onOpenInbox {
                 workspace.append(SettingsEntry(title: String(localized: "收件箱", bundle: .riffet), icon: "tray", kind: .action(onOpenInbox)))
             }
