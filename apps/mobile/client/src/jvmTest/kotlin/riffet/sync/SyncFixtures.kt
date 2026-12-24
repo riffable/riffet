@@ -158,8 +158,9 @@ internal fun hello(
     interaction: String = "null",
     turns: String = "[]",
     control: String? = null,
+    catchingUp: Boolean = false,
 ): Pair<String, String> = "hello" to
-    """{"type":"hello","protocol":3,"lane":"main","generation":"$generation","headSeq":$headSeq,"mode":"$mode","session":$SESSION_JSON,""" +
+    """{"type":"hello","protocol":3,"lane":"main","generation":"$generation","headSeq":$headSeq,"catchingUp":$catchingUp,"mode":"$mode","session":$SESSION_JSON,""" +
     """"status":{"phase":"$phase"},"interaction":$interaction,"runs":$runs,"activities":[],"outline":{"turnCount":${if (turns == "[]") 0 else 1},"turns":$turns}${control?.let { ""","control":$it""" } ?: ""}}"""
 
 internal fun row(key: String, pos: Long, seq: Long, text: String = key, kind: String = "assistant", extra: String = "", runId: String? = null, lastAt: String = "2026-10-25T00:00:0${pos % 10}Z"): String =

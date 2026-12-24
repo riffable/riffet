@@ -28,6 +28,7 @@ import riffet.cache.TimelineCache
 import riffet.contracts.NativeActivity
 import riffet.i18n.L10n
 import riffet.contracts.NativeHistoryState
+import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
 import riffet.contracts.RunMetrics
 import riffet.contracts.Session
@@ -326,7 +327,8 @@ internal class SessionSync(
         val subscription = this
         return withContext(background) {
             val stored = try {
-                cache?.loadOpening(lane.sessionId, background)
+                // List prefetch can persist an empty window before the first native import.
+                cache?.loadOpening(lane.sessionId, background)?.takeIf { it.rows.isNotEmpty() }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (_: Exception) {
@@ -364,6 +366,7 @@ internal class SessionSync(
             redialOnOverflow { redial ->
                 val dial = if (!redial && first != null) first else {
                     val cursor = lock.withLock {
+                        lane.initialRead = null
                         if (lane.pendingPublication) publishLocked(token, lane)
                         lane.rows.applied
                     }
@@ -388,7 +391,10 @@ internal class SessionSync(
                         // Recovery can synchronously wake the store. Publish the state first.
                         when (state) {
                             is StreamConnection.Live -> hooks.reached()
-                            is StreamConnection.Reconnecting -> hooks.failed()
+                            is StreamConnection.Reconnecting -> {
+                                releaseInitialRead(token, lane)
+                                hooks.failed()
+                            }
                             is StreamConnection.Connecting -> Unit
                         }
                     }
@@ -419,8 +425,11 @@ internal class SessionSync(
             when {
                 error.rejectsDevice() -> hooks.signedOut()
                 error is SyncServerTooOldException -> tooOld(token)
-                else -> core.reduceDial(token) {
-                    it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(syncFailureText(error)))
+                else -> {
+                    releaseInitialRead(token, lane)
+                    core.reduceDial(token) {
+                        it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(syncFailureText(error)))
+                    }
                 }
             }
         }
@@ -443,6 +452,24 @@ internal class SessionSync(
         core.reduceDial(token) { it.withoutLiveStatus().copy(connection = RiffetConnectionState.Failed(SERVER_TOO_OLD_REASON)) }
     }
 
+    private fun StoreState.needsImmediateHistory(): Boolean =
+        interaction != null || status?.phase == NativeStatusPhase.ATTENTION || status?.requiredAction != null ||
+            control?.interaction != null || control?.requiredAction != null || control?.blockage != null ||
+            status?.history?.state == "error" || control?.history?.state == "error" ||
+            status?.noticeLevel == "error" || control?.noticeLevel == "error" ||
+            connection is RiffetConnectionState.Reconnecting || inFlight.isNotEmpty()
+
+    private suspend fun releaseInitialRead(token: Int, lane: MainLane) {
+        lock.withLock {
+            if (core.value.dial != token || main !== lane || lane.initialRead == null) return
+            lane.initialRead = null
+            if (lane.pendingPublication) {
+                publishLocked(token, lane)
+                scheduleSave(lane)
+            }
+        }
+    }
+
     private suspend fun handle(token: Int, lane: MainLane, frame: SyncFrame) {
         if (core.value.dial != token || main !== lane) return
         AppLog.detail("store") { "sync frame ${describe(frame)}" }
@@ -451,6 +478,7 @@ internal class SessionSync(
                 // The window/history can still show the previous generation until the snapshot
                 // arrives. Remember the control generation at hello, not at that later publication,
                 // so repeated identical hellos do not abandon a POST in flight.
+                val firstHello = lane.interactionGeneration == null
                 val generationChanged = lane.interactionGeneration != frame.generation
                 lane.interactionGeneration = frame.generation
                 hooks.applySession(frame.session)
@@ -488,6 +516,11 @@ internal class SessionSync(
                             context = frame.context?.let { measuredContext(next.selected, next.sessionId, it) } ?: next.context,
                         )
                     }
+                    val opened = core.value
+                    lane.initialRead = if (firstHello && frame.catchingUp && !opened.loaded &&
+                        opened.timeline.isEmpty() && lane.sessionId !in opened.createdReceipts &&
+                        !opened.needsImmediateHistory()
+                    ) MainLane.InitialRead(frame.generation) else null
                     caughtUp
                 }
                 hooks.observeStops(lane.sessionId, frame.control, true)
@@ -520,7 +553,7 @@ internal class SessionSync(
                 }
                 lock.withLock {
                     val built = withContext(background) {
-                        if (lane.rows.rows(frame)) buildReceived(lane) else null
+                        if (lane.rows.rows(frame) || lane.initialRead != null) buildReceived(lane) else null
                     }
                     if (built != null) commitLocked(token, lane, built)
                     if (lane.rows.caughtUp && core.value.cachedAt != null) caughtUp(token, lane)
@@ -539,7 +572,10 @@ internal class SessionSync(
                     state.copy(interactionObservation = state.interactionObservation + 1)
                 }
                 // The rows on screen stay until the snapshot replaces them; nothing stored of the old generation can be resumed.
-                lock.withLock { lane.rows.reset() }
+                lock.withLock {
+                    lane.initialRead = null
+                    lane.rows.reset()
+                }
                 cache?.let { stored -> scope.launch { runCatching { stored.forget(lane.sessionId) } } }
             }
             is SyncFrame.Status -> core.reduceDial(token) { state ->
@@ -552,6 +588,10 @@ internal class SessionSync(
                 if (core.value.dial != token || main !== lane) return
                 lock.withLock {
                     if (core.value.dial != token || main !== lane) return@withLock
+                    if (lane.initialRead != null) {
+                        core.reduceDial(token) { state -> state.withServerRuns(frame.runs, entries) }
+                        return@withLock
+                    }
                     val built = withContext(background) {
                         val state = core.value
                         val nextRuns = state.withServerRuns(frame.runs, entries).runs
@@ -574,6 +614,10 @@ internal class SessionSync(
                 hooks.upsertEntries(frame.run)
                 lock.withLock {
                     if (core.value.dial != token || main !== lane || frame.run.sessionId != core.value.sessionId) return@withLock
+                    if (lane.initialRead != null) {
+                        core.reduceDial(token) { state -> state.upsertRun(frame.run) }
+                        return@withLock
+                    }
                     val built = withContext(background) {
                         val state = core.value
                         val nextRuns = state.upsertRun(frame.run).runs
@@ -625,9 +669,21 @@ internal class SessionSync(
                 }
             }
             is SyncFrame.Error -> Unit
-            is SyncFrame.CaughtUp -> if (lock.withLock { lane.rows.markCaughtUp(frame) } && core.value.cachedAt != null) caughtUp(token, lane)
+            is SyncFrame.CaughtUp -> lock.withLock {
+                val read = lane.initialRead
+                if (read != null && read.generation == frame.generation) {
+                    read.headSeq = frame.headSeq
+                    if (!lane.awaitingHistory()) {
+                        publishLocked(token, lane)
+                        caughtUp(token, lane)
+                    }
+                } else if (lane.rows.markCaughtUp(frame) && core.value.cachedAt != null) caughtUp(token, lane)
+            }
             is SyncFrame.Unknown -> if (frame.type == HEARTBEAT && lock.withLock { lane.rows.heartbeat() } && core.value.cachedAt != null) caughtUp(token, lane)
         }
+        if ((frame is SyncFrame.Status || frame is SyncFrame.Interaction || frame is SyncFrame.Control) &&
+            core.value.needsImmediateHistory()
+        ) releaseInitialRead(token, lane)
     }
 
     /**
@@ -685,6 +741,11 @@ internal class SessionSync(
     private suspend fun publish(token: Int, lane: MainLane) {
         lock.withLock {
             if (core.value.dial != token || main !== lane) return
+            // Server run updates also wake the outbox observer. Only local sends bypass the read.
+            val state = core.value
+            if (lane.initialRead != null && state.inFlight.isEmpty() && lane.sessionId !in state.createdReceipts &&
+                state.runs.none { it.native?.fingerprint == "client-pending" }
+            ) return
             publishLocked(token, lane)
         }
     }
@@ -695,8 +756,9 @@ internal class SessionSync(
         commitLocked(token, lane, built, requested)
     }
 
-    private fun buildReceived(lane: MainLane): LaneBuild {
+    private fun buildReceived(lane: MainLane): LaneBuild? {
         lane.pendingPublication = true
+        if (lane.awaitingHistory()) return null
         return buildLocked(lane)
     }
 
@@ -715,6 +777,7 @@ internal class SessionSync(
         resetPaging: Boolean = false,
     ) {
         if (core.value.dial != token || main !== lane) return
+        lane.initialRead = null
         lane.pendingPublication = false
         val meta = stored?.meta
         if (meta != null) {
@@ -1112,6 +1175,7 @@ internal class SessionSync(
                 val context = state.context.takeIf { state.sessionId == lane.sessionId }
                 val outline = _outline.value.takeIf { main === lane }?.let { SyncOutline(it.turnCount, it.turns.takeLast(OUTLINE_STORED)) }
                 val snapshot = lock.withLock {
+                    if (lane.initialRead != null) return@withLock null
                     withContext(background) { lane.rows.capture(lane.sessionId, context, hooks.activityStamp(lane.sessionId), outline, synced) }
                 } ?: return@withContext
                 try {

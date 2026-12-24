@@ -119,6 +119,53 @@ class SessionSyncTest {
     }
 
     @Test
+    fun firstReadPublishesOnlyAfterBothTheControlFrameAndItsRows(): Unit = runBlocking {
+        val opening = hello("g1", catchingUp = true)
+        val done = "caughtUp" to """{"type":"caughtUp","generation":"g1","headSeq":2}"""
+        val stale = "caughtUp" to """{"type":"caughtUp","generation":"old","headSeq":1}"""
+        val last = rows("g1", 2, 2, row("b", 2, 2))
+        for (controlFirst in listOf(true, false)) {
+            val queue = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+            val server = serve { sseStream(queue, opening, if (controlFirst) done else stale,
+                snapshot("g1", 1, row("a", 1, 1)),
+                "runs" to """{"type":"runs","runs":[${runJson("r1", "c1", state = "completed")}]}""",
+            ) }
+            val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, window = SyncWindow.PHONE)
+            if (!controlFirst) cache.save(TimelineSnapshot("s1", generation = "g1", lastSeq = 0, hasBefore = false, rows = emptyList()))
+            val store = store(server, cache)
+            store.select(session)
+            if (!controlFirst) queue.put(last)
+            queue.put(status("busy")) // Ordered after all frames above.
+            withTimeout(5_000) { store.status.first { it?.phase == NativeStatusPhase.BUSY } }
+            assertFalse(store.loaded.value)
+            assertTrue(store.timeline.value.isEmpty())
+            queue.put(if (controlFirst) last else done)
+            val first = withTimeout(5_000) { store.openedTimeline.first { it.loaded } }
+            assertEquals(listOf("a", "b"), first.timeline.map { it.key })
+            store.clear()
+        }
+    }
+
+    @Test
+    fun anInterruptedFirstReadReleasesTheRowsAlreadyReceived(): Unit = runBlocking {
+        val failure = "status" to """{"type":"status","status":{"phase":"idle","history":{"state":"error"}}}"""
+        for (interrupt in listOf(status("attention"), failure, "" to "")) {
+            val queue = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+            val server = serve { sseStream(queue, hello("g1", catchingUp = true),
+                snapshot("g1", 1, row("a", 1, 1)), status("busy"),
+            ) }
+            val store = store(server)
+            store.select(session)
+            withTimeout(5_000) { store.status.first { it?.phase == NativeStatusPhase.BUSY } }
+            assertFalse(store.loaded.value)
+            queue.put(interrupt)
+            val first = withTimeout(5_000) { store.openedTimeline.first { it.loaded } }
+            assertEquals("a", first.timeline.single().key)
+            store.clear()
+        }
+    }
+
+    @Test
     fun aMetricReplayFillingTheQueueWaitsForTheConsumerBeforeResumingRows(): Unit = runBlocking {
         val replay = Array(319) { metric(it, it) }
         val server = serve { sseOpen(
@@ -555,7 +602,7 @@ class SessionSyncTest {
         val server = serve { request ->
             when {
                 request.path == "/api/v3/sessions/s1/sync" && request.query["after"] == "5" && request.query["generation"] == "g1" ->
-                    sseOpen(hello("g1", mode = "delta", headSeq = 6), rows("g1", 6, 6, row("c", 3, 6, "new")))
+                    sseOpen(hello("g1", mode = "delta", headSeq = 6, catchingUp = true), rows("g1", 6, 6, row("c", 3, 6, "new")))
                 request.path == "/api/v3/sessions/s1/timeline" && request.query["before"] == "1" ->
                     json("""{"generation":"g1","rows":[${row("z", 0, 1, "oldest")}],"hasBefore":false,"hasAfter":true}""")
                 else -> json("""{"error":{"code":"UNEXPECTED","message":"${request.path} ${request.query}"}}""", 400)
@@ -1062,7 +1109,7 @@ class SessionSyncTest {
         val server = serve { request ->
             when (request.path) {
                 "/api/v3/sessions/s1/sync" -> sseOpen(
-                    hello("g1"),
+                    hello("g1", catchingUp = true),
                     snapshot("g1", 1, row("a1", 1, 1, "earlier")),
                     "run" to """{"type":"run","run":$observedRun}""",
                     ping,
@@ -1094,7 +1141,7 @@ class SessionSyncTest {
         val landedServer = serve { request ->
             when (request.path) {
                 "/api/v3/sessions/s1/sync" -> sseOpen(
-                    hello("g1"),
+                    hello("g1", catchingUp = true),
                     snapshot("g1", 1, row("a1", 1, 1, "earlier")),
                     "run" to """{"type":"run","run":$observedRun}""",
                     rows("g1", 2, 2, userRow("user:fast-cmd", 2, 2, "hi fast", runId = "r-fast")),

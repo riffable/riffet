@@ -38,6 +38,18 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
     // The applied cursor can advance before the owner receives a background build. A redial
     // reuses this lane, so it must finish that publication even when the server has no delta.
     var pendingPublication = false
+    // Only the first uncached read can defer publication. The control frame may overtake
+    // both the snapshot and its deltas, so a target alone never proves the rows are ready.
+    class InitialRead(val generation: String, var headSeq: Long? = null)
+    var initialRead: InitialRead? = null
+
+    fun awaitingHistory(): Boolean {
+        val read = initialRead ?: return false
+        val target = read.headSeq ?: return true
+        val cursor = rows.applied ?: return true
+        return cursor.generation != read.generation || cursor.seq < target
+    }
+
     var restored = false
     /** Latest live control generation; the resident window can temporarily belong to an older one. */
     var interactionGeneration: String? = null
