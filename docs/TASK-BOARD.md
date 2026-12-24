@@ -136,7 +136,11 @@ Sessions attach to a task via `Session.workItemId`; each session belongs to at m
 | **Make a task** in session menu | Turn an existing session into a task |
 | Assistant main conversation | User says what is needed and the assistant dispatches tasks (§5.1) |
 
-Sessions started from the composer do not become tasks by default: ad-hoc sessions lack completion criteria, forcing follow-up to read transcripts and adding status rings to every session. Enabling **New conversations as tasks** in **Settings › Task board** creates an **In progress** task for each composer-started session (excluding Quick chat and Assistant), tracking the session title with the session's agent and model as assignee. Auto-created tasks from before 2026-11-15 with no comments, questions, submissions, rework, or subtasks are cleaned up once on initial server startup while keeping their sessions.
+Under **Settings → Task board → New conversations as tasks**, enable standard sessions and team member sessions independently. Both default to off. Only the first message you send when starting a new session applies these preferences. Model chats, flow editors, background jobs, schedules, external chats and agent calls are excluded.
+
+New tasks start **In progress** and follow the session title. Standard sessions keep the selected agent and model. For a member session, both automatic creation and manual conversion assign the task to the member. Project sessions keep their project. Sessions in a personal or global member’s own directory have no project. On Web, change the linked task’s status from the session menu.
+
+Auto-created tasks from before 2026-11-15 with no comments, questions, submissions, rework, or subtasks are cleaned up once on initial server startup while keeping their sessions.
 
 ### 4.4 Prerequisites
 
@@ -259,9 +263,11 @@ Implemented (P1) under `apps/web/src/app/work-items/`. Built on the [Design syst
 
 Detailed visual tokens and prototypes are recorded under 2026-11-14 in [DECISIONS.md](design/DECISIONS.md).
 
-Mac: M-class; overview is viewed at `/tasks` on Web. Plugin approvals also belong to Inbox: listed on Web, while Mac, Android, and iOS do not yet have Inbox pages and will adopt `GET /api/plugin-approvals` alongside menu bar/notifications ([Mac scope](guide/mac-scope.md) §5 item 5) and mobile task views.
+Mac opens the overview and task board settings on Web at `/tasks` and `/settings/workitems` (class M). Plugin approvals also belong to Inbox: listed on Web, while Mac, Android, and iOS do not yet have Inbox pages and will adopt `GET /api/plugin-approvals` alongside menu bar/notifications ([Mac scope](guide/mac-scope.md) §5 item 5) and mobile task views.
 
 ### Multi-server
+
+- Both automatic creation preferences are category B. The server creating the session applies its own settings, shared by its clients and edited on that server.
 
 - Tasks are Category A work objects. Overview and search read the same task list; currently lists load only the entry server's tasks. Once link support for tasks lands, overview merges across servers with the list and reuses its offline and version indicators.
 - Overview derives numbers strictly client-side over the board data layer with no new routes, objects, numbering, protocol fields, caches, alerts, plugin extension points, or MCP tools. Link permissions follow task APIs.
@@ -274,7 +280,7 @@ Stored on the server and consistent across all clients.
 
 | Setting | Default | Phase |
 | --- | --- | --- |
-| New conversations as tasks | Off | **New conversations as tasks** in **Settings › Task board** (`AppSettings.workItems.composerSessions`), §4.3 |
+| New conversations as tasks | Both off | Standard sessions (`workItems.composerSessions`) and team member sessions (`workItems.memberComposerSessions`), §4.3 |
 | New task assignee | Composer's default agent and defaults | **Default agent** and **Default model** in **Settings › Task board** (`AppSettings.workItems`), used by New task dialog and assistant-dispatched tasks |
 | Follow-up | Off | **Follow-up** in **Settings › Task board**: pick an orchestrating member to supervise user-created tasks (`AppSettings.workItems.supervisor`); member-dispatched tasks are supervised by their dispatcher (§5.2) |
 | Verification | Off | **Verification** in **Settings › Task board** (`AppSettings.workItems.verifier`), §6.1 |

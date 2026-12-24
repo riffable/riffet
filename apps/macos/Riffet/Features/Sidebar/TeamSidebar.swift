@@ -106,10 +106,10 @@ struct TeamSidebarGroup<Row: View>: View {
         }
     }
 
-    /// The conversations to draw: the active ones and the first few others, all of them once unfolded, and the
+    /// The conversations to draw: pinned and active ones and the first few others, all of them once unfolded, and the
     /// open one wherever it is.
     private func slice(_ all: [Session], member: AgentMember) -> (sessions: [Session], hidden: Int, canCollapse: Bool) {
-        let limit = max(WorkbenchSidebar.projectLimit, all.filter { $0.state.isActive }.count)
+        let limit = max(WorkbenchSidebar.projectLimit, all.filter { $0.pinnedAt != nil || $0.state.isActive }.count)
         guard all.count > limit else { return (all, 0, false) }
         if showingAll.contains(member.id) { return (all, 0, true) }
         var visible = Array(all.prefix(limit))

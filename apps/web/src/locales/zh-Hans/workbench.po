@@ -420,7 +420,6 @@ msgid "会话右侧"
 msgstr "会话右侧"
 
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 msgid "会话操作"
 msgstr "会话操作"
 
@@ -765,7 +764,6 @@ msgstr "删除"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 msgid "删除…"
 msgstr "删除…"
 
@@ -1478,7 +1476,6 @@ msgstr "异常"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 msgid "归档会话"
 msgstr "归档会话"
 
@@ -1509,7 +1506,6 @@ msgid "当前项目"
 msgstr "当前项目"
 
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-session-pending"
 msgid "待确认"
 msgstr "待确认"
@@ -1537,7 +1533,6 @@ msgstr "快捷键未生效"
 
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 msgctxt "workbench-restore-session"
 msgid "恢复会话"
 msgstr "恢复会话"
@@ -2566,8 +2561,8 @@ msgstr "未加密连接"
 msgid "未加密连接，只能查看"
 msgstr "未加密连接，只能查看"
 
+#: src/app/Sidebar.tsx
 #: src/app/team/MemberSessionsList.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 msgid "未命名会话"
 msgstr "未命名会话"
 
@@ -3725,7 +3720,6 @@ msgstr "配置…"
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
-#: src/app/team/MemberSidebarSessions.tsx
 #: src/plugins/host.ts
 msgid "重命名"
 msgstr "重命名"

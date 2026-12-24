@@ -30,6 +30,7 @@ import riffet.contracts.SessionState
 import riffet.ui.sessionlist.UNLISTED_ORIGINS
 import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.isUnread
+import riffet.ui.sessionlist.sortSessions
 
 /* Team members (docs/TEAM.md): the `/api/team/…` routes and what the 团队 tab derives from the lists. */
 
@@ -203,7 +204,7 @@ fun sortTeamMembers(members: List<AgentMember>, order: List<String>?): List<Agen
 }
 
 /**
- * The member's conversations, newest activity first: the ones it owns, and for a member with its own project the
+ * The member's conversations in sidebar order: the ones it owns, and for a member with its own project the
  * conversations there that nobody else owns. Background runs and archived ones are left out.
  */
 fun memberSessions(member: AgentMember, sessions: List<Session>): List<Session> = sessions
@@ -213,7 +214,7 @@ fun memberSessions(member: AgentMember, sessions: List<Session>): List<Session> 
                 member.scope.kind != "project" && session.agentMemberId == null && session.origin?.kind != "call" && session.projectId == member.projectId
             )
     }
-    .sortedByDescending(::activityAt)
+    .let(::sortSessions)
 
 /** What a member's row in the 团队 list shows on its right: one mark, the most urgent. */
 enum class MemberRowMark { NONE, WAITING, RUNNING, UNREAD }

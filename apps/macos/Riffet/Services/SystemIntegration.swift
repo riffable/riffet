@@ -36,6 +36,11 @@ enum URLRouter {
             WindowRouter.shared.showMain()
             AppModel.shared.whenReady { $0.showHome(projectId: query["project"]) }
         case "settings":
+            // Older links named the former native task board settings pane.
+            if query["section"] == "workItems" {
+                AppModel.shared.whenReady { WebHandoff.open(.settings(section: WebSettingsRow.workItems.section), in: $0) }
+                return
+            }
             if let section = query["section"], SettingsSection(rawValue: section) != nil {
                 UserDefaults.standard.set(section, forKey: PreferenceKey.settingsSection)
             }

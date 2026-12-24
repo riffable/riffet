@@ -68,7 +68,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'rules', label: msg`对话规则`, group: 'behavior', icon: IconListChecks, keywords: 'conversation rules instructions prompt gemini model behavior 对话规则 指令 提示词 模型' }, // i18n-ignore
   { id: 'files', label: msg`文件与编辑器`, group: 'behavior', icon: IconFileCog, keywords: 'files editor directory workspace file history versions automatic recording retention storage 外部编辑器 无项目目录 工作区 文件历史 自动记录 文件版本 保留时间 存储上限' }, // i18n-ignore
   { id: 'assistant', label: msg({ message: '团队', context: 'settings-section' }), group: 'features', icon: IconBot, keywords: 'team members user profile packs USER.md 成员 关于我 能力包' }, // i18n-ignore
-  { id: 'workitems', label: msg`任务看板`, group: 'features', icon: IconSquareKanban, keywords: 'tasks workitems board verify kanban 任务 核验 看板' }, // i18n-ignore
+  { id: 'workitems', label: msg`任务看板`, group: 'features', icon: IconSquareKanban, keywords: 'tasks workitems board verify kanban member conversations 任务 核验 看板 新会话 普通会话 成员会话' }, // i18n-ignore
   { id: 'quickchat', label: msg`模型对话`, group: 'features', icon: IconMessagesSquare, keywords: 'model chat quickchat presets archive 快速对话 预设 归档' }, // i18n-ignore
   { id: 'channels', label: msg`机器人`, group: 'features', icon: IconSend, keywords: 'bot channels im feishu lark 飞书 通道 绑定' }, // i18n-ignore
   { id: 'backends', label: msg`Agent`, group: 'models', icon: IconSparkles, keywords: 'agent cli default mode work permission approval launch 默认 启动设置 工作模式 权限模式 审批' }, // i18n-ignore

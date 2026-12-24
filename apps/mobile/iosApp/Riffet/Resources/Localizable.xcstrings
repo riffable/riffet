@@ -2961,6 +2961,21 @@
         "en" : { "stringUnit" : { "state" : "translated", "value" : "New conversations as tasks" } }
       }
     },
+    "普通会话" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Standard conversations" } }
+      }
+    },
+    "Agent 成员会话" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Team member conversations" } }
+      }
+    },
+    "仅限你主动新建的会话，模型对话除外。" : {
+      "localizations" : {
+        "en" : { "stringUnit" : { "state" : "translated", "value" : "Only conversations you start are included, except model chats." } }
+      }
+    },
     "默认 Agent" : {
       "localizations" : {
         "en" : { "stringUnit" : { "state" : "translated", "value" : "Default agent" } }

@@ -245,6 +245,19 @@ describe('server links', () => {
     }
   });
 
+  it('keeps member assignments local when converting, forking or handing off a session', async () => {
+    const { body: member } = await b.call<{ id: string; projectId: string }>('POST', '/api/team/members', { name: 'Reviewer', scope: { kind: 'personal' } });
+    const session = b.store.createSession({ projectId: member.projectId, kind: 'native', agentMemberId: member.id, backendId: 'claude', title: 'Review' });
+    const path = `/api/sessions/${session.id}`;
+    const peer = `/api/servers/${b.serverId}${path}`;
+    expect((await a.call('POST', peer + '/work-item', { workItemId: 'new' })).status).toBe(403);
+    expect((await b.call('POST', path + '/work-item', { workItemId: 'new' })).status).toBe(200);
+    for (const action of ['fork', 'handoff']) {
+      const response = await a.call('POST', peer + '/' + action, { clientSessionId: randomUUID(), commandId: randomUUID(), target: { backendId: 'claude' } });
+      expect(response.body.error?.code).toBe('LINK_FORBIDDEN');
+    }
+  });
+
   it('reveals a saved secret to its own clients only, and keeps its masked form from a peer', async () => {
     const key = 'sk-test-0123456789abcdefgh';
     expect((await b.call('PATCH', '/api/settings', { voiceInput: { remote: { apiKey: key } } })).status).toBe(200);

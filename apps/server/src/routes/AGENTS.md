@@ -31,6 +31,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- 重试「转为任务」沿用已有的 `workItemId`。
 - 文件历史设置只经 `/api/settings/file-history` 读写，沿用本机管理员权限。历史查看和手动保存仍按项目路由。
 
 - `watch-delegation` 限本机，任务与触发源都须在成员范围内。

@@ -213,6 +213,9 @@
     <string name="settings_group_access">Connections</string>
     <string name="settings_group_server">Server</string>
     <string name="task_board_title">Task board</string>
+    <string name="task_board_standard_sessions">Standard conversations</string>
+    <string name="task_board_member_sessions">Team member conversations</string>
+    <string name="task_board_composer_note">Only conversations you start are included, except model chats.</string>
     <string name="task_board_composer_sessions">New conversations as tasks</string>
     <string name="task_board_agent">Default agent</string>
     <string name="task_board_model">Default model</string>

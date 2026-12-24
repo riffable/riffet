@@ -211,10 +211,20 @@ struct TaskBoardSettingsView: View {
         let agents = workbench.pickableAgents().filter { $0.available || $0.agent == savedAgent }
         RiffetForm {
             Section {
-                Toggle(String(localized: "新会话作为任务", bundle: .riffet), isOn: Binding(
+                Toggle(String(localized: "普通会话", bundle: .riffet), isOn: Binding(
                     get: { saved?.composerSessions?.boolValue == true },
                     set: { on in save { try await $0.setWorkItemComposerSessions(on: on) } }
                 )).tint(palette.primary).disabled(saving)
+                Toggle(String(localized: "Agent 成员会话", bundle: .riffet), isOn: Binding(
+                    get: { saved?.memberComposerSessions?.boolValue == true },
+                    set: { on in save { try await $0.setWorkItemMemberComposerSessions(on: on) } }
+                )).tint(palette.primary).disabled(saving)
+            } header: {
+                RiffetSectionTitle(String(localized: "新会话作为任务", bundle: .riffet))
+            } footer: {
+                Text(String(localized: "仅限你主动新建的会话，模型对话除外。", bundle: .riffet))
+            }
+            Section {
                 RiffetPickerRow(
                     title: String(localized: "默认 Agent", bundle: .riffet),
                     options: [.init(id: Self.follow, title: String(localized: "跟随新会话", bundle: .riffet))] + agents.map { .init(id: $0.agent, title: workbench.agentLabel($0.agent)) },

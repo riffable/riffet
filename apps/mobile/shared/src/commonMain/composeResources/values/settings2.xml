@@ -213,6 +213,9 @@
     <string name="settings_group_access">连接</string>
     <string name="settings_group_server">服务器</string>
     <string name="task_board_title">任务看板</string>
+    <string name="task_board_standard_sessions">普通会话</string>
+    <string name="task_board_member_sessions">Agent 成员会话</string>
+    <string name="task_board_composer_note">仅限你主动新建的会话，模型对话除外。</string>
     <string name="task_board_composer_sessions">新会话作为任务</string>
     <string name="task_board_agent">默认 Agent</string>
     <string name="task_board_model">默认模型</string>

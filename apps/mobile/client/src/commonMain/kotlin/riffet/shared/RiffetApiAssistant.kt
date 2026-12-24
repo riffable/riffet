@@ -26,6 +26,9 @@ private suspend fun RiffetApi.patchAssistant(update: AssistantSettingsUpdate): A
 @Throws(Exception::class)
 suspend fun RiffetApi.setWorkItemComposerSessions(on: Boolean): AppSettings = patchWorkItems(WorkItemSettingsUpdate(composerSessions = on))
 
+@Throws(Exception::class)
+suspend fun RiffetApi.setWorkItemMemberComposerSessions(on: Boolean): AppSettings = patchWorkItems(WorkItemSettingsUpdate(memberComposerSessions = on))
+
 /** 任务看板's agent and model for new tasks; a null [backendId] clears all three, a null [model] only the model. */
 @Throws(Exception::class)
 suspend fun RiffetApi.setWorkItemAgent(backendId: NativeBackendId?, profileId: String?, model: String?): AppSettings =

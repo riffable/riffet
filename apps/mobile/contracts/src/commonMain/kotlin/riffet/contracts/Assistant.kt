@@ -132,8 +132,9 @@ data class AssistantDelegations(val delegations: List<AssistantDelegation> = emp
 /** `AppSettings.workItems` (docs/TASK-BOARD.md §10); an unset agent is the composer's default with its own defaults. */
 @Serializable
 data class WorkItemSettings(
-    /** A conversation started from the composer opens a task too. Off unless set. */
+    /** Independent defaults for owner-started conversations. Both off unless set. */
     val composerSessions: Boolean? = null,
+    val memberComposerSessions: Boolean? = null,
     val backendId: NativeBackendId? = null,
     val profileId: String? = null,
     val model: String? = null,
@@ -150,6 +151,7 @@ data class WorkItemSettings(
 @Serializable
 data class WorkItemSettingsUpdate(
     val composerSessions: Boolean? = null,
+    val memberComposerSessions: Boolean? = null,
     val backendId: JsonElement? = null,
     val profileId: JsonElement? = null,
     val model: JsonElement? = null,

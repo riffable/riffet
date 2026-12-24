@@ -511,7 +511,7 @@ export function buildRiffetExtensions(input: RiffetCatalogInput): RiffetExtensio
     `- **默认 Agent**：\`${defaultBackend ?? '未固定'}\``,
     `- **默认模型**：\`${input.settings.defaultModel || '跟随 Agent 默认'}\``,
     `- **默认审批模式**：\`${defaultApproval ?? 'default'}\``,
-    `- **新会话自动作为任务**：${input.settings.workItems?.composerSessions ? '开启' : '关闭'}（设置 › 任务看板）`,
+    `- **用户新建会话自动作为任务**：普通会话${input.settings.workItems?.composerSessions ? '开启' : '关闭'}，Agent 成员会话${input.settings.workItems?.memberComposerSessions ? '开启' : '关闭'}（设置 › 任务看板）`,
     '',
     `- **看板任务的默认督办成员**：${input.settings.workItems?.supervisor ? `\`${input.settings.workItems.supervisor}\`` : '不督办'}（设置 › 任务看板）`,
     '- 各成员的模型、记忆整理、每日后台运行上限与开始任务前的确认策略在各自的成员配置里。',

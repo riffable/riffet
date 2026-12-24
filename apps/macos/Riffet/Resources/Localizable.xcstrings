@@ -7146,26 +7146,6 @@
         }
       }
     },
-    "新会话作为任务": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "New conversations as tasks"
-          }
-        }
-      }
-    },
-    "跟随新会话": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Same as new conversations"
-          }
-        }
-      }
-    },
     "无项目会话的目录": {
       "localizations": {
         "en": {
@@ -7176,23 +7156,13 @@
         }
       }
     },
-    "新会话和任务的默认 Agent": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default agent for new conversations and tasks"
-          }
-        }
-      }
-    },
-    "任务 看板 新会话 默认 agent 模型 task board work item": {
+    "任务 看板 新会话 成员会话 默认 agent 模型 task board work item": {
       "comment": "Search terms, space-separated",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "task board new conversation default agent model work item"
+            "value": "task board new conversation member conversations default agent model work item"
           }
         }
       }

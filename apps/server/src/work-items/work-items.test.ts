@@ -84,6 +84,46 @@ describe('work items', () => {
     expect((await items()).items).toHaveLength(1);
   });
 
+  it('uses the member preference only for new member conversations and keeps the member as the assignee', async () => {
+    const { call, create, project, items, settings, store, riffetMcp } = await boot();
+    const addMember = async (scope: AgentMember['scope']) =>
+      (await call('POST', '/api/team/members', { name: scope.kind, scope })).json() as AgentMember;
+    const personal = await addMember({ kind: 'personal' });
+    const developer = await addMember({ kind: 'project', projectIds: [project.id] });
+    const start = (id: string, member: AgentMember) =>
+      create(id, 'Check the release', 'first', { agentMemberId: member.id, backendId: 'claude', projectId: member.projectId });
+
+    settings.setSettings({ workItems: { composerSessions: true } });
+    const plain = await start('manual', personal);
+    expect(plain.statusCode, plain.body).toBe(202);
+    expect(store.getSession('manual').workItemId).toBeUndefined();
+    const converted = await call('POST', '/api/sessions/manual/work-item', { workItemId: 'new' });
+    expect(converted.statusCode, converted.body).toBe(200);
+    const manual = converted.json().workItem as WorkItem;
+    expect(manual).toMatchObject({ source: 'session', assignee: { kind: 'member', memberId: personal.id } });
+    expect(manual.projectId).toBeUndefined();
+    const updated = await call('PATCH', `/api/work-items/${manual.id}`, { status: 'done' });
+    expect(updated.json()).toMatchObject({ id: store.getSession('manual').workItemId, status: 'done' });
+    const retried = await call('POST', '/api/sessions/manual/work-item', { workItemId: 'new' });
+    expect(retried.json().workItem).toMatchObject({ id: manual.id, status: 'done' });
+
+    settings.setSettings({ workItems: { composerSessions: false, memberComposerSessions: true } });
+    expect((await create('ordinary')).statusCode).toBe(202);
+    expect(store.getSession('ordinary').workItemId).toBeUndefined();
+    for (const member of [personal, developer]) {
+      const response = await start(member.id, member);
+      expect(response.statusCode, response.body).toBe(202);
+      const taskId = response.json().session.workItemId;
+      expect(taskId).toBeTruthy();
+      expect((await start(member.id, member)).json().session.workItemId).toBe(taskId);
+      const task = (await items()).items.find(item => item.id === taskId)!;
+      expect(task).toMatchObject({ status: 'doing', source: 'composer', assignee: { kind: 'member', memberId: member.id } });
+      expect(task.projectId).toBe(member === developer ? project.id : undefined);
+      expect(riffetMcp.tools(store.getSession(member.id)).map(tool => tool.name)).toContain('task_submit');
+    }
+    expect((await items()).items).toHaveLength(3);
+  });
+
   it('attaches a conversation, moving todo to doing with its events, and gives a fork or handoff a task of its own', async () => {
     const { store, call, project } = await boot();
     const item = (await call('POST', '/api/work-items', { id: 'w1', title: '  Ship it  ', labels: ['a', 'a', 'b'] })).json() as WorkItem;

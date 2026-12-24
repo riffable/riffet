@@ -19,7 +19,7 @@ function settingSummary(id: keyof AppSettings, saved: AppSettings): Record<strin
     case 'cursorCli': return { credentialConfigured: saved.cursorCli?.hasApiKey === true };
     case 'voiceInput': return { recognizer: saved.voiceInput?.recognizer ?? null, credentialConfigured: saved.voiceInput?.remote?.hasApiKey === true };
     case 'assistant': return { timeZone: saved.assistant?.timeZone ?? null, locale: saved.assistant?.locale ?? null };
-    case 'workItems': return { backendId: saved.workItems?.backendId ?? null, model: saved.workItems?.model ?? null, composerSessions: saved.workItems?.composerSessions === true, verifier: saved.workItems?.verifier?.backendId ?? null, supervisor: saved.workItems?.supervisor ?? null };
+    case 'workItems': return { backendId: saved.workItems?.backendId ?? null, model: saved.workItems?.model ?? null, composerSessions: saved.workItems?.composerSessions === true, memberComposerSessions: saved.workItems?.memberComposerSessions === true, verifier: saved.workItems?.verifier?.backendId ?? null, supervisor: saved.workItems?.supervisor ?? null };
     case 'terminal': return { defaultShell: saved.terminal?.defaultShell ?? null, shellIntegration: saved.terminal?.shellIntegration !== false, profiles: saved.terminal?.profiles?.length ?? 0 };
     case 'defaultBackendId': case 'defaultModel': case 'defaultMode': case 'idleReclaimMinutes': case 'maxAgentMemoryMb':
       return { configuredValue: saved[id] ?? null };

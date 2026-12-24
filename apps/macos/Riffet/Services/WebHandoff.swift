@@ -59,7 +59,6 @@ extension SettingsSection {
         switch pane {
         case .profile: "profile"
         case .assistant: "assistant"
-        case .workItems: "workitems"
         case .quickChat: "quickchat"
         case .agents: "backends"
         case .modelProviders: "providers"
@@ -80,7 +79,13 @@ struct WebSettingsRow: Identifiable {
     let title: String
     let symbol: String
     let group: SettingsGroup
+    var keywords = ""
     var id: String { section }
+
+    @MainActor static var workItems: WebSettingsRow {
+        WebSettingsRow(section: "workitems", title: String(localized: "任务看板"), symbol: "checklist", group: .features,
+                       keywords: String(localized: "任务 看板 新会话 成员会话 默认 agent 模型 task board work item", comment: "Search terms, space-separated"))
+    }
 
     /// Voice input is a part of the Web's 输入 page.
     @MainActor static var all: [WebSettingsRow] {
@@ -88,6 +93,7 @@ struct WebSettingsRow: Identifiable {
             WebSettingsRow(section: "titles", title: String(localized: "标题规则"), symbol: "pencil.line", group: .behavior),
             WebSettingsRow(section: "rules", title: String(localized: "对话规则"), symbol: "list.bullet.rectangle", group: .behavior),
             WebSettingsRow(section: "interaction", title: String(localized: "语音输入"), symbol: "mic", group: .behavior),
+            workItems,
         ]
     }
 }

@@ -19,6 +19,8 @@
 
 | 功能 | Web | Mac | iOS | Android | 参考位置 | 登记日期 |
 | --- | --- | --- | --- | --- | --- | --- |
+| 成员会话菜单中转为任务、修改任务状态 | done | todo | todo | todo | `apps/web/src/app/Sidebar.tsx` | 2026-12-24 |
+| 成员会话菜单中置顶、编辑标签 | done | done | todo | todo | `docs/TEAM.zh-CN.md` | 2026-12-24 |
 | 按文件路径查历史、选择部分文件或一段修改撤销、从产出列表按回合筛选 | done | todo | todo | todo | `docs/RIFFET-CHANGES.md` | 2026-12-21 |
 | 按版本新建项目、回合与交付的多文件撤销和中断恢复 | done | todo | todo | todo | `docs/RIFFET-CHANGES.md` | 2026-12-21 |
 | Agent 协作的工作树版本审阅、返工比较和合并前核对 | done | todo | todo | todo | `docs/WORKFLOW-EXECUTION.md` | 2026-12-21 |

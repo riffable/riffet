@@ -790,7 +790,8 @@ describe('team members (docs/TEAM.md)', () => {
     expect(unsupported.result.content[0].text).toContain('ASSISTANT_BACKEND_UNSUPPORTED');
     expect(worktree).not.toHaveBeenCalled();
 
-    // Calling the release member creates a session with `agentMemberId: release.id` that appears in the target member's sessions!
+    // A call appears under the member but does not count as a session the owner started.
+    server.settings.setSettings({ workItems: { composerSessions: true, memberComposerSessions: true } });
     const called = (await mcp('tools/call', {
       name: 'agent_call',
       arguments: { agent: `member/${release.id}`, prompt: '当前 BOE 版本是多少？', wait: 0 },
@@ -801,6 +802,7 @@ describe('team members (docs/TEAM.md)', () => {
     const callSessionId = called.result.structuredContent.call;
     const callSession = server.store.getSession(callSessionId);
     expect(callSession).toMatchObject({ backendId: 'traex', backendProfileId: profile.id, approval: 'read-only', agentMemberId: release.id });
+    expect(callSession.workItemId).toBeUndefined();
     expect(callSession.toolGroups).toEqual([linkedPeerGroup]);
     expect(callSession.origin).toMatchObject({ kind: 'call', sessionId: legacyAssistantSession.id });
 

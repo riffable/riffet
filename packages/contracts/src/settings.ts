@@ -166,8 +166,10 @@ export interface AssistantSettings {
  * task is given to; unset, the composer's default agent and that agent's defaults.
  */
 export interface WorkItemSettings {
-  /** A conversation started from the composer opens a task too. Unset means off. */
+  /** Create tasks for standard conversations started by the owner. Off unless set. */
   composerSessions?: boolean;
+  /** Create tasks for member conversations started by the owner. Off unless set. */
+  memberComposerSessions?: boolean;
   backendId?: NativeBackendId; profileId?: string; model?: string;
   /** 核验 (docs/TASK-BOARD.md §6.1): the Agent that checks each submission read-only. Unset means no check. */
   verifier?: { backendId: NativeBackendId; profileId?: string; model?: string };

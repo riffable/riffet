@@ -218,7 +218,7 @@ struct SettingsView: View {
     private func webRows(in group: SettingsGroup) -> [WebSettingsRow] {
         guard let workbench = model.workbench, WebHandoff.isAvailable(workbench) else { return [] }
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return WebSettingsRow.all.filter { $0.group == group && (needle.isEmpty || $0.title.lowercased().contains(needle)) }
+        return WebSettingsRow.all.filter { $0.group == group && (needle.isEmpty || $0.title.lowercased().contains(needle) || $0.keywords.lowercased().contains(needle)) }
     }
 
     @ViewBuilder
@@ -243,7 +243,6 @@ struct SettingsView: View {
         case .auxiliaryModels: AuxiliaryModelSettings()
         case .quickChat: QuickChatSettingsView()
         case .assistant: AssistantSettingsView()
-        case .workItems: WorkItemsSettingsView()
         case .connection: ConnectionSettings()
         case .shares: SharesSettings()
         case .channels: ChannelsSettings()

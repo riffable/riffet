@@ -16,7 +16,7 @@ extension Workbench {
         return memberOf(session: session, projects: list.projects, members: members)
     }
 
-    /// The member's conversations as its row lists them: ordered by latest activity.
+    /// The member's conversations as its row lists them: pinned first, then active, then recent.
     func listedSessions(of member: AgentMember) -> [Session] {
         memberSessions(member: member, sessions: list.sessions)
     }
@@ -37,7 +37,7 @@ extension Workbench {
         AppStateDefaults.set(remembered, forKey: memberSessionsKey)
     }
 
-    /// What the member's row opens: the conversation last open here, else its newest; nil without any.
+    /// What the member's row opens: the conversation last open here, else the first in sidebar order; nil without any.
     func landingSession(of member: AgentMember) -> Session? {
         let owned = memberSessions(member: member, sessions: list.sessions)
         if let id = rememberedMemberSessions[member.id], let session = owned.first(where: { $0.id == id }) { return session }

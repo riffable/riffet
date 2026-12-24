@@ -22,7 +22,7 @@ import { ServerTag, useServerBadge } from './useServerLabel';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { cn, isJustNow, readStored, relativeTime, writeStored } from '@/lib/utils';
-import { createSidebarMatcher, isAssistantProject, matchesSidebarProject, matchesSidebarSession, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
+import { createSidebarMatcher, isAssistantProject, matchesSidebarProject, matchesSidebarSession, sessionsOfMember, sortSidebarProjectGroups, summarizeProjectGroup, type ProjectGroupSummary } from '@/lib/project-family';
 import { isActiveSession, sessionActivityAt, sortSessionsByActivity } from '@/lib/session-order';
 import { SessionHoverCard, useHoverCard } from './SessionHoverCard';
 import { canToggleCallListed, inSidebarServerScope, type useSidebarSessions } from './useSidebarSessions';
@@ -47,7 +47,6 @@ import { SidebarSettingsButton, SidebarUserMenu } from './SidebarUserMenu';
 import { StatusIcon, useStatusLabel } from './work-items/parts';
 import { moveTeamMemberToTop, reorderTeamMembers, sortTeamMembers } from './work-items/assistant';
 import { MemberAvatar } from './team/MemberAvatar';
-import { MemberSessionRow, orderMemberSessions } from './team/MemberSidebarSessions';
 
 export type EntityAction = 'rename' | 'tags' | 'archive' | 'pin';
 export type SessionAction = EntityAction | 'delete' | 'work-item' | 'listed';
@@ -135,7 +134,17 @@ const TEAM_COLLAPSED_KEY = 'riffet.teamCollapsed';
 const EXPANDED_MEMBERS_KEY = 'riffet.expandedMembers';
 const LAYOUT_KEY = 'riffet.sidebarLayout';
 const SORT_KEY = 'riffet.sidebarSort';
-const PROJECT_SESSION_LIMIT = 5;
+const SESSION_GROUP_LIMIT = 5;
+
+/** Sorted groups keep every pinned or active conversation visible, along with the open one. */
+function visibleSessionGroup(sessions: Session[], selectedId: string, expanded: boolean) {
+  const limit = Math.max(SESSION_GROUP_LIMIT, sessions.filter((session) => session.pinnedAt || isActiveSession(session)).length);
+  if (expanded || sessions.length <= limit) return { shown: sessions, limit };
+  const shown = sessions.slice(0, limit);
+  const current = selectedId && sessions.find((session) => session.id === selectedId);
+  if (current && !shown.includes(current)) shown.push(current);
+  return { shown, limit };
+}
 
 type SidebarLayout = 'project' | 'time';
 /** 按标签页顺序 orders the pinned conversations as the tab bar's pinned zone does. */
@@ -166,7 +175,7 @@ function offlineLabel(savedAt: number): string {
  * vertically aligned with the sidebar's navigation labels: terminal hold, running (task ring turns
  * in place of a separate spinner), waiting, unread, or the task's status ring.
  */
-export function SessionIndicator({ session, mobile, selected, taskStatus, suppressTip = false }: { session: Session; mobile: boolean; selected: boolean; taskStatus?: WorkItemStatus; suppressTip?: boolean }) {
+function SessionIndicator({ session, mobile, selected, taskStatus, suppressTip = false }: { session: Session; mobile: boolean; selected: boolean; taskStatus?: WorkItemStatus; suppressTip?: boolean }) {
   const { t } = useLingui();
   const running = session.state === 'running' || session.state === 'starting';
   // Finished while nobody looked; the open conversation is being read. A failure once read is shown
@@ -218,7 +227,7 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
  */
 const quietRowTool = 'grid size-6 shrink-0 place-items-center rounded-small text-fg-4 transition-colors hover:text-fg-2 data-[state=open]:text-fg-2';
 
-export function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
+function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -232,14 +241,12 @@ export function RowMenu({ children, label, quiet = false }: { children: ReactNod
 }
 
 /** A task conversation's 修改状态 ▸, in place of 转为任务. Absent until the task is loaded. */
-function TaskStatusSub({ workItemId }: { workItemId: string }) {
+function TaskStatusSub({ workItemId, status, disabled }: { workItemId: string; status: WorkItemStatus; disabled: boolean }) {
   const { t } = useLingui();
   const { workItems } = useStores();
   const statusLabel = useStatusLabel();
-  const status = useWorkItems((state) => state.summaries?.find((entry) => entry.id === workItemId)?.status);
-  if (!status) return null;
   return (
-    <MenuSub icon={<StatusIcon status={status} className="size-4" />} label={t`修改状态`} value={statusLabel(status)}>
+    <MenuSub disabled={disabled} icon={<StatusIcon status={status} className="size-4" />} label={t`修改状态`} value={statusLabel(status)}>
       <DropdownMenuRadioGroup value={status} onValueChange={(value) => { if (value !== status) void workItems.update(workItemId, { status: value as WorkItemStatus }); }}>
         {WORK_ITEM_STATUSES.map((entry) => <Fragment key={entry}>{entry === 'watching' && <DropdownMenuSeparator />}<DropdownMenuRadioItem value={entry}><StatusIcon status={entry} className="size-4" />{statusLabel(entry)}</DropdownMenuRadioItem></Fragment>)}
       </DropdownMenuRadioGroup>
@@ -251,12 +258,14 @@ function TaskStatusSub({ workItemId }: { workItemId: string }) {
  * One conversation row. It takes plain values and the sidebar's stable callbacks, so a list update
  * re-renders only the rows whose conversation (or label) actually changed.
  */
-export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, hideTags, canToggleListed, onSelect, onAction, onHover }: {
+export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, member, hideTags, canToggleListed, onSelect, onAction, onHover }: {
   session: Session;
   selected: boolean;
   mobile: boolean;
   /** Set in the time layout, where conversations of different projects share one list. */
-  projectName: string | undefined;
+  projectName?: string;
+  /** Member conversations stay on their member's page, outside workspace panes and tabs. */
+  member?: boolean;
   /** Recomputed by the sidebar on each render, so the label ages with it as it always did. */
   time: string;
   /** Shows the bookmark beside a conversation that has a saved reply. */
@@ -271,8 +280,9 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
 }) {
   const { t } = useLingui();
   const { tabs, workspace } = useStores();
-  const tabsOn = useTabs((state) => state.style !== 'off');
-  const kept = useTabs((state) => state.tabs.some((tab) => tab.sessionId === session.id && !tab.preview));
+  const canOpenInWorkspace = !member && !mobile && !session.archivedAt;
+  const tabsOn = useTabs((state) => canOpenInWorkspace && state.style !== 'off');
+  const kept = useTabs((state) => tabsOn && state.tabs.some((tab) => tab.sessionId === session.id && !tab.preview));
   const deletable = useLists((state) => state.sessionDelete);
   const deleting = useDeletionLoading(session.id);
   const taskStatus = useWorkItems((state) => session.workItemId ? state.summaries?.find((entry) => entry.id === session.workItemId)?.status : undefined);
@@ -280,6 +290,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
   const server = useServerBadge(session.id);
   const serverOffline = useServerAvailability({ objectId: session.id }).offline;
   const place = projectName;
+  const title = member ? (session.displayTitle ?? session.title) || t`未命名会话` : session.title;
   return (
     <ListRow
       onPointerEnter={!mobile ? (event) => { if (place) measurePlace(event); onHover?.(event.currentTarget, session); } : undefined}
@@ -287,20 +298,21 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       onPointerDown={!mobile && onHover ? () => onHover(undefined, session) : undefined}
       onFocus={place && !mobile ? measurePlace : undefined}
       onClick={(event) => {
-        if (!mobile && event.altKey && !session.archivedAt) {
+        if (canOpenInWorkspace && event.altKey) {
           workspace.openSession(session.id, { split: true, keep: true });
           return;
         }
-        onSelect(session, event.metaKey || event.ctrlKey);
+        onSelect(session, !member && (event.metaKey || event.ctrlKey));
       }}
       selected={selected}
       aria-current={selected ? 'page' : undefined}
       leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} suppressTip={!mobile} />}
       // The others recede a step so the selected row reads first. On desktop `px-2` matches the
       // primary nav and project rows so titles align on the same vertical axis.
-      className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : 'px-2', session.archivedAt && 'opacity-60')}
+      className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : 'px-2', member && !selected && 'text-fg-3', session.archivedAt && 'opacity-60')}
       // Decoration, not controls: in `actions` a click on them would stay theirs and never open the row.
       trailing={<>
+      {member && session.pinnedAt && <IconPin aria-label={t`置顶`} className="size-3 shrink-0 text-fg-4" />}
       {marked && <Tip label={t`已收藏`} disabled={mobile || Boolean(onHover)}><span role="img" aria-label={t`已收藏`} className="inline-flex shrink-0 text-accent"><IconBookmarkFilled className="size-3.5" /></span></Tip>}
       {server && (
         <Tip label={server.label} disabled={mobile || Boolean(onHover)}>
@@ -333,19 +345,20 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
         <RowMenu label={t`会话操作`}>
           <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'rename')}><IconPencilLine /><Trans>重命名</Trans></DropdownMenuItem>
           {!hideTags && <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'tags')}><IconTag /><Trans>编辑标签</Trans></DropdownMenuItem>}
-          {!hideTags && (session.workItemId
-            ? <TaskStatusSub workItemId={session.workItemId} />
-            : <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>)}
+          {!hideTags && session.workItemId && taskStatus && <TaskStatusSub workItemId={session.workItemId} status={taskStatus} disabled={serverOffline} />}
+          {!hideTags && !session.workItemId && session.origin?.channel?.audience !== 'public' && (
+            <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'work-item')}><IconSquareKanban /><Trans>转为任务</Trans></DropdownMenuItem>
+          )}
           <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'pin')}>{session.pinnedAt ? <><IconPinOff /><Trans>取消置顶</Trans></> : <><IconPin /><Trans>置顶会话</Trans></>}</DropdownMenuItem>
           {canToggleListed && (
             <DropdownMenuItem disabled={serverOffline} onSelect={() => onAction(session, 'listed')}>
               {session.listed ? <><IconEyeOff /><Trans>移出会话列表</Trans></> : <><IconList /><Trans>加入会话列表</Trans></>}
             </DropdownMenuItem>
           )}
-          {!mobile && !session.archivedAt && (
+          {canOpenInWorkspace && (
             <DropdownMenuItem onSelect={() => workspace.openSession(session.id, { split: true, keep: true })}><IconColumns2 /><Trans>并排打开</Trans></DropdownMenuItem>
           )}
-          {tabsOn && !mobile && !session.archivedAt && (kept
+          {tabsOn && (kept
             ? <DropdownMenuItem onSelect={() => tabs.close(session.id)}><IconX /><Trans>移出标签栏</Trans></DropdownMenuItem>
             : <DropdownMenuItem onSelect={() => tabs.add(session.id)}><IconPlus /><Trans>加入标签栏</Trans></DropdownMenuItem>)}
           <DropdownMenuSeparator />
@@ -360,12 +373,12 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
         // The project name comes with ⋯ and lies over the title's end, which fades out under it:
         // nothing moves, so the title keeps the whole row at rest and does not jump on hover.
         <span className="relative block">
-          <span className={cn('block truncate', placeMask)}>{session.title}</span>
+          <span className={cn('block truncate', placeMask)}>{title}</span>
           <span data-row-place className={cn('absolute inset-y-0 right-0 flex max-w-28 items-center pl-1 text-2xs text-fg-4', rowReveal)}>
             <span className="truncate">{place}</span>
           </span>
         </span>
-      ) : session.title}
+      ) : title}
     </ListRow>
   );
 });
@@ -579,7 +592,7 @@ export function Sidebar(props: Props) {
       if (memberId && !waitingCallsByMemberId.has(memberId)) waitingCallsByMemberId.set(memberId, item);
     }
     for (const member of orderedTeam) {
-      const owned = sessions.filter((item) => !item.archivedAt && item.origin?.kind !== 'room' && (
+      const owned = sessions.filter((item) => !item.archivedAt && !serverOfObject(item.id) && item.origin?.kind !== 'room' && (
         item.agentMemberId === member.id
         || (member.scope.kind !== 'project' && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
       ));
@@ -595,7 +608,7 @@ export function Sidebar(props: Props) {
     return map;
   }, [orderedTeam, projects, sessions]);
   const memberSessionsById = useMemo(
-    () => new Map(orderedTeam.map((member) => [member.id, orderMemberSessions(member, sessions)])),
+    () => new Map(orderedTeam.map((member) => [member.id, sortSessionsByActivity(sessionsOfMember(member, sessions))])),
     [orderedTeam, sessions],
   );
 
@@ -705,15 +718,8 @@ export function Sidebar(props: Props) {
       const adjustedSummary = selectedUnread && summary.unreadCount > 0 ? { ...summary, unreadCount: summary.unreadCount - 1 } : summary;
       list.push({ kind: 'project', key: `project:${project.id}`, project, open, forceOpen, spaced: index > 0 && !mobile, summary: adjustedSummary });
       if (!open) return;
-      const activeOrPinned = sessionsOfProject.filter((session) => session.pinnedAt || isActiveSession(session)).length;
-      const limit = Math.max(PROJECT_SESSION_LIMIT, activeOrPinned);
       const expanded = Boolean(needle) || expandedProjects.has(project.id);
-      let shown = sessionsOfProject;
-      if (!needle && sessionsOfProject.length > limit && !expanded) {
-        shown = sessionsOfProject.slice(0, limit);
-        const current = selectedSessionId ? sessionsOfProject.find((session) => session.id === selectedSessionId) : undefined;
-        if (current && !shown.includes(current)) shown = [...shown, current];
-      }
+      const { shown, limit } = visibleSessionGroup(sessionsOfProject, selectedSessionId, expanded);
       for (const session of shown) list.push({ kind: 'session', key: session.id, session });
       const hidden = sessionsOfProject.length - shown.length;
       if (hidden > 0) list.push({ kind: 'more', key: `more:${project.id}`, projectId: project.id, hidden });
@@ -1040,14 +1046,8 @@ export function Sidebar(props: Props) {
                     const member = teamById.get(id)!;
                     const memberSessions = memberSessionsById.get(member.id) ?? [];
                     const expanded = memberSessions.length > 0 && expandedMembers.has(member.id);
-                    const limit = Math.max(PROJECT_SESSION_LIMIT, memberSessions.filter(isActiveSession).length);
                     const showAll = allMemberSessions.has(member.id);
-                    let shown = memberSessions;
-                    if (!showAll && memberSessions.length > limit) {
-                      shown = memberSessions.slice(0, limit);
-                      const current = memberSessions.find((item) => item.id === selectedSessionId);
-                      if (current && !shown.includes(current)) shown = [...shown, current];
-                    }
+                    const { shown, limit } = visibleSessionGroup(memberSessions, selectedSessionId, showAll);
                     // With its conversations listed, the open one is marked there rather than on the member.
                     const selected = props.activeMemberId === member.id && !(expanded && shown.some((item) => item.id === selectedSessionId));
                     // A listed conversation carries its own mark; the member row keeps only what is not listed (a call it started).
@@ -1122,7 +1122,8 @@ export function Sidebar(props: Props) {
                       <Collapse open={expanded}>
                         <div data-sort-ignore className="flex flex-col gap-px pt-px">
                           {shown.map((item) => (
-                            <MemberSessionRow
+                            <SessionRow
+                              member
                               key={item.id}
                               session={item}
                               selected={item.id === selectedSessionId}

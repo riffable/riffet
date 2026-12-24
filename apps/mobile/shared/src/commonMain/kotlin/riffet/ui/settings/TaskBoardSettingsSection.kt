@@ -13,6 +13,7 @@ import riffet.shared.agentCatalog
 import riffet.shared.backends
 import riffet.shared.setWorkItemAgentId
 import riffet.shared.setWorkItemComposerSessions
+import riffet.shared.setWorkItemMemberComposerSessions
 import riffet.ui.design.GroupRow
 import riffet.ui.pickers.ModelPickerGroup
 import riffet.ui.pickers.ModelPickerSheet
@@ -75,12 +76,20 @@ internal fun TaskBoardSettingsSection(api: RiffetApi, controller: SettingsContro
     val agentOptions = listOf(FOLLOW_COMPOSER to stringResource(Res.string.task_board_follow_composer)) +
         agents.map { it.agent to it.label }
 
-    SettingsGroup("") {
+    SettingsGroup(stringResource(Res.string.task_board_composer_sessions)) {
         SettingsSwitchRow(
-            title = stringResource(Res.string.task_board_composer_sessions),
+            title = stringResource(Res.string.task_board_standard_sessions),
             checked = workItems?.composerSessions == true, enabled = !busy,
             onCheckedChange = { value -> controller.saveAssistant({ it.setWorkItemComposerSessions(value) }) },
         )
+        SettingsSwitchRow(
+            title = stringResource(Res.string.task_board_member_sessions),
+            checked = workItems?.memberComposerSessions == true, enabled = !busy,
+            onCheckedChange = { value -> controller.saveAssistant({ it.setWorkItemMemberComposerSessions(value) }) },
+        )
+    }
+    SettingsFootnote(stringResource(Res.string.task_board_composer_note))
+    SettingsGroup("") {
         SettingsChoiceRow(
             title = stringResource(Res.string.task_board_agent),
             options = agentOptions, value = backendId ?: FOLLOW_COMPOSER, enabled = !busy,

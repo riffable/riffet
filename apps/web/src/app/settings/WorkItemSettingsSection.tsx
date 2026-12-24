@@ -43,9 +43,12 @@ export function WorkItemSettingsSection() {
     if (picked) settings.rememberWorkItems({ verifier: picked });
   };
   return <div className="flex flex-col gap-6">
-    <SettingsGroup>
-      <SettingsRow title={t`新会话作为任务`} description={t`模型对话和团队成员除外`}>
-        <Switch aria-label={t`新会话作为任务`} checked={saved?.composerSessions === true} onCheckedChange={(value) => settings.rememberWorkItems({ composerSessions: value })} />
+    <SettingsGroup title={t`新会话作为任务`} note={t`仅限你主动新建的会话，模型对话除外。`}>
+      <SettingsRow title={t`普通会话`}>
+        <Switch aria-label={t`普通会话`} checked={saved?.composerSessions === true} onCheckedChange={(value) => settings.rememberWorkItems({ composerSessions: value })} />
+      </SettingsRow>
+      <SettingsRow title={t`Agent 成员会话`}>
+        <Switch aria-label={t`Agent 成员会话`} checked={saved?.memberComposerSessions === true} onCheckedChange={(value) => settings.rememberWorkItems({ memberComposerSessions: value })} />
       </SettingsRow>
     </SettingsGroup>
     <SettingsGroup>

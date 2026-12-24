@@ -1342,7 +1342,7 @@
 - **原因**：会话列宽 224，常用会话只有三五条却占一整列，把正文挤到第三栏；每行重复同一个头像，「独立话题」「来信与调用」两个小标题在短列表里是噪音。同样是「一个对象下挂几条会话」，项目已在侧栏展开，成员另开一栏是第二套写法。
 - **否决**：保留会话列并可手动打开（两处入口长期并存）；打开成员时自动展开（切换成员时侧栏跳动）；子行保留分组小标题；超出部分用弹窗列全部（与项目的原地展开不一致）。
 - **范围**：Web 与 Mac。Mac 原来只有默认成员的「个人助理」一行，这次补上「团队」分组，有成员时替代那一行；行尾只有 `+` 与箭头，没有 `⋯`（配置成员属 M 类，Web 也没有可直达的地址）。成员列表较长时，Mac 的分组在固定区内限高 9 行、内部滚动（Mac 的会话列表头固定在滚动区外，分组放不进同一个滚动区）。
-- **规则**：[模式](system/patterns.md)「侧栏导航」，[TEAM.md](../TEAM.md) §5.1。代码见 `apps/web/src/app/Sidebar.tsx`、`apps/web/src/app/team/MemberSidebarSessions.tsx`、`apps/macos/Riffet/Features/Sidebar/TeamSidebar.swift`、`apps/macos/Riffet/Features/Team/TeamMembers.swift`。
+- **规则**：[模式](system/patterns.md)「侧栏导航」，[TEAM.md](../TEAM.md) §5.1。代码见 `apps/web/src/app/Sidebar.tsx`、`apps/macos/Riffet/Features/Sidebar/TeamSidebar.swift`、`apps/macos/Riffet/Features/Team/TeamMembers.swift`。
 
 ## 2026-12-02 · 已存的密钥显示尾号，可按需显示和复制
 

@@ -138,12 +138,23 @@ export interface WorkItemLanguageOptions {
 }
 
 export interface SessionTaskSource {
+  agentMemberId?: string;
   id: string;
   title: string;
   backendId?: string;
   backendProfileId?: string;
   model?: string;
   projectId?: string;
+}
+
+function sessionAssignee(session: SessionTaskSource): WorkItemAssignee {
+  if (session.agentMemberId) return { kind: 'member', memberId: session.agentMemberId };
+  if (!session.backendId) return { kind: 'owner' };
+  return {
+    kind: 'agent', backendId: session.backendId as NativeBackendId,
+    ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}),
+    ...(session.model ? { model: session.model } : {}),
+  };
 }
 
 /**
@@ -1103,7 +1114,7 @@ export class WorkItemService {
     return this.write(() => {
       const item = this.create({
         title: session.title.trim().slice(0, WORK_ITEM_LIMITS.title) || 'New task', status: 'doing',
-        ...(session.backendId ? { assignee: { kind: 'agent', backendId: session.backendId as NativeBackendId, ...(session.backendProfileId ? { profileId: session.backendProfileId } : {}), ...(session.model ? { model: session.model } : {}) } } : {}),
+        assignee: sessionAssignee(session),
         ...(projectId ? { projectId } : {}),
       }, { source: 'session', titleSessionId: session.id, originSessionId: session.id, ...options });
       this.attachSession(session.id, item.id);
@@ -1133,16 +1144,16 @@ export class WorkItemService {
    * (docs/TASK-BOARD.md §4.3): the one already made for `sessionId` (a retried creation), or a new one in
    * `doing` that follows the conversation's title. Called in the creation's transaction.
    */
-  ensureForComposerSession(sessionId: string, input: { text: string; backendId?: string; profileId?: string; model?: string; projectId?: string }): WorkItem {
+  ensureForComposerSession(session: SessionTaskSource, text: string, projectId?: string): WorkItem {
     return this.write(() => {
-      const existing = this.items.byOrigin(sessionId);
+      const existing = this.items.byOrigin(session.id);
       if (existing) return existing;
-      const first = input.text.split('\n').map(line => line.trim()).find(Boolean) ?? '';
+      const first = text.split('\n').map(line => line.trim()).find(Boolean) ?? '';
       return this.create({
         title: first.slice(0, 80).trim() || 'New task', status: 'doing',
-        ...(input.backendId ? { assignee: { kind: 'agent', backendId: input.backendId as NativeBackendId, ...(input.profileId ? { profileId: input.profileId } : {}), ...(input.model ? { model: input.model } : {}) } } : {}),
-        ...(input.projectId ? { projectId: input.projectId } : {}),
-      }, { source: 'composer', titleSessionId: sessionId, originSessionId: sessionId });
+        assignee: sessionAssignee(session),
+        ...(projectId ? { projectId } : {}),
+      }, { source: 'composer', titleSessionId: session.id, originSessionId: session.id });
     });
   }
 }

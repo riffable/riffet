@@ -189,7 +189,7 @@ export function descendantWorktreeFile(projectId: string, path: string, projects
 
 /** Whether a session belongs to a team member's interactive conversation list (excluding archived sessions and background runs). */
 export function isMemberSession(member: AgentMember, item: Session): boolean {
-  return !item.archivedAt
+  return !item.archivedAt && !serverOfObject(item.id)
     && item.origin?.kind !== 'assistant'
     && item.origin?.kind !== 'council'
     && item.origin?.kind !== 'discussion'

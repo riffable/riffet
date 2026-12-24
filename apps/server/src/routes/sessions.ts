@@ -2,7 +2,7 @@ import { submissionFingerprint } from '../orchestration/session-commands.js';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError, requireString } from '../errors.js';
 import { isNativeBackendId } from '../backends/registry.js';
-import type { ModelChatConfigPatch, SessionKind, SessionListDelta, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
+import type { ModelChatConfigPatch, Project, Session, SessionKind, SessionListDelta, WorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { recordTerminalAppearance } from '../terminal/appearance.js';
@@ -43,16 +43,15 @@ function requestedWorkItemId(value: unknown): string|undefined {
 export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): void {
   registerDiscussionRoutes(app, deps);
   const {store,workItems,auth,settings,terminal,sessionLock,nativeBackends,dispatch,streams,sessionCommands,renameNative,readNativeInput,nativeRuns,contextReferences}=deps;
-  /**
-   * The 任务 a new conversation starts (docs/TASK-BOARD.md §4.3): only one the request names. A conversation
-   * opened from a composer is not a task by itself. Called inside the creation's transaction.
-   */
-  const startedWorkItem=(requested:unknown,session?:{clientSessionId:string;text:string;backendId?:string;profileId?:string;model?:string;projectId?:string})=>{
+  // Only the first submission from a composer uses these preferences. Background jobs and calls create their own sessions.
+  const attachComposerTask=(requested:unknown,session:Session,project:Project,text:string)=>{
+    if(session.origin?.workflowEditorId||project.system==='quick-chat'||(project.system==='assistant'&&!session.agentMemberId))return session;
     const named=requestedWorkItemId(requested);
-    if(named)return workItems.get(named).id;
-    if(!session||settings.getSettings().workItems?.composerSessions!==true)return undefined;
-    const {clientSessionId,...rest}=session;
-    return workItems.ensureForComposerSession(clientSessionId,rest).id;
+    const preference=session.agentMemberId?'memberComposerSessions':'composerSessions';
+    if(!named&&!settings.getSettings().workItems?.[preference])return session;
+    const id=named??workItems.ensureForComposerSession(session,text,project.system?undefined:project.id).id;
+    workItems.attachSession(session.id,id);
+    return store.getSession(session.id);
   };
   /** With `since`, only what changed after that revision (docs/LIST-SYNC.md). */
   app.get<{Querystring:{since?:string}}>('/api/sessions',async(request,reply)=>{
@@ -77,7 +76,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       throw new AppError('INVALID_INPUT','Flow editing needs an initial message in a project');
     if(body.projectless===true){
       if(!clientSupportsFeature(request.headers,'projectless-tasks'))throw new AppError('FEATURE_REQUIRED','Update the client to create a task without a project',409);
-      if(body.projectId!==undefined||(isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||requestedNativeSessionId(body)!==undefined||body.resumePicker)throw new AppError('INVALID_SUBMISSION','A projectless task must start a new agent conversation without a project');
+      if(body.projectId!==undefined||body.agentMemberId||(isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||requestedNativeSessionId(body)!==undefined||body.resumePicker)throw new AppError('INVALID_SUBMISSION','A projectless task must start a new agent conversation without a project');
       const clientSessionId=requireString(body.clientSessionId,'clientSessionId',100),commandId=requireString(body.initialMessage?.commandId,'commandId',100);
       const input=await readNativeInput(body.initialMessage!,{validateAttachments:false});
       contextReferences.requireFeature(request.headers,input);
@@ -93,9 +92,8 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         if(capabilities.supportsModeSelection?!capabilities.modes.some(item=>item.id===sessionInput.mode):sessionInput.mode!=='agent')throw new AppError('INVALID_MODE','The saved task mode is no longer available');
         if(sessionInput.approval!==undefined&&(!capabilities.supportsPermissionSelection||!capabilities.permissions.some(item=>item.id===sessionInput.approval)))throw new AppError('INVALID_APPROVAL_MODE','The saved task permission is no longer available');
       },(project,sessionInput,message)=>contextReferences.commit(clientSessionId,prepared,snapshots=>{contextReferences.validateSources(clientSessionId,message,request.headers);
-        const workItemId=startedWorkItem(body.workItemId,{clientSessionId,text:message.text,backendId:sessionInput.backendId,profileId:sessionInput.backendProfileId,...(sessionInput.model?{model:sessionInput.model}:{})});
         const accepted=store.createTaskWorkspaceSubmission(project,clientSessionId,sessionInput,commandId,message,snapshots,{replaceInput:true});
-        if(workItemId)workItems.attachSession(clientSessionId,workItemId);return accepted;}));
+        return {...accepted,session:attachComposerTask(body.workItemId,accepted.session,project,message.text)};}));
       requireSessionVisibleToClient(request.headers,result.session,id=>store.getProject(id));
       reply.code(202);dispatch.kick(result.session.id);return {...result,run:store.getRun(result.run.id)};
     }
@@ -124,12 +122,10 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
         const teamService=deps.team?.();
         const member=input.agentMemberId?teamService?.find(input.agentMemberId):teamService?.resolveFor(project);
         if(project.system==='assistant'&&!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
-        // Quick chats and standing member conversations are not work on the board.
-        const workItemId=input.origin?.workflowEditorId||project.system==='quick-chat'||project.system==='assistant'||Boolean(member)?undefined:startedWorkItem(body.workItemId,{clientSessionId,text:message.text,...(input.backendId?{backendId:input.backendId}:{}),...(input.backendProfileId?{profileId:input.backendProfileId}:{}),...(input.model?{model:input.model}:{}),...(project.system?{}:{projectId:project.id})});
         if(member&&teamService)teamService.assertCanStartConversation(member);
         const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots,{replaceInput:true});
-        if(workItemId)workItems.attachSession(clientSessionId,workItemId);if(message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
-        return accepted;});
+        if(message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
+        return {...accepted,session:attachComposerTask(body.workItemId,accepted.session,project,message.text)};});
       if(body.chatConfig!==undefined&&nativeBackends.isModelChat(result.session.backendId)&&deps.chat){
         deps.chat.updateConfig(result.session.id,body.chatConfig,result.session);
       }

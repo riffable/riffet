@@ -116,7 +116,7 @@ struct MemberSessionsSection: View {
 }
 
 enum MemberSessionList {
-    /// Conversations newest first.
+    /// Same order as the member’s conversation picker.
     @MainActor static func ordered(member: AgentMember, workbench: Workbench) -> [Session] {
         memberSessions(member: member, sessions: workbench.list.sessions)
     }
@@ -202,15 +202,10 @@ struct MemberSessionsPage: View {
 
 enum MemberDayGroups {
     struct Group { let title: String; let sessions: [Session] }
-    /// 今天, 昨天, then the rest, by the day of the last activity.
     static func make(_ sessions: [Session]) -> [Group] {
-        let calendar = Calendar.current
-        let buckets = Dictionary(grouping: sessions) { session -> Int in
-            guard let date = ServerTime.date(SidebarModelKt.activityAt(session: session)) else { return 2 }
-            return calendar.isDateInToday(date) ? 0 : calendar.isDateInYesterday(date) ? 1 : 2
-        }
-        let titles = [String(localized: "今天", bundle: .riffet), String(localized: "昨天", bundle: .riffet), String(localized: "更早", bundle: .riffet)]
-        return titles.indices.compactMap { index in buckets[index].map { Group(title: titles[index], sessions: $0) } }
+        let dayStart = Int64(Calendar.current.startOfDay(for: .now).timeIntervalSince1970 * 1000)
+        return SidebarModelKt.timeBandsInOrder(sessions: sessions, dayStartMillis: dayStart)
+            .map { Group(title: $0.label, sessions: $0.sessions) }
     }
 }
 

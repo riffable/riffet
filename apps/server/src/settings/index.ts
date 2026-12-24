@@ -757,11 +757,13 @@ function validateAssistant(raw: unknown): AssistantSettings {
 function validateWorkItems(raw: unknown): WorkItemSettings {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new AppError('INVALID_SETTINGS', 'workItems must be an object');
   const values = raw as Record<string, unknown>;
-  if (Object.keys(values).some(key => !['composerSessions', 'backendId', 'profileId', 'model', 'verifier', 'supervisor'].includes(key))) throw new AppError('INVALID_SETTINGS', 'workItems contains an unknown field');
+  if (Object.keys(values).some(key => !['composerSessions', 'memberComposerSessions', 'backendId', 'profileId', 'model', 'verifier', 'supervisor'].includes(key))) throw new AppError('INVALID_SETTINGS', 'workItems contains an unknown field');
   const result: WorkItemSettings = {};
-  if (values.composerSessions !== undefined) {
-    if (typeof values.composerSessions !== 'boolean') throw new AppError('INVALID_SETTINGS', 'workItems.composerSessions is invalid');
-    result.composerSessions = values.composerSessions;
+  for (const key of ['composerSessions', 'memberComposerSessions'] as const) {
+    const value = values[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'boolean') throw new AppError('INVALID_SETTINGS', `workItems.${key} is invalid`);
+    result[key] = value;
   }
   if (values.backendId !== undefined) {
     if (typeof values.backendId !== 'string' || !isNativeBackendId(values.backendId) || values.backendId === 'chat') throw new AppError('INVALID_SETTINGS', 'workItems.backendId is invalid');

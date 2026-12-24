@@ -95,8 +95,8 @@ export interface RiffetMcpDeps {
   workbenchAppearance?: Pick<WorkbenchAppearance, 'apply' | 'authorizeSetting'>;
   terminal?: () => TerminalMcpHost | undefined;
   activeWorkbenchRun?(sessionId: string): string | undefined;
-  /** Whether a conversation started from the composer is given a task (`workItems.composerSessions`). */
-  composerTasks?: () => boolean;
+  /** Whether the default conversation for a prewarmed project starts a task. */
+  composerTasks?: (member: boolean) => boolean;
   /** The calling backend's own MCP tool timeout, used to clamp remote and terminal waits. */
   callerMcpTimeoutSeconds?: (backendId: NativeBackendId) => number | undefined;
   /** Whether a session runs the direct model-chat runner, which gets no Riffet MCP server. */
@@ -281,7 +281,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     let project;
     try { project = this.deps.store.getProject(projectId); } catch { return undefined; }
     if (project.archivedAt) return undefined;
-    const task = this.deps.composerTasks?.() === true && project.system !== 'quick-chat' && project.system !== 'assistant';
+    const task = project.system !== 'quick-chat' && this.deps.composerTasks?.(project.system === 'assistant');
     return { id: 'draft', projectId, kind: 'native', title: '', state: 'idle', ...(task ? { workItemId: 'draft' } : {}), createdAt: new Date(0).toISOString(), updatedAt: new Date(0).toISOString() } as unknown as Session;
   }
 

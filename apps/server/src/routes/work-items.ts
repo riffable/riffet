@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { AgentMember, SessionWorkItemRequest, WorkItemAnswer, WorkItemBrief, WorkItem, WorkItemCreate, WorkItemList, WorkItemPatch, WorkItemRework } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { isPublicSession } from '../session-audience.js';
 import { projectVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
 import { revisionedList } from './params.js';
 import type { RouteDeps } from './deps.js';
@@ -100,17 +101,21 @@ export function registerWorkItemRoutes(app: FastifyInstance, deps: RouteDeps): v
     });
   });
   app.post<{Params:{id:string};Body:Partial<WorkItemRework>}>('/api/work-items/:id/rework',async(request)=>workItems.rework(request.params.id,request.body?.text,request.body?.commandId,undefined,langOptions(request)));
-  app.post<{Params:{id:string};Body:SessionWorkItemRequest}>('/api/sessions/:id/work-item',async(request)=>{
+  app.post<{Params:{id:string};Body:SessionWorkItemRequest}>('/api/sessions/:id/work-item',async(request)=>store.transaction(()=>{
     const session=store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers,session,id=>store.getProject(id));
-    const project=store.listProjects().find(item=>item.id===session.projectId);
+    const project=store.findProject(session.projectId);
     if(project?.system==='quick-chat'||deps.nativeBackends.isModelChat(session.backendId))throw new AppError('WORK_ITEM_UNSUPPORTED','A quick chat cannot belong to a task',409);
-    if(project?.system==='assistant')throw new AppError('WORK_ITEM_UNSUPPORTED','The assistant\'s conversations cannot belong to a task',409);
     const target=request.body?.workItemId;
+    const memberId=session.agentMemberId??project?.agentMemberId;
+    if(memberId)memberLocal(request.headers,undefined,{kind:'member',memberId});
+    if((project?.system==='assistant'&&!memberId)||session.origin?.kind==='assistant'||isPublicSession(session))
+      throw new AppError('WORK_ITEM_UNSUPPORTED','This conversation cannot belong to a task',409);
     if(target!==null&&(typeof target!=='string'||!target||target.length>100))throw new AppError('INVALID_WORK_ITEM','workItemId must be a task id, "new" or null');
-    return store.transaction(()=>{
-      const workItem=target==='new'?workItems.createFromSession(session,project&&!project.system?project.id:undefined,langOptions(request)):workItems.attachSession(session.id,target??undefined);
-      return {session:store.getSession(session.id),...(workItem?{workItem}:{})};
-    });
-  });
+    if(target==='new'&&session.workItemId)return {session,workItem:workItems.get(session.workItemId)};
+    const workItem=target==='new'
+      ?workItems.createFromSession({...session,agentMemberId:memberId},project&&!project.system?project.id:undefined,langOptions(request))
+      :workItems.attachSession(session.id,target??undefined);
+    return {session:store.getSession(session.id),...(workItem?{workItem}:{})};
+  }));
 }

@@ -427,6 +427,10 @@ msgstr "Flows"
 msgid "Agent 在 3 个文件里做了 12 处修改"
 msgstr "The agent made 12 changes across 3 files"
 
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "Agent 成员会话"
+msgstr "Team member sessions"
+
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "Agent 配置对象"
 msgstr "Agent configuration target"
@@ -1365,6 +1369,10 @@ msgstr "Mobile only"
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "仅用于显示"
 msgstr "Display only"
+
+#: src/app/settings/WorkItemSettingsSection.tsx
+msgid "仅限你主动新建的会话，模型对话除外。"
+msgstr "Only sessions you start yourself, excluding model chats."
 
 #: src/app/design/mac/TypeChapter.tsx
 msgid "今天"
@@ -6863,6 +6871,7 @@ msgid "晚风"
 msgstr "Breeze"
 
 #: src/app/settings/ConversationRulesSection.tsx
+#: src/app/settings/WorkItemSettingsSection.tsx
 msgid "普通会话"
 msgstr "Standard sessions"
 
@@ -7601,10 +7610,6 @@ msgstr "Model name"
 #: src/app/settings/settingsSections.ts
 msgid "模型对话"
 msgstr "Model Chat"
-
-#: src/app/settings/WorkItemSettingsSection.tsx
-msgid "模型对话和团队成员除外"
-msgstr "Excludes model chats and team members"
 
 #: src/app/settings/SessionViewSection.tsx
 msgid "模型按钮"

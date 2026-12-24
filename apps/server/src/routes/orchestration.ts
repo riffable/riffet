@@ -36,6 +36,12 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     const session=store.getSession(request.params.id);
     return (await git.checkpoints(store.getProject(session.projectId))).filter(item=>item.sessionId===session.id&&item.runId);
   });
+  // A fork or handoff in a member's own directory inherits its identity before the new task is attached.
+  const checkMemberLaunch = (request: { headers: import('node:http').IncomingHttpHeaders; params: { id: string } }) => {
+    if (!request.headers['x-riffet-link']) return;
+    const source = store.getSession(request.params.id);
+    if (store.getProject(source.projectId).system === 'assistant') throw new AppError('LINK_FORBIDDEN', 'Team members are local to their server', 403);
+  };
   // A fork or handoff of a task's conversation gets a task of its own, so their statuses move apart.
   const attachOwnTask = (session: Session, source: Session) => {
     if (!source.workItemId) return;
@@ -43,6 +49,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     workItems.createFromSession(session, project.system ? undefined : project.id);
   };
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/fork',async(request,reply)=>{
+    checkMemberLaunch(request);
     const body=request.body??{};
     reply.code(202);
     // A target that names no backend falls back here, before the service reads the saved default.
@@ -63,6 +70,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
     finally{reply.raw.off('close',close);}
   });
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/handoff',async(request,reply)=>{
+    checkMemberLaunch(request);
     const body=request.body??{};
     reply.code(202);
     return orchestration.handoff(request.params.id,{...ids(body),target:visibleLaunchTargetForClient(request.headers,parseTarget(body.target)),...(optionalText(body.note,'note',20_000)?{note:body.note as string}:{}),
