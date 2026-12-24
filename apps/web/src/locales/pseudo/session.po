@@ -2741,7 +2741,7 @@ msgstr ""
 msgid "消息导航"
 msgstr ""
 
-#: src/app/session/ModelPickerView.tsx
+#: src/app/session/ModelPicker.tsx
 msgid "消耗倍率"
 msgstr ""
 
@@ -3169,7 +3169,7 @@ msgstr ""
 msgid "补充"
 msgstr ""
 
-#: src/app/session/ModelPickerView.tsx
+#: src/app/session/ModelPicker.tsx
 msgid "补充余额"
 msgstr ""
 

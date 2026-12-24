@@ -36,6 +36,7 @@ export function ModelPicker(props: ModelPickerProps) {
       },
       empty: t`没有可用模型`, reload: t`重新加载模型列表`, retry: t`重试`,
       searchMembers: t`搜索成员或模型`, members: t`成员与模型`, noMatches: t`没有匹配的成员或模型`, chooseMember: t`选择成员或模型`,
+      multiplierLabel: t`消耗倍率`, supplementalBalance: t`补充余额`,
     }}
   />;
 }

@@ -185,6 +185,50 @@ function bundledPackages(name: string): Plugin {
   };
 }
 
+const FRAME_CONTROLS_FORBIDDEN: ReadonlyArray<{ pattern: RegExp; reason: string }> = [
+  { pattern: /(?:^|\/)@lingui\//, reason: 'Lingui macros/runtime are not transformed in the isolated controls bundle' },
+  { pattern: /^apps\/web\/src\/app\/state\//, reason: 'workbench stores must not enter the isolated controls bundle' },
+  { pattern: /^apps\/web\/src\/lib\/(?:api|plugins|usage-store)(?:\/|\.ts$)/, reason: 'workbench API/store clients must not enter the isolated controls bundle' },
+];
+
+/** Builds the classic IIFE bundle of UI primitives injected into isolated plugin frames, failing if workbench or Lingui modules leak in. */
+export async function buildFrameControls(root = repoRoot): Promise<{ code: string; inputs: string[] }> {
+  const entry = join(root, 'apps/web/src/plugins/isolated/controls.ts');
+  const result = await esbuild({
+    entryPoints: [entry], absWorkingDir: root, tsconfig: join(root, 'tsconfig.json'),
+    bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2023',
+    define: { 'process.env.NODE_ENV': '"production"' }, minify: true, metafile: true,
+    plugins: [{
+      // The isolated frame has no workbench stores, API client or Lingui macro transform.
+      // Keep transitive imports from `ModelPickerView` and `lib/utils` from pulling them in.
+      name: 'riffet-frame-controls-isolate',
+      setup(build) {
+        build.onResolve({ filter: /(?:^|\/)AccountUsageSummary(?:\.tsx?)?$/ }, () => ({ path: 'usage', namespace: 'riffet-stub' }));
+        build.onResolve({ filter: /(?:^|\/)errors(?:\.ts)?$/ }, args => (
+          args.importer.replace(/\\/g, '/').endsWith('apps/web/src/lib/utils.ts')
+            ? { path: 'errors', namespace: 'riffet-stub' }
+            : undefined
+        ));
+        build.onLoad({ filter: /.*/, namespace: 'riffet-stub' }, args => ({
+          contents: args.path === 'usage'
+            ? 'export function useAccountUsageSummary() { return undefined; }'
+            : 'export function errorMessage(error) { return error instanceof Error ? error.message : String(error); }',
+        }));
+      },
+    }],
+  });
+  const inputs = Object.keys(result.metafile.inputs);
+  const violations = inputs.flatMap(file => {
+    const normalized = file.replace(/\\/g, '/');
+    const hit = FRAME_CONTROLS_FORBIDDEN.find(rule => rule.pattern.test(normalized));
+    return hit ? [`${normalized} (${hit.reason})`] : [];
+  });
+  if (violations.length) {
+    throw new Error(`Isolated frame controls bundle pulled in forbidden modules:\n  - ${violations.join('\n  - ')}`);
+  }
+  return { code: result.outputFiles[0]!.text, inputs };
+}
+
 /** A lazy string, never evaluated by the workbench. The sandbox cannot import application chunks. */
 function frameControls(): Plugin {
   const entry = join(repoRoot, 'apps/web/src/plugins/isolated/controls.ts');
@@ -193,31 +237,9 @@ function frameControls(): Plugin {
     enforce: 'pre',
     async load(id) {
       if (id !== entry + '?raw') return;
-      const result = await esbuild({
-        entryPoints: [entry], absWorkingDir: repoRoot, tsconfig: join(repoRoot, 'tsconfig.json'),
-        bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2023',
-        define: { 'process.env.NODE_ENV': '"production"' }, minify: true, metafile: true,
-        plugins: [{
-          // The isolated frame has no workbench stores, API client or Lingui macro transform.
-          // Keep transitive imports from `ModelPickerView` and `lib/utils` from pulling them in.
-          name: 'riffet-frame-controls-isolate',
-          setup(build) {
-            build.onResolve({ filter: /(?:^|\/)AccountUsageSummary(?:\.tsx?)?$/ }, () => ({ path: 'usage', namespace: 'riffet-stub' }));
-            build.onResolve({ filter: /(?:^|\/)errors(?:\.ts)?$/ }, args => (
-              args.importer.replace(/\\/g, '/').endsWith('apps/web/src/lib/utils.ts')
-                ? { path: 'errors', namespace: 'riffet-stub' }
-                : undefined
-            ));
-            build.onLoad({ filter: /.*/, namespace: 'riffet-stub' }, args => ({
-              contents: args.path === 'usage'
-                ? 'export function useAccountUsageSummary() { return undefined; }'
-                : 'export function errorMessage(error) { return error instanceof Error ? error.message : String(error); }',
-            }));
-          },
-        }],
-      });
-      for (const file of Object.keys(result.metafile.inputs)) this.addWatchFile(resolve(repoRoot, file));
-      return 'export default ' + JSON.stringify(result.outputFiles[0]!.text);
+      const { code, inputs } = await buildFrameControls(repoRoot);
+      for (const file of inputs) this.addWatchFile(resolve(repoRoot, file));
+      return 'export default ' + JSON.stringify(code);
     },
   };
 }

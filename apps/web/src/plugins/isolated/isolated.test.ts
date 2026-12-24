@@ -7,6 +7,7 @@ import { serveBridge, type BridgeGrant, type BridgePort, type BridgeServices } f
 import { bootstrapStyle, pluginPolicy } from './document';
 import { verifyIntegrity } from './entry';
 import { attachFrame } from './frameHost';
+import { buildFrameControls } from '../../../vite.config';
 
 class FakePort implements BridgePort {
   onmessage: ((event: MessageEvent) => void) | null = null;
@@ -424,5 +425,40 @@ describe('bridge client against the host', () => {
     await expect(connect({ timeoutMs: 20 })).rejects.toMatchObject({ code: 'timeout' });
     expect(other.postMessage).not.toHaveBeenCalled();
     channel.dispose();
+  });
+});
+
+describe('frame controls bundle', () => {
+  it('bundles UI primitives without Lingui macros or workbench modules and initializes window.riffetUI', async () => {
+    const { code, inputs } = await buildFrameControls();
+    expect(inputs.some(file => file.includes('@lingui'))).toBe(false);
+    expect(code).not.toContain('executed outside the context of compilation');
+    // Evaluate the compiled classic IIFE in a minimal browser-shaped scope to catch top-level runtime crashes.
+    const fakeWindow: Record<string, unknown> = {
+      navigator: { userAgent: 'Mozilla/5.0' },
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    };
+    fakeWindow.window = fakeWindow;
+    fakeWindow.self = fakeWindow;
+    fakeWindow.globalThis = fakeWindow;
+    const fakeElement = () => ({ style: {}, setAttribute() {}, getAttribute: () => null, removeAttribute() {}, appendChild() {}, removeChild() {} });
+    const fakeDocument = {
+      createElement: fakeElement,
+      createElementNS: fakeElement,
+      addEventListener() {},
+      removeEventListener() {},
+      documentElement: fakeElement(),
+    };
+    fakeWindow.document = fakeDocument;
+    new Function('window', 'self', 'document', 'navigator', code)(fakeWindow, fakeWindow, fakeDocument, fakeWindow.navigator);
+    const ui = fakeWindow.riffetUI as Record<string, unknown> | undefined;
+    expect(ui).toBeDefined();
+    expect(typeof ui?.createElement).toBe('function');
+    expect(typeof ui?.createRoot).toBe('function');
+    expect(typeof ui?.ModelPicker).toBe('function');
+    expect(typeof ui?.Button).toBe('function');
+    expect(typeof ui?.UnderlineTabs).toBe('function');
   });
 });

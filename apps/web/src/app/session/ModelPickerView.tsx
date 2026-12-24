@@ -1,5 +1,4 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { useLingui } from '@lingui/react/macro';
 import type { ModelStatus, NativeBackendUsage, NativeModelFallback } from '@contracts';
 import { IconCheck, IconChevronDown, IconRotateCw, IconSearch, IconServer, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
@@ -397,11 +396,12 @@ interface PickerHost {
   members: string;
   noMatches: string;
   chooseMember: string;
+  multiplierLabel: string;
+  supplementalBalance: string;
 }
 
 export function ModelPickerView({ labelText, host, models, value, params = [], onChange, onParamChange, disabled, side = 'top', align = 'start', placeholder, className, inlineParams = false, usageTarget, refreshCatalog, providers, activeProviderId, providerLabel, providerSwitchNote, onPreviewProvider, onSelectProvider, leading, sourceLabel, labelClassName, paramsInTrigger = false, loading = false, refreshing = false, error, onRetry, open: openProp, onOpenChange, alternateChoices, selectionLabel, selectionDetail, modelFallback }: ModelPickerProps & { labelText: string; host?: PickerHost }) {
-  const { t } = useLingui();
-  const multiplierLabel = t`消耗倍率`;
+  const multiplierLabel = host?.multiplierLabel ?? 'Cost multiplier';
   const shownPlaceholder = placeholder ?? labelText;
   const { usage, usageLoading, reloadUsage, waited, failure, failureHint, failureDetail, presentIssue } = host ?? {};
   const [openState, setOpenState] = useState(false);
@@ -615,7 +615,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
           ))}
           {creditFigure && (
             <div className="flex min-h-5 items-baseline justify-between gap-3 text-xs tabular-nums">
-              <span className="text-fg-3">{t`补充余额`}</span>
+              <span className="text-fg-3">{host?.supplementalBalance ?? 'Supplemental balance'}</span>
               <span className="min-w-0 break-words text-right font-medium text-fg-2">{creditFigure.value}</span>
             </div>
           )}
