@@ -20,6 +20,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- When a bot is restricted to linked accounts, it now tells other users they lack access in direct messages and when they @mention it in a group.
 - Linked machines and other tools selected during a turn now load once the Agent is idle and the turn has finished.
 - Queued slash commands no longer open the Web terminal before they run.
 - Sign in to the server hosting a conversation to add linked machines, even if you started it from another server. Requests forwarded over a link can no longer grant access to new machines.

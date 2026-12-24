@@ -80,6 +80,7 @@ export const REPLY = {
   nothingRunning: '没有进行中的回合',
   projectRequiredInRiffet: '这个聊天还没有绑定项目，请先在 Riffet 的机器人设置里选择默认项目或为该聊天绑定项目',
   handlerUnavailable: '承接这个聊天的成员不可用，请在 Riffet 的机器人设置里更换',
+  accessDenied: '你暂无权限使用此机器人，请联系机器人管理员开通。',
   requestSent: '已发出使用申请',
   approvalOwnerOnly: '只有绑定的人能审批',
   modelNoSession: '新会话的模型在 Riffet 的机器人设置里设置',

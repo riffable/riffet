@@ -361,10 +361,10 @@ export class ChannelService {
     if (!bound) {
       const mode = m.address.chatType === 'p2p' ? rules.access : rules.groupAccess;
       if (mode === 'owners') {
-        this.bindings.claim(key, now);
-        if (m.address.chatType === 'p2p' && !this.identities.hasAny(m.account)) {
-          if (this.identities.noteCandidate(m)) this.changed();
-        }
+        if (!this.bindings.claim(key, now)) return;
+        if (m.address.chatType === 'group' && !m.mentionsBot) return;
+        if (this.identities.noteCandidate(m)) this.changed();
+        await this.reply(connection, m.address, m.anchor, REPLY.accessDenied);
         return;
       }
       chat = this.touch(m, chat);

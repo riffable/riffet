@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { createPairingCode } from '../pairing.js';
+import { REPLY } from './commands.js';
 import { projectTurn } from './projector.js';
 import type { AccessRequestView, ChannelConnection, ChannelMessage, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
 
@@ -83,12 +84,12 @@ async function boot() {
 }
 
 describe('channel core', () => {
-  it('ignores an unbound sender and a bot, accepts one bound with a code, and holds a message until a project is set, once', async () => {
+  it('notifies an unbound sender, ignores bots, accepts a bind code, and holds a message until a project is set, once', async () => {
     const { channels, store, project, account, inbound, bind, message, sent, useProject } = await boot();
-    inbound(message('m1', 'hello', 'ou_stranger'));
+    inbound({ ...message('m1', 'hello', 'ou_stranger'), mentionsBot: false });
     // A device pairing code is no bind code.
     inbound(message('m2', `/bind ${createPairingCode().code}`, 'ou_stranger'));
-    await vi.waitFor(() => expect(sent).toEqual([expect.stringContaining('无效')]));
+    await vi.waitFor(() => expect(sent).toEqual([REPLY.accessDenied, expect.stringContaining('无效')]));
     expect(store.listSessions()).toHaveLength(0);
 
     await bind();
@@ -499,14 +500,17 @@ describe('channel core', () => {
     expect(chat.reads.every(entry => entry.startsWith('oc_1/'))).toBe(true);
   });
 
-  it('collects private-chat bind candidates only while unbound, confirms once without replaying, and ignores strangers once bound', async () => {
+  it('collects private-chat bind candidates only while unbound and confirms once without replaying', async () => {
     const { channels, store, account, inbound, message, sent, useProject } = await boot();
     await useProject();
 
     // Group messages and bot messages never become bind candidates.
+    await channels.updateAccount(account.id, { rules: { trigger: 'all' } });
+    inbound({ ...message('g0', 'hi everyone', 'ou_group_user', 'group'), mentionsBot: false });
+    inbound(message('g1', 'hi group', 'ou_group_user', 'group'));
     inbound(message('g1', 'hi group', 'ou_group_user', 'group'));
     inbound({ ...message('b1', 'hi bot', 'ou_bot'), sender: { id: 'ou_bot', bot: true } });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(sent).toEqual([REPLY.accessDenied]));
     expect(channels.state().bindCandidates).toEqual([]);
 
     // Private messages from unbound senders create candidates; repeat messages from the same sender update in place.
@@ -527,6 +531,7 @@ describe('channel core', () => {
     expect(channels.state().identities).toHaveLength(0);
 
     // Confirming binds the sender, records the p2p chat, replies bound without starting a turn, and clears candidates.
+    sent.length = 0;
     channels.decideBindCandidate(firstId, { decision: 'confirm' });
     expect(channels.state().identities).toEqual([expect.objectContaining({ account: account.id, userId: 'ou_me' })]);
     expect(channels.state().chats).toEqual([expect.objectContaining({ account: account.id, chatId: 'oc_1', peerId: 'ou_me' })]);
@@ -539,7 +544,8 @@ describe('channel core', () => {
 
     // Once at least one identity is bound, private messages from other strangers never create bind candidates.
     inbound({ ...message('p4', 'later stranger', 'ou_stranger_2'), address: { account: account.id, chatId: 'oc_3', chatType: 'p2p', threadKey: 'p4' } });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(sent).toEqual(['已绑定', REPLY.accessDenied]));
+    expect(channels.state().requests).toEqual([]);
     expect(channels.state().bindCandidates).toEqual([]);
     expect(store.listSessions()).toHaveLength(0);
   });
