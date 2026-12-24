@@ -171,6 +171,10 @@ msgid "会话已归档"
 msgstr "Session archived"
 
 #: src/app/terminal/useConversationCommands.ts
+msgid "会话或模型已变更，请重新设置"
+msgstr "The session or model changed. Reopen the settings to try again."
+
+#: src/app/terminal/useConversationCommands.ts
 msgid "会话或目标已变更，请重新编辑"
 msgstr "The session or goal changed. Reopen the editor to try again."
 
@@ -310,7 +314,6 @@ msgstr "Foreground processes will exit immediately. Unsaved data may be lost."
 msgid "区分大小写"
 msgstr "Match case"
 
-#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/useConversationCommands.ts
 msgid "压缩上下文"
 msgstr "Compact context"
@@ -548,6 +551,10 @@ msgstr "Plan mode off"
 msgid "常驻内存 {0}"
 msgstr "Resident memory {0}"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "应用"
+msgstr "Apply"
+
 #: src/app/terminal/TerminalPane.tsx
 msgid "开始录制"
 msgstr "Start recording"
@@ -593,6 +600,10 @@ msgstr "Switched to {fallbackActualLabel}"
 #: src/app/terminal/useConversationCommands.ts
 msgid "当前提供商没有这个模型"
 msgstr "This provider doesn't offer that model"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前模型的阈值最低为 {minTokens} tokens，输入 auto 恢复默认值。"
+msgstr "The minimum for this model is {minTokens} tokens. Enter auto to restore the default."
 
 #: src/app/terminal/TerminalPane.tsx
 msgid "当前没有可用的上一条命令输出"
@@ -1034,6 +1045,10 @@ msgstr "Continue conversation"
 msgid "编辑目标"
 msgstr "Edit goal"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "自动压缩阈值"
+msgstr "Automatic compaction threshold"
+
 #. placeholder {0}: compactTokens(usage.size)
 #: src/app/terminal/ConversationQueries.tsx
 msgid "自动压缩阈值：{0} tokens"
@@ -1050,6 +1065,10 @@ msgstr "Add to current task…"
 #: src/app/terminal/terminal-external-intents.ts
 msgid "设备授权码"
 msgstr "Device authorization code"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "设置自动压缩阈值"
+msgstr "Set automatic compaction threshold"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "请先切换到计划模式，再单独发送命令"
@@ -1074,6 +1093,10 @@ msgstr "Continue on the computer running the agent."
 #: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
 msgstr "Open the terminal to continue."
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请输入 auto 或至少 {minTokens} tokens"
+msgstr "Enter auto or at least {minTokens} tokens"
 
 #: src/app/terminal/useNativeQueue.tsx
 msgid "请重新选择文件"

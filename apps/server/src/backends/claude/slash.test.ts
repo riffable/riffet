@@ -32,6 +32,15 @@ describe('parseClaudeCommands', () => {
     ]);
   });
 
+  it('offers auto-compaction only for a discovered built-in', () => {
+    expect(parseClaudeCommands([{ name: 'autocompact', argumentHint: '[auto|<tokens>]' }])).toEqual([
+      { name: 'autocompact', kind: 'command', hint: '[auto|<tokens>]', autoCompact: { minTokens: 100_000 } },
+    ]);
+    expect(parseClaudeCommands([{ name: 'autocompact', description: 'Summarize (project)' }])).toEqual([
+      { name: 'autocompact', kind: 'skill', description: 'Summarize' },
+    ]);
+  });
+
   it('answers nothing for a malformed listing', () => {
     expect(parseClaudeCommands(undefined)).toEqual([]);
   });

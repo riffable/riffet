@@ -75,6 +75,26 @@ describe('slash command ownership', () => {
     expect(routes.resolve('/mcp')).toMatchObject({ available: true });
   });
 
+  it('edits the advertised window locally but leaves arguments and same-named skills with the provider', () => {
+    const command = { name: 'window', kind: 'command', autoCompact: { minTokens: 100_000 } } as const;
+    const provider = nativeSlashRoutes({ inlineSkills: true, items: [command], slashPolicy: { result: 'terminal' } });
+    const edit = { ...command, enabled: true, query: true };
+    const routes = conversationSlashRoutes(provider, [edit]);
+    expect(provider.autoCompact).toEqual({ name: 'window', minTokens: 100_000 });
+    expect(provider.result('/window')).toBe('terminal');
+    expect(nativeSlashRoutes(undefined, { interactionTransport: 'both' }).result('/window 900k')).toBe('conversation');
+    expect(routes.resolve('/window')?.action).toBe(edit);
+    for (const text of ['/window 900k', '/window auto']) {
+      expect(routes.resolve(text)).toBeUndefined();
+      expect(provider.result(text)).toBe('conversation');
+    }
+    for (const item of [{ ...command, kind: 'skill' as const }, { ...command, path: 'commands/window.md' }]) {
+      const shadowed = nativeSlashRoutes({ inlineSkills: true, items: [item] });
+      expect(shadowed.autoCompact).toBeUndefined();
+      expect(conversationSlashRoutes(shadowed, [edit]).resolve('/window')).toBeUndefined();
+    }
+  });
+
   it('yields a local query command when the provider declares result=conversation for it', () => {
     const provider = nativeSlashRoutes({
       inlineSkills: true,

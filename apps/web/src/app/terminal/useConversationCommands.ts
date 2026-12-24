@@ -12,9 +12,10 @@ import { goalStatusLabel } from '../session/ComposerDock';
 import type { SlashCommand, TimelineItem } from '../session/model';
 import { leadingSlashCommand } from '../session/slashMenu';
 import { discussionFromLatest } from '../session/SideDiscussion';
+import type { useSlashCatalog } from '../session/useSlashCatalog';
 import type { useSessionSync } from '../session/useSessionSync';
 import { useLists, useStores } from '../state/stores';
-import { conversationSlashRoutes, type NativeRoutes } from '../session/slashRouting';
+import { conversationSlashRoutes, nativeSlashRoutes, type NativeRoutes } from '../session/slashRouting';
 import type { QueryName } from './ConversationQueries';
 import type { useNativeSendCommands } from './useNativeSendCommands';
 import type { useNativeQueueDock } from './useNativeQueue';
@@ -26,6 +27,7 @@ interface Options {
   selection: ReturnType<typeof parseSelection>;
   capabilities?: NativeBackendCapabilities;
   provider: NativeRoutes;
+  refreshSlash: ReturnType<typeof useSlashCatalog>['refresh'];
   catalog: ModelInfo[];
   working: boolean;
   assistantMain: boolean;
@@ -141,6 +143,39 @@ export function useConversationCommands(options: Options) {
         },
       });
     }
+    if (provider.autoCompact) {
+      const { name, minTokens } = provider.autoCompact;
+      managed.push({ name, autoCompact: { minTokens }, description: t`设置自动压缩阈值`, enabled: true, query: true,
+        run: async (_, [, , , stored]) => {
+          const current = latest.current;
+          const value = (await promptDialog({
+            title: t`自动压缩阈值`, description: t`当前模型的阈值最低为 ${minTokens} tokens，输入 auto 恢复默认值。`,
+            placeholder: '900k', confirmLabel: t`应用`,
+          }))?.trim().toLowerCase();
+          if (!value || !current.recipientAlive.current) return false;
+          if (value !== 'auto') {
+            const match = /^(\d+)([km]?)$/.exec(value);
+            const tokens = Number(match?.[1]) * (match?.[2] === 'm' ? 1_000_000 : match?.[2] === 'k' ? 1000 : 1);
+            if (!Number.isSafeInteger(tokens) || tokens < minTokens) throw new Error(t`请输入 auto 或至少 ${minTokens} tokens`);
+          }
+          // The meter can stay mounted across extension edits without reopening the slash menu.
+          const listing = await current.refreshSlash();
+          const next = latest.current;
+          if (!current.recipientAlive.current || current.session.id !== next.session.id) return false;
+          if (!listing || listing.reason) throw new Error(t`命令目录未完整加载`);
+          const confirmed = nativeSlashRoutes(listing).autoCompact;
+          if (current.session.nativeSessionId !== next.session.nativeSessionId
+            || current.session.backendId !== next.session.backendId
+            || current.session.backendProfileId !== next.session.backendProfileId
+            || current.session.model !== next.session.model
+            || current.session.configRevision !== next.session.configRevision
+            || confirmed?.name !== name || confirmed.minTokens !== minTokens) {
+            throw new Error(t`会话或模型已变更，请重新设置`);
+          }
+          return next.submit(`/${name} ${value}`, [], [], stored);
+        },
+      });
+    }
     // Alias the advertised compression action only when its native spelling differs.
     const compact = provider.compact;
     if (compact && !provider.commands.has('compact')) {
@@ -231,5 +266,7 @@ export function useConversationCommands(options: Options) {
     }
     return latest.current.sendLater(text, ...rest);
   }, [routes, t]);
-  return { menu: routes.menu, allowUnknown: routes.allowUnknown, resolve: routes.resolve, submit, sendLater };
+  const windowCommand = provider.autoCompact?.name;
+  const editAutoCompact = useCallback(() => { if (windowCommand) void submit(`/${windowCommand}`, [], []); }, [submit, windowCommand]);
+  return { editAutoCompact: windowCommand ? editAutoCompact : undefined, menu: routes.menu, allowUnknown: routes.allowUnknown, resolve: routes.resolve, submit, sendLater };
 }

@@ -21,6 +21,9 @@ export function nativeSlashRoutes(catalog?: NativeSlashCatalog, capabilities?: P
   if (compact && !commands.has(compact)) commands.set(compact, { name: compact, kind: 'command', result: 'conversation' });
   // A partial listing cannot rule out a skill. Leave verification to the provider.
   const complete = !!catalog && !catalog.reason;
+  const menu = [...commands.values()];
+  const windowCommand = complete ? menu.find(item => item.kind === 'command' && !item.path && item.autoCompact) : undefined;
+  const autoCompact = windowCommand?.autoCompact && { name: windowCommand.name, minTokens: windowCommand.autoCompact.minTokens };
   const rejects = (name: string) => !allowUnknown && complete && !commands.has(name);
   const result = (text: string) => {
     const token = leadingSlashCommand(text);
@@ -28,11 +31,13 @@ export function nativeSlashRoutes(catalog?: NativeSlashCatalog, capabilities?: P
     const item = commands.get(token.name);
     if (item?.kind === 'skill') return undefined;
     // An unresolved command may be discovered after submission. Never steer it into a live turn.
-    if (!item && !allowUnknown) return complete ? undefined : 'conversation';
+    if (!item && !complete) return 'conversation';
+    if (!item && !allowUnknown) return undefined;
+    if (token.args && token.name === autoCompact?.name) return 'conversation';
     const destination = item?.result ?? (token.name === compact ? 'conversation' : defaultResult);
     return capabilities?.supportsTerminal === false ? 'conversation' : destination;
   };
-  return { commands, complete, menu: [...commands.values()], allowUnknown, compact, result, policy, rejects };
+  return { commands, complete, menu, allowUnknown, compact, autoCompact, result, policy, rejects };
 }
 
 export type NativeRoutes = ReturnType<typeof nativeSlashRoutes>;
@@ -47,7 +52,7 @@ export function conversationSlashRoutes<T extends SlashCommand & { enabled: bool
   for (const action of actions) {
     const entry = provider.commands.get(action.name);
     if (entry?.kind === 'skill' || entry?.path) continue;
-    if (action.query && entry?.result === 'conversation') continue;
+    if (action.query && entry?.result === 'conversation' && !action.autoCompact) continue;
     if (action.query && !action.enabled && (entry || provider.allowUnknown)) continue;
     if (!entry || (entry.goal ? action.goal : action.query)) local.set(action.name, action);
   }

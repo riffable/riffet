@@ -1,6 +1,6 @@
 import type { InboxEntry, NativeQueue, Run, Session, SessionControlSnapshot } from '@contracts';
 import type { TimelineItem } from './model';
-import { isSteerRun, runOccupying, runStanding, runStatusIn } from '../../../../../packages/timeline/src/standing';
+import { hasReceivedInput, isInFlight, isSteerRun, runOccupying, runStanding, runStatusIn } from '../../../../../packages/timeline/src/standing';
 export { nativeTaskOutcome } from '../../../../../packages/timeline/src/failures';
 
 export type NativeDeliveryStatus = '' | 'sending' | 'waiting_boundary' | 'awaiting_receipt' | 'steer_fallback' | 'resuming' | 'outcome_unknown' | 'unconfirmed' | 'task_failed' | 'send_failed' | 'stopped' | 'cancelled';
@@ -60,6 +60,20 @@ export function sendPhase(run: Run): SendPhase | undefined {
     case 'task_failed': case 'send_failed': return 'failed';
     case 'stopped': case 'cancelled': return 'cancelled';
   }
+}
+
+/** Consume each local request once, even when the stream delivers several receipts together. */
+export function takeTerminalResult(requested: Set<string>, runs: readonly Run[]): boolean {
+  if (!requested.size) return false;
+  let delivered = false;
+  const pending = new Set<string>();
+  for (const run of runs) {
+    if (!requested.has(run.commandId)) continue;
+    if (isInFlight(run)) pending.add(run.commandId);
+    else if (hasReceivedInput(run) && runStatusIn(run, 'received', 'running', 'completed')) delivered = true;
+  }
+  for (const id of requested) if (!pending.has(id)) requested.delete(id);
+  return delivered;
 }
 
 /**

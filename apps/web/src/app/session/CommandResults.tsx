@@ -29,6 +29,8 @@ const CHART_COLORS = [
 
 const GRID_CELLS = 100;
 
+export const commandCardClass = 'my-1.5 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-subtle/50 px-4 py-3.5 text-xs';
+
 const CATEGORY_LABELS: Record<string, MessageDescriptor> = {
   system_prompt: msg`系统提示词`,
   system_tools: msg`系统工具`,
@@ -317,7 +319,7 @@ function ContextCommandCard({ activity, report, rawDetails }: {
   const commandName = activity.command?.name ?? 'context';
 
   return (
-    <div className="my-1.5 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-subtle/50 px-4 py-3.5 text-xs">
+    <div className={commandCardClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <IconGauge className="size-3.5 shrink-0 text-fg-3" />
@@ -405,7 +407,7 @@ function CostCommandCard({ activity, report, rawDetails }: {
   const commandName = activity.command?.name ?? 'cost';
 
   return (
-    <div className="my-1.5 flex min-w-0 flex-col gap-3 rounded-card border border-line bg-subtle/50 px-4 py-3.5 text-xs">
+    <div className={commandCardClass}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <div className="flex min-w-0 items-center gap-1.5">
           <IconActivity className="size-3.5 shrink-0 text-fg-3" />

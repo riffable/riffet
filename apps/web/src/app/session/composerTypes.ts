@@ -122,8 +122,10 @@ export interface ComposerProps {
   usage?: ContextUsage;
   /** Triggers manual context compaction via the backend's native command; omit when unsupported. */
   onCompact?: () => Promise<boolean> | boolean;
+  onAutoCompact?: () => void;
   compacting?: boolean;
   compactDisabled?: boolean;
+  autoCompactDisabled?: boolean;
   /** The `/` menu: built-in commands and discovered skills. */
   commands?: SlashCommand[];
   /** The backend loads a skill named mid-message, so `/` opens the skill list anywhere in the draft. */

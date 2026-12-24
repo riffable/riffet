@@ -44,20 +44,26 @@ export function useSlashCatalog(backendId: NativeBackendId | undefined, scope: {
   const currentKey = useRef(key);
   currentKey.current = key;
 
-  const read = useCallback((force: boolean) => {
-    if (!key || !backendId) return;
+  const read = useCallback(async (force: boolean) => {
+    if (!key || !backendId || currentKey.current !== key) return;
     const entry = catalogs.get(key);
     if (entry?.value) setHeld({ key, value: entry.value });
-    if (!force && entry?.value && Date.now() - entry.at <= FRESH_MS) return;
+    if (!force && entry?.value && !entry.request && Date.now() - entry.at <= FRESH_MS) return entry.value;
     setFailedKey(undefined);
-    load(key, backendId, { projectId, profileId, sessionId, scope: globalScope }, force || Boolean(entry?.value), serverId)
-      .then((value) => { if (currentKey.current === key) setHeld({ key, value }); })
-      .catch(() => { if (currentKey.current === key) setFailedKey(key); });
+    try {
+      const value = await load(key, backendId, { projectId, profileId, sessionId, scope: globalScope }, force || Boolean(entry?.value), serverId);
+      // An extension edit may have invalidated this listing while the CLI was responding.
+      if (currentKey.current !== key || catalogs.get(key)?.value !== value) return;
+      setHeld({ key, value });
+      return value;
+    } catch {
+      if (currentKey.current === key) setFailedKey(key);
+    }
   }, [key, backendId, projectId, profileId, sessionId, globalScope, serverId]);
 
   const refresh = useCallback(() => read(false), [read]);
   const retry = useCallback(() => read(true), [read]);
-  useEffect(refresh, [refresh]);
+  useEffect(() => { void refresh(); }, [refresh]);
 
   return { ...(catalog ? { catalog } : {}), refresh, retry, failed: failedKey === key || !!catalog?.reason };
 }

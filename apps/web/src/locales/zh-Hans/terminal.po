@@ -171,6 +171,10 @@ msgid "会话已归档"
 msgstr "会话已归档"
 
 #: src/app/terminal/useConversationCommands.ts
+msgid "会话或模型已变更，请重新设置"
+msgstr "会话或模型已变更，请重新设置"
+
+#: src/app/terminal/useConversationCommands.ts
 msgid "会话或目标已变更，请重新编辑"
 msgstr "会话或目标已变更，请重新编辑"
 
@@ -310,7 +314,6 @@ msgstr "前台进程会立即退出，未保存的数据可能丢失。"
 msgid "区分大小写"
 msgstr "区分大小写"
 
-#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/useConversationCommands.ts
 msgid "压缩上下文"
 msgstr "压缩上下文"
@@ -548,6 +551,10 @@ msgstr "已退出计划模式"
 msgid "常驻内存 {0}"
 msgstr "常驻内存 {0}"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "应用"
+msgstr "应用"
+
 #: src/app/terminal/TerminalPane.tsx
 msgid "开始录制"
 msgstr "开始录制"
@@ -593,6 +600,10 @@ msgstr "当前已切换为 {fallbackActualLabel}"
 #: src/app/terminal/useConversationCommands.ts
 msgid "当前提供商没有这个模型"
 msgstr "当前提供商没有这个模型"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前模型的阈值最低为 {minTokens} tokens，输入 auto 恢复默认值。"
+msgstr "当前模型的阈值最低为 {minTokens} tokens，输入 auto 恢复默认值。"
 
 #: src/app/terminal/TerminalPane.tsx
 msgid "当前没有可用的上一条命令输出"
@@ -1034,6 +1045,10 @@ msgstr "继续对话"
 msgid "编辑目标"
 msgstr "编辑目标"
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "自动压缩阈值"
+msgstr "自动压缩阈值"
+
 #. placeholder {0}: compactTokens(usage.size)
 #: src/app/terminal/ConversationQueries.tsx
 msgid "自动压缩阈值：{0} tokens"
@@ -1050,6 +1065,10 @@ msgstr "补充当前任务…"
 #: src/app/terminal/terminal-external-intents.ts
 msgid "设备授权码"
 msgstr "设备授权码"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "设置自动压缩阈值"
+msgstr "设置自动压缩阈值"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "请先切换到计划模式，再单独发送命令"
@@ -1074,6 +1093,10 @@ msgstr "请在运行 Agent 的电脑上继续。"
 #: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
 msgstr "请打开终端继续。"
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请输入 auto 或至少 {minTokens} tokens"
+msgstr "请输入 auto 或至少 {minTokens} tokens"
 
 #: src/app/terminal/useNativeQueue.tsx
 msgid "请重新选择文件"

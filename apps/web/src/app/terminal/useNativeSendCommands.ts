@@ -44,7 +44,7 @@ function isMainMention(session: Session, ref: AgentContextReference): boolean {
  * end first, as a message does. The callbacks are stable; they read the latest state through a ref,
  * so the composer and its dock sit out streamed frames.
  */
-export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, supportsNewTopic = assistantMain, transcriptScrollRef, setDrawer, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
+export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, supportsNewTopic = assistantMain, transcriptScrollRef, showOnDelivery, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
   session: Session;
   sessionId: string;
   native: NativeSync;
@@ -54,8 +54,7 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
   assistantMain: boolean;
   supportsNewTopic?: boolean;
   transcriptScrollRef: RefObject<TranscriptScrollHandle | null>;
-  /** A command the CLI answers in its own pane opens the terminal. */
-  setDrawer: (open: boolean) => void;
+  showOnDelivery: (commandId: string) => void;
   recipientAlive: RefObject<boolean>;
   /** Something else is under way or the conversation cannot take a message, so no failed send is offered again. */
   retryBlocked: boolean;
@@ -84,7 +83,7 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
     return latest.current.native.respondInteraction(...args);
   }, []);
   const submit = useCallback(async (text: string, attachments: Attachment[], context: PromptContextReference[], onStored?: () => boolean) => {
-    const { session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError } = latest.current;
+    const { session, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError } = latest.current;
     const rawDestination = provider.result(text);
     const destination = supportsNewTopic && text.trim() === '/new' && capabilities?.supportsStandingMember !== false && provider.commands.get('new')?.kind !== 'skill'
       ? 'conversation'
@@ -127,12 +126,14 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
     const steer = !destination && submitIntent === 'steer' && canSteerPayload;
     // Before the message lands: once it does, the latest turn is the one being sent.
     transcriptScrollRef.current?.followSent();
-    const ok = await (steer
-      ? native.steer(text, attachments, context, onStored)
-      : native.send(text, attachments, context, onStored, assistantMain ? workbenchAppearanceConnection : undefined));
-    if (ok && destination === 'terminal' && recipientAlive.current && latest.current.sessionId === sessionId) setDrawer(true);
-    return ok;
-  }, [recipientAlive, t]);
+    if (steer) return native.steer(text, attachments, context, onStored);
+    // send() confirms the draft handoff, not delivery to the CLI. Follow this command's receipt.
+    return native.send(text, attachments, context, destination === 'terminal' ? commandId => {
+      if (onStored && !onStored()) return false;
+      showOnDelivery(commandId);
+      return true;
+    } : onStored, assistantMain ? workbenchAppearanceConnection : undefined);
+  }, [recipientAlive, showOnDelivery, t]);
   const retryFailedTurn = useCallback(async (runId: string) => {
     const run = latest.current.native.runs.find((item) => item.id === runId);
     if (runId !== latest.current.retryableFailedRunId || !run?.native?.input.text.trim()) return;

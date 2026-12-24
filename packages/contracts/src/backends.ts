@@ -299,6 +299,8 @@ export interface NativeSlashItem {
   result?: 'terminal' | 'conversation';
   /** A managed objective with read, edit, pause, resume and clear. Length is in Unicode code points. */
   goal?: { maxLength: number };
+  /** Accepts a token window or `auto` for the current model and reports the result inline. The bare command keeps its native destination. */
+  autoCompact?: { minTokens: number };
   /** A `command` only works as the message's first token; a `skill` may also be named mid-message. */
   kind: 'command' | 'skill';
   /** The skill's instruction file, when the provider reports one. */

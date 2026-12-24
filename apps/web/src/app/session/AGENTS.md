@@ -45,6 +45,7 @@ co-change:
 - 普通提及保留原调用与聊天室路由；选定协作方式后由 `composerCollaboration.ts` 单独提交，原消息不重发。运行从来源会话读取，按创建时间锚到下一条用户消息，无后续消息时放转录末尾。
 - `Timeline.tsx#UserMessage` 在发送失败且无失败记录时展示原因和恢复操作；有 `native.diagnostic` 也优先按错误码查文案，原始诊断只折叠一层；恢复读 `RunStanding`，目录 `target` 只用于导航。
 - `useComposerUploads.ts` 同次上传固定目标服务器，普通文件按服务端偏移分块、重试换上传 ID；进度只在附件芯片订阅，草稿只留元数据。首页任务与快速聊天共享草稿，直连模型发送前查附件内联上限；成员新会话按 `composerDraft.ts#creationDraftKey` 隔离草稿/引用/回执，核对回执去掉箭头占位符。
+- `ComposerPickers.tsx#ContextActions` 与上下文查询共用压缩操作。自动压缩入口只认驱动声明的内置命令，阈值以 CLI 回执为准。
 - `slashRouting.ts` 只把完整首个斜杠标记交命令分发，无参查询菜单、提交和定时发送共用一份归属判定；选区引用拼 Markdown 前先核对命令；目录未完整加载时保留本地写操作草稿。
 - `toolView.ts#groupAdjacentToolRunEntries` 执行中就按相邻 `mergeKey` 合并；回合结束仍缺结果的调用单独保留「未完成」。
 - `ComposerDock` 在排队区说明消息等待新设置生效；等待期只可编辑/移除队列，派发由服务端按生效设置恢复。

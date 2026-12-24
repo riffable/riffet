@@ -15,7 +15,7 @@ import { displayModelLabel } from '@/lib/models';
 import { toast } from '@/lib/toast';
 import { useNow } from '@/lib/use-now';
 import { cn, formatDateTime } from '@/lib/utils';
-import { CommandResultCard, hasStructuredCommandResult } from './CommandResults';
+import { commandCardClass, CommandResultCard, hasStructuredCommandResult } from './CommandResults';
 import { CodeBlock, compactDuration, Disclosure } from './Timeline';
 import { useRemembered } from './rememberedState';
 import type { TimelineItem } from './model';
@@ -346,34 +346,26 @@ function LocalCommandRow({ activity }: { activity: NativeActivity }) {
   const invocation = name ? (args ? `/${name} ${args}` : `/${name}`) : undefined;
   const text = activity.detail || (name ? '' : activity.title);
   const expandable = Boolean(activity.blobRef || text.includes('\n') || text.length > 140);
-  if (expandable) {
-    const firstLine = text.split('\n').map((line) => line.trim()).find(Boolean) ?? '';
-    return (
-      <Disclosure
-        icon={<IconTerminal className="size-3.5" />}
-        title={
-          <span className="min-w-0 truncate text-xs text-fg-3">
-            {invocation && <span className="mr-1.5 font-mono text-fg-2">{invocation}</span>}
-            {firstLine}
-          </span>
-        }
-        open={open}
-        onToggle={() => setOpen(!open)}
-        expandable
-      >
-        <ActivityDetails activity={activity} />
-      </Disclosure>
-    );
-  }
-  return (
+  const failed = activity.status === 'failed';
+  const icon = failed ? <IconTriangleAlert className="size-3.5 text-danger" /> : <IconTerminal className="size-3.5" />;
+  const firstLine = expandable ? text.split('\n').map((line) => line.trim()).find(Boolean) : text;
+  const summary = (
+    <span className={cn('min-w-0', expandable ? 'truncate' : 'whitespace-pre-wrap [overflow-wrap:anywhere]', failed ? 'text-danger' : 'text-fg-3')}>
+      {invocation && <span className="mr-1.5 font-mono text-fg-2">{invocation}</span>}
+      {firstLine}
+    </span>
+  );
+  const row = expandable ? (
+    <Disclosure icon={icon} title={summary} open={open} onToggle={() => setOpen(!open)} expandable>
+      <ActivityDetails activity={activity} />
+    </Disclosure>
+  ) : (
     <div className="flex min-w-0 items-start gap-2 py-0.5 text-xs text-fg-3">
-      <span className="mt-[2px] grid size-4 shrink-0 place-items-center"><IconTerminal className="size-3.5" /></span>
-      <span className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-        {invocation && <span className="mr-1.5 font-mono text-fg-2">{invocation}</span>}
-        {text}
-      </span>
+      <span className="grid size-4 shrink-0 place-items-center">{icon}</span>
+      {summary}
     </div>
   );
+  return invocation ? <div className={commandCardClass}>{row}</div> : row;
 }
 
 function ModelFallbackRow({ activity }: { activity: NativeActivity }) {

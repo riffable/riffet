@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { InboxEntry, Run, RunStatus, Session, SessionControlSnapshot } from '@contracts';
 import { removeNativeSendRequest, saveNativeSendRequest } from '@/lib/api';
 import type { TimelineItem } from './model';
-import { inQueue, queuedRowKeys, resolveQueuedRuns } from './delivery';
+import { inQueue, queuedRowKeys, resolveQueuedRuns, takeTerminalResult } from './delivery';
 import { isLocalCopy, mergeRun, snapshotWithLocalOutbox } from './nativeOutbox';
 import { standingAt } from './standingSamples';
 
@@ -91,6 +91,20 @@ function userItem(key: string, run?: Run, eventRunId?: string): TimelineItem {
     },
   };
 }
+
+describe('terminal command receipts', () => {
+  it('waits for the requested command, consumes it once and drops cancelled or uncertain requests', () => {
+    const requests = new Set(['first', 'withdrawn', 'lost', 'failed']);
+    const other = makeRun('r0', 'other-tab', 'completed');
+    const delivered = makeRun('r1', 'first', 'completed');
+    expect(takeTerminalResult(requests, [other, makeRun('r1', 'first', 'queued'),
+      makeRun('r2', 'withdrawn', 'cancelled'), makeRun('r3', 'lost', 'unconfirmed'), makeRun('r4', 'failed', 'send_failed')])).toBe(false);
+    expect([...requests]).toEqual(['first']);
+    expect(takeTerminalResult(requests, [other, makeRun('r1', 'first', 'awaiting_receipt')])).toBe(false);
+    expect(takeTerminalResult(requests, [other, delivered])).toBe(true);
+    expect(takeTerminalResult(requests, [other, delivered])).toBe(false);
+  });
+});
 
 describe('resolveQueuedRuns & queuedRowKeys', () => {
   it('never bounces a busy-session send into the transcript when POST or run frame arrives before control', () => {

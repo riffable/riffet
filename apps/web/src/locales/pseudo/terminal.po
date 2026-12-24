@@ -171,6 +171,10 @@ msgid "会话已归档"
 msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
+msgid "会话或模型已变更，请重新设置"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
 msgid "会话或目标已变更，请重新编辑"
 msgstr ""
 
@@ -310,7 +314,6 @@ msgstr ""
 msgid "区分大小写"
 msgstr ""
 
-#: src/app/terminal/ConversationQueries.tsx
 #: src/app/terminal/useConversationCommands.ts
 msgid "压缩上下文"
 msgstr ""
@@ -548,6 +551,10 @@ msgstr ""
 msgid "常驻内存 {0}"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "应用"
+msgstr ""
+
 #: src/app/terminal/TerminalPane.tsx
 msgid "开始录制"
 msgstr ""
@@ -592,6 +599,10 @@ msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "当前提供商没有这个模型"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "当前模型的阈值最低为 {minTokens} tokens，输入 auto 恢复默认值。"
 msgstr ""
 
 #: src/app/terminal/TerminalPane.tsx
@@ -1034,6 +1045,10 @@ msgstr ""
 msgid "编辑目标"
 msgstr ""
 
+#: src/app/terminal/useConversationCommands.ts
+msgid "自动压缩阈值"
+msgstr ""
+
 #. placeholder {0}: compactTokens(usage.size)
 #: src/app/terminal/ConversationQueries.tsx
 msgid "自动压缩阈值：{0} tokens"
@@ -1049,6 +1064,10 @@ msgstr ""
 
 #: src/app/terminal/terminal-external-intents.ts
 msgid "设备授权码"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "设置自动压缩阈值"
 msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
@@ -1073,6 +1092,10 @@ msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
+msgstr ""
+
+#: src/app/terminal/useConversationCommands.ts
+msgid "请输入 auto 或至少 {minTokens} tokens"
 msgstr ""
 
 #: src/app/terminal/useNativeQueue.tsx

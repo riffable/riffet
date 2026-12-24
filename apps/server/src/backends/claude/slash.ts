@@ -84,6 +84,8 @@ export function parseClaudeCommands(value: unknown): NativeSlashItem[] {
     items.push({
       name,
       kind: source || name.includes(':') ? 'skill' : 'command',
+      // Only advertise the setting when this CLI listed the built-in. A file with the same name is a skill.
+      ...(!source && name === 'autocompact' ? { autoCompact: { minTokens: 100_000 } } : {}),
       ...(description ? { description } : {}),
       ...(hint ? { hint } : {}),
     });

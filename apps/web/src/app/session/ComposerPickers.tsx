@@ -2,7 +2,7 @@ import { memo, useState, type ReactNode } from 'react';
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconCompress, IconTriangleAlert } from '@/components/icons';
+import { IconCompress, IconSettings2, IconTriangleAlert } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -11,6 +11,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Tip } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { modeDescriptionOf, modeIconOf } from './ApprovalPicker';
+import type { ComposerProps } from './composerTypes';
 import type { Choice, ContextUsage } from './model';
 
 export const compactTokens = (value: number) => value >= 1000 ? `${(value / 1000).toFixed(value >= 10_000 ? 0 : 1)}k` : String(Math.round(value));
@@ -42,11 +43,9 @@ function formatContextShare(tokens: number, base: number): string {
   return tokens > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`;
 }
 
-interface ContextMeterProps {
+export type CompressionActions = Pick<ComposerProps, 'onCompact' | 'onAutoCompact' | 'compacting' | 'compactDisabled' | 'autoCompactDisabled'>;
+interface ContextMeterProps extends CompressionActions {
   usage: ContextUsage;
-  onCompact?: () => Promise<boolean> | boolean;
-  compacting?: boolean;
-  compactDisabled?: boolean;
 }
 
 function contextGauge(usage: ContextUsage) {
@@ -93,23 +92,17 @@ export const ContextMeter = memo(function ContextMeter(props: ContextMeterProps)
           (event.currentTarget as HTMLElement).focus({ preventScroll: true });
         }}
       >
-        <ContextUsageDetails {...props} title={title} onCompacted={() => setOpen(false)} />
+        <ContextUsageDetails {...props} title={title} onClose={() => setOpen(false)} />
       </PopoverContent>
     </Popover>
   );
 });
 
-export function ContextUsageDetails({ usage, title, onCompact, compacting, compactDisabled, onCompacted }: ContextMeterProps & {
-  title?: string;
-  onCompacted?: () => void;
+export function ContextActions({ usage, onCompact, onAutoCompact, compacting, compactDisabled, autoCompactDisabled, onClose }: ContextMeterProps & {
+  onClose?: () => void;
 }) {
   const [submitting, setSubmitting] = useState(false);
-  const { ratio, percent, color } = contextGauge(usage);
-  const parts = usage.breakdown?.filter((item) => item.tokens > 0) ?? [];
-  const breakdownTotal = parts.reduce((total, item) => total + item.tokens, 0);
-  const breakdownBase = usage.breakdownEstimated
-    ? Math.max(1, breakdownTotal)
-    : Math.max(1, usage.size, usage.used, breakdownTotal);
+  if (!onCompact && !onAutoCompact) return null;
   const compactBusy = compacting || submitting;
   const compactBlocked = compactDisabled || usage.used <= 0;
   const handleCompact = async () => {
@@ -117,11 +110,42 @@ export function ContextUsageDetails({ usage, title, onCompact, compacting, compa
     setSubmitting(true);
     try {
       const ok = await onCompact();
-      if (ok) onCompacted?.();
+      if (ok) onClose?.();
     } finally {
       setSubmitting(false);
     }
   };
+  const actionClass = 'h-7 justify-start px-1.5 font-normal text-fg-2 hover:text-fg no-hover:min-h-11';
+  return (
+    <div className="mt-2.5 border-t border-line pt-1.5">
+      <div className="-mx-1.5 -mb-1 flex flex-col">
+        {onCompact && (
+          <Button size="xs" variant="ghost" className={actionClass} busy={compactBusy} disabled={!compactBusy && compactBlocked} onClick={() => void handleCompact()}>
+            <IconCompress className="size-3.5 text-fg-3" />
+            <Trans>压缩上下文</Trans>
+          </Button>
+        )}
+        {onAutoCompact && (
+          <Button size="xs" variant="ghost" className={actionClass} disabled={compactBusy || autoCompactDisabled} onClick={() => { onClose?.(); onAutoCompact(); }}>
+            <IconSettings2 className="size-3.5 text-fg-3" />
+            <Trans>设置自动压缩阈值…</Trans>
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function ContextUsageDetails({ usage, title, ...actions }: ContextMeterProps & {
+  title?: string;
+  onClose?: () => void;
+}) {
+  const { ratio, percent, color } = contextGauge(usage);
+  const parts = usage.breakdown?.filter((item) => item.tokens > 0) ?? [];
+  const breakdownTotal = parts.reduce((total, item) => total + item.tokens, 0);
+  const breakdownBase = usage.breakdownEstimated
+    ? Math.max(1, breakdownTotal)
+    : Math.max(1, usage.size, usage.used, breakdownTotal);
   return (
     <>
       <div className="flex items-baseline justify-between text-sm">
@@ -147,23 +171,7 @@ export function ContextUsageDetails({ usage, title, onCompact, compacting, compa
         </ul>
       )}
       {usage.cost && <div className="mt-2 text-xs text-fg-3"><Trans>费用 {usage.cost.currency} {usage.cost.amount.toFixed(2)}</Trans></div>}
-      {onCompact && (
-        <div className="mt-2.5 border-t border-line pt-1.5">
-          <div className="-mx-1.5 -mb-1 flex">
-            <Button
-              size="xs"
-              variant="ghost"
-              className="h-7 flex-1 justify-start px-1.5 font-normal text-fg-2 hover:text-fg no-hover:min-h-11"
-              busy={compactBusy}
-              disabled={!compactBusy && compactBlocked}
-              onClick={() => void handleCompact()}
-            >
-              <IconCompress className="size-3.5 text-fg-3" />
-              <Trans>压缩上下文</Trans>
-            </Button>
-          </div>
-        </div>
-      )}
+      <ContextActions usage={usage} {...actions} />
     </>
   );
 }
@@ -222,9 +230,6 @@ export function ComposerMobileSettings({
   settingsSummary,
   mobileSettingsPrefix,
   usage,
-  onCompact,
-  compacting,
-  compactDisabled,
   toolbar,
   toolsPicker,
   startPickers,
@@ -234,6 +239,7 @@ export function ComposerMobileSettings({
   hasMobileSettings,
   modelLeadsRow,
   fullscreenToggle,
+  ...compression
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -250,9 +256,6 @@ export function ComposerMobileSettings({
   settingsSummary: string;
   mobileSettingsPrefix?: ReactNode;
   usage?: ContextUsage;
-  onCompact?: () => Promise<boolean> | boolean;
-  compacting?: boolean;
-  compactDisabled?: boolean;
   toolbar?: ReactNode;
   toolsPicker?: ReactNode;
   startPickers?: ReactNode;
@@ -262,7 +265,7 @@ export function ComposerMobileSettings({
   hasMobileSettings: boolean;
   modelLeadsRow: boolean;
   fullscreenToggle: ReactNode;
-}) {
+} & CompressionActions) {
   const { t } = useLingui();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -275,7 +278,7 @@ export function ComposerMobileSettings({
         {!modelLeadsRow && fullscreenToggle}
       </div>
       {hasMobileSettings && <>
-        {isMobile && usage && !compact && !holdInFooter && <ContextMeter usage={usage} onCompact={onCompact} compacting={compacting} compactDisabled={compactDisabled} />}
+        {isMobile && usage && !compact && !holdInFooter && <ContextMeter usage={usage} {...compression} />}
         <DialogTrigger asChild>
           <button type="button" aria-label={t`发送设置`} aria-description={modelsIssue || modelsWarning || undefined} aria-busy={modelsLoading || undefined} disabled={disabled} className={cn('inline-flex h-11 min-w-0 max-w-none flex-1 items-center gap-1 rounded-full px-2 text-sm font-medium text-fg-2 outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:hidden md:flex-initial', modelsIssue ? 'text-danger' : modelsWarning && 'text-warning', compact || holdInFooter ? 'hidden' : toggleEntrance)}>
             {mobileSettingsPrefix}

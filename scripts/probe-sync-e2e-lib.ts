@@ -240,8 +240,16 @@ export function answerChecks(lane: SyncLane, stream: LaneStream, final: Timeline
   const missing: string[] = [];
   for (const turn of outline.filter(item => item.status === 'completed')) {
     // A planning turn can end on its proposed plan alone (Codex, TraeX): that plan is its answer.
-    const answers = final.rows.filter(row => row.turn === turn.turn && (row.kind === 'assistant' || (row.kind === 'tool' && row.event.data.kind === 'plan')));
-    const last = answers.sort((a, b) => a.pos - b.pos).at(-1);
+    const rows = final.rows.filter(row => row.turn === turn.turn);
+    const answers = rows.filter(row => row.kind === 'assistant' || (row.kind === 'tool' && row.event.data.kind === 'plan'));
+    // A local command can end with its own receipt. Check that exact row on the live stream too.
+    const last = answers.sort((a, b) => a.pos - b.pos).at(-1) ?? rows.findLast(row => {
+      if (row.kind !== 'activity' || row.activity.kind !== 'local_command' || row.activity.status !== 'completed') return false;
+      const command = row.activity.command;
+      if (!command?.name) return false;
+      const invocation = command.args ? `/${command.name} ${command.args}` : `/${command.name}`;
+      return rows.some(input => input.kind === 'user' && input.text.trim() === invocation);
+    });
     if (!last) { missing.push(`${turn.turnId}: no answer row`); continue; }
     const delivered = live.get(last.key);
     if (!delivered || delivered.seq !== last.seq) missing.push(`${turn.turnId}: ${last.key} live seq ${delivered?.seq ?? 'none'}, server ${last.seq}`);

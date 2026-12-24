@@ -47,5 +47,6 @@
 | 跨 Agent 对话规则可编辑，规则在上下文压缩后重新注入 | done | web | todo | todo | `apps/web/src/app/settings/ConversationRulesSection.tsx` | 2026-12-21 |
 | 收藏标记分享为排版图片（摘录节选与自适应尺寸） | done | done | todo | todo | `apps/web/src/app/marks/ShareImage.tsx` | 2026-12-21 |
 | IM 机器人按机器人与会话规则把消息交给 Agent 或成员，并回读该会话 | done | web | todo | todo | `apps/web/src/app/settings/channels/ChatRules.tsx` | 2026-12-21 |
+| 上下文用量圆环与无参命令设置自动压缩阈值 | done | todo | todo | todo | `apps/web/src/app/session/ComposerPickers.tsx` | 2026-12-24 |
 | 斜杠命令的结构化结果卡片（`/context` 用量分类、`/cost` 成本）在会话内联展示 | done | done | todo | todo | `apps/web/src/app/session/CommandResults.tsx` | 2026-12-21 |
 | 新建会话的项目列表把同一主项目的 worktree 折叠在主项目下 | done | done | todo | todo | `apps/web/src/lib/project-family.ts` | 2026-12-21 |

@@ -3208,6 +3208,10 @@ msgstr "Devices"
 msgid "设置"
 msgstr "Settings"
 
+#: src/app/session/ComposerPickers.tsx
+msgid "设置自动压缩阈值…"
+msgstr "Set automatic compaction threshold…"
+
 #: src/app/session/useSessionReturn.ts
 msgid "设计规范"
 msgstr "Design system"

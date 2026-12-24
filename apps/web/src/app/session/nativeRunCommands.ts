@@ -225,7 +225,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     if (tracking.sessionId === session.id) updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, uncertainEntry.body, uncertainEntry.createdAt, true, uncertainEntry)));
   }, [session, store, tracking]);
 
-  const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision = session.configRevision ?? 0) => {
+  const submitPrompt = useCallback(async (text: string, attachments: Attachment[], references: PromptContextReference[], steerTarget?: NativeTurnTarget & { ownerRunId?: string }, sourceRun?: Run, onStored?: (commandId: string) => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision = session.configRevision ?? 0) => {
     const prompt = text.trim();
     if (!prompt || tracking.sendInFlight || stopInProgress() || store.get().runs.some((run) => runAllows(run, 'retry')) || tracking.sessionId !== session.id) return false;
     const offline = isOfflineNow();
@@ -251,7 +251,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     store.set({ sending: true });
     updateRuns(store, tracking, (current) => mergeRun(current, optimisticRun(session, body, entry.createdAt, false, entry)));
     try {
-      if (onStored && !onStored()) throw new HttpError(409, i18n._(msg`草稿无法保存到浏览器，刷新后会丢失`), 'CLIENT_DRAFT_NOT_PERSISTED');
+      if (onStored && !onStored(body.commandId)) throw new HttpError(409, i18n._(msg`草稿无法保存到浏览器，刷新后会丢失`), 'CLIENT_DRAFT_NOT_PERSISTED');
       // Keep the draft/outbox handoff synchronous even when the appearance
       // channel needs to open a new connection before the POST.
       const connection = requestWorkbenchConnection && await requestWorkbenchConnection();
@@ -319,7 +319,7 @@ export function useNativeRunCommands({ session, store, tracking, latest, control
     return () => { active = false; window.removeEventListener('storage', changed); };
   }, [session.id, store, tracking]);
 
-  const send = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: () => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision?: number) => submitPrompt(text, attachments, references, undefined, undefined, onStored, requestWorkbenchConnection, expectedConfigRevision), [submitPrompt]);
+  const send = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: (commandId: string) => boolean, requestWorkbenchConnection?: RequestWorkbenchConnection, expectedConfigRevision?: number) => submitPrompt(text, attachments, references, undefined, undefined, onStored, requestWorkbenchConnection, expectedConfigRevision), [submitPrompt]);
 
   const steer = useCallback((text: string, attachments: Attachment[], references: PromptContextReference[], onStored?: () => boolean) => {
     const target = store.get().status.activeTurn;

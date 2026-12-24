@@ -3208,6 +3208,10 @@ msgstr ""
 msgid "设置"
 msgstr ""
 
+#: src/app/session/ComposerPickers.tsx
+msgid "设置自动压缩阈值…"
+msgstr ""
+
 #: src/app/session/useSessionReturn.ts
 msgid "设计规范"
 msgstr ""

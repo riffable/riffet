@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Web, set the automatic compaction threshold from the context meter or with `/autocompact 900k` in supported Claude Code sessions. Command output appears in the conversation.
 - On Android, an Agent can recheck a control or list before a single tap or scroll. If the target changes, the phone stops.
 - On Android, an Agent can check that a field is still empty before tapping a button.
 - On Android, Agents can wait for a specific value to change. They can also check a screen region for changes before tapping or dragging, even when the app exposes no control labels.
@@ -15,6 +16,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Queued slash commands no longer open the Web terminal before they run.
 - Sign in to the server hosting a conversation to add linked machines, even if you started it from another server. Requests forwarded over a link can no longer grant access to new machines.
 - Android screen control is less likely to stop when a menu closes just before the next screen appears.
 - Android now requires a fresh screen observation after reconnecting and stops a conditional send if the draft changed during confirmation.

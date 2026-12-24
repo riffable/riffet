@@ -368,7 +368,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   useWakeLock(working);
   const nativeConfigLocked = native.sending || native.hasUncertainSubmission || nativeRunInProgress;
   const interrupting = native.interrupting;
-  const { drawer, setDrawer, openDrawer, closeDrawer } = useTerminalDrawer({ unknownAttention, supportsTerminal, interrupting, recognizedId: recognizedInteraction ? interaction?.id : undefined });
+  const { drawer, openDrawer, closeDrawer, showOnDelivery } = useTerminalDrawer({ runs: native.runs, unknownAttention, supportsTerminal, interrupting, recognizedId: recognizedInteraction ? interaction?.id : undefined });
 
   const timeline = native.timeline;
   const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline, workingMetrics } = useSessionTranscript(native, { working, busy, compacting, root, goal: session.goal, activeSince: session.activeSince });
@@ -570,15 +570,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   latest.current = { switchNativeView };
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
   const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
-    session, sessionId: session.id, native, submitIntent, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, supportsNewTopic, transcriptScrollRef, setDrawer, recipientAlive,
+    session, sessionId: session.id, native, submitIntent, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, supportsNewTopic, transcriptScrollRef, showOnDelivery, recipientAlive,
     retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
     roomSend: roomEnabled && !archived && !held ? room.send : undefined,
   });
-  const compactDisabled = archived || held || starting || sendingInitial || switchingConfig || switchingModel
-    || working || compacting || Boolean(interaction)
-    || !native.connected || Boolean(connectionState && connectionState !== 'connected')
-    || native.sending || native.interrupting || native.hasUnknownSubmission;
   const { dock, aboveOverlay, queueShown, sendLater } = useNativeQueueDock({
     session, native, queuedRuns, starting, switching: switchingConfig || switchingModel, goal, todoEntries, working, serverOffline,
     sendDisabledReason: serverAvailability.sendDisabledReason, assistant, planInAside: layout.plan === 'aside', memberRuns, blockageNotice: held ? undefined : blockageNotice, waitingForConfig, configWaitRunId,
@@ -606,7 +602,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     return native.send(...args);
   }, [native]);
   const conversationCommands = useConversationCommands({
-    session, selection, capabilities: backendCapabilities, provider,
+    session, selection, capabilities: backendCapabilities, provider, refreshSlash: slash.refresh,
     catalog, working, assistantMain, canFork: !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
     openQuery: name => { changeView('chat'); setDialog({ name, scope: queryScope }); requestAnimationFrame(() => transcriptScrollRef.current?.followSent()); },
     openTerminal: supportsTerminal && (terminalLive || !reopenDisabled) ? () => { changeView('chat'); openTerminal(); } : undefined,
@@ -647,8 +643,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
     imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
   });
-  const compression = !archived && !held && provider.compact ? { onCompact: compactContext, compacting, compactDisabled: compactDisabled || serverOffline } : undefined;
   const submitDisabled = serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission;
+  const autoCompactDisabled = submitDisabled || Boolean(interaction) || !native.connected || Boolean(connectionState && connectionState !== 'connected');
+  const compression = !archived && !held && (provider.compact || provider.autoCompact) ? {
+    onCompact: provider.compact ? compactContext : undefined, onAutoCompact: conversationCommands.editAutoCompact,
+    compacting, compactDisabled: autoCompactDisabled || working, autoCompactDisabled,
+  } : undefined;
   const original = query && provider.commands.get(query.name);
   const dialogs = (
     <>
@@ -973,7 +973,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           {/* With a terminal the header's pill opens it; a phone's header pill is not a button. */}
           <FeedbackNotice scope={feedbackScope} tone="warning" className="mt-5"
             message={unknownAttention && supportsTerminal && mobileViewport && t`${backendLabel} 正在等待操作。` + t`请打开终端继续。`}
-            action={() => supportsTerminal && !drawer ? <Button size="xs" variant="secondary" onClick={() => setDrawer(true)}><Trans>打开终端</Trans></Button> : undefined} />
+            action={() => supportsTerminal && !drawer ? <Button size="xs" variant="secondary" onClick={openDrawer}><Trans>打开终端</Trans></Button> : undefined} />
           {query && (
             <ConversationQueryCard
               key={`${query.scope}:${query.name}`}

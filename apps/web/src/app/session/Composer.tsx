@@ -631,7 +631,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
    */
   const effectivePickersDisabled = Boolean(props.pickersDisabled || serverOffline);
   const effectivePickersBlockedReason = serverOffline ? server.actionDisabledReason : props.pickersBlockedReason;
-  const effectiveCompactDisabled = Boolean(props.compactDisabled || serverOffline);
+  const compression = {
+    onCompact: props.onCompact, onAutoCompact: props.onAutoCompact, compacting: props.compacting,
+    compactDisabled: Boolean(props.compactDisabled || serverOffline),
+    autoCompactDisabled: Boolean(props.autoCompactDisabled || serverOffline),
+  };
   const effectiveStopDisabled = Boolean(props.stopDisabled || serverOffline);
   const modelLeadsRow = !isMobile && Boolean(props.modelLeading);
   const renderModelPicker = () => (!isMobile && props.modelTrigger) ? props.modelTrigger : props.onModelChange ? (
@@ -915,9 +919,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               settingsSummary={settingsSummary}
               mobileSettingsPrefix={props.mobileSettingsPrefix}
               usage={usage}
-              onCompact={props.onCompact}
-              compacting={props.compacting}
-              compactDisabled={effectiveCompactDisabled}
+              {...compression}
               toolbar={toolbar}
               toolsPicker={props.toolsPicker}
               startPickers={props.startPickers}
@@ -939,7 +941,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               stranded from the model while the send button sat right against it.
             */}
             <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1 md:flex-nowrap">
-              {!isMobile && usage && <span className="hidden md:inline-flex"><ContextMeter usage={usage} onCompact={props.onCompact} compacting={props.compacting} compactDisabled={effectiveCompactDisabled} /></span>}
+              {!isMobile && usage && <span className="hidden md:inline-flex"><ContextMeter usage={usage} {...compression} /></span>}
               {!isMobile && props.startPickers && <span className="hidden min-w-0 md:inline-flex">{props.startPickers}</span>}
               {!isMobile && !modelLeadsRow && hasDesktopModelPicker && <span className="hidden min-w-0 md:inline-flex">{renderModelPicker()}</span>}
               {!isMobile && props.endPickers && <span className="hidden min-w-0 md:inline-flex">{props.endPickers}</span>}

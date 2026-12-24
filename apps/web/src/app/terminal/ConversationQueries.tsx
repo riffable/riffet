@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import type { LoadedExtensions, NativeContextCommandResult, Session } from '@contracts';
-import { IconActivity, IconCompress, IconGauge, IconInfo, IconTerminal, IconX } from '@/components/icons';
+import { IconActivity, IconGauge, IconInfo, IconTerminal, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { EmptyState, Spinner } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -14,7 +14,7 @@ import { serverOfObject } from '@/lib/server-routing';
 import { useListWindow } from '@/lib/use-list-window';
 import { errorMessage } from '@/lib/utils';
 import { ContextUsageGrid } from '../session/CommandResults';
-import { compactTokens, ContextUsageDetails } from '../session/ComposerPickers';
+import { compactTokens, ContextActions, ContextUsageDetails, type CompressionActions } from '../session/ComposerPickers';
 import type { ContextUsage, SlashCommand } from '../session/model';
 import type { useSlashCatalog } from '../session/useSlashCatalog';
 import { formatFetchedLabel, ProviderUsage } from '../settings/ProviderUsage';
@@ -24,7 +24,7 @@ interface QueryProps {
   menu: SlashCommand[];
   slash: ReturnType<typeof useSlashCatalog>;
   usage?: ContextUsage;
-  compression?: Pick<ComponentProps<typeof ContextUsageDetails>, 'onCompact' | 'compacting' | 'compactDisabled'>;
+  compression?: CompressionActions;
   backendLabel?: string;
   cwd?: string;
   close: () => void;
@@ -55,23 +55,10 @@ function toContextCommandReport(usage: ContextUsage, model?: string): NativeCont
 
 function Context({ session, usage, compression, close }: QueryProps) {
   const { t } = useLingui();
-  const [submitting, setSubmitting] = useState(false);
   if (!usage) return <EmptyState title={t`暂无上下文用量`} />;
   const hasBreakdown = (usage.breakdown?.filter((item) => item.tokens > 0).length ?? 0) > 0;
-  if (!hasBreakdown) return <ContextUsageDetails usage={usage} {...compression} onCompacted={close} />;
+  if (!hasBreakdown) return <ContextUsageDetails usage={usage} {...compression} onClose={close} />;
   const report = toContextCommandReport(usage, session.model);
-  const compactBusy = Boolean(compression?.compacting || submitting);
-  const compactBlocked = Boolean(compression?.compactDisabled || usage.used <= 0);
-  const handleCompact = async () => {
-    if (!compression?.onCompact || compactBusy || compactBlocked) return;
-    setSubmitting(true);
-    try {
-      const ok = await compression.onCompact();
-      if (ok) close();
-    } finally {
-      setSubmitting(false);
-    }
-  };
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs tabular-nums text-fg-3">
@@ -86,20 +73,7 @@ function Context({ session, usage, compression, close }: QueryProps) {
           <Trans>自动压缩阈值：{compactTokens(usage.size)} tokens</Trans>
         </div>
       )}
-      {compression?.onCompact && (
-        <div className="border-t border-line pt-2">
-          <Button
-            size="xs"
-            variant="ghost"
-            busy={compactBusy}
-            disabled={!compactBusy && compactBlocked}
-            onClick={() => void handleCompact()}
-          >
-            <IconCompress className="size-3.5 text-fg-3" />
-            <Trans>压缩上下文</Trans>
-          </Button>
-        </div>
-      )}
+      <ContextActions usage={usage} {...compression} onClose={close} />
     </div>
   );
 }

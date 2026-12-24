@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Run } from '@contracts';
+import { takeTerminalResult } from '../session/delivery';
 
 /** How long an uninterpretable attention state must hold before the terminal drawer opens itself. */
 const AUTO_OPEN_TERMINAL_DELAY_MS = 700;
@@ -16,7 +18,8 @@ const AUTO_OPEN_TERMINAL_DELAY_MS = 700;
  * way to reach it, so after the first time the header's pill (on a phone, the banner's button) carries it. A heuristic that
  * can fire repeatedly will eventually flap, however long its delay.
  */
-export function useTerminalDrawer({ unknownAttention, supportsTerminal, interrupting, recognizedId }: {
+export function useTerminalDrawer({ runs, unknownAttention, supportsTerminal, interrupting, recognizedId }: {
+  runs: readonly Run[];
   unknownAttention: boolean;
   supportsTerminal: boolean;
   interrupting: boolean;
@@ -34,12 +37,12 @@ export function useTerminalDrawer({ unknownAttention, supportsTerminal, interrup
       if (previous && autoOpened.current) { autoOpened.current = false; setDrawer(false); }
       return;
     }
-    if (previous || interrupting || autoOpenSpent.current) return;
+    if (previous || drawer || interrupting || autoOpenSpent.current) return;
     // The timer lives in the effect scope only for the transition into the state; a change of the
     // pending interaction must not cancel it, so it is not part of this effect's dependencies.
     const timer = window.setTimeout(() => { autoOpenSpent.current = true; autoOpened.current = true; setDrawer(true); }, AUTO_OPEN_TERMINAL_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [unknownAttention, supportsTerminal, interrupting]);
+  }, [unknownAttention, supportsTerminal, interrupting, drawer]);
   useEffect(() => {
     if (!recognizedId) return;
     autoOpened.current = false;
@@ -48,5 +51,15 @@ export function useTerminalDrawer({ unknownAttention, supportsTerminal, interrup
   /** The reader opened or closed it: an attention state ending no longer closes it on their behalf. */
   const openDrawer = useCallback(() => { autoOpened.current = false; setDrawer(true); }, []);
   const closeDrawer = useCallback(() => { autoOpened.current = false; setDrawer(false); }, []);
-  return { drawer, setDrawer, openDrawer, closeDrawer };
+
+  // A terminal result belongs to the tab that requested it. The outbox publishes its
+  // command id before POST, so a stream receipt that beats the HTTP response still opens it once.
+  const requested = useRef(new Set<string>());
+  const showOnDelivery = useCallback((commandId: string) => { requested.current.add(commandId); }, []);
+  useEffect(() => {
+    // Stop and send-now receipts travel in separate frames. Keep the request until the stop settles.
+    if (interrupting && !recognizedId) return;
+    if (takeTerminalResult(requested.current, runs) && supportsTerminal && !recognizedId) openDrawer();
+  }, [runs, supportsTerminal, recognizedId, interrupting, openDrawer]);
+  return { drawer, openDrawer, closeDrawer, showOnDelivery };
 }
