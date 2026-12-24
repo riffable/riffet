@@ -5,7 +5,7 @@ import type {
   SessionOutputsSummary, FileHistorySettings, SyncLane, GitDeliveryMerge, WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction, WorkflowEvent, WorkflowWorktreeEntry, WorkflowWorktreeCleanupResult,
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
-  AgentMember, AgentMemberCreate, AgentMemberList, LinkedTeamMember, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
+  AgentMember, AgentMemberCreate, AgentMemberList, LinkedTeamMember, MemberExportPreview, MemberExportRequest, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
   AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, MemberMemoryChangeDetail, MemberMemoryEdit, MemberMemoryStatus, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
@@ -940,6 +940,7 @@ export const api = {
   undoTeamMemberMemoryRun: (id: string, runId: string, revision: string) =>
     request<AssistantMemory>(`/api/team/members/${encodeURIComponent(id)}/memory/runs/${encodeURIComponent(runId)}/undo`, json('POST', { revision })),
   /** Member packages (docs/MEMBER-PACKAGES.md): the file travels as base64 in JSON. */
+  previewMemberExport: (id: string, signal: AbortSignal) => request<MemberExportPreview>(`/api/team/members/${encodeURIComponent(id)}/export/preview`, { method: 'POST', signal }),
   previewMemberImport: (pkg: string) => request<MemberImportPreview>('/api/team/import/preview', json('POST', { package: pkg })),
   importMember: (body: MemberImportRequest) => request<MemberImportResult>('/api/team/import', json('POST', body)),
   forgetTeamMemberMemory: (id: string, name: string) => request<void>(`/api/team/members/${encodeURIComponent(id)}/memory/${encodeURIComponent(name)}`, { method: 'DELETE' }),
@@ -1055,8 +1056,8 @@ export async function exportStats(query: string, format: 'csv' | 'json'): Promis
 }
 
 /** `POST /api/team/members/:id/export`: downloads the `.riffet-member` file; the result is how many credentials its memory lost. */
-export async function exportTeamMember(id: string, memory: string[]): Promise<{ redactions: number }> {
-  const response = await requestResponse(`/api/team/members/${encodeURIComponent(id)}/export`, json('POST', { memory }));
+export async function exportTeamMember(id: string, body: Required<MemberExportRequest>): Promise<{ redactions: number }> {
+  const response = await requestResponse(`/api/team/members/${encodeURIComponent(id)}/export`, json('POST', body));
   const blob = await response.blob();
   const disposition = response.headers.get('content-disposition') ?? '';
   const encoded = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1];

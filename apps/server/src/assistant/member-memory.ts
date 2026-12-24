@@ -13,6 +13,7 @@ import {
   type Project,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+import { assistantMemoryFiles } from './home.js';
 import { isPrivateMemberInteractiveSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import {
@@ -53,6 +54,14 @@ const MAX = limits.memoryEditChars;
 const scopeOf = (project: Project) => (project.system ? undefined : project.id);
 const keyOf = (entry: { name: string; projectId?: string }) => topicKey(entry.name, entry.projectId);
 const optional = (value: string | null) => value ?? undefined;
+
+// Restoring Markdown alone must not reinstate a topic the owner forgot.
+function visibleTopics<T extends { name: string; projectId?: string }>(entries: T[], topics: Map<string, Topic>): T[] {
+  return entries.filter((entry) => {
+    const topic = topics.get(keyOf(entry));
+    return !topic || topic.hash;
+  });
+}
 
 function validateText(text: unknown): asserts text is string {
   if (typeof text !== 'string' || !text.trim() || Buffer.from(text).toString() !== text || text.includes('\0') || text.length > MAX)
@@ -209,13 +218,17 @@ export class MemberMemoryService {
       if (topic?.hash === digest(entry.text)) Object.assign(entry, { sources: this.sources(id, topic.sources), inferred: topic.inferred });
     }
     entries.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
-    return entries.filter((entry) => !topics.has(keyOf(entry)) || topics.get(keyOf(entry))!.hash);
+    return visibleTopics(entries, topics);
+  }
+
+  exportFiles(id: string) {
+    const files = assistantMemoryFiles(this.team.memberDir(id)) ?? [];
+    return visibleTopics(files, this.topics(id));
   }
 
   legacy(id: string): AssistantMemory {
     const current = this.team.memory(id);
-    const topics = this.topics(id);
-    current.entries = current.entries.filter((entry) => !topics.has(keyOf(entry)) || topics.get(keyOf(entry))!.hash);
+    current.entries = visibleTopics(current.entries, this.topics(id));
     if (current.index && !currentIndex(this.store, id, this.file(id, { name: indexName }))) current.index = '';
     return current;
   }

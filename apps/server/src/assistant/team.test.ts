@@ -214,6 +214,15 @@ describe('team members (docs/TEAM.md)', () => {
     expect((await call('DELETE', '/api/team/members/' + member.id + '/memory/a.md')).statusCode).toBe(204);
     expect(await readFile(index, 'utf8')).toContain('(data.md)');
     expect(await readFile(index, 'utf8')).not.toContain('(a.md)');
+    // A restored file and a stale selection must both respect the owner's deletion.
+    await writeFile(join(dir, save.name), save.text);
+    const url = '/api/team/members/' + member.id + '/export';
+    const inventory = await call('POST', url + '/preview');
+    expect(inventory.statusCode).toBe(200);
+    const names = inventory.json().items.map((item: { path: string }) => item.path);
+    expect(names).toContain('memory/data.md');
+    expect(names).not.toContain('memory/a.md');
+    expect((await call('POST', url, { include: [], memory: [save.name] })).statusCode).toBe(400);
   });
 
   it('launches a member in a shared chat without the owner profile and memory, and never shares its warm process', async () => {

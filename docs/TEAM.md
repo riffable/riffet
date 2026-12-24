@@ -290,7 +290,7 @@ Upgrades must be lossless, preserving all memories, conversations, and channel b
 | `GET/PUT/DELETE /api/team/packs[/:id]` | Manage shared team capability packs under `<stateDir>/team/packs/` |
 | `GET /api/team/runs/usage`, `GET /api/team/members/:id/runs/usage` | View 7-day background run usage for the whole team or one member |
 
-Endpoints for exporting a member to a file and importing on another server or user (`POST /api/team/members/:id/export`, `POST /api/team/import/preview`, `POST /api/team/import`) are documented in [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md).
+Endpoints for exporting a member to a file and importing on another server or user (`POST /api/team/members/:id/export/preview`, `POST /api/team/members/:id/export`, `POST /api/team/import/preview`, `POST /api/team/import`) are documented in [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md).
 
 ### 8.2 Resource budgets
 

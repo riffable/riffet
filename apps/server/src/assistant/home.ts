@@ -276,6 +276,22 @@ const MEMORY_FILE_CHARS = 20_000;
 const MEMORY_FILES = 200;
 const MEMORY_SCANNED = 2000;
 
+/** Shared with the export picker, which needs sizes but never the contents of unselected memories. */
+export function assistantMemoryFiles(cwd: string) {
+  const dir = join(cwd, MEMORY_DIR);
+  try {
+    if (!lstatSync(dir).isDirectory()) return;
+    return readdirSync(dir).filter(name => name.endsWith('.md') && name !== MEMORY_INDEX).slice(0, MEMORY_SCANNED)
+      .flatMap(name => {
+        try {
+          const stat = lstatSync(join(dir, name));
+          return stat.isFile() && stat.nlink === 1 ? [{ name, modifiedAt: stat.mtime.toISOString(), bytes: stat.size }] : [];
+        } catch { return []; }
+      })
+      .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, MEMORY_FILES);
+  } catch { return; }
+}
+
 /**
  * What the 助理 remembers, for its owner to read. The workspace file routes refuse the state directory, where
  * this lives, so its memory has a reader of its own: `USER.md`, the index, and the Markdown files beside the
@@ -301,15 +317,11 @@ export function readAssistantMemory(cwd: string, globalUserFile?: string): Assis
     finally { if (fd !== undefined) closeSync(fd); }
   };
   const dir = join(cwd, MEMORY_DIR);
-  let own = false;
-  try { own = lstatSync(dir).isDirectory(); } catch { /* no memory yet */ }
-  let names: string[] = [];
-  if (own) try { names = readdirSync(dir).filter(name => name.endsWith('.md') && name !== MEMORY_INDEX).slice(0, MEMORY_SCANNED); } catch { /* unreadable: nothing to show */ }
-  const entries = names.flatMap(name => { const modifiedAt = stamp(join(dir, name)); return modifiedAt ? [{ name, modifiedAt }] : []; })
-    .sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt)).slice(0, MEMORY_FILES)
+  const files = assistantMemoryFiles(cwd);
+  const entries = (files ?? [])
     .flatMap(({ name, modifiedAt }) => { const read = file(join(dir, name), modifiedAt); return read ? [{ name, ...read }] : []; });
   const profilePath = globalUserFile && existsSync(globalUserFile) ? globalUserFile : join(cwd, USER_FILE);
-  return { profile: file(profilePath)?.text ?? '', index: own ? file(join(dir, MEMORY_INDEX))?.text ?? '' : '', entries, ...(updatedAt ? { updatedAt } : {}) };
+  return { profile: file(profilePath)?.text ?? '', index: files ? file(join(dir, MEMORY_INDEX))?.text ?? '' : '', entries, ...(updatedAt ? { updatedAt } : {}) };
 }
 /** Where the 助理 leaves what it made for the owner: drafts, research, exports (docs/ASSISTANT.md §3.2). */
 export const FILES_DIR = 'files';

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
@@ -12,6 +12,8 @@ import {
   type AgentMemberCreate,
   type AgentMemberScope,
   type AgentMemberScopeKind,
+  type MemberExportItem,
+  type MemberExportPreview,
   type MemberExportRequest,
   type MemberImportPreview,
   type MemberImportRequest,
@@ -28,6 +30,7 @@ import { AppError } from '../errors.js';
 import { redactOutbound, redactionCount } from '../settings/outbound-redaction.js';
 import { SERVER_VERSION } from '../version.js';
 import { commitAssistantHome } from './home.js';
+import type { MemberMemoryService } from './member-memory.js';
 import { PLUGIN_PACK_MARKER, pluginPackMarker } from './plugin-packs.js';
 import type { AgentTeamService } from './team.js';
 
@@ -40,7 +43,7 @@ export const MEMBER_PACKAGE_EXTENSION = '.riffet-member';
 const MANIFEST = 'manifest.json';
 const MCP_FILE = '.mcp.json';
 const SETTINGS_FILE = '.claude/settings.json';
-const SKILLS_PREFIX = '.claude/skills/';
+const SKILLS_DIR = '.claude/skills';
 const MEMORY_FILE_BYTES = 1024 * 1024;
 const MAX_DEPTH = 8;
 const SECRET_KEY = /secret|token|password|passwd|credential|authorization|api[_-]?key|access[_-]?key|private[_-]?key/i;
@@ -177,27 +180,21 @@ function addFile(gathered: Gathered, path: string, data: Uint8Array): void {
   gathered.files.set(path, data);
 }
 
-/** Plain files under [base]/[relative]; links, devices and `.git` are skipped, never followed. */
-function walk(base: string, relative: string, depth = 0): string[] {
-  if (depth > MAX_DEPTH) return [];
-  const out: string[] = [];
-  let names: string[] = [];
-  try { names = readdirSync(join(base, relative)).sort(); } catch { return out; }
-  for (const name of names) {
-    if (name === '.git') continue;
-    const path = relative ? `${relative}/${name}` : name;
-    const info = lstatSync(join(base, path));
-    if (info.isDirectory()) out.push(...walk(base, path, depth + 1));
-    else if (info.isFile()) out.push(path);
-  }
-  return out;
-}
+const stat = (path: string) => {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  return info?.isFile() && info.nlink !== 1 ? undefined : info;
+};
 
-function readPlain(path: string): Buffer | undefined {
-  try {
-    const info = lstatSync(path);
-    return info.isFile() ? readFileSync(path) : undefined;
-  } catch { return undefined; }
+/** Inventory and export share the walk. Never descend through a link, including at a group root. */
+function* walk(dir: string, root: string, depth: number): Generator<{ path: string; bytes: number }> {
+  if (depth > MAX_DEPTH) return;
+  for (const name of readdirSync(join(dir, root)).sort()) {
+    if (name === '.git' || name.includes('\\')) continue;
+    const path = `${root}/${name}`;
+    const info = stat(join(dir, path));
+    if (info?.isDirectory()) yield* walk(dir, path, depth + 1);
+    else if (info?.isFile()) yield { path, bytes: info.size };
+  }
 }
 
 export interface MemberPackageExport {
@@ -208,50 +205,92 @@ export interface MemberPackageExport {
   redactions: number;
 }
 
-export function exportMemberPackage(team: AgentTeamService, memberId: string, request: MemberExportRequest = {}): MemberPackageExport {
+function readSource(path: string, bytes: number): Buffer {
+  if (bytes > TEAM_BUDGET.packageBytes) throw new AppError('PACKAGE_TOO_LARGE', 'A member file exceeds the package limit', 413);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const file = fstatSync(fd);
+    if (!file.isFile() || file.nlink !== 1 || file.size !== bytes) throw invalid('A member file changed during export');
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
+}
+
+/** The two places a pack declares MCP servers. Other pack files are carried verbatim. */
+function packFile(relative: string, path: string, raw: Uint8Array, holders: Placeholders): Uint8Array {
+  if (relative === MCP_FILE) {
+    const json = parseJson(raw, path);
+    scrubServers(json, path, holders);
+    return strToU8(`${JSON.stringify(json, null, 2)}\n`);
+  }
+  if (relative !== '.claude-plugin/plugin.json') return raw;
+  let json: unknown;
+  try { json = JSON.parse(strFromU8(raw)); } catch { return raw; }
+  if (!isObject(json) || !isObject(json.mcpServers)) return raw;
+  scrubServers({ mcpServers: json.mcpServers }, path, holders);
+  return strToU8(`${JSON.stringify(json, null, 2)}\n`);
+}
+
+interface ExportSource {
+  team: AgentTeamService;
+  memberMemory: MemberMemoryService;
+}
+
+/** Only server-enumerated paths are selectable. A preview gathers the base package and stats the options. */
+function gatherMemberPackage({ team, memberMemory }: ExportSource, memberId: string, request: MemberExportRequest, items?: MemberExportItem[]) {
   const member = team.get(memberId);
   const dir = team.memberDir(member.id);
+  if (!stat(dir)?.isDirectory()) throw invalid('Member directory is unavailable');
   const gathered: Gathered = { files: new Map(), bytes: 0 };
   const holders = new Placeholders();
   const plugins = new Set<string>();
+  const selected = request.include === undefined ? undefined : new Set(request.include);
+  const take = (path: string) => selected === undefined || selected.delete(path);
 
-  addFile(gathered, 'AGENTS.md', strToU8(team.instructions(member.id).text));
+  const instructions = join(dir, 'AGENTS.md');
+  const info = stat(instructions);
+  addFile(gathered, 'AGENTS.md', info?.isFile() ? readSource(instructions, info.size) : strToU8(''));
 
-  for (const file of [MCP_FILE, SETTINGS_FILE]) {
-    const raw = readPlain(join(dir, file));
-    if (!raw) continue;
+  const claude = stat(join(dir, '.claude'))?.isDirectory();
+  for (const file of claude ? [MCP_FILE, SETTINGS_FILE] : [MCP_FILE]) {
+    const source = join(dir, file);
+    const info = stat(source);
+    if (!info?.isFile()) continue;
+    items?.push({ kind: 'config', path: file, files: 1, bytes: info.size });
+    if (!take(file)) continue;
+    const raw = readSource(source, info.size);
     const json = file === SETTINGS_FILE ? carriedSettings(parseJson(raw, file)) : parseJson(raw, file);
     if (file === MCP_FILE) scrubServers(json, file, holders);
     else scrubMap((json as Json).env, file, '/env', holders);
     addFile(gathered, file, strToU8(`${JSON.stringify(json, null, 2)}\n`));
   }
 
-  for (const path of walk(dir, '.claude/skills')) addFile(gathered, path, readFileSync(join(dir, path)));
-
-  let packNames: string[] = [];
-  try { packNames = readdirSync(join(dir, 'packs')).filter(name => !name.startsWith('.')).sort(); } catch { /* no packs */ }
-  for (const name of packNames) {
-    const root = join(dir, 'packs', name);
-    if (!lstatSync(root).isDirectory()) continue;
-    const marker = pluginPackMarker(root);
-    if (marker) { plugins.add(marker.pluginId); continue; }
-    for (const relative of walk(root, '')) {
-      const path = `packs/${name}/${relative}`;
-      let data: Uint8Array = readFileSync(join(root, relative));
-      if (relative === MCP_FILE) {
-        const json = parseJson(data, path);
-        scrubServers(json, path, holders);
-        data = strToU8(`${JSON.stringify(json, null, 2)}\n`);
-      } else if (relative === '.claude-plugin/plugin.json') {
-        try {
-          const json = JSON.parse(strFromU8(data)) as unknown;
-          if (isObject(json) && isObject(json.mcpServers)) {
-            scrubServers({ mcpServers: json.mcpServers }, path, holders);
-            data = strToU8(`${JSON.stringify(json, null, 2)}\n`);
-          }
-        } catch { /* kept as it is: not JSON, so nothing to read as servers */ }
+  for (const kind of ['skill', 'pack'] as const) {
+    const base = kind === 'skill' ? SKILLS_DIR : 'packs';
+    if (kind === 'skill' && !claude) continue;
+    if (!stat(join(dir, base))?.isDirectory()) continue;
+    for (const name of readdirSync(join(dir, base)).sort()) {
+      if (name === '.git' || name.includes('\\') || (kind === 'pack' && name.startsWith('.'))) continue;
+      const root = `${base}/${name}`;
+      const source = join(dir, root);
+      if (!stat(source)?.isDirectory()) continue;
+      if (kind === 'pack' && stat(join(source, PLUGIN_PACK_MARKER))?.isFile()) {
+        const marker = pluginPackMarker(source);
+        if (marker) { plugins.add(marker.pluginId); continue; }
       }
-      addFile(gathered, path, data);
+      const include = take(root);
+      if (!items && !include) continue;
+      const item: MemberExportItem = { kind, path: root, files: 0, bytes: 0 };
+      for (const { path, bytes } of walk(dir, root, kind === 'skill' ? 1 : 0)) {
+        const relative = path.slice(root.length + 1);
+        if (kind === 'pack' && relative === PLUGIN_PACK_MARKER) continue;
+        item.files++;
+        item.bytes += bytes;
+        if (!include) continue;
+        const raw = readSource(join(dir, path), bytes);
+        addFile(gathered, path, kind === 'pack' ? packFile(relative, path, raw, holders) : raw);
+      }
+      if (item.files) items?.push(item);
+      else if (include && selected) throw invalid('The selected directory is empty');
     }
   }
 
@@ -259,25 +298,35 @@ export function exportMemberPackage(team: AgentTeamService, memberId: string, re
   if (member.avatar?.kind === 'emoji') avatar = { kind: 'emoji', value: member.avatar.value };
   else if (member.avatar?.kind === 'image') {
     const found = team.avatarFile(member.id);
-    const data = found ? readPlain(found.path) : undefined;
-    if (found && data) {
+    const info = found && stat(found.path);
+    if (found && info?.isFile()) {
       const file = `avatar${extname(found.path).toLowerCase()}`;
-      addFile(gathered, file, data);
-      avatar = { kind: 'image', file };
+      items?.push({ kind: 'avatar', path: file, files: 1, bytes: info.size });
+      if (take(file)) {
+        addFile(gathered, file, readSource(found.path, info.size));
+        avatar = { kind: 'image', file };
+      }
     }
   }
+  if (selected?.size) throw new AppError('INVALID_ARGUMENT', 'Unknown member export selection');
 
   const memory: MemberPackageManifest['memory'] = [];
   let redactions = 0;
-  for (const name of [...new Set(request.memory ?? [])]) {
-    if (typeof name !== 'string' || !/^[^/\\\0]+\.md$/.test(name) || name.startsWith('.')) throw new AppError('INVALID_ARGUMENT', 'memory lists file names inside memory/');
-    const data = readPlain(join(dir, 'memory', name));
-    if (!data || data.length > MEMORY_FILE_BYTES) throw new AppError('INVALID_ARGUMENT', `memory/${name} is missing or too large`);
-    const redacted = redactOutbound(data.toString('utf8'));
-    const count = redactionCount(redacted.hits);
-    redactions += count;
-    memory.push({ file: name, redactions: count });
-    addFile(gathered, `memory/${name}`, strToU8(redacted.text));
+  const chosen = new Set(request.memory);
+  if (items || chosen.size) {
+    for (const { name, bytes, modifiedAt } of memberMemory.exportFiles(member.id)) {
+      if (name.startsWith('.') || name.includes('\\')) continue;
+      const path = `memory/${name}`;
+      items?.push({ kind: 'memory', path, files: 1, bytes, modifiedAt });
+      if (!chosen.delete(name)) continue;
+      if (bytes > MEMORY_FILE_BYTES) throw new AppError('INVALID_ARGUMENT', `${path} is too large`);
+      const redacted = redactOutbound(readSource(join(dir, path), bytes).toString('utf8'));
+      const count = redactionCount(redacted.hits);
+      redactions += count;
+      memory.push({ file: name, redactions: count });
+      addFile(gathered, path, strToU8(redacted.text));
+    }
+    if (chosen.size) throw new AppError('INVALID_ARGUMENT', 'Unknown member memory selection');
   }
 
   const toolGroups = (member.toolGroups ?? []).filter(group => !group.startsWith('server:') && !group.startsWith('device:'));
@@ -311,7 +360,23 @@ export function exportMemberPackage(team: AgentTeamService, memberId: string, re
     },
   };
 
-  const entries: Record<string, Uint8Array> = { [MANIFEST]: strToU8(`${JSON.stringify(manifest, null, 2)}\n`) };
+  addFile(gathered, MANIFEST, strToU8(`${JSON.stringify(manifest, null, 2)}\n`));
+  return { gathered, manifest, redactions };
+}
+
+export function previewMemberExport(source: ExportSource, memberId: string): MemberExportPreview {
+  const items: MemberExportItem[] = [];
+  const { gathered, manifest } = gatherMemberPackage(source, memberId, { include: [] }, items);
+  return {
+    manifest, manifestBytes: gathered.files.get(MANIFEST)!.length,
+    instructionsBytes: gathered.files.get('AGENTS.md')!.length, memoryFileLimit: MEMORY_FILE_BYTES, items,
+  };
+}
+
+export function exportMemberPackage(source: ExportSource, memberId: string, request: MemberExportRequest = {}): MemberPackageExport {
+  const { gathered, manifest, redactions } = gatherMemberPackage(source, memberId, request);
+  const { member } = manifest;
+  const entries: Record<string, Uint8Array> = {};
   for (const [path, data] of [...gathered.files].sort(([a], [b]) => a.localeCompare(b))) entries[path] = data;
   const bytes = zipSync(entries, { level: 6 });
   if (bytes.length > TEAM_BUDGET.packageBytes) throw new AppError('PACKAGE_TOO_LARGE', `A member package is at most ${TEAM_BUDGET.packageBytes} bytes`, 413);
@@ -378,7 +443,7 @@ function accepted(path: string, avatarFile: string | undefined): boolean {
   if (segments.includes('.git')) return false;
   if (path === 'AGENTS.md' || path === MCP_FILE || path === SETTINGS_FILE || path === MANIFEST) return true;
   if (path === avatarFile && /^avatar\.(png|webp|jpg)$/.test(path)) return true;
-  if (path.startsWith(SKILLS_PREFIX)) return segments.length > 3;
+  if (path.startsWith(`${SKILLS_DIR}/`)) return segments.length > 3;
   if (segments[0] === 'packs') return segments.length > 2 && !segments[1]!.startsWith('.') && segments[2] !== PLUGIN_PACK_MARKER;
   if (segments[0] === 'memory') return segments.length === 2 && /^[^.][^\\\0]*\.md$/.test(segments[1]!);
   return false;

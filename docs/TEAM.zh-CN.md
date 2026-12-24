@@ -291,7 +291,7 @@ Mac：扩展的记忆管理归 M 类，在 Web 成员设置中使用。iOS 和 A
 | `GET/PUT/DELETE /api/team/packs[/:id]` | 管理 `<stateDir>/team/packs/` 下的团队共享能力包 |
 | `GET /api/team/runs/usage`、`GET /api/team/members/:id/runs/usage` | 查看团队汇总或单成员近 7 天后台运行用量 |
 
-成员导出为文件、在另一台服务器或另一个用户处导入的接口（`POST /api/team/members/:id/export`、`POST /api/team/import/preview`、`POST /api/team/import`）见 [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md)。
+成员导出为文件、在另一台服务器或另一个用户处导入的接口（`POST /api/team/members/:id/export/preview`、`POST /api/team/members/:id/export`、`POST /api/team/import/preview`、`POST /api/team/import`）见 [MEMBER-PACKAGES.md](MEMBER-PACKAGES.md)。
 
 ### 8.2 资源预算
 

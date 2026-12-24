@@ -1,11 +1,13 @@
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
+import { TEAM_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
+import { MemberMemoryService } from './member-memory.js';
 import { AgentTeamService } from './team.js';
-import { exportMemberPackage, importMemberPackage, previewMemberImport } from './member-package.js';
+import { exportMemberPackage, importMemberPackage, previewMemberExport, previewMemberImport } from './member-package.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -21,7 +23,7 @@ async function boot() {
     stateDir,
     isModelChat: id => id === 'chat',
   });
-  return { team, stateDir, context: { pluginToolGroupEnabled: () => false } };
+  return { team, memberMemory: new MemberMemoryService(store, team, stateDir), stateDir, context: { pluginToolGroupEnabled: () => false } };
 }
 
 describe('member packages', () => {
@@ -45,7 +47,7 @@ describe('member packages', () => {
     await writeFile(join(dir, 'memory', 'kept.md'), `note ${secret}\n`);
     await writeFile(join(dir, 'memory', 'private.md'), 'PRIVATE-MEMORY-MARKER\n');
 
-    const exported = exportMemberPackage(server.team, source.id, { memory: ['kept.md'] });
+    const exported = exportMemberPackage(server, source.id, { memory: ['kept.md'] });
     const bytes = exported.bytes;
     const entries = unzipSync(bytes);
     const everything = Object.values(entries).map(entry => strFromU8(entry)).join('\n');
@@ -73,6 +75,51 @@ describe('member packages', () => {
     const mcp = JSON.parse(await readFile(join(importedDir, '.mcp.json'), 'utf8'));
     expect(mcp.mcpServers.gh.env.GITHUB_TOKEN).toBe('mine-token-value');
     expect(await readFile(join(importedDir, 'packs', 'tools', '.mcp.json'), 'utf8')).toContain('${AUTHORIZATION}');
+  });
+
+  it('previews oversized skills without including them and only exports explicit selections', async () => {
+    const server = await boot();
+    const { team, context } = server;
+    const member = await team.create({ name: 'Helper', scope: { kind: 'personal' } }, { commit: false });
+    const dir = team.memberDir(member.id);
+    const skills = join(dir, '.claude', 'skills');
+    await mkdir(join(skills, 'large'), { recursive: true });
+    await mkdir(join(skills, 'small'), { recursive: true });
+    await writeFile(join(skills, 'large', 'asset'), Buffer.alloc(TEAM_BUDGET.packageBytes + 1));
+    await writeFile(join(skills, 'small', 'SKILL.md'), 'ok');
+    await symlink(join(skills, 'large'), join(skills, 'small', 'linked'), 'dir');
+    await writeFile(join(dir, '.mcp.json'), 'not JSON');
+    await writeFile(join(dir, 'memory', 'note.md'), 'private note');
+    await writeFile(join(dir, 'memory', 'other.md'), 'private');
+    await link(join(dir, 'memory', 'other.md'), join(skills, 'small', 'copy.md'));
+    const preview = previewMemberExport(server, member.id);
+    expect(preview.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: 'memory', path: 'memory/note.md' }),
+      { kind: 'skill', path: '.claude/skills/large', files: 1, bytes: TEAM_BUDGET.packageBytes + 1 },
+      { kind: 'skill', path: '.claude/skills/small', files: 1, bytes: 2 },
+    ]));
+    expect(JSON.stringify(preview)).not.toContain('private note');
+    const minimal = exportMemberPackage(server, member.id, { include: [] });
+    expect(Object.keys(unzipSync(minimal.bytes)).sort()).toEqual(['AGENTS.md', 'manifest.json']);
+    const { bytes } = exportMemberPackage(server, member.id, { include: ['.claude/skills/small'] });
+    expect(Object.keys(unzipSync(bytes)).sort()).toEqual(['.claude/skills/small/SKILL.md', 'AGENTS.md', 'manifest.json']);
+    expect(previewMemberImport(team, bytes, context).dropped).toEqual([]);
+    expect(() => exportMemberPackage(server, member.id, { include: ['../outside'] })).toThrowError(expect.objectContaining({ code: 'INVALID_ARGUMENT' }));
+    expect(() => exportMemberPackage(server, member.id, { include: ['.claude/skills/large'] })).toThrowError(expect.objectContaining({ code: 'PACKAGE_TOO_LARGE' }));
+  });
+
+  it('counts the manifest toward the same file limit as import', async () => {
+    const server = await boot();
+    const { team, context } = server;
+    const member = await team.create({ name: 'Helper', scope: { kind: 'personal' } }, { commit: false });
+    const root = join(team.memberDir(member.id), '.claude', 'skills', 'many');
+    await mkdir(root, { recursive: true });
+    await Promise.all(Array.from({ length: TEAM_BUDGET.packageFiles - 2 }, (_, index) => writeFile(join(root, String(index)), 'x')));
+    const request = { include: ['.claude/skills/many'] };
+    const { bytes } = exportMemberPackage(server, member.id, request);
+    expect(previewMemberImport(team, bytes, context).dropped).toEqual([]);
+    await writeFile(join(root, 'extra'), 'x');
+    expect(() => exportMemberPackage(server, member.id, request)).toThrowError(expect.objectContaining({ code: 'PACKAGE_TOO_LARGE' }));
   });
 
   it('writes only hooks and non-connection variables from a package\'s Claude settings', async () => {

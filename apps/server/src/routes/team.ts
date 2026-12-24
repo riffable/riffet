@@ -30,7 +30,7 @@ import { isLoopbackHost } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
 import { requestPromptLanguage } from '../locale.js';
 import { clientSupportsFeature } from '../native/client-features.js';
-import { decodePackage, exportMemberPackage, importMemberPackage, previewMemberImport, type MemberPackageContext } from '../assistant/member-package.js';
+import { decodePackage, exportMemberPackage, importMemberPackage, previewMemberExport, previewMemberImport, type MemberPackageContext } from '../assistant/member-package.js';
 import { addAssistantPack, listAssistantPacks, removeAssistantPack } from '../assistant/packs.js';
 import type { RouteDeps } from './deps.js';
 
@@ -235,11 +235,16 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
     pluginToolGroupEnabled: group => deps.plugins.agentToolGroups().some(entry => entry.declaration.id === group),
   });
 
-  // Member packages (docs/MEMBER-PACKAGES.md). `GET /api/team/members/:id/memory` lists the files to choose from.
+  // Like export, the inventory is local admin only.
+  app.post<{ Params: { id: string } }>('/api/team/members/:id/export/preview', async (request, reply) => {
+    return reply.header('Cache-Control', 'no-store').send(previewMemberExport({ team: team(), memberMemory: memory }, request.params.id));
+  });
+
   app.post<{ Params: { id: string }; Body: MemberExportRequest | undefined }>('/api/team/members/:id/export', async (request, reply) => {
-    const memory = request.body?.memory;
-    if (memory !== undefined && !Array.isArray(memory)) throw new AppError('INVALID_ARGUMENT', 'memory must list file names');
-    const exported = exportMemberPackage(team(), request.params.id, { memory });
+    const { memory: names, include } = request.body ?? {};
+    if (include !== undefined && !Array.isArray(include)) throw new AppError('INVALID_ARGUMENT', 'include must list export items');
+    if (names !== undefined && !Array.isArray(names)) throw new AppError('INVALID_ARGUMENT', 'memory must list file names');
+    const exported = exportMemberPackage({ team: team(), memberMemory: memory }, request.params.id, { memory: names, include });
     const ascii = exported.filename.replace(/[^\x20-\x7e]+/g, '_').replace(/"/g, '');
     return reply.type('application/zip')
       .header('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(exported.filename)}`)

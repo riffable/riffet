@@ -211,7 +211,29 @@ export interface MemberPackageDropped {
   reason: 'plugin-disabled' | 'backend-unsupported' | 'unsupported' | 'not-carried';
 }
 
+export interface MemberExportItem {
+  kind: 'config' | 'avatar' | 'skill' | 'pack' | 'memory';
+  /** Package-relative file or whole directory, as enumerated by the server. */
+  path: string;
+  files: number;
+  /** Last edit of a memory file. */
+  modifiedAt?: string;
+  /** Source bytes, before JSON formatting and redaction. */
+  bytes: number;
+}
+
+export interface MemberExportPreview {
+  /** The manifest for the minimal package, without optional files. */
+  manifest: MemberPackageManifest;
+  manifestBytes: number;
+  instructionsBytes: number;
+  memoryFileLimit: number;
+  items: MemberExportItem[];
+}
+
 export interface MemberExportRequest {
+  /** Optional paths from the preview, excluding memory. Omitted by legacy clients that carry all of them. */
+  include?: string[];
   /** File names inside the member's `memory/` to carry; none by default. */
   memory?: string[];
 }

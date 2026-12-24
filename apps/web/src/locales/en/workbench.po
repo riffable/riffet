@@ -17,6 +17,11 @@ msgstr "{0, plural, one {# token} other {# tokens}}"
 msgid "{0, plural, other {# 个会话}}"
 msgstr "{0, plural, one {# conversation} other {# conversations}}"
 
+#. placeholder {0}: item.files
+#: src/app/team/ExportMemberDialog.tsx
+msgid "{0, plural, other {# 个文件}}"
+msgstr "{0, plural, one {# file} other {# files}}"
+
 #. placeholder {0}: info.messages
 #. placeholder {0}: status.pending
 #: src/app/team/MemberMemoryRecords.tsx
@@ -105,6 +110,17 @@ msgstr "{discussions, plural, one {Also deletes # side chat.} other {Also delete
 msgid "{extensionCount} 项"
 msgstr "{extensionCount}"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "{files, plural, other {# 个文件}}"
+msgstr "{files, plural, one {# file} other {# files}}"
+
+#. placeholder {0}: TEAM_BUDGET.packageFiles
+#. placeholder {1}: formatBytes(bytes)
+#. placeholder {2}: formatBytes(TEAM_BUDGET.packageBytes)
+#: src/app/team/ExportMemberDialog.tsx
+msgid "{files} / {0} 个文件 · 预计解压后 {1} / {2}"
+msgstr "{files} / {0} files · Est. unpacked size {1} / {2}"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "{inboxCount} 条收件箱待处理"
 msgstr "{inboxCount} pending in Inbox"
@@ -145,6 +161,7 @@ msgid "Agent"
 msgstr "Agents"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "Agent 与模型"
 msgstr "Agents and models"
@@ -296,6 +313,7 @@ msgid "与另一会话重叠"
 msgstr "Overlaps another conversation"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/team/MemberMemory.tsx
@@ -441,6 +459,10 @@ msgstr "Session"
 msgid "会话 ID"
 msgstr "Session ID"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "会话、运行记录和产出不导出。"
+msgstr "Conversations, run history and outputs are excluded."
+
 #: src/app/Workbench.tsx
 #: src/app/workspace/WorkspaceCanvas.tsx
 msgid "会话不可用"
@@ -476,6 +498,7 @@ msgid "会话标签页"
 msgstr "Conversation tabs"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "作用范围"
@@ -890,9 +913,10 @@ msgstr "Add to session list"
 msgid "加入标签栏"
 msgstr "Add to tab bar"
 
+#. placeholder {0}: formatBytes(preview.memoryFileLimit)
 #: src/app/team/ExportMemberDialog.tsx
-msgid "勾选的记忆脱敏后带上。"
-msgstr "Checked memory is included with credentials removed."
+msgid "单条上限 {0}"
+msgstr "Limit per file {0}"
 
 #: src/app/plugins/PluginVersionsDialog.tsx
 msgid "卸载"
@@ -1027,6 +1051,7 @@ msgid "各自在独立 Worktree"
 msgstr "Each in its own Worktree"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/use-project-actions.ts
 msgid "名称"
@@ -1041,6 +1066,7 @@ msgstr "Background"
 msgid "后台任务"
 msgstr "Background task"
 
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "后台委托"
 msgstr "Delegations"
@@ -1243,6 +1269,10 @@ msgstr "Separate multiple tags with commas"
 msgid "失败"
 msgstr "Failed"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "始终包含"
+msgstr "Always included"
+
 #: src/app/SessionInfo.tsx
 msgid "委托"
 msgstr "Delegations"
@@ -1290,10 +1320,6 @@ msgstr "Client preview"
 #: src/app/team/ImportMemberDialog.tsx
 msgid "密钥"
 msgstr "Secrets"
-
-#: src/app/team/ExportMemberDialog.tsx
-msgid "密钥换成占位，会话和运行记录不导出。"
-msgstr "Secrets become placeholders. Conversations and run history are not exported."
 
 #: src/plugins/hostViews.ts
 msgctxt "session-view"
@@ -1371,9 +1397,14 @@ msgstr "Workspace navigation"
 msgid "工作台"
 msgstr "Workbench"
 
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "工作台管理"
 msgstr "Workbench admin"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "工具组"
+msgstr "Tool groups"
 
 #: src/app/Header.tsx
 #: src/app/tabs/TabBar.tsx
@@ -1388,6 +1419,7 @@ msgstr "Saved “{0}”"
 
 #: src/app/plugins/PluginChannelsBlock.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "已停用"
 msgstr "Disabled"
@@ -1423,6 +1455,7 @@ msgstr "Cancelled"
 
 #: src/app/plugins/PluginModelSourceProviders.tsx
 #: src/app/plugins/PluginsPage.tsx
+#: src/app/team/ExportMemberDialog.tsx
 msgid "已启用"
 msgstr "Enabled"
 
@@ -1527,10 +1560,6 @@ msgstr "Connected"
 #: src/app/onboarding/Onboarding.tsx
 msgid "布局"
 msgstr "Layout"
-
-#: src/app/team/ExportMemberDialog.tsx
-msgid "带上的记忆"
-msgstr "Memory to include"
 
 #: src/app/Sidebar.tsx
 #: src/app/workspace/OpenFileBesideButton.tsx
@@ -1679,8 +1708,13 @@ msgid "成员目录与历史会话保留在磁盘上，不再出现在团队列�
 msgstr "The member directory and past conversations stay on disk and are removed from the team list."
 
 #: src/app/Header.tsx
+#: src/app/team/ExportMemberDialog.tsx
 msgid "成员设置"
 msgstr "Member settings"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "成员设置与职责"
+msgstr "Settings and duties"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "成员设置分类"
@@ -1693,6 +1727,10 @@ msgstr "It will be removed from every device and can't be recovered. Project fil
 #: src/app/state/catalogStore.ts
 msgid "所选后端不可用"
 msgstr "The selected backend is unavailable"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "所需插件"
+msgstr "Required plugins"
 
 #: src/app/team/MemberMemoryRecords.tsx
 msgid "手动修改"
@@ -1796,6 +1834,10 @@ msgstr "Scan to pair"
 msgid "找不到项目"
 msgstr "Project not found"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "技能"
+msgstr "Skills"
+
 #: src/app/team/MemberConfigDialog.tsx
 msgid "技能与工具"
 msgstr "Skills & tools"
@@ -1849,6 +1891,10 @@ msgstr "Control {0}"
 #: src/app/plugins/PluginModelSourceProviders.tsx
 msgid "推理 {effort}"
 msgstr "Reasoning {effort}"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "描述"
+msgstr "Description"
 
 #: src/app/ProjectHome.tsx
 msgid "描述任务…"
@@ -2141,6 +2187,14 @@ msgstr "File not found"
 msgid "文件改动"
 msgstr "File changes"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "文件过多"
+msgstr "Too many files"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "文件过大"
+msgstr "File too large"
+
 #: src/plugins/CodeFile.tsx
 msgid "文件过大，仅显示前一部分"
 msgstr "File too large; showing only the first part"
@@ -2224,6 +2278,7 @@ msgid "新项目"
 msgstr "New project"
 
 #: src/app/plugins/PluginMarket.tsx
+#: src/app/team/ExportMemberDialog.tsx
 msgid "无"
 msgstr "None"
 
@@ -2498,6 +2553,7 @@ msgstr "Couldn't load change details"
 msgid "无法读取恢复命令"
 msgstr "Couldn't read the resume command"
 
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 msgid "无法读取成员文件"
 msgstr "Couldn't read the member file"
@@ -2797,6 +2853,10 @@ msgstr "Bots"
 msgid "权限"
 msgstr "Permissions"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "权限申请"
+msgstr "Requested permissions"
+
 #: src/app/ProjectHome.tsx
 msgid "材料 {activeDocCount}"
 msgstr "Docs {activeDocCount}"
@@ -2923,6 +2983,7 @@ msgstr "Only part of this memory is shown here."
 msgid "此配置在当前客户端不可用"
 msgstr "This configuration is unavailable in this client"
 
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "每日运行上限"
 msgstr "Daily run limit"
@@ -3382,6 +3443,7 @@ msgid "终端面板"
 msgstr "Terminal panel"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "绑定项目"
@@ -3437,6 +3499,10 @@ msgstr "Pin session"
 msgid "置顶项目"
 msgstr "Pin project"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "职责"
+msgstr "Duties"
+
 #: src/app/team/MemberConfigDialog.tsx
 msgctxt "team-member-tab"
 msgid "职责"
@@ -3466,6 +3532,10 @@ msgstr "Focus input"
 msgctxt "team-member-tab"
 msgid "能力"
 msgstr "Capabilities"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "能力包"
+msgstr "Capability packs"
 
 #: src/app/plugins/PluginsPage.tsx
 msgid "自动"
@@ -3520,6 +3590,10 @@ msgstr "Rules"
 msgid "记下的事"
 msgstr "Notes"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "记忆"
+msgstr "Memory"
+
 #: src/app/team/MemberConfigDialog.tsx
 msgctxt "team-member-tab"
 msgid "记忆"
@@ -3532,6 +3606,10 @@ msgstr "Memory contents"
 #: src/app/team/MemberMemory.tsx
 msgid "记忆已有新版本。请复制你的修改，再重新打开更正。"
 msgstr "This memory has changed. Copy your edits, then reopen the editor."
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "记忆整理"
+msgstr "Memory consolidation"
 
 #: src/app/SessionInfo.tsx
 #: src/app/SidebarUserMenu.tsx
@@ -3596,6 +3674,7 @@ msgstr "Install this plugin over an encrypted administrator session"
 msgid "请重新选择文件"
 msgstr "Select the file again"
 
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "读写代码目录"
 msgstr "Code workspace access"
@@ -3620,6 +3699,7 @@ msgstr "Read status and adjust appearance settings"
 msgid "读取项目文件"
 msgstr "Read project files"
 
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 msgid "调度"
 msgstr "Orchestration"
@@ -3653,11 +3733,16 @@ msgstr "Call"
 msgid "警告"
 msgstr "Warning"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "超出上限"
+msgstr "Over limit"
+
 #: src/app/SidebarUserMenu.tsx
 msgid "跟随系统"
 msgstr "System"
 
 #: src/app/team/CreateMemberDialog.tsx
+#: src/app/team/ExportMemberDialog.tsx
 #: src/app/team/ImportMemberDialog.tsx
 #: src/app/team/MemberConfigDialog.tsx
 #: src/app/team/MemberMemory.tsx
@@ -3940,6 +4025,10 @@ msgstr "Configuration"
 msgid "配置…"
 msgstr "Configure…"
 
+#: src/app/team/ExportMemberDialog.tsx
+msgid "配置和记忆中的已识别凭据会脱敏，职责和技能文件原样保留。"
+msgstr "Detected credentials are removed from configuration and memory. Duties and skill files are copied as is."
+
 #: src/app/Header.tsx
 #: src/app/Sidebar.tsx
 #: src/app/tabs/TabBar.tsx
@@ -4016,6 +4105,10 @@ msgstr "Errors"
 #: src/app/use-session-actions.ts
 msgid "附件"
 msgstr "Attachment"
+
+#: src/app/team/ExportMemberDialog.tsx
+msgid "附加配置"
+msgstr "Optional settings"
 
 #: src/app/Sidebar.tsx
 msgid "隐藏已归档"
