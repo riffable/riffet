@@ -52,14 +52,15 @@ final class TranscriptCollectionView: UICollectionView {
     var didLayout: (() -> Void)?
     var didChangeContentSize: (() -> Void)?
     /// A VoiceOver page scroll is the reader scrolling, though nothing is dragged.
-    var willScrollForAccessibility: (() -> Void)?
+    var didScrollForAccessibility: (() -> Void)?
     override var contentSize: CGSize {
         didSet { if contentSize != oldValue { didChangeContentSize?() } }
     }
     override func layoutSubviews() { super.layoutSubviews(); didLayout?() }
     override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
-        willScrollForAccessibility?()
-        return super.accessibilityScroll(direction)
+        guard super.accessibilityScroll(direction) else { return false }
+        if direction == .up || direction == .down { didScrollForAccessibility?() }
+        return true
     }
 }
 
@@ -100,7 +101,15 @@ final class TranscriptCell: UICollectionViewCell {
 @MainActor
 final class TranscriptLayout: UICollectionViewLayout {
     var identifier: (IndexPath) -> String? = { _ in nil }
-    var willResize: (() -> Void)?
+    /// During a snapshot UIKit already has the new frames, before the collection publishes its contentSize.
+    var tailOffset: ((CGFloat) -> CGFloat?)?
+    var readingOffset: ((CGFloat) -> CGFloat?)?
+    override func targetContentOffset(forProposedContentOffset proposedContentOffset: CGPoint) -> CGPoint {
+        guard let y = tailOffset?(contentHeight) ?? readingOffset?(contentHeight) else {
+            return super.targetContentOffset(forProposedContentOffset: proposedContentOffset)
+        }
+        return CGPoint(x: proposedContentOffset.x, y: y)
+    }
     private static let estimate: CGFloat = 96
     private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
     private var frames: [UICollectionViewLayoutAttributes] = []
@@ -110,7 +119,11 @@ final class TranscriptLayout: UICollectionViewLayout {
     private var boundsWidth: CGFloat = 0
     private var columnX: CGFloat = 0
     private var rebuild = true
-    private var reflowFrom: Int?
+    // Several cells can report before UIKit prepares the next set of frames. Account for
+    // each height once, including when a cell is fitted twice during the same update.
+    private var pendingHeights: [Int: CGFloat] = [:]
+    private var pendingDelta: CGFloat = 0
+    var hasPendingLayout: Bool { rebuild || !pendingHeights.isEmpty }
     /// The frames before a batch update, kept until the update's animation is set up.
     private var previousFrames: [UICollectionViewLayoutAttributes] = []
     /// The frames before the last reflow (a row changed height in place), for the rows that come into or go
@@ -129,7 +142,6 @@ final class TranscriptLayout: UICollectionViewLayout {
 
     override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
         if newBounds.width != boundsWidth {
-            willResize?()
             rebuild = true
             return true
         }
@@ -147,9 +159,11 @@ final class TranscriptLayout: UICollectionViewLayout {
         columnX = ((boundsWidth - width) / 2 * scale).rounded() / scale
         let start: Int
         if rebuild { start = 0; previousFrames = frames; reflowedFrames = []; frames.removeAll(keepingCapacity: true) }
-        else if let from = reflowFrom, from < frames.count { start = from; reflowedFrames = frames; frames.removeSubrange(from...) }
-        else { reflowFrom = nil; return }
-        rebuild = false; reflowFrom = nil
+        else if let from = pendingHeights.keys.min() { start = from; reflowedFrames = frames; frames.removeSubrange(from...) }
+        else { return }
+        rebuild = false
+        pendingHeights.removeAll(keepingCapacity: true)
+        pendingDelta = 0
         var y = start > 0 ? frames[start - 1].frame.maxY : 0
         frames.reserveCapacity(count)
         for item in start..<count {
@@ -323,9 +337,10 @@ final class TranscriptLayout: UICollectionViewLayout {
         guard preferredAttributes.representedElementCategory == .cell, preferredAttributes.size.width == width else { return false }
         let path = originalAttributes.indexPath
         guard path.item < frames.count else { return false }
-        if abs(preferredAttributes.size.height - frames[path.item].frame.height) > 0.5 { return true }
+        let current = pendingHeights[path.item] ?? frames[path.item].frame.height
+        if abs(preferredAttributes.size.height - current) > 0.5 { return true }
         // Same height: remember it as measured so it is no longer an estimate.
-        if let id = identifier(path) { heights[id] = (width, frames[path.item].frame.height) }
+        if let id = identifier(path) { heights[id] = (width, current) }
         return false
     }
 
@@ -333,15 +348,23 @@ final class TranscriptLayout: UICollectionViewLayout {
                                       withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
         let context = super.invalidationContext(forPreferredLayoutAttributes: preferredAttributes, withOriginalAttributes: originalAttributes)
         record(height: preferredAttributes.size.height, at: originalAttributes.indexPath, in: context)
+        invalidateFollowing(originalAttributes.indexPath.item, in: context)
         return context
     }
 
-    /// Adopt a height a row reported after display (see `adoptReportedHeights`).
-    func adopt(height: CGFloat, at path: IndexPath) {
-        guard height > 0, path.section == 0, path.item < frames.count, abs(height - frames[path.item].frame.height) > 0.5 else { return }
+    /// Apply a whole batch of hosted and background measurements in the same invalidation.
+    func adopt(_ updates: [(IndexPath, CGFloat)]) {
         let context = UICollectionViewLayoutInvalidationContext()
-        context.invalidateItems(at: [path])
-        record(height: height, at: path, in: context)
+        var changed: [IndexPath] = []
+        for (path, height) in updates {
+            guard path.section == 0, path.item < frames.count,
+                  abs(height - (pendingHeights[path.item] ?? frames[path.item].frame.height)) > 0.5 else { continue }
+            changed.append(path)
+            record(height: height, at: path, in: context)
+        }
+        guard let first = changed.min() else { return }
+        context.invalidateItems(at: changed)
+        invalidateFollowing(first.item, in: context)
         invalidateLayout(with: context)
     }
 
@@ -349,10 +372,18 @@ final class TranscriptLayout: UICollectionViewLayout {
         guard path.section == 0, path.item < frames.count, let id = identifier(path) else { return }
         let frame = frames[path.item].frame
         heights[id] = (width, height)
-        reflowFrom = min(reflowFrom ?? path.item, path.item)
-        let delta = height - frame.height
-        if delta != 0, keepsReaderStill(for: frame) { context.contentOffsetAdjustment.y += delta }
-        if delta != 0 { invalidateFollowing(path.item, in: context) }
+        let delta = height - (pendingHeights[path.item] ?? frame.height)
+        guard delta != 0 else { return }
+        let previous = contentHeight + pendingDelta
+        pendingHeights[path.item] = height
+        pendingDelta += delta
+        // Apply the offset with the height change. A short transcript only starts moving
+        // once its measured height exceeds the viewport.
+        if let before = tailOffset?(previous), let after = tailOffset?(previous + delta) {
+            context.contentOffsetAdjustment.y += after - before
+        } else if keepsReaderStill(for: frame) {
+            context.contentOffsetAdjustment.y += delta
+        }
     }
 
     /// A partial invalidation only refreshes the items it names; the rows below a row that changed

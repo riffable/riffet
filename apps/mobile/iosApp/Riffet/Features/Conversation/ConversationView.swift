@@ -37,7 +37,7 @@ struct ConversationView: View {
     @State var scrollRequest: ConversationTranscriptList.Request?
     @State var userScrolled = false
     @State var nearBottom = true
-    @State private var atBottom = false
+    @State var atBottom = false
     @State private var historyPrefetch = TranscriptHistoryPrefetch()
     @State var followsTail = true
     @State var unread = false
@@ -207,14 +207,13 @@ struct ConversationView: View {
                     currentApprovalID: activeInteractionRowID,
                     bottomInset: composerHeight,
                     topInset: topInset,
-                    anchorsAcrossResize: padLayout.isTablet || padLayout.previousWidth >= RiffetMetrics.tabletMinWidth,
                     topKey: rows.first?.key,
                     onPosition: { near, at, approval, topKey in
                         nearBottom = near; atBottom = at; approvalVisible = approval
                         if historyPrefetch.settledFirstKey != topKey { historyPrefetch.settledFirstKey = topKey }
                         let readerAtEnd = at || (near && !hasNewer)
                         workbench.setReaderAtEnd(readerAtEnd)
-                        if near && !hasNewer { unread = false }
+                        if at && !hasNewer { unread = false }
                         if near && hasNewer && !workbench.loadingNewerHistory && workbench.newerHistoryError == nil,
                            let tailKey = rows.last?.key, tailKey != lastNewerPageKey {
                             lastNewerPageKey = tailKey
@@ -222,12 +221,16 @@ struct ConversationView: View {
                         }
                     },
                     onBeginDragging: {
+                        // A late history page or find pass must not reclaim the reader's position.
+                        pendingFind = nil
+                        pendingJumpPos = nil
+                        jumpTarget = nil
+                        if focusSequence != nil { didFocusMessage = true; focusPage = nil }
                         userScrolled = true
                         followsTail = false
                         if !padLayout.isTablet && !draft.hasNonBlankText { composerFocused = false }
                     },
-                    onEndDragging: { followsTail = $0 },
-                    onReady: { observeInteraction(); restore() },
+                    onEndDragging: { followsTail = $0 && !hasNewer },
                     onScrollInteraction: { workbench.setTranscriptScrolling($0, sessionID: sessionID, owner: probe) },
                     criticalRefreshRevision: rowRevision(workbench.presentation?.criticalRefreshRevision ?? 0, waitingForInteraction, interactionVersion,
                                                          submittedInteractionRevision, workbench.sendState.interrupting,
@@ -274,10 +277,12 @@ struct ConversationView: View {
             observeInteraction()
             // The question sits at the tail of the transcript; following the tail reveals it.
             if liveInteraction != nil && focusApproval && !didFocusApproval && !userScrolled {
-                followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom); didFocusApproval = true
+                followsTail = true; didFocusApproval = true
             }
         }
-        .onChange(of: ready) { _, loaded in if loaded { observeInteraction() } }
+        .onChange(of: ready, initial: true) { _, loaded in
+            if loaded { observeInteraction(); restore() }
+        }
         .onChange(of: processVersion, initial: true) { _, _ in updateProcessExpansion() }
         .task(id: "\(sessionID)|\(workbench.marks.map(ObjectIdentifier.init)?.hashValue ?? 0)") {
             guard let marks = workbench.marks else { return }
@@ -322,7 +327,6 @@ struct ConversationView: View {
             followsTail = false; focusedRow = key; userScrolled = true; processExpansion[key] = true
             scrollRequest = .init(target: key, anchor: .top); jumpTarget = nil
         }
-        .task { if ready { observeInteraction() } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             composer(session, draft: draft, notice: notice?.aboveDock == true ? notice : nil)
         }

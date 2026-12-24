@@ -194,7 +194,11 @@ enum ConversationWorkbenchCommands {
             }
             return hasRow ? nil : String(localized: "正在压缩上下文", bundle: .riffet)
         }
-        let busy = control == nil ? workbench.status?.phase == .busy : turn != nil && turn?.phase != "attention"
+        // Cached rows may be on screen before Hello. Use the running state already shown
+        // in the session list so the live progress label replaces a row of the same height.
+        let openingRun = workbench.status == nil && session?.state == .running
+            && (workbench.connection is RiffetConnectionStateConnecting || workbench.isConnected)
+        let busy = control == nil ? (workbench.status?.phase == .busy || openingRun) : turn != nil && turn?.phase != "attention"
         guard busy, liveInteraction == nil else { return nil }
         let agent = catalog?.label ?? session.map { workbench.agentLabel($0.agentID, serverID: workbench.serverOf($0.id)) }
         return L10n.shared.turnProgressTitle(kind: turn?.progress?.kind, agent: agent) ?? String(localized: "正在处理", bundle: .riffet)

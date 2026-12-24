@@ -157,7 +157,73 @@ enum PerfProbe {
 
     private static func openLink() {
         guard let link = UserDefaults.standard.string(forKey: "riffet.perf.open"), let url = URL(string: link) else { return }
+        opening?.isEnabled = false
+        opening = nil
         model?.open(url)
+        openingSessionID = url.host == "session" ? model?.pendingSessionID : nil
+        if openingSessionID != nil { log.info("opening start") }
+    }
+
+    private static var openingSessionID: String?
+    private static var opening: UIUpdateLink?
+
+    /// Observe only the main list opened by the command. UIKit delivers committed updates without
+    /// requesting frames. Finish separately so a perfectly still screen also produces a result.
+    static func observeOpening(_ list: ConversationTranscriptList.Controller) {
+        guard let id = openingSessionID, model?.workbench?.presentation?.sessionId == id,
+              list.configuration.rowsToken != nil else { return }
+        openingSessionID = nil
+        let measurement = OpeningMeasurement()
+        let link = UIUpdateLink(view: list.collection)
+        opening = link
+        link.addAction(to: .afterCATransactionCommit) { [weak list] link, _ in
+            guard let list, list.active, list.shouldFollow, scroller == nil else {
+                link.isEnabled = false
+                return
+            }
+            measurement.sample(list)
+        }
+        link.isEnabled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak link, weak list] in
+            guard let link, opening === link else { return }
+            let interrupted = !link.isEnabled || list?.active != true || list?.viewIfLoaded?.window == nil
+            link.isEnabled = false
+            opening = nil
+            let shifts = String(format: "maxGapPt=%.2f maxShiftPt=%.2f maxChangedShiftPt=%.2f",
+                                Double(measurement.gap), Double(measurement.shift), Double(measurement.changedShift))
+            log.info("opening samples=\(measurement.samples) comparisons=\(measurement.comparisons) \(shifts, privacy: .public) interrupted=\(interrupted)")
+        }
+    }
+
+    @MainActor private final class OpeningMeasurement {
+        private var previous: (id: String, y: CGFloat, token: Int?)?
+        var samples = 0
+        var comparisons = 0
+        var gap: CGFloat = 0
+        var shift: CGFloat = 0
+        var changedShift: CGFloat = 0
+
+        func sample(_ list: ConversationTranscriptList.Controller) {
+            let viewport = list.viewport
+            guard !viewport.isEmpty else { return }
+            samples += 1
+            let bottom = max(0, list.collection.contentSize.height - viewport.height)
+            gap = max(gap, abs(bottom - viewport.minY))
+            let token = list.configuration.rowsToken
+            // The last frame's top row may now be off screen. Locate it by id even in that case.
+            if let previous, let path = list.dataSource.indexPath(for: previous.id),
+               let frame = list.layout.layoutAttributesForItem(at: path)?.frame {
+                comparisons += 1
+                let delta = abs(frame.minY - list.collection.contentOffset.y - previous.y)
+                if previous.token == token { shift = max(shift, delta) }
+                else { changedShift = max(changedShift, delta) }
+            }
+            previous = nil
+            if let first = list.layout.layoutAttributesForElements(in: viewport)?.first,
+               let id = list.dataSource.itemIdentifier(for: first.indexPath) {
+                previous = (id, first.frame.minY - list.collection.contentOffset.y, token)
+            }
+        }
     }
 
     private static var history: Task<Void, Never>?

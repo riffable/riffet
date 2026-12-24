@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On iPhone, reopening a conversation keeps the latest messages in place as it syncs. When you scroll back, the message you're reading stays in view as earlier messages load.
 - On Mac, server menu labels line up with server names. The working indicator keeps moving when you scroll back to it.
 - On Mac, drafts stay editable offline. Hover over the server or Send to check the connection. Failed model, tool and workflow changes show one notice with technical details available on demand.
 - On Web and Mac, choose a server next to Search to see its team, projects and conversations. You can start a conversation with a member or continue an existing one. The default view includes local conversations and remote ones started here. Status dots align with server names in the menu.

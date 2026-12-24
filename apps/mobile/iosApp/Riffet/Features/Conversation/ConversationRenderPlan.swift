@@ -286,6 +286,7 @@ extension ConversationRenderPlan {
     @MainActor
     static func revision(_ entry: Entry, speed: SpeedTag?, disclosureState: ConversationDisclosureState? = nil) -> AnyHashable {
         var hasher = Hasher()
+        hasher.combine(entry.topSpacing)
         switch entry.content {
         case let .row(row):
             hasher.combine(ObjectIdentifier(row as AnyObject))

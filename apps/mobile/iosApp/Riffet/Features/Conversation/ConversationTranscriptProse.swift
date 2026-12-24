@@ -45,7 +45,8 @@ extension ConversationTranscriptList.Controller {
         let cost = max(1, layout.copyText.utf16.count * 64)
         if let old = proseLayouts.updateValue((fingerprint, layout, cost), forKey: id) { proseCost -= old.cost }
         proseCost += cost
-        self.layout.remember(height: layout.height, width: layout.width, for: id)
+        // Only pre-insertion measurement seeds the layout directly. Once inserted, the
+        // layout adopts the height and compensates the viewport in one invalidation.
         measuredFingerprints[id] = nil
         trimProse()
     }
@@ -225,7 +226,6 @@ extension ConversationTranscriptList.Controller {
                 let sameMetrics = Int(self.proseWidth) == Int(job.width) && current.key == job.style.key
                 let newer = job.generation > (self.proseAppliedGeneration[id] ?? 0)
                 if sameMetrics && newer && (matchesCurrent || nextPending != nil) && (job.replacing || self.proseLayouts[id]?.fingerprint != job.fingerprint) {
-                    let shownHeight = self.layout.knownHeight(id)?.height
                     self.proseAppliedGeneration[id] = job.generation
                     self.storeProse(id, fingerprint: job.fingerprint, layout: layout)
                     if let path = self.dataSource.indexPath(for: id) {
@@ -233,8 +233,8 @@ extension ConversationTranscriptList.Controller {
                             cell.prose.apply(layout, row: id, highlight: row.prose?.highlight, palette: self.hostingEnvironment.values.palette)
                             self.updateVisibleProse(cell)
                             if matchesCurrent { self.proseShown(id, layout) }
+                            self.contentHeightChanged(id, layout.height)
                         }
-                        if shownHeight.map({ abs($0 - layout.height) > 0.5 }) ?? true { self.contentHeightChanged(id, layout.height) }
                     }
                 }
                 if let nextPending {
@@ -258,5 +258,9 @@ extension ConversationTranscriptList.Controller {
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         guard let prose = cell as? TranscriptProseCell, let frame = layout.layoutAttributesForItem(at: indexPath)?.frame else { return }
         prose.showVisible(of: collection, frame: frame)
+        // UIKit can display a previously prefetched cell without dequeuing it again.
+        if let id = prose.prose.rowID, let height = prose.prose.layout?.height, abs(height - frame.height) > 0.5 {
+            contentHeightChanged(id, height)
+        }
     }
 }

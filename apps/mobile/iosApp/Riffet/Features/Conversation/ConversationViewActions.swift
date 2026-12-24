@@ -158,7 +158,7 @@ extension ConversationView {
         .overlay(alignment: .topTrailing) {
             ConversationFloatingControls(
                 interactionOffscreen: (padLayout.isTablet || session.archivedAt != nil || session.terminalHold != nil) && interactionOffscreen,
-                showJumpToLatest: !interactionOffscreen && (hasNewer || !followsTail && !nearBottom),
+                showJumpToLatest: !interactionOffscreen && (hasNewer || !followsTail && !atBottom),
                 unread: unread || hasNewer,
                 floatingAbove: floatingAboveHeight,
                 onScrollToInteraction: scrollToInteraction,
@@ -339,10 +339,9 @@ extension ConversationView {
         guard ready, !restored, workbench.visibleSessionID == sessionID else { return }
         restored = true
         guard !userScrolled else { return }
+        // The list owns initial placement. Only a specific message needs another destination.
         if focusSequence != nil { followsTail = false; focusMessage() }
-        else if focusApproval, waitingForInteraction {
-            followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom); didFocusApproval = true
-        } else { followsTail = true; scrollRequest = .init(target: nil, anchor: .bottom) }
+        else if focusApproval, waitingForInteraction { didFocusApproval = true }
     }
 
     func focusMessage() {

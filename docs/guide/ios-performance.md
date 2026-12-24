@@ -78,6 +78,14 @@
 
 - 设置页首次打开时，搜索框折叠在 KVO 里同步吸附到顶，触发反馈循环，主线程卡 1.5 s。改为布局结束后合并吸附一次（`RiffetControls.swift` 的 `snapAfterLayout`），降到 0.25–0.33 s。
 
+#### 会话滚动位置
+
+`ConversationTranscriptList.Controller` 管理本次打开的阅读位置。回复栏量出高度后，从末行往前量到填满可读区域。首批行排好、位置确定后再显示和报告位置，避免首次定位触发翻页。子 Agent 会话没有回复栏。
+
+- 跟随最新消息时，底部由内容高度、列表高度和底部留白共同决定。靠近底部可以预取，手势结束时真正到底才恢复跟随。
+- 回看时记住消息 ID 和它距可读区域顶部的距离。打开查找栏、改变窗口宽度和插入历史时沿用这个位置。展开或跳转时改为记住所选行，新的滚动手势取消页面上待执行的定位。
+- `TranscriptLayout` 在快照更新时向 UIKit 返回目标位置。仅在插入前直接写入预量高度。已显示的行一起提交高度变化和滚动补偿，包括后台排好的正文。同一行一轮内重复上报时，只补偿与上次上报的差值。
+
 ### 2.7 计时器和动画只在需要时运行
 
 倒计时、相对时间、轮询只在可见且还有意义时运行：用 `.task(id:)` 绑定到它依赖的值，条件不再成立就结束循环；页面消失时 `.task` 自动取消。
@@ -143,7 +151,7 @@ xcodebuild -project Riffet.xcodeproj -scheme Riffet -configuration Debug \
 xcrun simctl install <模拟器> /tmp/riffet-ios-dd/Build/Products/Debug-iphonesimulator/Riffet.app
 ```
 
-要用临时签名（`CODE_SIGN_IDENTITY=-`）：不签名时钥匙串读取失败（`-34018`），App 连不上服务器。`PerfProbe` 只在 Debug 构建里。
+要用临时签名（`CODE_SIGN_IDENTITY=-`）：不签名时钥匙串读取失败（`-34018`），App 连不上服务器。`PerfProbe` 只在 Debug 和 `RIFFET_BENCHMARK` 构建里。
 
 ### 3.2 数据、卡顿、滑动与采样
 
@@ -153,7 +161,7 @@ pnpm perf:ios launch --open <会话 id>                                 # 重启
 pnpm perf:ios idle 5,3500                                             # 等待动效收敛后量 5 秒静置 CPU 与卡顿
 pnpm perf:ios tabs 12,350                                             # 热身后连切 12 次底栏 4-Tab 并汇总卡顿
 pnpm perf:ios panel 3,500,350                                         # 新会话页开合 3 次模型面板并汇总卡顿
-pnpm perf:ios open <会话 id>                                          # 在运行中的 App 里打开会话，汇总之后 6 秒的卡顿
+pnpm perf:ios open <会话 id>                                          # 在运行中的 App 里打开会话，量消息位移与卡顿
 pnpm perf:ios type 150,60                                             # 往屏幕上的输入框打 150 个字，每 60 ms 一个
 pnpm perf:ios stalls 10                                               # 10 秒内操作 App，汇总卡顿
 pnpm perf:ios history                                                 # 把屏幕上的会话的更早历史全部读完，滑动才经过没见过的行
@@ -171,6 +179,16 @@ pnpm perf:ios:gate [--mode simulator|device]                          # 一键�
 - `open` 和 `type` 同样经 `PerfProbe` 在 App 里完成。不要用 `simctl openurl` 打开 `riffet://` 链接：模拟器会弹出系统确认框，App 停在后面，量到的是空闲。`launch --open` 量到的包含启动本身，比较打开会话时用 `open`。
 - `trace` 在用 USB 或同一网络连着的 iPhone 上量（`RIFFET_DEVICE_ID` 指定设备，用 `xcrun xctrace list devices` 里的标识）。它直接挂到手机上已经在运行的 Riffet：开发签名的包都能挂，Release 也行，不用重装，也不经 XCTest。用户说「变卡了」时先跑它，让手机停在出问题的页面上，45 秒内就能知道主线程在做什么。模拟器上的 Debug 数值只能当作上限，真机的 Release 包才是用户实际感受到的。
 - 看到某个函数占比高，用 `sample` 的完整输出（`sample <pid> 8 1 -file <文件>`）看它的调用方和子调用。
+
+#### 打开会话时的跳动
+
+先退回列表，用 `open` 重开刚才的长会话。再打开另一条会话，切回原会话，覆盖先显示缓存、再同步的过程。每次打开后保持两秒不触摸。若会话加载慢，用 `pnpm perf:ios open <会话 id> 12` 延长日志采集。
+
+`opening` 从列表第一次贴底显示开始，用 `UIUpdateLink` 在 UIKit 提交每次界面更新后读取布局，两秒后结束。它只观察已有更新。没有测量结果、`comparisons=0` 或 `interrupted=true` 时，需重新测量。
+
+- `samples` 是采样次数，`comparisons` 是相邻采样可以按同一行 ID 比较的次数。取前一次可读区最上面一行，下一次即使它已移出屏幕也比较其位置。
+- `maxGapPt` 是离底部的最大绝对偏差。内容不足一屏时按顶部对齐计算。
+- `maxShiftPt` 是列表版本未变时，同一行在屏幕上移动的最大距离。`maxChangedShiftPt` 单列版本变化时的位移，包括新消息、流式增长和状态行更新。结合录屏检查有没有短暂跳回历史。
 
 ### 2.14 音频会话和录音引擎不在主线程上启停
 
@@ -225,6 +243,7 @@ SwiftUI 的 `Menu` 在行建好时就生成整个菜单，并按名字到资源�
 | 多服务器大表跨桥 | `RiffetTests/KmpBridgeScalingTests`（5000 条 `objectServers`） | 2000 次 O(1) 查找 < 250 ms，`AppPreferences` 不写 `UserDefaults.standard` |
 | 任务列表 | 3000 个会话；`scroll 1500,3000,2` 与 `scroll 9000,12000,1` | §1 滑动预算 |
 | 长转录 | `open` 491 行以上的会话；`history` 读完全部历史；`scroll 3000,9000,1` 首次与再次滑过各一遍；慢滑、快滑 | 打开单段 ≤ 100 ms；滑动预算；不跳动 |
+| 重开会话 | 按 §3.2 分别直接重开和切换会话后重开 | 贴底偏差 ≤ 0.5 pt。静止且内容未变时，同一行位移 ≤ 0.5 pt。同步和流式追加时不闪回历史 |
 | 图表与表格 | 快滑经过含 mermaid、公式、表格的回答 | 滑动中不建 WKWebView；停下后出图 |
 | 大编辑与长输出 | 展开大编辑、6000 行输出 | 单次展开 ≤ 50 ms；块内滑动符合预算 |
 | 图片 | 展开成组截图，打开查看器，缩放，平移，保存 | 解码不在主线程 |

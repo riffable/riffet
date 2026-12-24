@@ -10,7 +10,7 @@
 //       Relaunches the app, logging every main-thread stall over --stall-ms (StallMonitor), and opens
 //       the session when given (PerfProbe, Debug builds only).
 //   node scripts/ios-perf.mjs open <session-id> [seconds]
-//       Opens the session in the running app (PerfProbe) and prints the stalls in the next seconds (default 6).
+//       Opens the session in the running app (PerfProbe), reporting opening shifts and stalls (default 6 seconds).
 //   node scripts/ios-perf.mjs type [count,interval-ms]
 //       Types into the composer on screen (default 150 characters, one per 60 ms) and prints the stalls.
 //   node scripts/ios-perf.mjs history
@@ -83,7 +83,11 @@ async function open(id, seconds) {
   const lines = collect(seconds * 1000);
   await new Promise((resolve) => setTimeout(resolve, 1000));
   simctl('spawn', device, 'notifyutil', '-p', `${bundle}.perf.open`);
-  report(await lines, `open ${id}`);
+  const seen = await lines;
+  const startAt = seen.findLastIndex((line) => line.includes(' opening start'));
+  const result = startAt < 0 ? undefined : seen.slice(startAt + 1).find((line) => line.includes(' opening samples='));
+  console.log(result?.replace(/.* opening /, 'opening ') ?? 'opening: no measurement (open a fresh page and allow 2 seconds after it appears)');
+  report(seen, `open ${id}`);
 }
 
 async function type(spec) {

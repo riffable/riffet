@@ -46,7 +46,11 @@ final class ConversationTranscriptProbe {
 /// themselves against it.
 @MainActor @Observable
 final class ConversationComposerHeight {
-    var value: CGFloat = 0
+    var measured: CGFloat?
+    var value: CGFloat {
+        get { measured ?? 0 }
+        set { measured = newValue }
+    }
 }
 
 struct TranscriptHistoryPrefetch {
@@ -97,17 +101,15 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
     let currentApprovalID: String?
     /// The floating composer's height. The list runs under it (so rows pass behind it while scrolling)
     /// but ends above it: the safe area it ignores to do so no longer reserves that space.
-    var bottomInset = ConversationComposerHeight()
+    var bottomInset: ConversationComposerHeight? = nil
     /// What floats under the top bar (the find bar): rows rest below it, and still scroll beneath it.
     var topInset: CGFloat = 0
-    var anchorsAcrossResize = false
     /// Key of the oldest loaded timeline row for `rows`; echoed back by `onPosition` once that page has settled.
     var topKey: String? = nil
     /// Near bottom, at bottom, approval visible, and the settled `topKey` when near the top.
     let onPosition: (Bool, Bool, Bool, String?) -> Void
     let onBeginDragging: () -> Void
     let onEndDragging: (Bool) -> Void
-    let onReady: () -> Void
     var onScrollInteraction: ((Bool) -> Void)? = nil
     var criticalRefreshRevision: AnyHashable? = nil
     var requestedRefreshRevision: Int64? = nil
@@ -132,8 +134,14 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let approvalVisible: Bool
             let topKey: String?
         }
-        private struct Alignment { let target: String?; let anchor: Anchor }
-        private struct ReadingAnchor { let id: String; let distanceFromTop: CGFloat }
+        private struct Alignment { let target: String; let anchor: Anchor }
+        /// Measured from the unobscured top, so the same position survives bar and width changes.
+        private struct ReadingAnchor {
+            let id: String
+            let distanceFromTop: CGFloat
+            // Only for a prepend during a gesture. Keep the motion since the snapshot was captured.
+            var panY: CGFloat?
+        }
         private enum InteractionEvent { case began, ended(Bool) }
 
         var configuration: ConversationTranscriptList
@@ -165,27 +173,19 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var pendingRequest: Request?
         private var lastRequestID: UUID?
         private var pendingAlignment: Alignment?
+        /// One reading position per list, released by the next gesture or destination.
         private var readingAnchor: ReadingAnchor?
-        private var resizeAnchor: (id: String, topOffset: CGFloat)?
-        /// The row the reader last tapped stays where it was while what they opened settles: rows
-        /// that land or fold above it, heights corrected late, the next streamed row. Released when
-        /// they scroll or jump.
-        private var heldRow: ReadingAnchor?
         /// The cell find last landed on, until the reader scrolls: its mark may be drawn after the landing.
         private var findCell: String?
-        /// Measures rows outside the list, so a row the reader opens enters at its real height.
-        private var sizingHost: UIHostingController<TranscriptHostedRow>?
         /// Rows that arrived above the reader mid-fling; applied once the scroll rests, so the fling is not cut short.
         private var deferredRows = false
-        private var initiallyPositioned = false
         private var positioning = false
         private var detachedByUser = false
         private var waitingForDeceleration = false
         private var scrollInteractionActive = false
         var active = true
         var lifetime = UUID()
-        private var readyDelivered = false
-        private var readyPending = false
+        private var layoutPending = false
         private var callbacksScheduled = false
         private var pendingPosition: Position?
         private var deliveredPosition: Position?
@@ -200,9 +200,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// The revision each row's height was last fitted at.
         var measuredFingerprints: [String: String] = [:]
         /// The list stays transparent until the first position and visible heights have settled.
-        private var revealed = false
+        private enum Opening { case waitingForGeometry, measuring, visible }
+        private var opening: Opening = .waitingForGeometry
+        private var revealed: Bool { opening == .visible }
         private var feedbackRevealed = false
-        private var revealDeadline: DispatchWorkItem?
         private var proseRegistration: UICollectionView.CellRegistration<TranscriptProseCell, String>!
         private var singleLineNativeRegistration: UICollectionView.CellRegistration<TranscriptSingleLineNativeCell, String>!
         private var userBubbleRegistration: UICollectionView.CellRegistration<TranscriptUserBubbleCell, String>!
@@ -266,7 +267,15 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             layout = TranscriptLayout()
             collection = TranscriptCollectionView(frame: .zero, collectionViewLayout: layout)
             layout.identifier = { [weak self] path in self?.dataSource?.itemIdentifier(for: path) }
-            layout.willResize = { [weak self] in self?.captureResizeAnchor() }
+            layout.tailOffset = { [weak self] height in
+                guard let self, self.pinsTail else { return nil }
+                return self.bottomOffset(contentHeight: height)
+            }
+            layout.readingOffset = { [weak self] height in
+                guard let self, self.active, !self.followsTail, !self.isInteracting, !self.collection.isScrollAnimating,
+                      let anchor = self.readingAnchor, let y = self.offset(for: anchor) else { return nil }
+                return min(self.bottomOffset(contentHeight: height), max(self.minimumOffset, y))
+            }
             collection.backgroundColor = .clear
             collection.alwaysBounceVertical = true
             collection.keyboardDismissMode = .interactive
@@ -291,17 +300,18 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             // Keep hosted text, buttons and links as accessibility children of the scroll view.
             collection.isAccessibilityElement = false
             collection.accessibilityValue = configuration.accessibilityValue
-            collection.didLayout = { [weak self] in self?.layoutDidSettle() }
-            collection.willScrollForAccessibility = { [weak self] in self?.heldRow = nil }
+            collection.didLayout = { [weak self] in self?.schedulePlacement() }
+            collection.didScrollForAccessibility = { [weak self] in
+                guard let self else { return }
+                self.beginReaderScroll()
+                if !self.collection.isScrollAnimating { self.finishDragging() }
+            }
             collection.didChangeContentSize = { [weak self] in
                 guard let self, self.active else { return }
                 self.collection.setNeedsLayout()
             }
             view = collection
             collection.alpha = 0
-            let deadline = DispatchWorkItem { [weak self] in self?.reveal() }
-            revealDeadline = deadline
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: deadline)
             registration = UICollectionView.CellRegistration<TranscriptCell, String> { [weak self] cell, _, id in
                 guard let row = self?.rowsByID[id] else { cell.contentConfiguration = nil; return }
                 self?.configure(cell, row: row)
@@ -342,7 +352,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         override func viewSafeAreaInsetsDidChange() { super.viewSafeAreaInsetsDidChange(); if isViewLoaded { collection.setNeedsLayout() } }
-        override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); layoutDidSettle() }
+        override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); schedulePlacement() }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             if collection.isDragging || collection.isDecelerating { setScrollInteraction(true) }
@@ -364,6 +374,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             // A row already measured at this width and revision skips the SwiftUI fitting pass;
             // content that changes later still reports its own height.
             let width = TranscriptLayout.columnWidth(collection.bounds.width)
+            let revision = environmentRevision
             let fingerprint = "\(row.revision)|\(environmentRevision)"
             cell.knownHeight = { [weak self] in
                 guard let self, let known = self.layout.knownHeight(row.id), known.width == width, self.measuredFingerprints[row.id] == fingerprint else { return nil }
@@ -375,7 +386,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 TranscriptHostedRow(row: row, environment: hostingEnvironment, onRead: { [weak self] in
                     self?.beginReading(row.id)
                 }, onHeight: { [weak self] height in
-                    self?.contentHeightChanged(row.id, height)
+                    guard let self, self.rowsByID[row.id]?.revision == row.revision,
+                          self.environmentRevision == revision, TranscriptLayout.columnWidth(self.collection.bounds.width) == width else { return }
+                    self.contentHeightChanged(row.id, height)
                 })
             }.margins(.all, 0).minSize(width: 0, height: 0)
             cell.isAccessibilityElement = false
@@ -384,7 +397,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// Content that settles after the cell is shown (a loaded image, rendered math, a disclosure)
         /// reports its own height; this does not depend on UIKit's self-sizing invalidation.
         func contentHeightChanged(_ id: String, _ height: CGFloat) {
-            guard active, height > 0 else { return }
+            guard active, height.isFinite, height > 0 else { return }
             reportedHeights[id] = height
             guard !heightFlushScheduled else { return }
             heightFlushScheduled = true
@@ -393,6 +406,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 guard let self, self.active, self.lifetime == token else { return }
                 self.heightFlushScheduled = false
                 self.adoptReportedHeights()
+                // Even a report matching the fitted height finishes a pending first layout.
+                if !self.revealed { self.collection.setNeedsLayout() }
             }
         }
 
@@ -402,13 +417,16 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let heights = reportedHeights
             reportedHeights.removeAll(keepingCapacity: true)
             let scale = max(1, collection.traitCollection.displayScale)
-            let adopt = {
-                for (id, height) in heights {
-                    guard let path = self.dataSource.indexPath(for: id) else { continue }
-                    self.layout.adopt(height: (height * scale).rounded(.up) / scale, at: path)
-                }
+            let updates = heights.compactMap { (id, height) -> (IndexPath, CGFloat)? in
+                // The initial diff can briefly create cells at the opposite end of the list.
+                // They fit again on entry. Late reports from them must not move the current page.
+                guard let path = dataSource.indexPath(for: id),
+                      let frame = layout.layoutAttributesForItem(at: path)?.frame,
+                      frame.intersects(collection.bounds) else { return nil }
+                return (path, (height * scale).rounded(.up) / scale)
             }
-            guard animatesReaderChange else { adopt(); return }
+            let adopt = { self.layout.adopt(updates) }
+            guard animatesReaderChange else { UIView.performWithoutAnimation(adopt); return }
             // A row the reader opened grows (its content hangs from the top and is clipped) while the rows
             // below slide with it, on the disclosure's curve: one motion, nothing jumps or overlaps.
             Self.disclosure {
@@ -449,8 +467,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// Opening a conversation shows it once, already at its reading position.
         private func reveal() {
             guard active, !revealed else { return }
-            revealed = true
-            revealDeadline?.cancel(); revealDeadline = nil
+            opening = .visible
+            scheduleProse()
+            #if DEBUG || RIFFET_BENCHMARK
+            if shouldFollow { PerfProbe.observeOpening(self) }
+            #endif
             UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
                 self.collection.alpha = 1
             } completion: { [weak self] _ in
@@ -471,10 +492,15 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             guard active else { return }
             animateChangesUntil = CACurrentMediaTime() + 0.6
             detachedByUser = true
-            pendingRequest = nil; pendingAlignment = nil; readingAnchor = nil
-            initiallyPositioned = true
-            heldRow = dataSource.indexPath(for: id).flatMap { collection.layoutAttributesForItem(at: $0) }
-                .map { ReadingAnchor(id: id, distanceFromTop: $0.frame.minY - collection.contentOffset.y) }
+            cancelPlacement()
+            if let path = dataSource.indexPath(for: id) { holdRow(id, at: path) }
+        }
+
+        private func cancelPlacement() {
+            pendingRequest = nil
+            pendingAlignment = nil
+            readingAnchor = nil
+            findCell = nil
         }
 
         private func updateViewportHeight() {
@@ -497,6 +523,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             scheduleEnvironmentRefresh()
         }
 
+        private var canPrepareOpening: Bool {
+            guard viewportHeight != nil, lastSettledWidth > 0, collection.window != nil else { return false }
+            guard let box = configuration.bottomInset else { return true } // Subagent, no composer.
+            guard let measured = box.measured else { return false }
+            return abs(collection.contentInset.bottom - measured.rounded()) <= 0.5
+        }
+
         /// Never reconfigure cells from inside a collection layout callback.
         private func scheduleEnvironmentRefresh() {
             guard active, !environmentRefreshScheduled else { return }
@@ -513,7 +546,18 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 }
                 if self.hostingEnvironment.viewportHeight != self.viewportHeight { self.hostingEnvironment.viewportHeight = self.viewportHeight }
                 guard self.isViewLoaded else { return }
-                if self.appliedEnvironmentRevision != self.environmentRevision || !self.viewportChanged.isEmpty { self.applyLatestRows() }
+                if self.opening == .waitingForGeometry {
+                    // Use the actual column and bar geometry, outside SwiftUI update and collection layout.
+                    // Fit from the end so the first snapshot already covers the opening viewport.
+                    guard self.canPrepareOpening else { return }
+                    self.opening = .measuring
+                    if self.followsTail {
+                        self.measureEntering(self.orderedIDs.reversed())
+                    }
+                    self.applyLatestRows()
+                } else if self.appliedEnvironmentRevision != self.environmentRevision || !self.viewportChanged.isEmpty {
+                    self.applyLatestRows()
+                }
                 self.collection.setNeedsLayout()
             }
         }
@@ -533,14 +577,16 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 pendingParentEnvironment = environment
                 scheduleEnvironmentRefresh()
             }
-            if resumedTail && !isInteracting { detachedByUser = false; heldRow = nil }
+            if resumedTail && !isInteracting {
+                detachedByUser = false
+                cancelPlacement()
+            }
             let requestChanged = value.request != nil && value.request?.id != lastRequestID
             if let request = value.request, request.id != lastRequestID {
                 if collection?.isScrollAnimating == true { collection.stopScrollingAndZooming() }
                 lastRequestID = request.id
+                cancelPlacement()
                 pendingRequest = request
-                pendingAlignment = nil
-                readingAnchor = nil; heldRow = nil
                 detachedByUser = request.target != nil
                 findCell = request.anchor == .find ? request.target : nil
             }
@@ -599,21 +645,26 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// would otherwise re-run the page and rebuild every row (docs/guide/ios-performance.md §2.3).
         private weak var trackedBottomInset: ConversationComposerHeight?
         private func trackBottomInset() {
-            let box = configuration.bottomInset
+            guard let box = configuration.bottomInset else { return }
             guard trackedBottomInset !== box else { return }
             trackedBottomInset = box
             observeBottomInset(box)
         }
         private func observeBottomInset(_ box: ConversationComposerHeight) {
             guard active, trackedBottomInset === box else { return }
-            withObservationTracking { applyBottomInset(box.value) } onChange: { [weak self, weak box] in
+            withObservationTracking {
+                if let height = box.measured { applyBottomInset(height) }
+            } onChange: { [weak self, weak box] in
                 DispatchQueue.main.async { if let self, let box { self.observeBottomInset(box) } }
             }
         }
 
         private func applyBottomInset(_ inset: CGFloat) {
             let inset = max(0, inset.rounded())
-            guard abs(collection.contentInset.bottom - inset) > 0.5 else { return }
+            guard abs(collection.contentInset.bottom - inset) > 0.5 else {
+                if opening == .waitingForGeometry { collection.setNeedsLayout() }
+                return
+            }
             collection.contentInset.bottom = inset
             collection.verticalScrollIndicatorInsets.bottom = inset
             // Following the tail, the newest row stays just above the composer as it grows or shrinks.
@@ -623,11 +674,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private func applyTopInset(_ inset: CGFloat) {
             let inset = max(0, inset.rounded())
             guard abs(collection.contentInset.top - inset) > 0.5 else { return }
-            // A reader at the top stays at the top, so the first row is not left under the bar or below a gap.
-            let atTop = collection.contentOffset.y <= minimumOffset + 1
+            if !followsTail && !isInteracting && readingAnchor == nil && pendingRequest == nil && pendingAlignment == nil {
+                readingAnchor = captureReadingAnchor()
+            }
             collection.contentInset.top = inset
             collection.verticalScrollIndicatorInsets.top = inset
-            if atTop { setOffset(minimumOffset) }
             collection.setNeedsLayout()
         }
 
@@ -636,7 +687,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private var isInteracting: Bool { collection != nil && (collection.isTracking || collection.isDragging || collection.isDecelerating || waitingForDeceleration) }
-        private var shouldFollow: Bool { configuration.followsTail && !detachedByUser && !isInteracting }
+        private var followsTail: Bool { configuration.followsTail && !detachedByUser }
+        var shouldFollow: Bool { followsTail && !isInteracting }
+        private var pinsTail: Bool {
+            active && shouldFollow && pendingRequest == nil && pendingAlignment == nil && !collection.isScrollAnimating
+        }
 
         private static func kindTag(of row: Row?) -> UInt8 {
             guard let row else { return 0 }
@@ -645,7 +700,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private func applyLatestRows() {
-            guard active else { return }
+            guard active, opening != .waitingForGeometry else { return }
             if applyingSnapshot { needsSnapshot = true; return }
             var snapshot = dataSource.snapshot()
             let previousIDs = snapshot.itemIdentifiers
@@ -671,17 +726,26 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 guard identifiersChanged, !previousIDs.isEmpty, orderedIDs.count > previousIDs.count else { return false }
                 return orderedIDs.prefix(previousIDs.count).elementsEqual(previousIDs)
             }()
+            if let anchor = readingAnchor, rowsByID[anchor.id] == nil { readingAnchor = nil }
             if identifiersChanged {
-                if heldRow == nil && !shouldFollow && pendingRequest == nil && pendingAlignment == nil,
-                   let anchor = captureReadingAnchor() {
-                    if criticalRevision == appliedCriticalRefreshRevision, requestedRevision == appliedRequestedRefreshRevision,
-                       collection.isDecelerating && !collection.isTracking,
-                       let before = previousIDs.firstIndex(of: anchor.id), let after = orderedIDs.firstIndex(of: anchor.id), after > before {
-                        deferredRows = true
-                        queuePosition()
-                        return
+                if readingAnchor == nil, !followsTail, pendingRequest == nil, pendingAlignment == nil,
+                   var anchor = captureReadingAnchor() {
+                    if isInteracting {
+                        // Changes below the reader must not interrupt a drag or cancel a fling.
+                        if let old = previousIDs.firstIndex(of: anchor.id), let new = orderedIDs.firstIndex(of: anchor.id),
+                           old != new {
+                            if criticalRevision == appliedCriticalRefreshRevision, requestedRevision == appliedRequestedRefreshRevision,
+                               collection.isDecelerating && !collection.isTracking && new > old {
+                                deferredRows = true
+                                queuePosition()
+                                return
+                            }
+                            anchor.panY = collection.panGestureRecognizer.translation(in: collection).y
+                            readingAnchor = anchor
+                        }
+                    } else {
+                        readingAnchor = anchor
                     }
-                    if readingAnchor.map({ rowsByID[$0.id] == nil }) ?? true { readingAnchor = anchor }
                 }
                 if isPureTailAppend {
                     // Streaming fast path: append only new tail IDs onto the existing snapshot instead of rebuilding all N items.
@@ -692,6 +756,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 }
                 if readerChanging { let previousSet = Set(previousIDs); measureEntering(orderedIDs.filter { !previousSet.contains($0) }) }
             }
+            // Discard measurements queued by outgoing cells before installing the replacements.
+            for id in changedExisting { reportedHeights[id] = nil }
             // Reconfiguring keeps the cell, so a row that changes between prose, native UIKit, and hosted SwiftUI is reloaded instead.
             let switched = changedExisting.filter { Self.kindTag(of: rowsByID[$0]) != (appliedKindTag[$0] ?? 0) }
             if !switched.isEmpty { snapshot.reloadItems(switched) }
@@ -724,7 +790,6 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             viewportChanged.removeAll()
             deferredRows = false
             applyingSnapshot = true
-            if identifiersChanged { queuePosition() }
             let animated = identifiersChanged && animatesReaderChange
             let entering = identifiersChanged && readerChanging ? orderedIDs.filter { appliedRevisions[$0] == nil } : []
             let leaving = animated ? previousIDs.filter { rowsByID[$0] == nil } : []
@@ -745,28 +810,33 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 self.appliedRequestedRefreshRevision = requestedRevision
                 self.appliedTopKey = topKey
                 self.applyingSnapshot = false
-                if self.needsSnapshot && self.readingAnchor == nil { self.needsSnapshot = false; self.applyLatestRows() }
+                if self.needsSnapshot && self.readingAnchor?.panY == nil { self.needsSnapshot = false; self.applyLatestRows() }
                 self.adoptReportedHeights()
-                self.scheduleProse()
+                if self.revealed { self.scheduleProse() }
                 self.collection.setNeedsLayout()
             } }
-            if animated { Self.disclosure(apply) } else { apply() }
+            if animated { Self.disclosure(apply) } else { UIView.performWithoutAnimation(apply) }
             if !entering.isEmpty { fadeIn(entering) }
         }
 
         /// Fits rows without a height at this width and revision the way their cell would, and
-        /// remembers it. Only what the reader opened, and at most about a screen and a half of it:
-        /// the rest is below the viewport, where an estimate moves nothing they see.
-        private func measureEntering(_ ids: [String]) {
+        /// remembers it. Only the opening tail or a disclosure, at most a screen and a half:
+        /// rows outside that window can still use estimates.
+        private func measureEntering(_ ids: some Collection<String>) {
             let width = TranscriptLayout.columnWidth(collection.bounds.width)
             guard width > 0, !ids.isEmpty else { return }
             let scale = max(1, collection.traitCollection.displayScale)
-            let budget = collection.bounds.height * 1.5
+            let budget = opening == .measuring ? viewport.height : collection.bounds.height * 1.5
+            var sizingHost: UIHostingController<TranscriptHostedRow>?
+            var sizingBubble: TranscriptUserBubbleCell?
             var measured: CGFloat = 0
             for id in ids.prefix(64) {
                 guard measured < budget, let row = rowsByID[id] else { break }
                 if row.prose != nil {
-                    if let prose = proseLayout(row, allowStale: false) { measured += prose.height }
+                    if let prose = proseLayout(row, allowStale: false) {
+                        layout.remember(height: prose.height, width: width, for: id)
+                        measured += prose.height
+                    }
                     continue
                 }
                 if let native = row.native {
@@ -775,6 +845,16 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                         let height = top + pitch
                         layout.remember(height: height, width: width, for: id)
                         measuredFingerprints[id] = "\(row.revision)|\(environmentRevision)"
+                        measured += height
+                    } else if case let .userBubble(text, meta, top, _, _, _, _) = native {
+                        let bubble = sizingBubble ?? TranscriptUserBubbleCell(frame: .zero)
+                        sizingBubble = bubble
+                        bubble.configure(text: text, meta: meta, top: top, accessibilityID: id, copyText: text,
+                                         onQuote: nil, onSelectText: nil, palette: hostingEnvironment.values.palette)
+                        let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+                        attributes.size = CGSize(width: width, height: 0)
+                        let height = bubble.preferredLayoutAttributesFitting(attributes).size.height
+                        layout.remember(height: height, width: width, for: id)
                         measured += height
                     }
                     continue
@@ -787,7 +867,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 let host: UIHostingController<TranscriptHostedRow>
                 if let sizingHost { sizingHost.rootView = content; host = sizingHost }
                 else { host = UIHostingController(rootView: content); host.safeAreaRegions = []; sizingHost = host }
-                let fitted = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+                // TranscriptTopAligned returns its ideal height only for a compressed proposal.
+                let fitted = host.sizeThatFits(in: CGSize(width: width, height: UIView.layoutFittingCompressedSize.height)).height
                 guard fitted.isFinite, fitted > 0 else { continue }
                 let height = max(1, (fitted * scale).rounded(.up) / scale)
                 layout.remember(height: height, width: width, for: id)
@@ -802,24 +883,24 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 .filter { $0.frame.maxY > visibleTop }.sorted { $0.frame.minY < $1.frame.minY }
             for attr in attributes {
                 guard let id = dataSource.itemIdentifier(for: attr.indexPath), rowsByID[id] != nil else { continue }
-                return ReadingAnchor(id: id, distanceFromTop: attr.frame.minY - collection.contentOffset.y)
+                return ReadingAnchor(id: id, distanceFromTop: attr.frame.minY - visibleTop)
             }
             return nil
         }
 
-        /// Capture the old visible message before UIKit invalidates positions for a new width.
-        private func captureResizeAnchor() {
-            guard configuration.anchorsAcrossResize, active, initiallyPositioned, !positioning, dataSource != nil,
-                  resizeAnchor == nil, let anchor = captureReadingAnchor() else { return }
-            detachedByUser = true
-            let top = collection.adjustedContentInset.top
-            resizeAnchor = (anchor.id, anchor.distanceFromTop - top)
+        // Coalesce the collection and controller callbacks. Never re-enter UIKit layout to
+        // scroll, fit hosted rows or submit a queued snapshot (ios-performance.md §2.6).
+        private func schedulePlacement() {
+            guard active, !layoutPending else { return }
+            layoutPending = true
+            scheduleCallbacks()
         }
 
         /// Runs only after native layout. Requests have a two-stage native scroll then exact
         /// alignment; there is no timer, content-offset nudge, or retry loop.
         private func layoutDidSettle() {
-            guard active, !applyingSnapshot, !positioning, collection.bounds.width > 0, collection.bounds.height > 0 else { return }
+            guard active, !positioning, collection.bounds.width > 0, collection.bounds.height > 0 else { return }
+            guard !applyingSnapshot else { return } // The layout resolves the snapshot's target during the update.
             updateViewportHeight()
             // The column, not the window: resizing a wide window around a capped column refits nothing.
             let column = TranscriptLayout.columnWidth(collection.bounds.width)
@@ -829,109 +910,89 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 lastSettledWidth = column
                 if hadWidth { environmentRevision &+= 1; scheduleEnvironmentRefresh() }
             }
-            var restoredAnchor = false
-            do {
-                positioning = true
-                defer { positioning = false }
-                if let resizeAnchor {
-                    self.resizeAnchor = nil
-                    heldRow = nil
-                    let anchor = ReadingAnchor(id: resizeAnchor.id, distanceFromTop: resizeAnchor.topOffset + collection.adjustedContentInset.top)
-                    restoredAnchor = restore(anchor)
-                    if restoredAnchor { readingAnchor = anchor }
-                }
-                if isInteracting, let anchor = readingAnchor {
-                    readingAnchor = nil
-                    restoredAnchor = restore(anchor)
-                }
-                if !isInteracting && !collection.isScrollAnimating {
-                    if let alignment = pendingAlignment {
-                        pendingAlignment = nil
-                        align(alignment)
-                    } else if let request = pendingRequest {
-                        if request.target.map({ dataSource.indexPath(for: $0) != nil }) ?? true {
-                            pendingRequest = nil
-                            initiallyPositioned = true
-                            if request.animated, request.target == nil, !UIAccessibility.isReduceMotionEnabled,
-                               maximumOffset - collection.contentOffset.y > 1 {
-                                collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: maximumOffset), animated: true)
-                            } else {
-                                startAlignment(Alignment(target: request.target, anchor: request.anchor))
-                            }
-                        }
-                    } else if let held = heldRow {
-                        // Restored on every pass, not only after a snapshot: a row above settling to its
-                        // height, or one crossing the top edge, would otherwise move what was tapped.
-                        readingAnchor = nil
-                        if !restore(held) { heldRow = nil }
-                    } else if let anchor = readingAnchor {
-                        readingAnchor = nil
-                        restoredAnchor = restore(anchor)
-                    } else if !initiallyPositioned {
-                        initiallyPositioned = true
-                        if shouldFollow { startAlignment(Alignment(target: nil, anchor: .bottom)) }
-                    } else if shouldFollow && !restoredAnchor {
-                        setOffset(maximumOffset)
-                    } else {
-                        // A shrinking viewport or snapshot must not leave a resting offset outside
-                        // native content bounds. Active drag/deceleration keeps normal UIKit bounce.
-                        setOffset(collection.contentOffset.y)
-                    }
-                }
+            guard opening != .waitingForGeometry else {
+                if canPrepareOpening { scheduleEnvironmentRefresh() }
+                return
             }
+            let before = collection.contentOffset.y
+            placeContent()
             if needsSnapshot && !applyingSnapshot {
-                // Wait one turn after restoring an anchor so `indexPathsForVisibleItems` reflects the
-                // restored viewport before the queued snapshot captures a new anchor; scheduling on the
-                // main queue also ensures `needsSnapshot` flushes even if `setOffset` was a no-op.
-                if restoredAnchor {
-                    collection.setNeedsLayout()
-                    let token = lifetime
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.active, self.lifetime == token, self.needsSnapshot, !self.applyingSnapshot else { return }
-                        self.needsSnapshot = false
-                        self.applyLatestRows()
-                    }
-                } else {
-                    needsSnapshot = false
-                    applyLatestRows()
-                }
+                needsSnapshot = false
+                applyLatestRows()
             }
-            if pendingAlignment == nil && !readyDelivered { readyPending = true }
-            if !revealed && initiallyPositioned && pendingAlignment == nil && pendingRequest == nil {
-                // Give visible rows one display turn to adopt heights before revealing (was 120 ms).
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
-                    guard let self, !self.revealed, self.reportedHeights.isEmpty, !self.heightFlushScheduled else { return }
-                    self.reveal()
+            if opening == .measuring, settled, !layoutPending, !layout.hasPendingLayout,
+               !environmentRefreshScheduled, !heightFlushScheduled, reportedHeights.isEmpty {
+                // A new offset changes the cells UIKit has to fit. Let their own layout finish first.
+                if abs(before - collection.contentOffset.y) > 0.5 {
+                    collection.setNeedsLayout()
+                } else if canPrepareOpening, !collection.indexPathsForVisibleItems.isEmpty,
+                          !followsTail || abs(maximumOffset - collection.contentOffset.y) <= 0.5 {
+                    reveal()
                 }
             }
             queuePosition()
         }
 
-        @discardableResult private func restore(_ anchor: ReadingAnchor) -> Bool {
-            guard let path = dataSource.indexPath(for: anchor.id), let frame = collection.layoutAttributesForItem(at: path)?.frame else { return false }
-            setOffset(frame.minY - anchor.distanceFromTop)
-            return true
+        private func placeContent() {
+            positioning = true
+            defer { positioning = false }
+            if let anchor = readingAnchor, anchor.panY != nil {
+                // This snapshot landed mid-gesture. Never keep its original position after the gesture.
+                readingAnchor = nil
+                if let y = offset(for: anchor) { setOffset(y) }
+                if !isInteracting && !followsTail { readingAnchor = captureReadingAnchor() }
+                return
+            }
+            guard !isInteracting, !collection.isScrollAnimating else { return }
+            if let alignment = pendingAlignment {
+                pendingAlignment = nil
+                align(alignment)
+            } else if let request = pendingRequest {
+                if let target = request.target, dataSource.indexPath(for: target) == nil, needsSnapshot { return }
+                pendingRequest = nil
+                if let target = request.target {
+                    startAlignment(Alignment(target: target, anchor: request.anchor))
+                } else if request.animated, !UIAccessibility.isReduceMotionEnabled, maximumOffset - collection.contentOffset.y > 1 {
+                    collection.setContentOffset(CGPoint(x: collection.contentOffset.x, y: maximumOffset), animated: true)
+                } else {
+                    setOffset(maximumOffset)
+                }
+            } else if followsTail {
+                readingAnchor = nil
+                setOffset(maximumOffset)
+            } else if let anchor = readingAnchor, let y = offset(for: anchor) {
+                setOffset(y)
+            } else {
+                setOffset(collection.contentOffset.y)
+                readingAnchor = captureReadingAnchor()
+            }
+        }
+
+        private func offset(for anchor: ReadingAnchor) -> CGFloat? {
+            guard let path = dataSource.indexPath(for: anchor.id), let frame = layout.layoutAttributesForItem(at: path)?.frame else { return nil }
+            let y = frame.minY - anchor.distanceFromTop - collection.adjustedContentInset.top
+            guard let panY = anchor.panY else { return y }
+            return y - (collection.panGestureRecognizer.translation(in: collection).y - panY)
         }
 
         private func startAlignment(_ alignment: Alignment) {
-            let target = alignment.target ?? dataSource.snapshot().itemIdentifiers.last
-            guard let target, let path = dataSource.indexPath(for: target) else { align(alignment); return }
+            let target = alignment.target
+            guard let path = dataSource.indexPath(for: target) else { return }
             // A cell already drawn is placed from its own geometry, and a mark already in view not moved at all.
             if alignment.anchor == .find, collection.cellForItem(at: path) != nil {
-                if let mark = findMarkRect(at: path), viewport.contains(mark) { holdFindCell(target, at: path) }
+                if let mark = findMarkRect(at: path), viewport.contains(mark) { holdRow(target, at: path) }
                 else { align(alignment) }
                 return
             }
             pendingAlignment = alignment
             let position: UICollectionView.ScrollPosition
-            if alignment.target == nil { position = .bottom }
-            else { switch alignment.anchor { case .top, .find: position = .top; case .center: position = .centeredVertically; case .bottom: position = .bottom } }
+            switch alignment.anchor { case .top, .find: position = .top; case .center: position = .centeredVertically; case .bottom: position = .bottom }
             collection.scrollToItem(at: path, at: position, animated: false)
             collection.setNeedsLayout()
         }
 
         private func align(_ alignment: Alignment) {
-            guard let target = alignment.target else { setOffset(maximumOffset); return }
+            let target = alignment.target
             guard let path = dataSource.indexPath(for: target), let frame = collection.layoutAttributesForItem(at: path)?.frame else { return }
             let insets = collection.adjustedContentInset
             let height = max(0, collection.bounds.height - insets.top - insets.bottom)
@@ -944,8 +1005,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 // (no mark reported yet) starts a quarter of the way down.
                 let rect = findMarkRect(at: path) ?? frame
                 setOffset(rect.height <= height / 2 ? rect.midY - insets.top - height / 2 : rect.minY - insets.top - height / 4)
-                holdFindCell(target, at: path)
             }
+            holdRow(target, at: path)
         }
 
         /// The unobscured part of the list, in content coordinates: below the bars and above the composer.
@@ -964,9 +1025,9 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         /// Keeps the landed cell still while rows around it settle, as a tapped row is.
-        private func holdFindCell(_ id: String, at path: IndexPath) {
+        private func holdRow(_ id: String, at path: IndexPath) {
             guard let frame = collection.layoutAttributesForItem(at: path)?.frame else { return }
-            heldRow = ReadingAnchor(id: id, distanceFromTop: frame.minY - collection.contentOffset.y)
+            readingAnchor = ReadingAnchor(id: id, distanceFromTop: frame.minY - viewport.minY)
         }
 
         /// The landed cell's paragraph drew the mark: bring it into view if the landing left it outside.
@@ -981,7 +1042,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private static let olderPrefetchScreens: CGFloat = 2
 
         private var minimumOffset: CGFloat { -collection.adjustedContentInset.top }
-        private var maximumOffset: CGFloat { max(minimumOffset, collection.contentSize.height - collection.bounds.height + collection.adjustedContentInset.bottom) }
+        private func bottomOffset(contentHeight: CGFloat) -> CGFloat {
+            max(minimumOffset, contentHeight - collection.bounds.height + collection.adjustedContentInset.bottom)
+        }
+        private var maximumOffset: CGFloat { bottomOffset(contentHeight: collection.contentSize.height) }
         private func setOffset(_ proposed: CGFloat) {
             guard proposed.isFinite else { return }
             let target = min(maximumOffset, max(minimumOffset, proposed))
@@ -995,6 +1059,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     finishDragging()
                 }
             }
+        }
+
+        private var settled: Bool {
+            pendingRequest == nil && pendingAlignment == nil
+                && !applyingSnapshot && readingAnchor?.panY == nil && !deferredRows && !needsSnapshot && viewport.height > 0
         }
 
         private func position() -> Position {
@@ -1017,18 +1086,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 let controls = min(frame.height, RiffetMetrics.hitTarget)
                 approvalVisible = frame.maxY <= readable.maxY && frame.maxY - controls >= readable.minY
             }
-            // Not before the first positioning or while a prepended page is still awaiting anchor restoration.
-            let settled = initiallyPositioned && pendingRequest == nil && pendingAlignment == nil
-                && !applyingSnapshot && readingAnchor == nil && !deferredRows && !needsSnapshot && readableHeight > 0
             let nearTop = settled && collection.contentOffset.y + insets.top <= Self.olderPrefetchScreens * readableHeight
-            // Until then it reads as the bottom, where it starts: reporting the top first flipped the page
-            // into history and back, which changed every process row's revision on open.
-            let positioned = initiallyPositioned && readableHeight > 0
-            return Position(nearBottom: !positioned || remaining < 80, atBottom: !positioned || remaining <= 2, approvalVisible: approvalVisible, topKey: nearTop ? appliedTopKey : nil)
+            return Position(nearBottom: remaining < 80, atBottom: remaining <= 2, approvalVisible: approvalVisible, topKey: nearTop ? appliedTopKey : nil)
         }
 
         private func queuePosition() {
-            guard active else { return }
+            // The page can start paging from either edge. Only publish a real viewport.
+            guard active, revealed, !applyingSnapshot, viewport.height > 0 else { return }
             pendingPosition = position()
             scheduleCallbacks()
         }
@@ -1039,7 +1103,12 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let token = lifetime
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.active, self.lifetime == token else { return }
+                if self.layoutPending {
+                    self.layoutPending = false
+                    self.layoutDidSettle()
+                }
                 self.callbacksScheduled = false
+                if self.layoutPending { self.scheduleCallbacks() }
                 let events = self.interactionEvents
                 self.interactionEvents.removeAll(keepingCapacity: true)
                 for event in events {
@@ -1067,33 +1136,36 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                         self.configuration.onFeedbackVisibility?(visible)
                     }
                 }
-                if self.readyPending && !self.readyDelivered {
-                    self.readyPending = false; self.readyDelivered = true
-                    self.configuration.onReady()
-                }
             }
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
             updateVisibleProse()
-            scheduleProse()
-            if !applyingSnapshot { queuePosition() }
+            if revealed { scheduleProse() }
+            if !positioning { queuePosition() }
         }
-        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { readingAnchor = nil; heldRow = nil; findCell = nil; return true }
+        func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool { beginReaderScroll(); return true }
+        func scrollViewDidScrollToTop(_ scrollView: UIScrollView) { finishDragging() }
         func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+            if detachedByUser && !isInteracting && pendingRequest == nil && pendingAlignment == nil { finishDragging() }
             collection.setNeedsLayout()
             queuePosition()
         }
         func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
             setScrollInteraction(true)
-            detachedByUser = true
-            // Keep any pending `readingAnchor`: it compensates for a snapshot already in flight or
-            // awaiting `layoutDidSettle()`, and clearing it drops the offset shift for prepended rows.
-            pendingRequest = nil; pendingAlignment = nil; heldRow = nil; findCell = nil
-            initiallyPositioned = true
+            beginReaderScroll()
             waitingForDeceleration = false
-            interactionEvents.append(.began); scheduleCallbacks()
             flushDeferredRows()
+        }
+        private func beginReaderScroll() {
+            detachedByUser = true
+            let pending = applyingSnapshot || readingAnchor?.panY != nil ? readingAnchor : nil
+            cancelPlacement()
+            if var pending {
+                pending.panY = collection.panGestureRecognizer.translation(in: collection).y
+                readingAnchor = pending
+            }
+            interactionEvents.append(.began); scheduleCallbacks()
         }
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             waitingForDeceleration = decelerate
@@ -1127,8 +1199,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             setScrollInteraction(false)
             flushDeferredRows()
             let current = position()
-            detachedByUser = !current.nearBottom
-            interactionEvents.append(.ended(current.nearBottom))
+            detachedByUser = !current.atBottom
+            if !applyingSnapshot && readingAnchor?.panY == nil {
+                readingAnchor = detachedByUser ? captureReadingAnchor() : nil
+            }
+            interactionEvents.append(.ended(current.atBottom))
             queuePosition()
             collection.setNeedsLayout()
         }
@@ -1138,14 +1213,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             active = false; lifetime = UUID()
             collection?.delegate = nil
             collection?.panGestureRecognizer.removeTarget(self, action: #selector(panStateChanged(_:)))
-            collection?.didLayout = nil; collection?.didChangeContentSize = nil; collection?.willScrollForAccessibility = nil
-            pendingRequest = nil; pendingAlignment = nil; readingAnchor = nil; heldRow = nil; deferredRows = false
-            sizingHost = nil
+            collection?.didLayout = nil; collection?.didChangeContentSize = nil; collection?.didScrollForAccessibility = nil
+            cancelPlacement()
+            deferredRows = false
             proseLayouts.removeAll(); proseCost = 0; proseTrimFloor = 0; requestedHighlights.removeAll()
             proseInFlight.removeAll(); proseInFlightFingerprints.removeAll(); prosePending.removeAll()
             proseNextGeneration.removeAll(); proseAppliedGeneration.removeAll()
             interactionEvents.removeAll(); pendingPosition = nil; reportedHeights.removeAll()
-            revealDeadline?.cancel(); revealDeadline = nil
             pendingParentEnvironment = nil
         }
     }

@@ -861,7 +861,6 @@ struct ConversationSubagentPage: View {
                     },
                     onBeginDragging: { followsTail = false },
                     onEndDragging: { followsTail = $0 },
-                    onReady: {},
                     onScrollInteraction: { refresh.setScrolling($0) },
                     criticalRefreshRevision: current.map {
                         "\($0.criticalRefreshRevision)|\($0.error ?? "")|\($0.olderError ?? "")|\($0.newerError ?? "")|\($0.loadingOlder)|\($0.loadingNewer)"
