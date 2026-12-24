@@ -661,23 +661,19 @@ describe('team members (docs/TEAM.md)', () => {
     })).json() as { result: { structuredContent: { members: Array<{ id: string }> } } };
     expect(withArchived.result.structuredContent.members.some(m => m.id === archivedGlobalId)).toBe(true);
 
-    // Linked-server sessions cannot list/invoke agent_member, mount remote servers, or attach local team members.
+    // A host-side machine grant does not grant member management to a session opened over a link.
     const linkedSession = server.store.createSession({
       projectId: repoProject.id,
       origin: { kind: 'link', serverId: 'peer-1' },
-      toolGroups: ['server:44444444-4444-4444-8444-444444444444'],
       kind: 'native',
       backendId: 'claude',
       title: '跨服会话',
     });
-    const linkedTools = await mcpToolsOf(server, linkedSession.id);
-    expect(linkedTools).not.toContain('agent_member');
-    expect(linkedTools).not.toContain('remote_list');
-    expect(linkedTools).not.toContain('remote_exec');
     const linkedPatchServer = await server.call('PATCH', `/api/sessions/${linkedSession.id}`, {
       toolGroups: ['server:44444444-4444-4444-8444-444444444444'],
     });
-    expect(linkedPatchServer.statusCode).toBe(400);
+    expect(linkedPatchServer.statusCode).toBe(200);
+    expect(await mcpToolsOf(server, linkedSession.id)).not.toContain('agent_member');
     await expect(resolveNativeSessionInput(
       { store: server.store, settings: server.settings, nativeBackends: server.nativeBackends, team: () => server.team },
       { projectId: repoProject.id, agentMemberId: created.id },

@@ -329,9 +329,34 @@ describe('server links', () => {
     await until(async () => (await a.call('POST', `/api/servers/${b.serverId}/remote/exec`, { command: 'true' })).status === 200);
   }, 20_000);
 
-  it('exposes remote_list and remote_exec to Riffet MCP only for explicitly granted linked servers', async () => {
+  it('does not let a linked caller add machines to a locally created session or restore a revoked grant', async () => {
+    const project = b.store.createProject(tmpdir(), 'peer');
+    const session = b.store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', title: 'peer tools' });
+    const local = `/api/sessions/${session.id}`;
+    const linked = `/api/servers/${b.serverId}/sessions/${session.id}`;
+    const machine = `server:${a.serverId}`;
+    const pick = { toolGroups: [machine, 'riffet.sessions'] };
+    const denied = await a.call('PATCH', linked, pick);
+    expect([denied.status, denied.body.error?.code]).toEqual([400, 'INVALID_TOOL_GROUPS']);
+    expect(b.store.getSession(session.id).toolGroups).toBeUndefined();
+
+    expect((await b.call('PATCH', local, { toolGroups: [machine] })).status).toBe(200);
+    // A remote picker can echo the full selection or omit hidden machines.
+    expect((await a.call('PATCH', linked, pick)).status).toBe(200);
+    expect(b.store.getSession(session.id).toolGroups).toEqual(pick.toolGroups);
+    // Omitting hidden machines alone must not reorder the launch configuration.
+    expect((await a.call('PATCH', linked, { toolGroups: ['riffet.sessions'] })).status).toBe(200);
+    expect(b.store.getSession(session.id).toolGroups).toEqual(pick.toolGroups);
+    expect((await a.call('PATCH', linked, { toolGroups: [] })).status).toBe(200);
+    expect(b.store.getSession(session.id).toolGroups).toEqual([machine]);
+    expect((await b.call('PATCH', local, { toolGroups: [] })).status).toBe(200);
+    expect((await a.call('PATCH', linked, pick)).status).toBe(400);
+    expect(b.store.getSession(session.id).toolGroups).toBeUndefined();
+  });
+
+  it('lets the host grant and revoke remote tools on a session opened from the peer', async () => {
     const project = a.store.createProject(tmpdir(), 'local');
-    const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude', title: 'remote mcp' });
+    const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', title: 'remote mcp', origin: { kind: 'link', serverId: b.serverId } });
     const spec = a.riffetMcp.server(session.id)!;
     const token = (JSON.parse(await readFile(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
     const mcp = async (method: string, params?: Record<string, unknown>) => {
@@ -351,14 +376,17 @@ describe('server links', () => {
     // Granting server B exposes `remote_list` and `remote_exec` scoped strictly to B.
     const granted = await a.call('PATCH', `/api/sessions/${session.id}`, { toolGroups: [`server:${b.serverId}`] });
     expect(granted.status, JSON.stringify(granted.body)).toBe(200);
+    expect(a.store.getSession(session.id).origin).toEqual(session.origin);
     const listed = await mcp('tools/list') as { tools: Array<{ name: string }> };
     expect(listed.tools.map(t => t.name)).toEqual(expect.arrayContaining(['remote_list', 'remote_exec']));
 
     const remotes = await mcp('tools/call', { name: 'remote_list', arguments: {} }) as { structuredContent?: { servers: Array<{ id: string; alias: string }> } };
     expect(remotes.structuredContent?.servers).toHaveLength(1);
-    expect(remotes.structuredContent?.servers[0]).toMatchObject({ id: b.serverId, alias: 'mac-mini' });
+    const peer = remotes.structuredContent!.servers[0]!;
+    expect(peer.id).toBe(b.serverId);
+    expect(peer.alias).toBeTruthy();
 
-    const ran = await mcp('tools/call', { name: 'remote_exec', arguments: { server: 'mac-mini', command: 'printf from-mcp' } }) as { isError?: boolean; structuredContent?: { stdout: string; exitCode: number } };
+    const ran = await mcp('tools/call', { name: 'remote_exec', arguments: { server: peer.alias, command: 'printf from-mcp' } }) as { isError?: boolean; structuredContent?: { stdout: string; exitCode: number } };
     expect(ran.isError).not.toBe(true);
     expect(ran.structuredContent).toMatchObject({ stdout: 'from-mcp', exitCode: 0 });
 
@@ -369,7 +397,7 @@ describe('server links', () => {
 
     // Removing the grant stops subsequent tool calls immediately without restarting the CLI.
     await a.call('PATCH', `/api/sessions/${session.id}`, { toolGroups: [] });
-    const revoked = await mcp('tools/call', { name: 'remote_exec', arguments: { server: 'mac-mini', command: 'echo hi' } }) as { isError?: boolean; content: Array<{ text: string }> };
+    const revoked = await mcp('tools/call', { name: 'remote_exec', arguments: { server: peer.alias, command: 'echo hi' } }) as { isError?: boolean; content: Array<{ text: string }> };
     expect(revoked.isError).toBe(true);
     expect(revoked.content[0]?.text).toContain('TOOL_NOT_AVAILABLE');
   }, 20_000);

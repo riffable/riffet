@@ -290,9 +290,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return deviceGroupIds(session).filter(id => this.deps.auth.device(id));
   }
 
-  /** Linked servers explicitly mounted in this conversation's `toolGroups` (`server:<serverId>`). Denied on linked-in sessions to prevent A -> B -> C chaining. */
+  /** The host grants machines to the conversation, regardless of where it was opened. */
   private serversOf(session: Session): ServerInfo[] {
-    if (session.origin?.kind === 'link') return [];
     const ids = serverGroupIds(session);
     if (!ids.length) return [];
     const available = this.deps.links?.()?.servers().filter(item => !item.self) ?? [];

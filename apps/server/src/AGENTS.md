@@ -24,6 +24,7 @@ verify:
 
 ## 外部行为
 
+- `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
 - 条件屏幕批次和主屏插件的 `watch_frame`、`act_if_unchanged` 只发给选中的设备流。断线或服务重启后取消，重连时跳过这些调用。投递、启动恢复和重连共用 `riffet-mcp/devices.ts#boundAction` 判断。
 - 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。
 

@@ -75,7 +75,9 @@
 
 ## 5. MCP 工具面（7 个正交原语）
 
-命名与行为对齐 `agent_list` / `agent_call` / `agent_wait` / `agent_read` / `agent_stop`。只有当会话的 `toolGroups` 含 `server:<id>` 且 `session.origin?.kind !== 'link'` 时才暴露。
+命名与行为对齐 `agent_list` / `agent_call` / `agent_wait` / `agent_read` / `agent_stop`。会话的 `toolGroups` 中至少有一台仍在互联列表里的机器时，Agent 才能看到远程工具。
+
+用户登录会话所属服务器后，可以给已有会话添加互联机器，包括从其他服务器发起的会话。经互联转发的创建和修改请求不能新增机器。后续消息共用会话授权，每次调用都按当前授权和目标服务器的入站权限检查。
 
 1. **`remote_list({ server?, refresh? })`**
    - 返回授权服务器列表、项目目录、环境摘要（`defaultShell`、`shells`、`homeDir`、`cpus`、`memoryGiB`、`diskFreeGiB`）、工具链摘要、`capabilities` 及当前会话活跃作业概要。
@@ -178,7 +180,7 @@
 4. **客户端请求**：MCP 工具内部经 `LinkService.requestJson` / `LinkService.open` 按显式白名单 `serverId` 路由，不拼接业务侧 `/api/` 路径。
 5. **ID 唯一性**：`jobId` 使用 UUID，全局唯一。
 6. **插件扩展点**：不适用（核心 MCP 能力，不新增插件扩展点）。
-7. **Riffet MCP 范围**：仅在显式授权 `server:<id>` 且 `session.origin?.kind !== 'link'` 的会话开放；对端撤权立即生效。
+7. Riffet MCP 只允许操作本会话已授权的 `server:<id>`，撤销后立即生效。创建来源不参与机器授权。
 8. **入口缓存**：`RemoteInfo` 在目标端按 `infoCacheTtlMs` 缓存，入口仅持有限数量活跃 SSE 追踪条目，随完成/撤权/关服释放。
 9. **提醒去重**：后台完成回投归属发起会话，经前台租约避免与 `remote_wait` 重复。
 10. **旧版兼容**：未提供 `/api/remote/info` 或新路由返回 404 时，`remote_exec` 降级回旧 `POST /api/remote/exec`。

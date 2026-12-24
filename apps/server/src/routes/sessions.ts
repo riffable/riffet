@@ -13,7 +13,8 @@ import type { RouteDeps, NativeMessageBody } from './deps.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
 import { clientSupportsFeature, requireBackendVisibleToClient, projectVisibleToClient, requireSessionVisibleToClient, sessionVisibleToClient, visibleSessionsForClient } from '../native/client-features.js';
 import { assertTaskWorkspaceAvailable, taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
-import { requirePairedDevices, toolGroupList } from '../riffet-mcp/groups.js';
+import { linkOfRequest } from '../links/socket.js';
+import { linkedToolGroups, requirePairedDevices, toolGroupList } from '../riffet-mcp/groups.js';
 import { launchExtensionsOff } from '../../../../packages/contracts/src/index.js';
 import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggles.js';
 import type { PreparedSessionReference } from '../context-references/service.js';
@@ -155,7 +156,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     }
     return create();
   });
-  app.patch<{Params:{id:string};Body:SessionPatch}>('/api/sessions/:id',async(request)=>patchSession(deps,request.params.id,request.body??{}));
+  app.patch<{Params:{id:string};Body:SessionPatch}>('/api/sessions/:id',async(request)=>patchSession(deps,request.params.id,request.body??{},linkOfRequest(request.raw)));
   app.put<{Body:{sessionIds?:unknown}}>('/api/sessions/pin-order',async(request)=>setPinOrder(deps,request.body?.sessionIds));
   /** The conversation was shown in the foreground up to `activityAt` on some device; see `Store.markSessionSeen`. */
   app.post<{Params:{id:string};Body:{activityAt?:unknown}}>('/api/sessions/:id/seen',async(request)=>{
@@ -381,7 +382,7 @@ export function setPinOrder(deps: RouteDeps, sessionIds: unknown): { sessions: R
 }
 
 /** `PATCH /api/sessions/:id`; also how the workbench archives a quick chat nobody kept. */
-export async function patchSession(deps: RouteDeps, id: string, body: SessionPatch) {
+export async function patchSession(deps: RouteDeps, id: string, body: SessionPatch, linkedFrom?: string) {
   const {store,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,renameNative}=deps;
   const patch:Record<string,unknown>={};
   const session=store.getSession(id);
@@ -391,13 +392,12 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   if(body.listed!==undefined)patch.listed=session.origin?.kind==='plugin'?body.listed:body.listed||undefined;
   if(body.title!==undefined){patch.title=requireString(body.title,'title',200);patch.titleSource='user';}
   if(body.tags!==undefined)patch.tags=tags(body.tags);
-  if(body.toolGroups!==undefined){
-    const groups=toolGroupList(body.toolGroups);
+  const groups=body.toolGroups===undefined?undefined:toolGroupList(body.toolGroups);
+  if(groups){
     requirePairedDevices(groups,deviceId=>Boolean(deps.auth.device(deviceId)));
-    const target=store.getSession(id);
-    if(groups.length&&nativeBackends.isModelChat(target.backendId))throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
-    if(target.origin?.kind==='link'&&groups.some(group=>group.startsWith('server:')))throw new AppError('INVALID_TOOL_GROUPS','Linked conversations cannot mount remote servers');
-    patch.toolGroups=groups.length?groups:undefined;
+    if(groups.length&&nativeBackends.isModelChat(session.backendId))throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
+    // Reject a combined archive and invalid pick before cancelling any queued input.
+    if(linkedFrom&&body.archived)linkedToolGroups(groups,session.toolGroups);
   }
   if(body.extensionsOff!==undefined){
     const off=extensionsOffList(body.extensionsOff);
@@ -433,6 +433,11 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
         // A restored pin is unranked, so it sorts first rather than into a slot that has since been taken.
         patch.pinRank=undefined;
       }else{patch.archivedAt=undefined;patch.state='idle';}
+    }
+    if(groups){
+      // Merge against the latest grants under the session lock, after any asynchronous teardown.
+      const allowed=linkedFrom?linkedToolGroups(groups,store.getSession(id).toolGroups):groups;
+      patch.toolGroups=allowed.length?allowed:undefined;
     }
     // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a
     // pending launch change (as for a model switch) is told there is one; any other backend keeps its running CLI or

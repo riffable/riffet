@@ -15,6 +15,18 @@ export function toolGroupList(value: unknown, name = 'toolGroups'): ToolGroupId[
   return groups;
 }
 
+/** Linked pickers may echo or omit hidden machines. Only the host can change the grants. */
+export function linkedToolGroups(groups: ToolGroupId[], current: readonly ToolGroupId[] = []): ToolGroupId[] {
+  const added = groups.filter(group => !current.includes(group));
+  if (added.some(group => group.startsWith('server:'))) {
+    throw new AppError('INVALID_TOOL_GROUPS', 'A request over a server link cannot grant access to another server');
+  }
+  if (!current.length) return groups;
+  // Keep launch order stable so an unchanged selection does not restart the CLI.
+  const kept = current.filter(group => group.startsWith('server:') || groups.includes(group));
+  return toolGroupList([...kept, ...added]);
+}
+
 /** Refuses a `device:<id>` group naming a device that is not paired. */
 export function requirePairedDevices(groups: readonly ToolGroupId[], paired: (id: string) => boolean): void {
   const unknown = groups.find(group => group.startsWith('device:') && !paired(group.slice('device:'.length)));

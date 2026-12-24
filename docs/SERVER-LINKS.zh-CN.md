@@ -163,7 +163,9 @@ interface ServerInfo {
 
 每条路由都要声明经链接来的请求怎么处理（照常处理、只回答本机部分、拒绝），登记在一张按路由模式的策略表里；没有登记的默认拒绝，见 [多服务器适配规范](guide/multi-server.md) §3.1。
 
-经链接新建的会话记下来源（`Session.origin` 增加 `{kind: 'link', serverId}`），会话列表据此标出从对端开的会话。这一条随 L2 的合并列表一起做。
+经链接新建的会话在 `Session.origin` 记录 `{kind: 'link', serverId}`，会话列表据此标出从对端开的会话。
+
+用户登录会话所属服务器后，可在「技能与工具」给原会话添加或移除互联机器。经链接修改其他工具时，服务端保留当前的机器授权，拒绝新增机器或恢复已撤销的授权。授权对会话生效，包括从其他入口发来的后续消息。详见[远程执行](REMOTE-EXEC.md)。
 
 经链接来的请求一律算远程请求（入口给它加 `x-riffet-link`，`auth.ts` 的 `proxiedRequest` 据此判定），所以项目外文件读取默认关闭，与 [SECURITY.zh-CN.md](SECURITY.zh-CN.md) 信任边界第 7 条一致。L1 实测：在对端浏览目录、登记新项目（`/api/browse`、`/api/projects`）不受这条影响，照常可用（`links/links.test.ts`）。
 

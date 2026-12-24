@@ -9,7 +9,7 @@ import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
 import { readTerminalAppearance, resolveTerminalAppearance } from '../terminal/appearance.js';
 import { applicableExtensionsOff, extensionsOffList } from '../extension-toggles.js';
-import { toolGroupList } from '../riffet-mcp/groups.js';
+import { linkedToolGroups, toolGroupList } from '../riffet-mcp/groups.js';
 
 export function requireSessionModel(value: unknown, discussion = false): string {
   return requireString(value, 'model', sessionModelLimit(value, discussion));
@@ -90,8 +90,8 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   const explicitGroups=body.toolGroups!==undefined?toolGroupList(body.toolGroups):undefined;
   const picked=explicitGroups??(member?.toolGroups?.length?toolGroupList(member.toolGroups):[]);
   if(quickChat&&picked.length)throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
-  if(linkedServer&&picked.some(group=>group.startsWith('server:')))throw new AppError('INVALID_TOOL_GROUPS','Linked conversations cannot mount remote servers');
-  const toolGroups=picked.filter(group=>!group.startsWith('device:')||Boolean(deps.auth?.device(group.slice('device:'.length))));
+  const allowed=linkedServer?linkedToolGroups(picked):picked;
+  const toolGroups=allowed.filter(group=>!group.startsWith('device:')||Boolean(deps.auth?.device(group.slice('device:'.length))));
   const requestedOff=headers!==undefined&&body.extensionsOff!==undefined?extensionsOffList(body.extensionsOff):[];
   if(quickChat&&requestedOff.length)throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');
   // Kinds this backend cannot switch off are dropped, so the stored list is what a launch applies.

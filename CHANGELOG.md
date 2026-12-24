@@ -15,6 +15,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Sign in to the server hosting a conversation to add linked machines, even if you started it from another server. Requests forwarded over a link can no longer grant access to new machines.
 - Android screen control is less likely to stop when a menu closes just before the next screen appears.
 - Android now requires a fresh screen observation after reconnecting and stops a conditional send if the draft changed during confirmation.
 - On Android, tapping calculator keys in a batch could make the Agent stop as if you had touched the screen.

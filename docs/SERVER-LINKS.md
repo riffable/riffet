@@ -163,7 +163,9 @@ Raw secret values are never returned over a link: APNs keys have no read endpoin
 
 Every route must declare its link policy (serve normally, serve local-only slice, or deny) in a route-pattern policy table; undeclared routes are denied by default, as detailed in the [Multi-server guide](guide/multi-server.md) §3.1.
 
-Sessions created over a link record their origin (`Session.origin` adds `{kind: 'link', serverId}`), which the session list uses to badge peer sessions initiated from this server. This ships alongside the L2 merged list.
+Sessions created over a link record `{kind: 'link', serverId}` in `Session.origin`. The session list uses it to badge peer sessions initiated from this server.
+
+Sign in to the server hosting the conversation to add or remove linked machines under **Skills & tools**. Changes to other tools forwarded over a link preserve existing machine grants. The host rejects attempts to add machines or restore revoked access over a link. Grants apply to the conversation, including follow-up messages sent through other servers. See [Remote execution](REMOTE-EXEC.md).
 
 Requests arriving over a link are always treated as proxied remote requests (the entry adds `x-riffet-link`, checked by `proxiedRequest` in `auth.ts`), so out-of-project file reads are off by default, matching [SECURITY.md](SECURITY.md) trust boundary 7. Verified in L1 (`links/links.test.ts`): browsing folders and registering new projects on a peer (`/api/browse`, `/api/projects`) remain unaffected and work normally.
 
