@@ -12,6 +12,7 @@ import { backendIdOf } from '../session-identity.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { hasReleasedUnheardTurn, unconfirmedRun } from '../store/runs.js';
 import { admission, queueOf } from './lane.js';
+import { CallCapacity } from './call-capacity.js';
 import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
 import type { StopAccepted } from './actor-interrupt.js';
 import { pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
@@ -119,10 +120,11 @@ export class NativeDispatcher {
   private readonly drainLeases = new Map<string, number>();
   private readonly host: SessionActorHost;
 
-  constructor(private readonly store: Store, private readonly native: NativeDispatcherBackend, private readonly runtime: NativeDispatcherRuntime, private readonly workspace: WorkspaceService, private readonly options: SessionDispatchOptions = {}) {
+  constructor(private readonly store: Store, private readonly native: NativeDispatcherBackend, private readonly runtime: NativeDispatcherRuntime, private readonly workspace: WorkspaceService, private readonly options: SessionDispatchOptions & { callConcurrency?: number } = {}) {
     const dispatcher = this;
     this.host = {
       store, native, runtime, workspace, options,
+      calls: options.callConcurrency ? new CallCapacity(store, options.callConcurrency, id => dispatcher.kick(id)) : undefined,
       get closed() { return dispatcher.closed; },
       draining: () => dispatcher.draining,
       workspaceReserved: session => dispatcher.workspaceReserved(session),
@@ -182,6 +184,7 @@ export class NativeDispatcher {
 
   /** Drops and stops any in-memory actor for a deleted conversation so no watch or timer outlives it. */
   async forget(sessionId: string): Promise<void> {
+    this.host.calls?.forget(sessionId);
     const actor = this.actors.get(sessionId);
     if (!actor) return;
     this.actors.delete(sessionId);
@@ -467,6 +470,7 @@ export class NativeDispatcher {
     this.closed = true;
     const actors = [...this.actors.values()];
     this.actors.clear();
+    this.host.calls?.close();
     this.offCorrections?.();
     this.offResume?.();
     await Promise.all(actors.map(actor => actor.shutdown()));

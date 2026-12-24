@@ -363,11 +363,6 @@ msgid "error.CALL_NOT_FOUND"
 msgstr ""
 
 #. js-lingui-explicit-id
-#: ../../i18n/errors/sessions.json
-msgid "error.CALL_TURN_LIMIT"
-msgstr ""
-
-#. js-lingui-explicit-id
 #: ../../i18n/errors/access.json
 msgid "error.CAPABILITY_REQUIRED"
 msgstr ""

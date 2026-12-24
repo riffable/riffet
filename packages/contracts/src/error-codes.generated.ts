@@ -73,7 +73,6 @@ const targets: Readonly<Record<string, ErrorRecoveryTarget | undefined>> = {
   CALL_FAILED: undefined,
   CALL_LIMIT: undefined,
   CALL_NOT_FOUND: undefined,
-  CALL_TURN_LIMIT: undefined,
   CAPABILITY_REQUIRED: undefined,
   CHANGES_BUSY: undefined,
   CHANGES_IDENTICAL: undefined,

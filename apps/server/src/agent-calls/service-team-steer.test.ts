@@ -78,10 +78,11 @@ describe('AgentCallService', () => {
     await expect(h.service.agentCall(caller, { agent: DROID.backendId, prompt: 'isolated edit', mode: 'work', worktree: true, wait: 0 })).rejects.toMatchObject({ code: 'NO_WORKTREE' });
   });
 
-  it('admits five concurrent caller-owned turns across new calls and follow-ups, including after an unconfirmed send', async () => {
+  it('keeps accepting calls and follow-ups in one caller turn while an unconfirmed send only blocks its own conversation', async () => {
     const h = open = harness();
     const caller = h.caller([{ backendId: 'codex' }]);
-    h.store.updateSession(caller.id, { state: 'running' });
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('review'), { mode: 'default' });
+    h.start(own);
     const start = () => h.service.agentCall(caller, { agent: 'codex', prompt: 'review', wait: 0 });
     const follow = (call: string) => h.service.agentCall(caller, { call, prompt: 'follow up', wait: 0 });
     const previous = await start();
@@ -89,9 +90,9 @@ describe('AgentCallService', () => {
     h.store.updateSession(previous.call, { state: 'idle' });
 
     await h.service.consultFor(caller.id, { backendId: 'codex' }, 'Check', 'Verify the work');
-    const calls = await Promise.all(Array.from({ length: 5 }, start));
+    const calls = await Promise.all(Array.from({ length: 9 }, start));
+    expect(new Set(calls.map(item => item.call)).size).toBe(9);
     h.store.updateSession(calls[1]!.call, { state: 'waiting' });
-    await expect(follow(previous.call)).rejects.toMatchObject({ code: 'CALL_LIMIT' });
     const interrupted = h.store.listRuns(calls[0]!.call)[0]!;
     seedNativeRun(h.store, interrupted.id, ['queued'], { delivery: 'uncertain', stage: 'confirmation' }, { state: 'interrupted' });
     h.store.updateSession(calls[0]!.call, { state: 'idle' });
@@ -99,9 +100,14 @@ describe('AgentCallService', () => {
     expect(h.interruptRun).not.toHaveBeenCalled();
     await expect(follow(calls[0]!.call)).rejects.toMatchObject({ code: 'CALL_BUSY' });
 
-    const [resumed, extra] = await Promise.allSettled([follow(previous.call), start()]);
-    expect(resumed.status).toBe('fulfilled');
-    expect(extra).toMatchObject({ status: 'rejected', reason: { code: 'CALL_LIMIT' } });
+    for (let i = 0; i < 20; i++) {
+      await follow(previous.call);
+      h.finish(h.store.listRuns(previous.call).at(-1)!, 'Done.');
+      h.store.updateSession(previous.call, { state: 'idle' });
+    }
+    const turns = h.service.list(caller.id).find(item => item.id === previous.call)!.turns;
+    expect(turns).toHaveLength(21);
+    expect(turns.every(turn => turn.callerRunId === own.id)).toBe(true);
     expect(h.store.getRun(interrupted.id)).toMatchObject({ state: 'interrupted', native: { delivery: 'uncertain' } });
     expect(h.store.listRuns(calls[0]!.call)).toHaveLength(1);
   });
@@ -606,6 +612,10 @@ describe('AgentCallService', () => {
     });
     expect(steered.steerRunId).toBeTruthy();
     expect(steers[0]?.commandId).toMatch(/^call-follow-steer-/);
+    for (let i = 0; i < 8; i++) {
+      await h.service.agentCall(caller, { call, prompt: `check file ${i}`, wait: 0 });
+    }
+    expect(steers).toHaveLength(9);
     expect(h.service.list(caller.id)[0]?.turns).toHaveLength(1);
 
     // Async steer_fallback (e.g. deferred hook steer missing turn end) is adopted as a tracked background turn and delivers its answer.
@@ -637,6 +647,8 @@ describe('AgentCallService', () => {
     const run2 = h.store.listRuns(call2)[0]!;
     h.start(run2);
     mode = 'sync_fallback';
+    const own = h.store.acceptNativeRun(caller.id, crypto.randomUUID(), text('follow up'), { mode: 'default' });
+    h.start(own);
     const fallback = await h.service.agentCall(caller, { call: call2, prompt: 'check lint too', wait: 0 });
     expect(fallback).toMatchObject({
       call: call2,
@@ -644,7 +656,9 @@ describe('AgentCallService', () => {
       delivery: 'queued',
       note: expect.stringContaining('queued as the next turn'),
     });
-    expect(h.service.list(caller.id).find(item => item.id === call2)?.turns).toHaveLength(2);
+    const turns = h.service.list(caller.id).find(item => item.id === call2)!.turns;
+    expect(turns).toHaveLength(2);
+    expect(turns[1]!.callerRunId).toBe(own.id);
 
     // Unavailable & failed steer paths return specific errors instead of generic busy text.
     const { call: call3 } = await h.service.agentCall(caller, { agent: 'codex', prompt: 'investigate', wait: 0 });

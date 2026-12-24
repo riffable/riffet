@@ -1,4 +1,5 @@
 import { AGENT_CALL_BUDGET, type RiffetNotice, type Run, type Session } from '../../../../packages/contracts/src/index.js';
+import { isAgentCallCommand } from '../native/call-capacity.js';
 import type { AgentCallDeps } from './service.js';
 import type { CallResults } from './results.js';
 import { deliveryText, runOf } from './results.js';
@@ -145,7 +146,7 @@ export class DeliveryCoordinator {
     let session: Session;
     try { session = store.getSession(run.sessionId); } catch { return; }
     if (session.origin?.kind !== 'call' || session.archivedAt) return;
-    const first = this.host.calls.turns(session.id)[0];
+    const first = this.host.calls.firstForCall(session.id);
     if (!first || first.byServer) return;
     this.host.calls.insert({
       runId: run.id,
@@ -184,8 +185,7 @@ export class DeliveryCoordinator {
     const isAdoptableUserRun = (candidate: Run): boolean =>
       !knownTurnRuns.has(candidate.id)
       && !steerRun(candidate, 'agent-calls/delivery.isAdoptableUserRun')
-      && !candidate.commandId.startsWith('call-open-')
-      && !candidate.commandId.startsWith('call-follow-');
+      && !isAgentCallCommand(candidate);
 
     let adopted: Run | undefined;
     const triggerIndex = runs.findIndex(item => item.id === run.id);

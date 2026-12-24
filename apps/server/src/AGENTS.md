@@ -46,7 +46,7 @@ verify:
 - 隔离插件在 Linux 报 `PLUGIN_ISOLATION_UNAVAILABLE`：查 bwrap 能否以服务用户建用户/网络命名空间并启动 Node；用户级 systemd scope 只增限额，缺它仍可用 bwrap。
 - 后台补标题阻塞事件循环：查 `Store.titleBackfillPage` 是否按活动时间和会话 ID 用 `sessions_title_backfill` 索引；已归档、手工命名会话在 SQL 排除；导入会话读到第一条用户消息再判旧标题，本地新会话只读首个 Run 的 prompt。
 - `agent_call`/`agent_wait` 前台等待从入口计时最多 300 秒，给 MCP 单次请求预留 15 秒（未声明超时按 60 秒）；仅调用方回合被明确停止才联动停子调用，断连、`notifications/cancelled`、正常结束或被新 `agent_wait` 取代均不误停。
-- 并发上限、停止后原会话继续、结果迟未回投：按 `agent_call_turns.run_id` 与 `active_run_id` 查 `runs`（`delivered_state`/`delivered_revision`/`suppressed`/`abandoned_by_stop`），再看并发名额与 T7/T8 重开重武装；投递、steer、截断（`AGENT_CALL_BUDGET`）、退避见 [Agent 调用 §4.1–§4.2、§7](../../../docs/AGENT-CALLS.md)，入口 `agent-calls/delivery.ts#DeliveryCoordinator`。
+- 停止后原会话继续、结果迟未回投：按 `agent_call_turns.run_id` 与 `active_run_id` 查 `runs`（`delivered_state`/`delivered_revision`/`suppressed`/`abandoned_by_stop`），再看 T7/T8 是否重开；投递、steer、截断（`AGENT_CALL_BUDGET`）、退避见 [Agent 调用 §4.1–§4.2、§7](../../../docs/AGENT-CALLS.md)，入口 `agent-calls/delivery.ts#DeliveryCoordinator`。
 - 协作席位首次设定取当前格式的 `brief`，回看历史按保存的 `runId` 读 `Run.prompt` 并核对归属；结构化记录是另一回合，用 `recordRunId` 定位；旧记录缺关联时不按时间猜。
 - 中途停止或重启后已完成发言保留，恢复只重跑被打断的席位；裁判等仍在生成结构化记录时其发言也算进行中；补跑辩手遵守同轮互不可见，下一轮才加入已听过的记录。
 - 新发言加入列表就要落库再等席位拉起 Agent，否则拉起期间重启会丢发言，讨论恢复成无可继续步骤的「暂停」。

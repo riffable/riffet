@@ -16,7 +16,7 @@ import { booleanArg, intArg, stringArg, waitArg } from './arguments.js';
 import { DeliveryCoordinator, type ForegroundLease } from './delivery.js';
 import { AgentDirectory, agentValue, bounded, memberValue, modelSelection, parseMemberValue } from './directory.js';
 import { CallResults, runOf, type TurnResult } from './results.js';
-import { ACTIVE_SESSION_STATES, ENDED, endedRun, isCancelledRun, isTerminalCallState, receivedRun, resultReady, runningRun, steerFallbackRun, steerRun, uncertainRun } from './state.js';
+import { ACTIVE_SESSION_STATES, endedRun, isCancelledRun, isTerminalCallState, receivedRun, resultReady, runningRun, steerFallbackRun, steerRun, uncertainRun } from './state.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import { AgentCallStore, type CallTurnRow } from './store.js';
 
@@ -70,19 +70,12 @@ export interface AgentCallDeps {
 
 type Settled = 'ended' | 'input' | 'timeout' | 'disconnected' | 'superseded' | 'aborted';
 
-interface SlotReservation {
-  release(): void;
-}
-
 export class AgentCallService {
   private readonly calls: AgentCallStore;
   private readonly directory: AgentDirectory;
   private readonly results: CallResults;
   private readonly delivery: DeliveryCoordinator;
   private readonly off: Array<() => void> = [];
-  /** In-flight openings counted against concurrency and per-turn budgets without serializing slow I/O. */
-  private readonly reservedActive = new Map<string, number>();
-  private readonly reservedPerCallerRun = new Map<string, number>();
   /** In-flight stops keyed by the concrete run id being stopped. */
   private readonly stopping = new Map<string, Promise<TurnResult>>();
   /**
@@ -258,8 +251,8 @@ export class AgentCallService {
   async agentWait(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<TurnResult> {
     const startedAt = Date.now();
     this.requireCaller(caller);
-    const session = this.owned(caller, stringArg(args, 'call', 200, true)!);
-    const turn = this.calls.turns(session.id).at(-1);
+    const { session } = this.owned(caller, stringArg(args, 'call', 200, true)!);
+    const turn = this.calls.latestForCall(session.id);
     if (!turn) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
     const wait = waitArg(args);
     const callerRunId = this.callerRun(caller.id);
@@ -269,31 +262,21 @@ export class AgentCallService {
 
   async agentStop(caller: Session, args: Record<string, unknown>): Promise<TurnResult> {
     this.requireCaller(caller);
-    const session = this.owned(caller, stringArg(args, 'call', 200, true)!);
-    const turn = this.calls.turns(session.id).at(-1);
+    const { session } = this.owned(caller, stringArg(args, 'call', 200, true)!);
+    const turn = this.calls.latestForCall(session.id);
     if (!turn) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
     return await this.stop(turn, session, { abandonedByCallerTool: true });
   }
 
   async agentRead(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>> {
     this.requireCaller(caller);
-    const session = this.owned(caller, stringArg(args, 'call', 200, true)!);
+    const { session } = this.owned(caller, stringArg(args, 'call', 200, true)!);
     const requestedRunId = stringArg(args, 'runId', 200, false)?.trim();
     const offset = intArg(args, 'offset', 0, Number.MAX_SAFE_INTEGER) ?? 0;
     const limit = intArg(args, 'limit', 1, AGENT_CALL_BUDGET.readMaxChars) ?? AGENT_CALL_BUDGET.readDefaultChars;
-    const turns = this.calls.turns(session.id).filter(turn => !turn.byServer);
-    if (!turns.length) throw new AppError('CALL_NOT_FOUND', 'This call has no turn', 404);
-    let turn: CallTurnRow;
-    let targetRunId: string;
-    if (requestedRunId) {
-      const matched = turns.find(item => item.activeRunId === requestedRunId || item.deliveredRunId === requestedRunId || item.runId === requestedRunId);
-      if (!matched) throw new AppError('CALL_NOT_FOUND', `No turn ${requestedRunId} in call ${session.id}`, 404);
-      turn = matched;
-      targetRunId = requestedRunId;
-    } else {
-      turn = turns.at(-1)!;
-      targetRunId = turn.activeRunId;
-    }
+    const turn = requestedRunId ? this.calls.findForRun(session.id, requestedRunId) : this.calls.latestForCall(session.id);
+    if (!turn || turn.byServer) throw new AppError('CALL_NOT_FOUND', requestedRunId ? `No turn ${requestedRunId} in call ${session.id}` : 'This call has no turn', 404);
+    const targetRunId = requestedRunId || turn.activeRunId;
     const run = runOf(this.deps.store, targetRunId);
     if (!run) throw new AppError('CALL_NOT_FOUND', 'This call turn has no run record', 404);
     if (!resultReady(run)) {
@@ -310,35 +293,6 @@ export class AgentCallService {
   }
 
   // ---- Admission & Calls ---------------------------------------------------------------------
-
-  /** Atomically reserves one active call slot and one per-caller-turn slot without holding a lock over slow I/O. */
-  private reserveSlots(callerSessionId: string, callerRunId: string | undefined): SlotReservation {
-    const inFlightTurn = callerRunId ? (this.reservedPerCallerRun.get(callerRunId) ?? 0) : 0;
-    if (callerRunId && this.calls.countForCallerRun(callerRunId) + inFlightTurn >= AGENT_CALL_BUDGET.callsPerCallerTurn) {
-      throw new AppError('CALL_LIMIT', `One turn may make at most ${AGENT_CALL_BUDGET.callsPerCallerTurn} calls and follow-ups`, 429);
-    }
-    const inFlightActive = this.reservedActive.get(callerSessionId) ?? 0;
-    if (this.calls.countActiveCalls(callerSessionId, ENDED) + inFlightActive >= AGENT_CALL_BUDGET.activePerCaller) {
-      throw new AppError('CALL_LIMIT', `At most ${AGENT_CALL_BUDGET.activePerCaller} calls of one conversation run at once; wait for one or stop it`, 429);
-    }
-    this.reservedActive.set(callerSessionId, inFlightActive + 1);
-    if (callerRunId) this.reservedPerCallerRun.set(callerRunId, inFlightTurn + 1);
-    let released = false;
-    return {
-      release: () => {
-        if (released) return;
-        released = true;
-        const active = (this.reservedActive.get(callerSessionId) ?? 1) - 1;
-        if (active > 0) this.reservedActive.set(callerSessionId, active);
-        else this.reservedActive.delete(callerSessionId);
-        if (callerRunId) {
-          const perTurn = (this.reservedPerCallerRun.get(callerRunId) ?? 1) - 1;
-          if (perTurn > 0) this.reservedPerCallerRun.set(callerRunId, perTurn);
-          else this.reservedPerCallerRun.delete(callerRunId);
-        }
-      },
-    };
-  }
 
   private ended(runId: string): boolean { const run = runOf(this.deps.store, runId); return !run || endedRun(run, 'agent-calls/service.ended'); }
 
@@ -478,102 +432,92 @@ export class AgentCallService {
     if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before the call opened', 499);
     const { model, note } = modelSelection(args, entry, catalog, pin);
     const limited = usage?.account?.limitReached ? `${entry.label} on ${profile.name} has reached its account's usage limit; the turn may fail. agent_list names other providers.` : undefined;
-    const reservation = this.reserveSlots(caller.id, callerRunId);
-    try {
-      let approval: string | undefined;
-      let project = this.deps.store.getProject(caller.projectId);
-      if (mode === 'consult') {
-        approval = (await this.deps.capabilities(entry.backendId, profileId).catch(() => undefined))?.consultPermission;
-      } else if (worktree) {
-        if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before creating the worktree', 499);
-        project = await this.deps.worktree(project.id);
-      }
-      if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before starting the call', 499);
-      const title = titleFromMessage(prompt) || entry.label;
-      const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
-      const text = this.brief(caller, mode, project, prompt, undefined, worktree);
-      const session = await this.deps.orchestration.start({
-        projectId: project.id, title, backendId: entry.backendId, backendProfileId: profileId,
-        agentMemberId: null,
-        ...(model ? { model } : {}), ...(approval ? { approval } : {}),
-      }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
-      const run = this.deps.store.listRuns(session.id)[0];
-      if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
-      this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
-      this.emitChange(caller.id);
-      const notes = [note, limited].filter((item): item is string => Boolean(item));
-      return { ...this.calls.get(run.id)!, ...(notes.length ? { notes } : {}) };
-    } finally {
-      reservation.release();
+    let approval: string | undefined;
+    let project = this.deps.store.getProject(caller.projectId);
+    if (mode === 'consult') {
+      approval = (await this.deps.capabilities(entry.backendId, profileId).catch(() => undefined))?.consultPermission;
+    } else if (worktree) {
+      if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before creating the worktree', 499);
+      project = await this.deps.worktree(project.id);
     }
+    if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before starting the call', 499);
+    const title = titleFromMessage(prompt) || entry.label;
+    const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
+    const text = this.brief(caller, mode, project, prompt, undefined, worktree);
+    const session = await this.deps.orchestration.start({
+      projectId: project.id, title, backendId: entry.backendId, backendProfileId: profileId,
+      agentMemberId: null,
+      ...(model ? { model } : {}), ...(approval ? { approval } : {}),
+    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
+    const run = this.deps.store.listRuns(session.id)[0];
+    if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
+    this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
+    this.emitChange(caller.id);
+    const notes = [note, limited].filter((item): item is string => Boolean(item));
+    return { ...this.calls.get(run.id)!, ...(notes.length ? { notes } : {}) };
   }
 
   private async openMember(caller: Session, memberId: string, mode: AgentCallMode, worktree: boolean, prompt: string, callerRunId: string | undefined, signal?: AbortSignal): Promise<CallTurnRow & { notes?: string[] }> {
     // A member answers with what it remembers of the owner; from a shared chat that would reach other people.
     if (isPublicSession(caller)) throw new AppError('MEMBER_CALL_FORBIDDEN', 'Team members cannot be called from a shared chat', 403);
     const member = this.directory.authorizedMember(caller, memberId);
-    const reservation = this.reserveSlots(caller.id, callerRunId);
-    try {
-      const resolved = this.directory.resolveMemberTarget(member, await this.deps.agents());
-      if (!resolved) throw new AppError('AGENT_UNAVAILABLE', `No supported Agent backend is available for ${member.name}`, 409);
-      if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before the call opened', 499);
-      const { entry, profile, model } = resolved;
-      const capabilities = await this.deps.capabilities(entry.backendId, profile.id);
-      if (!capabilities || !isStandingMemberBackend({ backendId: entry.backendId, capabilities })) {
-        throw new AppError('ASSISTANT_BACKEND_UNSUPPORTED', 'The selected Agent profile does not support team member isolation.', 409);
-      }
-      let project: Project;
-      let approval: string | undefined;
-      const supportedMemberApproval = member.target?.permissionMode
-        && (!member.target.backendId || member.target.backendId === entry.backendId)
-        && capabilities.supportsPermissionSelection
-        && capabilities.permissions.some(item => item.id === member.target?.permissionMode)
-        ? member.target.permissionMode
-        : undefined;
-      if (member.scope.kind === 'project') {
-        const boundIds = member.scope.projectIds ?? [];
-        const callerMatchesBound = boundIds.includes(caller.projectId)
-          || this.deps.store.originChain(caller.projectId).some(id => boundIds.includes(id));
-        const targetProjectId = callerMatchesBound
-          ? caller.projectId
-          : boundIds[0] ?? member.projectId;
-        project = this.deps.store.getProject(targetProjectId);
-        if (mode === 'work') {
-          if (!member.capabilities.workspace) {
-            throw new AppError('WORKSPACE_DISABLED', `${member.name} does not have workspace write permission; call with mode "consult"`, 403);
-          }
-          approval = supportedMemberApproval;
-          if (worktree) {
-            if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before creating the worktree', 499);
-            project = await this.deps.worktree(project.id);
-          }
-        } else {
-          approval = capabilities.consultPermission ?? supportedMemberApproval;
+    const resolved = this.directory.resolveMemberTarget(member, await this.deps.agents());
+    if (!resolved) throw new AppError('AGENT_UNAVAILABLE', `No supported Agent backend is available for ${member.name}`, 409);
+    if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before the call opened', 499);
+    const { entry, profile, model } = resolved;
+    const capabilities = await this.deps.capabilities(entry.backendId, profile.id);
+    if (!capabilities || !isStandingMemberBackend({ backendId: entry.backendId, capabilities })) {
+      throw new AppError('ASSISTANT_BACKEND_UNSUPPORTED', 'The selected Agent profile does not support team member isolation.', 409);
+    }
+    let project: Project;
+    let approval: string | undefined;
+    const supportedMemberApproval = member.target?.permissionMode
+      && (!member.target.backendId || member.target.backendId === entry.backendId)
+      && capabilities.supportsPermissionSelection
+      && capabilities.permissions.some(item => item.id === member.target?.permissionMode)
+      ? member.target.permissionMode
+      : undefined;
+    if (member.scope.kind === 'project') {
+      const boundIds = member.scope.projectIds ?? [];
+      const callerMatchesBound = boundIds.includes(caller.projectId)
+        || this.deps.store.originChain(caller.projectId).some(id => boundIds.includes(id));
+      const targetProjectId = callerMatchesBound
+        ? caller.projectId
+        : boundIds[0] ?? member.projectId;
+      project = this.deps.store.getProject(targetProjectId);
+      if (mode === 'work') {
+        if (!member.capabilities.workspace) {
+          throw new AppError('WORKSPACE_DISABLED', `${member.name} does not have workspace write permission; call with mode "consult"`, 403);
+        }
+        approval = supportedMemberApproval;
+        if (worktree) {
+          if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before creating the worktree', 499);
+          project = await this.deps.worktree(project.id);
         }
       } else {
-        if (worktree) throw new AppError('INVALID_ARGUMENT', 'worktree is only used with project-scoped calls');
-        project = this.deps.store.getProject(member.projectId);
-        approval = mode === 'consult'
-          ? (capabilities.consultPermission ?? supportedMemberApproval)
-          : supportedMemberApproval;
+        approval = capabilities.consultPermission ?? supportedMemberApproval;
       }
-      if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before starting the call', 499);
-      const title = titleFromMessage(prompt) || member.name;
-      const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
-      const text = this.brief(caller, mode, project, prompt, member, worktree);
-      const session = await this.deps.orchestration.start({
-        projectId: project.id, title, backendId: entry.backendId, backendProfileId: profile.id,
-        agentMemberId: member.id,
-        ...(model ? { model } : {}), ...(approval ? { approval } : {}),
-      }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
-      const run = this.deps.store.listRuns(session.id)[0];
-      if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
-      this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
-      this.emitChange(caller.id);
-      return { ...this.calls.get(run.id)! };
-    } finally {
-      reservation.release();
+    } else {
+      if (worktree) throw new AppError('INVALID_ARGUMENT', 'worktree is only used with project-scoped calls');
+      project = this.deps.store.getProject(member.projectId);
+      approval = mode === 'consult'
+        ? (capabilities.consultPermission ?? supportedMemberApproval)
+        : supportedMemberApproval;
     }
+    if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before starting the call', 499);
+    const title = titleFromMessage(prompt) || member.name;
+    const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
+    const text = this.brief(caller, mode, project, prompt, member, worktree);
+    const session = await this.deps.orchestration.start({
+      projectId: project.id, title, backendId: entry.backendId, backendProfileId: profile.id,
+      agentMemberId: member.id,
+      ...(model ? { model } : {}), ...(approval ? { approval } : {}),
+    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
+    const run = this.deps.store.listRuns(session.id)[0];
+    if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
+    this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
+    this.emitChange(caller.id);
+    return { ...this.calls.get(run.id)! };
   }
 
   private async follow(caller: Session, callId: string, prompt: string, callerRunId: string | undefined): Promise<{
@@ -582,11 +526,10 @@ export class AgentCallService {
     steerRunId?: string;
     received?: boolean;
   }> {
-    const session = this.owned(caller, callId);
-    const turns = this.calls.turns(session.id);
+    const { session, first } = this.owned(caller, callId);
     const unfinished = this.unfinishedRuns(session.id);
-    const last = turns.at(-1);
     if (ACTIVE_SESSION_STATES.has(session.state) || unfinished.length > 0) {
+      const last = this.calls.latestForCall(session.id);
       if (unfinished.some(run => uncertainRun(run, 'agent-calls/service.followUpBusy'))) {
         throw new AppError('CALL_BUSY', 'This conversation has an unconfirmed message; check its delivery status or start a new call', 409);
       }
@@ -608,17 +551,17 @@ export class AgentCallService {
           409,
         );
       }
-      const steered = await this.steerRunning(caller, session, turns, last, prompt, callerRunId);
+      const steered = await this.steerRunning(session, first, last, prompt, callerRunId);
       if (steered) return steered;
       // The running turn finished while checking steer capability and the conversation is now idle: fall through to a normal follow-up.
     }
-    return { turn: this.queueFollowUp(caller, session, prompt, callerRunId) };
+    const run = this.deps.orchestration.message(session.id, prompt, `call-follow-${randomUUID()}`);
+    return { turn: this.recordFollowUp(first, run, prompt, callerRunId) };
   }
 
   private async steerRunning(
-    caller: Session,
     session: Session,
-    turns: CallTurnRow[],
+    first: CallTurnRow,
     last: CallTurnRow,
     prompt: string,
     callerRunId: string | undefined,
@@ -626,13 +569,6 @@ export class AgentCallService {
     const agent = this.results.agentName(session);
     if (!this.deps.orchestration.steer) {
       throw new AppError('CALL_BUSY', `This call is still working and ${agent} does not support steering a running turn; agent_wait for it to finish or agent_stop it first`, 409);
-    }
-    const existingSteers = this.deps.store.listRuns(session.id).filter(
-      run => run.commandId.startsWith('call-follow-steer-')
-        && (run.native?.ownerRunId === last.activeRunId || (!run.native?.ownerRunId && run.createdAt >= last.createdAt)),
-    ).length;
-    if (existingSteers >= AGENT_CALL_BUDGET.callsPerCallerTurn) {
-      throw new AppError('CALL_LIMIT', `At most ${AGENT_CALL_BUDGET.callsPerCallerTurn} steer messages may be sent to one running turn`, 429);
     }
     const attempt = await this.deps.orchestration.steer(session.id, prompt, `call-follow-steer-${randomUUID()}`);
     if (attempt.status === 'steered') {
@@ -644,18 +580,7 @@ export class AgentCallService {
       };
     }
     if (attempt.status === 'queued') {
-      const first = turns[0];
-      this.calls.insert({
-        runId: attempt.run.id,
-        callId: session.id,
-        callerSessionId: caller.id,
-        ...(callerRunId ? { callerRunId } : {}),
-        prompt,
-        mode: first?.mode ?? 'consult',
-        createdAt: attempt.run.createdAt,
-      });
-      this.emitChange(caller.id);
-      return { turn: this.calls.get(attempt.run.id)!, delivery: 'queued' };
+      return { turn: this.recordFollowUp(first, attempt.run, prompt, callerRunId), delivery: 'queued' };
     }
     if (attempt.status === 'failed') {
       throw new AppError('STEER_FAILED', attempt.run.error ?? 'The running call rejected the steer message; agent_wait for it or agent_stop it first', 409);
@@ -673,19 +598,11 @@ export class AgentCallService {
     throw new AppError('CALL_BUSY', 'This call is still starting its turn and cannot be steered yet; retry shortly, agent_wait for it, or agent_stop it first', 409);
   }
 
-  private queueFollowUp(caller: Session, session: Session, prompt: string, callerRunId: string | undefined): CallTurnRow {
-    const turns = this.calls.turns(session.id);
-    if (turns.length >= AGENT_CALL_BUDGET.turnsPerCall) throw new AppError('CALL_TURN_LIMIT', `A call takes at most ${AGENT_CALL_BUDGET.turnsPerCall} turns; start another call`, 429);
-    const reservation = this.reserveSlots(caller.id, callerRunId);
-    try {
-      const run = this.deps.orchestration.message(session.id, prompt, `call-follow-${randomUUID()}`);
-      const first = turns[0];
-      this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode: first?.mode ?? 'consult', createdAt: run.createdAt });
-      this.emitChange(caller.id);
-      return this.calls.get(run.id)!;
-    } finally {
-      reservation.release();
-    }
+  private recordFollowUp(first: CallTurnRow, run: Run, prompt: string, callerRunId: string | undefined): CallTurnRow {
+    const { callId, callerSessionId, mode } = first;
+    this.calls.insert({ runId: run.id, callId, callerSessionId, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
+    this.emitChange(callerSessionId);
+    return this.calls.get(run.id)!;
   }
 
   /** Minimal runtime facts prepended to a call's first message only when the callee cannot infer them. */
@@ -739,8 +656,6 @@ export class AgentCallService {
     return workflowTarget(this.deps, this.directory, projectId, step, attempt);
   }
 
-  private byServer(callId: string): boolean { return Boolean(this.calls.turns(callId)[0]?.byServer); }
-
   /** The answer of a turn of a called conversation, once it has ended. */
   async answerOf(sessionId: string, runId: string): Promise<string> {
     await this.deps.timeline.ready(sessionId, 'main');
@@ -748,12 +663,16 @@ export class AgentCallService {
   }
 
   /** A called conversation of this caller. */
-  private owned(caller: Session, callId: string): Session {
+  private owned(caller: Session, callId: string): { session: Session; first: CallTurnRow } {
     let session: Session;
     try { session = this.deps.store.getSession(callId); } catch { throw new AppError('CALL_NOT_FOUND', `No call ${callId}`, 404); }
-    if (session.origin?.kind !== 'call' || session.origin.sessionId !== caller.id || session.origin.groupId || this.byServer(session.id)) throw new AppError('CALL_NOT_FOUND', `No call ${callId} from this conversation`, 404);
+    const first = this.calls.firstForCall(callId);
+    if (session.origin?.kind !== 'call' || session.origin.sessionId !== caller.id || session.origin.groupId
+      || !first || first.byServer || first.callerSessionId !== caller.id) {
+      throw new AppError('CALL_NOT_FOUND', `No call ${callId} from this conversation`, 404);
+    }
     if (session.archivedAt) throw new AppError('CALL_NOT_FOUND', 'That call\'s conversation is archived', 404);
-    return session;
+    return { session, first };
   }
 
   private unfinishedRuns(sessionId: string): Run[] { return this.deps.store.listActiveRuns(sessionId); }
@@ -833,11 +752,12 @@ export class AgentCallService {
       this.delivery.schedule();
     }
     const state: AgentCallState = outcome === 'input' ? 'input-required' : 'working';
+    const current = runOf(this.deps.store, this.calls.get(turn.runId)?.activeRunId ?? turn.activeRunId);
+    const progress = state === 'input-required' ? `${agent} is waiting for user input in its conversation`
+      : current && lifecycleOf(current)?.ingress.kind === 'queued' ? 'Queued' : 'Still working';
     return {
       call: turn.callId, agent, ...model, state,
-      note: state === 'input-required'
-        ? `${agent} is waiting for user input in its conversation; its answer will arrive as a message when finished, or call agent_wait.`
-        : 'Still working; its answer will arrive as a message when finished, or call agent_wait.',
+      note: `${progress}. The answer will arrive as a message when finished, or call agent_wait.`,
     };
   }
 
@@ -853,7 +773,6 @@ export class AgentCallService {
         resolve({ outcome, lease });
       };
       const supersede = () => finish('superseded');
-      const currentActiveRunId = () => this.calls.get(turn.runId)?.activeRunId ?? turn.activeRunId;
       const check = () => {
         if (done) return;
         if (waitingRunId) {
@@ -861,7 +780,7 @@ export class AgentCallService {
           if (state === 'stopped') { finish('aborted'); return; }
           if (state === 'ended') { finish('disconnected'); return; }
         }
-        const run = runOf(this.deps.store, currentActiveRunId());
+        const run = runOf(this.deps.store, this.calls.get(turn.runId)?.activeRunId ?? turn.activeRunId);
         if (!run || resultReady(run)) { finish('ended'); return; }
         try { if (store.getSession(turn.callId).state === 'waiting') finish('input'); } catch { finish('ended'); }
       };
@@ -869,7 +788,7 @@ export class AgentCallService {
       lease = this.delivery.acquireForeground(turn.runId, supersede);
       const timer = setTimeout(() => finish('timeout'), ms);
       const offRun = store.onRunChanged(run => {
-        if (run.id === currentActiveRunId() || run.sessionId === turn.callId || run.id === waitingRunId) setImmediate(check);
+        if (run.sessionId === turn.callId || run.id === waitingRunId) setImmediate(check);
       });
       const offState = store.onSessionState(session => { if (session.id === turn.callId) setImmediate(check); });
       if (signal?.aborted) { onAbort(); return; }

@@ -9,6 +9,7 @@ import { safeDiagnostic } from '../../../../packages/plugin-api/src/kit/error-di
 import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, runtimeAdmissionHold, steerTurnEnded, type Admission } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import { ExecutionAdapter, type TurnDeliveryResult } from './execution-adapter.js';
+import type { CallCapacity } from './call-capacity.js';
 import { Mailbox } from './mailbox.js';
 import { wallClock, type AwakeClock } from '../../../../packages/plugin-api/src/kit/awake-clock.js';
 import { DispatchTrace, phaseOf, type DispatchTraceEntry, type SessionPhase, type TraceSource } from './trace.js';
@@ -108,6 +109,7 @@ export interface SessionActorHost {
   };
   readonly workspace: import('../workspace/index.js').WorkspaceService;
   readonly options: SessionDispatchOptions;
+  readonly calls?: CallCapacity;
   readonly closed: boolean;
   draining(): boolean;
   workspaceReserved(session: Session): boolean;
@@ -367,7 +369,7 @@ export class SessionActor {
           if (!this.stopping() && this.sendOrphanedSteers(this.sessionId, runs)) runs = this.store.listActiveRuns(this.sessionId);
           if (runs.some(run => queuedMessage(run, 'native/session-actor.watch.queued')) && !this.host.draining() && this.worker === undefined) {
             const { next: run, held } = this.admission(this.sessionId, runs);
-            if (!held && run) this.startWorker(run.id);
+            if (!held && run && (this.host.calls?.take(run) ?? true)) this.startWorker(run.id);
           }
         }
       }
@@ -537,6 +539,7 @@ export class SessionActor {
     const gate = new Promise<Promise<void>>(resolve => { release = resolve; });
     const work = gate.then(inner => inner).finally(() => {
       if (this.worker === work) { this.worker = undefined; this.workerRunId = undefined; }
+      if (this.attached()) this.host.calls?.workerDone(runId);
       if (!this.host.closed && this.attached()) this.step();
     });
     this.worker = work;
@@ -610,7 +613,7 @@ export class SessionActor {
 
   private admission(sessionId: string, runs: readonly Run[], status = this.readStatus(sessionId)): Admission {
     const session = this.store.getSession(sessionId);
-    return admission({
+    const result = admission({
       runs, releasedUnheard: hasReleasedUnheardTurn(session, this.store.listReconcilableRuns(sessionId), id => this.store.findTerminal(id)), status,
       sending: this.worker !== undefined, stopping: this.interrupting,
       recovering: this.recoveryActive || pendingStopWrite(this.store, sessionId) || pendingStopReplacement(this.store, sessionId),
@@ -621,6 +624,7 @@ export class SessionActor {
       steerTurnSettled: run => this.store.isSteerTargetTurnEnded(run),
       retryAt: runId => this.nextAttempt.get(runId) ?? 0, now: now(),
     });
+    return !result.held && result.next && this.host.calls?.queued(result.next) ? {} : result;
   }
 
   private readStatus(sessionId: string): NativeStatus | undefined {

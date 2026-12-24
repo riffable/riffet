@@ -1057,12 +1057,6 @@ export const AGENT_CALL_BUDGET = {
   mcpToolTimeoutDefaultSeconds: 60,
   /** Single tool request on the shim and configurable backends, including 300 s device calls. */
   mcpToolTimeoutSeconds: 330,
-  /** Calls of one conversation running at once. */
-  activePerCaller: 5,
-  /** Calls and follow-ups one turn of the caller may make. */
-  callsPerCallerTurn: 8,
-  /** Turns one call may take before the caller has to start another. */
-  turnsPerCall: 20,
   /** Longest request a caller may send. */
   promptChars: 100_000,
   /** Longest answer handed back; the rest stays in the called conversation. */
@@ -1612,6 +1606,8 @@ export const SERVER_RESOURCE_BUDGET = {
   standardMaxRamBytes: 16 * 1024 * MIB,
   /** Background CPU concurrency caps (`riffet-index` Rayon/walk threads and legacy/changes worker pools). */
   indexThreadsMax: 8,
+  /** Estimated working set per running Agent call for sizing dispatch parallelism. */
+  callWorkingSetBytes: 512 * MIB,
   /** Dynamic default Agent CLI memory floor, lite cap, and per-tier percentage share of effective RAM. */
   agentMemoryMinBytes: 512 * MIB,
   agentMemoryLiteMaxBytes: 1024 * MIB,

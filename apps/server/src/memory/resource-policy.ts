@@ -59,6 +59,7 @@ export interface ServerResourcePolicy {
     cacheBytes: number;
   };
   agents: {
+    callConcurrency: number;
     defaultMemoryBytes: number;
     defaultIdleMinutes: number;
   };
@@ -217,6 +218,7 @@ export function resolveServerResourcePolicy(options: {
       cacheBytes: pickLimit(tierLimits.previewCacheBytes, liteLimits.previewCacheBytes, profile),
     },
     agents: {
+      callConcurrency: backgroundWorkers(host.cpuCount, profile, Math.floor(rawAgentBytes / SERVER_RESOURCE_BUDGET.callWorkingSetBytes)),
       defaultMemoryBytes,
       defaultIdleMinutes: pickLimit(tierLimits.agentIdleMinutes, liteLimits.agentIdleMinutes, profile),
     },

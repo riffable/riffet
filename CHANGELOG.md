@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Agents can start calls, follow up and send guidance without fixed turn or message limits. Calls queue when the server is busy and free up capacity while waiting for your input.
 - Session Info on Mac and Web keeps the linked task and drops the workflow shortcut. On Mac, open member settings from the team member menu, and workflows and linked server settings from the command palette.
 - Model menus and summaries on Mac, iPhone and Android now use the same Effort levels and Fast label as Web.
 - On Mac, Session Info no longer duplicates Changes, Files, plugin views or Terminal. Open them from a new tab in the side panel.

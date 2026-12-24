@@ -13,7 +13,7 @@
 | Agent 互发邮件、各自轮询 | mcp_agent_mail | 没有推送；谁在等谁不清楚 |
 | 群聊轮转发言 | AG2 GroupChat | 多个 Agent 自由对话已有模型协作（council），不做第二套 |
 
-采用的是「Agent 作为工具」（OpenAI Agents SDK 的 agent-as-tool；Anthropic 2026-10《When to fold subagents into your main agent loop》里保留子 Agent 时的写法）：调用方保持主导，被调用方只收到调用方写的请求。状态用词借 A2A 的任务生命周期。和 Claude Code 子 Agent 一样有深度与并发上限，回传内容标为参考资料。
+采用的是「Agent 作为工具」（OpenAI Agents SDK 的 agent-as-tool；Anthropic 2026-10《When to fold subagents into your main agent loop》里保留子 Agent 时的写法）：调用方保持主导，被调用方只收到调用方写的请求。状态用词借 A2A 的任务生命周期。调用深度为一层，回传内容标为参考资料。
 
 给已经在运行的会话递话不开新会话，见 [会话消息](SESSION-MESSAGES.md)。
 
@@ -64,8 +64,11 @@
 - 状态：`working`、`input-required`（被调用方在等读者审批或回答）、`completed`、`failed`、`cancelled`。
 - `wait` 默认 45 秒，传 0 可在拿到调用 ID 后立即返回。每次请求的等待上限取 300 秒和「调用方 MCP 单次请求超时减 15 秒」中的较小值。排队、开会话和续聊已花的时间从这个上限扣除。Cursor 和未声明超时的后端按 60 秒计算，即使传 `wait: 300`，也只用其中的 45 秒。声明 330 秒的后端最多可用 300 秒。
 - 调用方这一轮被读者明确停止时（包括 Esc 只打断回合、CLI 和工具调用还在的情况），它正在前台等的那一轮才一起停止；调用方正常结束（`completed`）、异常失败或非取消类中断不会误停子调用。已经转到后台或被新 `agent_wait` 取代的旧等待也不再影响子调用，后台调用在卡片或被调用会话里停止。
-- 新开调用和续聊共用每个发起会话的 5 个名额。排队、运行和等待用户确认都占一个。调用轮次结束就释放名额。若迟到的回执证实该轮仍在执行，它会重新计入；已有 5 个或更多时，暂停接收新调用和续聊。往原子会话续发仍要等它的投递队列放行。
-- 对仍在运行中的调用传 `call` 时：若该轮未在等用户确认、没有未确认投递且被调用方后端支持引导（`supportsSteer`），服务端通过 `OrchestrationService.steer` 将 `prompt` 注入正在执行的回合（`commandId` 为 `call-follow-steer-<uuid>`），不新增名额占用；若引导在写入前或异步钩子等待期间遇上原回合结束、被调度器转为 `steer_fallback` 下一轮，服务端自动把该 Run 纳入 `agent_call_turns` 追踪并在完成后交还结果。若后端不支持引导、回合尚未启动或正在等用户确认，返回 `CALL_BUSY` 并指明具体原因（不再笼统提示忙碌）。
+- 新开调用、续聊和运行中补充指令都不限次数。每个调用有自己的会话，排队时状态为 `working`，`note` 标明 `Queued`，可用 `agent_stop` 取消。往同一会话续发仍要等它的投递队列放行。
+- 同一台服务器上的 `agent_call` 共用执行容量。启动时按后台工作线程规则取可用 CPU 数的一半，向下取整，至少一个，轻量模式为一个。再按主机档位分给 Agent 的内存份额估算，每个并发调用按 512 MiB 计，至少允许一个。
+- 容量用满时，已受理的调用保留在会话队列中。等待用户确认时让出容量，恢复执行或迟到回执确认仍在运行时重新计入。若因此超出容量，已运行的调用继续，新调用等到有空位再启动。重启后按活跃 Run 恢复。
+- 普通消息、任务核验和工作流步骤沿用各自的调度规则。需要隔离的工作目录在创建会话前准备，同一项目串行创建。
+- 对仍在运行中的调用传 `call` 时：若该轮未在等用户确认、没有未确认投递且被调用方后端支持引导（`supportsSteer`），服务端通过 `OrchestrationService.steer` 将 `prompt` 注入正在执行的回合（`commandId` 为 `call-follow-steer-<uuid>`），沿用当前回合的执行容量；若引导在写入前或异步钩子等待期间遇上原回合结束、被调度器转为 `steer_fallback` 下一轮，服务端自动把该 Run 纳入 `agent_call_turns` 追踪并在完成后交还结果。若后端不支持引导、回合尚未启动或正在等用户确认，返回 `CALL_BUSY` 并指明具体原因（不再笼统提示忙碌）。
 - 停止只作用于这次调用的轮次。排队时撤销消息，运行时中断对应回合；如果后端无法确认停止，工具返回错误，调用结果仍可取回。
 - 回答超过 `answerChars` 时按 UTF-16 代理对边界安全截断，并在正文末尾和结构化字段里给出总字数（`totalChars`）、`answerTruncated: true`、`runId` 与 `nextOffset`；调用方通过 `agent_read` 分页读取剩余部分，不再靠 `agent_call` 重开一轮让对方重写或浓缩。
 - `agent_read` 只读发起方自己拥有的非服务端核验调用；目标轮次未结束时返回 `CALL_BUSY`。
@@ -85,7 +88,7 @@
 
 - 前台等待（含读取时间线）通过 `DeliveryCoordinator` 的租约与后台送达互斥，避免调用方刚用 `agent_wait` 取走时后台重复发送。
 - 交付状态按偏序收敛（`未交付 < 已停止/失败 < 已完成`）：
-  - 被调用轮次为 `interrupted` 且投递仍为 `uncertain` 时，名额已释放、结果待确认；迟到回执认领后按实际结局送达，或写入 `queueReleasedAt` 后交还中断结果。
+  - 被调用轮次为 `interrupted` 且投递仍为 `uncertain` 时，让出执行容量，结果待确认；迟到回执认领后按实际结局送达，或写入 `queueReleasedAt` 后交还中断结果。
   - 若被调用轮次因空闲收敛或驱动误判进入可重开状态（`turn_outcome_unknown`、`provider_cancelled`、`runtime_exit`、`provider_failed`）先交还了中断/失败，之后原 Run 经 T7/T8 重开并最终完成，服务端自动以更高版本 `commandId` 补发最终回答。
 - 后台投递遇到暂时性错误（如调用方被终端持有、时间线未就绪）按有界指数退避重试，并在状态变化时提前唤醒；永久性错误（如调用方已归档或删除）停止重试。已完成回合若时间线折叠略滞后于 `runs` 表，短窗等待折叠追平后再读取，避免回传空回答；兜底读取从回合末尾倒查，不再受长回合前 400 行截断。
 - 已经用 `agent_wait` 取走最终回答的不再发；调用方主动 `agent_stop` 停掉或调用方回合被取消联动停止（含停止未确认时抑制后台回投）的不发。
@@ -125,7 +128,7 @@
 - `NativeBackendCapabilities.consultPermission?: string`。
 - `ToolGroupId` 增加 `riffet.agents`。
 - 表 `agent_call_turns(run_id, active_run_id, call_id, caller_session_id, caller_run_id, prompt, mode, background, suppressed, abandoned_by_stop, delivered_revision, delivered_state, delivered_run_id, delivered_at, created_at)`，被调用会话删除时一并删除。
-- 上限都在 `packages/contracts/src/budgets.ts` 的 `AGENT_CALL_BUDGET`。
+- 等待和文本长度见 `AGENT_CALL_BUDGET`。执行容量由 `memory/resource-policy.ts` 按 `SERVER_RESOURCE_BUDGET` 计算，调度见 `native/call-capacity.ts`。
 
 ## 8. 多服务器
 

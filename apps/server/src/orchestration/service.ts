@@ -210,7 +210,7 @@ export class OrchestrationService {
     const result = preparedReferences?.length && this.deps.contextReferences
       ? this.deps.contextReferences.commit(sessionId, preparedReferences, snapshots => create(snapshots))
       : create();
-    this.deps.dispatch.kick();
+    this.deps.dispatch.kick(result.session.id);
     return result;
   }
 
@@ -225,7 +225,7 @@ export class OrchestrationService {
     this.deps.nativeBackends.assertAvailable(session);
     const approval = options?.approval !== undefined ? options.approval : session.approval;
     const run = this.deps.store.acceptNativeRun(session.id, commandId, input, { model: session.model, mode: session.mode, approval }, undefined, undefined, snapshots);
-    this.deps.dispatch.kick();
+    this.deps.dispatch.kick(session.id);
     return run;
   }
 

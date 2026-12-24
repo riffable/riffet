@@ -355,17 +355,12 @@ msgstr "被调用的会话没有接收第一条消息，请重试"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CALL_LIMIT"
-msgstr "Agent 调用已达上限，请等待已有调用结束后再试"
+msgstr "工作流运行或消息数量已达上限"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CALL_NOT_FOUND"
 msgstr "找不到这个调用"
-
-#. js-lingui-explicit-id
-#: ../../i18n/errors/sessions.json
-msgid "error.CALL_TURN_LIMIT"
-msgstr "一次调用最多 20 个回合，请新建调用"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json

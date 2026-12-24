@@ -6,13 +6,52 @@ import { SessionControlSnapshotSchema } from '../../../../packages/contracts/src
 import { AppError } from '../errors.js';
 import { NativeDispatcher, type DispatchObservation, type NativeDispatcherBackend } from './dispatch.js';
 import { buildSessionControlSnapshot } from './control.js';
-import { seedNativeRun } from '../store/testing.js';
+import { seedNativeRun, seedRun } from '../store/testing.js';
 
 import { input, config, pause, until, deferred, makeEvent, FakeNative, FakeProtocolBackend, FakeRuntime, setup, saveNativeTerminal, dispatcher } from '../../../../tests/helpers/dispatch-harness.js';
 
 describe('NativeDispatcher durable delivery', () => {
   const cleanups: Array<() => Promise<void> | void> = [];
   afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
+
+  it('shares call capacity across callers, skips cancelled requests and recovers the queue on restart', async () => {
+    const { store, project, createSession, accept, workspace, makeRuntime } = setup();
+    const backend = new FakeNative(store), runtime = makeRuntime();
+    const start = () => new NativeDispatcher(store, backend, runtime as never, workspace as never, { callConcurrency: 1 });
+    const call = (commandId: string) => {
+      const origin = { kind: 'call' as const, sessionId: createSession().id };
+      const session = store.createSession({ projectId: project.id, kind: 'native', origin });
+      return accept(session.id, commandId, commandId);
+    };
+    const first = call('call-open-a'), cancelled = call('call-open-b'), next = call('call-follow-c');
+    const regular = accept(createSession().id, 'user-message', 'hello');
+    const dispatch = start();
+    cleanups.push(() => store.close(), () => dispatch.close());
+    dispatch.kick();
+    await until(() => [first, regular].every(run => store.getRun(run.id).native?.delivery === 'input_sent'), 'first call and user turn');
+    expect(runtime.ensureCalls).toEqual([first.sessionId, regular.sessionId]);
+    expect(dispatch.queue(next.sessionId, backend.status(next.sessionId)).next).toBeUndefined();
+    dispatch.cancel(cancelled.sessionId, cancelled.id);
+    seedNativeRun(store, first.id, ['input_sent'], { delivery: 'observed' }, { state: 'running' });
+    await dispatch.close();
+
+    const resumed = start();
+    cleanups.push(() => resumed.close());
+    resumed.kick();
+    await pause();
+    expect(store.getRun(next.id).native?.delivery).toBe('queued');
+    store.updateSession(first.sessionId, { state: 'waiting' });
+    await until(() => store.getRun(next.id).native?.delivery === 'input_sent', 'waiting for approval frees capacity');
+    store.updateSession(first.sessionId, { state: 'running' });
+    const last = call('call-open-d');
+    resumed.kick(last.sessionId);
+    seedNativeRun(store, next.id, ['input_sent'], { delivery: 'observed' }, { state: 'completed' });
+    await pause();
+    expect(store.getRun(last.id).native?.delivery).toBe('queued');
+    seedRun(store, first.id, { state: 'completed' });
+    await until(() => store.getRun(last.id).native?.delivery === 'input_sent', 'next call after both turns end');
+    expect(runtime.ensureCalls).toEqual([first.sessionId, regular.sessionId, next.sessionId, last.sessionId]);
+  });
 
   it.each([false, true])('retains an offline session message through recovery (fails: %s)', async fails => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();

@@ -10,7 +10,6 @@ import { bucketOf, executionOfLifecycle, lifecycleOf } from '../store/run-lifecy
 
 export type DeliveryState = 'cancelled' | 'failed' | 'completed';
 
-export const ENDED = ENDED_RUN_STATES;
 export const ACTIVE_SESSION_STATES = new Set<Session['state']>(['starting', 'running', 'waiting', 'cancelling']);
 
 const PERMANENT_DELIVERY_ERRORS = new Set(['SESSION_NOT_FOUND', 'ARCHIVED_SESSION', 'NOT_NATIVE', 'SESSION_DELETED']);
@@ -57,12 +56,12 @@ export function receivedRun(run: Run, label: string): boolean {
 export const isCancelledRunForCall = isCancelledRun;
 export { isCancelledRun };
 
-/** An interrupted turn frees a call slot while an unconfirmed send can still recover its answer. */
+/** An interrupted turn with an unconfirmed send can still recover its answer. */
 export function resultReady(run: Run): boolean {
   const life = lifecycleOf(run);
   return life
     ? bucketOf(life) !== 'active'
-    : ENDED.has(run.state) && (run.state !== 'interrupted'
+    : ENDED_RUN_STATES.has(run.state) && (run.state !== 'interrupted'
       || run.native?.delivery !== 'uncertain' || Boolean(run.native.queueReleasedAt));
 }
 

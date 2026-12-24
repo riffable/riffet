@@ -355,17 +355,12 @@ msgstr "The called conversation did not take its first message; try again"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CALL_LIMIT"
-msgstr "The agent call limit is reached; wait for an active call to finish"
+msgstr "The workflow run or message limit has been reached"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.CALL_NOT_FOUND"
 msgstr "No such call"
-
-#. js-lingui-explicit-id
-#: ../../i18n/errors/sessions.json
-msgid "error.CALL_TURN_LIMIT"
-msgstr "A call can take at most 20 turns; start another call"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/access.json

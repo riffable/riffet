@@ -253,16 +253,12 @@
     "en": "The called conversation did not take its first message; try again"
   },
   "CALL_LIMIT": {
-    "zh": "Agent 调用已达上限，请等待已有调用结束后再试",
-    "en": "The agent call limit is reached; wait for an active call to finish"
+    "zh": "工作流运行或消息数量已达上限",
+    "en": "The workflow run or message limit has been reached"
   },
   "CALL_NOT_FOUND": {
     "zh": "找不到这个调用",
     "en": "No such call"
-  },
-  "CALL_TURN_LIMIT": {
-    "zh": "一次调用最多 20 个回合，请新建调用",
-    "en": "A call can take at most 20 turns; start another call"
   },
   "COMPARE_MODEL_LIMIT": {
     "zh": "一次最多对比 3 个模型",

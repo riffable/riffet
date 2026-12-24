@@ -523,25 +523,27 @@ describe('NativeDispatcher queue ordering, steering and workspace reservations',
   });
 
   it('keeps the queued run when send-now rejects a changed stop target before the write', async () => {
-    const { store, createSession, accept, workspace, makeRuntime } = setup();
-    const created = createSession();
+    const { store, project, createSession, accept, workspace, makeRuntime } = setup();
+    const origin = { kind: 'call' as const, sessionId: createSession().id };
+    const created = store.createSession({ projectId: project.id, kind: 'native', origin, cursorSessionId: 'chat' });
     const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
-    const active = accept(session.id, 'running-task', 'still running');
+    const active = accept(session.id, 'call-open-running', 'still running');
     seedDeliveredRun(store, session, active.id, 'observed', { timings: { busyAt: nowForTest() } });
     const bound = store.getSession(session.id);
     seedNativeRun(store, active.id, ['observed'], { nativeTurnId: 'running-turn' });
-    const queued = accept(session.id, 'replacement', 'do this instead');
+    const queued = accept(session.id, 'call-follow-steer-replacement', 'do this instead');
     const stop = { requestId: 'send-now-moved', nativeSessionId: bound.nativeSessionId!, turnId: 'running-turn', terminalId: bound.terminalId, terminalEpoch: store.getTerminal(bound.terminalId!).epoch };
     let sends = 0;
     const native = Object.assign(new FakeNative(store), {
-      sendRun: async () => {
+      async sendRun(target, _run, fence) {
+        if (target.id !== session.id) { fence(); return; }
         sends += 1;
         throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed before stopping', 409);
       },
-    });
+    } satisfies Pick<NativeDispatcherBackend, 'sendRun'>);
     native.sendNow = true;
     native.setStatus(session.id, { phase: 'busy', activeTurn: { nativeSessionId: stop.nativeSessionId, turnId: stop.turnId } });
-    const send = dispatcher(store, native, makeRuntime(), workspace);
+    const send = new NativeDispatcher(store, native, makeRuntime() as never, workspace as never, { callConcurrency: 1 });
     try {
       await expect(send.sendQueuedNow(session.id, queued.id, stop)).rejects.toMatchObject({ code: 'NATIVE_STOP_TARGET_CHANGED' });
       expect(sends).toBe(1);
@@ -549,6 +551,12 @@ describe('NativeDispatcher queue ordering, steering and workspace reservations',
       expect(store.getRun(queued.id)).toMatchObject({ state: 'queued', native: { delivery: 'queued' } });
       expect(store.getRun(queued.id).state).not.toBe('failed');
       expect(store.getRun(active.id)).toMatchObject({ state: 'running', native: { delivery: 'observed' } });
+      const other = store.createSession({ projectId: project.id, kind: 'native', origin });
+      const otherRun = accept(other.id, 'call-open-other', 'review');
+      send.kick(other.id);
+      expect(send.taken(other.id)).toBeUndefined();
+      seedNativeRun(store, active.id, ['observed'], {}, { state: 'completed' });
+      await until(() => store.getRun(otherRun.id).native?.delivery === 'input_sent', 'rejected replacement releases capacity');
     } finally { await send.close(); store.close(); }
   });
 

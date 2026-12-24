@@ -120,10 +120,14 @@ export class AgentCallStore {
 
   insert(turn: Pick<CallTurnRow, 'runId' | 'callId' | 'callerSessionId' | 'callerRunId' | 'prompt' | 'mode' | 'createdAt' | 'byServer'>): void {
     const mode = turn.byServer ? 'check' : turn.mode;
-    this.sql(`INSERT OR IGNORE INTO agent_call_turns(
+    // A synchronous steer fallback may have been recorded by onRunChanged before steer() returns.
+    // Fill in its caller without changing the delivery state that observer has already recorded.
+    this.sql(`INSERT INTO agent_call_turns(
         run_id, active_run_id, call_id, caller_session_id, caller_run_id, prompt, mode,
         background, suppressed, abandoned_by_stop, delivered_revision, delivered_state, delivered_run_id, delivered_at, created_at
-      ) VALUES(?,?,?,?,?,?,?,0,0,0,0,NULL,NULL,NULL,?)`)
+      ) VALUES(?,?,?,?,?,?,?,0,0,0,0,NULL,NULL,NULL,?)
+    ON CONFLICT(run_id) DO UPDATE SET caller_run_id=excluded.caller_run_id
+      WHERE caller_run_id IS NULL AND excluded.caller_run_id IS NOT NULL`)
       .run(turn.runId, turn.runId, turn.callId, turn.callerSessionId, turn.callerRunId ?? null, turn.prompt, mode, turn.createdAt);
   }
 
@@ -134,6 +138,18 @@ export class AgentCallStore {
 
   findByActiveRun(activeRunId: string): CallTurnRow | undefined {
     const raw = this.sql('SELECT * FROM agent_call_turns WHERE active_run_id=? OR run_id=? LIMIT 1').get(activeRunId, activeRunId) as Raw | undefined;
+    return raw ? row(raw) : undefined;
+  }
+
+  firstForCall(callId: string): CallTurnRow | undefined {
+    const raw = this.sql('SELECT * FROM agent_call_turns WHERE call_id=? ORDER BY created_at, rowid LIMIT 1').get(callId) as Raw | undefined;
+    return raw ? row(raw) : undefined;
+  }
+
+  findForRun(callId: string, runId: string): CallTurnRow | undefined {
+    const raw = this.sql(`SELECT * FROM agent_call_turns
+      WHERE call_id=? AND (active_run_id=? OR delivered_run_id=? OR run_id=?)
+      ORDER BY created_at, rowid LIMIT 1`).get(callId, runId, runId, runId) as Raw | undefined;
     return raw ? row(raw) : undefined;
   }
 
@@ -178,21 +194,6 @@ export class AgentCallStore {
       }
     }
     return [...entries.values()];
-  }
-
-  /** Calls and follow-ups one turn of the caller made. */
-  countForCallerRun(callerRunId: string): number {
-    return Number((this.sql('SELECT COUNT(*) AS n FROM agent_call_turns WHERE caller_run_id=?').get(callerRunId) as { n: number }).n);
-  }
-
-  /** Active calls tracked for this caller (initial or adopted continuation runs not yet ended). */
-  countActiveCalls(callerSessionId: string, ended: ReadonlySet<Run['state']>): number {
-    const result = this.sql(`SELECT COUNT(DISTINCT t.call_id) AS n
-      FROM agent_call_turns t JOIN runs r ON r.id=COALESCE(t.active_run_id, t.run_id)
-      WHERE t.caller_session_id=? AND t.mode!='check' AND t.abandoned_by_stop=0
-        AND json_extract(r.json,'$.state') NOT IN (SELECT value FROM json_each(?))`)
-      .get(callerSessionId, JSON.stringify([...ended])) as { n: number };
-    return result.n;
   }
 
   /** Turns in the background whose current execution has not been handed back. */

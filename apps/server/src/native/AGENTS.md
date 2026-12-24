@@ -33,6 +33,8 @@ verify:
 
 ## 外部行为
 
+- `agent_call` 按服务器容量排队，见 `call-capacity.ts#CallCapacity`。等待确认让出容量，恢复时重新计入。重启按活跃 Run 恢复。
+
 - 未确认投递留有粘贴回执，或输入阶段的错误指向终端时，给同一会话的原终端保留查看入口。仅凭写入阶段无法断言草稿仍在。
 
 - `listed: false` 未置顶插件会话仅在 `visibleSessionsForClient` 过滤；客户端能力取 `CLIENT_FEATURES_HEADER` 或 GET 流 `?features=`（`client-features.ts#registerSessionVisibilityHook`）。
