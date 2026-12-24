@@ -31,15 +31,6 @@ async function dimensions(data: Buffer): Promise<{ width?: number; height?: numb
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
-// Only a direct address in the final paragraph counts. Quotes, code, lists and links are content.
-export function closingAddress(markdown: string): string | undefined {
-  if (!markdown.includes('@')) return;
-  const last = parser.parse(markdown).children.at(-1);
-  const offset = last?.position?.start.offset;
-  if (offset === undefined || markdown[offset] !== '@' || last?.type !== 'paragraph' || last.children[0]?.type !== 'text') return;
-  return markdown.slice(offset).trimEnd();
-}
-
 interface Target { kind: TurnFile['kind']; ref: string; path: string }
 
 const decode = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };

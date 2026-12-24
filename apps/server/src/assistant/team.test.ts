@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TEAM_BUDGET, type AgentMember } from '@contracts';
 import { createApp } from '../app.js';
+import { ChannelBindings } from '../channels/bindings.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
 import { OwnerService } from '../owner/index.js';
 import { classifyRoute } from '../access/capabilities.js';
@@ -241,6 +242,42 @@ describe('team members (docs/TEAM.md)', () => {
 
     const profile = { id: 'p', name: 'p', config: {} } as never;
     expect(claudeWarmKey(project, profile, { agentMemberId: member.id, publicAudience: 'a:c' })).not.toBe(claudeWarmKey(project, profile, { agentMemberId: member.id }));
+  });
+
+  it('mounts im-mention only in a group and keeps public direct messages and calls separate', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-team-group-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const server = await boot(stateDir);
+    const created = await server.call('POST', '/api/team/members', {
+      name: 'Writer', scope: { kind: 'personal' }, capabilities: { orchestrate: false, delegations: false },
+    });
+    const member = created.json() as AgentMember;
+    const project = server.store.getProject(member.projectId);
+    const standing = server.nativeBackends.host.standing!;
+    const bindings = new ChannelBindings(server.store);
+    for (const chatType of ['group', 'p2p'] as const) bindings.bind({ account: 'bot', chatId: chatType, chatType }, false, chatType);
+    const channel = (id: string) => ({
+      id, agentMemberId: member.id, origin: { kind: 'channel' as const, channel: { kind: 'feishu', account: 'bot', chatId: id, audience: 'public' as const } },
+    });
+    const group = standing.launch(project, channel('group'))!;
+    const others = [
+      standing.launch(project, channel('p2p'))!,
+      standing.launch(project, channel('unbound'))!,
+      standing.launch(project, { agentMemberId: member.id })!,
+      standing.launch(project, { agentMemberId: member.id, origin: { kind: 'call' } })!,
+    ];
+    for (const other of others) {
+      expect(other.pluginDirs[0]).not.toBe(group.pluginDirs[0]);
+      expect(await readdir(join(other.pluginDirs[0]!, 'skills'))).not.toContain('im-mention');
+    }
+    expect(standing.launch(project, channel('group'))!.pluginDirs).toEqual(group.pluginDirs);
+    const dir = join(group.pluginDirs[0]!, 'skills');
+    const skills = await readdir(dir);
+    expect(skills).toContain('reminders');
+    expect(skills).not.toContain('delegations');
+    expect(skills).not.toContain('tasks');
+    expect(await readFile(join(dir, 'im-mention', 'SKILL.md'), 'utf8')).toContain('](mention:');
+    expect(group.instructionFiles).toEqual([join(server.team.memberDir(member.id), 'AGENTS.md')]);
   });
 
   it('reveals a member output in Finder only for direct local requests and only for listed files', async () => {

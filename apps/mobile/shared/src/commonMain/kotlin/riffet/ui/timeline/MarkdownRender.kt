@@ -20,12 +20,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.ast.getTextInNode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -329,8 +331,9 @@ private fun MarkdownDocument(
     val settings = remember { arrayOfNulls<AnnotatorSettings>(1) }
     val findMark = colors.warningSoft
     val citedCode = remember(prose) { prose.code.toSpanStyle().copy(color = Color.Unspecified) }
-    val annotator = remember(marks, findMark, linkifyCode, citedCode) {
+    val annotator = remember(marks, findMark, linkifyCode, citedCode, colors.accent) {
         markdownAnnotator { content, child ->
+            if (appendMemberMention(content, child, colors.accent)) return@markdownAnnotator true
             if (child.type == MarkdownTokenTypes.HTML_TAG) {
                 val breaks = safeBreakNewlines(child.getTextInNode(content).toString())
                 if (breaks != null) {
@@ -455,6 +458,30 @@ private fun transcriptComponents(
 
 private val SafeBreakBlock = Regex("""^(?:<br\s*/?>\s*)+$""", RegexOption.IGNORE_CASE)
 private val SafeBreakTag = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+
+private val memberReference = Regex("mention:[A-Za-z0-9_-]{1,64}")
+
+/** The parser already excludes code. The preceding @ is part of the previous text node. */
+internal fun AnnotatedString.Builder.appendMemberMention(source: String, node: ASTNode, accent: Color): Boolean {
+    if (node.type != MarkdownElementTypes.INLINE_LINK) return false
+    val href = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }
+        ?.getTextInNode(source)?.toString()?.removeSurrounding("<", ">") ?: return false
+    if (!href.startsWith("mention:", ignoreCase = true)) return false
+    val label = node.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
+        ?.getTextInNode(source)?.toString()?.removeSurrounding("[", "]").orEmpty()
+    val start = length
+    append(label)
+    val at = node.startOffset - 1
+    if (start > 0 && at >= 0 && source[at] == '@' && label.isNotBlank() && memberReference.matches(href)
+        && node.getTextInNode(source).toString() == "[$label]($href)") {
+        var before = at - 1
+        while (before >= 0 && source[before] == '\\') before--
+        if ((at - 1 - before) % 2 == 0 && source.getOrNull(at - 1) != '!') {
+            addStyle(SpanStyle(color = accent, fontWeight = FontWeight.Medium), start - 1, length)
+        }
+    }
+    return true
+}
 
 /** Returns `\n` per `<br>` when [rawHtml] contains only `<br>` tags, or null for any other HTML. */
 internal fun safeBreakNewlines(rawHtml: String): String? {

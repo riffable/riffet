@@ -110,7 +110,7 @@ enum MarkdownTableAlignment: Sendable, Equatable {
 }
 
 enum MarkdownInlineTag: String, Codable, Hashable, Sendable {
-    case kbd, sup, sub
+    case kbd, sup, sub, mention
 }
 
 enum MarkdownInlineTagKey: AttributedStringKey {
@@ -284,7 +284,7 @@ enum MarkdownModel {
             case let .text(text):
                 for part in splitStandaloneImages(document: text.text) {
                     switch onEnum(of: part) {
-                    case let .text(prose): result.append(.blocks(MarkdownConverter().blocks(Document(parsing: cjkFriendlyEmphasis(document: UnderscoreEmphasis.rewrite(document: prose.text))))))
+                    case let .text(prose): result.append(.blocks(MarkdownConverter.parse(prose.text)))
                     case let .image(image): result.append(.segment(.image(alt: image.alt, src: image.src)))
                     case let .math(math): result.append(.segment(.math(math.tex)))
                     case let .visualization(reference): result.append(.segment(.visualization(path: reference.path, title: reference.title, wide: reference.wide)))
@@ -294,7 +294,7 @@ enum MarkdownModel {
         }
         if !footnotes.notes.isEmpty {
             let items = footnotes.notes.map { note in
-                MarkdownListItem(checkbox: nil, blocks: MarkdownConverter().blocks(Document(parsing: cjkFriendlyEmphasis(document: UnderscoreEmphasis.rewrite(document: note)))))
+                MarkdownListItem(checkbox: nil, blocks: MarkdownConverter.parse(note))
             }
             result.append(.blocks([.rule, .list(ordered: true, start: 1, items: items)]))
         }
@@ -303,6 +303,29 @@ enum MarkdownModel {
 }
 
 private struct MarkdownConverter {
+    private let mentionLines: [[UInt8]]
+    private static let memberRef = try! NSRegularExpression(pattern: #"^mention:[A-Za-z0-9_-]{1,64}$"#)
+
+    static func parse(_ source: String) -> [MarkdownBlock] {
+        let text = cjkFriendlyEmphasis(document: UnderscoreEmphasis.rewrite(document: source))
+        // swift-markdown reports one-based UTF-8 columns. Keep raw offsets only to distinguish escaped @.
+        let lines: [[UInt8]] = text.contains("mention:")
+            ? text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map { Array($0.utf8) }
+            : []
+        return MarkdownConverter(mentionLines: lines).blocks(Document(parsing: text))
+    }
+
+    private func isMention(_ link: Markdown.Link, destination: String) -> Bool {
+        guard let start = link.range?.lowerBound, mentionLines.indices.contains(start.line - 1),
+              !link.plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              Self.memberRef.firstMatch(in: destination, range: NSRange(location: 0, length: destination.utf16.count)) != nil else { return false }
+        let line = mentionLines[start.line - 1]
+        let at = start.column - 2
+        guard line.indices.contains(at), line.dropFirst(at).starts(with: "@[\(link.plainText)](\(destination))".utf8),
+              at == 0 || line[at - 1] != UInt8(ascii: "!") else { return false }
+        return line.prefix(at).reversed().prefix { $0 == UInt8(ascii: "\\") }.count.isMultiple(of: 2)
+    }
+
     func blocks(_ container: Markup) -> [MarkdownBlock] {
         container.children.compactMap(block)
     }
@@ -383,7 +406,16 @@ private struct MarkdownConverter {
                     continue
                 }
             }
-            result += span(child, linkify: linkify)
+            if let link = child as? Markdown.Link, let href = link.destination, href.lowercased().hasPrefix("mention:") {
+                if result.characters.last == "@", isMention(link, destination: href) {
+                    result.characters.removeLast()
+                    result += tagged(AttributedString("@" + link.plainText), tag: .mention)
+                } else {
+                    result += AttributedString(link.plainText)
+                }
+            } else {
+                result += span(child, linkify: linkify)
+            }
             index += 1
         }
         return result

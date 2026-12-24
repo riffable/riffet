@@ -105,6 +105,16 @@ final class RiffetTests: XCTestCase {
         XCTAssertEqual(result.notes, [])
     }
 
+    func testMemberMentionsAreDisplayText() {
+        let segments = MarkdownModel.segments(#"请@[小王](mention:u_1-A) @[错](mention:!) \@[转义](mention:user) `@[示例](mention:id)` [文档](https://example.com)"#)
+        guard case let .blocks(parts)? = segments.first, case let .prose(prose)? = parts.first,
+              case let .paragraph(value)? = prose.blocks.first else { return XCTFail("missing paragraph") }
+        XCTAssertEqual(String(value.characters), "请@小王 @错 @转义 @[示例](mention:id) 文档")
+        let mentions = value.runs.filter { $0[MarkdownInlineTagKey.self] == .mention }
+        XCTAssertEqual(mentions.map { String(value[$0.range].characters) }, ["@小王"])
+        XCTAssertEqual(value.runs.compactMap { $0.link?.absoluteString }, ["https://example.com"])
+    }
+
     func testFootnoteNotesRenderAfterTheProse() {
         let segments = MarkdownModel.segments("见[^1]\n\n[^1]: 说明")
         guard case let .blocks(parts)? = segments.last else { return XCTFail("no trailing blocks") }

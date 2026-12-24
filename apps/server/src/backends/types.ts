@@ -274,7 +274,7 @@ export interface StandingLaunch {
 
 export interface NativeStandingHost {
   /** Undefined for a project whose conversations are not standing ones. [session] is the one launching, when there is one. */
-  launch(project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): StandingLaunch | undefined;
+  launch(project: Project, session?: Partial<Pick<Session, 'id' | 'origin' | 'agentMemberId'>>): StandingLaunch | undefined;
   /** The conversation's CLI is about to summarize it on its own. */
   compacting?(sessionId: string): void;
   /**

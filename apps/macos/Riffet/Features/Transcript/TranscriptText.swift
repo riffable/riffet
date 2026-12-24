@@ -246,7 +246,9 @@ struct TranscriptText {
             if intent.contains(.strikethrough) || run.strikethroughStyle != nil {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue
             }
-            if let link = run.link {
+            if inlineTag == .mention {
+                attributes[.foregroundColor] = style.color(style.link)
+            } else if let link = run.link {
                 attributes[.link] = link
                 if link.scheme == FileLink.scheme && code {
                     // A file mention, as the web's `.md-file-mention`: the foreground stays the

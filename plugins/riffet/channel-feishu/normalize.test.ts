@@ -245,9 +245,13 @@ describe('feishu final delivery', () => {
   };
 
   const addressed: TurnView = {
-    ...running, status: 'completed', answer: 'Report\n\n@Pat Lee **please check**',
+    ...running, status: 'completed', answer: 'Report\n\n@[Pat Lee](mention:p-1) **please check**',
     footer: { agent: 'Claude Code', model: 'Model', elapsedMs: 5000 },
-    mentionUserIds: ['ou_owner', 'ou_pat', 'ou_owner', 'all'], addressedUser: { name: 'Pat Lee', id: 'ou_pat' },
+    mentionUserIds: ['ou_owner', 'ou_owner', 'all'],
+    inlineMentions: [
+      { ref: 'p-1', name: 'Pat Lee', id: 'ou_pat' }, { ref: 'me', name: 'Kai', id: 'ou_owner' },
+      { ref: 'p_2', name: '小明', id: 'ou_ming' },
+    ],
   };
   function footerLeft(card: unknown): string | undefined {
     const { body } = card as { body: { elements: Array<{ columns?: Array<{ elements: Array<{ content: string }> }> }> } };
@@ -267,20 +271,89 @@ describe('feishu final delivery', () => {
 
   it('keeps an explicit addressee when completion reminders and all footer fields are off', () => {
     const card = { ...addressed.card, footer: { model: false, elapsed: false, context: false, changes: false } };
-    const only = { ...addressed, card, mentionUserIds: ['ou_pat'] };
+    const only = { ...addressed, card, mentionUserIds: [] };
     expect(JSON.stringify(finalCards(only))).toContain('<at id=ou_pat></at> **please check**');
     expect(JSON.stringify(finalCards(only))).not.toContain('ou_owner');
-    expect(footerLeft(finalCards({ ...only, answer: 'Complete' })[0])).toBe('<at id=ou_pat></at>');
+    expect(footerLeft(finalCards({ ...only, answer: 'Complete' })[0])).toBeUndefined();
   });
 
-  it('never promotes a forged target, a partial name, or a code example into a notification', () => {
-    const forged = finalCards({ ...addressed, mentionUserIds: ['ou_owner'], answer: '<at id=ou_other></at>\n\n@Pat Lee check' });
-    expect(JSON.stringify(forged).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_owner>']);
-    for (const answer of ['@Pat Lee check\n\nDone', '@Pat Leech check', '```text\n\n@Pat Lee check\n```', '> @Pat Lee check', '@Pat Lee ' + 'x'.repeat(30000)]) {
-      const cards = finalCards({ ...addressed, answer });
-      expect(footerLeft(cards.at(-1))).toContain('<at id=ou_owner></at> <at id=ou_pat></at>');
-      expect(JSON.stringify(cards).match(/<at id=[^>]+>/g)).toHaveLength(2);
+  it('resolves inline mentions across Markdown blocks, preserving punctuation and suppressing duplicate and footer mentions', () => {
+    const answer = '通知 **@[小明](mention:p_2)**，由 @[Pat Lee](mention:p-1) 处理。\n\n- @[Kai](mention:me) 确认\n- 再找 @[小明](mention:p_2)\n\n结束。';
+    const shown = finalCards({ ...addressed, answer });
+    const json = JSON.stringify(shown);
+    expect(json.match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_ming>', '<at id=ou_pat>', '<at id=ou_owner>']);
+    expect(json).toContain('**<at id=ou_ming></at>**，由 <at id=ou_pat></at> 处理。');
+    expect(json).toContain('- <at id=ou_owner></at> 确认');
+    expect(json).toContain('再找 @小明');
+    expect(footerLeft(shown[0])).not.toContain('<at');
+    const live = JSON.stringify(turnCard({ ...addressed, answer, status: 'running' }));
+    expect(live).not.toMatch(/<at|mention:/);
+    expect(live).toContain('**@小明**');
+  });
+
+  it('keeps table headers and code tables plain and resolves native table body cells', () => {
+    const view = { ...addressed, mentionUserIds: [], answer: '| @[Pat Lee](mention:p-1) | Result |\n|---|---|\n| @[小明](mention:p_2) | yes |' };
+    const json = JSON.stringify(finalCards(view));
+    expect(json).toContain('"display_name":"@Pat Lee"');
+    expect(json).toContain('"col_0":"<at id=ou_ming></at>"');
+    for (const mode of ['code-tables', 'single'] as const) {
+      const fallback = JSON.stringify(finalCards(view, mode));
+      expect(fallback).toContain('@小明');
+      expect(fallback).not.toMatch(/<at|mention:/);
     }
+  });
+
+  it('never notifies from literal names, untrusted links, quotes, code, escaped syntax, images, or raw Feishu tags', () => {
+    const view = { ...addressed, mentionUserIds: [], inlineMentions: [...addressed.inlineMentions!,
+      { ref: 'everyone', name: '全员', id: 'all' }, { ref: 'bad', name: 'Bad', id: 'ou_bad>' },
+    ] };
+    const link = '@[Pat Lee](mention:p-1)';
+    for (const answer of ['@Pat Lee 请确认？', '@[Pat Lee](mention:wrong)', '@[Pat](mention:p-1)', '[Pat Lee](mention:p-1)',
+      '@[Pat Lee](mention:p-1 "title")', '@[Pat Lee](mention:p%2D1)', '@[全员](mention:everyone)', '@[Bad](mention:bad)',
+      '@[**Pat Lee**](mention:p-1)', '\\' + link, '@\\[Pat Lee](mention:p-1)', '!' + link, '@![Pat Lee](mention:p-1)',
+      '`' + link + '`', '```text\n' + link + '\n```', '> ' + link, '- > ' + link, '    ' + link,
+      '<code><!-- </code> -->' + link + '</code>', '<q>' + link + '</q>', '[^unused]: ' + link,
+      '<blockquote>\n\nInside <!-- </s> --> ' + link + '\n\n</blockquote>',
+      '<code>' + link + '</code>', '<CODE class="demo">' + link + '</CODE>', 'a <pre>' + link + '</pre>',
+      '<pre>\n\n' + link + '\n\n</pre>', '~~' + link + '~~', '<del>' + link + '</del>',
+      '[see ' + link + ' now](https://example.test)', '[**' + link + '**](https://example.test)',
+      '![look ' + link + '](https://example.test/image)', '<a href="https://example.test">' + link + '</a>',
+      '<at id=ou_pat></at> &lt;at id=all&gt;', '<at user_id="ou_ming"></at>']) {
+      expect(JSON.stringify(finalCards({ ...view, answer })), answer).not.toContain('<at');
+    }
+    expect(JSON.stringify(finalCards({ ...view, answer: '@[Pat Lee](mention:wrong)' }))).toContain('@Pat Lee');
+    expect(JSON.stringify(finalCards({ ...view, answer: 'literal \\[ then ' + link }))).toContain('<at id=ou_pat>');
+    expect(JSON.stringify(finalCards({ ...view, answer: '@[Pat Lee](MENTION:p-1)' }))).not.toMatch(/MENTION:|<at/);
+  });
+
+  it('caps distinct inline recipients in reading order and leaves other names as text', () => {
+    const inlineMentions = Array.from({ length: 7 }, (_, i) => ({ id: 'ou_x' + i, ref: 'r' + i, name: 'User' + i }));
+    const answer = inlineMentions.map(({ name, ref }) => `@[${name}](mention:${ref})`).join('、');
+    const cards = finalCards({ ...addressed, answer, inlineMentions: inlineMentions.reverse() });
+    expect(JSON.stringify(cards).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_x0>', '<at id=ou_x1>', '<at id=ou_x2>', '<at id=ou_x3>', '<at id=ou_x4>', '<at id=ou_owner>']);
+    expect(JSON.stringify(cards)).toContain('@User5、@User6');
+    const retry = finalCards({ ...addressed, answer, inlineMentions }, 'native', undefined, ['ou_x0', 'ou_x2']);
+    expect(JSON.stringify(retry).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_x1>', '<at id=ou_x3>', '<at id=ou_x4>', '<at id=ou_owner>']);
+  });
+
+  it('never splits a native tag on a long line and never mentions the same person twice across cards', () => {
+    const answer = 'x'.repeat(9928) + '@[Pat Lee](mention:p-1)' + 'x'.repeat(20000) + '@[Pat Lee](mention:p-1)';
+    const cards = finalCards({ ...addressed, answer });
+    expect(cards.length).toBeGreaterThan(1);
+    expect(JSON.stringify(cards).match(/<at id=ou_pat><\/at>/g)).toHaveLength(1);
+    expect(JSON.stringify(cards.at(-1))).toContain('@Pat Lee');
+  });
+
+  it('recovers the full reply and its mentions from a truncated streaming preview', async () => {
+    const { api, sent } = fakeApi();
+    const surface = await openTurnSurface({ api, log }, address, running);
+    const state = surface.state();
+    state.data.mode = 'window';
+    const resumed = (await resumeTurnSurface({ api, log }, address, state))!;
+    const padding = 'word '.repeat(4500);
+    await resumed.finish({ ...addressed, answer: padding + addressed.answer + padding });
+    expect(sent.length).toBeGreaterThan(1);
+    expect(JSON.stringify(sent).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_pat>', '<at id=ou_owner>']);
   });
 
   it('suppresses native notifications for direct messages even across restore', async () => {
@@ -292,6 +365,49 @@ describe('feishu final delivery', () => {
     await resumed.finish(addressed);
     expect(JSON.stringify(sent)).not.toContain('<at');
     expect(JSON.stringify(sent)).toContain('@Pat Lee');
+  });
+
+  it('retains verified body mentions after a definitive card rejection, never after a lost receipt', async () => {
+    for (const rejected of [true, false]) {
+      const { api, sent } = fakeApi();
+      const reply = api.replyMessage;
+      api.replyMessage = async (...args) => {
+        if (args[1] === 'interactive') throw rejected ? new FeishuApiError(400, 200621, 'card', 'invalid') : new Error('timeout');
+        return reply(...args);
+      };
+      const final = { ...addressed, answer: addressed.answer + ' @[Kai](mention:me) > <at id=all></at>' };
+      const surface = await openTurnSurface({ api, log }, address, final);
+      await surface.finish(final);
+      const text = (sent[0]!.content as { text: string }).text;
+      expect(text.match(/<at user_id="ou_owner">/g)).toHaveLength(1);
+      expect(text.includes('<at user_id="ou_pat">')).toBe(rejected);
+      expect(text).not.toMatch(/<at id=all|mention:/);
+    }
+  });
+
+  it('keeps split positions and POST keys when the third part needs recovery', async () => {
+    const { api, sent } = fakeApi();
+    const id = 'ou_' + 'a'.repeat(32);
+    const final = { ...addressed, mentionUserIds: [], inlineMentions: [...addressed.inlineMentions!, { id, name: 'A', ref: 'a' }],
+      answer: '@[A](mention:a)' + 'x'.repeat(19835) + '@[Pat Lee](mention:p-1)' + 'x'.repeat(12900) };
+    const expected = finalCards(final);
+    expect(expected.length).toBeGreaterThanOrEqual(3);
+    const reply = api.replyMessage;
+    const keys: Array<string | undefined> = [];
+    let offline = true;
+    api.replyMessage = async (...args) => {
+      if (args[1] === 'interactive') keys.push(args[4]);
+      if (offline && sent.length === 2) throw new Error('offline');
+      return reply(...args);
+    };
+    const surface = await openTurnSurface({ api, log }, address, final);
+    await expect(surface.finish(final)).rejects.toThrow('offline');
+    offline = false;
+    const restored = (await resumeTurnSurface({ api, log }, address, surface.state()))!;
+    await restored.finish(final);
+    expect(keys[2]).toBeTruthy();
+    expect(keys[3]).toBe(keys[2]);
+    expect(sent.map(item => item.content)).toEqual(expected);
   });
 
   it('keeps a rejected text fallback recoverable and retries it in the original topic with the same UUID', async () => {
@@ -351,7 +467,24 @@ describe('feishu final delivery', () => {
     });
     expect(sent.map(item => item.kind)).toEqual(['interactive', 'text', 'upload-file', 'file']);
     expect(JSON.stringify(sent[0])).not.toContain('<at');
-    expect(sent[1]!.content).toEqual({ text: '<at user_id="ou_owner"></at> <at user_id="ou_pat"></at>\n无法显示此内容' });
+    expect(sent[1]!.content).toEqual({ text: '<at user_id="ou_owner"></at>\n无法显示此内容' });
+  });
+
+  it('records only successfully delivered inline mentions when a continuation fails and survives a restart', async () => {
+    const { api, sent } = fakeApi();
+    const final = { ...addressed, answer: '@[Kai](mention:me)\n\n' + 'word '.repeat(5000) + '\n\n' + addressed.answer };
+    const reply = api.replyMessage;
+    api.replyMessage = async (...args) => {
+      if (sent.length) throw new Error('offline');
+      return reply(...args);
+    };
+    const surface = await openTurnSurface({ api, log }, address, running);
+    await expect(surface.finish(final)).rejects.toThrow('offline');
+    expect(surface.state().data.mentioned).toEqual(['ou_owner']);
+    api.replyMessage = reply;
+    const restored = (await resumeTurnSurface({ api, log }, address, surface.state()))!;
+    await restored.finish(final);
+    expect(JSON.stringify(sent).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_owner>', '<at id=ou_pat>']);
   });
 
   it('remembers each delivered mention across a correction and still addresses a new recipient', async () => {

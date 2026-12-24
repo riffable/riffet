@@ -23,6 +23,8 @@ export interface AssistantStandingDeps {
   store: Store;
   /** Team service (docs/TEAM.md): resolves per-member isolated directories when present. */
   team?: () => AgentTeamService | undefined;
+  /** A public audience may also be a direct message. Only the channel binding identifies a group. */
+  isGroup?: (sessionId: string) => boolean;
   /** The main conversation is about to be summarized (§7.4). */
   compacting?(sessionId: string): void;
 }
@@ -52,7 +54,7 @@ export class AssistantStanding implements NativeStandingHost {
     } catch { return undefined; }
   }
 
-  launch(project: Project, session?: Pick<Session, 'origin' | 'agentMemberId'>): StandingLaunch | undefined {
+  launch(project: Project, session?: Partial<Pick<Session, 'id' | 'origin' | 'agentMemberId'>>): StandingLaunch | undefined {
     const team = this.deps.team?.();
     const member = team?.resolveFor(project, session);
     if (!member) {
@@ -68,7 +70,8 @@ export class AssistantStanding implements NativeStandingHost {
     const scope = publicScopeOf(session) || (guest
       ? JSON.stringify([origin.kind, origin.sessionId, origin.runId, origin.groupId, origin.serverId])
       : projectOutsideScope ? JSON.stringify(['project', project.id]) : '');
-    const home = team.memberHome(member, scope ? 'public' : undefined);
+    const group = origin?.kind === 'channel' && session?.id && this.deps.isGroup?.(session.id);
+    const home = team.memberHome(member, group ? 'group' : scope ? 'public' : undefined);
     const memoryDir = scope ? restrictedMemoryDir(home.memoryDir, scope) : home.memoryDir;
     const index = join(home.memoryDir, indexName);
     const indexFile = scope ? undefined : lstatSync(index, { throwIfNoEntry: false });

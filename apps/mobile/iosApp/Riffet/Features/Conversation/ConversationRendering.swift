@@ -704,7 +704,9 @@ enum ConversationFormulaText {
             if intent.contains(.emphasized), let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) { font = UIFont(descriptor: descriptor, size: font.pointSize) }
             var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: code ? colors.code : colors.text, .paragraphStyle: paragraph, .baselineOffset: centre]
             if isScript { attributes[.baselineOffset] = centre + (inlineTag == .sup ? fontSize * 0.35 : -fontSize * 0.18) }
-            if let link = run.link {
+            if inlineTag == .mention {
+                attributes[.foregroundColor] = colors.link
+            } else if let link = run.link {
                 attributes[.link] = link
                 if MathText.tex(link) == nil {
                     attributes[.underlineColor] = colors.linkLine

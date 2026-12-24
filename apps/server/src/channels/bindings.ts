@@ -1,3 +1,4 @@
+import type { MentionHistory } from './senders.js';
 import type { ChannelCardOptions, ChannelChat, ChannelGrant, ChannelHandler, ChannelKind, ChannelRules } from '../../../../packages/contracts/src/channels.js';
 import { CHANNEL_SEND_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { Project } from '../../../../packages/contracts/src/index.js';
@@ -121,7 +122,7 @@ export interface AnchorInput { initiator?: StoredConversation['initiator']; mess
 export interface StoredSurface {
   /** The process has closed, but the provider may still correct the inferred outcome. */
   correctionUntil?: number;
-  mentionUserId?: string;
+  history?: MentionHistory;
   account: string; address: ChannelAddress; sessionId: string; runId: string;
   source: 'channel' | 'other-client'; anchor?: { messageId: string; inThread: boolean }; state: SurfaceState;
 }

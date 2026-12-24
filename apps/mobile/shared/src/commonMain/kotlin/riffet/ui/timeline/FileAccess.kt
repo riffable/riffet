@@ -132,7 +132,7 @@ internal fun markdownLinkTarget(href: String): MarkdownLinkTarget {
         if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/api/")) return MarkdownLinkTarget.Text
         path
     } else destination
-    if (value.isEmpty()) return MarkdownLinkTarget.Text
+    if (value.isEmpty() || value.startsWith("mention:", ignoreCase = true)) return MarkdownLinkTarget.Text
     if (schemePattern.containsMatchIn(value) && !value.startsWith("file://", ignoreCase = true)) return MarkdownLinkTarget.Web
     if (value.startsWith("#") || value.startsWith("?") || value.startsWith("//") || value.startsWith("/api/")) return MarkdownLinkTarget.Web
     val link = localFileLink(value) ?: return MarkdownLinkTarget.Text

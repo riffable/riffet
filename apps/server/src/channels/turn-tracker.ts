@@ -4,17 +4,17 @@ import { CHANNEL_READ_BUDGET, CHANNEL_SEND_BUDGET } from '../../../../packages/c
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
 import { accountRules, chatKey, effectiveRules, type StoredSurface } from './bindings.js';
 import { streamedStops } from '../native/stop-receipt.js';
-import { currentMessageRun, earlierParticipant, groupMessage } from './senders.js';
+import { anchorKey, currentMessageRun, groupMessage, historyRef, inlineMentions } from './senders.js';
 import { followSession } from './follow.js';
 import { completedRun, inferredEnd, isTerminalRun, projectTurn } from './projector.js';
-import { answerFiles, closingAddress } from './answer-files.js';
+import { answerFiles } from './answer-files.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
 import {
   errorMessage, KIB, MIB, MODEL_NAMES_FINAL_WAIT_MS, PERSIST_EVERY_MS, PUSH_DELAY_MS,
   type ChannelSharedState, type SessionFollow, type Tracker,
 } from './shared.js';
-import type { ChannelAddress, ChannelConnection, InteractionView, ReplyAnchor, TurnFile, TurnSurface, TurnView } from './types.js';
+import type { ChannelAddress, ChannelConnection, ChannelMessage, InteractionView, ReplyAnchor, TurnFile, TurnSurface, TurnView } from './types.js';
 
 export class ChannelTurnTracker {
   constructor(
@@ -33,26 +33,21 @@ export class ChannelTurnTracker {
     return currentMessageRun(store.listActiveRuns(sessionId), nativeBackends.status(sessionId));
   }
 
-  /** Select a recipient for the final reply, never send a freestanding agent-authored notification. */
-  async mention(sessionId: string, requestRef: string, target: { ref: string } | { message: string }): Promise<boolean> {
+  /** Capture the owning turn before the asynchronous read, never the next queued sender. */
+  historyReader(sessionId: string) {
     const run = this.current(sessionId);
     const tracker = run && this.state.trackers.get(run.id);
-    if (!tracker || tracker.finishing || tracker.source !== 'channel') return false;
-    const message = groupMessage(run, tracker.address);
-    if (!message || message.requestRef !== requestRef) return false;
-    let id: string | undefined;
-    if ('ref' in target) {
-      id = message.senderRef === target.ref ? message.senderId : message.initiatorRef === target.ref ? message.initiatorId
-        : message.mentions?.find(person => person.ref === target.ref)?.id;
-    } else {
-      if (!tracker.anchor) return false;
-      id = (await earlierParticipant(this.state.connectionOf(message.account), message, tracker.anchor.messageId, target.message))?.id;
-      if (tracker.finishing || this.state.trackers.get(tracker.runId) !== tracker || this.current(sessionId)?.id !== tracker.runId) return false;
-    }
-    if (!id) return false;
-    tracker.mentionUserId = id;
-    if (tracker.surface) this.persist(tracker, tracker.surface);
-    return true;
+    const history = tracker?.history;
+    if (!tracker || !history || tracker.source !== 'channel') return;
+    const request = groupMessage(run, tracker.address)?.requestRef;
+    if (!request) return;
+    return (item: ChannelMessage, name: string) => {
+      if (tracker.finishing || this.state.trackers.get(tracker.runId) !== tracker) return;
+      const count = history.people.length;
+      const ref = historyRef(history, request, item, name);
+      if (history.people.length !== count) this.schedule(tracker);
+      return ref;
+    };
   }
 
   runChanged(run: Run): void {
@@ -79,14 +74,17 @@ export class ChannelTurnTracker {
     const runtime = address && this.state.runtimes.get(address.account);
     if (!address || !runtime) return undefined;
     if (!resumed && !runtime.resumed) { runtime.pending.add(run.id); return undefined; }
-    const own = this.state.anchors.get(run.commandId) ?? (groupMessage(run, address) && run.native?.intent !== 'steer'
+    const key = anchorKey(address, run.commandId);
+    const pending = this.state.anchors.get(key);
+    const own = pending?.anchor ?? (groupMessage(run, address) && run.native?.intent !== 'steer'
       ? { messageId: run.commandId, inThread: true } : undefined);
-    this.state.anchors.delete(run.commandId);
+    this.state.anchors.delete(key);
     const source = resumed?.source ?? (own ? 'channel' : 'other-client');
     if (!resumed && source === 'other-client' && runtime.provider?.capabilities.mirrorOtherClients === false) return undefined;
     const anchor = resumed ? resumed.anchor : own ?? this.state.threadAnchor(run.sessionId, address);
     const stopRef = this.state.addRef({ kind: 'stop', account: address.account, sessionId: run.sessionId, runId: run.id });
     const tracker: Tracker = { runId: run.id, sessionId: run.sessionId, commandId: run.commandId, address, source, ...(anchor ? { anchor } : {}), ...(resumed ? { surface: resumed.surface } : {}), finishing: false, stopRef };
+    tracker.history = pending?.history;
     this.state.trackers.set(run.id, tracker);
     if (!isTerminalRun(run)) this.hold(tracker);
     this.schedule(tracker);
@@ -176,56 +174,12 @@ export class ChannelTurnTracker {
     const view = projectTurn({ redactions, session, run, rows, stop, ...(subagentRows.size ? { subagentRows } : {}), source: tracker.source, root: this.state.projectOf(session.projectId)?.cwd, waiting: follow?.waiting, stopRef: tracker.stopRef, card: this.cardOf(tracker.address), ...(agentName ? { agentName } : {}), ...(modelName ? { modelName } : {}), ...(models?.length ? { models } : {}), ...(context ? { context } : {}), ...(finalAnswer ? { finalAnswer } : {}) });
     const message = final && tracker.source === 'channel' && groupMessage(run, tracker.address);
     if (message) {
-      const targets = new Set<string>();
       const supportsMentions = this.state.runtimes.get(message.account)?.provider?.meta?.card?.mentionOnComplete;
-      if (view.status === 'failed' || (view.status === 'completed' && supportsMentions && view.card.mentionOnComplete)) targets.add(message.senderId);
-      if (view.status === 'completed' && tracker.mentionUserId) targets.add(tracker.mentionUserId);
-      if (targets.size) view.mentionUserIds = [...targets];
+      if (view.status === 'failed' || (view.status === 'completed' && supportsMentions && view.card.mentionOnComplete)) view.mentionUserIds = [message.senderId];
+      if (view.status === 'completed' && supportsMentions) view.inlineMentions = inlineMentions(message, tracker.history);
     }
     if (final) logOutboundRedaction('im', session.id, redactions);
     return view;
-  }
-
-  /** Explicit selections take priority. An unstructured confirmation can only address a verified
-   * bound participant who actually spoke earlier in the same thread. It never grants permission. */
-  private async addressParticipant(tracker: Tracker, view: TurnView, connection?: ChannelConnection): Promise<void> {
-    if (tracker.source !== 'channel' || tracker.address.chatType !== 'group' || !tracker.anchor ||
-        !this.state.runtimes.get(tracker.address.account)?.provider?.meta?.card?.mentionOnComplete) return;
-    const line = closingAddress(view.answer);
-    if (!line) return;
-    const { store } = this.state.deps;
-    const run = store.getRun(tracker.runId);
-    const message = groupMessage(run, tracker.address);
-    if (!message || tracker.mentionUserId === message.senderId) return;
-    const candidates = new Map<string, { name: string; previous?: string }>();
-    const remember = (id?: string, name?: string, previous?: string) => {
-      if (id && name && name !== id && !candidates.has(id) && line.startsWith(`@${name} `)) candidates.set(id, { name, previous });
-    };
-    remember(message.senderId, message.senderName);
-    const recent = store.listRecentNativeRuns(run.sessionId, CHANNEL_READ_BUDGET.pageMax);
-    const index = recent.findIndex(item => item.id === run.id);
-    if (index !== -1) {
-      for (const item of recent.slice(index + 1)) {
-        const earlier = groupMessage(item, tracker.address);
-        if (earlier) remember(earlier.senderId, earlier.senderName, item.commandId);
-      }
-    }
-    remember(message.initiatorId, message.initiatorName);
-    for (const person of message.mentions ?? []) remember(person.id, person.name);
-    if (candidates.size !== 1) return;
-    const [id, { name, previous }] = [...candidates][0]!;
-    if (id === message.senderId) return;
-    if (tracker.mentionUserId) {
-      if (tracker.mentionUserId !== id) return;
-    } else {
-      const question = line.slice(name.length + 2);
-      if (!previous || !/^(?:(?:请|麻烦)?(?:确认|授权|审批|批准|同意)|(?:please )?(?:confirm|approve)\b)/i.test(question) ||
-          !/[?？]$/.test(question) || !this.state.identities.isBound(message.account, id)) return;
-      const sender = await earlierParticipant(connection, message, tracker.anchor.messageId, previous);
-      if (sender?.id !== id || (sender.name && sender.name !== name) || !this.state.identities.isBound(message.account, id)) return;
-      view.mentionUserIds = [...(view.mentionUserIds ?? []), id];
-    }
-    view.addressedUser = { id, name };
   }
 
   private async answerFiles(sessionId: string, answer: string): Promise<TurnFile[]> {
@@ -248,17 +202,18 @@ export class ChannelTurnTracker {
 
   private persist(tracker: Tracker, surface: TurnSurface, correctionUntil?: number): void {
     const state = surface.state();
-    const json = JSON.stringify([state, tracker.mentionUserId]);
+    const json = JSON.stringify([state, tracker.history]);
     if (!correctionUntil && json === tracker.persisted) return;
     const cot = state.data.cot as { messageId?: unknown } | undefined;
-    const ids = JSON.stringify([state.data.messageId, state.data.extra, cot?.messageId, tracker.mentionUserId]);
+    const ids = JSON.stringify([state.data.messageId, state.data.extra, cot?.messageId, tracker.history?.people.length]);
     const now = Date.now();
     const idsMoved = tracker.persisted === undefined || ids !== tracker.persistedIds;
-    if (!correctionUntil && !idsMoved && now - (tracker.persistedAt ?? 0) < PERSIST_EVERY_MS) return;
+    // A failed continuation can change delivery receipts without changing the card ID.
+    if (!tracker.finishing && !correctionUntil && !idsMoved && now - (tracker.persistedAt ?? 0) < PERSIST_EVERY_MS) return;
     tracker.persisted = json;
     tracker.persistedAt = now;
     tracker.persistedIds = ids;
-    this.state.bindings.setSurface({ account: tracker.address.account, address: tracker.address, sessionId: tracker.sessionId, runId: tracker.runId, source: tracker.source, ...(tracker.anchor ? { anchor: tracker.anchor } : {}), state, ...(tracker.mentionUserId ? { mentionUserId: tracker.mentionUserId } : {}), ...(correctionUntil ? { correctionUntil } : {}) });
+    this.state.bindings.setSurface({ account: tracker.address.account, address: tracker.address, sessionId: tracker.sessionId, runId: tracker.runId, source: tracker.source, ...(tracker.anchor ? { anchor: tracker.anchor } : {}), state, ...(tracker.history ? { history: tracker.history } : {}), ...(correctionUntil ? { correctionUntil } : {}) });
   }
 
   private async push(tracker: Tracker): Promise<void> {
@@ -313,10 +268,7 @@ export class ChannelTurnTracker {
         awaitingCorrection = inferredEnd(run);
       } catch { view = this.lostView(tracker); }
       if (view.status === 'completed' && view.answer) {
-        const [files] = await Promise.all([
-          this.answerFiles(tracker.sessionId, view.answer).catch(() => []),
-          this.addressParticipant(tracker, view, connection).catch(() => undefined),
-        ]);
+        const files = await this.answerFiles(tracker.sessionId, view.answer).catch(() => []);
         if (files.length) view = { ...view, files };
       }
       const surface = await this.ensureSurface(tracker, view);
@@ -440,7 +392,7 @@ export class ChannelTurnTracker {
         return;
       }
       tracker.surface ??= surface;
-      tracker.mentionUserId ??= record.mentionUserId;
+      tracker.history ??= record.history;
     } catch (error) {
       console.warn('[channels] could not resume the turn card', errorMessage(error));
       return;

@@ -18,6 +18,7 @@ import { protectBareUrls } from './bareUrls';
 import { relaxUnderscoreEmphasis } from '../../../../../packages/timeline/src/cjkEmphasis';
 import { escapeCurrencyDollars, normalizeSlashMath } from './dollarMath';
 import { alignListFences } from './listFences';
+import { remarkMentions } from './remarkMentions';
 import { CODE_PADDING, CODE_TEXT } from './codeSurface';
 import { ContentFence } from './ContentFence';
 import { codeFileMention, markdownLinkTarget, previewOnPlainClick, resolveTranscriptPath, useFileAccess } from './fileAccess';
@@ -582,6 +583,7 @@ const remarkPlugins: NonNullable<ReactMarkdownOptions['remarkPlugins']> = [
   remarkCjkFriendly,
   [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
   remarkMath,
+  remarkMentions,
   remarkSafeHtml,
 ];
 const noPlugins: [] = [];

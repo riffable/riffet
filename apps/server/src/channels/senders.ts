@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CHANNEL_READ_BUDGET, type ChannelMessageContext, type NativeStatus, type Run } from '../../../../packages/contracts/src/index.js';
 import { lifecycleOf, executionOfLifecycle } from '../store/run-lifecycle.js';
-import type { ChannelAddress, ChannelConnection, ChannelMessage, InboundMessage } from './types.js';
+import type { ChannelAddress, ChannelConnection, ChannelMessage, InboundMessage, TurnView } from './types.js';
 import type { StoredConversation } from './bindings.js';
 
 const label = (value?: string) => value?.replace(/\s+/g, ' ').trim().slice(0, 100) || undefined;
@@ -33,25 +33,53 @@ async function lookup(read: () => Promise<string | undefined> | undefined): Prom
   return label(await boundedRead(read));
 }
 
-/** Both messages must still belong to this chat and thread. A later queued turn may own the current anchor. */
-export async function earlierParticipant(
-  connection: ChannelConnection | undefined, message: ChannelMessageContext, originId: string, earlierId: string,
-): Promise<ChannelMessage['sender'] | undefined> {
-  if (!connection?.readMessage || originId === earlierId) return;
-  const pair = await boundedRead(() => Promise.all([
-    connection.readMessage!(message.chatId, originId),
-    connection.readMessage!(message.chatId, earlierId),
-  ]));
-  if (!pair) return;
-  const [origin, earlier] = pair;
-  if (origin.id !== originId || earlier.id !== earlierId || origin.deleted || origin.sender.id !== message.senderId || !origin.threadId || origin.threadId !== earlier.threadId ||
-    earlier.sender.bot || earlier.sender.self || earlier.deleted || !(Date.parse(earlier.time) < Date.parse(origin.time))) return;
-  return earlier.sender;
+type Person = NonNullable<TurnView['inlineMentions']>[number];
+
+/** History is scoped to the inbound turn, even if a later message changes the session anchor. */
+export interface MentionHistory { threadId?: string; before: string; people: Person[] }
+
+export function anchorKey(address: ChannelAddress, messageId: string): string {
+  return JSON.stringify([address.account, address.chatId, messageId]);
+}
+
+function personRef(request: string, id: string): string {
+  return createHash('sha256').update(JSON.stringify([request, id])).digest('hex').slice(0, 12);
+}
+
+/** Only expose participants of earlier, top-level messages read from this conversation. */
+export function historyRef(history: MentionHistory, request: string, item: ChannelMessage, name: string): string | undefined {
+  const { sender: { id, bot, self } } = item;
+  if (!id || id === 'all' || bot || self || item.deleted || history.threadId !== item.threadId ||
+      !(Date.parse(item.time) < Date.parse(history.before))) return;
+  const known = history.people.find(person => person.id === id && person.name === name);
+  if (known) return known.ref;
+  if (history.people.length >= CHANNEL_READ_BUDGET.pageMax) return;
+  const ref = personRef(request, id);
+  history.people.push({ id, name, ref });
+  return ref;
+}
+
+export function inlineMentions(message: ChannelMessageContext, history?: MentionHistory): Person[] {
+  // A participant can have a fallback label in the original message and a resolved name later.
+  // Accept either verified label, but never resolve a ref shared by two different accounts.
+  const people = new Map<string, Person[]>();
+  const add = (id?: string, name?: string, ref?: string) => {
+    if (!id || id === 'all' || !name || name === id || !ref) return;
+    const names = people.get(ref);
+    if (!names) people.set(ref, [{ id, name, ref }]);
+    else if (names[0]?.id !== id) people.set(ref, []);
+    else if (!names.some(person => person.name === name)) names.push({ id, name, ref });
+  };
+  add(message.senderId, message.senderName, message.senderRef);
+  add(message.initiatorId, message.initiatorName, message.initiatorRef);
+  for (const person of message.mentions ?? []) add(person.id, person.name, person.ref);
+  for (const person of history?.people ?? []) add(person.id, person.name, person.ref);
+  return [...people.values()].flat();
 }
 
 export async function messageContext(
   message: InboundMessage, connection: ChannelConnection, conversation: StoredConversation | undefined,
-  known: { chatName?: string; senderName?: string },
+  known: { chatName?: string; senderName?: string; request?: string },
 ): Promise<ChannelMessageContext> {
   const { address, sender, time, replyTo } = message;
   const { account, chatId, chatType } = address;
@@ -63,15 +91,16 @@ export async function messageContext(
   const senderName = memberName(address, sender.id, name);
   // A pre-upgrade topic has no reliable initiator. Never assign it to the next speaker.
   const initiator = conversation ? conversation.initiator : { id: sender.id, name: senderName };
+  const ref = (id: string) => known.request ? personRef(known.request, id) : memberRef(address, id);
   const mentions = message.mentions?.filter(person => person.id && person.id !== 'all').map(person => ({
-    id: person.id, name: memberName(address, person.id, person.name), ref: memberRef(address, person.id),
+    id: person.id, name: memberName(address, person.id, person.name), ref: ref(person.id),
   }));
   return {
-    account, chatId, chatType, senderId: sender.id, senderName, senderRef: memberRef(address, sender.id),
+    account, chatId, chatType, senderId: sender.id, senderName, senderRef: ref(sender.id),
     ...(time && Number.isFinite(Date.parse(time)) ? { sentAt: new Date(time).toISOString() } : {}),
     ...(replyTo ? { replyTo } : {}), ...(chatName ? { chatName } : {}),
-    ...(group ? { requestRef: memberRef(address, 'message:' + message.messageId) } : {}),
-    ...(group && initiator ? { initiatorId: initiator.id, initiatorName: initiator.name, initiatorRef: memberRef(address, initiator.id) } : {}),
+    ...(known.request ? { requestRef: known.request } : {}),
+    ...(group && initiator ? { initiatorId: initiator.id, initiatorName: initiator.name, initiatorRef: ref(initiator.id) } : {}),
     ...(mentions?.length ? { mentions } : {}),
   };
 }

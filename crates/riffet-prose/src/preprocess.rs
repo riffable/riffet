@@ -844,7 +844,7 @@ fn byte_run(b: &[u8], start: usize, target: u8) -> usize {
 }
 
 #[inline]
-fn is_escaped(b: &[u8], idx: usize) -> bool {
+pub(crate) fn is_escaped(b: &[u8], idx: usize) -> bool {
     let mut slashes = 0;
     let mut p = idx;
     while p > 0 && b[p - 1] == b'\\' {

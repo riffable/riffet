@@ -1,5 +1,6 @@
 package riffet.ui.timeline
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
@@ -85,18 +86,32 @@ class MarkdownLinkRoutingTest {
         assertEquals(LocalFileLink("~/.cursor/rules/My File.mdc", 12), parseFileLinkUrl(encoded))
     }
 
+    @Test
+    fun `member mentions are text, and only literal references are highlighted`() {
+        val text = rendered("""请@[小王](mention:a_1-B) @[错](mention:!) \@[转义](mention:abc) `@[示例](mention:a)` [文档](https://example.com)""")
+        assertEquals("请@小王 @错 @转义  @[示例](mention:a)  文档", text.text)
+        val span = text.spanStyles.single { it.item.color == Color.Blue }
+        assertEquals("@小王", text.text.substring(span.start, span.end))
+        assertEquals("https://example.com", assertIs<LinkAnnotation.Url>(text.getLinkAnnotations(0, text.length).single().item).url)
+        assertEquals(MarkdownLinkTarget.Text, markdownLinkTarget("mention:123"))
+    }
+
     private fun emittedUrl(source: String): String {
+        val text = rendered(source)
+        return assertIs<LinkAnnotation.Url>(text.getLinkAnnotations(0, text.length).single().item).url
+    }
+
+    private fun rendered(source: String): AnnotatedString {
         val root = MarkdownParser(TranscriptMarkdownFlavour()).buildMarkdownTreeFromString(source)
         val settings = object : AnnotatorSettings {
             override val linkTextSpanStyle = TextLinkStyles()
             override val codeSpanStyle = SpanStyle()
-            override val annotator = markdownAnnotator { _, _ -> false }
+            override val annotator = markdownAnnotator { content, child -> appendMemberMention(content, child, Color.Blue) }
             override val referenceLinkHandler = ReferenceLinkHandlerImpl()
             override val linkInteractionListener = LinkInteractionListener { }
         }
         val builder = AnnotatedString.Builder()
         builder.buildMarkdownAnnotatedString(content = source, node = root, annotatorSettings = settings)
-        val text = builder.toAnnotatedString()
-        return assertIs<LinkAnnotation.Url>(text.getLinkAnnotations(0, text.length).single().item).url
+        return builder.toAnnotatedString()
     }
 }

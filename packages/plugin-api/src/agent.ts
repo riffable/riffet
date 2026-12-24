@@ -1157,7 +1157,7 @@ export interface AgentStandingLaunch {
 export type AgentStandingMoment = 'prompt' | 'start' | 'compact';
 
 export interface AgentStandingHost {
-  launch(project: AgentProjectView, session?: Pick<AgentSessionView, 'origin' | 'agentMemberId'>): AgentStandingLaunch | undefined;
+  launch(project: AgentProjectView, session?: Partial<Pick<AgentSessionView, 'id' | 'origin' | 'agentMemberId'>>): AgentStandingLaunch | undefined;
   /** @deprecated Per-turn `<riffet-context>` injection was removed; kept optional for older external plugins. */
   context?(sessionId: string, moment: AgentStandingMoment, runId?: string): string | undefined;
   compacting?(sessionId: string): void;

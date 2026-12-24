@@ -161,7 +161,7 @@ describe('channel core', () => {
     expect(sent).toEqual([REPLY.bound]);
   });
 
-  it('keeps sender, question, stop and selected mention on the active group turn while someone else queues', async () => {
+  it('keeps sender, question, stop and mention candidates on the active group turn while someone else queues', async () => {
     const { channels, account, store, inbound, bind, useProject, groupMessage, connection, provider, nativeBackends, context, cards, finished, sent } = await boot();
     await bind();
     await useProject();
@@ -181,7 +181,9 @@ describe('channel core', () => {
     const bob = second!.native!.input.channelMessage!;
     expect(first!.prompt).toBe('one');
     expect(alice).toMatchObject({ chatName: 'Design', senderId: 'ou_alice', senderName: 'Sam', sentAt: '2026-01-01T01:02:03.000Z' });
-    expect(bob).toMatchObject({ senderName: 'Sam', senderId: 'ou_bob', initiatorId: 'ou_alice', initiatorRef: alice.senderRef });
+    expect(bob).toMatchObject({ senderName: 'Sam', senderId: 'ou_bob', initiatorId: 'ou_alice' });
+    expect(bob.initiatorRef).not.toBe(alice.senderRef);
+    expect(bob.initiatorRef).not.toBe(bob.senderRef);
     expect(bob.senderRef).not.toBe(alice.senderRef);
 
     const question = { id: 'ask', revision: 'rev', title: '?', kind: 'question' as const, multiple: false, options: [], actions: [] };
@@ -195,14 +197,14 @@ describe('channel core', () => {
     inbound({ ...follow, messageId: 'other-stop', text: '/stop' });
     await vi.waitFor(() => expect(sent).toContain(REPLY.turnOwnerOnly));
 
-    const select = (requestRef: string | undefined, ref: string | undefined) => channels.chatReading.call(session, 'im_mention', { requestRef, ref });
-    await expect(select(bob.requestRef, bob.senderRef)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await expect(select(alice.requestRef, 'all')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await select(alice.requestRef, alice.mentions![0]!.ref);
     seedNativeRun(store, first!.id, ['observed'], { stage: 'completed' }, { state: 'completed' });
-    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_alice', 'ou_tagged']));
+    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_alice']));
+    expect(finished[0]?.inlineMentions).toEqual([
+      { id: 'ou_alice', name: 'Sam', ref: alice.senderRef }, { id: 'ou_tagged', name: 'Pat', ref: alice.mentions![0]!.ref },
+    ]);
     seedNativeRun(store, second!.id, ['queued'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: '409' });
     await vi.waitFor(() => expect(finished[1]?.mentionUserIds).toEqual(['ou_bob']));
+    expect(finished[1]?.inlineMentions).toBeUndefined();
   });
 
   it('uses the group member name for a bound owner, keeping the private binding nickname out of the topic', async () => {
@@ -217,7 +219,7 @@ describe('channel core', () => {
     expect(run.native!.input.channelMessage).toMatchObject({ senderName: 'Group name', initiatorName: 'Group name' });
   });
 
-  it('resolves a requested mention from this thread only and combines it with the optional completion mention', async () => {
+  it('issues turn-scoped refs for real participants from the thread, independently of the footer', async () => {
     const { channels, account, store, inbound, bind, useProject, groupMessage, connection, provider, nativeBackends, chat, finished } = await boot();
     await bind();
     await useProject();
@@ -231,7 +233,10 @@ describe('channel core', () => {
     put('question', 'here', 'ou_owner', '2026-01-02T00:00:00Z');
     put('previous', 'here', 'ou_match', '2026-01-01T00:00:00Z');
     put('other', 'elsewhere', 'ou_other', '2026-01-01T00:00:00Z');
-    inbound({ ...root, threadId: 'here', inThread: true });
+    put('later', 'here', 'ou_later', '2026-01-03T00:00:00Z');
+    put('catchup', 'here', 'ou_early', '2026-01-01T10:00:00Z');
+    chat.threads.set('here', ['catchup']);
+    inbound({ ...root, threadId: 'here', inThread: true, time: '2026-01-02T00:00:00Z' });
     await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
     const session = store.listSessions()[0]!;
     const run = store.listRuns(session.id)[0]!;
@@ -239,12 +244,27 @@ describe('channel core', () => {
     expect(message.senderName).not.toContain(root.sender.id);
     vi.spyOn(nativeBackends, 'status').mockReturnValue({ phase: 'busy', activeTurnId: run.id });
     seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeTurnId: 't', nativeMessageId: 'p' }, { state: 'running' });
-    const select = (id: string) => channels.chatReading.call(session, 'im_mention', { requestRef: message.requestRef, message: id });
-    await expect(select('other')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
-    await select('previous');
+    const read = async (id: string) => (await channels.chatReading.call(session, 'im_message', { message: id })).content[0];
+    for (const id of ['other', 'later']) expect(JSON.stringify(await read(id))).not.toContain('ref=');
+    const previous = JSON.stringify(await read('previous'));
+    const ref = previous.match(/ref=([a-f0-9]+)/)?.[1];
+    expect(ref).toBeTruthy();
+    expect(previous).not.toContain('ou_match');
+    const nested = chat.messages.get('other')!;
+    put('bot', 'here', 'ou_bot', '2026-01-01T00:00:00Z');
+    put('gone', 'here', 'ou_deleted', '2026-01-01T00:00:00Z');
+    chat.messages.get('bot')!.sender.bot = true;
+    chat.messages.get('gone')!.deleted = true;
+    chat.messages.get('previous')!.children = [{ ...nested, threadId: 'here' }];
+    chat.threads.set('here', ['later', 'bot', 'gone', 'previous']);
+    const page = await channels.chatReading.call(session, 'im_history', { thread: 'here' });
+    expect(JSON.stringify(page).match(/ref=[a-f0-9]+/g)).toEqual([`ref=${ref}`]);
     seedNativeRun(store, run.id, ['observed'], { stage: 'completed' }, { state: 'completed' });
-    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_owner', 'ou_match']));
-    await expect(select('previous')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_owner']));
+    expect(finished[0]?.inlineMentions?.map(person => person.id)).toEqual(['ou_owner', 'ou_early', 'ou_match']);
+    expect(finished[0]?.inlineMentions?.at(-1)?.ref).toBe(ref);
+    expect(run.prompt).toContain(`ref=${finished[0]?.inlineMentions?.[1]?.ref}`);
+    expect(JSON.stringify(await read('previous'))).not.toContain('ref=');
   });
 
   it.each(['topic', 'chat'] as const)('admits unmentioned messages only in a bound topic with known mentions in %s session mode', async sessions => {

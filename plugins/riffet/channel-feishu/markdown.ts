@@ -3,12 +3,14 @@
  * block by block, never patched with regexes: a fenced block gets its own element with the fence
  * closed, a table becomes a native table, a list holding code is cut around the code.
  */
+import { randomUUID } from 'node:crypto';
+import type { TurnView } from '@riffet/plugin-api';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import type { Code, List, Root, RootContent, Table } from 'mdast';
-import { escapeMentionMarkup } from './mentions.js';
+import { escapeMentionMarkup, isOpenId } from './mentions.js';
 
 export type CardElement = Record<string, unknown>;
 /** `native`: real table elements; `code`: tables as code blocks (after a table-limit error). */
@@ -17,13 +19,19 @@ export type TableMode = 'native' | 'code';
 export interface AnswerImage { key: string; width?: number; height?: number }
 /** Local files of the answer the platform holds now: image targets by Markdown target, and links to files sent after the card. */
 export interface AnswerMedia { images: ReadonlyMap<string, AnswerImage>; files: ReadonlySet<string> }
-export interface RenderOptions { tables?: TableMode; single?: boolean; media?: AnswerMedia }
+export interface RenderOptions {
+  tables?: TableMode;
+  single?: boolean;
+  media?: AnswerMedia;
+  inlineMentions?: TurnView['inlineMentions'];
+  mentioned?: Set<string>;
+}
 
 const MAX_TABLE_COLUMNS = 10;
 const MAX_TABLE_PAGE = 100;
 
 const parser = unified().use(remarkParse).use(remarkGfm);
-export const parse = (source: string): Root => parser.parse(source);
+const parse = (source: string): Root => parser.parse(source);
 /** Bold as a Chinese reader means it: CommonMark leaves `**负担。**后面` unclosed, the Web does not. */
 const readingParser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly);
 
@@ -864,9 +872,76 @@ function pieces(source: string, tables: TableMode, images: ReadonlyMap<string, A
   return out;
 }
 
+/**
+ * Resolve only literal links from the original tree. Rich blocks may turn code into prose later.
+ * Private markers survive Markdown cleanup and are replaced only after raw Feishu tags are escaped.
+ */
+export function rewriteMentionLinks(source: string, options: RenderOptions = {}, markers = new Map<string, string>()): string {
+  if (!/mention:/i.test(source)) return source;
+  const edits: Edit[] = [];
+  const selected = new Set<string>();
+  const containers: string[] = [];
+  const visit = (nodes: RootContent[], active: boolean): void => {
+    let brackets = 0;
+    for (const node of nodes) {
+      // CommonMark turns an outer link into text when its label contains another link.
+      if (node.type === 'text') {
+        const raw = source.slice(startOf(node), endOf(node));
+        for (const [mark] of raw.matchAll(/\\.|[\[\]]/gs)) {
+          if (mark === '[') brackets++;
+          else if (mark === ']') brackets = Math.max(0, brackets - 1);
+        }
+      } else if (node.type === 'html') {
+        // A comment can contain apparent closing tags. Only a matching end tag exits a container.
+        for (const [tag, close, kind] of node.value.matchAll(/<!--[\s\S]*?-->|<(\/?)(code|pre|kbd|samp|del|strike|s|a|blockquote|q)\b[^>]*>/gi)) {
+          if (!kind || tag.endsWith('/>')) continue;
+          if (!close) containers.push(kind.toLowerCase());
+          else if (containers.at(-1) === kind.toLowerCase()) containers.pop();
+        }
+      } else if (node.type === 'link' && /^mention:/i.test(node.url)) {
+        const start = startOf(node), end = endOf(node);
+        if (start === undefined || end === undefined) continue;
+        const ref = node.url.slice('mention:'.length);
+        const name = node.children.length === 1 && node.children[0]?.type === 'text' ? node.children[0].value : undefined;
+        const candidate = active && !brackets && !containers.length && name && ref !== 'all' && /^[A-Za-z0-9_-]{1,64}$/.test(ref)
+          ? options.inlineMentions?.find(person => person.ref === ref && person.name === name) : undefined;
+        let before = start - 2;
+        while (source[before] === '\\') before--;
+        if (candidate && isOpenId(candidate.id) && !selected.has(candidate.id) && selected.size < 5 &&
+          (start - 2 - before) % 2 === 0 && source[start - 2] !== '!' &&
+          source.slice(start - 1, end) === `@[${name}](mention:${ref})`) {
+          // Retried parts keep the original five-person limit even if some recipients were notified.
+          selected.add(candidate.id);
+          if (!options.mentioned?.has(candidate.id)) {
+            const token = randomUUID();
+            markers.set(token, candidate.id);
+            edits.push({ start: start - 1, end, text: token });
+            continue;
+          }
+        }
+        edits.push({ start, end, text: linkText(source, node) });
+      } else if (node.type === 'table') {
+        // Header cells are plain text and repeated on every split. Code tables cannot notify.
+        const native = active && !options.single && options.tables !== 'code' && node.children.every(row => row.children.length <= MAX_TABLE_COLUMNS);
+        node.children.forEach((row, i) => visit(row.children, native && i > 0));
+      } else if ('children' in node) {
+        visit(node.children, active && !brackets && node.type !== 'blockquote' && node.type !== 'delete' && node.type !== 'footnoteDefinition' && node.type !== 'link' && node.type !== 'linkReference');
+      }
+    }
+  };
+  visit(readingParser.parse(source).children, Boolean(options.inlineMentions?.length));
+  return applyEdits(source, 0, source.length, edits);
+}
+
 export function renderMarkdown(source: string, options: RenderOptions = {}): CardElement[] {
-  const normalized = normalizeRichBlocksForFeishu(source);
-  const cleaned = escapeMentionMarkup(cleanInline(normalized, options.media));
+  const markers = new Map<string, string>();
+  const normalized = normalizeRichBlocksForFeishu(rewriteMentionLinks(source, options, markers));
+  let cleaned = escapeMentionMarkup(cleanInline(normalized, options.media));
+  for (const [token, id] of markers) {
+    if (!cleaned.includes(token)) continue;
+    cleaned = cleaned.replace(token, `<at id=${id}></at>`);
+    options.mentioned?.add(id);
+  }
   if (!cleaned.trim()) return [];
   if (options.single) {
     // One element: tables are code blocks, since a native table cannot live inside Markdown text.

@@ -10,7 +10,7 @@ import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnFil
 import { finalCards, isLiveTurn, placeholderCard, turnCard, turnStatusText, CARD_SAFE_BYTES, type AnswerMode, type Card } from './cards.js';
 import { CotRun, stripAnsi, type CotOutcome, type CotRunState } from './cot.js';
 import { CHANNEL_SEND_BUDGET } from '@contracts';
-import type { AnswerImage, AnswerMedia } from './markdown.js';
+import { rewriteMentionLinks, type AnswerImage, type AnswerMedia } from './markdown.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 import { oneLine } from './kit.js';
 import { mentionIds } from './mentions.js';
@@ -167,6 +167,8 @@ interface SurfaceData {
   done?: boolean;
   /** Older surfaces remember only that a notification was sent. */
   mentioned?: true | string[];
+  /** Original recipients suppressed before splitting. Reproduce the same boundaries on recovery. */
+  continuing?: string[];
 }
 
 const renderKey = (view: TurnView): string => {
@@ -194,6 +196,7 @@ class FeishuTurnSurface implements TurnSurface {
   private failures = 0;
   private done = false;
   private mentioned: true | string[];
+  private continuing?: string[];
   private finishing?: Promise<void>;
 
   constructor(
@@ -212,6 +215,7 @@ class FeishuTurnSurface implements TurnSurface {
     this.sentLength = resumed?.sentLength ?? 0;
     this.done = resumed?.done ?? false;
     this.mentioned = resumed?.mentioned ?? [];
+    this.continuing = resumed?.continuing;
   }
 
   private get budget(): PatchBudget { return this.deps.budget ?? sharedBudget; }
@@ -243,6 +247,7 @@ class FeishuTurnSurface implements TurnSurface {
       mode: this.mode, sentLength: this.sentLength,
       ...(this.cot && !this.done ? { cot: this.cot.state() } : {}),
       ...(this.done ? { done: true } : {}),
+      ...(this.continuing ? { continuing: this.continuing } : {}),
       ...(this.mentioned === true || this.mentioned.length ? { mentioned: this.mentioned } : {}),
     };
     return { kind: 'feishu', data: data as unknown as Record<string, unknown> };
@@ -347,19 +352,20 @@ class FeishuTurnSurface implements TurnSurface {
   }
 
   private async finishTurn(view: TurnView): Promise<void> {
-    this.view = view;
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
+    // A streaming create may still be waiting for COT. Keep final recipients out of that request.
     await this.working?.catch(() => undefined);
+    this.view = view;
     // Give COT a short window to settle cleanly above the final answer card without letting a COT outage stall delivery.
     const outcome = OUTCOME[view.status];
     const closing = this.closeCot(view, outcome, outcome === 'interrupted' ? turnStatusText(view) : view.error);
     await this.waitCotClose();
     try {
-      const previous = this.mentioned;
-      const ids = !this.group || previous === true ? [] : mentionIds(view.mentionUserIds, this.deps.botOpenId).filter(id => !previous.includes(id));
-      await this.renderFinal({ ...view, mentionUserIds: ids });
-      // The last card or its text fallback carries every outstanding mention. Record only after delivery.
-      if (ids.length && previous !== true) this.mentioned = [...previous, ...ids];
+      const mentionUserIds = this.pendingMentions(view.mentionUserIds, this.continuing);
+      const inlineMentions = this.group && this.mentioned !== true
+        ? view.inlineMentions?.filter(person => person.id !== this.deps.botOpenId) : undefined;
+      await this.renderFinal({ ...view, mentionUserIds, inlineMentions });
+      this.continuing = undefined;
       this.done = true;
     } finally {
       await closing;
@@ -379,16 +385,46 @@ class FeishuTurnSurface implements TurnSurface {
   }
 
   /** One logical send: the same idempotency key on every retry, so a timed-out POST cannot double up. */
-  private sendOnce(card: Card): Promise<string> {
-    const uuid = randomUUID();
+  private sendOnce(card: Card, part: number): Promise<string> {
+    const { sessionId, runId, status } = this.view;
+    const uuid = createHash('sha256').update(JSON.stringify([sessionId, runId, status, 'card', part])).digest('hex').slice(0, 40);
     return this.withRateLimitRetry(() => deliverCard(this.deps.api, this.chatId, this.target, card, uuid));
   }
 
-  private async sendFinalText(view: TurnView, content: 'summary' | 'continuation' | 'blocked'): Promise<void> {
+  private pendingMentions(ids?: string[], previous = this.mentioned): string[] {
+    if (!this.group || this.mentioned === true || previous === true) return [];
+    return mentionIds(ids, this.deps.botOpenId).filter(id => !previous.includes(id));
+  }
+
+  /** A continuation may fail after earlier parts have already notified their recipients. */
+  private recordCard(view: TurnView, card: Card): void {
+    const candidates = this.pendingMentions([...(view.mentionUserIds ?? []), ...(view.inlineMentions?.map(person => person.id) ?? [])]);
+    if (!candidates.length || this.mentioned === true) return;
+    const payload = JSON.stringify(card);
+    this.mentioned = [...this.mentioned, ...candidates.filter(id => payload.includes(`<at id=${id}></at>`))];
+  }
+
+  private async sendFinalText(view: TurnView, content: 'summary' | 'continuation' | 'blocked', rejected = false): Promise<void> {
     const status = turnStatusText(content === 'blocked' ? { ...view, error: undefined } : view);
-    const summary = content === 'summary' ? oneLine(stripAnsi(view.answer), 1000) : '';
+    // Only an explicit card rejection can safely retry body mentions. Never promote a clipped example.
+    const markers = new Map<string, string>();
+    const inlineMentions = rejected && view.status === 'completed' ? view.inlineMentions : undefined;
+    const body = content === 'summary' ? rewriteMentionLinks(view.answer, {
+      inlineMentions, mentioned: new Set(this.mentioned === true ? [] : this.mentioned),
+    }, markers) : '';
+    let summary = oneLine(stripAnsi(body), 1000);
+    const inline = new Set<string>();
+    if (markers.size && body.length > 1000) {
+      summary = oneLine(stripAnsi(rewriteMentionLinks(view.answer)), 1000);
+    } else {
+      for (const [token, id] of markers) {
+        if (!summary.includes(token)) continue;
+        summary = summary.replace(token, `<at user_id="${id}"></at>`);
+        inline.add(id);
+      }
+    }
     const note = content !== 'summary' || !status ? '无法显示此内容' : '';
-    const mentions = view.mentionUserIds ?? [];
+    const mentions = this.pendingMentions(view.mentionUserIds).filter(id => !inline.has(id));
     const text = [mentions.map(id => `<at user_id="${id}"></at>`).join(' '), status && oneLine(status, 300), summary || note].filter(Boolean).join('\n');
     // Keep the key across retries and host recovery. A later correction is a different message.
     const uuid = createHash('sha256').update(JSON.stringify([view.sessionId, view.runId, view.status, text])).digest('hex').slice(0, 40);
@@ -397,6 +433,7 @@ class FeishuTurnSurface implements TurnSurface {
     await this.withRateLimitRetry(() => target
       ? api.replyMessage(target, 'text', { text }, true, uuid)
       : api.sendMessage(this.chatId, 'text', { text }, uuid));
+    if (this.mentioned !== true) this.mentioned = [...this.mentioned, ...mentions, ...inline];
   }
 
   /** One upload: retried only when rate limited, so a stalled uplink costs one timeout, not six. */
@@ -450,11 +487,14 @@ class FeishuTurnSurface implements TurnSurface {
     const images = await this.uploadImages(files);
     // A linked file follows the cards; its local path would be a dead link in them either way.
     const media: AnswerMedia = { images, files: new Set(files.filter(file => file.kind === 'file').map(file => file.ref)) };
-    const state: { mode: AnswerMode } = { mode: preview ? 'window' : this.mode };
+    // A truncated streaming preview must not discard the middle of the completed reply.
+    const fullMode = this.mode === 'window' ? 'native' : this.mode;
+    const state: { mode: AnswerMode } = { mode: preview ? 'window' : fullMode };
+    const prior = this.continuing ?? (this.mentioned === true ? [] : this.mentioned);
     let cards: Card[] = [];
     const build = (mode: AnswerMode): Card => {
       if (!preview) this.mode = mode;
-      cards = preview ? [turnCard(view, mode)] : finalCards(view, mode, media);
+      cards = preview ? [turnCard(view, mode)] : finalCards(view, mode, media, prior);
       return cards[0]!;
     };
     // An image the card refuses is dropped, not the card: the rest goes out as text.
@@ -465,27 +505,35 @@ class FeishuTurnSurface implements TurnSurface {
       return true;
     };
     const first = this.messageId;
-    const sendFirst = (card: Card): Promise<string> => first
-      ? this.withRateLimitRetry(() => this.deps.api.patchCard(first, card)).then(() => first)
-      : this.sendOnce(card);
+    const sendFirst = async (card: Card): Promise<string> => {
+      const id = first
+        ? await this.withRateLimitRetry(() => this.deps.api.patchCard(first, card)).then(() => first)
+        : await this.sendOnce(card, 0);
+      this.recordCard(view, card);
+      return id;
+    };
     let moderated = false;
     try {
-      this.messageId = await sendDegrading(state, build, () => { moderated = true; return placeholderCard(view); }, sendFirst, recover);
+      if (this.continuing && first) build(this.mode);
+      else this.messageId = await sendDegrading(state, build, () => { moderated = true; return placeholderCard(view); }, sendFirst, recover);
     } catch (error) {
       this.deps.log.warn('feishu final card failed', { error: String(error) });
-      await this.sendFinalText(view, moderated ? 'blocked' : 'summary');
+      await this.sendFinalText(view, moderated ? 'blocked' : 'summary', error instanceof FeishuApiError && !error.isTransient());
       if (!moderated) await this.sendFiles(files);
       return;
     }
     this.sentLength = view.answer.length;
     if (moderated) return;
     // The first card is the original message; any unsent continuations follow it in the thread.
+    if (cards.length > 1) this.continuing = prior;
     for (const card of cards.slice(1 + this.extra.length)) {
+      const part = 1 + this.extra.length;
       try {
-        this.extra.push(await this.sendOnce(card).catch(error => {
+        this.extra.push(await this.sendOnce(card, part).catch(error => {
           if (!(error instanceof FeishuApiError) || !error.isInvalidImageKey()) throw error;
-          return this.sendOnce(withoutImages(card));
+          return this.sendOnce(withoutImages(card), part);
         }));
+        this.recordCard(view, card);
       } catch (error) {
         this.deps.log.warn('feishu continuation card failed', { error: String(error) });
         const blocked = error instanceof FeishuApiError && error.isModeration();

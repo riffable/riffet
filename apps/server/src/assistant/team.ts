@@ -47,6 +47,7 @@ import {
   readGlobalUserProfile,
   writeGlobalUserProfile,
   type AssistantHome,
+  type MemberHomeOptions,
 } from './home.js';
 
 export const LEGACY_DEFAULT_MEMBER_ID = 'default';
@@ -345,7 +346,7 @@ export class AgentTeamService {
   }
 
   /** Returns the initialized `AssistantHome` launch configuration for a member. */
-  memberHome(member: AgentMember, audience?: 'public'): AssistantHome {
+  memberHome(member: AgentMember, audience?: MemberHomeOptions['audience']): AssistantHome {
     const dir = this.memberDir(member.id);
     const lang = this.defaultLang();
     const globalUserFile = ensureGlobalUserProfile(this.deps.stateDir, undefined, lang);

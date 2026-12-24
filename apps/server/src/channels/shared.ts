@@ -1,3 +1,4 @@
+import type { MentionHistory } from './senders.js';
 import type { ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { ChannelConnectionStatus, ChannelHealth, ChannelKind, ChannelRegistrationState } from '../../../../packages/contracts/src/channels.js';
 import type { AgentTeamService } from '../assistant/team.js';
@@ -94,7 +95,7 @@ export type RefEntry =
 export interface Tracker {
   runId: string; sessionId: string; commandId: string; address: ChannelAddress;
   source: TurnView['source']; anchor?: ReplyAnchor;
-  mentionUserId?: string;
+  history?: MentionHistory;
   surface?: TurnSurface; opening?: Promise<TurnSurface | undefined>;
   timer?: NodeJS.Timeout; finishing: boolean; persisted?: string; persistedAt?: number; persistedIds?: string; stopRef: string;
 }
@@ -133,7 +134,7 @@ export interface ChannelSharedState {
   readonly trackers: Map<string, Tracker>;
   readonly follows: Map<string, SessionFollow>;
   readonly refs: Map<string, RefEntry>;
-  readonly anchors: Map<string, ReplyAnchor>;
+  readonly anchors: Map<string, { anchor: ReplyAnchor; history?: MentionHistory }>;
   readonly registrations: Map<string, Registration>;
   readonly healthCache: Map<string, { at: number; value: ChannelHealth }>;
   readonly catalogs: Map<string, { at: number; value: Promise<NativeBackendCatalogEntry> }>;

@@ -610,6 +610,7 @@ export async function createApp(options: AppOptions = {}) {
   teamRef=team;
   const memberMemory=new MemberMemoryService(store,team,stateDir);
   const assistantStanding=new AssistantStanding({store,team:()=>team,
+    isGroup:sessionId=>channelsRef?.isGroup(sessionId)===true,
     compacting:sessionId=>consolidation?.compacting(sessionId)});
   const conversationRules=new ConversationRulesService({store,settings,resolveProfile:session=>{
     try{return nativeBackendsRef?.catalog.validateProfile(backendIdOf(session),session.backendProfileId);}catch{return undefined;}

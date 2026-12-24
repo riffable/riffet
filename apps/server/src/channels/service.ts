@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { AgentMember, NativeBackendCatalogEntry, NativeInteraction, NativeSessionInput, Project, Run } from '../../../../packages/contracts/src/index.js';
 import type {
   ChannelAccessDecision, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode, ChannelChat, ChannelChatInput, ChannelHandler, ChannelRoute, ChannelRules, ChannelRulesPatch,
@@ -27,7 +27,7 @@ import type {
   ActionReply, ChannelAddress, ChannelConnection, ChannelProvider, ImChannelProvider,
   InboundAction, InboundAttachment, InboundMessage, ReplyAnchor,
 } from './types.js';
-import { groupMessage, messageContext } from './senders.js';
+import { anchorKey, groupMessage, historyRef, messageContext, type MentionHistory } from './senders.js';
 import { createChatReading, gatherMaterial, promptOf } from './reading.js';
 
 /** What a message resolves to under the rules: where it runs and who takes it. */
@@ -57,7 +57,7 @@ export class ChannelService {
   private readonly trackers = new Map<string, Tracker>();
   private readonly follows = new Map<string, SessionFollow>();
   private readonly refs = new Map<string, RefEntry>();
-  private readonly anchors = new Map<string, ReplyAnchor>();
+  private readonly anchors: ChannelSharedState['anchors'] = new Map();
   private readonly recent = new Map<string, number>();
   private readonly submits = new Map<string, Promise<void>>();
   private readonly held = new Map<string, { message: InboundMessage; at: number }>();
@@ -154,13 +154,12 @@ export class ChannelService {
     return { address, connection, chatId: address.chatId, ...(threadId ? { threadId } : {}) };
   }
 
-  canMention(sessionId: string): boolean {
-    const address = this.bindings.addressOf(sessionId);
-    return address?.chatType === 'group' && this.runtimes.get(address.account)?.provider?.meta?.card?.mentionOnComplete === true;
+  isGroup(sessionId: string): boolean {
+    return this.bindings.addressOf(sessionId)?.chatType === 'group';
   }
 
-  async mention(sessionId: string, requestRef: string, target: { ref: string } | { message: string }): Promise<boolean> {
-    return this.canMention(sessionId) && this.turnTracker.mention(sessionId, requestRef, target);
+  historyReader(sessionId: string) {
+    return this.turnTracker.historyReader(sessionId);
   }
 
   /** The chat-reading tools of the Riffet MCP (docs/design/channels.md「读取聊天」). */
@@ -563,6 +562,7 @@ export class ChannelService {
 
   private async submitNow(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }): Promise<void> {
     const { store, dispatch, nativeBackends, sessionCommands, taskWorkspaces } = this.deps;
+    const key = anchorKey(m.address, m.messageId);
     let created: string | undefined;
     let flat = false;
     const slot = routed ? routeSlotKey(routed.route) : undefined;
@@ -576,9 +576,18 @@ export class ChannelService {
       let previous = session && existing?.anchorMessageId ? { id: existing.anchorMessageId, ...(existing.anchorAt ? { at: existing.anchorAt } : {}) } : undefined;
       if (!session && 'problem' in plan) { await this.hold(m, chat, plan.problem, connection); return; }
       if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
+      const request = m.address.chatType === 'group' && this.runtimes.get(m.account)?.provider?.meta?.card?.mentionOnComplete
+        ? createHash('sha256').update(key).digest('hex').slice(0, 12) : undefined;
+      const history: MentionHistory | undefined = request && (m.threadId || flat)
+        ? { threadId: m.threadId, before: m.time ?? new Date().toISOString(), people: [] } : undefined;
       const [channelMessage, material] = await Promise.all([
-        messageContext(m, connection, session ? existing : undefined, { chatName: chat.name, senderName: m.address.chatType === 'p2p' ? this.bindings.identity(m.account, m.sender.id)?.name : undefined }),
-        gatherMaterial({ message: m, connection, ...(previous ? { previous } : {}), flat, slots: MAX_ATTACHMENTS - m.attachments.length }),
+        messageContext(m, connection, session ? existing : undefined, {
+          request, chatName: chat.name, senderName: m.address.chatType === 'p2p' ? this.bindings.identity(m.account, m.sender.id)?.name : undefined,
+        }),
+        gatherMaterial({
+          message: m, connection, previous, flat, slots: MAX_ATTACHMENTS - m.attachments.length,
+          participant: history && request ? (item, name) => historyRef(history, request, item, name) : undefined,
+        }),
       ]);
       if (channelMessage.chatName && !chat.name) this.bindings.touchChat(m.account, chat.chatId, chat.chatType, { name: channelMessage.chatName });
       const anchor = {
@@ -590,7 +599,7 @@ export class ChannelService {
       const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
       const bodyText = routed ? routed.rest : m.text;
       const input = { text: promptOf(bodyText, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [], channelMessage };
-      this.anchors.set(m.messageId, m.anchor);
+      this.anchors.set(key, { anchor: m.anchor, history });
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');
         const sessionId = randomUUID();
@@ -627,7 +636,7 @@ export class ChannelService {
       }
       this.changed();
     } catch (error) {
-      this.anchors.delete(m.messageId);
+      this.anchors.delete(key);
       if (created) this.bindings.unbind(m.address, flat, slot);
       void connection.acknowledge(m.anchor, 'failed').catch(() => undefined);
       await this.reply(connection, m.address, m.anchor, REPLY.failed(error instanceof AppError && error.statusCode < 500 ? error.message : '服务暂时不可用'));

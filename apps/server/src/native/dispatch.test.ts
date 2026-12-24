@@ -168,9 +168,10 @@ describe('NativeDispatcher durable delivery', () => {
     expect(writes).toHaveLength(1);
     const sent = writes[0]!;
     expect(sent.startsWith(original.text + '\n\n')).toBe(true);
-    for (const value of ['group', 'Review', 'Avery', 'Robin', 'Morgan', 'person-a', 'person-r', 'person-m', 'request-m', channelMessage.sentAt]) {
+    for (const value of ['group', 'Review', 'Avery', 'Robin', 'Morgan', 'person-a', 'person-r', 'person-m', '@[name](mention:ref)', channelMessage.sentAt]) {
       expect(sent).toContain(value);
     }
+    expect(sent).not.toContain('request-m');
     expect(sent).not.toContain('raw-');
     expect(store.getRun(run.id)).toMatchObject({ prompt: original.text, native: { input: { ...original, channelMessage }, renderedText: sent } });
   });

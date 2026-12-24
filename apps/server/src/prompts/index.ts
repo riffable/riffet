@@ -48,7 +48,7 @@ export const deviceObserveDescription = () => render('device-observe');
 export const screenRules = (topic: 'observe' | 'steps' | 'flow' | 'errors') => render(`screen-help-${topic}`);
 
 /** Where a set of Riffet's own skills applies; each conversation gets the set of its scenario. */
-export type SkillScenario = 'assistant';
+export type SkillScenario = 'assistant' | 'group';
 /** One skill Riffet ships: `text` is the whole `SKILL.md`, front matter included. */
 export interface RiffetSkill { name: string; description: string; text: string }
 

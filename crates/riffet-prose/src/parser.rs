@@ -19,7 +19,7 @@ use crate::file_access::{
 use crate::highlight::{highlight_lines, language_for_path, normalize_language};
 use crate::ir::*;
 use crate::math_layout::layout_math;
-use crate::preprocess::prepare_markdown;
+use crate::preprocess::{is_escaped, prepare_markdown};
 
 const MAX_QUOTE_DEPTH: u8 = 12;
 const MAX_LIST_DEPTH: u8 = 12;
@@ -472,6 +472,44 @@ impl ActiveLink {
             src_start,
             src_end,
         });
+    }
+
+    /// Only a literal, unescaped @ immediately before the link belongs to the mention.
+    /// Malformed references still render their label without any navigation target.
+    fn emit_mention(&self, runs: &mut Vec<InlineRun>, source: &str, range: Range<usize>, end: u32) {
+        let label = self.full_label();
+        let mut run = InlineRun {
+            style: self.base_style,
+            src_utf16_start: self.start_u16,
+            src_utf16_end: end,
+            vis_utf16_start: 0,
+            vis_utf16_end: 0,
+            text: label,
+            payload: InlinePayload::Text,
+        };
+        let target = &self.href["mention:".len()..];
+        if let Some(previous) = runs.last_mut() {
+            if matches!(previous.payload, InlinePayload::Text)
+                && previous.text.ends_with('@')
+                && (1..=64).contains(&target.len())
+                && target.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                && !run.text.trim().is_empty()
+                && range.start > 0
+                && !source[..range.start].ends_with("!@")
+                && !is_escaped(source.as_bytes(), range.start - 1)
+                && source.get(range.start - 1..range.end) == Some(format!("@[{}](mention:{target})", run.text).as_str())
+            {
+                previous.text.pop();
+                previous.src_utf16_end = self.start_u16 - 1;
+                if previous.text.is_empty() {
+                    runs.pop();
+                }
+                run.src_utf16_start -= 1;
+                run.text.insert(0, '@');
+                run.payload = InlinePayload::Mention { mention_kind: 0, target: target.to_owned() };
+            }
+        }
+        runs.push(run);
     }
 
     fn full_label(&self) -> String {
@@ -1317,7 +1355,9 @@ fn parse_markdown_segment(
                 TagEnd::Strikethrough => style_del = style_del.saturating_sub(1),
                 TagEnd::Link => {
                     if let Some(link) = active_link.take() {
-                        if link.segments.is_empty() {
+                        if link.href.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("mention:")) {
+                            link.emit_mention(&mut cur_runs, &prepared, range, e_u16);
+                        } else if link.segments.is_empty() {
                             let label = link.href.clone();
                             let (kind, file_path, file_line) =
                                 markdown_link_target(&link.href, Some(&label));
@@ -3897,6 +3937,21 @@ mod tests {
         assert!(m_runs
             .iter()
             .any(|r| r.text == "strike" && (r.style & STYLE_STRIKETHROUGH) != 0));
+    }
+
+    #[test]
+    fn member_mentions_keep_text_offsets_and_never_become_links() {
+        let md = r"🦀请@[小王](mention:u_1-A) @[数字](mention:123) @[错](mention:bad!) [无](mention:peer) \@[转义](mention:peer) `@[示例](mention:user)` [文档](https://example.com)";
+        let doc = parse_document(md, DEFAULT_PARSE_FLAGS);
+        assert_vis_invariants(&doc);
+        assert_eq!(doc.visible_text, "🦀请@小王 @数字 @错 无 @转义 @[示例](mention:user) 文档");
+        let BlockPayload::Prose { runs } = &doc.blocks[0].payload else { panic!("expected prose") };
+        let mentions = runs.iter().filter(|r| matches!(r.payload, InlinePayload::Mention { .. })).collect::<Vec<_>>();
+        assert_eq!(mentions.len(), 2);
+        assert_eq!(mentions[0].src_utf16_start, 3);
+        assert_eq!(mentions[0].text, "@小王");
+        assert!(matches!(&mentions[0].payload, InlinePayload::Mention { target, .. } if target == "u_1-A"));
+        assert_eq!(runs.iter().filter(|r| matches!(r.payload, InlinePayload::Link { .. })).count(), 1);
     }
 
     #[test]

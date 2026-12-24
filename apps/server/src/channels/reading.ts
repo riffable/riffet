@@ -48,7 +48,10 @@ function senderOf(message: ChannelMessage, address?: ChannelAddress): string {
   return message.sender.name ?? (message.sender.bot ? 'Bot' : `Member ${message.sender.id.slice(-4)}`);
 }
 
+type ParticipantRef = (item: ChannelMessage, name: string) => string | undefined;
+
 interface TranscriptOptions {
+  participant?: ParticipantRef;
   address?: ChannelAddress;
   /** Names of the attachments that were attached, by attachment. */
   attached?: Map<InboundAttachment, string>;
@@ -59,7 +62,9 @@ interface TranscriptOptions {
 /** Messages in order as a transcript; a bundle's messages are quoted one level deeper. */
 export function transcript(messages: ChannelMessage[], options: TranscriptOptions = {}, depth = 0): string {
   const blocks = messages.map(message => {
-    const head = [senderOf(message, depth ? undefined : options.address), stamp(message.time)].filter(Boolean).join(' · ')
+    const sender = senderOf(message, depth ? undefined : options.address);
+    const ref = !depth && options.participant?.(message, sender);
+    const head = [sender, ref && `ref=${ref}`, stamp(message.time)].filter(Boolean).join(' · ')
       // Messages inside a bundle cannot be read on their own, so only the top level carries ids.
       + (options.ids && !depth ? ` [${message.id}${message.threadId ? ` · thread ${message.threadId}` : ''}]` : '');
     const lines = [`**${head}**`, message.markdown || '(empty)'];
@@ -112,6 +117,7 @@ function clip(text: string, max: number): string {
 }
 
 export interface GatherInput {
+  participant?: ParticipantRef;
   message: InboundMessage;
   connection: ChannelConnection;
   /** The last message the conversation admitted before this one, and when it was sent; undefined for a new conversation. */
@@ -122,7 +128,7 @@ export interface GatherInput {
   slots: number;
 }
 
-interface Section { title: string; messages: ChannelMessage[]; note?: string }
+interface Section { forwarded?: boolean; title: string; messages: ChannelMessage[]; note?: string }
 
 /** The thread's (or shared chat's) messages after `previous`, oldest first, without the bot's own. */
 async function catchUp(input: GatherInput): Promise<Section | undefined> {
@@ -173,7 +179,7 @@ export async function gatherMaterial(input: GatherInput): Promise<Material> {
     try {
       const full = await connection.readMessage(m.address.chatId, m.messageId);
       sections.push(full.children
-        ? { title: `Forwarded chat history (${full.children.length + (full.omitted ?? 0)})`, messages: full.children, ...(full.omitted ? { note: `(${full.omitted} more not expanded)` } : {}) }
+        ? { forwarded: true, title: `Forwarded chat history (${full.children.length + (full.omitted ?? 0)})`, messages: full.children, ...(full.omitted ? { note: `(${full.omitted} more not expanded)` } : {}) }
         : { title: 'Message content', messages: [full] });
     } catch (error) {
       sections.push({ title: 'Message content', messages: [], note: `(${describeFailure(error)})` });
@@ -201,7 +207,7 @@ export async function gatherMaterial(input: GatherInput): Promise<Material> {
   const { files, attached } = await download(sections.flatMap(section => section.messages), Math.max(0, Math.min(input.slots - 1, CHANNEL_READ_BUDGET.materialFiles)));
   const body = clip(sections.map(section => [
     `### ${section.title}`,
-    section.messages.length ? transcript(section.messages, { attached, address: m.address }) : undefined,
+    section.messages.length ? transcript(section.messages, { attached, address: m.address, participant: section.forwarded ? undefined : input.participant }) : undefined,
     section.note,
   ].filter(Boolean).join('\n\n')).join('\n\n'), CHANNEL_READ_BUDGET.materialChars);
   // Only a forwarded bundle or card is itself what the user sent; a quote or catch-up is context.
@@ -228,8 +234,7 @@ export function promptOf(text: string, material: Material, ownAttachments: boole
 // ── Tools ──
 
 export interface ChatSource {
-  canMention?(sessionId: string): boolean;
-  mention?(sessionId: string, requestRef: string, target: { ref: string } | { message: string }): Promise<boolean>;
+  historyReader?(sessionId: string): ParticipantRef | undefined;
   /** The chat a session is bound to, with its live connection; undefined when it has none or the platform cannot read. */
   chatOf(sessionId: string): { address?: ChannelAddress; connection: ChannelConnection; chatId: string; threadId?: string } | undefined;
 }
@@ -279,6 +284,7 @@ export function createChatReading(source: ChatSource): ImReadingTools {
 
   async function read(session: Session, args: Record<string, unknown>): Promise<McpToolResult> {
     const chat = bound(session);
+    const participant = source.historyReader?.(session.id);
     const limitValue = args.limit;
     if (limitValue !== undefined && (!Number.isInteger(limitValue) || (limitValue as number) < 1 || (limitValue as number) > CHANNEL_READ_BUDGET.pageMax)) {
       throw toolError('INVALID_ARGUMENT', `limit must be an integer from 1 to ${CHANNEL_READ_BUDGET.pageMax}`);
@@ -302,13 +308,14 @@ export function createChatReading(source: ChatSource): ImReadingTools {
       !thread && chat.threadId ? `Current session thread: ${chat.threadId}` : undefined,
       page.cursor ? `Older messages: cursor=${page.cursor}` : 'No older messages',
     ].filter(Boolean).join('\n');
-    const body = page.messages.length ? transcript([...page.messages].reverse(), { ids: true, address: chat.address }) : '(No messages)';
+    const body = page.messages.length ? transcript([...page.messages].reverse(), { ids: true, address: chat.address, participant }) : '(No messages)';
     // No `structuredContent`: Claude Code hands only that to the model when present, dropping the text.
     return { content: [{ type: 'text', text: clip(`${head}\n\n${body}`, CHANNEL_READ_BUDGET.materialChars) }] };
   }
 
   async function message(session: Session, args: Record<string, unknown>): Promise<McpToolResult> {
     const chat = bound(session);
+    const participant = source.historyReader?.(session.id);
     const id = textArg(args, 'message', 128);
     if (!id) throw toolError('INVALID_ARGUMENT', 'message is required');
     if (args.images !== undefined && typeof args.images !== 'boolean') throw toolError('INVALID_ARGUMENT', 'images must be a boolean');
@@ -333,7 +340,7 @@ export function createChatReading(source: ChatSource): ImReadingTools {
         } catch { /* left out; the transcript counts it */ }
       }
     }
-    return { content: [{ type: 'text', text: clip(transcript([full], { ids: true, attached, address: chat.address }), CHANNEL_READ_BUDGET.materialChars) }, ...images] };
+    return { content: [{ type: 'text', text: clip(transcript([full], { ids: true, attached, address: chat.address, participant }), CHANNEL_READ_BUDGET.materialChars) }, ...images] };
   }
 
   return {
@@ -341,19 +348,10 @@ export function createChatReading(source: ChatSource): ImReadingTools {
       const chat = source.chatOf(session.id);
       return Boolean(chat?.connection.readMessage && chat.connection.readMessages);
     },
-    canMention: session => Boolean(source.canMention?.(session.id)),
     async call(session, name, args) {
       if (name === 'im_history') return read(session, args);
       if (name === 'im_message') return message(session, args);
-      if (name !== 'im_mention' || !source.canMention?.(session.id)) throw toolError('TOOL_NOT_AVAILABLE', 'Group mentions are not available');
-      const request = textArg(args, 'requestRef', 64);
-      const ref = textArg(args, 'ref', 64);
-      const id = textArg(args, 'message', 128);
-      const target = ref && !id ? { ref } : id && !ref ? { message: id } : undefined;
-      if (!request || !target || !await source.mention?.(session.id, request, target)) {
-        throw toolError('INVALID_ARGUMENT', 'Use the active requestRef and either a participant ref or an earlier message in this thread');
-      }
-      return { content: [{ type: 'text', text: 'Mention selected for the final reply.' }] };
+      throw toolError('TOOL_NOT_AVAILABLE', 'Unknown chat reading tool');
     },
   };
 }

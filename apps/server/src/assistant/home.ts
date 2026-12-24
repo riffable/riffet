@@ -81,10 +81,10 @@ export interface MemberHomeOptions {
   /** Whether the member has delegation tools (`capabilities.delegations`). Defaults to true for legacy callers. */
   delegations?: boolean;
   /**
-   * 'public': a conversation in a shared chat. It gets the member's `AGENTS.md` only: not the owner's profile, not the member's memory
-   * (its own empty memory directory under `<stateDir>/team-public/`), no workbench admin and no task board (docs/design/channels.md).
+   * Restricted audiences get only the member's `AGENTS.md`. Groups also receive group-specific skills.
+   * Each chat gets separate memory under `<stateDir>/team-public/`, no workbench admin and no task board.
    */
-  audience?: 'public';
+  audience?: 'public' | 'group';
   /** Language used when seeding missing `USER.md` / `MEMORY.md` templates. Defaults to `'en'`. */
   lang?: PromptLanguage;
 }
@@ -155,7 +155,7 @@ function publicMemberSystemPrompt(options: MemberHomeOptions): string {
 
 /** The files a conversation of a team member starts with; each is written only when missing. */
 export function ensureMemberHome(stateDir: string, cwd: string, options: MemberHomeOptions = {}): AssistantHome {
-  if (options.audience === 'public') return ensurePublicMemberHome(stateDir, cwd, options);
+  if (options.audience) return ensurePublicMemberHome(stateDir, cwd, options);
   const lang = options.lang ?? 'en';
   const memoryDir = join(cwd, MEMORY_DIR);
   mkdirSync(memoryDir, { recursive: true, mode: 0o700 });
@@ -198,8 +198,9 @@ function ensurePublicMemberHome(stateDir: string, cwd: string, options: MemberHo
   const runtimeDir = join(stateDir, 'assistant-runtime');
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 });
   const delegations = options.delegations ?? true;
-  const pluginDir = join(runtimeDir, 'riffet-skills', `t0d${Number(delegations)}`);
-  writeSkillPlugin(pluginDir, { taskBoard: false, delegations });
+  const group = options.audience === 'group';
+  const pluginDir = join(runtimeDir, 'riffet-skills', `t0d${Number(delegations)}${group ? '-group' : ''}`);
+  writeSkillPlugin(pluginDir, { taskBoard: false, delegations, group });
   const mcp = join(cwd, '.mcp.json');
   const systemPromptFile = join(runtimeDir, `system-prompt-${id}-public.md`);
   const text = publicMemberSystemPrompt(options);
@@ -245,7 +246,7 @@ const DELEGATION_SKILLS = new Set(['delegations']);
  * beside the directory's own. Filtered to the capabilities the member actually has so disabled tools are not
  * advertised in its prompt. Rewritten on every start outside the member directory so the member cannot edit them.
  */
-function writeSkillPlugin(dir: string, caps: { taskBoard: boolean; delegations: boolean }): void {
+function writeSkillPlugin(dir: string, caps: { taskBoard: boolean; delegations: boolean; group?: boolean }): void {
   const pluginMetaDir = join(dir, '.claude-plugin');
   const skillsDir = join(dir, 'skills');
   mkdirSync(pluginMetaDir, { recursive: true, mode: 0o700 });
@@ -254,7 +255,9 @@ function writeSkillPlugin(dir: string, caps: { taskBoard: boolean; delegations: 
   const manifest = `${JSON.stringify({ name: 'riffet', version: SERVER_VERSION, description: "Riffet's own skills for the personal assistant" }, null, 2)}\n`;
   if (read(manifestPath) !== manifest) writeFileSync(manifestPath, manifest, { mode: 0o600 });
   const wanted = new Set<string>();
-  for (const skill of riffetSkills('assistant')) {
+  const skills = riffetSkills('assistant');
+  if (caps.group) skills.push(...riffetSkills('group'));
+  for (const skill of skills) {
     if (!caps.taskBoard && TASK_BOARD_SKILLS.has(skill.name)) continue;
     if (!caps.delegations && DELEGATION_SKILLS.has(skill.name)) continue;
     wanted.add(skill.name);

@@ -7,7 +7,7 @@
  * in a header or button fails the whole card (200621), and no icon is better than a guess.
  */
 import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnSubagent, TurnView } from '@riffet/plugin-api';
-import { parse, renderMarkdown, type AnswerMedia, type CardElement, type TableMode } from './markdown.js';
+import { rewriteMentionLinks, renderMarkdown, type RenderOptions, type AnswerMedia, type CardElement, type TableMode } from './markdown.js';
 import { HERO, SUB, STRONG, buttonRow, callbackValue, card as kitCard, commandGroup, md, note, oneLine, plain, safe, select, selectBlock, simpleCard, surface, type Card, type CallbackValue } from './kit.js';
 import { escapeMentionMarkup, mentionIds } from './mentions.js';
 
@@ -89,12 +89,16 @@ function stablePrefix(text: string): string {
   return cut > head.length / 2 ? head.slice(0, cut) : head;
 }
 
-export function answerElements(answer: string, mode: AnswerMode, media?: AnswerMedia): CardElement[] {
+function answerElements(answer: string, mode: AnswerMode, options: RenderOptions): CardElement[] {
   if (!answer.trim()) return [];
-  if (mode === 'native') return renderMarkdown(answer, { media });
-  if (mode === 'code-tables') return renderMarkdown(answer, { tables: 'code', media });
-  if (mode === 'single') return renderMarkdown(answer, { single: true, media });
-  if (byteLength(answer) <= WINDOW_PREFIX_BYTES + WINDOW_TAIL_CHARS * 3) return renderMarkdown(answer, { single: true, media });
+  if (mode === 'native') return renderMarkdown(answer, options);
+  if (mode === 'code-tables') return renderMarkdown(answer, { ...options, tables: 'code' });
+  if (mode === 'single' || byteLength(answer) <= WINDOW_PREFIX_BYTES + WINDOW_TAIL_CHARS * 3) {
+    return renderMarkdown(answer, { ...options, single: true });
+  }
+  // Do not interpret a partial Markdown tree as an invitation to notify someone.
+  answer = rewriteMentionLinks(answer);
+  const { media } = options;
   const prefix = stablePrefix(answer);
   const tailStart = Math.max(prefix.length, answer.length - WINDOW_TAIL_CHARS);
   const lineStart = answer.indexOf('\n', tailStart);
@@ -117,24 +121,12 @@ function promptBlock(view: TurnView): CardElement[] {
 const mentionTag = (id: string) => `<at id=${id}></at>`;
 const mentionText = (ids?: readonly string[]) => mentionIds(ids).map(mentionTag).join(' ');
 
-function addressOffset(text: string, prefix: string): number | undefined {
-  if (!text.includes(prefix)) return;
-  const last = parse(text).children.at(-1);
-  if (last?.type !== 'paragraph' || last.children[0]?.type !== 'text' || !last.children[0].value.startsWith(prefix)) return;
-  const offset = last.position?.start.offset;
-  return offset !== undefined && text.startsWith(prefix, offset) ? offset : undefined;
-}
-
-/** Only promote a verified addressee in the last visible paragraph, after escaping and splitting. */
-function addressInAnswer(view: TurnView, last: CardElement | undefined): TurnView {
-  const user = view.addressedUser;
-  if (view.status !== 'completed' || !user?.name || !mentionIds(view.mentionUserIds).includes(user.id)) return view;
-  if (last?.tag !== 'markdown' || typeof last.content !== 'string') return view;
-  const prefix = `@${user.name} `;
-  const start = addressOffset(last.content, prefix);
-  if (start === undefined || addressOffset(view.answer, prefix) === undefined) return view;
-  last.content = last.content.slice(0, start) + mentionTag(user.id) + last.content.slice(start + prefix.length - 1);
-  return { ...view, mentionUserIds: view.mentionUserIds?.filter(id => id !== user.id) };
+function renderAnswer(view: TurnView, mode: AnswerMode, media?: AnswerMedia, delivered?: readonly string[], override?: string) {
+  const mentioned = new Set(delivered);
+  const inlineMentions = view.status === 'completed' && override === undefined ? view.inlineMentions : undefined;
+  const elements = answerElements(override ?? view.answer, mode, { media, inlineMentions, mentioned });
+  const footer = mentioned.size ? { ...view, mentionUserIds: view.mentionUserIds?.filter(id => !mentioned.has(id)) } : view;
+  return { elements, footer };
 }
 
 function formatContext(footer: TurnView['footer']): string | undefined {
@@ -317,10 +309,9 @@ function trailingElements(view: TurnView, hasContent: boolean, mode: AnswerMode)
 const headerOf = (view: TurnView) => view.card.header ? { title: oneLine(view.title, 60) || 'Riffet' } : undefined;
 
 export function turnCard(view: TurnView, mode: AnswerMode = 'native', answerOverride?: string): Card {
-  const answer = answerElements(answerOverride ?? view.answer, mode);
-  const content = [...promptBlock(view), ...answer];
-  const footerView = answerOverride === undefined ? addressInAnswer(view, answer.at(-1)) : view;
-  return card([...content, ...trailingElements(footerView, content.length > 0, mode)], headerOf(view));
+  const { elements, footer } = renderAnswer(view, mode, undefined, undefined, answerOverride);
+  const content = [...promptBlock(view), ...elements];
+  return card([...content, ...trailingElements(footer, content.length > 0, mode)], headerOf(view));
 }
 
 const tableCount = (elements: CardElement[]): number => elements.filter(element => element.tag === 'table').length;
@@ -330,7 +321,8 @@ function chunkLine(line: string, maxBytes: number): string[] {
   const chunks: string[] = [];
   let current = '';
   let bytes = 0;
-  for (const char of line) {
+  // Keep the verified tag atomic, including when a very long line crosses the card limit.
+  for (const [char] of line.matchAll(/<at id=ou_[A-Za-z0-9]+><\/at>|./gsu)) {
     const size = byteLength(char);
     if (bytes + size > maxBytes && current) { chunks.push(current); current = ''; bytes = 0; }
     current += char;
@@ -395,11 +387,12 @@ function splitTable(element: CardElement, maxBytes: number): CardElement[] {
  * elements and a safe serialized size each. The first card carries the header and the prompt, the
  * last one the footer; the caller sends the first by editing the original message and the rest as replies.
  */
-export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: AnswerMedia): Card[] {
+export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: AnswerMedia, delivered?: readonly string[]): Card[] {
   const lead = promptBlock(view);
-  const trail = trailingElements(view, lead.length > 0 || view.answer.trim().length > 0, mode);
+  const { elements, footer } = renderAnswer(view, mode, media, delivered);
+  const trail = trailingElements(footer, lead.length > 0 || view.answer.trim().length > 0, mode);
   const header = headerOf(view);
-  const answer = answerElements(view.answer, mode, media).flatMap(element =>
+  const answer = elements.flatMap(element =>
     element.tag === 'markdown' ? splitMarkdown(element, CARD_SAFE_BYTES / 2) : element.tag === 'table' ? splitTable(element, CARD_SAFE_BYTES / 2) : [element]);
 
   const groups: CardElement[][] = [[...lead]];
@@ -414,8 +407,7 @@ export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: 
     groups[groups.length - 1]!.push(element);
     size += cost;
   }
-  const footerView = addressInAnswer(view, answer.at(-1));
-  groups[groups.length - 1]!.push(...(footerView === view ? trail : trailingElements(footerView, true, mode)));
+  groups[groups.length - 1]!.push(...trail);
   return groups.map((elements, index) => card(elements, index === 0 ? header : undefined));
 }
 

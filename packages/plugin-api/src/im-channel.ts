@@ -229,8 +229,8 @@ export interface TurnSubagent {
 export interface TurnView {
   /** Verified recipients for this card only. Never infer a platform mention from model text. */
   mentionUserIds?: string[];
-  /** A verified extra recipient addressed directly in the closing paragraph. Must also be in mentionUserIds. */
-  addressedUser?: { id: string; name: string };
+  /** Candidates only. A completed group answer must explicitly match both name and ref. */
+  inlineMentions?: Array<{ ref: string; id: string; name: string }>;
   sessionId: string;
   runId: string;
   title: string;
