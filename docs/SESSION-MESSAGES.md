@@ -1,6 +1,6 @@
 # Riffet 会话消息
 
-日期：2026-11-28。范围：服务端与 Web；Mac、iPhone、Android 把来信当普通消息显示（§9）。
+日期：2026-11-28。范围：服务端、Web 与 Mac。iPhone、Android 把来信当普通消息显示（§9）。
 
 一个会话里的 Agent 给另一个**已经在运行**的会话发消息。对方是任意后端（Claude、Codex、Cursor、Antigravity……），消息经 Riffet 的发送链路送达，在对方的会话里看得见、能撤回；对方可以用同一个工具回复。
 
@@ -67,7 +67,7 @@
 ```
 
 - 最后一句只在接收方能用 Riffet 工具、自己也能发会话消息（§5）时写。
-- 首行的格式是协议：Web 按它识别来信（`TranscriptRowView.tsx` 的 `parsePeerMessage`），改格式要同时改识别。
+- 首行的格式是协议：Web 和 Mac 按它识别来信（`TranscriptRowView.tsx` 与 `CallDelivery.kt` 的 `parsePeerMessage`），改格式要同时改识别。
 
 ## 5. 自主上限与成环
 
@@ -99,10 +99,10 @@
 - 对端是旧版本时不涉及：不经链接。
 - 不削弱对端的控制权：不经链接。
 
-Mac：W 类，来信的原生显示未做（§9）。
+Mac：W 类，显示来信正文、发送方标题与 Agent 名称，点击标题可打开来源会话。
 
 ## 9. 现状
 
-- Mac、iPhone、Android 把来信画成用户自己的消息，带首行协议文本；「技能与工具」没有「给其他会话发消息」。
+- iPhone、Android 把来信画成用户自己的消息，带首行协议文本；「技能与工具」没有「给其他会话发消息」。
 - 发送方的 `session_send` 是普通工具行，没有指向接收方会话的链接。
 - `received` 是工具返回时的快照，之后的回执和回合结果记录在接收方的 Run 上。

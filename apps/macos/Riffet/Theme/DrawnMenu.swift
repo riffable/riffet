@@ -9,6 +9,34 @@ import AppKit
 // returns once the menu is dismissed, with the chosen item's action already fired. Events are
 // read from that loop and are not forwarded to other windows while the menu is open.
 
+enum MenuItemStatus {
+    case available
+    case unavailable(String)
+}
+
+/// A menu item that runs a closure.
+final class MenuAction: NSObject {
+    private let action: () -> Void
+    fileprivate let status: MenuItemStatus?
+
+    private init(status: MenuItemStatus?, action: @escaping () -> Void) {
+        self.status = status
+        self.action = action
+    }
+
+    static func item(_ title: String, symbol: String? = nil, status: MenuItemStatus? = nil, _ action: @escaping () -> Void) -> NSMenuItem {
+        let target = MenuAction(status: status, action: action)
+        let item = NSMenuItem(title: title, action: #selector(invoke), keyEquivalent: "")
+        item.target = target
+        if let symbol { item.image = NSImage.icon(symbol, accessibilityDescription: nil) }
+        // The item holds its target weakly.
+        item.representedObject = target
+        return item
+    }
+
+    @objc private func invoke() { action() }
+}
+
 extension NSMenu {
     /// `popUp(positioning:at:in:)`, drawn. A menu with a custom item view (`NSMenuItem.view`) stays
     /// the system's.
@@ -46,6 +74,8 @@ private enum MenuMetric {
     static let pad: CGFloat = 4
     static let rowHeight: CGFloat = 32
     static let subtitleRowHeight: CGFloat = 44
+    static let statusWidth: CGFloat = 304
+    static let statusDot: CGFloat = 6
     static let headerHeight: CGFloat = 28
     static let separatorHeight: CGFloat = 9
     static let inset: CGFloat = 10
@@ -66,6 +96,8 @@ private enum MenuMetric {
 private struct MenuLook {
     let body: NSFont
     let small: NSFont
+    let detail: NSFont
+    let success: NSColor
     let bg: NSColor
     let hover: NSColor
     let fg: NSColor
@@ -82,6 +114,8 @@ private struct MenuLook {
         func font(_ size: CGFloat) -> NSFont { .riffet(size: size) }
         body = font(S(style.text.body))
         small = font(S(12))
+        detail = font(S(RiffetTextSize.x2xs.size))
+        success = palette.nsColor(\.success)
         bg = palette.nsColor(\.bgPopover)
         hover = palette.nsColor(\.bgHover)
         fg = palette.nsColor(\.fg)
@@ -123,6 +157,8 @@ private struct MenuRow {
     var title = ""
     var titleText: NSAttributedString?
     var subtitleText: NSAttributedString?
+    var statusColor: NSColor?
+    var reason: NSAttributedString?
     var keyText: NSAttributedString?
     var icon: NSImage?
     var iconSize: CGFloat = MenuMetric.icon
@@ -148,7 +184,7 @@ private final class MenuRowElement: NSAccessibilityElement {
 
     override func accessibilityRole() -> NSAccessibility.Role? { row?.kind == .header ? .staticText : .menuItem }
     override func accessibilityLabel() -> String? { row?.title }
-    override func accessibilityHelp() -> String? { row?.subtitleText?.string }
+    override func accessibilityHelp() -> String? { row?.reason?.string ?? row?.subtitleText?.string }
     override func isAccessibilityEnabled() -> Bool { row.map { $0.kind == .header || $0.enabled } ?? false }
     override func isAccessibilitySelected() -> Bool { list?.highlight == index }
     override func accessibilityValue() -> Any? { row?.checked == true ? "✓" : nil }
@@ -322,8 +358,13 @@ private final class MenuRowsView: NSView {
             let radius = min(look.rowRadius, r.height / 2)
             NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
         }
-        var left = r.minX + MenuMetric.inset
-        if hasIcons {
+        var left = r.minX + (row.statusColor == nil ? MenuMetric.inset : Space.sm)
+        if let color = row.statusColor {
+            let dot = MenuMetric.statusDot
+            color.setFill()
+            NSBezierPath(ovalIn: NSRect(x: left, y: r.midY - dot / 2, width: dot, height: dot)).fill()
+            left += dot + Space.sm
+        } else if hasIcons {
             if let icon = row.icon {
                 let image = look.tinted(icon, row.enabled ? look.fg3 : look.fg4)
                 let scale = min(row.iconSize / max(image.size.width, 1), row.iconSize / max(image.size.height, 1), 1.2)
@@ -338,21 +379,29 @@ private final class MenuRowsView: NSView {
             if row.hasSubmenu {
                 drawSymbol("chevron.right", weight: .semibold, size: 11, color: look.fg3, rightEdge: right, midY: r.midY)
             } else if row.checked {
-                drawSymbol("checkmark", weight: .semibold, size: 12, color: row.enabled ? look.fg : look.fg4, rightEdge: right, midY: r.midY)
+                drawSymbol("checkmark", weight: row.statusColor == nil ? .semibold : .regular, size: 12, color: row.enabled ? look.fg : look.fg4, rightEdge: right, midY: r.midY)
             } else if let key = row.keyText {
                 let size = key.size()
                 key.draw(at: NSPoint(x: right - ceil(size.width), y: r.midY - size.height / 2))
             }
             right -= trailingWidth + MenuMetric.gap
         }
+        if let reason = row.reason {
+            let size = reason.size()
+            let width = min(ceil(size.width), (right - left) / 2)
+            reason.draw(with: NSRect(x: right - width, y: r.midY - size.height / 2, width: width, height: ceil(size.height)),
+                        options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            right -= width + Space.sm
+        }
         guard let title = row.titleText else { return }
         let width = max(0, right - left)
         let titleHeight = ceil(title.size().height)
         if let subtitle = row.subtitleText {
             let subtitleHeight = ceil(subtitle.size().height)
-            let top = r.midY - (titleHeight + subtitleHeight) / 2
+            let gap = row.statusColor == nil ? 0 : Space.xs
+            let top = r.midY - (titleHeight + gap + subtitleHeight) / 2
             title.draw(with: NSRect(x: left, y: top, width: width, height: titleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            subtitle.draw(with: NSRect(x: left, y: top + titleHeight, width: width, height: subtitleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            subtitle.draw(with: NSRect(x: left, y: top + titleHeight + gap, width: width, height: subtitleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         } else {
             title.draw(with: NSRect(x: left, y: r.midY - titleHeight / 2, width: width, height: titleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
@@ -395,6 +444,7 @@ private final class MenuLevel {
         var rows: [MenuRow] = []
         var y: CGFloat = 0
         var hasIcons = false
+        var hasStatus = false
         var trailing: CGFloat = 0
         var textWidth: CGFloat = 0
         for (index, item) in menu.items.enumerated() where !item.isHidden {
@@ -417,12 +467,26 @@ private final class MenuLevel {
                 row.title = item.title
                 row.titleText = look.attributed(item.title, font: look.body, color: item.isEnabled ? look.fg : look.fg4)
                 var width = row.titleText?.size().width ?? 0
-                if let subtitle = item.subtitle, !subtitle.isEmpty {
-                    row.subtitleText = look.attributed(subtitle, font: look.small, color: look.fg3)
-                    width = max(width, row.subtitleText?.size().width ?? 0)
-                    row.height = MenuMetric.subtitleRowHeight
-                } else {
-                    row.height = MenuMetric.rowHeight
+                let status = (item.target as? MenuAction)?.status
+                if let status {
+                    hasStatus = true
+                    switch status {
+                    case .available: row.statusColor = look.success
+                    case .unavailable(let reason):
+                        row.statusColor = look.fg4
+                        row.reason = look.attributed(reason, font: look.detail, color: item.isEnabled ? look.fg3 : look.fg4)
+                    }
+                }
+                row.height = MenuMetric.rowHeight
+                if let subtitle = item.subtitle, !subtitle.isEmpty, row.reason == nil {
+                    if status != nil {
+                        row.subtitleText = look.attributed(subtitle, font: look.detail, color: look.fg4)
+                        row.height = max(RiffetTextSize.sm.lineHeight + RiffetTextSize.x2xs.lineHeight, ceil(look.body.pointSize + look.detail.pointSize) + Space.md)
+                    } else {
+                        row.subtitleText = look.attributed(subtitle, font: look.small, color: look.fg3)
+                        width = max(width, row.subtitleText?.size().width ?? 0)
+                        row.height = MenuMetric.subtitleRowHeight
+                    }
                 }
                 if let image = item.image, !image.isTemplate, image.size.width == image.size.height, image.size.width >= MenuMetric.largeImage {
                     row.iconSize = MenuMetric.largeImage
@@ -445,7 +509,7 @@ private final class MenuLevel {
         let contentHeight = y + 2 * MenuMetric.pad
         trailing = ceil(trailing)
         var width = 2 * MenuMetric.pad + 2 * MenuMetric.inset + ceil(textWidth) + (hasIcons ? MenuMetric.icon + MenuMetric.gap : 0) + (trailing > 0 ? trailing + MenuMetric.gap : 0)
-        width = min(max(width, menu.minimumWidth, MenuMetric.minWidth), MenuMetric.maxWidth)
+        width = hasStatus ? MenuMetric.statusWidth : min(max(width, menu.minimumWidth, MenuMetric.minWidth), MenuMetric.maxWidth)
         let size = CGSize(width: width, height: min(contentHeight, maxHeight))
 
         let margin = MenuMetric.shadowMargin

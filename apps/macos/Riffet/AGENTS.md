@@ -31,6 +31,7 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 外部行为
 
+- 侧栏顶部在 SwiftUI 内按内容量一次高度，宿主靠上对齐。再用 fittingSize 改行高会让标题在展开时跳半个高度差。
 - 悬浮面板移动时跟随窗口坐标里的指针，松手才吸附并保存位置。缩放热区跨在边线上，不能占掉顶部把手。排查落点时对照 `Features/Inspector/FloatingPanel.swift#FloatBox` 和 `FloatMoveOffset`。
 - 悬浮面板贴顶时，WindowServer 会先于 SwiftUI 拖动窗口。检查 `WindowTitleBarBinder` 的 `isMovable` 和 `WindowDragArea`。验证要经过系统鼠标事件，同时量面板和主窗口的位移，`NSApp.sendEvent` 会绕过这一步。
 - 内联提问的数字键提示跟随标题焦点。编辑「其他」时只显示输入框的焦点，数字写进回答。见 `Features/Conversation/InteractionCard.swift#InteractionCardView`。
@@ -43,6 +44,13 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 排障
 
+- Mac 请求经 ServerJSON.failure 将错误交给共享层 httpFailure。iPhone 也编译 Bridge/Flows.swift，引用 ServerJSON 时要限定在 `#if os(macOS)` 内。
+- 普通行用 AppKit，成员行和标签用 SwiftUI。修改会话任务操作时核对两套入口和会话「更多」，统一从 `SessionTaskMenu` 取右键目标。
+
+- 互联转发会过滤重定向地址。远端 HTML 报告由 `HtmlSitePreview` 读取正文和相对图片，勿把设备凭据交给网页。
+- 图片准备阶段也要阻止提交，检查 `ComposerModel.preparing`。取回队列消息复用草稿合并，包含取回期间新增的输入。
+- 文件冲突后普通保存和 ⌘S 都要停用。只有「覆盖保存」携带用户已看到冲突的磁盘版本。
+- 互联服务器的附件能显示名称和大小，点开却报 404 时，检查元数据、缩略图、原图、预览和下载是否都经 `Services/Downloads.swift#ProjectDownloads.attachment` 选服务器。重启后用会话的项目定位旧附件。
 - 菜单栏面板从 `InboxSnapshot` 选择可操作项，分组和空态只看实际显示的内容。待验收按会话展开，留在完整收件箱；不要连带改动 Dock 角标或通知。
 
 - 插件面板激活后一直加载，检查 `PluginViewActivation` 的任务标识。目录刷新只改了状态说明或配置时，激活仍可完成，但不能覆盖新目录。

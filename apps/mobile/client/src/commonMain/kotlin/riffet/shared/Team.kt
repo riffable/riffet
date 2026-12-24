@@ -192,7 +192,7 @@ fun sortTeamMembers(members: List<AgentMember>): List<AgentMember> = members
     .sortedWith(compareBy<AgentMember>({ it.pinned != true }, { it.createdAt }))
 
 /**
- * [sortTeamMembers] after the order saved on Web (`AppSettings.teamMemberOrder`): listed members first in that
+ * [sortTeamMembers] with the saved `AppSettings.teamMemberOrder`: listed members first in that
  * order, the rest after them in the default order (`sortTeamMembers` in apps/web/src/app/work-items/assistant.ts).
  */
 fun sortTeamMembers(members: List<AgentMember>, order: List<String>?): List<AgentMember> {
@@ -202,6 +202,17 @@ fun sortTeamMembers(members: List<AgentMember>, order: List<String>?): List<Agen
     order.forEachIndexed { index, id -> rank.getOrPut(id) { index } }
     return sorted.sortedBy { rank[it.id] ?: Int.MAX_VALUE }
 }
+
+/** Matches TEAM_MEMBER_ORDER_MAX in packages/contracts/src/settings.ts. */
+private const val TEAM_MEMBER_ORDER_MAX = 128
+
+/** Keeps hidden member IDs after the new visible order, preserving their relative order. */
+fun reorderTeamMembers(currentOrder: List<String>, nextVisibleIds: List<String>): List<String> =
+    (nextVisibleIds.asSequence() + currentOrder.asSequence()).distinct().take(TEAM_MEMBER_ORDER_MAX).toList()
+
+/** Moves a visible member to the top of the shared order. */
+fun moveTeamMemberToTop(currentOrder: List<String>, visibleIds: List<String>, id: String): List<String> =
+    if (id in visibleIds) reorderTeamMembers(currentOrder, listOf(id) + visibleIds) else currentOrder
 
 /**
  * The member's conversations in sidebar order: the ones it owns, and for a member with its own project the

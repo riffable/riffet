@@ -1,4 +1,5 @@
 import Foundation
+import RiffetKit
 
 /// What the canvas reads from the server, with the authenticated client and the same routes `PluginBridgeServices` reads:
 /// requests are made on the main actor (they carry the device's token), then sent and parsed off it. Each read returns the JSON
@@ -10,10 +11,11 @@ struct CanvasReader {
     private static let pageBytes = 1024 * 1024
     private static let pageRows = 500
 
-    let base: String
+    let api: @MainActor () -> RiffetApi?
 
     private func request(_ path: String) -> URLRequest? {
-        URL(string: base + path).map { ProjectDownloads.authorized($0) }
+        guard let api = api() else { return nil }
+        return URL(string: api.resolveUrl(path: path, query: [])).map { ProjectDownloads.authorized($0) }
     }
 
     private static func component(_ value: String) -> String {
@@ -77,10 +79,19 @@ struct CanvasReader {
 
     /// The request for a file an agent wrote, through the session's media route.
     func media(session: String, path: String) -> URLRequest? {
-        request("/api/sessions/\(Self.component(session))/media?path=\(Self.component(path))")
+        Self.mediaURL(api: api(), session: session, path: path).map { ProjectDownloads.authorized($0) }
     }
 
-    func attachment(_ id: String) -> URLRequest? { request("/api/attachments/\(Self.component(id))") }
+    static func mediaURL(api: RiffetApi?, session: String, path: String) -> URL? {
+        guard let api else { return nil }
+        let endpoint = "/api/sessions/\(component(session))/media?path=\(component(path))"
+        return URL(string: api.resolveUrl(path: endpoint, query: []))
+    }
+
+    func attachment(_ id: String, sessionId: String?) -> URLRequest? {
+        ProjectDownloads.attachment(id: id, projectId: nil, sessionId: sessionId)
+            .map { ProjectDownloads.authorized($0.url) }
+    }
 
     private nonisolated static func send<T: Sendable>(_ request: URLRequest, parse: @Sendable @escaping (Any) throws -> T) async throws -> T {
         let (data, response) = try await URLSession.shared.data(for: request)

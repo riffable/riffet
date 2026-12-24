@@ -22,10 +22,12 @@ struct SessionRowMenuItems: View {
             if let delete = menu.delete { Button("删除…", role: .destructive, action: delete).disabled(!menu.deleteEnabled) }
         } else {
             Button("在新窗口中打开", action: menu.openInWindow)
+            if let compare = menu.compare { Button("在右侧打开", action: compare) }
             Divider()
             Button(session.pinnedAt == nil ? "置顶" : "取消置顶", action: menu.togglePin)
             Button("重命名…", action: menu.rename)
             if let editTags = menu.editTags { Button("编辑标签…", action: editTags) }
+            menu.taskMenu
             if let tabs = menu.tabs, session.archivedAt == nil {
                 if tabs.isKept(session.id) {
                     Button("移出标签栏") { tabs.close(session.id) }
@@ -53,7 +55,7 @@ extension Workbench {
 
     /// The actions of a row's context menu; the sidebar's dialogs take [rename] and [editTags].
     func sidebarRowMenu(for session: Session, rename: @escaping () -> Void, editTags: @escaping () -> Void) -> SessionRowMenu {
-        let cwd = local ? project(session.projectId)?.cwd : nil
+        let cwd = isOnThisMac(session.projectId) ? project(session.projectId)?.cwd : nil
         return SessionRowMenu(
             togglePin: { Task { await self.update(session, pinned: session.pinnedAt == nil) } },
             rename: rename,
@@ -63,7 +65,9 @@ extension Workbench {
             openInWindow: { WindowRouter.shared.openConversation(session.id) },
             delete: list.canDeleteSessions ? { Task { await self.requestDeletion(session) } } : nil,
             deleteEnabled: deletionLoading == nil,
-            tabs: SessionTabsPreferences.shared.active ? SessionTabs.model(for: baseURL) : nil
+            tabs: SessionTabsPreferences.shared.active ? SessionTabs.model(for: baseURL) : nil,
+            taskMenu: SessionTaskMenu(workbench: self, session: session),
+            compare: comparisonAction(for: session)
         )
     }
 }
@@ -122,13 +126,15 @@ private struct ProjectActions: ViewModifier {
                     Divider()
                     Button("重命名…") { name = project.name; renaming = true }
                     Button("编辑标签…") { tagging = true }
-                    if workbench.local {
+                    if workbench.isOnThisMac(project.id) {
                         Divider()
                         Button("在 Finder 中显示") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.cwd)]) }
                         Button("在编辑器中打开") { EditorLauncher.open(path: project.cwd, line: nil) }
                     }
                     Button("复制路径") { copyToPasteboard(project.cwd) }
-                    Button(favorites.favorite(at: project.cwd) == nil ? "收藏此文件夹" : "取消收藏此文件夹") { Task { await favorites.toggle(project.cwd) } }
+                    if !workbench.isRemoteProject(project) {
+                        Button(favorites.favorite(at: project.cwd) == nil ? "收藏此文件夹" : "取消收藏此文件夹") { Task { await favorites.toggle(project.cwd) } }
+                    }
                     Divider()
                     Button(project.archivedAt == nil ? "归档项目" : "恢复项目") {
                         Task { error = await workbench.updateProject(project, archived: project.archivedAt == nil) }
@@ -136,10 +142,7 @@ private struct ProjectActions: ViewModifier {
                     Button("删除项目…", role: .destructive) { deleting = true }
                 }
             }
-            .promptSheet("重命名项目", isPresented: $renaming, text: $name, placeholder: "名称", action: SheetAction("保存") {
-                let value = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !value.isEmpty, value != project.name { Task { error = await workbench.updateProject(project, name: value) } }
-            })
+            .renameProjectSheet(workbench: workbench, project: project, presented: $renaming, text: $name)
             .confirmSheet(
                 Text("从 Riffet 移除「\(project.name)」？"), isPresented: $deleting,
                 message: Text("只会从 Riffet 中移除这个项目和它的会话记录，磁盘上的目录与文件不会被删除。"),
@@ -147,7 +150,7 @@ private struct ProjectActions: ViewModifier {
             )
             .sheet(isPresented: $tagging) {
                 TagEditor(title: String(localized: "编辑项目标签"), tags: project.tags ?? [], suggestions: Array(Set(workbench.projectList.flatMap { $0.tags ?? [] })).sorted()) { tags in
-                    Task { error = await workbench.updateProject(project, tags: tags) }
+                    await workbench.updateProject(project, tags: tags)
                 }
             }
             .noticeSheet("操作失败", message: $error)
@@ -166,35 +169,29 @@ private struct SidebarDialogs: ViewModifier {
     @Binding var renaming: Session?
     @Binding var renameText: String
     @Binding var tagging: Session?
-    @Binding var browsing: Bool
+    @Binding var browsing: String?
     @Binding var addError: String?
 
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $browsing) {
-                DirectoryBrowser(workbench: workbench) { path in
-                    Task { await SidebarProjects.open(path, workbench: workbench, error: $addError) }
+            .sheet(isPresented: Binding(get: { browsing != nil }, set: { if !$0 { browsing = nil } })) {
+                if let target = browsing {
+                    DirectoryBrowser(workbench: workbench, serverId: target) { path in
+                        Task { await SidebarProjects.open(path, workbench: workbench, serverId: target, error: $addError) }
+                    }
                 }
             }
             .sheet(isPresented: Binding(get: { tagging != nil }, set: { if !$0 { tagging = nil } })) {
                 if let session = tagging {
                     TagEditor(title: String(localized: "编辑会话标签"), tags: session.tags, suggestions: workbench.sessionTags) { tags in
-                        Task { await workbench.update(session, tags: tags) }
+                        _ = try await workbench.updateThrowing(session, tags: tags)
+                        return nil
                     }
                 }
             }
             .noticeSheet("无法添加项目", message: $addError)
-            .promptSheet(
-                "重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $renameText, placeholder: "标题",
-                action: SheetAction("保存") {
-                    if let session = renaming {
-                        let title = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !title.isEmpty { Task { await workbench.update(session, title: title) } }
-                    }
-                    renaming = nil
-                },
-                onCancel: { renaming = nil }
-            )
+            .renameSessionSheet(workbench: workbench, session: renaming,
+                presented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $renameText)
     }
 }
 
@@ -203,7 +200,7 @@ extension View {
     /// and the failure of adding one. The sidebar holds the state; its rows and menus set it.
     func sidebarDialogs(
         workbench: Workbench, renaming: Binding<Session?>, renameText: Binding<String>,
-        tagging: Binding<Session?>, browsing: Binding<Bool>, addError: Binding<String?>
+        tagging: Binding<Session?>, browsing: Binding<String?>, addError: Binding<String?>
     ) -> some View {
         modifier(SidebarDialogs(workbench: workbench, renaming: renaming, renameText: renameText, tagging: tagging, browsing: browsing, addError: addError))
     }
@@ -212,8 +209,9 @@ extension View {
 @MainActor
 enum SidebarProjects {
     /// Asks for a folder (this Mac's panel, or the server's browser sheet) and opens it as a project.
-    static func add(workbench: Workbench, browsing: Binding<Bool>, error: Binding<String?>) {
-        guard workbench.local else { browsing.wrappedValue = true; return }
+    static func add(workbench: Workbench, browsing: Binding<String?>, error: Binding<String?>) {
+        let target = workbench.sidebar.peerServers.first { $0.id == workbench.sidebar.serverFilter }?.id ?? ""
+        guard target.isEmpty && workbench.local else { browsing.wrappedValue = target; return }
         // Leave the menu action before asking AppKit to attach a sheet.
         Task {
             guard let url = await DirectoryPanel.choose(prompt: String(localized: "添加项目")) else { return }
@@ -221,10 +219,12 @@ enum SidebarProjects {
         }
     }
 
-    static func open(_ path: String, workbench: Workbench, error failure: Binding<String?>) async {
+    static func open(_ path: String, workbench: Workbench, serverId: String = "", error failure: Binding<String?>) async {
         do {
-            let project = try await workbench.openDirectory(path)
+            let project = try await workbench.openDirectory(path, serverId: serverId)
             workbench.showHome(projectId: project.id)
+        } catch is CancellationError {
+            return
         } catch {
             failure.wrappedValue = error.riffetMessage
         }
@@ -254,7 +254,7 @@ enum SidebarFilterMenu {
         add(String(localized: "显示已归档"), on: workbench.sidebar.showArchived) { workbench.sidebar.showArchived.toggle() }
         add(String(localized: "只看未读"), on: workbench.sidebar.unreadOnly) { workbench.sidebar.unreadOnly.toggle() }
         add(String(localized: "仅进行中"), on: workbench.sidebar.activeOnly) { workbench.sidebar.activeOnly.toggle() }
-        menu.addItem(MenuAction.item(String(localized: "全部标为已读")) { Task { try? await workbench.store.markAllSeen() } })
+        menu.addItem(MenuAction.item(String(localized: "全部标为已读")) { Task { await workbench.sidebar.markScopeSeen() } })
         let peers = workbench.sidebar.peerServers
         if !peers.isEmpty {
             menu.addItem(.separator())

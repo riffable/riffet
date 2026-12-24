@@ -14,6 +14,7 @@ struct ModelControls: View {
     var loading = false
     /// Agents offered in the new-session three-column picker (`Agent | 提供商 | 模型`).
     var agents: [AgentModelsGroup] = []
+    var memberWorkbench: Workbench?
     var activeAgentId: String?
     /// Every provider of the agent being started or compatible continuation providers of an open
     /// conversation. Empty keeps the panel a single model list.
@@ -182,6 +183,11 @@ struct ModelControls: View {
                     usageLoading: usageLoading,
                     openDetails: destination.map { target in { details = target; open = false } },
                     agents: agents,
+                    memberWorkbench: memberWorkbench,
+                    startMember: { member in
+                        open = false
+                        memberWorkbench?.openNewConversationPage(of: member)
+                    },
                     activeAgentId: activeAgentId,
                     providers: providers,
                     activeProviderId: activeProviderId,

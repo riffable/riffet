@@ -72,6 +72,71 @@ struct DirectoryChoices {
     let openFavorite: (String) -> Void
 }
 
+/// Both choices share the same label and can shrink together in a narrow window.
+private struct HomePickerLabel: View {
+    let text: String
+    let symbol: String
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: Space.xs + Space.xxs) {
+            Image(icon: symbol).font(RiffetFont.body).foregroundStyle(palette.fg3)
+            Text(verbatim: text).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).lineLimit(1)
+        }
+    }
+}
+
+/// The same linked servers are available to new conversations and search.
+struct ServerPicker: View {
+    let options: [HomeServerOption]
+    let selected: String
+    var includesAll = false
+    var manageLinks: (() -> Void)?
+    let choose: (String) -> Void
+    @State private var anchor = MenuAnchor()
+    @State private var open = false
+
+    private var entries: [NativeMenuEntry] {
+        var result: [NativeMenuEntry] = []
+        if includesAll {
+            result.append(.item(String(localized: "全部服务器"), checked: selected == "all") { choose("all") })
+            result.append(.separator)
+        } else {
+            result.append(.header(String(localized: "在哪台服务器新建？")))
+        }
+        for item in options {
+            let status = item.reason.map(MenuItemStatus.unavailable) ?? .available
+            result.append(.item(item.name, subtitle: item.subtitle, status: status,
+                                checked: item.id == selected, enabled: item.usable || includesAll) { choose(item.id) })
+        }
+        if let manageLinks {
+            result.append(.separator)
+            result.append(.item(String(localized: "管理互联…"), symbol: "link", action: manageLinks))
+        }
+        return result
+    }
+
+    var body: some View {
+        let current = options.first { $0.id == selected }
+        let title = current?.name ?? String(localized: "全部服务器")
+        let symbol = current?.usable == false ? "exclamationmark.triangle" : current?.isSelf == true ? "laptopcomputer" : "server.rack"
+        if includesAll {
+            NativeChipMenu(text: title, symbol: symbol) { entries }
+        } else {
+            Button {
+                open = true
+                defer { open = false }
+                anchor.popUp(entries: entries)
+            } label: {
+                HomePickerLabel(text: title, symbol: symbol)
+            }
+            .buttonStyle(ChipButtonStyle(active: open, height: Space.xl + Space.xs))
+            .background(MenuAnchorView(anchor: anchor))
+            .accessibilityHint(Text(current?.reason ?? ""))
+        }
+    }
+}
+
 /// The directory chip above the new-session composer; opens an anchored surface whose project rows
 /// fold their worktrees inline instead of flooding the top-level list.
 struct DirectoryMenu: View {
@@ -81,14 +146,13 @@ struct DirectoryMenu: View {
     var body: some View {
         let selected = choices.selected
         Button { open.toggle() } label: {
-            ChipLabel(
+            HomePickerLabel(
                 text: selected.map { $0.worktree?.branch ?? $0.name }
                     ?? (choices.allowsProjectless ? String(localized: "未关联项目") : String(localized: "选择项目")),
                 symbol: selected?.worktree == nil ? "folder" : "arrow.triangle.branch"
             )
         }
-        .buttonStyle(ChipButtonStyle(active: open))
-        .fixedSize()
+        .buttonStyle(ChipButtonStyle(active: open, height: Space.xl + Space.xs))
         .tip(selected?.cwd ?? String(localized: "选择项目"))
         .stylePopover(isPresented: $open, arrowEdge: .bottom) {
             DirectoryMenuPanel(choices: choices, dismiss: { open = false })
@@ -508,10 +572,15 @@ func abbreviateHome(_ path: String, home: String = NSHomeDirectory()) -> String 
 /// system open panel cannot see.
 struct DirectoryBrowser: View {
     let workbench: Workbench
+    var serverId: String = ""
     let choose: (String) -> Void
+    private var api: RiffetApi? { workbench.host.api?.forServer(serverId: serverId) }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
     @State private var result: BrowseResult?
+    @State private var requestedPath: String?
+    @State private var browseRequest = 0
+    @State private var loading = true
     @State private var showHidden = false
     @State private var error: String?
     @State private var favorites = FolderFavoritesModel()
@@ -520,13 +589,16 @@ struct DirectoryBrowser: View {
         SheetScaffold(
             "选择目录",
             surface: .flush,
-            primary: SheetAction("在此新建会话", isEnabled: result != nil) {
+            primary: SheetAction("在此新建会话", isEnabled: result != nil && !loading) {
                 if let path = result?.path { choose(path) }
                 dismiss()
             }
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
+                    if !serverId.isEmpty, let server = workbench.servers.first(where: { $0.id == serverId }) {
+                        Label(server.name, icon: "server.rack").lineLimit(1)
+                    }
                     Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
                     Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
                     Spacer()
@@ -576,9 +648,18 @@ struct DirectoryBrowser: View {
                 if let error { Text(error).foregroundStyle(palette.danger).font(RiffetFont.caption).padding(Space.sm) }
             }
         }
-        .task {
-            load(nil)
-            await favorites.load(workbench.host.api)
+        .task { await favorites.load(api) }
+        .task(id: browseRequest) {
+            do {
+                let next = try await api?.browse(path: requestedPath)
+                try Task.checkCancellation()
+                result = next
+                error = nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.error = error.riffetMessage
+            }
+            loading = false
         }
     }
 
@@ -590,13 +671,144 @@ struct DirectoryBrowser: View {
     }
 
     private func load(_ path: String?) {
-        Task {
-            do {
-                result = try await workbench.host.api?.browse(path: path)
-                error = nil
-            } catch {
-                self.error = error.riffetMessage
+        guard !loading || requestedPath != path else { return }
+        loading = true
+        requestedPath = path
+        browseRequest += 1
+    }
+}
+
+/// The server and directory are selected together. A peer without projects becomes
+/// the target once the user confirms a directory on that peer.
+struct HomeDirectoryPicker: View {
+    let workbench: Workbench
+    let serverId: String
+    let taskProject: Project?
+    let setup: Bool
+    let available: Bool
+    @Binding var error: String?
+    private var targetAPI: RiffetApi? { workbench.host.api?.forServer(serverId: serverId) }
+    @State private var isolating = false
+    @State private var worktreeSource: Project?
+    @State private var worktreeName = ""
+    @State private var browsing: String?
+    /// The host's favorite folders, offered in the directory menu; kept by the workbench.
+    private var favorites: FolderFavoritesModel { serverId.isEmpty ? workbench.pageModels.homeFavorites : remoteFavorites }
+    @State private var remoteFavorites = FolderFavoritesModel()
+    private var taskGit: GitStatusModel? { taskProject.map { GitStatusModel.model(for: $0.id) } }
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            serverPicker
+            if !setup {
+                DirectoryMenu(choices: directoryChoices(taskProject))
+                    .disabled(workbench.creatingHomeSession || !available)
             }
         }
+            .sheet(isPresented: Binding(get: { browsing != nil }, set: { if !$0 { browsing = nil } })) {
+                if let target = browsing {
+                    DirectoryBrowser(workbench: workbench, serverId: target) { path in
+                        Task { await openDirectory(path, on: target) }
+                    }
+                }
+            }
+            .task { await favorites.load(targetAPI, maxAge: 10) }
+            .task(id: taskProject?.id) { await taskGit?.load(workbench.host.api, maxAge: 10) }
+            // Read again after the browser closes: it is where favorites are made.
+            .onChange(of: browsing) { _, open in if open == nil { Task { await favorites.load(targetAPI) } } }
+            .promptSheet(
+                "新建 Worktree", isPresented: Binding(get: { worktreeSource != nil }, set: { if !$0 { worktreeSource = nil } }), text: $worktreeName, placeholder: "留空自动生成",
+                action: SheetAction("创建") {
+                    let name = worktreeName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let source = worktreeSource { Task { await isolate(project: source, name: name.isEmpty ? nil : name) } }
+                    worktreeSource = nil
+                },
+                onCancel: { worktreeSource = nil }
+            )
     }
+
+    private func chooseProject(_ id: String?) {
+        workbench.selectHomeProject(id)
+    }
+    /// The project menu's data and actions, for the chip above the composer.
+    private func directoryChoices(_ project: Project?) -> DirectoryChoices {
+        let projects = workbench.projectsByRecentUse.filter { workbench.serverOf($0.id) == serverId }
+        let projectPaths = Set(projects.map(\.cwd))
+        return DirectoryChoices(
+            projects: projects, serverOf: { [workbench] id in workbench.serverOf(id) }, selected: taskProject,
+            allowsProjectless: serverId.isEmpty && workbench.supportsProjectlessTasks,
+            allowsWorktree: taskGit?.status != nil && taskGit?.error == nil, isolating: isolating,
+            favorites: favorites.byRecentUse.filter { !projectPaths.contains($0.path) },
+            select: chooseProject, isolate: {
+                guard !isolating else { return }
+                worktreeName = ""
+                worktreeSource = project
+            }, chooseOther: chooseDirectory,
+            openFavorite: openFavorite
+        )
+    }
+
+    @ViewBuilder private var serverPicker: some View {
+        if !workbench.serverOptions.isEmpty {
+            ServerPicker(options: workbench.serverOptions, selected: serverId, manageLinks: WebHandoff.isAvailable(workbench) ? {
+                WebHandoff.open(.settings(section: "links"), in: workbench)
+            } : nil) { target in
+                guard target != serverId else { return }
+                if let recent = workbench.projectsByRecentUse.first(where: { workbench.serverOf($0.id) == target }) {
+                    chooseProject(recent.id)
+                } else if target.isEmpty && workbench.supportsProjectlessTasks {
+                    chooseProject(nil)
+                } else {
+                    browse(target)
+                }
+            }
+            .disabled(workbench.creatingHomeSession)
+        }
+    }
+
+    private func chooseDirectory() { browse(serverId) }
+
+    private func browse(_ target: String) {
+        if target.isEmpty && workbench.local {
+            Task {
+                guard let url = await DirectoryPanel.choose(prompt: String(localized: "在此新建会话")) else { return }
+                await openDirectory(url.path, on: target)
+            }
+        } else {
+            browsing = target
+        }
+    }
+
+    private func openDirectory(_ path: String, on target: String) async {
+        do {
+            let opened = try await workbench.openDirectory(path, serverId: target)
+            chooseProject(opened.id)
+        } catch is CancellationError {
+            return
+        } catch { self.error = error.riffetMessage }
+    }
+
+    private func openFavorite(_ path: String) {
+        Task {
+            await openDirectory(path, on: serverId)
+            await favorites.load(targetAPI)
+        }
+    }
+
+    /// Cuts a fresh worktree of the project and moves the new conversation into it.
+    private func isolate(project: Project, name: String?) async {
+        guard !isolating, !project.isTaskWorkspace, workbench.serverOf(project.id) == serverId else { return }
+        let intent = workbench.navigationIntent
+        isolating = true
+        defer { isolating = false }
+        do {
+            let created = try await workbench.listStore.createWorktreeProject(projectId: project.id, name: name)
+            guard intent == workbench.navigationIntent else { return }
+            chooseProject(created.id)
+            error = nil
+        } catch {
+            self.error = String(localized: "无法创建 Worktree：\(error.riffetMessage)")
+        }
+    }
+
 }

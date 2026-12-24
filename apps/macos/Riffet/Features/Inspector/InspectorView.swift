@@ -1,7 +1,13 @@
 import SwiftUI
 import RiffetKit
 
+struct UnsavedFilePreference: SwiftUI.PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 struct InspectorView: View {
+    @State private var unsavedFile = false
     private struct ProcessesTarget: Identifiable {
         let id: String
         let title: String
@@ -119,6 +125,7 @@ struct InspectorView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.conversationProjectId, project?.id)
         }
+        .onPreferenceChange(UnsavedFilePreference.self) { unsavedFile = $0 }
         .task(id: project?.id) { if let project { await dock.refresh(projectId: project.id) } }
         // A shell that ended on its own leaves its tab.
         .onChange(of: workbench.inspector.tabs.compactMap(\.terminalId).filter { dock.existingController(for: $0)?.exited == true }) { _, ended in
@@ -171,6 +178,8 @@ struct InspectorView: View {
     /// Closing a plain shell's tab ends the shell, after asking once when a command runs in it; any
     /// other tab only leaves the panel.
     private func close(_ tab: InspectorTab, shown: [InspectorTab]) {
+        if tab == .files, unsavedFile,
+           !DrawnDialog.confirm(String(localized: "放弃未保存的修改？"), action: String(localized: "放弃修改"), kind: .danger) { return }
         dock.close(tab, projectId: project?.id ?? workbench.inspectorKey, panelKey: workbench.inspectorKey, among: shown)
     }
 

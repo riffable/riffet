@@ -232,6 +232,7 @@ data class NativeBackendProfileSettings(
     val modelSource: String? = null,
     /** Wire API a custom provider speaks; absent keeps the backend's own default. */
     val apiProtocol: String? = null,
+    val secretHint: String? = null,
 )
 
 /**
@@ -390,9 +391,13 @@ data class NativeSlashItem(
     val path: String? = null,
     val result: String? = null,
     val goal: NativeSlashGoal? = null,
+    val autoCompact: NativeSlashAutoCompact? = null,
 ) {
     val isSkill: Boolean get() = kind == "skill"
 }
+
+@Serializable
+data class NativeSlashAutoCompact(val minTokens: Int)
 
 /** `GET /api/backends/:id/slash`: built-in commands plus the skills the backend discovers. */
 @Serializable

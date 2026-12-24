@@ -1306,10 +1306,10 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         case let .openImage(item):
             ImageViewer.shared.show(item)
         case let .previewAttachment(id, name):
-            AttachmentPreview.present(id: id, name: name)
+            AttachmentPreview.present(id: id, name: name, projectId: feed?.projectId)
         case let .downloadAttachment(id, name):
-            Task {
-                if let error = await ProjectDownloads.saveAttachment(id: id, name: name) {
+            Task { [projectId = feed?.projectId] in
+                if let error = await ProjectDownloads.saveAttachment(id: id, name: name, projectId: projectId) {
                     DrawnDialog.notice(String(localized: "无法下载附件"), message: error)
                 }
             }

@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 import RiffetKit
 
 /// The project's files: a paged directory list, search by name or content, and a preview that
@@ -86,7 +85,7 @@ struct FilesPanel: View {
             if let target = workbench.previewTarget, Date.now.timeIntervalSince(target.at) < 3 { consume(target) }
             if favorites.projectId != project.id { favorites = FolderFavoritesModel(projectId: project.id) }
             await load()
-            await favorites.load(workbench.host.api)
+            await favorites.load(workbench.host.api?.forServer(serverId: workbench.serverOf(project.id)))
         }
         .onChange(of: path) { _, _ in Task { await load() } }
         .onChange(of: allowOutside) { _, enabled in
@@ -101,6 +100,7 @@ struct FilesPanel: View {
             discards += 1
             action?()
         }
+        .preference(key: UnsavedFilePreference.self, value: unsaved)
         .onAppear { consume(workbench.previewTarget) }
         .onChange(of: workbench.previewTarget) { _, target in consume(target) }
     }
@@ -206,7 +206,7 @@ struct FilesPanel: View {
                     Text(project.cwd).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head).textSelection(.enabled)
                     Spacer(minLength: 0)
                     CopyButton(text: project.cwd, help: String(localized: "复制路径"))
-                    if workbench.local {
+                    if workbench.isOnThisMac(project.id) {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.cwd)]) } label: { Image(icon: "folder") }
                             .buttonStyle(IconButtonStyle()).tip("在 Finder 中显示")
                     }
@@ -228,7 +228,7 @@ struct FilesPanel: View {
                 }
                 if searchOpen { searchField } else { breadcrumb }
                 if !outside {
-                    Button { withAnimation(Motion.standard) { searchOpen.toggle() } } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(.riffet(size: S(12))) }
+                    Button { searchOpen.toggle() } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle(active: searchOpen))
                         .tip(searchOpen ? "返回文件列表" : "搜索文件")
                 }
@@ -338,7 +338,7 @@ struct FilesPanel: View {
                     if found?.isEmpty == true { empty(String(localized: "没有找到匹配的文件")) }
                 } else {
                     ForEach(Array((hits ?? []).enumerated()), id: \.offset) { _, hit in
-                        SearchHitResult(hit: hit, onOpen: { open(hit.path, line: Int(hit.line)) }, onReference: { workbench.addReference(path: hit.path, line: Int(hit.line)) }, onEditor: workbench.local ? { FileOpener.open(path: hit.path, line: Int(hit.line), projectId: project.id, workbench: workbench) } : nil)
+                        SearchHitResult(hit: hit, onOpen: { open(hit.path, line: Int(hit.line)) }, onReference: { workbench.addReference(path: hit.path, line: Int(hit.line)) }, onEditor: workbench.isOnThisMac(project.id) ? { FileOpener.open(path: hit.path, line: Int(hit.line), projectId: project.id, workbench: workbench) } : nil)
                     }
                     if hits?.isEmpty == true { empty(String(localized: "没有找到匹配的内容")) }
                 }
@@ -411,7 +411,7 @@ struct FilesPanel: View {
             Button(favorites.favorite(at: file) == nil ? "收藏文件夹" : "取消收藏") { Task { await favorites.toggle(file) } }
             Button("下载为 ZIP") { Task { notice = await ProjectDownloads.saveFolder(projectId: project.id, path: file, projectName: project.name) } }
         }
-        if workbench.local {
+        if workbench.isOnThisMac(project.id) {
             if kind == .file || !absolute {
                 Divider()
                 Button("在编辑器中打开") { FileOpener.open(path: file, line: nil, projectId: project.id, workbench: workbench) }
@@ -698,8 +698,10 @@ struct FilePreviewPage: View {
     @State private var saving = false
     /// The file changed on disk under the edits: the preview now holds the disk version, the draft is still the user's.
     @State private var conflict = false
+    @State private var confirmUseDisk = false
     @State private var confirmEndEditing = false
     @State private var pluginFileViewId: String?
+    @State private var historyPath: String?
 
     /// Documents the system previews natively; the server's pages cover the rest.
     private var systemPreviewed: Bool { ["pdf", "document", "presentation", "spreadsheet"].contains(preview?.render?.kind ?? "") }
@@ -735,7 +737,7 @@ struct FilePreviewPage: View {
         var entries: [NativeMenuEntry] = []
         let fileViews = FilePluginSlot.availableViews(for: effectivePath, in: workbench, project: project)
         entries.append(contentsOf: FilePluginSlot.menuEntries(views: fileViews, selectedViewId: pluginFileViewId) { pluginFileViewId = $0 })
-        if workbench.local, preview != nil, error == nil {
+        if workbench.isOnThisMac(project.id), preview != nil, error == nil {
             let targetPath: String = if effectivePath == "~" || effectivePath.hasPrefix("~/") {
                 (effectivePath as NSString).expandingTildeInPath
             } else if effectivePath.hasPrefix("/") {
@@ -746,6 +748,9 @@ struct FilePreviewPage: View {
             entries.append(.item(String(localized: "在 Finder 中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: targetPath)])
             })
+        }
+        if !outside, !editing {
+            entries.append(.item(String(localized: "文件历史")) { historyPath = effectivePath })
         }
         if preview?.binary == false, error == nil { entries.append(.item(String(localized: "复制文件内容")) { Task { await copyContent() } }) }
         if !entries.isEmpty { entries.append(.separator) }
@@ -760,7 +765,10 @@ struct FilePreviewPage: View {
         VStack(spacing: 0) {
             DetailHeader(title: (filePanelPath(effectivePath) as NSString).lastPathComponent, subtitle: filePanelParent(effectivePath), back: returnToList) {
                 if canRender, preview?.binary == false, !editing {
-                    Button { htmlRendered.toggle() } label: { Image(icon: htmlRendered ? "chevron.left.forwardslash.chevron.right" : "eye").font(.riffet(size: S(12))) }
+                    Button {
+                        if htmlRendered, let sitePage { loadSource(sitePage) }
+                        else { htmlRendered.toggle() }
+                    } label: { Image(icon: htmlRendered ? "chevron.left.forwardslash.chevron.right" : "eye").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
                         .tip(htmlRendered ? "显示源码" : "渲染预览")
                 }
@@ -768,7 +776,7 @@ struct FilePreviewPage: View {
                     Button("保存") { Task { await save() } }
                         .buttonStyle(ChipButtonStyle())
                         .keyboardShortcut("s")
-                        .disabled(saving)
+                        .disabled(saving || conflict)
                 }
                 if canEdit || editing {
                     Button { toggleEditing() } label: { Image(icon: "pencil").font(RiffetFont.caption) }
@@ -782,7 +790,7 @@ struct FilePreviewPage: View {
                     Button { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: effectivePath) } } label: { Image(icon: "arrow.down.circle").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
                         .tip("下载")
-                    if workbench.local {
+                    if workbench.isOnThisMac(project.id) {
                         Button { FileOpener.open(path: effectivePath, line: target?.0, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
                             .buttonStyle(IconButtonStyle())
                             .tip("在编辑器中打开")
@@ -794,12 +802,20 @@ struct FilePreviewPage: View {
                 .buttonStyle(IconButtonStyle())
             }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .sheet(isPresented: Binding(get: { historyPath != nil }, set: { if !$0 { historyPath = nil } })) {
+                    SheetScaffold(Text("文件历史"), detail: historyPath.map { Text(verbatim: $0) }, width: .content,
+                                  surface: .flush, primary: SheetAction("关闭") { historyPath = nil }, cancelTitle: nil) {
+                        ProjectFileHistory(workbench: workbench, projectId: project.id, visible: true, revision: reload,
+                                           filter: $historyPath, standalone: true) { _ in reload += 1 }
+                            .frame(minHeight: 300, idealHeight: 560)
+                    }
+                }
             if conflict {
                 HStack(spacing: Space.sm) {
                     Text("文件已在别处改动").font(RiffetFont.caption).foregroundStyle(palette.warning)
                     Spacer(minLength: Space.sm)
-                    Button("用磁盘上的版本") { useDisk() }.buttonStyle(ChipButtonStyle()).disabled(saving)
-                    Button("覆盖保存") { Task { await save() } }.buttonStyle(ChipButtonStyle()).disabled(saving)
+                    Button("用磁盘上的版本") { confirmUseDisk = true }.buttonStyle(ChipButtonStyle()).disabled(saving)
+                    Button("覆盖保存") { Task { await save(overwrite: true) } }.buttonStyle(ChipButtonStyle()).disabled(saving)
                 }
                 .padding(.horizontal, Space.md)
                 .padding(.vertical, Space.xs)
@@ -821,6 +837,7 @@ struct FilePreviewPage: View {
         .onChange(of: path) { _, _ in sitePage = nil; pluginFileViewId = nil }
         .onChange(of: isDirty) { _, value in unsaved = value }
         .onChange(of: discards) { _, _ in if editing { endEditing() } }
+        .discardConfirmation(isPresented: $confirmUseDisk) { useDisk() }
         .discardConfirmation(isPresented: $confirmEndEditing) { endEditing() }
         .onDisappear { navigation?.cancel(); unsaved = false }
         .task(id: "\(path)|\(reload)|\(allowOutside)") {
@@ -829,10 +846,10 @@ struct FilePreviewPage: View {
             let key = "\(project.id)\u{1}\(path)" as NSString
             if !outside, reload == 0, preview == nil, let cached = Self.recent.object(forKey: key) { preview = cached }
             do {
-                let next = try await workbench.host.api?.preview(projectId: project.id, path: path)
+                let next = try await workbench.host.api?.preview(projectId: project.id, path: preview?.path ?? path)
                 guard !Task.isCancelled else { return }
                 if let next {
-                    if !isFilePanelAbsolute(next.path) { Self.recent.setObject(next, forKey: key) }
+                    if !isFilePanelAbsolute(next.path), next.path == path { Self.recent.setObject(next, forKey: key) }
                     // While editing, the preview stays the version the edits started from: it names the save's expected hash.
                     if !editing, preview?.hash_ != next.hash_ || preview?.path != next.path || preview?.truncated != next.truncated { preview = next }
                     if !next.binary || next.image != nil { onShown?(next.path) }
@@ -862,9 +879,15 @@ struct FilePreviewPage: View {
                         .padding(Space.md)
                 }
             } else if isHTML, htmlRendered, !preview.binary {
-                HtmlSitePreview(projectId: project.id, entry: preview.path, version: preview.hash_, reload: reload) { page in
+                let serverId = workbench.serverOf(project.id)
+                HtmlSitePreview(projectId: project.id, file: preview, serverId: serverId, reload: reload, failed: { message in
+                    htmlRendered = false
+                    notice = message
+                }) { page in
                     sitePage = page == preview.path ? nil : page
+                    notice = nil
                 }
+                .id("\(project.id)|\(serverId)|\(preview.path)|\(preview.hash_)")
             } else if canRender, htmlRendered,
                       let raw = ProjectDownloads.rawURL(projectId: project.id, path: preview.path),
                       let url = FilePreviewTheme(palette: palette, dark: colorScheme == .dark).url(raw) {
@@ -914,13 +937,13 @@ struct FilePreviewPage: View {
         notice = nil
     }
 
-    private func save() async {
-        guard let api = workbench.host.api, let current = preview, editing, !saving else { return }
+    private func save(overwrite: Bool = false) async {
+        guard overwrite == conflict, let api = workbench.host.api, let current = preview, editing, !saving else { return }
         saving = true
         defer { saving = false }
         notice = nil
         let text = draft
-        let key = "\(project.id)\u{1}\(path)" as NSString
+        let key = "\(project.id)\u{1}\(current.path)" as NSString
         do {
             _ = try await api.saveFile(projectId: project.id, path: current.path, content: text, expectedHash: current.hash_)
             let saved = try await api.preview(projectId: project.id, path: current.path)
@@ -971,144 +994,29 @@ struct FilePreviewPage: View {
         }
     }
 
+    private func loadSource(_ page: String) {
+        navigation?.cancel()
+        navigation = Task {
+            do {
+                guard let next = try await workbench.host.api?.preview(projectId: project.id, path: page),
+                      !Task.isCancelled, effectivePath == page, !editing else { return }
+                preview = next
+                sitePage = nil
+                htmlRendered = false
+                notice = nil
+            } catch {
+                if !Task.isCancelled { notice = error.riffetMessage }
+            }
+        }
+    }
+
     private func copyContent() async {
         guard let preview else { return }
-        if !preview.truncated { copyToPasteboard(preview.content); return }
+        if !preview.truncated, effectivePath == preview.path { copyToPasteboard(preview.content); return }
         do {
             copyToPasteboard(try await ProjectDownloads.text(projectId: project.id, path: effectivePath))
         } catch {
             notice = error.riffetMessage
-        }
-    }
-}
-
-/// An HTML file rendered as its own document: no shared storage, cookies or app bridge, so a
-/// generated page's scripts cannot reach the workbench (the server also sends a sandbox CSP).
-/// `samePage` is used by interactive visualizations to keep links and script navigation in the
-/// document that was explicitly opened by the user.
-struct SandboxedPage: NSViewRepresentable {
-    let request: URLRequest
-    var navigation: Navigation = .allow
-    var onLoadingChange: ((Bool) -> Void)? = nil
-    var onFailure: ((String) -> Void)? = nil
-    var onUnsupportedContent: (() -> Void)? = nil
-
-    enum Navigation: Equatable {
-        case allow
-        case samePage
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    func makeNSView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        _ = context.coordinator.configure(request: request, navigation: navigation, onLoadingChange: onLoadingChange, onFailure: onFailure, onUnsupportedContent: onUnsupportedContent)
-        view.navigationDelegate = context.coordinator
-        view.load(request)
-        return view
-    }
-
-    func updateNSView(_ view: WKWebView, context: Context) {
-        if context.coordinator.configure(request: request, navigation: navigation, onLoadingChange: onLoadingChange, onFailure: onFailure, onUnsupportedContent: onUnsupportedContent) {
-            view.load(request)
-        }
-    }
-
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        private var initialURL: URL?
-        private var navigation: Navigation = .allow
-        private var initialRequestAllowed = false
-        private var onLoadingChange: ((Bool) -> Void)?
-        private var onFailure: ((String) -> Void)?
-        private var onUnsupportedContent: (() -> Void)?
-
-        @discardableResult
-        func configure(request: URLRequest, navigation: Navigation, onLoadingChange: ((Bool) -> Void)?, onFailure: ((String) -> Void)?, onUnsupportedContent: (() -> Void)? = nil) -> Bool {
-            let requestChanged = initialURL != request.url
-            if requestChanged {
-                initialURL = request.url
-                initialRequestAllowed = false
-            }
-            self.navigation = navigation
-            self.onLoadingChange = onLoadingChange
-            self.onFailure = onFailure
-            self.onUnsupportedContent = onUnsupportedContent
-            return requestChanged
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            guard navigation == .samePage else { decisionHandler(.allow); return }
-            if action.targetFrame?.isMainFrame == false,
-               let target = action.request.url,
-               ["about:blank", "about:srcdoc"].contains(target.absoluteString) {
-                decisionHandler(.allow)
-                return
-            }
-            guard action.targetFrame?.isMainFrame == true, let target = action.request.url, let initialURL else {
-                decisionHandler(.cancel)
-                return
-            }
-            if !initialRequestAllowed, Self.samePage(target, initialURL) {
-                initialRequestAllowed = true
-                decisionHandler(.allow)
-            } else {
-                decisionHandler(Self.samePage(target, initialURL) ? .allow : .cancel)
-            }
-        }
-
-        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
-            if navigation == .samePage, response.isForMainFrame,
-               let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
-                onLoadingChange?(false)
-                onFailure?(String(localized: "预览加载失败（HTTP \(http.statusCode)）"))
-                decisionHandler(.cancel)
-                return
-            }
-            if response.isForMainFrame, let onUnsupportedContent,
-               !["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "") {
-                onUnsupportedContent()
-                decisionHandler(.cancel)
-                return
-            }
-            decisionHandler(.allow)
-        }
-
-        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-            onLoadingChange?(true)
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            onLoadingChange?(false)
-        }
-
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            fail(error)
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            fail(error)
-        }
-
-        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            // Never create a second web view, even for a link with target="_blank".
-            nil
-        }
-
-        private func fail(_ error: Error) {
-            if (error as NSError).code == NSURLErrorCancelled { return }
-            onLoadingChange?(false)
-            onFailure?(error.localizedDescription)
-        }
-
-        private static func samePage(_ lhs: URL, _ rhs: URL) -> Bool {
-            func withoutFragment(_ url: URL) -> URL? {
-                guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
-                components.fragment = nil
-                return components.url
-            }
-            return withoutFragment(lhs) == withoutFragment(rhs)
         }
     }
 }

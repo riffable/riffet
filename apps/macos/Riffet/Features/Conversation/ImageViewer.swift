@@ -1,4 +1,5 @@
 import AppKit
+import VisionKit
 import QuartzCore
 import SwiftUI
 
@@ -280,6 +281,7 @@ private struct ZoomableImage: NSViewRepresentable {
         guard let imageView = context.coordinator.imageView else { return }
         let first = imageView.image == nil
         let size = imageView.image?.size
+        let changed = imageView.image !== item.image
         imageView.image = item.image
         // A sharper copy of the same picture replaces the first one without moving it.
         if first || size == nil {
@@ -289,12 +291,17 @@ private struct ZoomableImage: NSViewRepresentable {
             imageView.frame = NSRect(origin: .zero, size: item.image.size)
             scroll.magnification = magnification * size.width / max(item.image.size.width, 1)
         }
+        if closing { context.coordinator.stopAnalysis() }
+        else if changed { context.coordinator.analyze(item.image, in: imageView) }
         canvas.configure(item: item, closing: closing, close: close, didClose: didClose)
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
-    static func dismantleNSView(_ canvas: Canvas, coordinator: Coordinator) { canvas.cancel() }
+    static func dismantleNSView(_ canvas: Canvas, coordinator: Coordinator) {
+        coordinator.stopAnalysis()
+        canvas.cancel()
+    }
 
     /// Only the image's native layers animate. The transcript and its layout remain still while
     /// a clipped copy travels from the thumbnail to the fitted image (and back from a live zoom).
@@ -509,6 +516,34 @@ private struct ZoomableImage: NSViewRepresentable {
     @MainActor
     final class Coordinator {
         weak var imageView: NSImageView?
+        private var analysisTask: Task<Void, Never>?
+        private var overlay: ImageAnalysisOverlayView?
+
+        func stopAnalysis() {
+            analysisTask?.cancel()
+            analysisTask = nil
+            overlay?.removeFromSuperview()
+            overlay = nil
+        }
+
+        /// A thumbnail can be replaced while VisionKit is working. Only the displayed image
+        /// owns a selection overlay, inside the same zooming document as its pixels.
+        func analyze(_ image: NSImage, in view: NSImageView) {
+            stopAnalysis()
+            guard ImageAnalyzer.isSupported else { return }
+            analysisTask = Task { [weak self, weak view] in
+                guard let result = try? await ImageAnalyzer().analyze(image, orientation: .up, configuration: .init([.text])),
+                      !Task.isCancelled, let self, let view, view.image === image, result.hasResults(for: .text) else { return }
+                let overlay = ImageAnalysisOverlayView(frame: view.bounds)
+                overlay.autoresizingMask = [.width, .height]
+                overlay.trackingImageView = view
+                overlay.preferredInteractionTypes = .textSelection
+                overlay.analysis = result
+                view.addSubview(overlay)
+                self.overlay = overlay
+            }
+        }
+
         private var fitted: CGFloat = 1
         nonisolated(unsafe) private var observer: NSObjectProtocol?
         /// On screen; the layer sits inside the magnification, so its radius is divided by it.

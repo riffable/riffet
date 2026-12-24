@@ -2,64 +2,87 @@ import AppKit
 import SwiftUI
 import RiffetKit
 
-/// The sidebar's destinations by the ids `AppSettings.sidebarPinned` stores (`SIDEBAR_DESTINATIONS` in
-/// `packages/contracts/src/settings.ts`). Ids this Mac does not offer keep their places and are skipped.
-extension WorkbenchPage {
-    /// The pages this Mac offers, in the catalog's order.
-    static let destinations: [WorkbenchPage] = [.tasks, .marks, .plugins, .extensions, .stats, .activity]
+/// Use the server's ids for both native and Web rows. Only the destination knows
+/// that the native page named .tasks is actually the automations page.
+enum SidebarDestination: Hashable {
+    case native(WorkbenchPage)
+    case board
+    case council
 
-    private static let defaultPinned = ["tasks", "automations"]
-
-    /// The stored id: 自动化 is `automations` on every client.
-    var destinationId: String { self == .tasks ? "automations" : rawValue }
-
-    private static func page(forId id: String) -> WorkbenchPage? { destinations.first { $0.destinationId == id } }
-
-    /// The pinned rows in the saved order, and the 更多 menu's pages in the catalog's.
-    static func split(saved: [String]?) -> (pinned: [WorkbenchPage], more: [WorkbenchPage]) {
-        let pinned = (saved ?? defaultPinned).compactMap(page(forId:))
-        return (pinned, destinations.filter { !pinned.contains($0) })
+    var destinationId: String {
+        switch self {
+        case .native(let page): page == .tasks ? "automations" : page.rawValue
+        case .board: "tasks"
+        case .council: "council"
+        }
     }
 
-    /// [saved] with [page] pinned last or unpinned; ids this Mac does not offer keep their places.
-    static func toggled(saved: [String]?, page: WorkbenchPage, pinned: Bool) -> [String] {
-        let rest = (saved ?? defaultPinned).filter { $0 != page.destinationId }
+    var title: String {
+        switch self {
+        case .native(let page): page.title
+        case .board: String(localized: "任务看板")
+        case .council: String(localized: "模型协作")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .native(let page): page.symbol
+        case .board: "checklist"
+        case .council: "bubble.left.and.bubble.right"
+        }
+    }
+
+    var webPage: WebPage? {
+        switch self {
+        case .native: nil
+        case .board: .tasks
+        case .council: .council
+        }
+    }
+}
+
+extension WorkbenchPage {
+    static let destinations: [WorkbenchPage] = [.tasks, .marks, .plugins, .extensions, .stats, .activity]
+}
+
+struct SidebarDestinations {
+    let pinned: [SidebarDestination]
+    let more: [SidebarDestination]
+    private let saved: [String]
+
+    init(saved: [String]?, web: Bool, board: Bool) {
+        var pages: [SidebarDestination] = []
+        if web && board { pages.append(.board) }
+        for page in WorkbenchPage.destinations {
+            pages.append(.native(page))
+            if web && page == .tasks { pages.append(.council) }
+        }
+        let ids = saved ?? ["collaborations", "tasks", "plugins"]
+        self.saved = ids
+        pinned = ids.compactMap { id in pages.first { $0.destinationId == id } }
+        more = pages.filter { !ids.contains($0.destinationId) }
+    }
+
+    func toggled(_ page: SidebarDestination, pinned: Bool) -> [String] {
+        let rest = saved.filter { $0 != page.destinationId }
         return pinned ? rest + [page.destinationId] : rest
     }
 
-    /// [saved] with the pinned pages in the order of [shown] (destination ids); ids this Mac does not offer keep their places.
-    static func reordered(saved: [String]?, shown: [String]) -> [String] {
-        var queue = shown
-        return (saved ?? defaultPinned).map { page(forId: $0) != nil && !queue.isEmpty ? queue.removeFirst() : $0 }
+    /// An unsupported id still occupies its original slot in the shared preference.
+    func reordered(_ shown: [String]) -> [String] {
+        let visible = Set(pinned.map(\.destinationId))
+        guard Set(shown) == visible, shown.count == pinned.count else { return saved }
+        var order = shown.makeIterator()
+        return saved.map { visible.contains($0) ? order.next() ?? $0 : $0 }
     }
-}
-
-/// A sidebar destination the Mac has no page for: its row opens the Web. Its id is the one
-/// `AppSettings.sidebarPinned` stores, so a row the reader pinned in the Web stays a row here.
-/// 任务看板 is not here: the Web hides it for a server without work items, which the Mac does not
-/// read, so it is offered in the command palette only.
-enum WebSidebarPage: String, CaseIterable {
-    case council
-
-    var title: String { String(localized: "模型协作") }
-    var symbol: String { "bubble.left.and.bubble.right" }
-    var webPage: WebPage { .council }
 }
 
 extension Workbench {
-    /// The Web-only destinations, pinned as rows or under 更多 as the saved list says; none while no server is connected.
-    var webSidebarDestinations: (pinned: [WebSidebarPage], more: [WebSidebarPage]) {
-        guard WebHandoff.isAvailable(self) else { return ([], []) }
-        let saved = settings?.sidebarPinned ?? ["tasks", "automations"]
-        let pinned = saved.compactMap { id in WebSidebarPage(rawValue: id) }
-        return (pinned, WebSidebarPage.allCases.filter { !pinned.contains($0) })
-    }
-
-    /// [page]'s sidebar row is the open one.
     func shows(_ page: WorkbenchPage) -> Bool { self.page == page }
 
-    var sidebarDestinations: (pinned: [WorkbenchPage], more: [WorkbenchPage]) {
-        WorkbenchPage.split(saved: settings?.sidebarPinned)
+    func sidebarDestinations(pending: [String]? = nil) -> SidebarDestinations {
+        SidebarDestinations(saved: pending ?? settings?.sidebarPinned, web: WebHandoff.isAvailable(self), board: hasTaskBoard)
     }
 
     /// The 更多 row's menu: the unpinned pages, then 自定义侧栏. The chosen action runs after the menu closes.
@@ -67,18 +90,14 @@ extension Workbench {
         let menu = NSMenu()
         menu.autoenablesItems = false
         var chosen: (() -> Void)?
-        for page in sidebarDestinations.more {
-            let item = MenuAction.item(page.title, symbol: page.symbol) { chosen = { self.show(page) } }
-            item.state = self.shows(page) ? .on : .off
-            menu.addItem(item)
-        }
-        for page in webSidebarDestinations.more {
-            let item = MenuAction.item(page.title, symbol: page.symbol) { chosen = { WebHandoff.open(page.webPage, in: self) } }
-            let title = NSMutableAttributedString(string: page.title + " ")
-            let mark = NSTextAttachment()
-            mark.image = NSImage.icon("arrow.up.right.square")
-            title.append(NSAttributedString(attachment: mark))
-            item.attributedTitle = title
+        for destination in sidebarDestinations().more {
+            let item = MenuAction.item(destination.title, symbol: destination.symbol) {
+                chosen = {
+                    if case let .native(page) = destination { self.show(page) }
+                    else if let web = destination.webPage { WebHandoff.open(web, in: self) }
+                }
+            }
+            if case let .native(page) = destination { item.state = shows(page) ? .on : .off }
             menu.addItem(item)
         }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }

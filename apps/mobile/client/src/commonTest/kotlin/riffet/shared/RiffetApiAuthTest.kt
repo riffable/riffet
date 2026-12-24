@@ -3,23 +3,102 @@ package riffet.shared
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.http.URLProtocol
 import kotlinx.coroutines.test.runTest
 import riffet.i18n.L10n
 import riffet.contracts.TerminalAppearance
 import riffet.contracts.TextRef
+import riffet.contracts.RiffetJson
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertFalse
 
 class RiffetApiAuthTest {
 
     private val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+
+    @Test
+    fun revealsExactlyOneEntrySecretAndPreservesServerAuthorization() = runTest {
+        val expected = listOf(
+            """{"kind":"provider","backendId":"test.agent","profileId":"profile"}""",
+            """{"kind":"channel","accountId":"account","key":"testField"}""",
+        )
+        var calls = 0
+        val client = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/settings/secrets/reveal", request.url.encodedPath)
+            assertEquals("Bearer mock-device", request.headers[HttpHeaders.Authorization])
+            assertEquals(RiffetJson.instance.parseToJsonElement(expected[calls]),
+                RiffetJson.instance.parseToJsonElement(request.body.toByteArray().decodeToString()))
+            calls++
+            if (calls == 1) respond("""{"value":"mock-value"}""", headers = jsonHeaders)
+            else respond("""{"error":{"code":"CAPABILITY_REQUIRED","message":"Admin is required"}}""", HttpStatusCode.Forbidden, jsonHeaders)
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(client, "https://entry.example", tokenProvider = { "mock-device" })
+            assertEquals("mock-value", api.revealProviderSecret("test.agent", "profile"))
+            val denied = assertFailsWith<RiffetHttpException> { api.revealChannelSecret("account", "testField") }
+            assertEquals("CAPABILITY_REQUIRED", denied.code)
+            assertEquals(2, calls)
+        } finally { client.close() }
+    }
+
+    @Test
+    fun secretRevealRejectsLinkedAndUnencryptedRemoteRoutesAndNeverFollowsRedirects() = runTest {
+        var requests = 0
+        val client = HttpClient(MockEngine { request ->
+            requests++
+            assertEquals(URLProtocol.HTTP, request.url.protocol)
+            assertEquals("127.0.0.1", request.url.host)
+            respond("", HttpStatusCode.TemporaryRedirect, headersOf(HttpHeaders.Location, "https://other.example/"))
+        }) { installRiffetClient() }
+        val origin = "http://127.0.0.1:3333"
+        try {
+            val local = RiffetApi(client, origin)
+            assertEquals("LINK_FORBIDDEN", assertFailsWith<RiffetHttpException> {
+                local.forServer("peer").revealProviderSecret("test.agent", "profile")
+            }.code)
+            assertEquals(403, assertFailsWith<RiffetHttpException> {
+                RiffetApi(client, "http://entry.example").revealChannelSecret("account", "testField")
+            }.status)
+            ServerRoutes.replace(mapOf(serverOrigin(origin)!! to "http://remote.example:3333"))
+            assertEquals(403, assertFailsWith<RiffetHttpException> { local.revealChannelSecret("account", "testField") }.status)
+            assertEquals(0, requests)
+            ServerRoutes.replace(emptyMap())
+            assertEquals(307, assertFailsWith<RiffetHttpException> { local.revealChannelSecret("account", "testField") }.status)
+            assertEquals(1, requests)
+        } finally {
+            ServerRoutes.replace(emptyMap())
+            client.close()
+        }
+    }
+
+    @Test
+    fun secretRevealAcceptsThePairedServerTlsUpgrade() = runTest {
+        val origin = "http://paired.example:3333"
+        val client = HttpClient(MockEngine { request ->
+            assertEquals(URLProtocol.HTTPS, request.url.protocol)
+            assertEquals("paired.example", request.url.host)
+            assertEquals(3333, request.url.port)
+            respond("""{"value":"mock-value"}""", headers = jsonHeaders)
+        }) { installRiffetClient() }
+        try {
+            TransportPins.replace(mapOf(serverOrigin(origin)!! to "ab".repeat(32)))
+            assertEquals("mock-value", RiffetApi(client, origin).revealChannelSecret("account", "testField"))
+        } finally {
+            TransportPins.replace(emptyMap())
+            client.close()
+        }
+    }
 
     @Test
     fun resourceRequestsShareNegotiatedFeaturesAndLiveTokenOnlyOnTheApiOrigin() = runTest {
@@ -204,8 +283,16 @@ class RiffetApiAuthTest {
             val error = assertFailsWith<RiffetHttpException> { api.sessions() }
             L10n.locale = "zh-Hans"
             assertEquals("Skill 不在当前配置中", error.message)
+            val diagnostic = "The linked server could not answer: socket hang up"
+            val link = httpFailure(502, """{"error":{"code":"LINK_FAILED","message":"$diagnostic"}}""", "fallback")
+            assertEquals(diagnostic, link.serverMessage)
+            assertEquals(L10n.errorText("LINK_FAILED"), link.message)
+            assertFalse(link.message.contains("socket hang up"))
+            assertEquals(L10n.uiText("sync.serverUnreachable"), httpFailure(502, null, "Bad Gateway").message)
+            assertEquals(L10n.errorText("SERVICE_STARTING"), httpFailure(503, """{"error":{"code":"SERVICE_STARTING","message":"starting"}}""", "fallback").message)
             L10n.locale = "en"
             assertEquals("The skill is not in the current configuration", error.message)
+            assertEquals(L10n.errorText("LINK_FAILED"), link.message)
             // A code without a text, and a message still worded in Chinese, read as the server sent them.
             assertEquals("No such route", L10n.serverError("UNCATALOGUED_FUTURE_ERROR", emptyMap(), "No such route"))
             assertEquals("会话正在归档", L10n.serverError("ARCHIVED_SESSION", emptyMap(), "会话正在归档"))

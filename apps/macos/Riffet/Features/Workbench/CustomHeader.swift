@@ -87,6 +87,9 @@ struct CustomHeader<Status: View>: View {
             } else if let agent = session.agent {
                 AgentIcon(id: agent, size: S(style.text.body), color: agentMarkColor(agent, palette) ?? palette.fg3)
             }
+            if let badge = workbench.serverBadge(session.id) {
+                Text(badge.label).font(RiffetFont.caption).foregroundStyle(badge.offline ? palette.warning : palette.fg3).lineLimit(1)
+            }
             Text(label)
                 .font(.riffet(size: S(style.text.body), weight: .medium))
                 .foregroundStyle(palette.fg)
@@ -168,8 +171,8 @@ struct CustomPageBar<Actions: View>: View {
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
-                Spacer(minLength: Space.sm)
-                actions.fixedSize()
+                Spacer(minLength: Space.sm).layoutPriority(-1)
+                actions
             }
             .padding(.horizontal, Space.sm)
             .frame(height: style.layout.header)
@@ -246,7 +249,8 @@ private struct SessionTabsBar: View {
                     .accessibilityLabel("新会话 (⌘N)")
                 if overflow {
                     ChoiceMenu(options: all.map { item in
-                        ChoiceOption(title: item.session.shownTitle.isEmpty ? String(localized: "新会话") : item.session.shownTitle, selected: item.id == current) {
+                        let name = item.session.shownTitle.isEmpty ? String(localized: "新会话") : item.session.shownTitle
+                        return ChoiceOption(title: workbench.serverBadge(item.id).map { "\($0.label) · \(name)" } ?? name, selected: item.id == current) {
                             model.activate(item.id)
                         }
                     }) {
@@ -266,15 +270,8 @@ private struct SessionTabsBar: View {
         }
         .onChange(of: current, initial: true) { _, _ in model.sync() }
         .onChange(of: ObjectIdentifier(workbench.list), initial: true) { _, _ in model.sync() }
-        .promptSheet(
-            "重命名会话", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $draft, placeholder: "标题",
-            action: SheetAction("保存") {
-                let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let session = renaming, !title.isEmpty, title != session.title { Task { await workbench.update(session, title: title) } }
-                renaming = nil
-            },
-            onCancel: { renaming = nil }
-        )
+        .renameSessionSheet(workbench: workbench, session: renaming,
+            presented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } }), text: $draft)
     }
 
     /// The first [capacity] tabs, with the open one in the last place when it is further on.
@@ -288,7 +285,7 @@ private struct SessionTabsBar: View {
         let id = item.id
         let session = item.session
         return SessionTab(
-            session: session, preview: item.entry.preview, pinned: item.pinned, unread: model.unread.contains(id), active: active, style: style,
+            workbench: workbench, session: session, server: workbench.serverBadge(id), preview: item.entry.preview, pinned: item.pinned, unread: !active && UnreadStore.shared.isUnread(session), active: active, style: style,
             model: model,
             open: { model.activate(id) }, close: { model.close(id) },
             togglePin: { Task { await workbench.update(session, pinned: !item.pinned) } },
@@ -298,7 +295,9 @@ private struct SessionTabsBar: View {
 }
 
 private struct SessionTab: View, Equatable {
+    let workbench: Workbench
     let session: Session
+    let server: ServerBadgeInfo?
     let preview: Bool
     let pinned: Bool
     let unread: Bool
@@ -315,7 +314,7 @@ private struct SessionTab: View, Equatable {
     @State private var hovering = false
 
     static func == (lhs: SessionTab, rhs: SessionTab) -> Bool {
-        lhs.session == rhs.session && lhs.preview == rhs.preview && lhs.pinned == rhs.pinned && lhs.unread == rhs.unread
+        lhs.session == rhs.session && lhs.server == rhs.server && lhs.preview == rhs.preview && lhs.pinned == rhs.pinned && lhs.unread == rhs.unread
             && lhs.active == rhs.active && lhs.style == rhs.style
     }
 
@@ -336,6 +335,9 @@ private struct SessionTab: View, Equatable {
                 Spinner(size: .mini).frame(width: 12, height: 12)
             default:
                 SessionAgentMark(backend: session.agent)
+            }
+            if let server {
+                Image(icon: "link").font(RiffetFont.caption).foregroundStyle(server.offline ? palette.warning : palette.fg3)
             }
             CappedWidth(maximum: active ? 280 : 160) {
                 Text(title)
@@ -380,8 +382,10 @@ private struct SessionTab: View, Equatable {
         .overlay { MiddleClick(action: close) }
         .contextMenu {
             if preview { Button("加入标签栏") { model.keep(session.id) } }
+            if let compare = workbench.comparisonAction(for: session) { Button("在右侧打开", action: compare) }
             Button(pinned ? "取消置顶" : "置顶会话", action: togglePin)
             Button("重命名", action: rename)
+            SessionTaskMenu(workbench: workbench, session: session)
             Divider()
             Button("关闭", action: close)
             Button("关闭其他标签") { model.closeOthers(session.id) }
@@ -392,9 +396,9 @@ private struct SessionTab: View, Equatable {
         .onHover { hovering = $0 }
         .animation(reduceMotion ? nil : Motion.fast, value: hovering) // perf-lint: allow leaf tab tint transition on hover
         .animation(reduceMotion ? nil : Motion.fast, value: appearsActive) // perf-lint: allow leaf tab tint transition on focus change
-        .tip(title)
+        .tip(server.map { "\($0.label) · \(title)" } ?? title)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
+        .accessibilityLabel(server.map { "\($0.label) · \(title)" } ?? title)
         .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { open() }
         .accessibilityAction(named: Text("关闭"), close)

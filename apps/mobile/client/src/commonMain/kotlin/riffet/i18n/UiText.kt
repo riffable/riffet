@@ -361,15 +361,7 @@ internal object UiText {
         "git.pushFailed" to "Push failed",
         "git.switchBlocked" to "Uncommitted changes would be overwritten. Commit or discard them first.",
         "git.pullDiverged" to "Local and remote both have new commits. Merge or rebase first.",
-        // Personal info (docs/OWNER.md)
-        "modelParam.effort" to "思考",
-        "modelParam.fast" to "快速",
-        "modelParam.effortOff" to "关闭",
-        "modelParam.effortMinimal" to "最低",
-        "modelParam.effortLow" to "低",
-        "modelParam.effortMedium" to "中",
-        "modelParam.effortHigh" to "高",
-        "modelParam.effortMax" to "最高",
+        // Account usage
         "usage.windowQuota" to "额度",
         "usage.windowDaily" to "每日",
         "usage.windowWeekly" to "每周",
@@ -395,6 +387,7 @@ internal object UiText {
         "usage.monthlyLeft" to "每月剩 {0}%",
         "usage.hoursLeft" to "{0} 小时额度剩 {1}%",
         "usage.minutesLeft" to "{0} 分钟额度剩 {1}%",
+        // Personal info (docs/OWNER.md)
         "owner.title" to "个人资料",
         "owner.name" to "名称",
         "owner.changeAvatar" to "更换头像",
@@ -774,15 +767,7 @@ internal object UiText {
         "git.pushFailed" to "Push failed",
         "git.switchBlocked" to "Uncommitted changes would be overwritten. Commit or discard them first.",
         "git.pullDiverged" to "Local and remote both have new commits. Merge or rebase first.",
-        // Personal info (docs/OWNER.md)
-        "modelParam.effort" to "Effort",
-        "modelParam.fast" to "Fast",
-        "modelParam.effortOff" to "Off",
-        "modelParam.effortMinimal" to "Minimal",
-        "modelParam.effortLow" to "Low",
-        "modelParam.effortMedium" to "Medium",
-        "modelParam.effortHigh" to "High",
-        "modelParam.effortMax" to "Max",
+        // Account usage
         "usage.windowQuota" to "Quota",
         "usage.windowDaily" to "Daily",
         "usage.windowWeekly" to "Weekly",
@@ -808,6 +793,7 @@ internal object UiText {
         "usage.monthlyLeft" to "Monthly {0}% left",
         "usage.hoursLeft" to "{0}h {1}% left",
         "usage.minutesLeft" to "{0}m {1}% left",
+        // Personal info (docs/OWNER.md)
         "owner.title" to "Personal info",
         "owner.name" to "Name",
         "owner.changeAvatar" to "Change avatar",

@@ -232,11 +232,12 @@ func isConfigConflict(_ error: Error) -> Bool {
 struct SettingsErrorText: View {
     let message: String?
     var details: String?
+    var retry: (() -> Void)?
 
     var body: some View {
         if let message, !message.isEmpty {
             VStack(alignment: .leading, spacing: Space.sm) {
-                SettingsCallout(.danger, message: message)
+                SettingsCallout(.danger, message: message, actionTitle: String(localized: "重试"), action: retry)
                 if let details, !details.isEmpty {
                     DisclosureGroup("错误详情") {
                         Text(details)

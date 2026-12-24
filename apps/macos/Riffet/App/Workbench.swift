@@ -104,11 +104,13 @@ final class Workbench {
     /// frame replaces the list many times a minute while a turn runs, and views that only need
     /// these should not follow it.
     private(set) var settings: AppSettings?
+    private(set) var hasTaskBoard = false
     private(set) var projectList: [Project] = []
     @ObservationIgnored private var projectsById: [String: Project] = [:]
     private(set) var servers: [ServerInfo] = []
     private(set) var linkedStatus: [String: LinkedServerStatus] = [:]
     private(set) var teamMembers: [AgentMember]?
+    var pendingMemberOrder: [String]?
     // Everything below that belongs to the open conversation is written together by
     // `apply(_ state:)`, from the store's one atomic `openSession` snapshot: a switch never pairs
     // the new title with the previous conversation's interaction card, queue or status.
@@ -245,9 +247,7 @@ final class Workbench {
         get { page == .stats }
         set { if newValue { page = .stats } else if page == .stats { page = nil } }
     }
-    var pendingHomeCreation: PendingSessionCreation?
     var creatingHomeSession = false
-    var homeCreationError: FailureDisplay?
     private(set) var supportsProjectlessTasks = false
     /// The server saves project text files (`PUT /api/projects/:id/file`).
     private(set) var supportsFileWrite = false
@@ -285,7 +285,11 @@ final class Workbench {
     @ObservationIgnored private weak var findReturn: NSResponder?
     /// Shown above the composer while its conversation is open, until dismissed.
     var notice: SessionNotice?
+    let workflowSession = WorkflowSessionController()
     var actionToast: RiffetToast?
+    /// A context menu may target a background conversation, even while Home covers the transcript.
+    var sessionMenuToast: RiffetToast?
+    var sessionMenuWrites: Set<String> = []
     /// The attempt group comparison page, when it covers the detail column.
     var attemptGroupSelection: AttemptGroupSelection? {
         didSet {
@@ -375,12 +379,18 @@ final class Workbench {
                 self.catalogs.backendsChanged(list.backendRevision)
             }
             self.list = list
+            let hasTaskBoard = self.listStore.supportsWorkItems(serverId: "")
+            if self.hasTaskBoard != hasTaskBoard { self.hasTaskBoard = hasTaskBoard }
             if list.settings != self.settings { self.settings = list.settings }
             if list.projects != self.projectList {
                 self.projectList = list.projects
                 self.projectsById = Dictionary(list.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             }
-            if list.servers != self.servers { self.servers = list.servers }
+            let serversChanged = list.servers != self.servers
+            if serversChanged {
+                self.servers = list.servers
+                self.catalogs.retainPeers(list.servers)
+            }
             // Read each peer's status via O(1) Kotlin lookup instead of bridging `list.linkedStatus` / `list.objectServers`.
             var nextLinkedStatus: [String: LinkedServerStatus] = [:]
             if !list.servers.isEmpty {
@@ -390,7 +400,10 @@ final class Workbench {
                     }
                 }
             }
-            if nextLinkedStatus != self.linkedStatus { self.linkedStatus = nextLinkedStatus }
+            if serversChanged || nextLinkedStatus != self.linkedStatus {
+                self.linkedStatus = nextLinkedStatus
+                self.serverOptions = HomeServersKt.buildHomeServerOptions(list: list)
+            }
             if list.teamMembers != self.teamMembers { self.teamMembers = list.teamMembers }
             if self.role == .main {
                 // Approvals are read on the entry server and every usable linked one, like iOS.
@@ -647,6 +660,10 @@ final class Workbench {
     /// O(1) session lookup backed by Kotlin's background-computed `SessionListPresentation`.
     func session(id: String) -> Session? {
         if let selected, selected.id == id { return selected }
+        return listedSession(id)
+    }
+
+    func listedSession(_ id: String) -> Session? {
         if listPresentation.list === list { return listPresentation.sessionById(sessionId: id) }
         return list.sessions.first { $0.id == id }
     }
@@ -656,12 +673,27 @@ final class Workbench {
         list.serverOf(objectId: objectId)
     }
 
-    /// True when [objectId] belongs to a linked peer that is currently offline.
+    private(set) var serverOptions: [HomeServerOption] = []
+
+    func serverBadge(_ id: String) -> ServerBadgeInfo? {
+        HomeServersKt.serverBadgeFor(objectId: id, list: list)
+    }
+
+    func referenceSessions(for projectId: String?) -> [Session] {
+        guard !servers.isEmpty else { return list.sessions }
+        let owner = projectId.map(serverOf) ?? ""
+        return list.sessions.filter { serverOf($0.id) == owner }
+    }
+
+    func isOnThisMac(_ id: String?) -> Bool {
+        local && (id.map(serverOf) ?? "").isEmpty
+    }
+
     func isObjectServerAvailable(_ objectId: String?) -> Bool {
         guard let objectId else { return !list.unreachable }
         let serverId = list.serverOf(objectId: objectId)
         guard !serverId.isEmpty else { return !list.unreachable }
-        return list.linkedStatusOf(serverId: serverId) != .offline
+        return !list.unreachable && serverOptions.first { $0.id == serverId }?.usable == true
     }
 
     var selectedProject: Project? { project(selected?.projectId) }
@@ -784,10 +816,21 @@ final class Workbench {
         preloading = (sessionId, task)
     }
 
+    func comparisonAction(for session: Session) -> (() -> Void)? {
+        guard role == .main, let main = selected, main.id != session.id, !showingHome, page == nil,
+              session.archivedAt == nil, session.agentID != AgentDirectory.quickChat, canOpenCallSplit,
+              callSplit.activeCalleeId(for: main.id) != session.id else { return nil }
+        return { [weak self] in
+            guard let self, self.selected?.id == main.id, self.listedSession(session.id) != nil,
+                  !WorkbenchWindows.focus(session.id) else { return }
+            self.callSplit.compare(session.id)
+        }
+    }
+
     func open(sessionId: String, focus: TranscriptFocus? = nil) {
         if redirect(sessionId, focus: focus) { return }
-        if let focus { self.focus = focus }
-        if let session = list.sessions.first(where: { $0.id == sessionId }) {
+        if let session = listedSession(sessionId) {
+            if let focus { self.focus = focus }
             open(session)
             return
         }
@@ -796,17 +839,36 @@ final class Workbench {
         navigationIntent += 1
         let request = RequestContext { self.navigationIntent }
         Task {
-            guard let session = try? await host.api?.session(id: sessionId), request.isCurrent else { return }
-            open(session)
+            guard request.isCurrent else { return }
+            guard let api = host.api else {
+                sessionMenuToast = .error(String(localized: "尚未连接服务器"))
+                return
+            }
+            do {
+                let loaded = try await api.session(id: sessionId)
+                guard request.isCurrent, host.api === api else { return }
+                guard let session = loaded else {
+                    sessionMenuToast = .error(String(localized: "找不到此会话"))
+                    return
+                }
+                guard !redirect(sessionId, focus: focus) else { return }
+                if let focus { self.focus = focus }
+                open(session)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard request.isCurrent, host.api === api else { return }
+                sessionMenuToast = .error(error.riffetMessage)
+            }
         }
     }
 
     /// Opens [sessionId], reading it from the server when the list does not have it. False when the
     /// conversation cannot be read; a window shows that instead of an empty page.
-    func openReading(sessionId: String) async -> Bool {
+    func openReading(sessionId: String, registerWindow: Bool = true) async -> Bool {
         if role == .window, windowSessionId == nil {
             windowSessionId = sessionId
-            WorkbenchWindows.register(self)
+            if registerWindow { WorkbenchWindows.register(self) }
         }
         if let session = list.sessions.first(where: { $0.id == sessionId }) {
             open(session)
@@ -859,6 +921,7 @@ final class Workbench {
     }
 
     func selectHomeProject(_ id: String?) {
+        if homeProjectId != id { navigationIntent += 1 }
         loadReferences(sessionId: nil, projectId: id)
         homeTaskSelection = id ?? "__projectless__"
         AppStateDefaults.set(homeTaskSelection, forKey: homeTaskSelectionKey)
@@ -951,13 +1014,22 @@ final class Workbench {
         return supportsProjectlessTasks || !serverFeaturesLoaded ? nil : recentProjectId
     }
 
-    var homeDraftKey: String { "new-session|\(baseURL.absoluteString)" }
+    var homeServerId: String {
+        guard !homeIsQuickChat, let id = homeTaskProjectId else { return "" }
+        return serverOf(id)
+    }
+
+    var homeDraftKey: String {
+        let base = "new-session|\(baseURL.absoluteString)"
+        return homeServerId.isEmpty ? base : "\(base)|\(homeServerId)"
+    }
 
     /// Full selectors retain effort and other parameters, scoped to the same agent/provider.
-    func recentModel(agent: String, profileId: String?) -> String? {
-        let defaultProfile = backends.first { $0.agent == agent }?.profiles.first { $0.isDefault?.boolValue == true }?.id ?? "default"
+    func recentModel(agent: String, profileId: String?, serverId: String = "") -> String? {
+        let agents = serverId.isEmpty ? backends : catalogs.agents(on: serverId)
+        let defaultProfile = agents.first { $0.agent == agent }?.profiles.first { $0.isDefault?.boolValue == true }?.id ?? "default"
         return list.sessions.filter {
-            $0.agentID == agent && ($0.backendProfileId ?? defaultProfile) == (profileId ?? defaultProfile) && $0.model?.isEmpty == false
+            $0.agentID == agent && serverOf($0.id) == serverId && ($0.backendProfileId ?? defaultProfile) == (profileId ?? defaultProfile) && $0.model?.isEmpty == false
         }.max {
             (ServerTime.date($0.lastActivityAt ?? $0.createdAt) ?? .distantPast) < (ServerTime.date($1.lastActivityAt ?? $1.createdAt) ?? .distantPast)
         }?.model

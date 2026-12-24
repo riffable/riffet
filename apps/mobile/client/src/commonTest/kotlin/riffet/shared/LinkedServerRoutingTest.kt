@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockEngineConfig
 import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -16,6 +17,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlin.coroutines.EmptyCoroutineContext
 import riffet.cache.InMemoryLocalFiles
 import riffet.cache.TimelineCache
@@ -35,11 +41,134 @@ import riffet.ui.state.SessionStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LinkedServerRoutingTest {
+    @Test
+    fun peerBrowserAddressComesOnlyFromTheEntryAndUsesLoopbackOnlyLocally() = runTest {
+        var requests = 0
+        HttpClient(MockEngine { request ->
+            requests++
+            assertEquals("GET", request.method.value)
+            assertEquals("entry.test", request.url.host)
+            assertEquals("/api/links", request.url.encodedPath)
+            respond(
+                """{"links":[
+                    {"webUrl":"https://missing-id.test/"},
+                    {"serverId":"direct","localWebUrl":"http://peer.localhost:35800/","webUrl":"https://peer.test/prefix/"},
+                    {"serverId":"relay","localWebUrl":"http://relay.localhost:35801/"},
+                    {"serverId":"invalid-local","localWebUrl":"//invalid.test/","webUrl":"https://valid.test/"},
+                    {"serverId":"relative","webUrl":"/settings"},
+                    {"serverId":"empty-host","webUrl":"http:///settings"},
+                    {"serverId":"wrong-scheme","webUrl":"ws://peer.test/"},
+                    {"serverId":"userinfo","webUrl":"https://user@peer.test/"},
+                    {"serverId":"query","webUrl":"https://peer.test/?token=x"},
+                    {"serverId":"fragment","webUrl":"https://peer.test/#token=x"}
+                ]}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }) { installRiffetClient() }.use { client ->
+            val api = RiffetApi(client, "http://entry.test", targetServerId = "already-targeted")
+            assertEquals("http://peer.localhost:35800/", api.linkedServerWebAddress("direct", entryIsLocal = true))
+            assertEquals("https://peer.test/prefix/", api.linkedServerWebAddress("direct", entryIsLocal = false))
+            assertNull(api.linkedServerWebAddress("relay", entryIsLocal = false))
+            assertEquals("https://valid.test/", api.linkedServerWebAddress("invalid-local", entryIsLocal = true))
+            listOf("missing", "relative", "empty-host", "wrong-scheme", "userinfo", "query", "fragment").forEach { id ->
+                assertNull(api.linkedServerWebAddress(id, entryIsLocal = true))
+            }
+            assertNull(api.linkedServerWebAddress("", entryIsLocal = true))
+            assertEquals(11, requests)
+        }
+    }
+
+
+    @Test
+    fun turnOutputsRequireTheRequestedScope() = runTest {
+        var matched = true
+        val http = HttpClient(MockEngine { request ->
+            assertEquals("main", request.url.parameters["lane"])
+            assertEquals("run:turn", request.url.parameters["turn"])
+            val scope = if (matched) ""","scope":{"lane":"main","turn":"run:turn"}""" else ""
+            if (request.url.encodedPath == "/api/v3/sessions/session/outputs/diff") {
+                assertEquals("a.txt", request.url.parameters["path"])
+                return@MockEngine respond("""{"path":"a.txt","before":"x","after":"y","source":"recorded","status":"modified"$scope}""")
+            }
+            assertEquals("/api/v3/sessions/session/outputs", request.url.encodedPath)
+            respond("""{"items":[{"path":"a.txt","added":3,"removed":1,"created":false}],"total":1$scope}""")
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://entry")
+            val outputs = api.sessionOutputsForTurn("session", "main", "run:turn")
+            assertEquals("a.txt", outputs?.items?.single()?.path)
+            assertEquals(1L, outputs?.total)
+            assertEquals("y", api.sessionOutputDiff("session", "a.txt", "main", "run:turn")?.after)
+            matched = false
+            assertNull(api.sessionOutputDiff("session", "a.txt", "main", "run:turn"))
+            assertNull(api.sessionOutputsForTurn("session", "main", "run:turn"))
+        } finally { http.close() }
+    }
+
+    @Test
+    fun selectedFilesCannotExpandToOtherFilesOnAnOlderServer() = runTest {
+        var calls = 0
+        val http = HttpClient(MockEngine { request ->
+            calls++
+            val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+            assertEquals(JsonPrimitive(true), body["preview"])
+            assertEquals(Json.parseToJsonElement("""["a.txt"]"""), body.getValue("source").jsonObject["paths"])
+            respond("""{"fingerprint":"checked","files":[
+                {"path":"b.txt","before":"new","after":"old","expectedHash":"new","resultHash":"old","mode":"100644"}
+            ]}""")
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://entry")
+            assertFailsWith<RiffetHttpException> {
+                api.prepareSelectedUndo("project", "revision", "head", listOf("a.txt"))
+            }
+            assertEquals(1, calls)
+        } finally { http.close() }
+    }
+
+    @Test
+    fun groupUndoConfirmsOnThePreviewServerAfterOwnershipChanges() = runTest {
+        val locator = ObjectServerLocator()
+        locator.locate(listOf("project"), "preview-peer")
+        val source = Json.parseToJsonElement("""{"kind":"turn","sessionId":"session","lane":"sub:worker","turn":"turn"}""")
+        var calls = 0
+        val http = HttpClient(MockEngine { request ->
+            assertEquals(io.ktor.http.HttpMethod.Post, request.method)
+            assertEquals("/api/servers/preview-peer/projects/project/changes/undo", request.url.encodedPath)
+            val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+            assertEquals(source, body["source"])
+            when (++calls) {
+                1 -> {
+                    assertEquals(JsonPrimitive(true), body["preview"])
+                    respond("""{"fingerprint":"checked","files":[
+                        {"path":"a.txt","before":"new","after":"old","expectedHash":"new","resultHash":"old","mode":"100644"},
+                        {"path":"b.txt","before":"new","after":"old","expectedHash":"new","resultHash":"old","mode":"100644"}
+                    ]}""")
+                }
+                2 -> {
+                    assertEquals(JsonPrimitive("checked"), body["fingerprint"])
+                    assertTrue((body["requestId"] as JsonPrimitive).content.isNotBlank())
+                    respond("""{"checkpointId":"backup","count":2}""")
+                }
+                else -> error("Unexpected group undo request")
+            }
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://entry", locator = locator)
+            val undo = api.prepareTurnUndo("project", "session", "sub:worker", "turn")
+            assertEquals(listOf("a.txt", "b.txt"), undo.preview.files.map { it.path })
+            locator.forgetServer("preview-peer")
+            locator.locate(listOf("project"), "other-peer")
+            assertEquals("backup", undo.confirm()?.checkpointId)
+        } finally { http.close() }
+    }
 
     @Test
     fun routesPathAndQueryByLocatedObjectAndExplicitServer() {
@@ -73,6 +202,8 @@ class LinkedServerRoutingTest {
         )
 
         locator.forgetServer("peer-1")
+        locator.locate(listOf("late-task"), "peer-1", "proj-remote")
+        assertNull(locator.serverOf("late-task"))
         assertNull(locator.serverOf("proj-remote"))
     }
 
@@ -81,8 +212,12 @@ class LinkedServerRoutingTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val storeScope = CoroutineScope(dispatcher)
         val paths = mutableListOf<String>()
+        var failEntrySeen = false
+        val seenRequests = mutableMapOf<String, MutableList<JsonElement>>()
         val editing = CompletableDeferred<Unit>()
         val releaseEdit = CompletableDeferred<Unit>()
+        val copying = CompletableDeferred<Unit>()
+        val releaseCopy = CompletableDeferred<Unit>()
         val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
 
         val engine = MockEngine(MockEngineConfig().apply {
@@ -91,6 +226,23 @@ class LinkedServerRoutingTest {
             val path = request.url.encodedPath
             paths += "${request.method.value} $path"
             when ("${request.method.value} $path") {
+                "GET /api/servers/peer-1/work-items" -> respond(
+                    """{"items":[{"id":"task-remote","number":12,"status":"doing"}]}""",
+                    HttpStatusCode.OK, jsonHeaders,
+                )
+                "POST /api/servers/peer-1/sessions/s-remote/work-item" -> respond(
+                    """
+                    {
+                      "session":{"id":"s-remote","projectId":"p-remote","kind":"native","backendId":"claude","title":"Remote task","workItemId":"task-converted","tags":[],"mode":"agent","state":"idle","createdAt":"2026-11-20T01:00:00Z","updatedAt":"2026-11-20T02:00:00Z"},
+                      "workItem":{"id":"task-converted","number":13,"status":"todo"}
+                    }
+                    """.trimIndent(),
+                    HttpStatusCode.OK, jsonHeaders,
+                )
+                "PATCH /api/servers/peer-1/work-items/task-remote" -> respond(
+                    """{"id":"task-remote","number":12,"status":"review"}""",
+                    HttpStatusCode.OK, jsonHeaders,
+                )
                 "GET /api/servers" -> respond("""{"servers":[]}""", HttpStatusCode.OK, jsonHeaders)
                 "PATCH /api/servers/peer-1/sessions/s-remote" -> {
                     editing.complete(Unit)
@@ -112,6 +264,7 @@ class LinkedServerRoutingTest {
                         {"id":"p-local","name":"local-app","cwd":"/Users/me/local","createdAt":"2026-11-20T00:00:00Z","updatedAt":"2026-11-20T00:00:00Z"}
                       ],
                       "sessions": [],
+                      "workItemSummaries": [{"id":"task-local","number":12,"status":"todo"}],
                       "terminals": [],
                       "settings": {}
                     }
@@ -130,6 +283,8 @@ class LinkedServerRoutingTest {
                         {"id":"s-remote","projectId":"p-remote","kind":"native","backendId":"claude","title":"Remote task","tags":[],"mode":"agent","state":"idle","createdAt":"2026-11-20T01:00:00Z","updatedAt":"2026-11-20T01:00:00Z"},
                         {"id":"s-remote-sys","projectId":"p-remote-sys","kind":"native","backendId":"claude","title":"Peer assistant","tags":[],"mode":"agent","state":"idle","createdAt":"2026-11-20T01:00:00Z","updatedAt":"2026-11-20T01:00:00Z"}
                       ],
+                      "workItemSummaries": [{"id":"task-remote","number":12,"status":"todo"}],
+                      "revisions": {"sessions":1,"projects":1,"terminals":1,"workItems":1},
                       "terminals": [],
                       "settings": {}
                     }
@@ -137,6 +292,15 @@ class LinkedServerRoutingTest {
                     HttpStatusCode.OK,
                     jsonHeaders,
                 )
+                "POST /api/sessions/seen", "POST /api/servers/peer-1/sessions/seen" -> {
+                    val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString())
+                    seenRequests.getOrPut(path) { mutableListOf() }.add(body)
+                    if (failEntrySeen && path == "/api/sessions/seen") {
+                        return@addHandler respond("{}", HttpStatusCode.ServiceUnavailable, jsonHeaders)
+                    }
+                    val ids = body.jsonObject["sessionIds"]
+                    respond("""{"sessionIds":${ids ?: "[]"}}""", HttpStatusCode.OK, jsonHeaders)
+                }
                 "POST /api/servers/peer-1/sessions/s-remote/native/send" -> respond(
                     """{"id":"r-window","sessionId":"s-remote","commandId":"cmd-window","prompt":"reply","state":"running","createdAt":"2026-11-20T03:00:00Z","updatedAt":"2026-11-20T03:00:00Z"}""",
                     HttpStatusCode.OK, jsonHeaders,
@@ -146,6 +310,18 @@ class LinkedServerRoutingTest {
                     HttpStatusCode.OK,
                     jsonHeaders,
                 )
+                "POST /api/servers/peer-1/projects/p-remote/changes/v1/project" -> {
+                    val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                    val id = if (body["requestId"] == JsonPrimitive("late-copy")) {
+                        copying.complete(Unit)
+                        releaseCopy.await()
+                        "p-late-copy"
+                    } else "p-history-copy"
+                    respond(
+                        """{"id":"$id","name":"Copy","cwd":"/srv/$id","createdAt":"2026-11-20T02:00:00Z","updatedAt":"2026-11-20T02:00:00Z"}""",
+                        HttpStatusCode.OK, jsonHeaders,
+                    )
+                }
                 "POST /api/servers/peer-1/sessions" -> respond(
                     """
                     {
@@ -203,6 +379,21 @@ class LinkedServerRoutingTest {
         assertEquals("peer-1", store.serverOf("s-remote"))
         assertEquals(LinkedServerStatus.FRESH, state.linkedStatus["peer-1"])
 
+        assertTrue(store.supportsWorkItems(""))
+        assertTrue(store.supportsWorkItems("peer-1"))
+        assertEquals(listOf("task-local", "task-remote"), state.workItems?.map { it.id })
+        assertEquals("peer-1", store.serverOf("task-remote"))
+        store.peerListsChanged("peer-1", """{"revision":1,"projects":1,"workItems":2}""")
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("todo", "doing"), store.list.value.workItems?.map { it.status })
+        store.updateWorkItemStatus("task-remote", "review")
+        assertEquals(listOf("todo", "review"), store.list.value.workItems?.map { it.status })
+
+        val converted = store.convertSessionToWorkItem("s-remote")
+        assertEquals("task-converted", converted.workItemId)
+        assertEquals("task-converted", store.list.value.sessions.single().workItemId)
+        assertEquals("peer-1", store.serverOf("task-converted"))
+
         // Additional windows share the entry's routing, even though they never bootstrap their own lists.
         fun openWindow() = SessionStore(
             api, storeScope, InMemoryOutboxStore(), background = EmptyCoroutineContext, timelineCache = cache, routingOwner = store,
@@ -219,6 +410,10 @@ class LinkedServerRoutingTest {
         assertEquals("p-remote-new", createdProject.id)
         assertEquals("peer-1", store.serverOf("p-remote-new"))
         assertTrue(store.list.value.projects.any { it.id == "p-remote-new" })
+        val copy = store.createHistoryProject("p-remote", "v1", "copy", "peer-1")
+        assertEquals("p-history-copy", copy.id)
+        assertEquals("peer-1", store.serverOf(copy.id))
+        assertTrue(store.list.value.projects.any { it.id == copy.id })
 
         // Creating a session in that remote project automatically routes to `/api/servers/peer-1/sessions`.
         val createdSession = store.createSession(
@@ -242,6 +437,26 @@ class LinkedServerRoutingTest {
         assertFalse(inServerScope(state.sessions.first(), ServerScopeKind.RELEVANT, null, "self-1", objectServers))
         assertTrue(inServerScope(state.sessions.first(), ServerScopeKind.ALL, null, "self-1", objectServers))
 
+        val entrySeen = "/api/sessions/seen"
+        val peerSeen = "/api/servers/peer-1/sessions/seen"
+        fun seenRequestsFor(path: String) = seenRequests[path].orEmpty()
+
+        store.markServerScopeSeen(ServerScopeKind.RELEVANT, null)
+        assertEquals(listOf(Json.parseToJsonElement("""{"all":true}""")), seenRequestsFor(entrySeen))
+        assertEquals(listOf(Json.parseToJsonElement("""{"sessionIds":["s-created"]}""")), seenRequestsFor(peerSeen))
+        assertNull(store.list.value.sessions.first { it.id == "s-remote" }.seenActivityAt)
+
+        seenRequests.clear()
+        store.markServerScopeSeen(ServerScopeKind.PEER, "peer-1")
+        assertTrue(seenRequestsFor(entrySeen).isEmpty())
+        val peerIds = seenRequestsFor(peerSeen).single().jsonObject.getValue("sessionIds").jsonArray
+        assertEquals(setOf(JsonPrimitive("s-created"), JsonPrimitive("s-remote")), peerIds.toSet())
+
+        seenRequests.clear()
+        failEntrySeen = true
+        assertFailsWith<RiffetHttpException> { store.markServerScopeSeen(ServerScopeKind.RELEVANT, null) }
+        assertEquals(1, seenRequestsFor(peerSeen).size)
+
         // Block both the open lane and a notification prefetch in the old store's cache handoff.
         val pending = OutboxEntry("s-remote", NativeMessageInput("unsent", "keep me"), "2026-11-20T03:00:00Z", targetServerId = "peer-1")
         outbox.save(pending)
@@ -254,8 +469,14 @@ class LinkedServerRoutingTest {
         // An HTTP response from an unlinked peer must never fall back to the entry list.
         val edit = async { store.updateSession("s-remote", SessionUpdate(title = "Late edit")) }
         editing.await()
+        val lateCopy = async { store.createHistoryProject("p-remote", "v1", "late-copy", "peer-1") }
+        copying.await()
         store.refreshServers()
         testScheduler.advanceUntilIdle()
+        assertEquals(listOf("task-local"), store.list.value.workItems?.map { it.id })
+        assertTrue(store.supportsWorkItems(""))
+        assertFalse(store.supportsWorkItems("peer-1"))
+        assertNull(store.serverOf("task-remote"))
         assertNull(store.serverOf("s-remote"))
         assertNull(store.selected.value)
         assertNull(window.selected.value)
@@ -270,6 +491,15 @@ class LinkedServerRoutingTest {
         releaseEdit.complete(Unit)
         edit.join()
         assertTrue(edit.isCancelled)
+        releaseCopy.complete(Unit)
+        lateCopy.join()
+        assertTrue(lateCopy.isCancelled)
+        assertNull(store.serverOf("p-late-copy"))
+        assertFalse(store.list.value.projects.any { it.id == "p-late-copy" })
+        val unlinkedCopy = async { store.createHistoryProject("p-remote", "v1", "after-unlink", "peer-1") }
+        unlinkedCopy.join()
+        assertTrue(unlinkedCopy.isCancelled)
+        assertEquals(2, paths.count { it.endsWith("/changes/v1/project") })
         assertTrue(store.list.value.sessions.none { it.id == "s-remote" })
 
         store.clear()

@@ -472,6 +472,7 @@ const targets: Readonly<Record<string, ErrorRecoveryTarget | undefined>> = {
   INVALID_WORK_ITEM: undefined,
   INVALID_WORKTREE_PATH: undefined,
   LEADER_TASK_LIMIT: undefined,
+  LINK_ABORTED: undefined,
   LINK_ADDRESS_REQUIRED: undefined,
   LINK_ALIAS_TAKEN: undefined,
   LINK_CONTROL_FAILED: undefined,

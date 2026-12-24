@@ -32,6 +32,8 @@ data class SlashRoute(val text: String, val submission: SlashSubmission)
 
 // Same token boundary as the Web composer. A path or inline mention stays ordinary input.
 private val leadingCommand = Regex("""^\s*/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?=\s|$)""")
+private val autoCompactTokens = Regex("([0-9]+)([km]?)")
+private const val MAX_SAFE_TOKEN_COUNT = 9_007_199_254_740_991L
 private val SLASH_BEFORE = Regex("""[\s(\[{"'（【「『《，。！？；：、]""")
 private val SLASH_QUERY_STOP = Regex("""[\s)\]}"'）】」』》，。！？；：、]""")
 private val SLASH_TOKEN = Regex("""(^|[\s(\[{"'（【「『《，。！？；：、])/([A-Za-z0-9][\w.:-]*)(?=$|[^A-Za-z0-9_.:/-])""")
@@ -182,6 +184,27 @@ fun compactPrompt(capabilities: NativeBackendCapabilities?, catalog: NativeSlash
     return "/$target"
 }
 
+/** A built-in threshold command is usable only once the provider has finished listing skills. */
+fun autoCompactCommand(catalog: NativeSlashCatalog?): NativeSlashItem? =
+    catalog?.takeIf { it.reason == null }?.items?.firstOrNull {
+        it.kind == "command" && it.path.isNullOrEmpty() && it.autoCompact != null
+    }
+
+/** Keep the provider's input spelling after checking the token count against the Web limits. */
+fun parseAutoCompactValue(text: String, minTokens: Int): String? {
+    val value = text.trim().lowercase()
+    if (value == "auto") return value
+    val match = autoCompactTokens.matchEntire(value) ?: return null
+    val tokens = match.groupValues[1].toLongOrNull() ?: return null
+    val multiplier = when (match.groupValues[2]) {
+        "k" -> 1_000L
+        "m" -> 1_000_000L
+        else -> 1L
+    }
+    if (tokens > MAX_SAFE_TOKEN_COUNT / multiplier) return null
+    return value.takeIf { tokens * multiplier >= minTokens }
+}
+
 fun routeSlash(
     text: String,
     catalog: NativeSlashCatalog?,
@@ -192,6 +215,9 @@ fun routeSlash(
     val name = token.name.lowercase()
     val item = catalog?.items?.firstOrNull { it.name.equals(name, true) }
     if (item?.isSkill == true) return SlashRoute(text, SlashSubmission.MESSAGE)
+    if (token.args.isNotEmpty() && item != null && item == autoCompactCommand(catalog)) {
+        return SlashRoute(text, SlashSubmission.CONVERSATION)
+    }
     if (supportsNewTopic && name == "new" && token.args.isEmpty() && capabilities?.supportsStandingMember != false && item?.path == null) {
         return SlashRoute("/new", SlashSubmission.CONVERSATION)
     }

@@ -17,7 +17,7 @@ struct CustomSidebar: View {
     @State private var taggingProject: Project?
     @State private var deletingProject: Project?
     @State private var projectError: String?
-    @State private var browsing = false
+    @State private var browsing: String?
     @State private var addError: String?
     @State private var favorites = FolderFavoritesModel()
     @State private var moreAnchor = MenuAnchor()
@@ -43,21 +43,8 @@ struct CustomSidebar: View {
             workbench: workbench, renaming: $renaming, renameText: $renameText,
             tagging: $taggingSession, browsing: $browsing, addError: $addError
         )
-        .promptSheet(
-            "重命名项目",
-            isPresented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } }),
-            text: $projectRenameText,
-            placeholder: "名称",
-            action: SheetAction("保存") {
-                if let project = renamingProject {
-                    let value = projectRenameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !value.isEmpty, value != project.name {
-                        Task { projectError = await workbench.updateProject(project, name: value) }
-                    }
-                }
-                renamingProject = nil
-            }
-        )
+        .renameProjectSheet(workbench: workbench, project: renamingProject,
+            presented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } }), text: $projectRenameText)
         .confirmSheet(
             Text("从 Riffet 移除「\(deletingProject?.name ?? "")」？"),
             isPresented: Binding(get: { deletingProject != nil }, set: { if !$0 { deletingProject = nil } }),
@@ -76,7 +63,7 @@ struct CustomSidebar: View {
                     tags: project.tags ?? [],
                     suggestions: Array(Set(workbench.projectList.flatMap { $0.tags ?? [] })).sorted()
                 ) { tags in
-                    Task { projectError = await workbench.updateProject(project, tags: tags) }
+                    await workbench.updateProject(project, tags: tags)
                 }
             }
         }
@@ -104,36 +91,38 @@ struct CustomSidebar: View {
 
     // MARK: Actions
 
-    private var destinations: (pinned: [WorkbenchPage], more: [WorkbenchPage]) { workbench.sidebarDestinations }
-
     /// [page]'s row is drawn selected: the page is open, or a click picked it and it opens next frame.
     private func shows(_ page: WorkbenchPage) -> Bool {
         workbench.sidebar.picked.map { $0 == "page:" + page.rawValue } ?? workbench.shows(page)
     }
 
     private func treeActions(_ style: StyleSpec) -> some View {
-        // The same height and pitch as the conversations below, as on the web.
-        VStack(spacing: 0) {
+        let destinations = workbench.sidebarDestinations()
+        return VStack(spacing: 0) {
             CustomNavRow(symbol: "square.and.pencil", title: String(localized: "新会话"), style: style) { workbench.showHome() }
                 .tip("新会话 (⌘N)")
             CustomNavRow(symbol: "magnifyingglass", title: String(localized: "搜索内容"), trailing: "⌘K", style: style) {
                 workbench.sidebar.searchRequested = .titles
             }
             .tip("搜索内容 (⌘K)")
-            ForEach(destinations.pinned, id: \.self) { page in
-                CustomNavRow(symbol: page.symbol, title: page.title, selected: shows(page), style: style) {
-                    workbench.sidebar.pick("page:" + page.rawValue)
+            ForEach(destinations.pinned, id: \.destinationId) { destination in
+                if case let .native(page) = destination {
+                    CustomNavRow(symbol: page.symbol, title: page.title, selected: shows(page), style: style) {
+                        workbench.sidebar.pick("page:" + page.rawValue)
+                    }
+                    .tip(page.shortcutLabel.map { "\(page.title) (\($0))" } ?? page.title)
+                } else if let web = destination.webPage {
+                    CustomNavRow(symbol: destination.symbol, title: destination.title, mark: AnyView(
+                        Image(icon: "arrow.up.right.square").font(.riffet(size: S(style.text.label))).foregroundStyle(palette.fg4)
+                    ), style: style) {
+                        WebHandoff.open(web, in: workbench)
+                    }
                 }
-                .tip(page.shortcutLabel.map { "\(page.title) (\($0))" } ?? page.title)
             }
-            ForEach(workbench.webSidebarDestinations.pinned, id: \.self) { page in
-                CustomNavRow(symbol: page.symbol, title: page.title, mark: AnyView(
-                    Image(icon: "arrow.up.right.square").font(.riffet(size: S(style.text.label))).foregroundStyle(palette.fg4)
-                ), style: style) {
-                    WebHandoff.open(page.webPage, in: workbench)
-                }
-            }
-            CustomNavRow(symbol: "ellipsis", title: String(localized: "更多"), selected: destinations.more.contains(where: shows), anchor: moreAnchor, style: style) {
+            CustomNavRow(symbol: "ellipsis", title: String(localized: "更多"), selected: destinations.more.contains {
+                if case let .native(page) = $0 { return shows(page) }
+                return false
+            }, anchor: moreAnchor, style: style) {
                 workbench.popUpSidebarMore(moreAnchor, openSettings: openSettings)
             }
         }
@@ -172,7 +161,7 @@ struct CustomSidebar: View {
 
     /// Archive, unread, active, layout and tag filters, at a fixed place whatever the list holds.
     private var filterButton: some View {
-        SidebarFilterButton(active: workbench.sidebar.hasActiveFilters) {
+        PageMenuButton(symbol: "line.3.horizontal.decrease", help: String(localized: "显示与筛选"), size: Space.xl) {
             SidebarFilterMenu.make(workbench: workbench) {
                 SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError)
             }
@@ -368,58 +357,6 @@ private struct SidebarToggleButton: View {
         .buttonStyle(IconButtonStyle())
         .tip(peeking ? "固定侧边栏" : "收起/展开侧栏")
         .accessibilityLabel(peeking ? LocalizedStringKey("固定侧边栏") : LocalizedStringKey("收起/展开侧栏"))
-    }
-}
-
-/// The filter button in the list header; highlights with accent tint and dot while any filter is active.
-private struct SidebarFilterButton: View {
-    let active: Bool
-    let menu: () -> NSMenu
-    @Environment(\.palette) private var palette
-    @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var anchor = MenuAnchor()
-    @State private var hovering = false
-
-    var body: some View {
-        let style = DisplayPreferences.shared.style
-        Button { anchor.popUp(menu()) } label: {
-            ZStack(alignment: .topTrailing) {
-                Image(icon: "line.3.horizontal.decrease")
-                    .font(.riffet(size: S(style.text.body), weight: .regular))
-                    .foregroundStyle(foreground)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                            .fill(background)
-                    )
-                if active {
-                    Circle()
-                        .fill(appearsActive ? palette.accent : palette.fg3)
-                        .frame(width: 5, height: 5)
-                        .padding(.top, Space.xxs)
-                        .padding(.trailing, Space.xxs)
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .contentShape(Rectangle())
-        .onHover { hovering = $0 }
-        .animation(reduceMotion ? nil : Motion.fast, value: hovering)
-        .background(MenuAnchorView(anchor: anchor))
-        .tip("显示与筛选")
-        .accessibilityLabel("显示与筛选")
-    }
-
-    private var foreground: Color {
-        if active { return appearsActive ? palette.accent : palette.fg3 }
-        if !appearsActive { return hovering ? palette.fg3 : palette.fg4 }
-        return hovering ? palette.fg : palette.fg3
-    }
-
-    private var background: Color {
-        if active { return appearsActive ? palette.accentSoft : palette.bgHover }
-        return hovering ? palette.bgHover : .clear
     }
 }
 

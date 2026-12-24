@@ -10,6 +10,31 @@ class WorkflowContractTest {
     private val json = RiffetJson.instance
 
     @Test
+    fun worktreeListingKeepsCurrentAndPreviousDeliveries() {
+        val version = """
+            {"createdAt":"2026-12-19T10:00:00Z","base":"base","branch":"workflow",
+             "head":"head","indexTree":"index-tree","indexHash":"index-hash","tree":"tree",
+             "pending":true,"files":2,"complete":true}
+        """.trimIndent()
+        val current = version.replaceFirst("{", """{"versionId":"current",""")
+        val previous = version.replaceFirst("{", """{"versionId":"previous",""")
+        val response = json.decodeFromString<WorkflowWorktreesResponse>(
+            """
+            {"worktrees":[
+              {"attemptId":"attempt","stepId":"step","worktreeProjectId":"child","worktreeBase":"base",
+               "active":true,"archived":false,"delivery":$current,"deliveries":[$previous]},
+              {"attemptId":"new","stepId":"step","worktreeProjectId":"other"}
+            ]}
+            """.trimIndent(),
+        )
+        val (saved, unsaved) = response.worktrees
+        assertEquals("current", saved.delivery?.versionId)
+        assertTrue(saved.delivery?.pending == true)
+        assertEquals(listOf("previous"), saved.deliveries?.map { it.versionId })
+        assertNull(unsaved.delivery)
+    }
+
+    @Test
     fun workflowRunRoundTripsWithWhenKeywordAndLenientEnums() {
         val raw = """
             {

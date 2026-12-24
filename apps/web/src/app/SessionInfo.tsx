@@ -1,11 +1,9 @@
-import { useCollaborationNavigation } from './automations/workflows/navigation';
-import { workflowTarget } from './automations/workflows/target';
 import { createContext, Fragment, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { useLingui } from '@lingui/react/macro';
 import { activeConversationRules, type AssistantRunSummary, type NativeModelFallback, type Session } from '@contracts';
-import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconUsers, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
+import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconFolder, IconGitCompare, IconFileText, IconMessageSquareText, IconRepeat, IconSettings2, IconSquareKanban, IconTerminal, IconTriangleAlert } from '@/components/icons';
 import { ActionBar, ActionBarButton } from '@/components/ui/action-bar';
 import { Badge, Spinner, StatusDot } from '@/components/ui/controls';
 import { ListRow, rowReveal } from '@/components/ui/list-row';
@@ -227,10 +225,6 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
   const activity = timeAgo(activityAt);
   const server = useServerBadge(session.id);
   const { nav } = useStores();
-  const openCollaboration = useCollaborationNavigation();
-  const openWorkflow = project && !project.system && !quickChat
-    ? go(() => openCollaboration(workflowTarget(project.id, session)))
-    : undefined;
   const projects = useLists((state) => state.projects);
   const nativeBackendDefaults = useSettings((state) => state.nativeBackendDefaults);
   const conversationRules = useSettings((state) => state.conversationRules);
@@ -316,8 +310,6 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
               {barEnd}
             </ActionBar>
           )}
-          {openWorkflow && <div className="rounded-card border border-line p-1"><PlaceRow icon={<IconUsers />} label={t`Agent 协作`} onClick={openWorkflow} /></div>}
-          {/* Six places with their own values: rows, not cells. */}
           {assistant && <div className="rounded-card border border-line p-1">{assistantRows}</div>}
           {children}
           {(facts.length > 0 || session.workItemId) && factList}
@@ -349,9 +341,8 @@ export function SessionInfo({ session, quickChat, project, projectName, model, m
         </div>
       )}
       {factList}
-      {(project || session.workItemId) && (
+      {(projectPlaces || assistant || session.workItemId) && (
         <section className="edge-t p-1.5">
-          {openWorkflow && <PlaceRow icon={<IconUsers />} label={t`Agent 协作`} onClick={openWorkflow} />}
           {session.workItemId && <TaskPlaceRow workItemId={session.workItemId} onNavigate={onNavigate} />}
           {project && changesVisible && <PlaceRow icon={<IconGitCompare />} label={t`变更`} hint={compactChanges(changes)} active={panelTab === 'changes'} onClick={go(() => onTogglePanel('changes'))} />}
           {project && !isAssistantProject(project) && <>

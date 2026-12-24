@@ -25,6 +25,8 @@ struct ModelPanel: View {
     var usageLoading = false
     var openDetails: (() -> Void)?
     var agents: [AgentModelsGroup] = []
+    var memberWorkbench: Workbench?
+    var startMember: ((AgentMember) -> Void)?
     var activeAgentId: String?
     var providers: [ProviderModels] = []
     var activeProviderId: String?
@@ -50,7 +52,12 @@ struct ModelPanel: View {
     @State private var viewingProviderId: String?
     @FocusState private var searchFocused: Bool
 
-    private var hasAgentColumn: Bool { !agents.isEmpty }
+    private var members: [AgentMember] { memberWorkbench?.orderedTeamMembers ?? [] }
+    private var memberMatches: [AgentMember] {
+        let query = trimmedQuery
+        return query.isEmpty ? members : members.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+    private var hasAgentColumn: Bool { !agents.isEmpty || !members.isEmpty }
     private var hasProviderTier: Bool {
         hasAgentColumn && agents.contains { $0.providers.count > 1 }
     }
@@ -240,7 +247,7 @@ struct ModelPanel: View {
         let maxList: CGFloat = 264
         if hasAgentColumn || providers.count > 1 {
             let maxRows: Int = if hasAgentColumn {
-                agents.reduce(agents.count) { best, group in
+                agents.reduce(agents.count + members.count) { best, group in
                     let providerRows = max(best, group.providers.count)
                     return group.providers.reduce(providerRows) { max($0, $1.models?.count ?? 4) }
                 }
@@ -361,6 +368,22 @@ struct ModelPanel: View {
                 ForEach(agents) { group in
                     agentRow(group)
                 }
+                if let memberWorkbench, !memberMatches.isEmpty {
+                    if !agents.isEmpty { PanelRule().padding(.vertical, Space.xs) }
+                    ForEach(memberMatches, id: \.id) { member in
+                        Button { startMember?(member) } label: {
+                            HStack(spacing: Space.sm) {
+                                MemberAvatar(workbench: memberWorkbench, member: member, size: iconColumn)
+                                Text(member.name).font(RiffetFont.label).lineLimit(1).foregroundStyle(palette.fg)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(height: DisplayPreferences.shared.style.layout.sidebarRow)
+                            .padding(.horizontal, Space.sm)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(HoverRowStyle())
+                    }
+                }
             }
             .padding(Space.xs)
         }
@@ -454,7 +477,7 @@ struct ModelPanel: View {
             Image(icon: "magnifyingglass")
                 .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg4)
-            TextField("搜索模型", text: $query)
+            TextField(members.isEmpty ? LocalizedStringKey("搜索模型") : LocalizedStringKey("搜索模型或成员"), text: $query)
                 .textFieldStyle(.plain)
                 .font(RiffetFont.label)
                 .foregroundStyle(palette.fg)
@@ -462,6 +485,8 @@ struct ModelPanel: View {
                 .onSubmit {
                     if entries.indices.contains(highlightIndex) {
                         commit(entries[highlightIndex])
+                    } else if !trimmedQuery.isEmpty, let member = memberMatches.first {
+                        startMember?(member)
                     }
                 }
                 .onKeyPress(.downArrow) {
@@ -675,8 +700,9 @@ struct ModelPanel: View {
 
     private func paramRow(_ param: ModelParam_) -> some View {
         let kind = paramKind(param: param)
+        let title = paramTitle(param: param)
         return HStack(spacing: Space.sm) {
-            Text(verbatim: Self.title(param, kind))
+            Text(verbatim: title)
                 .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                 .foregroundStyle(palette.fg2)
                 .lineLimit(1)
@@ -684,7 +710,7 @@ struct ModelPanel: View {
             Spacer(minLength: Space.sm)
             switch kind {
             case .fast, .toggle:
-                Toggle(Self.title(param, kind), isOn: Binding(
+                Toggle(title, isOn: Binding(
                     get: { isOn(param: param) },
                     set: { applyParam(param, value: toggledValue(param: param, on: $0, fallback: nil)) }
                 ))
@@ -713,7 +739,7 @@ struct ModelPanel: View {
                     .contentShape(Rectangle())
                 }
                 .fixedSize()
-                .accessibilityLabel(Self.title(param, kind))
+                .accessibilityLabel(title)
             }
         }
         .frame(maxWidth: .infinity)
@@ -836,16 +862,6 @@ struct ModelPanel: View {
         case .select: 2
         case .fast: 3
         case .max: 4
-        }
-    }
-
-    private static func title(_ param: ModelParam_, _ kind: ParamKind) -> String {
-        switch kind {
-        case .effort: "Effort"
-        case .fast: "Fast"
-        case .max: "Max"
-        case .toggle: param.id == "thinking" ? "Thinking" : paramTitle(param: param)
-        default: paramTitle(param: param)
         }
     }
 }

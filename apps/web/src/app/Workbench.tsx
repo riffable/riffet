@@ -284,9 +284,9 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   }, [teamMembers, selectedMemberId, session?.agentMemberId, project]);
   const missingHome = routeKind === 'member' ? !activeMember || !project || Boolean(project.archivedAt)
     : routeKind === 'project' && (!project || Boolean(project.archivedAt));
-  const [createMemberOpen, setCreateMemberOpen] = useState(false);
+  const [createMemberOpen, setCreateMemberOpen] = useState(nav.initialMemberDialog?.kind === 'create');
   const [importMemberFile, setImportMemberFile] = useState<File>();
-  const [editingMemberId, setEditingMemberId] = useState<string>();
+  const [editingMemberId, setEditingMemberId] = useState(nav.initialMemberDialog?.kind === 'settings' ? nav.initialMemberDialog.id : undefined);
   const [editingMemberTab, setEditingMemberTab] = useState<MemberConfigTab>();
   const openMemberConfig = (memberId: string, tab?: MemberConfigTab) => { setEditingMemberTab(tab); setEditingMemberId(memberId); };
   const [customPanelSlot, setCustomPanelSlot] = useState<HTMLDivElement | null>(null);

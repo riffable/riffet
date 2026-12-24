@@ -30,7 +30,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import riffet.contracts.AgentIds
-import riffet.contracts.ApiError
 import riffet.contracts.RiffetJson
 import riffet.contracts.STREAM_QUEUE_BYTES
 import riffet.contracts.STREAM_QUEUE_FRAMES
@@ -52,7 +51,11 @@ data class SyncCursor(val generation: String, val seq: Long)
 class SyncServerTooOldException : IllegalStateException("The Riffet server is too old for this app's sync protocol")
 
 /** The server refused the lane for good (a missing conversation, say); redialling would only repeat it. */
-class SyncRejectedException(val code: String?, message: String) : IllegalStateException(message)
+class SyncRejectedException(
+    val code: String?,
+    message: String,
+    val params: Map<String, String> = emptyMap(),
+) : IllegalStateException(message)
 
 /**
  * `GET /api/v3/sessions/:id/sync` for one lane (docs/SYNC-V3.md, 续传与缺口).
@@ -205,15 +208,15 @@ class SyncStream(
         val status = response.status
         if (status != HttpStatusCode.NotFound && status.value !in REFUSED) return null
         val body = runCatching { response.bodyAsText() }.getOrNull()?.takeIf { it.isNotBlank() }
-        val api = body?.let { runCatching { RiffetJson.instance.decodeFromString(ApiError.serializer(), it) }.getOrNull() }?.error
+        val failure = httpFailure(status.value, body, status.description)
         // A route the server does not have answers NOT_FOUND (or nothing readable); a missing
         // conversation has its own code. `/health` settles the first.
-        if (status == HttpStatusCode.NotFound && (api == null || api.code == "NOT_FOUND") && tooOld()) {
+        if (status == HttpStatusCode.NotFound && (failure.code == null || failure.code == "NOT_FOUND") && tooOld()) {
             AppLog.log(TAG, "server has no /api/v3")
             return SyncServerTooOldException()
         }
-        AppLog.log(TAG, "refused http=${status.value} code=${api?.code}")
-        return SyncRejectedException(api?.code, api?.message ?: status.description)
+        AppLog.log(TAG, "refused http=${status.value} code=${failure.code}")
+        return SyncRejectedException(failure.code, failure.serverMessage, failure.params)
     }
 }
 

@@ -1,8 +1,13 @@
 package riffet.shared
 
+import io.ktor.client.HttpClient
+import io.ktor.client.plugins.api.SendingRequest
+import io.ktor.client.plugins.api.createClientPlugin
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpMethod
+import io.ktor.http.URLProtocol
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -21,6 +26,7 @@ import riffet.contracts.ConfigFile
 import riffet.contracts.MachineReport
 import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendId
+import riffet.contracts.PatchValue
 import riffet.contracts.PushKeyInput
 import riffet.contracts.PushKeyStatus
 import riffet.contracts.QuickChatPreset
@@ -42,6 +48,60 @@ suspend fun RiffetApi.uploadClientLog(name: String, content: String): SavedClien
 @Throws(Exception::class)
 suspend fun RiffetApi.settings(): AppSettings = get("/api/settings").decode()
 
+/** Reads one saved provider key on the entry server at the user's request. */
+@Throws(Exception::class)
+suspend fun RiffetApi.revealProviderSecret(backendId: String, profileId: String): String =
+    revealSettingsSecret(buildJsonObject {
+        put("kind", "provider")
+        put("backendId", backendId)
+        put("profileId", profileId)
+    })
+
+/** Reads one saved channel key on the entry server at the user's request. */
+@Throws(Exception::class)
+suspend fun RiffetApi.revealChannelSecret(accountId: String, key: String): String =
+    revealSettingsSecret(buildJsonObject {
+        put("kind", "channel")
+        put("accountId", accountId)
+        put("key", key)
+    })
+
+@Serializable
+private class SecretRevealResponse(val value: String)
+
+// Installed after ServerRouting so the check sees the actual destination and TLS upgrade.
+private val SettingsSecretTransport = createClientPlugin("RiffetSettingsSecretTransport") {
+    on(SendingRequest) { request, _ ->
+        val url = request.url
+        val loopback = when (url.host.lowercase()) {
+            "localhost", "127.0.0.1", "::1", "[::1]" -> true
+            else -> false
+        }
+        if (url.protocol != URLProtocol.HTTPS && !(url.protocol == URLProtocol.HTTP && loopback)) {
+            throw RiffetHttpException(403, "CAPABILITY_REQUIRED", "Reading saved secrets requires HTTPS or a local server")
+        }
+    }
+}
+
+private suspend fun RiffetApi.revealSettingsSecret(body: JsonObject): String {
+    if (targetServerId != null) {
+        throw RiffetHttpException(403, "LINK_FORBIDDEN", "Saved secrets are only available on the entry server")
+    }
+    val protectedHttp = HttpClient(http.engine) {
+        installRiffetClient(config)
+        followRedirects = false
+        install(SettingsSecretTransport)
+    }
+    try {
+        val entry = RiffetApi(protectedHttp, baseUrl, tokenProvider, config, parseContext, direct = direct)
+        return entry.post("/api/settings/secrets/reveal", body).decode<SecretRevealResponse>().value
+    } catch (error: RiffetNetworkException) {
+        throw (error.cause as? RiffetHttpException ?: error)
+    } finally {
+        protectedHttp.close()
+    }
+}
+
 /**
  * `GET /api/themes`: the shared custom-theme library. The selected theme is a device preference
  * and is deliberately absent — this is what every device can paint, not what this one shows.
@@ -61,6 +121,11 @@ suspend fun RiffetApi.updateThemes(body: ThemeLibraryUpdate): ThemeLibrary =
 @Throws(Exception::class)
 suspend fun RiffetApi.updateSettings(body: AppSettingsUpdate): AppSettings =
     patch("/api/settings", wireBody(body)).decode()
+
+/** Replaces the entry server's shared team member order. */
+@Throws(Exception::class)
+suspend fun RiffetApi.setTeamMemberOrder(order: List<String>): AppSettings =
+    patch("/api/settings", buildJsonObject { put("teamMemberOrder", PatchValue.list(order)) }).decode()
 
 /** `GET /api/cursor/capabilities`: CLI version, auth state, riffet-mux and warnings. */
 @Throws(Exception::class)

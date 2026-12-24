@@ -36,6 +36,8 @@ export interface PageAddress {
   sessionId?: string;
   projectId?: string;
   memberId?: string;
+  /** Open once on entry. The dialog is not part of the saved page visit. */
+  memberDialog?: { kind: 'create' } | { kind: 'settings'; id: string };
   markId?: string;
   taskId?: string;
   attemptsGroupId?: string;
@@ -66,8 +68,12 @@ export function readPageAddress(location: Pick<Location, 'pathname' | 'search'>)
     const markId = search.get('mark');
     if (markId) address.markId = markId;
   } else if (head === 'p' && id) address.projectId = id;
-  else if (head === 'member') address.memberId = search.get('id') ?? undefined;
-  else if ((PAGES as readonly string[]).includes(head ?? '')) {
+  else if (head === 'member') {
+    address.memberId = search.get('id') ?? undefined;
+    const dialog = search.get('dialog');
+    if (dialog === 'settings' && address.memberId) address.memberDialog = { kind: 'settings', id: address.memberId };
+    if (dialog === 'create' && !address.memberId) address.memberDialog = { kind: 'create' };
+  } else if ((PAGES as readonly string[]).includes(head ?? '')) {
     address.page = head as AddressPage;
     if (head === 'tasks' && id) address.taskId = id;
     if (head === 'attempts' && id) address.attemptsGroupId = id;

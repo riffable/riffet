@@ -16,6 +16,8 @@ struct SessionRowMenu {
     var deleteEnabled = true
     /// The tabs, while the header draws them: the row can add its conversation to the bar or take it out.
     var tabs: SessionTabs?
+    var taskMenu: SessionTaskMenu?
+    var compare: (() -> Void)?
 }
 
 /**
@@ -294,7 +296,9 @@ struct WorkItemStatusIcon: View {
         }
     }
 
-    private var label: String {
+    private var label: String { Self.label(status) }
+
+    static func label(_ status: String) -> String {
         switch status {
         case "todo": String(localized: "待办")
         case "doing": String(localized: "进行中")

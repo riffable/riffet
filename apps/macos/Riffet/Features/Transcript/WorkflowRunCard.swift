@@ -7,10 +7,13 @@ import RiffetKit
 @Observable
 final class WorkflowSessionController {
     private(set) var runs: [WorkflowRun] = []
+    private(set) var draft: WorkflowDraftSummary?
+    @ObservationIgnored private var revision = 0
     private(set) var busyRunIds: Set<String> = []
     private(set) var error: String?
     private(set) var activeSessionId: String?
     var decisionNotes: [String: String] = [:]
+    var showingWorkflows = false
 
     @ObservationIgnored private var pollTask: Task<Void, Never>?
 
@@ -24,6 +27,7 @@ final class WorkflowSessionController {
         guard let sessionId, workbench.connected, let api = workbench.host.api else {
             stop()
             runs = []
+            draft = nil
             error = nil
             decisionNotes = [:]
             return
@@ -31,6 +35,7 @@ final class WorkflowSessionController {
         guard sessionId != activeSessionId else { return }
         stop()
         activeSessionId = sessionId
+        draft = nil
         runs = []
         error = nil
         decisionNotes = [:]
@@ -42,11 +47,15 @@ final class WorkflowSessionController {
                     return true
                 }()
                 guard active else { return }
+                let started = self?.revision
                 let response = try? await api.sessionWorkflows(sessionId: sessionId)
                 if Task.isCancelled { return }
                 let delayMs: Int? = {
                     guard let self, self.activeSessionId == sessionId else { return nil }
-                    if let response { self.runs = response.runs }
+                    if let response, started == self.revision {
+                        if self.runs != response.runs { self.runs = response.runs }
+                        if self.draft != response.draft { self.draft = response.draft }
+                    }
                     return self.runs.contains { $0.status.isActive } ? 3_000 : 15_000
                 }()
                 guard let delayMs else { return }
@@ -59,25 +68,33 @@ final class WorkflowSessionController {
         pollTask?.cancel()
         pollTask = nil
         activeSessionId = nil
+        showingWorkflows = false
+        revision += 1
     }
 
     func refresh(sessionId: String, api: RiffetApi) async {
+        let started = revision
         guard let response = try? await api.sessionWorkflows(sessionId: sessionId),
-              activeSessionId == sessionId else { return }
+              activeSessionId == sessionId, started == revision else { return }
+        revision += 1
         runs = response.runs
+        draft = response.draft
     }
 
     func perform(_ action: WorkflowAction, on run: WorkflowRun, api: RiffetApi?) async {
-        guard let api, !busyRunIds.contains(run.id) else { return }
+        guard let api, let owner = activeSessionId, !busyRunIds.contains(run.id) else { return }
         busyRunIds.insert(run.id)
         error = nil
         defer { busyRunIds.remove(run.id) }
         do {
             let updated = try await api.workflowAction(projectId: run.projectId, runId: run.id, action: action)
+            guard activeSessionId == owner else { return }
+            revision += 1
             if let idx = runs.firstIndex(where: { $0.id == updated.id }) {
                 runs[idx] = updated
             }
         } catch {
+            guard activeSessionId == owner else { return }
             self.error = error.riffetMessage
         }
     }

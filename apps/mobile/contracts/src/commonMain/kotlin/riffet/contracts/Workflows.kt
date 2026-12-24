@@ -92,6 +92,12 @@ data class WorkflowWorktreeEntry(
     val dirty: Boolean? = null,
     val commits: Int? = null,
     val error: String? = null,
+    val worktreeBase: String? = null,
+    val delivery: WorkflowDelivery? = null,
+    val deliveries: List<WorkflowDelivery>? = null,
+    val deliveryError: String? = null,
+    val active: Boolean? = null,
+    val archived: Boolean? = null,
 )
 
 @Serializable

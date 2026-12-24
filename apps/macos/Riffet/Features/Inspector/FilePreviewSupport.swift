@@ -1,5 +1,6 @@
 import AppKit
 import QuickLookUI
+import WebKit
 import SwiftUI
 
 /// Shared preview pages are isolated server documents. Only their initial native request receives
@@ -122,16 +123,16 @@ struct RenderedFilePreview: View {
 enum AttachmentPreview {
     private static var sheet: NSWindow?
 
-    static func present(id: String, name: String) {
+    static func present(id: String, name: String, projectId: String?) {
         guard sheet == nil, let parent = NSApp.keyWindow ?? NSApp.mainWindow,
-              let url = ProjectDownloads.attachmentURL(id: id) else { return }
+              let url = ProjectDownloads.attachment(id: id, projectId: projectId)?.url else { return }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = name
         window.contentMinSize = NSSize(width: 480, height: 360)
         let close = { [weak parent, weak window] in if let window { parent?.endSheet(window) } }
-        let root = AttachmentPreviewPage(id: id, name: name, url: url, close: close)
+        let root = AttachmentPreviewPage(id: id, name: name, projectId: projectId, url: url, close: close)
         window.contentViewController = NSHostingController(rootView: root)
         sheet = window
         parent.beginSheet(window) { _ in sheet = nil }
@@ -141,6 +142,7 @@ enum AttachmentPreview {
 private struct AttachmentPreviewPage: View {
     let id: String
     let name: String
+    let projectId: String?
     let url: URL
     let close: () -> Void
     @State private var theme = ThemeStore.shared
@@ -153,7 +155,7 @@ private struct AttachmentPreviewPage: View {
             HStack {
                 Spacer()
                 Button {
-                    Task { notice = await ProjectDownloads.saveAttachment(id: id, name: name) }
+                    Task { notice = await ProjectDownloads.saveAttachment(id: id, name: name, projectId: projectId) }
                 } label: { Image(icon: "arrow.down.circle") }
                     .tip("下载")
                 Button(action: close) { Image(icon: "xmark") }
@@ -173,5 +175,136 @@ private struct AttachmentPreviewPage: View {
         .environment(\.palette, palette)
         .tint(palette.accent)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// An HTML file rendered as its own document: no shared storage, cookies or app bridge, so a
+/// generated page's scripts cannot reach the workbench (the server also sends a sandbox CSP).
+/// `samePage` is used by interactive visualizations to keep links and script navigation in the
+/// document that was explicitly opened by the user.
+struct SandboxedPage: NSViewRepresentable {
+    let request: URLRequest
+    var navigation: Navigation = .allow
+    var onLoadingChange: ((Bool) -> Void)? = nil
+    var onFailure: ((String) -> Void)? = nil
+    var onUnsupportedContent: (() -> Void)? = nil
+
+    enum Navigation: Equatable {
+        case allow
+        case samePage
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        _ = context.coordinator.configure(request: request, navigation: navigation, onLoadingChange: onLoadingChange, onFailure: onFailure, onUnsupportedContent: onUnsupportedContent)
+        view.navigationDelegate = context.coordinator
+        view.load(request)
+        return view
+    }
+
+    func updateNSView(_ view: WKWebView, context: Context) {
+        if context.coordinator.configure(request: request, navigation: navigation, onLoadingChange: onLoadingChange, onFailure: onFailure, onUnsupportedContent: onUnsupportedContent) {
+            view.load(request)
+        }
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        private var initialURL: URL?
+        private var navigation: Navigation = .allow
+        private var initialRequestAllowed = false
+        private var onLoadingChange: ((Bool) -> Void)?
+        private var onFailure: ((String) -> Void)?
+        private var onUnsupportedContent: (() -> Void)?
+
+        @discardableResult
+        func configure(request: URLRequest, navigation: Navigation, onLoadingChange: ((Bool) -> Void)?, onFailure: ((String) -> Void)?, onUnsupportedContent: (() -> Void)? = nil) -> Bool {
+            let requestChanged = initialURL != request.url
+            if requestChanged {
+                initialURL = request.url
+                initialRequestAllowed = false
+            }
+            self.navigation = navigation
+            self.onLoadingChange = onLoadingChange
+            self.onFailure = onFailure
+            self.onUnsupportedContent = onUnsupportedContent
+            return requestChanged
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard navigation == .samePage else { decisionHandler(.allow); return }
+            if action.targetFrame?.isMainFrame == false,
+               let target = action.request.url,
+               ["about:blank", "about:srcdoc"].contains(target.absoluteString) {
+                decisionHandler(.allow)
+                return
+            }
+            guard action.targetFrame?.isMainFrame == true, let target = action.request.url, let initialURL else {
+                decisionHandler(.cancel)
+                return
+            }
+            if !initialRequestAllowed, Self.samePage(target, initialURL) {
+                initialRequestAllowed = true
+                decisionHandler(.allow)
+            } else {
+                decisionHandler(Self.samePage(target, initialURL) ? .allow : .cancel)
+            }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+            if navigation == .samePage, response.isForMainFrame,
+               let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
+                onLoadingChange?(false)
+                onFailure?(String(localized: "预览加载失败（HTTP \(http.statusCode)）"))
+                decisionHandler(.cancel)
+                return
+            }
+            if response.isForMainFrame, let onUnsupportedContent,
+               !["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "") {
+                onUnsupportedContent()
+                decisionHandler(.cancel)
+                return
+            }
+            decisionHandler(.allow)
+        }
+
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            onLoadingChange?(true)
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            onLoadingChange?(false)
+        }
+
+        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            fail(error)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            fail(error)
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            // Never create a second web view, even for a link with target="_blank".
+            nil
+        }
+
+        private func fail(_ error: Error) {
+            if (error as NSError).code == NSURLErrorCancelled { return }
+            onLoadingChange?(false)
+            onFailure?(error.localizedDescription)
+        }
+
+        private static func samePage(_ lhs: URL, _ rhs: URL) -> Bool {
+            func withoutFragment(_ url: URL) -> URL? {
+                guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+                components.fragment = nil
+                return components.url
+            }
+            return withoutFragment(lhs) == withoutFragment(rhs)
+        }
     }
 }

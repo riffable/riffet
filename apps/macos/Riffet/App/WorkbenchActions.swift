@@ -118,7 +118,12 @@ extension Workbench {
     /// Asks the server to stop a background task. The store marks it stopping at once and takes the mark
     /// back if the request fails; the server's later state is what the row finally shows.
     func stop(activity id: String) async -> Bool {
-        (try? await store.stopActivity(activityId: id))?.boolValue ?? false
+        guard let sessionId = selected?.id else { return false }
+        let stopped = (try? await store.stopActivity(activityId: id))?.boolValue ?? false
+        if !stopped, !Task.isCancelled, selected?.id == sessionId {
+            actionToast = .error(String(localized: "未能停止后台任务，请重试"))
+        }
+        return stopped
     }
 
     func text(of blobRef: String) async -> String? {
@@ -201,7 +206,7 @@ extension Workbench {
         clearSubmittedReferences(cited, sessionId: referenceSessionId, projectId: projectId)
         SessionTabs.model(for: baseURL).launched(session.id)
         if navigationIntent == intent { open(session) }
-        if agent != AgentDirectory.quickChat, defaultsRevision == revision, let accepted = session.model ?? model {
+        if !isRemoteSession(session), agent != AgentDirectory.quickChat, defaultsRevision == revision, let accepted = session.model ?? model {
             Task {
                 guard defaultsRevision == revision else { return }
                 await rememberDefaults(agent: agent, profileId: session.backendProfileId ?? profileId, model: accepted)
@@ -223,7 +228,7 @@ extension Workbench {
             createdSession = session.id
             open(session)
         }
-        if rememberSelection, let agent = body.agentId ?? body.backendId.map(backendWire), agent != AgentDirectory.quickChat, defaultsRevision == revision, let accepted = session.model ?? body.model {
+        if rememberSelection, request.targetServerId == nil, let agent = body.agentId ?? body.backendId.map(backendWire), agent != AgentDirectory.quickChat, defaultsRevision == revision, let accepted = session.model ?? body.model {
             Task {
                 guard defaultsRevision == revision else { return }
                 await rememberDefaults(agent: agent, profileId: session.backendProfileId ?? body.backendProfileId, model: accepted)
@@ -239,7 +244,13 @@ extension Workbench {
     }
 
     func update(_ session: Session, title: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil, toolGroups: [String]? = nil, extensionsOff: [String]? = nil) async {
-        _ = try? await updateThrowing(session, title: title, tags: tags, archived: archived, pinned: pinned, toolGroups: toolGroups, extensionsOff: extensionsOff)
+        do {
+            _ = try await updateThrowing(session, title: title, tags: tags, archived: archived, pinned: pinned, toolGroups: toolGroups, extensionsOff: extensionsOff)
+        } catch is CancellationError {
+            return
+        } catch {
+            DrawnDialog.notice(session.shownTitle, message: error.riffetMessage)
+        }
     }
 
     @discardableResult
@@ -331,8 +342,10 @@ extension Workbench {
         }
     }
 
-    func openDirectory(_ path: String) async throws -> Project {
-        let project = try await store.openDirectory(path: path)
+    func openDirectory(_ path: String, serverId: String? = nil) async throws -> Project {
+        let intent = navigationIntent
+        let project = try await listStore.openDirectory(path: path, serverId: serverId)
+        guard intent == navigationIntent else { throw CancellationError() }
         homeProjectId = project.id
         return project
     }
@@ -475,7 +488,7 @@ extension Workbench {
             configurationError = nil
             store.applySession(session: updated)
             // A quick chat's model belongs to that conversation; its default lives in settings.
-            if session.agentID != AgentDirectory.quickChat {
+            if !isRemoteSession(session), session.agentID != AgentDirectory.quickChat {
                 // The native selection already succeeded; remembering defaults is a separate action.
                 await rememberDefaults(agent: session.agentID, profileId: session.backendProfileId, model: updated.model ?? model)
             }
@@ -492,9 +505,8 @@ extension Workbench {
         do {
             let updated = try await api.nativeSwitchProfile(id: session.id, backendProfileId: profileId, model: model)
             guard request.isCurrent else { return }
-            // Read the new provider's catalogs before the session moves, so the chip does not blink out.
-            _ = try? await catalogs.loadCatalog(updated.agentID, profileId: updated.backendProfileId, projectId: updated.projectId)
-            await catalogs.loadSessionCatalog(for: updated)
+            // Read the new provider's catalog before the session moves, so the chip does not blink out.
+            try? await catalogs.loadSessionCatalog(for: updated)
             guard request.isCurrent else { return }
             configurationError = nil
             store.applySession(session: updated)

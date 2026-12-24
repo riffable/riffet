@@ -978,7 +978,7 @@ struct ModelParameterSection: View {
 
 /// The parameter's name as every phone shows it: the CLI's own words for the common ones.
 private func localizedModelOption(_ param: ModelParam_, _ value: String) -> String {
-    if value == "default", paramKind(param: param) == .effort || param.id == "context" {
+    if value == "default", param.id == "context" {
         return String(localized: "默认", bundle: .riffet)
     }
     return optionLabel(param: param, value: value)

@@ -3,7 +3,6 @@ package riffet.ui.pickers
 import kotlin.math.abs
 import riffet.contracts.ModelConfigOption
 import riffet.contracts.ModelInfo
-import riffet.i18n.L10n
 
 /*
  * ============================================================================================
@@ -185,30 +184,26 @@ fun paramNeedsList(param: ModelParam): Boolean = when (paramKind(param)) {
     else -> false
 }
 
-/**
- * `xhigh` keeps Cursor's own token as its label; the CLI reports a friendlier "very high" for it,
- * but the token is what users compare against in the CLI/TUI.
- */
-private val EFFORT_LABEL_KEYS = mapOf(
-    "none" to "modelParam.effortOff",
-    "minimal" to "modelParam.effortMinimal",
-    "low" to "modelParam.effortLow",
-    "medium" to "modelParam.effortMedium",
-    "high" to "modelParam.effortHigh",
-    "max" to "modelParam.effortMax",
+// Match apps/web/src/lib/models.ts. Keep provider labels for levels outside the standard ladder.
+private val EFFORT_LABELS = mapOf(
+    "none" to "Off",
+    "minimal" to "Minimal",
+    "low" to "Low",
+    "medium" to "Medium",
+    "high" to "High",
+    "xhigh" to "xhigh",
+    "extra-high" to "xhigh",
+    "max" to "Max",
 )
 
 fun optionLabel(param: ModelParam, value: String): String {
-    if (paramKind(param) == ParamKind.EFFORT) {
-        if (value == "xhigh" || value == "extra-high") return "xhigh"
-        EFFORT_LABEL_KEYS[value]?.let { return L10n.uiText(it) }
-    }
+    if (paramKind(param) == ParamKind.EFFORT) EFFORT_LABELS[value]?.let { return it }
     return param.options.firstOrNull { it.value == value }?.label ?: value
 }
 
 fun paramTitle(param: ModelParam): String = when (paramKind(param)) {
-    ParamKind.EFFORT -> L10n.uiText("modelParam.effort")
-    ParamKind.FAST -> L10n.uiText("modelParam.fast")
+    ParamKind.EFFORT -> "Effort"
+    ParamKind.FAST -> "Fast"
     ParamKind.MAX -> "Max"
     ParamKind.TOGGLE -> if (param.id == "thinking") "Thinking" else param.name
     ParamKind.SELECT -> if (param.id == "optimize_for") "Routing" else param.name

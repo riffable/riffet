@@ -29,6 +29,7 @@ struct StatsView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { if abs(width - $0) > 0.5 { width = $0 } }
         } actions: {
             StatsToolbarActions(model: model)
+            WorkbenchPage.stats.webButton(in: workbench)
         }
         .onScrollPhaseChange { _, phase in scroll.scrolling = phase.isScrolling }
         .environment(\.statsScroll, scroll)

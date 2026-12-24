@@ -39,8 +39,6 @@ final class ImageLoader {
         CacheRegistry.shared.register("images.originals", limit: BudgetsKt.IMAGE_CACHE_MAC_ENCODED_BYTES) { originals.removeAllObjects() }
     }
 
-    private var base: String? { AppModel.shared.host.api?.baseUrl }
-
     /// The display copy, if this image was loaded before; lets a row draw on its first frame.
     func cached(for source: TimelineImageSource, projectId: String?) -> NSImage? {
         guard let key = request(for: source, projectId: projectId)?.url?.absoluteString else { return nil }
@@ -51,7 +49,7 @@ final class ImageLoader {
         let sizeKey = ImageSizes.key(source, projectId: projectId)
         if case let .attachment(id) = source {
             if TranscriptAttachments.metadata(id) == nil,
-               let api = AppModel.shared.host.api,
+               let api = ProjectDownloads.attachment(id: id, projectId: projectId)?.api,
                let metadata = try? await api.attachmentMetadata(attachmentId: id) {
                 TranscriptAttachments.store(id, name: metadata.name, mimeType: metadata.mimeType, size: metadata.size)
             }
@@ -161,16 +159,15 @@ final class ImageLoader {
     }
 
     private func request(for source: TimelineImageSource, projectId: String?) -> URLRequest? {
-        guard let base else { return nil }
+        guard let api = AppModel.shared.host.api else { return nil }
         let url: URL?
         switch source {
         case let .attachment(id):
-            url = URL(string: "\(base)/api/attachments/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)")
+            url = ProjectDownloads.attachment(id: id, projectId: projectId)?.url
         case let .projectFile(project, path):
-            url = Self.projectImageURL(base: base, projectId: project, path: path)
+            url = ProjectDownloads.projectURL(projectId: project, resource: "file/image", query: ["path": path])
         case let .toolSnapshot(requestPath, _):
-            let path = AppModel.shared.host.api?.resolvePath(path: requestPath, query: []) ?? requestPath
-            url = URL(string: path, relativeTo: URL(string: base))?.absoluteURL
+            url = URL(string: api.resolveUrl(path: requestPath, query: []))
         case let .url(raw):
             if raw.hasPrefix("data:") {
                 url = URL(string: raw)
@@ -178,7 +175,7 @@ final class ImageLoader {
                 url = URL(string: raw)
             } else if let projectId {
                 let path = raw.hasPrefix("file://") ? (URL(string: raw)?.path ?? raw) : raw
-                url = Self.projectImageURL(base: base, projectId: projectId, path: path)
+                url = ProjectDownloads.projectURL(projectId: projectId, resource: "file/image", query: ["path": path])
             } else {
                 url = nil
             }
@@ -187,12 +184,6 @@ final class ImageLoader {
         }
         guard let url else { return nil }
         return ProjectDownloads.authorized(url)
-    }
-
-    private static func projectImageURL(base: String, projectId: String, path: String) -> URL? {
-        var components = URLComponents(string: "\(base)/api/projects/\(projectId)/file/image")
-        components?.queryItems = [URLQueryItem(name: "path", value: path)]
-        return components?.url
     }
 
     private static func decodeDataURL(_ value: String) -> Data? {

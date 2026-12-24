@@ -300,15 +300,20 @@ struct RowBuilder {
             }
             cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
         }
-        let roomEnvelope = item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
+        let peer = CallDeliveryKt.parsePeerMessage(text: item.text)
+        let roomEnvelope = peer == nil && item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
         if let roomEnvelope, roomEnvelope.hasSections {
             cursor += roomEnvelopeDisclosure(roomEnvelope, key: item.key, right: x + width, limit: limit, y: cursor)
         }
         let callDelivery = item.from == nil ? CallDeliveryKt.parseCallDelivery(text: item.text) : nil
         let rawDisplayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
-        let displayText = CallDeliveryKt.stripCallBrief(text: rawDisplayText)
-        if let callDelivery {
-            cursor += placeCallDeliveryBubble(callDelivery, right: x + width, limit: limit, y: cursor)
+        let displayText = peer?.body ?? CallDeliveryKt.stripCallBrief(text: rawDisplayText)
+        if let peer {
+            cursor += placeDeliveryBubble(body: peer.body, sender: peer.title.isEmpty ? peer.backendId : peer.title,
+                                          sessionId: peer.sessionId, detail: peer.backendId, right: x + width, limit: limit, y: cursor)
+        } else if let callDelivery {
+            cursor += placeDeliveryBubble(body: callDelivery.body, sender: callDelivery.agentName, sessionId: callDelivery.callId,
+                                          detail: callDelivery.branch, right: x + width, limit: limit, y: cursor)
         } else if !displayText.isEmpty {
             let body = CallRowSpec.highlightUserMentions(
                 text.plain(displayText, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true),

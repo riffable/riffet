@@ -83,13 +83,9 @@ enum CodeNavigation {
     }
 
     private static func get<T: Decodable>(_ projectId: String, _ action: String, _ query: [String: String]) async throws -> T {
-        guard let base = AppModel.shared.host.api?.baseUrl,
-              var components = URLComponents(string: "\(base)/api/projects/\(projectId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectId)/code/\(action)") else {
+        guard let url = ProjectDownloads.projectURL(projectId: projectId, resource: "code/\(action)", query: query) else {
             throw URLError(.badURL)
         }
-        components.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
-        components.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        guard let url = components.url else { throw URLError(.badURL) }
         let (data, response) = try await URLSession.shared.data(for: ProjectDownloads.authorized(url))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(T.self, from: data)

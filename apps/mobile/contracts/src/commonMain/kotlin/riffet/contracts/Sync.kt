@@ -238,6 +238,9 @@ data class SessionOutputDiffSegment(
 )
 
 @Serializable
+data class SessionOutputScope(val lane: String? = null, val turn: String? = null)
+
+@Serializable
 data class SessionOutputDiff(
     val path: String,
     val before: String,
@@ -249,6 +252,7 @@ data class SessionOutputDiff(
     val externalEdits: Boolean = false,
     val segments: List<SessionOutputDiffSegment>? = null,
     val incomplete: Boolean = false,
+    val scope: SessionOutputScope? = null,
 ) {
     val displaySegments: List<SessionOutputDiffSegment>
         get() = segments ?: listOf(SessionOutputDiffSegment(

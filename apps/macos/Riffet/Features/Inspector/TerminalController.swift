@@ -356,7 +356,10 @@ final class TerminalController {
     private func pasteAttachments(_ board: NSPasteboard) -> Bool {
         guard !passwordInput else { return false }
         guard ComposerModel.holdsAttachment(board) else { return false }
-        guard live, !pasting, let connection else { return true }
+        guard live, !pasting, let connection else {
+            pasteNotice = pasting ? String(localized: "上一个附件仍在上传，本次未粘贴。") : String(localized: "终端未连接，本次未粘贴。")
+            return true
+        }
         pasting = true
         pasteNotice = nil
         let revision = connectionRevision

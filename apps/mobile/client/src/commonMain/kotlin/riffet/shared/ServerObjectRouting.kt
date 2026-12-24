@@ -15,10 +15,14 @@ import kotlinx.coroutines.flow.update
 class ObjectServerLocator {
     private val located = MutableStateFlow<Map<String, String>>(emptyMap())
 
-    fun locate(ids: Iterable<String>, serverId: String?) {
+    fun locate(ids: Iterable<String>, serverId: String?) = locate(ids, serverId, projectId = null)
+
+    /** A late task response must not restore routes removed when a project was unlinked. */
+    internal fun locate(ids: Iterable<String>, serverId: String?, projectId: String?) {
         val idList = ids.toList()
         if (idList.isEmpty()) return
         located.update { current ->
+            if (projectId != null && current[projectId] != serverId) return@update current
             val next = current.toMutableMap()
             val normalized = serverId?.takeIf { it.isNotEmpty() }
             for (id in idList) {
@@ -57,7 +61,7 @@ class ObjectServerLocator {
     }
 }
 
-private val OBJECT_PATH = Regex("^/api/(?:v3/)?(?:sessions|projects|terminals|attempts|attachments)/([^/?#]+)")
+private val OBJECT_PATH = Regex("^/api/(?:v3/)?(?:sessions|projects|terminals|attempts|attachments|tasks)/([^/?#]+)")
 private val OBJECT_QUERY = listOf("sessionId", "projectId")
 
 private const val LINK_PREFIX = "/api/servers/"

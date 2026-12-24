@@ -231,11 +231,14 @@ struct AssistantPage: View {
             QuickAction(symbol: "brain", title: String(localized: "记忆"), detail: setup.memoryNote) {
                 setup.openMemory(memberId: member.id)
             }
-            QuickAction(symbol: "checkmark.shield", title: String(localized: "规则"), detail: setup.instructionsNote) {
+            QuickAction(symbol: "checkmark.shield", title: String(localized: "职责"), detail: setup.instructionsNote) {
                 Task { await setup.openRules(workbench, memberId: member.id) }
             }
             QuickAction(symbol: "sparkles", title: String(localized: "能力"), detail: "") {
                 setup.openAbilities(workbench, projectId: member.projectId)
+            }
+            QuickAction(symbol: "gearshape", title: String(localized: "成员设置"), detail: "") {
+                setup.settingsMember = member
             }
         }
     }
@@ -288,12 +291,14 @@ struct AssistantPage: View {
     private func loadCatalog(project: Project?, reload: Bool = false) async {
         guard !backend.isEmpty, let project else { return }
         let key = catalogKey(project: project)
+        catalogError = nil
         do {
             let loaded = try await workbench.catalogs.loadCatalog(backend, profileId: profileId, projectId: project.id, reload: reload)
             guard key == catalogKey(project: project) else { return }
             catalog = loaded
             loadedKey = key
-            catalogError = nil
+        } catch is CancellationError {
+            return
         } catch {
             guard key == catalogKey(project: project) else { return }
             catalogError = error.riffetMessage
@@ -358,6 +363,7 @@ final class AssistantSetup {
     private(set) var instructions: AssistantInstructions?
     private(set) var memory: AssistantMemory?
     private(set) var memoryFailed = false
+    var settingsMember: AgentMember?
     var showsMemory = false
     var showsRules = false
 
@@ -391,7 +397,9 @@ final class AssistantSetup {
     func openRules(_ workbench: Workbench, memberId: String) async {
         bind(memberId)
         if instructions == nil { await reloadRules(workbench, memberId: memberId) }
+        guard self.memberId == memberId else { return }
         if instructions != nil { showsRules = true }
+        else { workbench.sessionMenuToast = .error(String(localized: "无法读取成员职责，请重试")) }
     }
 
     func openAbilities(_ workbench: Workbench, projectId: String?) {
@@ -488,6 +496,11 @@ private struct AssistantSetupSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .sheet(isPresented: Binding(get: { setup.settingsMember != nil }, set: { if !$0 { setup.settingsMember = nil } })) {
+                if let member = setup.settingsMember {
+                    MemberSettingsSheet(workbench: workbench, member: member)
+                }
+            }
             .sheet(isPresented: $setup.showsMemory) { AssistantMemorySheet(setup: setup, workbench: workbench) }
             .sheet(isPresented: $setup.showsRules) {
                 if let memberId = setup.memberId, let instructions = setup.instructions {
@@ -496,6 +509,56 @@ private struct AssistantSetupSheets: ViewModifier {
                     }
                 }
             }
+    }
+}
+
+private struct MemberSettingsSheet: View {
+    let workbench: Workbench
+    let member: AgentMember
+    @State private var setup = AssistantSetup()
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
+
+    var body: some View {
+        SheetScaffold(Text("成员设置"), detail: Text(member.name), width: .confirm,
+                      primary: SheetAction("完成") { dismiss() }, cancelTitle: nil) {
+            VStack(spacing: Space.md) {
+                SettingsRow(String(localized: "职责"), detail: setup.instructionsNote) {
+                    Button("编辑") { Task { await setup.openRules(workbench, memberId: member.id) } }
+                }
+                SettingsRow(String(localized: "记忆"), detail: setup.memoryNote) {
+                    Button("查看") { setup.openMemory(memberId: member.id) }
+                }
+                SettingsRow("能力") {
+                    Button("Skill · MCP") {
+                        dismiss()
+                        setup.openAbilities(workbench, projectId: member.projectId)
+                    }
+                }
+                PanelRule()
+                if WebHandoff.isAvailable(workbench) {
+                    SettingsRow("成员分享包") {
+                        WebHandoffButton(page: .member(id: member.id), workbench: workbench)
+                    }
+                }
+                SettingsRow("团队") {
+                    Button("设置") {
+                        dismiss()
+                        SidebarFooterSupport.openSettings(openSettings, on: .assistant)
+                    }
+                }
+            }
+            .buttonStyle(SolidButtonStyle(kind: .secondary))
+        }
+        .task { await setup.load(workbench, memberId: member.id) }
+        .sheet(isPresented: $setup.showsMemory) { AssistantMemorySheet(setup: setup, workbench: workbench) }
+        .sheet(isPresented: $setup.showsRules) {
+            if let instructions = setup.instructions {
+                AssistantRulesSheet(workbench: workbench, setup: setup, memberId: member.id, value: instructions) {
+                    setup.store($0)
+                }
+            }
+        }
     }
 }
 
@@ -604,7 +667,7 @@ private struct AssistantRulesSheet: View {
 
     var body: some View {
         SheetScaffold(
-            "规则",
+            "职责",
             width: .content,
             scrolls: false,
             primary: SheetAction("保存", isEnabled: !busy && text != value.text) { save(text) },

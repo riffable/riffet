@@ -187,6 +187,10 @@ data class Bootstrap(
 @Serializable
 data class WorkItemSummary(val id: String, val number: Long = 0, val status: String)
 
+/** The session and its task after a successful conversion. */
+@Serializable
+data class SessionWorkItemResult(val session: Session, val workItem: WorkItemSummary)
+
 @Serializable
 data class ListRevisions(val sessions: Long, val terminals: Long, val projects: Long, val workItems: Long? = null)
 

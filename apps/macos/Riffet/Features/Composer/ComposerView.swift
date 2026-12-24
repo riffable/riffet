@@ -43,8 +43,6 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     @State private var dismissed: (text: String, caret: Int)?
     @State private var files: [FileEntry] = []
     @State private var filesLoading = false
-    @State private var cardHeight: CGFloat = 0
-    @State private var menuHeight: CGFloat = 0
     /// Unknown (`nil`) until measured; until then the last space of this kind of composer stands in.
     @State private var barSpace: CGFloat?
     @State private var controlsWidth: CGFloat?
@@ -217,7 +215,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                                 .transition(.opacity)
                         }
                         ForEach(model.items) { item in
-                            AttachmentChip(item: item, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
+                            AttachmentChip(item: item, projectId: features.projectId, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
                                 .transition(.opacity)
                         }
                     }
@@ -327,28 +325,29 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 .allowsHitTesting(false)
         )
         .animation(reduceMotion ? nil : Motion.fast, value: isFocused)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs(cardHeight - $0) > 0.5 { cardHeight = $0 } }
-        .overlay(alignment: .topLeading) {
-            if menuOpen, let trigger {
-                ComposerMenuView(
-                    trigger: trigger, groups: slashGroups, unknownCommand: unknownCommand,
-                    unknownHint: features.unknownCommandHint ?? String(localized: "将作为普通消息原样发送"),
-                    mentionGroups: mentionGroups, filesLoading: filesLoading, supportsFiles: features.searchFiles != nil,
-                    projects: features.sessionProjects, workbench: scope, highlight: highlight,
-                    choose: choose, hover: { highlight = $0 }
-                )
-                .background(
-                    ComposerBoundaryProbe(slot: focusBoundary.menu)
-                        .allowsHitTesting(false)
-                )
-                .frame(maxWidth: 420)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if abs(menuHeight - $0) > 0.5 { menuHeight = $0 } }
-                .offset(y: features.menuBelow ? cardHeight + 8 : -(menuHeight + 8))
-                .transition(.opacity)
+        // Align opposite edges in the same layout pass, including when search results change the height.
+        .overlay(alignment: features.menuBelow ? .bottomLeading : .topLeading) {
+            ZStack(alignment: .leading) {
+                if menuOpen, let trigger {
+                    ComposerMenuView(
+                        trigger: trigger, groups: slashGroups, unknownCommand: unknownCommand,
+                        unknownHint: features.unknownCommandHint ?? String(localized: "将作为普通消息原样发送"),
+                        mentionGroups: mentionGroups, filesLoading: filesLoading, supportsFiles: features.searchFiles != nil,
+                        projects: features.sessionProjects, workbench: scope, highlight: highlight,
+                        choose: choose, hover: { highlight = $0 }
+                    )
+                    .background(
+                        ComposerBoundaryProbe(slot: focusBoundary.menu)
+                            .allowsHitTesting(false)
+                    )
+                    .frame(maxWidth: 420, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .transition(.opacity.animation(reduceMotion ? nil : Motion.fast))
+                }
             }
+            .alignmentGuide(.top) { $0.height + Space.sm }
+            .alignmentGuide(.bottom) { _ in -Space.sm }
         }
-        .animation(Motion.fast, value: menuOpen)
     }
 
     /// The clock beside the attach button: the draft, with its attachments and references, goes to this conversation at a later time.
@@ -686,6 +685,7 @@ struct DesktopContextChip: View {
 
 struct AttachmentChip: View {
     let item: ComposerModel.Item
+    let projectId: String?
     let retry: () -> Void
     let remove: () -> Void
     @Environment(\.palette) private var palette
@@ -760,7 +760,7 @@ struct AttachmentChip: View {
         .onHover { hovering = $0 }
         .task(id: item.id) {
             guard isImage, item.file.preview == nil, loadedPreview == nil, case let .uploaded(attachment) = item.state else { return }
-            loadedPreview = await ImageLoader.shared.image(for: .attachment(attachment.id), projectId: nil)
+            loadedPreview = await ImageLoader.shared.image(for: .attachment(attachment.id), projectId: projectId)
         }
     }
 
@@ -788,14 +788,14 @@ struct AttachmentChip: View {
         }
         let name = item.file.name
         if let image = item.file.preview ?? loadedPreview {
-            ImageViewer.shared.show(image: image, source: source, projectId: nil, label: name,
+            ImageViewer.shared.show(image: image, source: source, projectId: projectId, label: name,
                 origin: imageAnchor.origin(cropped: true, visibility: { previewHidden = !$0 }))
         } else {
             Task {
-                guard let image = await ImageLoader.shared.image(for: source, projectId: nil) else { return }
+                guard let image = await ImageLoader.shared.image(for: source, projectId: projectId) else { return }
                 guard imageAnchor.view?.window != nil else { return }
                 loadedPreview = image
-                ImageViewer.shared.show(image: image, source: source, projectId: nil, label: name,
+                ImageViewer.shared.show(image: image, source: source, projectId: projectId, label: name,
                     origin: imageAnchor.origin(cropped: true, visibility: { previewHidden = !$0 }))
             }
         }
@@ -875,6 +875,7 @@ struct SessionModelControls: View {
     var loading = false
     /// Re-reads the session's catalog as the list opens.
     var refresh: (() async -> Void)?
+    var threshold: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var currentProfileId: String? {
@@ -913,7 +914,7 @@ struct SessionModelControls: View {
         let providers = self.providers
         HStack(spacing: Space.xxs) {
             if showsMeter, let context = workbench.context {
-                ContextMeter(context: context).transition(.opacity)
+                ContextMeter(context: context, threshold: threshold).transition(.opacity)
             }
             if let catalog, catalog.capabilities.supportsModelSelection {
                 ModelControls(
@@ -938,7 +939,7 @@ struct SessionModelControls: View {
                     },
                     scope: "\(workbench.serverOf(session.id))|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(workbench.catalogs.connectionRevision)",
                     usageStoreKey: "\(workbench.baseURL.absoluteString)|\(workbench.serverOf(session.id))|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")",
-                    remembered: workbench.settings?.defaultsFor(agent: session.agentID)?.profileModels ?? [:],
+                    remembered: (workbench.isRemoteSession(session) ? workbench.catalogs.settings(on: workbench.serverOf(session.id)) : workbench.settings)?.defaultsFor(agent: session.agentID)?.profileModels ?? [:],
                     refresh: refresh,
                     popupAlignment: .trailing
                 ) { value in
@@ -962,6 +963,7 @@ struct SessionModelControls: View {
 /// `ContextMeter`); nothing at all when the backend does not report one.
 struct ContextMeter: View {
     let context: NativeContext
+    var threshold: (() -> Void)?
     @Environment(\.palette) private var palette
     @State private var open = false
 
@@ -1049,8 +1051,13 @@ struct ContextMeter: View {
                     }
                     .padding(.top, Space.md)
                 }
+                if let threshold {
+                    PanelRule().padding(.vertical, Space.sm)
+                    Button("设置自动压缩阈值") { open = false; threshold() }
+                        .buttonStyle(ChipButtonStyle())
+                }
             }
-            .padding(12)
+            .padding(Space.md)
             .frame(width: 288)
         }
     }

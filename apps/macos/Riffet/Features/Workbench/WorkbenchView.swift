@@ -147,6 +147,7 @@ struct WorkbenchView: View {
         .environment(\.workbenchScope, workbench)
         .pluginCommandPresenter(workbench)
         .sessionDeletionDialog(workbench)
+        .riffetToast($workbench.sessionMenuToast)
         .background {
             ZStack {
                 WindowBackdrop(material: DisplayPreferences.shared.material)
@@ -286,6 +287,7 @@ struct WorkbenchView: View {
                 workbench.sidebar.searchMode = .title
                 workbench.sidebar.query = ">"
             }
+            workbench.sidebar.searchServerId = "all"
             workbench.sidebar.searchSessionId = nil
             searchPresented = true
         }
@@ -663,7 +665,8 @@ struct WorkbenchView: View {
         } else if isWindow, workbench.selected == nil {
             Spinner(size: .small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            HomeView(workbench: workbench)
+            HomeView(workbench: workbench, serverId: workbench.homeServerId, draftKey: workbench.homeDraftKey)
+                .id(workbench.homeServerId)
         }
     }
 
@@ -825,32 +828,26 @@ private struct PageChrome<Actions: View>: ViewModifier {
     let search: PageSearch?
     let actions: Actions
 
-    @ViewBuilder
-    private var webButton: some View {
-        if let web = page.webPage { WebHandoffButton(page: web, workbench: workbench) }
-    }
-
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top, spacing: 0) {
             CustomPageBar(workbench: workbench, title: title ?? page.title) {
                 if let search { PageSearchField(search: search) }
-                webButton
                 actions
             }
         }
     }
 }
 
-/// A page action: a chip in the page bar.
+/// The single labelled action at the trailing end of a page bar.
 struct PageActionButton: View {
     let title: String
     let symbol: String
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) { ChipLabel(text: title, symbol: symbol, chevron: false) }
-            .buttonStyle(ChipButtonStyle())
-            .tip(title)
+        Button(action: action) { Label(title, icon: symbol).lineLimit(1) }
+            .buttonStyle(SolidButtonStyle(kind: .secondary))
+            .fixedSize()
     }
 }
 
@@ -858,14 +855,16 @@ struct PageActionButton: View {
 struct PageMenuButton: View {
     let symbol: String
     let help: String
+    var size: CGFloat = Space.xl + Space.xs
     let build: () -> NSMenu
-    @Environment(\.palette) private var palette
+    @State private var anchor = MenuAnchor()
 
     var body: some View {
-        MenuLabelButton(label: AnyView(
-            Image(icon: symbol).font(.riffet(size: S(13))).foregroundStyle(palette.fg3).frame(width: 26, height: 26)
-        ), build: build)
-        .tip(help)
+        Button { anchor.popUp(build()) } label: { Image(icon: symbol) }
+            .buttonStyle(IconButtonStyle(size: size))
+            .background(MenuAnchorView(anchor: anchor))
+            .tip(help)
+            .accessibilityLabel(help)
     }
 }
 
@@ -889,7 +888,8 @@ private struct PageSearchField: View {
             }
         }
         .padding(.horizontal, Space.sm)
-        .frame(width: 200, height: 26)
+        .frame(minWidth: Space.xxl * 3, maxWidth: Space.xxl * 7)
+        .frame(height: Space.xl + Space.xs)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgElevated))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
     }
@@ -902,7 +902,7 @@ struct ActivityPage: View {
     var body: some View {
         ServiceMonitorDashboard()
             .navigationTitle(WorkbenchPage.activity.title)
-            .pageChrome(.activity, workbench: workbench)
+            .pageChrome(.activity, workbench: workbench) { WorkbenchPage.activity.webButton(in: workbench) }
     }
 }
 
@@ -993,10 +993,7 @@ struct SessionTitleView: View {
         .frame(maxWidth: 440)
         .onChange(of: session.id) { _, _ in showingNotice = false }
         .onChange(of: workbench.status?.noticeLevel) { _, level in if level != "info" { showingNotice = false } }
-        .promptSheet("重命名会话", isPresented: $renaming, text: $draft, placeholder: "标题", action: SheetAction("保存") {
-            let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !title.isEmpty, title != session.title { Task { await workbench.update(session, title: title) } }
-        })
+        .renameSessionSheet(workbench: workbench, session: session, presented: $renaming, text: $draft)
     }
 
     /// One status, not two: the live badge replaces the session state while it says more.
@@ -1233,8 +1230,7 @@ struct SessionMenu: View {
     /// The header beside it has its own buttons for the terminal and the panel's views, so the menu
     /// leaves them out.
     var panelsInHeader = false
-    /// 会话信息 beside it holds the branch, the panel's views and the terminal; the menu keeps to what
-    /// can be done to the session.
+    /// The header shows session facts in 会话信息 and opens tabs from the adjacent panel button.
     var infoInHeader = false
     @State private var restartBinding: SessionNativeRuntime?
     @State private var editingTags = false
@@ -1263,7 +1259,8 @@ struct SessionMenu: View {
             }
             .sheet(isPresented: $editingTags) {
                 TagEditor(title: String(localized: "编辑会话标签"), tags: session.tags, suggestions: workbench.sessionTags) { tags in
-                    Task { await workbench.update(session, tags: tags) }
+                    _ = try await workbench.updateThrowing(session, tags: tags)
+                    return nil
                 }
             }
             .confirmSheet(
@@ -1289,10 +1286,7 @@ struct SessionMenu: View {
                 }
             })
             .noticeSheet("操作失败", message: $projectError)
-            .promptSheet("重命名会话", isPresented: $renaming, text: $draft, placeholder: "标题", action: SheetAction("保存") {
-                let title = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !title.isEmpty { Task { await workbench.update(session, title: title) } }
-            })
+            .renameSessionSheet(workbench: workbench, session: session, presented: $renaming, text: $draft)
     }
 
     @ViewBuilder
@@ -1398,6 +1392,7 @@ struct SessionMenu: View {
         _ = add(String(localized: "导出为 PDF…"), "doc.richtext") { sharePurpose = .pdf }
         _ = add(String(localized: "导出会话…"), "square.and.arrow.up") { orchestrator.export(session: session, workbench: workbench) }
         menu.addItem(.separator())
+        SessionTaskMenu(workbench: workbench, session: session).append(to: menu, icons: true)
         if !assistant {
             _ = add(String(localized: "重命名"), "pencil") { draft = session.title; renaming = true }
             _ = add(String(localized: "编辑标签"), "tag") { editingTags = true }

@@ -6,65 +6,68 @@ import RiffetKit
 @MainActor
 enum ProjectDownloads {
     static func rawURL(projectId: String, path: String, download: Bool = false) -> URL? {
-        guard let base = AppModel.shared.host.api?.baseUrl else { return nil }
-        guard var components = URLComponents(string: "\(base)/api/projects/\(projectId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectId)/file/raw") else { return nil }
-        components.queryItems = [URLQueryItem(name: "path", value: path)] + (download ? [URLQueryItem(name: "download", value: "1")] : [])
-        let encoded = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        components.percentEncodedQuery = encoded
-        return components.url
+        var query = ["path": path]
+        if download { query["download"] = "1" }
+        return projectURL(projectId: projectId, resource: "file/raw", query: query)
     }
 
-    /// Raw project file rendered by the server's visualization wrapper. Authorization is added to
-    /// the native request below; the token is never included in the page URL or JavaScript.
+    /// Authorization is added to the native request below and kept out of the page URL.
     static func visualizationURL(projectId: String, path: String, scheme: String) -> URL? {
-        guard let base = AppModel.shared.host.api?.baseUrl else { return nil }
-        return visualizationURL(baseURL: base, projectId: projectId, path: path, scheme: scheme)
+        guard let query = visualizationQuery(path: path, scheme: scheme) else { return nil }
+        return projectURL(projectId: projectId, resource: "file/raw", query: query)
     }
 
-    /// Pure URL construction is shared with the overload above so it can be checked independently
-    /// of the app's active server connection.
     static func visualizationURL(baseURL: String, projectId: String, path: String, scheme: String) -> URL? {
-        guard scheme == "light" || scheme == "dark" else { return nil }
-        var segmentCharacters = CharacterSet.alphanumerics
-        segmentCharacters.insert(charactersIn: "-._~")
-        guard let escapedProject = projectId.addingPercentEncoding(withAllowedCharacters: segmentCharacters) else { return nil }
+        guard let query = visualizationQuery(path: path, scheme: scheme) else { return nil }
         let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
-        var components = URLComponents(string: "\(base)/api/projects/\(escapedProject)/file/raw")
-        components?.queryItems = [
-            URLQueryItem(name: "path", value: path),
-            URLQueryItem(name: "render", value: "visualize"),
-            URLQueryItem(name: "scheme", value: scheme),
-        ]
-        return components?.url
+        return withQuery(query, url: base + projectPath(projectId, "file/raw"))
+    }
+
+    private static func visualizationQuery(path: String, scheme: String) -> [String: String]? {
+        guard scheme == "light" || scheme == "dark" else { return nil }
+        return ["path": path, "render": "visualize", "scheme": scheme]
     }
 
     static func archiveURL(projectId: String, path: String) -> URL? {
-        guard let base = AppModel.shared.host.api?.baseUrl else { return nil }
-        var components = URLComponents(string: "\(base)/api/projects/\(projectId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? projectId)/archive")
-        components?.queryItems = [URLQueryItem(name: "path", value: path)]
+        projectURL(projectId: projectId, resource: "archive", query: ["path": path])
+    }
+
+    static func projectURL(projectId: String, resource: String, query: [String: String]) -> URL? {
+        guard let api = AppModel.shared.host.api else { return nil }
+        return withQuery(query, url: api.resolveUrl(path: projectPath(projectId, resource), query: []))
+    }
+
+    private static func projectPath(_ projectId: String, _ resource: String) -> String {
+        "/api/projects/\(ServerJSON.segment(projectId))/\(resource)"
+    }
+
+    private static func withQuery(_ query: [String: String], url: String) -> URL? {
+        var components = URLComponents(string: url)
+        components?.queryItems = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        let encoded = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        components?.percentEncodedQuery = encoded
         return components?.url
     }
 
     /// A request to the server with this device's token.
     static func authorized(_ url: URL) -> URLRequest {
-        var address = url
-        if let base = AppModel.shared.host.api?.baseUrl, allowsAuthorization(url, baseURL: base) {
-            var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            var query = components?.queryItems ?? []
-            query.removeAll { $0.name == "features" }
-            query.append(URLQueryItem(name: "features", value: "quick-chat,pi-agent,antigravity-agent,projectless-tasks,plugin-agents"))
-            query.removeAll { $0.name == "pluginCapabilities" }
-            if let capabilities = AppModel.shared.host.api?.pluginCapabilitiesQuery { query.append(URLQueryItem(name: "pluginCapabilities", value: capabilities)) }
-            components?.queryItems = query
-            address = components?.url ?? url
+        guard let api = AppModel.shared.host.api, allowsAuthorization(url, baseURL: api.baseUrl) else {
+            return URLRequest(url: url)
         }
-        var request = URLRequest(url: address)
-        if let base = AppModel.shared.host.api?.baseUrl, allowsAuthorization(url, baseURL: base) {
-            request.setValue("quick-chat,pi-agent,antigravity-agent,projectless-tasks,plugin-agents", forHTTPHeaderField: "X-Riffet-Features")
-            if let capabilities = AppModel.shared.host.api?.pluginCapabilitiesQuery { request.setValue(capabilities, forHTTPHeaderField: "X-Riffet-Plugin-Capabilities") }
-        }
-        if let base = AppModel.shared.host.api?.baseUrl, allowsAuthorization(url, baseURL: base),
-           let token = AppSecrets.shared.read(account: tokenAccount(baseUrl: base)) {
+        let features = api.negotiatedFeatures
+        let capabilities = api.pluginCapabilitiesQuery
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        var query = components?.queryItems ?? []
+        query.removeAll { $0.name == "features" || $0.name == "pluginCapabilities" }
+        query.append(URLQueryItem(name: "features", value: features))
+        if let capabilities { query.append(URLQueryItem(name: "pluginCapabilities", value: capabilities)) }
+        components?.queryItems = query
+        let encoded = components?.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        components?.percentEncodedQuery = encoded
+        var request = URLRequest(url: components?.url ?? url)
+        request.setValue(features, forHTTPHeaderField: "X-Riffet-Features")
+        if let capabilities { request.setValue(capabilities, forHTTPHeaderField: "X-Riffet-Plugin-Capabilities") }
+        if let token = AppSecrets.shared.read(account: tokenAccount(baseUrl: api.baseUrl)) {
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
         return request
@@ -95,7 +98,10 @@ enum ProjectDownloads {
     static func text(projectId: String, path: String) async throws -> String {
         guard let url = rawURL(projectId: projectId, path: path) else { throw LocalPairing.Failure(message: String(localized: "未连接")) }
         let (data, response) = try await URLSession.shared.data(for: authorized(url))
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw LocalPairing.Failure(message: String(localized: "无法读取完整的文件内容")) }
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            throw ServerJSON.failure(status: status, data: data, fallback: String(localized: "无法读取完整的文件内容"))
+        }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -104,25 +110,39 @@ enum ProjectDownloads {
         return await save(url, suggestedName: (path as NSString).lastPathComponent)
     }
 
-    static func saveAttachment(id: String, name: String) async -> String? {
-        guard let api = AppModel.shared.host.api,
-              let url = URL(string: "\(api.baseUrl)/api/attachments/\(id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id)") else { return String(localized: "未连接") }
+    static func saveAttachment(id: String, name: String, projectId: String?) async -> String? {
+        guard let (api, url) = attachment(id: id, projectId: projectId) else { return String(localized: "未连接") }
         // Older message receipts carry only an id; resolve the original name before opening Save.
         let metadata = try? await api.attachmentMetadata(attachmentId: id)
         return await save(url, suggestedName: metadata?.name ?? name)
     }
 
-    static func attachmentURL(id: String) -> URL? {
-        guard let base = AppModel.shared.host.api?.baseUrl,
+    /// Uploads register their attachment id. After reopening a conversation only its project may be known.
+    static func attachment(id: String, projectId: String?, sessionId: String? = nil) -> (api: RiffetApi, url: URL)? {
+        guard let api = AppModel.shared.host.api,
               let escaped = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) else { return nil }
-        return URL(string: "\(base)/api/attachments/\(escaped)")
+        let owner = api.targetServerId ?? api.serverOf(objectId: id) ?? api.serverOf(objectId: sessionId) ?? api.serverOf(objectId: projectId)
+        let target = api.forServer(serverId: owner)
+        guard let url = URL(string: target.resolveUrl(path: "/api/attachments/\(escaped)", query: [])) else { return nil }
+        return (target, url)
+    }
+
+    /// A download failure is a temporary file too. Read only bounded JSON off the main thread.
+    nonisolated static func failure(_ temporary: URL, response: URLResponse, fallback: String) async -> ServerJSON.Failure {
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        var body: Data?
+        if response.mimeType == "application/json", let file = try? FileHandle(forReadingFrom: temporary) {
+            defer { try? file.close() }
+            body = try? file.read(upToCount: Int(BudgetsKt.LINK_BUDGET_CONTROL_BYTES))
+        }
+        return ServerJSON.failure(status: status, data: body, fallback: fallback)
     }
 
     /// A private, correctly named local copy for Quick Look, including files on remote hosts.
     static func previewFile(_ url: URL, name: String) async throws -> URL {
         let (temporary, response) = try await URLSession.shared.download(for: authorized(url))
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw LocalPairing.Failure(message: String(localized: "无法读取文件（\((response as? HTTPURLResponse)?.statusCode ?? 0)）"))
+            throw await failure(temporary, response: response, fallback: String(localized: "无法读取文件（\((response as? HTTPURLResponse)?.statusCode ?? 0)）"))
         }
         try Task.checkCancellation()
         let files = FileManager.default
@@ -160,13 +180,15 @@ enum ProjectDownloads {
         guard panel.runModal() == .OK, let destination = panel.url else { return nil }
         do {
             let (temporary, response) = try await URLSession.shared.download(for: authorized(url))
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return String(localized: "下载失败（\((response as? HTTPURLResponse)?.statusCode ?? 0)）") }
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                return await failure(temporary, response: response, fallback: String(localized: "下载失败（\((response as? HTTPURLResponse)?.statusCode ?? 0)）")).message
+            }
             try? FileManager.default.removeItem(at: destination)
             try FileManager.default.moveItem(at: temporary, to: destination)
             NSWorkspace.shared.activateFileViewerSelecting([destination])
             return nil
         } catch {
-            return error.localizedDescription
+            return error.riffetMessage
         }
     }
 }

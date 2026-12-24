@@ -158,8 +158,11 @@ suspend fun RiffetApi.taskActions(projectId: String): TaskActionsResponse =
 
 /** The project's recent tasks, newest first. */
 @Throws(Exception::class)
-suspend fun RiffetApi.tasks(projectId: String, limit: Int = 20): List<ProjectTask> =
-    get("/api/tasks", listOf("projectId" to projectId, "limit" to limit.toString())).decode<TasksResponse>().tasks
+suspend fun RiffetApi.tasks(projectId: String, limit: Int = 20): List<ProjectTask> {
+    val owner = targetServerId ?: locator.serverOf(projectId)
+    return forServer(owner).get("/api/tasks", listOf("projectId" to projectId, "limit" to limit.toString()))
+        .decode<TasksResponse>().tasks.also { tasks -> locator.locate(tasks.map { it.id }, owner, projectId) }
+}
 
 @Throws(Exception::class)
 suspend fun RiffetApi.task(id: String): ProjectTask =
@@ -171,15 +174,23 @@ suspend fun RiffetApi.task(id: String): ProjectTask =
  * [StartedTask.confirmation]. Any other refusal is thrown.
  */
 @Throws(Exception::class)
-suspend fun RiffetApi.startTask(body: TaskCreate): StartedTask = try {
-    StartedTask(post("/api/tasks", wireBody(body)).decode<ProjectTask>(), null)
-} catch (refused: RiffetHttpException) {
-    val confirmation = refused.taskConfirmation()
-    val holder = (refused.details as? JsonObject)?.get("taskId")?.jsonPrimitive?.contentOrNull
-    when {
-        confirmation != null -> StartedTask(null, null, confirmation)
-        refused.status == 409 && refused.code == "TASK_BUSY" && holder != null -> StartedTask(null, holder)
-        else -> throw refused
+suspend fun RiffetApi.startTask(body: TaskCreate): StartedTask {
+    val owner = targetServerId ?: locator.serverOf(body.projectId)
+    return try {
+        val task = forServer(owner).post("/api/tasks", wireBody(body)).decode<ProjectTask>()
+        locator.locate(listOf(task.id), owner, body.projectId)
+        StartedTask(task, null)
+    } catch (refused: RiffetHttpException) {
+        val confirmation = refused.taskConfirmation()
+        val holder = (refused.details as? JsonObject)?.get("taskId")?.jsonPrimitive?.contentOrNull
+        when {
+            confirmation != null -> StartedTask(null, null, confirmation)
+            refused.status == 409 && refused.code == "TASK_BUSY" && holder != null -> {
+                locator.locate(listOf(holder), owner, body.projectId)
+                StartedTask(null, holder)
+            }
+            else -> throw refused
+        }
     }
 }
 
@@ -195,4 +206,4 @@ suspend fun RiffetApi.taskLog(id: String, from: Long, limit: Int = 64 * 1024): T
 
 /** Where an artifact downloads from; the request needs the device token like any other. */
 fun RiffetApi.taskArtifactUrl(taskId: String, artifactId: String): String =
-    "$baseUrl/api/tasks/${taskId.enc()}/artifacts/${artifactId.enc()}"
+    resolveUrl("/api/tasks/${taskId.enc()}/artifacts/${artifactId.enc()}")

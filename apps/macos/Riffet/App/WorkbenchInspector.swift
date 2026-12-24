@@ -264,7 +264,7 @@ extension Workbench {
     /// The registered project whose checkout contains an absolute [path], longest cwd first.
     /// Managed worktrees are registered as their own projects, so a called Agent's isolated files
     /// resolve to the worktree project instead of the conversation's origin project.
-    func project(owningPath path: String) -> Project? {
+    func project(owningPath path: String, inProject projectId: String) -> Project? {
         let expanded = (path == "~" || path.hasPrefix("~/")) ? (path as NSString).expandingTildeInPath : path
         guard expanded.hasPrefix("/") else { return nil }
         let standardized = URL(fileURLWithPath: expanded).standardized.path
@@ -272,7 +272,8 @@ extension Workbench {
             let variants = [root, root.hasPrefix("/private/") ? String(root.dropFirst("/private".count)) : "/private\(root)"]
             return variants.map { URL(fileURLWithPath: $0).standardized.path }
         }
-        return projectList
+        let server = serverOf(projectId)
+        return projectList.filter { serverOf($0.id) == server }
             .flatMap { project in aliases(project.cwd).map { root in (project: project, root: root) } }
             .filter { standardized == $0.root || standardized.hasPrefix($0.root + "/") }
             .sorted { $0.root.count > $1.root.count }

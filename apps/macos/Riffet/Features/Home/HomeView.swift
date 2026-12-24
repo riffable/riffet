@@ -4,9 +4,19 @@ import RiffetKit
 /// One editor and draft for task and quick-chat tabs. Target-specific choices stay independent.
 struct HomeView: View {
     @Bindable var workbench: Workbench
+    let serverId: String
+    let draftKey: String
+    @State private var remoteError: String?
+    private var targetSettings: AppSettings? { serverId.isEmpty ? workbench.settings : workbench.catalogs.settings(on: serverId) }
+    private var targetBackends: [NativeBackendCatalogEntry] { serverId.isEmpty ? workbench.backends : workbench.catalogs.agents(on: serverId) }
+    private var targetAPI: RiffetApi? { workbench.host.api?.forServer(serverId: serverId) }
+    private var available: Bool {
+        workbench.homeServerId == serverId && workbench.isObjectServerAvailable(project?.id)
+    }
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AppModel.self) private var app
-    private var composer: ComposerModel { workbench.pageModels.composers.model(for: workbench.homeDraftKey) }
+    private var composer: ComposerModel { workbench.pageModels.composers.model(for: draftKey) }
     /// The wire id of the Agent a new task starts on; empty until the defaults are applied.
     @State private var taskBackend = ""
     @State private var taskProfileId: String?
@@ -36,19 +46,11 @@ struct HomeView: View {
         get { workbench.creatingHomeSession }
         nonmutating set { workbench.creatingHomeSession = newValue }
     }
-    private var pendingCreation: PendingSessionCreation? {
-        get { workbench.pendingHomeCreation }
-        nonmutating set { workbench.pendingHomeCreation = newValue }
-    }
-    private var pendingKey: String { "riffet.creation|\(workbench.homeDraftKey)" }
-    private var projectless: Bool { !quickChat && project == nil && workbench.supportsProjectlessTasks }
-    @State private var isolating = false
-    @State private var worktreeSource: Project?
-    @State private var worktreeName = ""
+    @State private var pendingCreation: PendingSessionCreation?
+    @State private var creationError: FailureDisplay?
+    private var pendingKey: String { "riffet.creation|\(draftKey)" }
+    private var projectless: Bool { serverId.isEmpty && !quickChat && project == nil && workbench.supportsProjectlessTasks }
     @State private var error: String?
-    @State private var browsing = false
-    /// The host's favorite folders, offered in the directory menu; kept by the workbench.
-    private var favorites: FolderFavoritesModel { workbench.pageModels.homeFavorites }
     @State private var defaultsApplied = false
     @State private var attempting = false
     /// The warm CLI held for this page's choice (`PrewarmWatcher`).
@@ -63,7 +65,6 @@ struct HomeView: View {
     }
     private var toolsScope: String { "\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")" }
     private var taskProject: Project? { workbench.project(workbench.homeTaskProjectId) }
-    private var taskGit: GitStatusModel? { taskProject.map { GitStatusModel.model(for: $0.id) } }
     private var project: Project? { quickChat ? workbench.quickChatProject : taskProject }
     private var backend: String { quickChat ? AgentDirectory.quickChat : taskBackend }
     private var profileId: String? {
@@ -80,9 +81,6 @@ struct HomeView: View {
         "home.\(taskProject?.id ?? "").\(builtinBackend(taskBackend)?.name ?? taskBackend).\(taskProfileId ?? "default")"
     }
 
-    private func chooseProject(_ id: String?) {
-        workbench.selectHomeProject(id)
-    }
     private var catalogContextKey: String { catalogContextKey(project) }
     private func catalogContextKey(_ project: Project?) -> String { "\(backend)|\(profileId ?? "")|\(project?.id ?? "")" }
     /// The connection revision already moves when the stream becomes live, so the open
@@ -107,7 +105,7 @@ struct HomeView: View {
     /// The profiles of the agent being started: the backend list answers before any catalog does.
     private var providerProfiles: [NativeBackendProfile] {
         guard !quickChat else { return [] }
-        let listed = workbench.backends.first { $0.agent == backend }?.profiles ?? []
+        let listed = targetBackends.first { $0.agent == backend }?.profiles ?? []
         return listed.isEmpty ? (currentCatalog?.profiles ?? []) : listed
     }
     /// The profile a nil choice resolves to, so the menu's "current" matches the loaded catalog.
@@ -122,7 +120,7 @@ struct HomeView: View {
     }
     /// Installed Agents offered in the three-column new-session menu (hides missing CLIs).
     private var installedBackends: [NativeBackendCatalogEntry] {
-        workbench.backends.filter(\.isInstalledPickable)
+        targetBackends.filter(\.isInstalledPickable)
     }
 
     private func agentCatalogKey(_ agentId: String, profileId: String?) -> String {
@@ -144,7 +142,7 @@ struct HomeView: View {
                     isDefault: KotlinBoolean(bool: true),
                     agentId: entry.agentId
                 )]
-            let savedDefaults = workbench.settings?.defaultsFor(agent: entry.agent)
+            let savedDefaults = targetSettings?.defaultsFor(agent: entry.agent)
             let defaultProfileId = entry.profiles.first { $0.isDefault?.boolValue == true }?.id ?? profiles.first?.id
             let preferredProviderId = nonEmpty(savedDefaults?.profileId) ?? defaultProfileId
             let providerItems: [ProviderModels] = profiles.map { profile in
@@ -215,21 +213,24 @@ struct HomeView: View {
         let project = self.project
         let currentCatalogKey = catalogKey(project)
         page(project)
-            .background { PrewarmWatcher(lease: prewarm, api: workbench.host.api, request: prewarmRequest(project)) }
+            .background { PrewarmWatcher(lease: prewarm, api: targetAPI, request: available ? prewarmRequest(project) : nil) }
             .onAppear {
                 applyDefaults()
                 seedCatalog()
-                composer.migrateDrafts(from: [legacyTaskDraftKey, "quick-chat"])
+                composer.migrateDrafts(from: serverId.isEmpty ? [legacyTaskDraftKey, "quick-chat"] : [legacyTaskDraftKey])
                 applyPrefill()
                 restorePendingCreation()
             }
+            .task(id: "\(serverId)|\(available)|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)") {
+                if available && !serverId.isEmpty { await loadRemote(recheck: true) }
+            }
             .onChange(of: pickScope, initial: true) { _, scope in tools.useScope(scope) }
-            .onChange(of: workbench.settings) { previous, _ in
+            .onChange(of: targetSettings) { previous, _ in
                 let hadDefaults = defaultsApplied
                 applyDefaults(previous: previous)
                 if !hadDefaults { composer.migrateDrafts(from: [legacyTaskDraftKey]) }
             }
-            .onChange(of: workbench.backends.map(\.agent)) { _, _ in
+            .onChange(of: targetBackends.map(\.agent)) { _, _ in
                 guard !defaultsApplied else { return }
                 applyDefaults()
                 if defaultsApplied { composer.migrateDrafts(from: [legacyTaskDraftKey]) }
@@ -269,68 +270,39 @@ struct HomeView: View {
             .onChange(of: workbench.quickChatPrefillToken) { _, _ in applyPrefill() }
             // The notice belongs to the shared draft: once that draft is cleared it says nothing about the next one.
             .onChange(of: composer.text.isEmpty) { _, empty in if empty { workbench.sharedSkipped = 0 } }
+            .onChange(of: creating) { _, busy in if !busy && pendingCreation == nil { restorePendingCreation() } }
             .onChange(of: quickChat) { _, _ in error = nil; catalogError = nil }
-            .sheet(isPresented: $browsing) {
-                DirectoryBrowser(workbench: workbench) { path in
-                    Task { if let opened = try? await workbench.openDirectory(path) { chooseProject(opened.id) } }
-                }
-            }
-            .task { await favorites.load(workbench.host.api, maxAge: 10) }
-            .task(id: taskProject?.id) { await taskGit?.load(workbench.host.api, maxAge: 10) }
-            // Read again after the browser closes: it is where favorites are made.
-            .onChange(of: browsing) { _, open in if !open { Task { await favorites.load(workbench.host.api) } } }
             .sheet(isPresented: $attempting) {
                 if let project {
                     AttemptsSheet(workbench: workbench, projectId: project.id, initial: LaunchChoice(agent: backend, profileId: profileId, model: nonEmpty(model)))
                 }
             }
-            .promptSheet(
-                "新建 Worktree", isPresented: Binding(get: { worktreeSource != nil }, set: { if !$0 { worktreeSource = nil } }), text: $worktreeName, placeholder: "留空自动生成",
-                action: SheetAction("创建") {
-                    let name = worktreeName.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let source = worktreeSource { Task { await isolate(project: source, name: name.isEmpty ? nil : name) } }
-                    worktreeSource = nil
-                },
-                onCancel: { worktreeSource = nil }
-            )
     }
 
-    /// The project menu's data and actions, for the chip above the composer.
-    private func directoryChoices(_ project: Project?) -> DirectoryChoices {
-        let projects = workbench.projectsByRecentUse
-        let projectPaths = Set(projects.map(\.cwd))
-        return DirectoryChoices(
-            projects: projects, serverOf: { [workbench] id in workbench.serverOf(id) }, selected: taskProject,
-            allowsProjectless: workbench.supportsProjectlessTasks,
-            allowsWorktree: taskGit?.status != nil && taskGit?.error == nil, isolating: isolating,
-            favorites: favorites.byRecentUse.filter { !projectPaths.contains($0.path) },
-            select: chooseProject, isolate: {
-                guard !isolating else { return }
-                worktreeName = ""
-                worktreeSource = project
-            }, chooseOther: chooseDirectory,
-            openFavorite: openFavorite
-        )
+    private var directoryPicker: some View {
+        HomeDirectoryPicker(workbench: workbench, serverId: serverId, taskProject: taskProject,
+                            setup: setupIncomplete, available: available, error: $error)
     }
 
     /// The pickers, the composer and what it is waiting for.
     /// While a server, an Agent or a project is missing, the setup card stands where the composer will be.
     private var setup: SetupProgress { SetupProgress(model: app, workbench: workbench) }
-    private var setupIncomplete: Bool { !quickChat && !setup.complete }
+    private var setupIncomplete: Bool { !quickChat && serverId.isEmpty && !setup.complete }
 
     @ViewBuilder
-    private func composerSection(_ project: Project?, choices: DirectoryChoices) -> some View {
+    private func composerSection(_ project: Project?) -> some View {
         if setupIncomplete {
+            if !workbench.serverOptions.isEmpty { directoryPicker }
             SetupCard(workbench: workbench, progress: setup).transition(.opacity)
         } else {
-            composerBlock(project, choices: choices).transition(.opacity)
+            composerBlock(project).transition(.opacity)
         }
     }
 
-    private func composerBlock(_ project: Project?, choices: DirectoryChoices) -> some View {
+    private func composerBlock(_ project: Project?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Space.xxs) {
-                DirectoryMenu(choices: choices)
+                if !quickChat { directoryPicker }
                 Spacer(minLength: 0)
             }
             .opacity(quickChat ? 0 : 1)
@@ -346,12 +318,12 @@ struct HomeView: View {
                 sendState: nil,
                 minLines: 3,
                 features: features(project),
-                sendEnabled: !creating && (pendingCreation != nil || (project != nil || projectless) && catalogCurrent && currentCatalog?.available != false),
+                sendEnabled: canCreate,
                 busy: creating,
                 onSend: { _ in create() },
                 onStop: nil,
                 upload: { file in
-                    guard project != nil || projectless else { throw LocalPairing.Failure(message: String(localized: "先选择项目")) }
+                    guard available, project != nil || projectless else { throw LocalPairing.Failure(message: String(localized: "先选择项目")) }
                     return try await workbench.upload(file, projectId: project?.id, quickChat: quickChat)
                 }
             ) {
@@ -370,6 +342,7 @@ struct HomeView: View {
                         usageAvailable: workbench.isObjectServerAvailable(project?.id),
                         loading: catalogLoading,
                         agents: agentModelGroups,
+                        memberWorkbench: serverId.isEmpty ? workbench : nil,
                         activeAgentId: backend,
                         activeProviderId: resolvedProfileId ?? "default",
                         leadingAgentId: backend,
@@ -388,7 +361,7 @@ struct HomeView: View {
                         },
                         scope: "\(project.map { workbench.serverOf($0.id) } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")|\(workbench.catalogs.connectionRevision)",
                         usageStoreKey: "\(workbench.baseURL.absoluteString)|\(project.map { workbench.serverOf($0.id) } ?? "")|\(backend)|\(resolvedProfileId ?? "")|\(project?.id ?? "")",
-                        remembered: workbench.settings?.defaultsFor(agent: backend)?.profileModels ?? [:],
+                        remembered: targetSettings?.defaultsFor(agent: backend)?.profileModels ?? [:],
                         refresh: { await loadCatalog(reload: true, quietly: true); await loadProfileCatalogs() },
                         onOpen: { await refreshAgentMenuOnOpen() },
                         popupEdge: .below,
@@ -458,13 +431,12 @@ struct HomeView: View {
 
     /// The heading, the composer, what follows it.
     private func page(_ project: Project?) -> some View {
-        let choices = directoryChoices(project)
         return ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 heading
-                composerSection(project, choices: choices)
+                composerSection(project)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .animation(Motion.expressive, value: setupIncomplete)
+                    .animation(reduceMotion ? nil : Motion.expressive, value: setupIncomplete)
                     // The composer's menu opens below it, over the quick actions that follow.
                     .zIndex(1)
                 tail(project)
@@ -527,7 +499,7 @@ struct HomeView: View {
             references: quickChat ? [] : workbench.references(for: project?.id),
             addReference: { workbench.addReference(path: $0) },
             removeReference: { workbench.removeReference($0) },
-            sessionCandidates: currentCatalog?.capabilities.supportsSessionReferences == true ? workbench.list.sessions : [],
+            sessionCandidates: currentCatalog?.capabilities.supportsSessionReferences == true ? workbench.referenceSessions(for: project?.id) : [],
             sessionProjects: workbench.list.projects,
             projectId: project?.id,
             addSessionReference: currentCatalog?.capabilities.supportsSessionReferences == true ? { workbench.addSessionReference($0) } : nil,
@@ -539,7 +511,26 @@ struct HomeView: View {
 
     @ViewBuilder
     private var status: some View {
-        if let failure = workbench.homeCreationError, failure.detail != nil || failure.code != nil {
+        if !available {
+            Text(workbench.serverOptions.first { $0.id == serverId }?.reason ?? String(localized: "服务器未连接"))
+                .foregroundStyle(palette.warning)
+        } else if let pendingCreation, !creating {
+            let name = pendingCreation.body.projectId.flatMap(workbench.project)?.name ?? String(localized: "未关联项目")
+            HStack {
+                Text("上次创建尚未确认 · \(name)").lineLimit(1)
+                if let prompt = pendingCreation.body.initialMessage?.text {
+                    Text(prompt).foregroundStyle(palette.fg3).lineLimit(1)
+                }
+                Button("重试") { create(retry: true) }.buttonStyle(ChipButtonStyle())
+                    .disabled(!available)
+                Button("放弃重试") { discardRetry(pendingCreation) }.buttonStyle(ChipButtonStyle())
+            }
+        } else if let remoteError {
+            HStack {
+                Text(remoteError).foregroundStyle(palette.danger)
+                Button("重试") { Task { await loadRemote(recheck: true) } }.buttonStyle(ChipButtonStyle())
+            }
+        } else if let failure = creationError, failure.detail != nil || failure.code != nil {
             VStack(alignment: .leading, spacing: Space.xs) {
                 NoticeBar(tone: .danger, symbol: "exclamationmark.circle", text: failure.message) { EmptyView() }
                 if let detail = failure.detail {
@@ -558,10 +549,9 @@ struct HomeView: View {
                 Label(catalog.reason ?? String(localized: "\(catalog.label) 当前不可用"), icon: "exclamationmark.triangle").foregroundStyle(palette.danger)
                 Button("重新检测") { Task { await loadCatalog(reload: true) } }.buttonStyle(ChipButtonStyle())
             }
-        } else if let error = error ?? workbench.homeCreationError?.message {
+        } else if let error = error ?? creationError?.message {
             HStack(spacing: Space.sm) {
                 Label(error, icon: "xmark.octagon").foregroundStyle(palette.danger)
-                if pendingCreation != nil { Button("重试") { create() }.buttonStyle(ChipButtonStyle()).disabled(creating) }
             }
         } else if let catalogError {
             HStack(spacing: Space.sm) {
@@ -583,22 +573,38 @@ struct HomeView: View {
                 QuickAction(symbol: "terminal", title: String(localized: "Shell 终端"), detail: "") { Task { await openShell() } }
                 QuickAction(symbol: "square.split.2x1", title: String(localized: "并行尝试"), detail: String(localized: "各自在独立 Worktree")) { attempting = true }
                     .disabled(creating || project?.isTaskWorkspace == true)
-                QuickAction(symbol: "arrow.down.circle", title: String(localized: "继续终端会话"), detail: "") {
-                    workbench.sidebar.importRequested = .init(projectId: project?.id)
+                if serverId.isEmpty {
+                    QuickAction(symbol: "arrow.down.circle", title: String(localized: "继续终端会话"), detail: "") {
+                        workbench.sidebar.importRequested = .init(projectId: project?.id)
+                    }
                 }
             }
+            .disabled(!available || creating)
         }
     }
 
     private func applyDefaults(previous: AppSettings? = nil) {
-        guard let settings = workbench.settings else { return }
+        guard let settings = targetSettings else { return }
+        if !serverId.isEmpty {
+            guard !defaultsApplied, !installedBackends.isEmpty else { return }
+            let saved = workbench.pageModels.remoteHome.get(serverId: serverId)
+            let initial = HomeServersKt.initialRemoteHomeChoice(backends: installedBackends, settings: settings)
+            guard let choice = saved.flatMap({ choice in installedBackends.contains { $0.agent == choice.agent && $0.available } ? choice : nil }) ?? initial else { return }
+            select(choice.agent)
+            if let id = choice.profileId, providerProfiles.contains(where: { $0.id == id }), id != taskProfileId {
+                taskProfileId = id
+                taskModel = settings.defaultsFor(agent: choice.agent)?.profileModels?[id]
+            }
+            defaultsApplied = true
+            return
+        }
         let saved = settings.defaultAgent.flatMap { $0 == AgentDirectory.quickChat ? nil : $0 }
         let installed = installedBackends
         let resolvedSaved = saved.flatMap { id in installed.isEmpty || installed.contains(where: { $0.agent == id }) ? id : nil }
         let defaultBackend = resolvedSaved
             ?? installed.first(where: \.available)?.agent
             ?? installed.first?.agent
-            ?? workbench.defaultBackend?.agent
+            ?? (serverId.isEmpty ? workbench.defaultBackend?.agent : nil)
             ?? ""
         if !defaultsApplied {
             // The Agents are still being read: wait for them rather than start on a guess.
@@ -632,7 +638,7 @@ struct HomeView: View {
             otherCatalogContexts = [:]
         }
         taskBackend = id
-        let defaults = workbench.settings?.defaultsFor(agent: id)
+        let defaults = targetSettings?.defaultsFor(agent: id)
         taskProfileId = nonEmpty(defaults?.profileId)
         taskModel = nonEmpty(defaults?.model)
         approval = nonEmpty(defaults?.approval)
@@ -640,7 +646,7 @@ struct HomeView: View {
     }
 
     private func realProfileId(for agentId: String, profileId: String?) -> String? {
-        guard let entry = workbench.backends.first(where: { $0.agent == agentId }), !entry.profiles.isEmpty else { return nil }
+        guard let entry = targetBackends.first(where: { $0.agent == agentId }), !entry.profiles.isEmpty else { return nil }
         return profileId
     }
 
@@ -657,9 +663,9 @@ struct HomeView: View {
             } else {
                 loadedCatalogKey = nil
             }
-            let defaults = workbench.settings?.defaultsFor(agent: targetAgent)
+            let defaults = targetSettings?.defaultsFor(agent: targetAgent)
             taskModel = nonEmpty(realProfile.flatMap { defaults?.profileModels?[$0] }) ?? nonEmpty(defaults?.model)
-            Task { await workbench.rememberDefaults(agent: targetAgent, profileId: realProfile, makeDefault: true) }
+            remember(agent: targetAgent, profile: realProfile, makeDefault: true)
             return
         }
         guard realProfile != resolvedProfileId else { return }
@@ -668,7 +674,7 @@ struct HomeView: View {
             otherCatalogContexts[previous] = otherCatalogContext
         }
         profileId = realProfile
-        approval = nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.approval)
+        approval = nonEmpty(targetSettings?.defaultsFor(agent: backend)?.approval)
         mode = nil
         if let realProfile, let entry = otherCatalogs[realProfile], otherCatalogContexts[realProfile] == otherCatalogContext {
             catalog = entry
@@ -677,10 +683,10 @@ struct HomeView: View {
         } else {
             loadedCatalogKey = nil
         }
-        let remembered = realProfile.flatMap { nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.profileModels?[$0]) }
+        let remembered = realProfile.flatMap { nonEmpty(targetSettings?.defaultsFor(agent: backend)?.profileModels?[$0]) }
         model = remembered
         let selectedBackend = backend
-        Task { await workbench.rememberDefaults(agent: selectedBackend, profileId: realProfile, model: remembered ?? "") }
+        remember(agent: selectedBackend, profile: realProfile, model: remembered ?? "")
     }
 
     private func chooseAgentModel(_ targetAgent: String, profileId targetProfile: String?, model value: String) {
@@ -700,13 +706,14 @@ struct HomeView: View {
             loadedCatalogKey = nil
         }
         taskModel = nonEmpty(value)
-        Task { await workbench.rememberDefaults(agent: targetAgent, profileId: realProfile, model: value, makeDefault: true) }
+        remember(agent: targetAgent, profile: realProfile, model: value, makeDefault: true)
     }
 
     /// Re-probes CLI availability and lazily preloads other installed agents' catalogs when the
     /// unified three-column menu opens, so newly installed CLIs appear and cross-agent search finds models.
     private func refreshAgentMenuOnOpen() async {
-        await workbench.loadBackends(recheckMissing: true)
+        if serverId.isEmpty { await workbench.loadBackends(recheckMissing: true) }
+        else { await loadRemote(recheck: true) }
         for entry in installedBackends {
             if entry.agent == backend { continue }
             let defaultProfile = entry.profiles.first { $0.isDefault?.boolValue == true }?.id ?? entry.profiles.first?.id
@@ -766,7 +773,8 @@ struct HomeView: View {
         guard !Task.isCancelled, !backend.isEmpty else { return }
         let key = catalogKey
         let request = RequestContext { catalogKey }
-        let shows = catalog == nil || (reload && !quietly)
+        if catalogError != nil { catalogError = nil }
+        let shows = currentCatalog == nil || (reload && !quietly)
         if shows != catalogLoading { catalogLoading = shows }
         defer { if request.isCurrent, catalogLoading { catalogLoading = false } }
         do {
@@ -775,12 +783,13 @@ struct HomeView: View {
             workbench.pageModels.rememberHomeCatalog(loaded, key: key)
             if catalog !== loaded { catalog = loaded }
             loadedCatalogKey = catalogContextKey
-            if catalogError != nil { catalogError = nil }
             if let loaded, !loaded.models.isEmpty, let current = nonEmpty(model),
                !loaded.models.contains(where: { $0.value == resolveModelSelection(catalog: loaded.models, selection: current).model }) {
                 model = nil
-                if !quickChat { await workbench.rememberDefaults(agent: backend, profileId: profileId, model: "") }
+                if !quickChat && serverId.isEmpty { await workbench.rememberDefaults(agent: backend, profileId: profileId, model: "") }
             }
+        } catch is CancellationError {
+            return
         } catch {
             guard request.isCurrent else { return }
             catalogError = error.riffetMessage
@@ -839,7 +848,7 @@ struct HomeView: View {
             }
             profileId = provider
             // A different provider has different capabilities; restore its permission default.
-            approval = nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.approval)
+            approval = nonEmpty(targetSettings?.defaultsFor(agent: backend)?.approval)
             mode = nil
             // The provider's catalog was read for the menu, so the composer does not go blank
             // while the switch's own request answers. One read for another project or revision
@@ -855,41 +864,26 @@ struct HomeView: View {
         }
         model = value
         let selectedBackend = backend
-        Task { await workbench.rememberDefaults(agent: selectedBackend, profileId: target, model: value) }
+        remember(agent: selectedBackend, profile: target, model: value)
     }
 
-    private func chooseDirectory() {
-        if workbench.local {
-            // Leave the Menu action before asking AppKit to attach a sheet.
-            Task {
-                guard let url = await DirectoryPanel.choose(prompt: String(localized: "在此新建会话")) else { return }
-                do { chooseProject(try await workbench.openDirectory(url.path).id) } catch { self.error = error.riffetMessage }
-            }
+    private func remember(agent: String, profile: String?, model: String? = nil, makeDefault: Bool = false) {
+        if serverId.isEmpty {
+            Task { await workbench.rememberDefaults(agent: agent, profileId: profile, model: model, makeDefault: makeDefault) }
         } else {
-            browsing = true
+            workbench.pageModels.remoteHome.set(serverId: serverId, agentId: agent, profileId: profile)
         }
     }
 
-    /// A favorite folder becomes the project for the new conversation; the server stamps it as used.
-    private func openFavorite(_ path: String) {
-        Task {
-            do { chooseProject(try await workbench.openDirectory(path).id) } catch { self.error = error.riffetMessage }
-            await favorites.load(workbench.host.api)
-        }
-    }
-
-    /// Cuts a fresh worktree of the project and moves the new conversation into it.
-    private func isolate(project: Project, name: String?) async {
-        guard !isolating, !project.isTaskWorkspace, let api = workbench.host.api else { return }
-        isolating = true
-        defer { isolating = false }
+    private func loadRemote(recheck: Bool = false) async {
+        guard !serverId.isEmpty, available else { return }
         do {
-            let created = try await api.createWorktreeProject(projectId: project.id, path: nil, name: name)
-            workbench.refresh()
-            chooseProject(created.id)
-            error = nil
+            try await workbench.catalogs.loadPeer(serverId, reload: recheck)
+            guard !Task.isCancelled, available else { return }
+            remoteError = installedBackends.isEmpty ? String(localized: "没有找到可用的 Agent") : nil
+            applyDefaults()
         } catch {
-            self.error = String(localized: "无法创建 Worktree：\(error.riffetMessage)")
+            if !Task.isCancelled { remoteError = error.riffetMessage }
         }
     }
 
@@ -902,21 +896,21 @@ struct HomeView: View {
         guard !quickChat, let capabilities = currentCatalog?.capabilities else { return "agent" }
         let modes = capabilities.modes
         if let mode, modes.contains(where: { $0.id == mode }) { return mode }
-        if let saved = nonEmpty(workbench.settings?.defaultsFor(agent: backend)?.mode), modes.contains(where: { $0.id == saved }) { return saved }
+        if let saved = nonEmpty(targetSettings?.defaultsFor(agent: backend)?.mode), modes.contains(where: { $0.id == saved }) { return saved }
         if let declared = nonEmpty(capabilities.defaultMode), modes.contains(where: { $0.id == declared }) { return declared }
         return modes.first { $0.id == "agent" }?.id ?? modes.first?.id ?? "agent"
     }
 
     private var defaultModel: String? {
         if quickChat { return workbench.defaultChatModel(currentCatalog) }
-        let defaults = workbench.settings?.defaultsFor(agent: backend)
+        let defaults = targetSettings?.defaultsFor(agent: backend)
         let defaultProfile = providerProfiles.first { $0.isDefault?.boolValue == true }?.id ?? providerProfiles.first?.id
         let saved = (defaults?.profileId ?? defaultProfile) == resolvedProfileId ? nonEmpty(defaults?.model) : nil
         // A provider switched to starts on what was last picked there, not on its default.
         let models = currentCatalog?.models ?? []
         let remembered = resolvedProfileId.flatMap { nonEmpty(defaults?.profileModels?[$0]) }
             .flatMap { value in models.isEmpty || models.contains { $0.value == resolveModelSelection(catalog: models, selection: value).model } ? value : nil }
-        return saved ?? remembered ?? workbench.recentModel(agent: backend, profileId: resolvedProfileId)
+        return saved ?? remembered ?? workbench.recentModel(agent: backend, profileId: resolvedProfileId, serverId: serverId)
             ?? nonEmpty(currentCatalog?.defaultModel)
     }
 
@@ -950,20 +944,35 @@ struct HomeView: View {
     }
 
     private func restorePendingCreation() {
-        guard pendingCreation == nil else { return }
+        guard !creating else { return }
         do {
             let savedId = UserDefaults.standard.string(forKey: pendingKey)
-            pendingCreation = try savedId.flatMap { try workbench.store.pendingCreation(id: $0) }
-                ?? workbench.store.pendingCreations().first
+            let saved = try savedId.flatMap { try workbench.store.pendingCreation(id: $0) }
+            pendingCreation = try saved.flatMap { ($0.targetServerId ?? "") == serverId ? $0 : nil }
+                ?? workbench.store.pendingCreations().first { ($0.targetServerId ?? "") == serverId }
             if let pendingCreation {
                 UserDefaults.standard.set(pendingCreation.id, forKey: pendingKey)
-                create()
             }
         } catch { self.error = error.riffetMessage }
     }
 
-    private func create() {
-        guard !creating, pendingCreation != nil || (composer.canSend && (project != nil || projectless) && catalogCurrent && currentCatalog?.available != false) else { return }
+    private func discardRetry(_ request: PendingSessionCreation) {
+        guard DrawnDialog.confirm(String(localized: "放弃重试？"), message: String(localized: "已发送的任务仍会继续，当前草稿将保留。"), action: String(localized: "放弃重试"), kind: .danger) else { return }
+        do {
+            try workbench.store.discardPreparedCreation(id: request.id)
+            UserDefaults.standard.removeObject(forKey: pendingKey)
+            pendingCreation = nil
+            creationError = nil
+        } catch { self.error = error.riffetMessage }
+    }
+
+    private var canCreate: Bool {
+        !creating && available && pendingCreation == nil && (project != nil || projectless)
+            && catalogCurrent && currentCatalog?.available != false && remoteError == nil
+    }
+
+    private func create(retry: Bool = false) {
+        guard !creating, available, retry ? pendingCreation != nil : canCreate && composer.canSend else { return }
         if quickChat, composer.uploaded.contains(where: { $0.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES }) {
             composer.notice = String(localized: "附件超过 24 MiB")
             return
@@ -972,11 +981,12 @@ struct HomeView: View {
            composer.submissionRoute(slash, capabilities: currentCatalog?.capabilities) == .reject { return }
         creating = true
         prewarm.sent()
-        workbench.homeCreationError = nil
+        creationError = nil
         workbench.sharedSkipped = 0
         error = nil
         let intent = workbench.creationNavigationIntent
-        let rememberSelection = pendingCreation == nil
+        let rememberSelection = !retry
+        let composer = self.composer
         let submission = composer.submission()
         let selectedProjectId = project?.id
         let selectedBackend = backend
@@ -996,8 +1006,12 @@ struct HomeView: View {
         Task {
             do {
                 let request: PendingSessionCreation
-                if let pendingCreation { request = pendingCreation }
+                if let pendingCreation, retry, (pendingCreation.targetServerId ?? "") == serverId { request = pendingCreation }
                 else {
+                    guard !retry, workbench.homeServerId == serverId,
+                          selectedProjectId.map({ workbench.serverOf($0) == serverId }) ?? serverId.isEmpty else {
+                        throw CancellationError()
+                    }
                     request = try workbench.store.prepareCreation(
                         projectId: selectedProjectId, prompt: submission.text, attachments: submission.attachments,
                         backendId: nil, backendProfileId: selectedProfile, model: selectedModel, mode: selectedMode,
@@ -1010,11 +1024,9 @@ struct HomeView: View {
                     guard UserDefaults.standard.synchronize() else { throw SettingsFailure(String(localized: "无法保存任务草稿")) }
                 }
                 _ = try await workbench.createPreparedSession(request, intent: intent, rememberSelection: rememberSelection)
-                if request.body.initialMessage?.text == submission.text,
+                if request.body.projectId == selectedProjectId, request.body.initialMessage?.text == submission.text,
                    Set(request.body.initialMessage?.attachments?.map(\.id) ?? []) == Set(submission.attachments.map(\.id)) {
                     composer.clear(sent: submission)
-                } else if let message = request.body.initialMessage {
-                    composer.clearAccepted(text: message.text, attachmentIds: Set(message.attachments?.map(\.id) ?? []))
                 }
                 composer.flushDraft()
                 guard UserDefaults.standard.synchronize() else { throw SettingsFailure(String(localized: "无法保存任务草稿")) }
@@ -1033,7 +1045,7 @@ struct HomeView: View {
                     } catch { /* Keep the request if clearing its durable record fails. */ }
                 }
                 prewarm.sendFailed()
-                workbench.homeCreationError = rejection ?? FailureDisplay(message: error.riffetMessage, code: nil, detail: nil, recoveryTarget: nil)
+                creationError = rejection ?? FailureDisplay(message: error.riffetMessage, code: nil, detail: nil, recoveryTarget: nil)
             }
             creating = false
         }
@@ -1048,6 +1060,7 @@ struct QuickAction: View {
     let detail: String
     let action: () -> Void
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
 
@@ -1077,6 +1090,6 @@ struct QuickAction: View {
         .buttonStyle(.plain)
         .opacity(enabled ? 1 : 0.5)
         .onHover { hovering = $0 }
-        .animation(Motion.fast, value: hovering)
+        .animation(reduceMotion ? nil : Motion.fast, value: hovering)
     }
 }

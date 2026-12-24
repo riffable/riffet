@@ -1,4 +1,5 @@
 import AppKit
+import RiffetKit
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
@@ -343,9 +344,13 @@ private struct ChannelManualStep: View {
                         .disabled(busy || account != nil)
                 }
                 SettingsRow("App Secret") {
-                    SecureField("", text: $appSecret)
-                        .formField()
-                        .disabled(busy)
+                    StoredSecretField(placeholder: account?.secretHints?["appSecret"] ?? (account?.secretSet == true ? String(localized: "已设置") : ""),
+                                      draft: $appSecret, api: AppModel.shared.host.api, saved: account?.secretSet == true) { api in
+                        guard let account else { throw CancellationError() }
+                        return try await api.revealChannelSecret(accountId: account.id, key: "appSecret")
+                    }
+                    .id(account?.id)
+                    .disabled(busy)
                 }
                 SettingsRow("域名") {
                     FormSegmented("域名", selection: $domain) {

@@ -51,6 +51,26 @@ fun parseCallDelivery(text: String): CallDelivery? {
     return CallDelivery(agentName.trim(), callId.trim(), state, branch.trim().ifEmpty { null }, body)
 }
 
+data class PeerMessage(val title: String, val sessionId: String, val backendId: String, val body: String)
+
+private val PEER_MESSAGE_ZH = Regex(
+    """\[Riffet 会话消息\] 来自 (\S+) 会话「([^\n]*?)」（id ([^）\s]+)）。[^\n]*\n\n([\s\S]*)""",
+)
+private val PEER_MESSAGE_EN = Regex(
+    """\[Riffet Session Message\] From (\S+) session "([^\r\n]*?)" \(id ([^)\s]+)\)\.[^\r\n]*\r?\n\r?\n([\s\S]*)""",
+)
+
+/** A message sent by another session's agent (docs/SESSION-MESSAGES.md §4.2). */
+fun parsePeerMessage(text: String): PeerMessage? {
+    val match = when {
+        text.startsWith("[Riffet 会话消息]") -> PEER_MESSAGE_ZH.matchEntire(text)
+        text.startsWith("[Riffet Session Message]") -> PEER_MESSAGE_EN.matchEntire(text)
+        else -> null
+    } ?: return null
+    val (backendId, title, sessionId, body) = match.destructured
+    return PeerMessage(title.trim(), sessionId, backendId, body)
+}
+
 /** The brief a called conversation's first message starts with (`[Riffet 调用] …` or `[Riffet Call] …\n\n<request>`); the request is shown. */
 fun stripCallBrief(text: String): String {
     if (!text.startsWith("[Riffet 调用] ") && !text.startsWith("[Riffet Call] ")) return text

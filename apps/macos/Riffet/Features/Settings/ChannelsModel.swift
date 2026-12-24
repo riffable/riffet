@@ -51,6 +51,8 @@ struct ChannelAccount: Decodable, Identifiable, Equatable {
     let kind: String
     let appId: String
     let domain: String
+    let secretSet: Bool?
+    let secretHints: [String: String]?
     var enabled: Bool
     let botName: String?
     let avatarUrl: String?

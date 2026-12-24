@@ -29,7 +29,6 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 import kotlinx.serialization.serializer
 import riffet.contracts.AgentIds
-import riffet.contracts.ApiError
 import riffet.contracts.AuthStatus
 import riffet.contracts.Bootstrap
 import riffet.contracts.WorkItemSummary
@@ -108,7 +107,7 @@ class RiffetApi(
     /** The capability set for a request that cannot carry a header (`?pluginCapabilities=`); null when none is named. */
     val pluginCapabilitiesQuery: String? get() = config.pluginCapabilitiesValue
 
-    private val negotiatedFeatures: String
+    val negotiatedFeatures: String
         get() = (config.features + "session-references-v1").distinct().joinToString(",")
 
     /** Resource loaders reuse this connection's live credentials and capabilities only on its origin. */
@@ -226,7 +225,7 @@ class RiffetApi(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
-            throw RiffetNetworkException(error.message ?: "Network request failed", error)
+            throw RiffetNetworkException(L10n.uiText("sync.serverUnreachable"), error)
         }
         if (ifNoneMatch != null && response.status == HttpStatusCode.NotModified) return response
         ensureSuccess(response)
@@ -244,7 +243,7 @@ class RiffetApi(
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
-            throw RiffetNetworkException(error.message ?: "Network request failed", error)
+            throw RiffetNetworkException(L10n.uiText("sync.serverUnreachable"), error)
         }
         if (response.status.value in 300..399) return response
         ensureSuccess(response)
@@ -281,7 +280,7 @@ class RiffetApi(
         } catch (failure: RiffetException) {
             throw failure
         } catch (error: Throwable) {
-            throw RiffetNetworkException(error.message ?: "Network request failed", error)
+            throw RiffetNetworkException(L10n.uiText("sync.serverUnreachable"), error)
         }
     }
 
@@ -304,7 +303,7 @@ class RiffetApi(
         } catch (failure: RiffetException) {
             throw failure
         } catch (error: Throwable) {
-            throw RiffetNetworkException(error.message ?: "Network request failed", error)
+            throw RiffetNetworkException(L10n.uiText("sync.serverUnreachable"), error)
         }
     }
 
@@ -343,11 +342,11 @@ class RiffetApi(
     private suspend fun ensureSuccess(response: HttpResponse) {
         if (response.status.isSuccess()) return
         val text = runCatching { response.bodyAsText() }.getOrNull()?.takeIf { it.isNotBlank() }
-        val error = text?.let { withContext(parseContext) { runCatching { RiffetJson.instance.decodeFromString<ApiError>(it) }.getOrNull() } }
-        val code = error?.error?.code
-        val message = error?.error?.message ?: text ?: response.status.description
-        if (response.status == HttpStatusCode.Unauthorized) throw RiffetUnauthenticatedException(code, message, response.request.url.encodedPath)
-        throw RiffetHttpException(response.status.value, code, message, error?.error?.details, error?.error?.params.orEmpty().mapValues { it.value.content })
+        val error = withContext(parseContext) { httpFailure(response.status.value, text, text ?: response.status.description) }
+        if (response.status == HttpStatusCode.Unauthorized) {
+            throw RiffetUnauthenticatedException(error.code, error.serverMessage, response.request.url.encodedPath)
+        }
+        throw error
     }
 
     internal suspend inline fun <reified T> HttpResponse.decode(): T {

@@ -1,6 +1,726 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "共 %lld 个文件，仅显示前 %lld 个": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld files in total, showing the first %lld"
+          }
+        }
+      }
+    },
+    "版本记录不完整，部分改动可能缺失": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version history is incomplete. Some changes may be missing."
+          }
+        }
+      }
+    },
+    "此回合没有文件改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No file changes in this turn"
+          }
+        }
+      }
+    },
+    "撤销所选文件的改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo Changes to Selected Files"
+          }
+        }
+      }
+    },
+    "Preview Undo (%lld)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview Undo (%lld)"
+          }
+        }
+      }
+    },
+    "在右侧打开": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open on Right"
+          }
+        }
+      }
+    },
+    "服务器设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server settings"
+          }
+        }
+      }
+    },
+    "无法打开互联服务器的网页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open the linked server’s website"
+          }
+        }
+      }
+    },
+    "成员分享包": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member package"
+          }
+        }
+      }
+    },
+    "运行记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run history"
+          }
+        }
+      }
+    },
+    "暂无工作流": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No workflows yet"
+          }
+        }
+      }
+    },
+    "发起协作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start collaboration"
+          }
+        }
+      }
+    },
+    "审阅交付": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review delivery"
+          }
+        }
+      }
+    },
+    "初始版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Initial version"
+          }
+        }
+      }
+    },
+    "合并预览": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview merge"
+          }
+        }
+      }
+    },
+    "暂无交付版本": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No delivery versions yet"
+          }
+        }
+      }
+    },
+    "没有文件改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No file changes"
+          }
+        }
+      }
+    },
+    "第一页": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "First page"
+          }
+        }
+      }
+    },
+    "草稿": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Draft"
+          }
+        }
+      }
+    },
+    "描述任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Describe the task"
+          }
+        }
+      }
+    },
+    "复制失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t copy"
+          }
+        }
+      }
+    },
+    "隐藏": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hide"
+          }
+        }
+      }
+    },
+    "查看": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View"
+          }
+        }
+      }
+    },
+    "应用": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        }
+      }
+    },
+    "文件历史": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File history"
+          }
+        }
+      }
+    },
+    "无法读取此回合的产出": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load this turn’s outputs"
+          }
+        }
+      }
+    },
+    "全部回合": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All turns"
+          }
+        }
+      }
+    },
+    "所选回合": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected turn"
+          }
+        }
+      }
+    },
+    "预览撤销": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview undo"
+          }
+        }
+      }
+    },
+    "没有可撤销的文件改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No file changes to undo"
+          }
+        }
+      }
+    },
+    "撤销本回合的文件改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo file changes from this turn"
+          }
+        }
+      }
+    },
+    "撤销结果未确认，请检查文件历史": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo not confirmed. Check file history."
+          }
+        }
+      }
+    },
+    "已撤销 %lld 个文件的改动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undid changes to %lld files"
+          }
+        }
+      }
+    },
+    "成员操作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member actions"
+          }
+        }
+      }
+    },
+    "成员设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Member settings"
+          }
+        }
+      }
+    },
+    "移到顶部": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to top"
+          }
+        }
+      }
+    },
+    "搜索模型或成员": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search models or members"
+          }
+        }
+      }
+    },
+    "未能停止后台任务，请重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t stop the background task. Try again."
+          }
+        }
+      }
+    },
+    "找不到此会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation not found"
+          }
+        }
+      }
+    },
+    "职责": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Responsibilities"
+          }
+        }
+      }
+    },
+    "无法读取成员职责，请重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load the member’s responsibilities. Try again."
+          }
+        }
+      }
+    },
+    "Skill · MCP": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skill · MCP"
+          }
+        }
+      }
+    },
+    "后台运行": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background runs"
+          }
+        }
+      }
+    },
+    "后台运行失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background run failed"
+          }
+        }
+      }
+    },
+    "查看记录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View run"
+          }
+        }
+      }
+    },
+    "已汇报": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reported"
+          }
+        }
+      }
+    },
+    "静默": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Silent"
+          }
+        }
+      }
+    },
+    "需确认": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs confirmation"
+          }
+        }
+      }
+    },
+    "查看全部": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show all"
+          }
+        }
+      }
+    },
+    "自动压缩阈值": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-compact threshold"
+          }
+        }
+      }
+    },
+    "设置自动压缩阈值": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set auto-compact threshold"
+          }
+        }
+      }
+    },
+    "最低 %d tokens，auto 恢复默认值": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Minimum %d tokens. Enter auto to restore the default."
+          }
+        }
+      }
+    },
+    "会话或模型已变更，请重新设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The conversation or model changed. Set the threshold again."
+          }
+        }
+      }
+    },
+    "未能应用自动压缩阈值": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t apply the auto-compact threshold"
+          }
+        }
+      }
+    },
+    "900k": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "900k"
+          }
+        }
+      }
+    },
+    "修改状态": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change status"
+          }
+        }
+      }
+    },
+    "转为任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convert to task"
+          }
+        }
+      }
+    },
+    "已转为任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Converted to task"
+          }
+        }
+      }
+    },
+    "加入会话列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add to conversations"
+          }
+        }
+      }
+    },
+    "移出会话列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from conversations"
+          }
+        }
+      }
+    },
+    "任务 #%lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task #%lld"
+          }
+        }
+      }
+    },
+    "侧边聊天": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Side chats"
+          }
+        }
+      }
+    },
+    "管理插件源…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage plugin sources…"
+          }
+        }
+      }
+    },
+    "在哪台服务器新建？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Which server?"
+          }
+        }
+      }
+    },
+    "管理互联…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage linked servers…"
+          }
+        }
+      }
+    },
+    "上次创建尚未确认 · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous creation unconfirmed · %@"
+          }
+        }
+      }
+    },
+    "放弃重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop retrying"
+          }
+        }
+      }
+    },
+    "放弃重试？": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop retrying?"
+          }
+        }
+      }
+    },
+    "已发送的任务仍会继续，当前草稿将保留。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Any task already sent will continue. Your current draft will be kept."
+          }
+        }
+      }
+    },
+    "没有在这段会话的历史里找到这条消息。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This message could not be found in the conversation history."
+          }
+        }
+      }
+    },
+    "上一个附件仍在上传，本次未粘贴。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous attachment is still uploading. Nothing was pasted."
+          }
+        }
+      }
+    },
+    "终端未连接，本次未粘贴。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The terminal is disconnected. Nothing was pasted."
+          }
+        }
+      }
+    },
     "页面": {
       "localizations": {
         "en": {
@@ -5740,16 +6460,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "CLI entry"
-          }
-        }
-      }
-    },
-    "CLI 可用，但获取模型列表失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CLI is available, but fetching the model list failed: %@"
           }
         }
       }
@@ -14722,6 +15432,16 @@
         }
       }
     },
+    "无法读取模型列表，请检查提供商设置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load the model list. Check the provider settings."
+          }
+        }
+      }
+    },
     "无法连接服务器。": {
       "localizations": {
         "en": {
@@ -16688,16 +17408,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No projects available"
-          }
-        }
-      }
-    },
-    "没有在这段会话的历史里找到这条收藏，原文可能已被改写或删除。": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This mark wasn't found in this session's history; the original text may have been rewritten or deleted."
           }
         }
       }
@@ -27316,22 +28026,22 @@
         }
       }
     },
-    "无法打开被调用会话" : {
+    "无法打开会话" : {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Unable to open called session"
+            "value": "Unable to open session"
           }
         }
       }
     },
-    "关闭调用分屏" : {
+    "关闭分栏" : {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Close call split"
+            "value": "Close split"
           }
         }
       }

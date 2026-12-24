@@ -17,7 +17,9 @@ import riffet.contracts.SyncFrame
 import riffet.contracts.TimelineRow
 import riffet.shared.SyncCursor
 import riffet.shared.SyncQueueBudget
+import riffet.shared.SyncRejectedException
 import riffet.ui.state.collectBounded
+import riffet.ui.state.syncFailureText
 import riffet.shared.SyncServerTooOldException
 import riffet.shared.RiffetUnauthenticatedException
 import riffet.shared.syncStream
@@ -162,5 +164,18 @@ class SyncStreamTest {
         val server = serve { json("""{"error":{"code":"UNAUTHENTICATED","message":"no"}}""", 401) }
         assertFailsWith<RiffetUnauthenticatedException> { withTimeout(5_000) { stream(server).flow().toList() } }
         assertTrue(server.dials().size == 1)
+    }
+
+    @Test
+    fun anHttpRefusalPreservesErrorParameters(): Unit = runBlocking {
+        val server = serve {
+            json("""{"error":{"code":"LINK_NOT_ALLOWED","message":"Access refused","params":{"name":"Build host"}}}""", 403)
+        }
+        val error = assertFailsWith<SyncRejectedException> {
+            withTimeout(5_000) { stream(server).flow().toList() }
+        }
+        assertEquals("LINK_NOT_ALLOWED", error.code)
+        assertEquals(mapOf("name" to "Build host"), error.params)
+        assertTrue("Build host" in syncFailureText(error))
     }
 }

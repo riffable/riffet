@@ -23,11 +23,6 @@ enum LocalPairing {
         let code: String
     }
 
-    private struct ErrorEnvelope: Decodable {
-        struct Body: Decodable { let message: String }
-        let error: Body
-    }
-
     @MainActor
     static func pair(baseURL: URL, stateDirectory: URL, deviceName: String, host: MacHost) async throws {
         let configuration = URLSessionConfiguration.ephemeral
@@ -73,8 +68,7 @@ enum LocalPairing {
         jar.take(response as? HTTPURLResponse)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let message = (try? JSONDecoder().decode(ErrorEnvelope.self, from: data))?.error.message ?? "HTTP \(status)"
-            throw Failure(message: message)
+            throw ServerJSON.failure(status: status, data: data, fallback: HTTPURLResponse.localizedString(forStatusCode: status))
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

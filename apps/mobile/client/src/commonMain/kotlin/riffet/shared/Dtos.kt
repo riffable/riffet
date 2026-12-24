@@ -141,7 +141,19 @@ data class SessionUpdate(
     val toolGroups: List<String>? = null,
     /** `mcp:<name>` / `skill:<name>` entries; the full list replaces the conversation's and applies the next time the CLI launches. */
     val extensionsOff: List<String>? = null,
-)
+    val listed: Boolean? = null,
+) {
+    constructor(
+        title: String?,
+        tags: List<String>?,
+        archived: Boolean?,
+        pinned: Boolean?,
+        toolGroups: List<String>?,
+        extensionsOff: List<String>?,
+    ) : this(title, tags, archived, pinned, toolGroups, extensionsOff, listed = null)
+}
+
+fun sessionListedUpdate(listed: Boolean): SessionUpdate = SessionUpdate(listed = listed)
 
 /** `session-delete-v1`: what deleting a conversation removes, for its confirmation. */
 @Serializable

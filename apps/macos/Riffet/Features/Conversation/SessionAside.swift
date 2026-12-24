@@ -26,6 +26,7 @@ struct SessionAsideHost: ViewModifier {
             content
             if allowed && fits {
                 SessionAside(workbench: workbench, session: session, link: link)
+                    .id(session.id)
                     .frame(width: SessionAside.width)
             }
         }
@@ -47,18 +48,51 @@ struct SessionAside: View {
     @State private var planExpanded = false
     @State private var outputsExpanded = false
     @State private var outputTarget: OutputTarget?
+    @State private var selectedTurn: String?
+    @State private var scoped: (turn: String, data: ScopedSessionOutputs)?
+    @State private var loadError: String?
+    @State private var revision = 0
+    @State private var undoing = false
+    @Environment(\.covered) private var covered
+
+    private var turnsWithOutputs: [TurnTick] {
+        guard let scroll = link.scroll, scroll.sessionId == session.id else { return [] }
+        return scroll.turns.filter { $0.sourceTurn != nil }
+    }
+
+    private var outputKey: String {
+        "\(session.id)|\(selectedTurn ?? "")|\(workbench.working)|\(covered)|\(revision)"
+    }
+
+    private func loadOutputs() async {
+        guard !covered, let turn = selectedTurn, let api = workbench.host.api else { return }
+        loadError = nil
+        scoped = nil
+        do {
+            let result = try await api.sessionOutputsForTurn(id: session.id, lane: "main", turn: turn)
+            guard !Task.isCancelled, selectedTurn == turn else { return }
+            if let result { scoped = (turn, result) }
+            else { loadError = String(localized: "无法读取此回合的产出") }
+        } catch {
+            if !Task.isCancelled, selectedTurn == turn { loadError = error.riffetMessage }
+        }
+    }
 
     var body: some View {
         let goal = workbench.goal
         let todos = workbench.todos
         let scroll = link.scroll.flatMap { $0.sessionId == session.id ? $0 : nil }
-        let outputs = workbench.outputs
+        let outputs = selectedTurn == nil ? workbench.outputs : (scoped?.turn == selectedTurn ? scoped?.data.items ?? [] : [])
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if goal != nil || !todos.isEmpty { plan(goal: goal, todos: todos) }
                 if let scroll, !scroll.turns.isEmpty { turns(scroll) }
+                if let member = workbench.foregroundMember(session) {
+                    MemberRunsSection(workbench: workbench, member: member)
+                        .id(member.id)
+                }
                 SessionWorkActions(workbench: workbench)
-                if !outputs.isEmpty { self.outputs(outputs) }
+                if !outputs.isEmpty || selectedTurn != nil || turnsWithOutputs.count > 1 { self.outputs(outputs) }
             }
             // The first section's hairline is pulled out of the scroll view's top edge.
             .padding(.top, -1)
@@ -68,8 +102,24 @@ struct SessionAside: View {
         }
         .scrollIndicators(.hidden)
         .padding(.top, Space.sm)
+        .task(id: outputKey) { await loadOutputs() }
+        .sheet(isPresented: $undoing) {
+            if let turn = selectedTurn, let api = workbench.host.api {
+                let target = session
+                GroupUndoSheet(title: Text("撤销本回合的文件改动"), isCurrent: {
+                    workbench.host.api === api && selectedTurn == turn && workbench.selected?.id == target.id &&
+                    workbench.selected?.projectId == target.projectId && workbench.isObjectServerAvailable(target.id) && !workbench.working
+                }, prepare: {
+                    try await api.prepareTurnUndo(projectId: target.projectId, sessionId: target.id, lane: "main", turn: turn)
+                }) { result in
+                    revision += 1
+                    workbench.sessionMenuToast = .success(String(localized: "已撤销 \(result.count) 个文件的改动"))
+                }
+                .id([target.id, target.projectId, turn])
+            }
+        }
         .sheet(item: $outputTarget) { target in
-            SessionOutputSheet(workbench: workbench, sessionId: session.id, path: target.path) {
+            SessionOutputSheet(workbench: workbench, sessionId: session.id, path: target.path, turn: selectedTurn) {
                 FileOpener.activate(path: target.route.openPath, line: nil, projectId: target.route.projectId, workbench: workbench)
             }
         }
@@ -154,9 +204,36 @@ struct SessionAside: View {
         let shown = outputsExpanded ? outputs : Array(outputs.prefix(Self.outputLimit))
         return InfoSection(
             title: String(localized: "产出"),
-            count: outputs.count,
+            count: selectedTurn == nil ? outputs.count : Int(scoped?.data.total ?? 0),
             hint: String(localized: "按本会话编辑工具与命令观测统计净改动；同工作区并行改动可能影响准确度，完整变更请看工作区 Git。")
         ) {
+            if !turnsWithOutputs.isEmpty || selectedTurn != nil {
+                HStack(spacing: Space.xs) {
+                    Menu {
+                        Button("全部回合") { selectTurn(nil) }
+                        ForEach(turnsWithOutputs, id: \.rowKey) { turn in
+                            Button(turn.preview) { selectTurn(turn.sourceTurn) }
+                        }
+                    } label: {
+                        Text(turnsWithOutputs.first { $0.sourceTurn == selectedTurn }?.preview ??
+                             (selectedTurn == nil ? String(localized: "全部回合") : String(localized: "所选回合")))
+                            .lineLimit(1)
+                    }
+                    .menuStyle(.borderlessButton)
+                    if selectedTurn != nil, !outputs.isEmpty, !workbench.working {
+                        Button("预览撤销") { undoing = true }
+                            .buttonStyle(ChipButtonStyle())
+                            .disabled(!workbench.isObjectServerAvailable(session.id))
+                    }
+                }
+                .padding(.horizontal, Space.sm)
+                if selectedTurn != nil {
+                    if let loadError {
+                        SettingsErrorText(message: loadError, retry: { revision += 1 })
+                    } else if scoped?.turn != selectedTurn { Spinner(size: .mini) }
+                    else if outputs.isEmpty { Text("此回合没有文件改动").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
+                }
+            }
             ForEach(Array(shown.enumerated()), id: \.element.path) { index, output in
                 let route = routes[index]
                 let path = paths[index]
@@ -204,6 +281,15 @@ struct SessionAside: View {
     /// Where an output's path is displayed and which checkout opens it. `SessionOutput` carries no
     /// source-project field, so an absolute path is matched to the registered project (including a
     /// called Agent's worktree) that owns it; a relative path stays on the session's project.
+    private func selectTurn(_ turn: String?) {
+        guard turn != selectedTurn else { return }
+        selectedTurn = turn
+        loadError = nil
+        scoped = nil
+        outputTarget = nil
+        outputsExpanded = false
+    }
+
     private struct OutputRoute {
         let labelPath: String
         let openPath: String
@@ -218,7 +304,7 @@ struct SessionAside: View {
 
     private func route(_ output: SessionOutput) -> OutputRoute {
         let raw = output.path
-        if raw.hasPrefix("/"), let owner = workbench.project(owningPath: raw) {
+        if raw.hasPrefix("/"), let owner = workbench.project(owningPath: raw, inProject: session.projectId) {
             let relative = stripRoot(text: raw, root: owner.cwd)
             return OutputRoute(labelPath: relative, openPath: relative, projectId: owner.id)
         }
@@ -259,6 +345,7 @@ private struct SessionOutputSheet: View {
     let workbench: Workbench
     let sessionId: String
     let path: String
+    let turn: String?
     let openFile: () -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
@@ -314,7 +401,7 @@ private struct SessionOutputSheet: View {
                 return
             }
             do {
-                let loaded = try await api.sessionOutputDiff(id: sessionId, path: path, lane: nil, turn: nil)
+                let loaded = try await api.sessionOutputDiff(id: sessionId, path: path, lane: turn == nil ? nil : "main", turn: turn)
                 guard !Task.isCancelled else { return }
                 diff = loaded
                 if loaded == nil { error = String(localized: "无法预览") }

@@ -2,7 +2,7 @@
 
 > English version: [SERVER-LINKS.md](./SERVER-LINKS.md)
 
-日期：2026-11-19。状态：L1（链接与转发，含本机回环对端网页转发 `link-web-v1`）、L2（Web 合并列表）以及 L4 移动端（Android、iOS 已声明 `server-links-v1`；macOS 尚未声明）已实现；L3（浏览器与 Mac App 授权、代推提醒）未做。
+日期：2026-11-19。状态：L1（链接与转发，含本机回环对端网页转发 `link-web-v1`）、L2（Web 合并列表）以及 L4 原生客户端（Android、iOS、macOS 已声明 `server-links-v1`）已实现；L3（浏览器与 Mac App 授权、代推提醒）未做。
 
 两台 Riffet 服务器（例如一台 Mac、一台 devbox）链接以后，打开其中任意一台的 Web，不切换服务器，就能看到两台的会话，并在任意一台上新建会话。Mac App、iPhone 和 Android 连接任意一台，也能看到全部。
 
@@ -356,12 +356,12 @@ devbox 在公司内网时，从内网往外连到个人 VPS 或中转服务，�
 | L1 链接 | 密钥与 `links.json`；邀请与加入接口；`direct` 和 `ssh` 两种连接方式；双向隧道；`/api/servers` 与转发；`link:*` 身份、入站开关和禁止的接口；路由策略表及其覆盖检查；操作记录；`riffet link` 命令；「设置 › 多机互联」 |
 | L2 合并 | 契约加 `serverId` 和 A 类对象清单；`Session.origin` 的 `link` 来源；按服务器分开的修订与合并列表流；bootstrap 带服务器列表；Web 请求层与各 store，`check:servers` 上线；新会话页选服务器；侧栏服务器名；离线；合并搜索与 ⌘K（A 类看得见就要能搜到，所以和合并同期）；核心登记各扩展点的作用范围，对象类扩展跟着对象走 |
 | L3 统一入口 | 浏览器授权与 Mac App 一键互联；是否经链接取对端网页的一次性码；入口代推对端会话的提醒与去重 |
-| L4 其他客户端 | Mac App、iPhone、Android 接入合并列表（Android、iOS 已声明 `server-links-v1` 并接入；macOS 尚未声明） |
+| L4 其他客户端 | Mac App、iPhone、Android 接入合并列表，均已声明 `server-links-v1` |
 | A1 助理：查询与派活 | `workbench.servers` 与每轮的服务器列表；查询类工具跨服务器；在对端建任务、开任务；`dispatchedBy`；计划卡片标服务器；排除对端助理的会话。前置 L2 |
 | A2 助理：跟进 | 对端经链接推送任务事件；派活方跨服务器跟进，`task_continue`、`task_rework`；委托订阅对端的任务。前置 A1 |
 | A3 按需 | 在对端建项目（先问用户）；同步 `USER.md`；设备跨服务器使用 |
 
-**现状**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。L4 方面，Android（`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`）与 iOS（`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`）已声明 `server-links-v1` 并接入多服务器列表与选择；macOS（`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`）尚未声明。L3（浏览器授权、Mac App 一键互联、入口代推提醒与去重）尚未实现。
+**现状**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。L4 方面，Android（`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`）、iOS（`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`）和 macOS（`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`）均已声明 `server-links-v1`，支持合并列表和选择服务器。L3（浏览器授权、Mac App 一键互联、入口代推提醒与去重）尚未实现。
 
 L0、L1 已实现，并已补齐本机回环对端网页转发（`LinkWebPorts`，`apps/server/src/links/web-ports.ts`，`link-web-v1`，`http://<alias>.localhost:<port>`）：浏览器在入口服务器本机且对端支持并允许出站时经加密隧道访问对端网页，仍需在对端登录；不在本机或对端不支持时退回直连地址。一次性码免登录仍未做：它等于把对端的整个网页会话交给链接身份，其中包括它的互联与设备管理，和 §8「经链接不能削弱对端对自己的控制权」冲突，留到 L3 和浏览器授权一起定。核心测试在 `apps/server/src/links/links.test.ts`。
 

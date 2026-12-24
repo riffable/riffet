@@ -31,11 +31,16 @@ struct MarksPage: View {
             }
         } actions: {
             if selecting {
-                PageActionButton(title: chosen.isEmpty ? String(localized: "删除") : String(localized: "删除 \(chosen.count) 条"), symbol: "trash") { confirmDelete = true }
+                let deletion = chosen.isEmpty ? String(localized: "删除") : String(localized: "删除 \(chosen.count) 条")
+                Button { confirmDelete = true } label: { Image(icon: "trash") }
+                    .buttonStyle(IconButtonStyle())
+                    .tip(deletion)
+                    .accessibilityLabel(deletion)
                     .disabled(chosen.isEmpty)
                 PageActionButton(title: String(localized: "完成"), symbol: "checkmark") { selecting = false; chosen = [] }
             } else {
                 PageMenuButton(symbol: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease", help: String(localized: "筛选"), build: filterMenu)
+                WorkbenchPage.marks.webButton(in: workbench)
                 PageActionButton(title: String(localized: "选择"), symbol: "checkmark.circle") { selecting = true }
                     .disabled(model.marks.isEmpty)
             }
@@ -169,10 +174,12 @@ extension Workbench {
     func openMark(_ mark: Mark, file: Bool = false) {
         let workbench = self
         Task {
-            defer { if file, let path = mark.asset?.path { workbench.preview(path: path) } }
+            let intent = workbench.navigationIntent
             let location = try? await MarksStore.shared.locate(mark.id)
+            guard workbench.navigationIntent == intent else { return }
+            var focus: TranscriptFocus?
             if let location, location.found {
-                workbench.focus = TranscriptFocus(
+                focus = TranscriptFocus(
                     sessionId: mark.sessionId,
                     sequence: location.sequence?.int64Value,
                     messageIds: [location.messageId].compactMap { $0 } + mark.anchor.ids,
@@ -182,7 +189,8 @@ extension Workbench {
             } else {
                 workbench.notice = SessionNotice(sessionId: mark.sessionId, text: location == nil ? String(localized: "无法定位这条收藏，已打开所在会话。") : String(localized: "这条收藏的原文已找不到，已打开所在会话。"))
             }
-            workbench.open(sessionId: mark.sessionId)
+            workbench.open(sessionId: mark.sessionId, focus: focus)
+            if file, let path = mark.asset?.path { workbench.preview(path: path) }
         }
     }
 }

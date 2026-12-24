@@ -116,13 +116,24 @@ final class WorkbenchSidebar {
         didSet { if searchMode != oldValue { clearMessageHits() } }
     }
     /// A fixed conversation scope; nil searches every conversation.
+    var searchServerId = "all" {
+        didSet {
+            guard searchServerId != oldValue else { return }
+            searchSessionId = nil
+            clearMessageHits()
+        }
+    }
+    func matchesSearchServer(_ session: String) -> Bool {
+        searchServerId == "all" || workbench?.serverOf(session) == searchServerId
+    }
+
     var searchSessionId: String? {
         didSet { if searchSessionId != oldValue { clearMessageHits() } }
     }
     var searchingContent: Bool { searchMode == .content && !searchingCommands && !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// The query starts with `>`: the palette lists commands only.
     var searchingCommands: Bool { query.hasPrefix(">") }
-    var searchKey: String { "\(searchMode.rawValue)\u{0}\(searchSessionId ?? "")\u{0}\(query)" }
+    var searchKey: String { "\(searchServerId)\u{0}\(searchMode.rawValue)\u{0}\(searchSessionId ?? "")\u{0}\(query)" }
     /// Projects whose long history the reader unfolded past the first few conversations.
     var expandedProjects: Set<String> = []
     /// How the palette opens: on titles (⌘K), on message content (⇧⌘F, optionally prefilled), or on commands (⇧⌘P).
@@ -179,6 +190,13 @@ final class WorkbenchSidebar {
                 self.rebuild()
             }
         }
+    }
+
+    func markScopeSeen() async {
+        guard let workbench else { return }
+        let (scope, peer) = scopeSpec(for: serverFilter)
+        do { try await workbench.store.markServerScopeSeen(serverScope: scope, peerId: peer) }
+        catch { DrawnDialog.notice(String(localized: "全部标为已读"), message: error.riffetMessage) }
     }
 
     private func scopeSpec(for filter: String) -> (ServerScopeKind, String?) {
@@ -516,7 +534,7 @@ final class WorkbenchSidebar {
         clearMessageHits()
         let cached = (try? await workbench?.store.searchMessages(query: query, sessionId: sessionId)) ?? []
         guard !Task.isCancelled, searchKey == key else { return }
-        localHits = cached
+        localHits = cached.filter { matchesSearchServer($0.sessionId) }
         resultKey = key
         indexPending = true
         mergeMessageHits(for: needle)
@@ -533,26 +551,45 @@ final class WorkbenchSidebar {
             messageSearchError = String(localized: "服务器未连接")
             return
         }
-        var refills = 0
-        while !Task.isCancelled {
-            let result: MessageSearchResult
-            do { result = try await api.searchMessages(query: needle, limit: Int32(MessageHits.limit), sessionId: sessionId) }
-            catch is CancellationError { return }
-            catch {
-                guard !Task.isCancelled, searchKey == key else { return }
-                indexPending = false
-                messageSearchError = error.riffetMessage
-                return
+        let peers = peerServers.filter { $0.online && workbench?.linkedStatus[$0.id] != .offline }
+        let targets = sessionId.map { [api.serverOf(objectId: $0) ?? ""] }
+            ?? ([""] + peers.map(\.id)).filter { searchServerId == "all" || searchServerId == $0 }
+        if targets.isEmpty { messageSearchError = String(localized: "服务器未连接") }
+        var answers: [String: [MessageSearchHit]] = [:]
+        var pending = targets
+        for refill in 0...20 {
+            let round = pending
+            pending = []
+            await withTaskGroup(of: (String, MessageSearchResult?, String?).self) { group in
+                for id in round {
+                    let target = api.forServer(serverId: id)
+                    group.addTask {
+                        do {
+                            let result = try await target.searchMessages(query: needle, limit: Int32(MessageHits.limit), sessionId: sessionId)
+                            return (id, result, nil)
+                        } catch { return (id, nil, error.riffetMessage) }
+                    }
+                }
+                for await (id, result, failure) in group {
+                    guard !Task.isCancelled, searchKey == key else { group.cancelAll(); return }
+                    guard let result else {
+                        messageSearchError = failure
+                        continue
+                    }
+                    if result.pending > 0 { pending.append(id) }
+                    answers[id] = id.isEmpty ? result.hits : result.hits.filter {
+                        api.serverOf(objectId: $0.projectId) == id
+                    }
+                    serverHits = targets.flatMap { answers[$0] ?? [] }
+                    serverQuery = needle
+                    mergeMessageHits(for: needle)
+                }
             }
             guard !Task.isCancelled, searchKey == key else { return }
-            serverHits = result.hits
-            serverQuery = needle
-            indexPending = result.pending > 0
-            mergeMessageHits(for: needle)
-            guard result.pending > 0, refills < 20 else { return }
-            refills += 1
+            if pending.isEmpty || refill == 20 { break }
             try? await Task.sleep(for: .milliseconds(600))
         }
+        indexPending = false
     }
 
     private func mergeMessageHits(for needle: String) {

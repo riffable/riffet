@@ -139,6 +139,7 @@ struct TranscriptFocus: Equatable {
     var sequence: Int64?
     /// Native ids of the message, matched before the sequence.
     var messageIds: [String] = []
+    var runId: String?
     /// A highlight's words: the transcript scrolls to them rather than to the whole answer.
     var quote: MarkQuote?
     /// Read older pages until the message is loaded (up to `TranscriptController.focusPageLimit`);

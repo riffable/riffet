@@ -16,6 +16,7 @@ data class FileHistoryPage(
     val revisions: List<FileHistoryRevision>,
     val nextCursor: String? = null,
     val interruptedUndo: InterruptedFileUndo? = null,
+    val headId: String? = null,
 )
 
 @Serializable
@@ -50,10 +51,14 @@ data class RevisionFileDiff(
     val gap: Boolean = false,
     val beforeRef: RevisionBlob? = null,
     val afterRef: RevisionBlob? = null,
+    val hunks: List<RevisionHunk>? = null,
 )
 
 @Serializable
 data class RevisionBlob(val mode: String)
+
+@Serializable
+data class RevisionHunk(val beforeStart: Int, val beforeEnd: Int, val afterStart: Int, val afterEnd: Int)
 
 @Serializable
 data class RevisionUndoPreview(
@@ -70,3 +75,6 @@ data class RevisionUndoResult(
     val checkpointId: String? = null,
     val count: Long = 0,
 )
+
+@Serializable
+data class RevisionUndoRecovery(val checkpointId: String, val skipped: List<String>)

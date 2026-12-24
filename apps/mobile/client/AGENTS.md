@@ -33,6 +33,8 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 
 ## 外部行为
 
+- 多文件撤销沿用预览服务器。只确认一次，缺回执查历史。
+- Ktor、握手和 Mac 共用 httpFailure。仅无错误码的网关故障提示连接失败。
 - 设备调用和取消按流顺序登记。断线取消条件批次、帧监测和条件手势。
 - 成员编辑以打开时的快照为准，只提交改动的字段。切换模型时需要清除的旧配置用 JSON `null` 表示。
 - 压缩命令取自当前提供商的 `compactCommand`。同名技能优先，能力未加载时不按默认策略自动打开终端。
@@ -43,7 +45,7 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 
 - 模型选择器只缓存基础额度和模型状态。摘要和详情路径随用量读取，停用或切服后不恢复。带单位的补充余额单列，摘要不重复显示。
 - 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
-- 按互联服务器读取终端列表时，记录返回终端的服务器归属，供终端页面后续请求使用。
+- 终端、尝试组和任务按 ID 记录所属服务器。Mac 批量已读只向对端提交筛选范围内的会话 ID。
 
 - `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
 - 打开会话只读对应通道的元数据。首次容量淘汰或索引维护才需要完整目录，扫描时保留本次进程读过的访问时间。
@@ -68,4 +70,4 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 换网络后 `reach` 一直报 `no address answered`，`[reach] discovered` 里却有 Mac 的地址：Mac 在 mDNS 上通告所有网卡的地址（VPN、代理的虚拟网卡），本网络往往只能连通其中一个，所以发现结果要带上 `DiscoveredServer.hosts` 的每个地址，不能只取第一个。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
 - 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。
-- 接入多台互联服务器后 REST 请求频繁 `Socket timeout has expired`：多条长连接 SSE（入口及各对端 `lists/stream`、`device/stream`、会话 `sync`）共用同一入口主机，Apple `NSURLSession` 默认每主机仅 6 连接（iOS 4 连接）、OkHttp 默认 `maxRequestsPerHost` 为 5；在 `src/appleMain/kotlin/riffet/shared/TransportPins.apple.kt` 与 `src/androidMain/kotlin/riffet/shared/TransportPins.android.kt` 中显式调高每主机并发上限（64）。
+- 互联时 REST 超时，检查同一入口上的 SSE 连接数。Apple 和 Android 的 TransportPins 将每主机并发上限调至 64，避免列表、设备和会话占满默认连接。

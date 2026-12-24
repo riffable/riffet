@@ -270,7 +270,7 @@ msgstr "找不到这个自动化"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.AUXILIARY_MODEL_FAILED"
-msgstr "{message}"
+msgstr "辅助模型请求失败，请检查辅助模型设置"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
@@ -2359,6 +2359,11 @@ msgstr "单个父任务下最多有 8 个未完成子任务，请等部分完成
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_ABORTED"
+msgstr "请求已取消"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_ADDRESS_REQUIRED"
 msgstr "链接串里没有可连的地址，请改用 riffet link ssh"
 
@@ -2400,7 +2405,7 @@ msgstr "链接串已过期或已用过，请重新生成"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_FAILED"
-msgstr "{message}"
+msgstr "互联服务器未响应"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -2890,7 +2895,7 @@ msgstr "请重新选择提供商和模型。"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NATIVE_MODEL_PROBE_FAILED"
-msgstr "{message}"
+msgstr "无法读取模型列表，请检查提供商设置"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -4795,7 +4800,7 @@ msgstr "主题库保存失败，请检查磁盘空间和权限"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
-msgstr "{message}"
+msgstr "无法生成标题，请检查标题模型设置"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json

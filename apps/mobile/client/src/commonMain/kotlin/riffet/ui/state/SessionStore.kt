@@ -96,6 +96,7 @@ import riffet.ui.composer.UploadableFile
 import riffet.ui.composer.UploadProgress
 import riffet.shared.uploadFile
 import riffet.ui.composer.createOutboxStore
+import riffet.ui.home.ServerScopeKind
 import riffet.ui.timeline.platformNowMillis
 import riffet.shared.StartSessionResult
 import riffet.shared.restartSession
@@ -643,6 +644,16 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun openDirectory(path: String, serverId: String?): Project = lists.openDirectory(path, serverId)
 
+    /** Register the new checkout on its origin server before the caller can select it. */
+    @Throws(Exception::class)
+    suspend fun createWorktreeProject(projectId: String, name: String?): Project =
+        lists.createWorktreeProject(projectId, name)
+
+    /** Register the new project on the server selected when its history was opened. */
+    @Throws(Exception::class)
+    suspend fun createHistoryProject(projectId: String, revisionId: String, requestId: String, serverId: String?): Project =
+        lists.createHistoryProject(projectId, revisionId, requestId, serverId)
+
     /** The linked server that owns [objectId] (`projectId` / `sessionId` / `terminalId`), or null for the entry server. */
     fun serverOf(objectId: String?): String? = api.serverOf(objectId)
 
@@ -659,10 +670,17 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun updateSession(id: String, body: SessionUpdate): Session = lists.updateSession(id, body)
 
+    /** Each bootstrap advertises its own board, even if that board has no tasks yet. */
+    fun supportsWorkItems(serverId: String): Boolean = lists.supportsWorkItems(serverId)
+
     /** Writes a task's status (`PATCH /api/work-items/:id`) and folds the server's copy into the list. */
     @Throws(Exception::class)
     suspend fun updateWorkItemStatus(id: String, status: String): riffet.contracts.WorkItemSummary =
         lists.updateWorkItemStatus(id, status)
+
+    /** Converts a conversation on its own server and applies both copies returned by the server. */
+    @Throws(Exception::class)
+    suspend fun convertSessionToWorkItem(id: String): Session = lists.convertSessionToWorkItem(id)
 
     /** Folds a server-returned [Session] into the list and the open session. */
     fun applySession(session: Session) = lists.applySession(session)
@@ -706,6 +724,10 @@ class SessionStore(
     /** Mark all as seen, for every conversation this device lists. */
     @Throws(Exception::class)
     suspend fun markAllSeen() = lists.markAllSeen()
+
+    @Throws(Exception::class)
+    suspend fun markServerScopeSeen(serverScope: ServerScopeKind, peerId: String?) =
+        lists.markServerScopeSeen(serverScope, peerId)
 
     /** Uploads a read time this device kept before the server had read state. */
     @Throws(Exception::class)

@@ -31,7 +31,7 @@ enum FileOpener {
     }
 
     static func open(path: String, line: Int?, projectId: String?, workbench: Workbench) {
-        if workbench.local {
+        if workbench.isOnThisMac(projectId) {
             EditorLauncher.open(path: resolvedPath(path, projectId: projectId, workbench: workbench), line: line)
         } else {
             workbench.preview(path: path, line: line, projectId: projectId)
@@ -41,7 +41,7 @@ enum FileOpener {
     /// Resolves against the server's project directory, including for a remote server. Only an
     /// absolute path is standardized: Foundation would otherwise resolve it against this Mac's cwd.
     private static func resolvedPath(_ path: String, projectId: String?, workbench: Workbench) -> String {
-        let expanded = workbench.local && (path == "~" || path.hasPrefix("~/"))
+        let expanded = workbench.isOnThisMac(projectId) && (path == "~" || path.hasPrefix("~/"))
             ? (path as NSString).expandingTildeInPath
             : path
         let root = workbench.project(projectId)?.cwd
@@ -56,7 +56,7 @@ enum FileOpener {
         let location = NSMenuItem(title: resolved, action: nil, keyEquivalent: "")
         location.isEnabled = false
         var items = [location]
-        if workbench.local, resolved.hasPrefix("/") {
+        if workbench.isOnThisMac(projectId), resolved.hasPrefix("/") {
             let url = URL(fileURLWithPath: resolved)
             let reveal = MenuAction.item(String(localized: "在 Finder 中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([url])

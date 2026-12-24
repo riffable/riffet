@@ -22,7 +22,9 @@ final class ProjectTasksModel {
     private(set) var starting = false
     private(set) var cancelling = false
     private(set) var downloading: String?
-    private(set) var error: String?
+    private var operationError: String?
+    private var readError: String?
+    var error: String? { operationError ?? readError }
     /// The command a task of an installed package would run, waiting for the reader's approval.
     var confirmation: PendingStart?
     /// Bumped when the followed task changes, which restarts the polling at once.
@@ -55,26 +57,48 @@ final class ProjectTasksModel {
 
     /// Reads until cancelled: every second while a task is open, every few seconds otherwise.
     func follow(_ api: RiffetApi) async {
-        if actions.isEmpty, let response = try? await api.taskActions(projectId: projectId), !Task.isCancelled {
-            actions = response.actions.filter { $0.providerId == provider }
-        }
-        while !Task.isCancelled {
-            await refresh(api)
-            let open = tasks.contains(where: \.isOpen)
+        let followedVersion = version
+        var needsActions = actions.isEmpty
+        while !Task.isCancelled, version == followedVersion {
+            var failure: String?
+            if needsActions {
+                do {
+                    let response = try await api.taskActions(projectId: projectId)
+                    guard !Task.isCancelled, version == followedVersion else { return }
+                    actions = response.actions.filter { $0.providerId == provider }
+                    needsActions = false
+                } catch is CancellationError {
+                    return
+                } catch {
+                    failure = error.riffetMessage
+                }
+            }
+            guard !Task.isCancelled, version == followedVersion else { return }
+            do {
+                try await refresh(api, version: followedVersion)
+            } catch is CancellationError {
+                return
+            } catch {
+                failure = error.riffetMessage
+            }
+            guard !Task.isCancelled, version == followedVersion else { return }
+            readError = failure
+            let open = failure == nil && tasks.contains(where: \.isOpen)
             try? await Task.sleep(for: .seconds(open ? 1 : 4))
         }
     }
 
-    private func refresh(_ api: RiffetApi) async {
-        guard let all = try? await api.tasks(projectId: projectId, limit: 20), !Task.isCancelled else { return }
+    private func refresh(_ api: RiffetApi, version followedVersion: Int) async throws {
+        let all = try await api.tasks(projectId: projectId, limit: 20)
+        guard !Task.isCancelled, version == followedVersion else { return }
         let mine = all.filter { $0.providerId == provider }
         if mine != tasks { tasks = mine }
-        await readLog(api)
+        try await readLog(api, version: followedVersion)
     }
 
     /// The followed task's log from where the last read ended. A finished task with a long log starts
     /// near its end: only the last part is kept anyway.
-    private func readLog(_ api: RiffetApi) async {
+    private func readLog(_ api: RiffetApi, version followedVersion: Int) async throws {
         guard let task = current else {
             if !log.isEmpty { log = "" }
             logTaskId = nil
@@ -86,7 +110,8 @@ final class ProjectTasksModel {
             if !log.isEmpty { log = "" }
         }
         for _ in 0..<8 {
-            guard let chunk = try? await api.taskLog(id: task.id, from: logOffset, limit: Self.window), !Task.isCancelled, logTaskId == task.id else { return }
+            let chunk = try await api.taskLog(id: task.id, from: logOffset, limit: Self.window)
+            guard !Task.isCancelled, version == followedVersion, logTaskId == task.id else { return }
             guard chunk.to > logOffset else { return }
             logOffset = chunk.to
             append(chunk.text)
@@ -119,7 +144,7 @@ final class ProjectTasksModel {
     func begin(_ action: TaskAction, api: RiffetApi?, requestId: String = UUID().uuidString.lowercased(), confirm: String? = nil) {
         guard !starting, let api else { return }
         starting = true
-        error = nil
+        operationError = nil
         let body = TaskCreate(requestId: requestId, projectId: projectId, providerId: action.providerId, actionId: action.id, params: [:], confirm: confirm)
         Task { @MainActor in
             defer { self.starting = false }
@@ -131,7 +156,7 @@ final class ProjectTasksModel {
                 else if let holder = started.holderId { self.selectedId = holder }
                 self.version += 1
             } catch {
-                self.error = error.riffetMessage
+                self.operationError = error.riffetMessage
             }
         }
     }
@@ -147,19 +172,19 @@ final class ProjectTasksModel {
     func cancel(_ task: ProjectTask, api: RiffetApi?) {
         guard !cancelling, let api else { return }
         cancelling = true
-        error = nil
+        operationError = nil
         Task { @MainActor in
             defer { self.cancelling = false }
-            do { self.merge(try await api.cancelTask(id: task.id)) } catch { self.error = error.riffetMessage }
+            do { self.merge(try await api.cancelTask(id: task.id)) } catch { self.operationError = error.riffetMessage }
         }
     }
 
     func download(_ artifact: TaskArtifact, of task: ProjectTask) {
         guard downloading == nil else { return }
         downloading = artifact.id
-        error = nil
+        operationError = nil
         Task { @MainActor in
-            self.error = await TaskDownloads.save(taskId: task.id, artifact: artifact)
+            self.operationError = await TaskDownloads.save(taskId: task.id, artifact: artifact)
             self.downloading = nil
         }
     }
@@ -185,7 +210,8 @@ enum TaskDownloads {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             guard status == 200 else {
                 // A later build replaced the file this task registered.
-                return status == 409 ? String(localized: "文件已被之后的构建覆盖") : String(localized: "下载失败（\(status)）")
+                if status == 409 { return String(localized: "文件已被之后的构建覆盖") }
+                return await ProjectDownloads.failure(temporary, response: response, fallback: String(localized: "下载失败（\(status)）")).message
             }
             let files = FileManager.default
             let folder = files.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? files.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true)
@@ -194,7 +220,7 @@ enum TaskDownloads {
             NSWorkspace.shared.activateFileViewerSelecting([destination])
             return nil
         } catch {
-            return error.localizedDescription
+            return error.riffetMessage
         }
     }
 

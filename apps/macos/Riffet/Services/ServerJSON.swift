@@ -1,4 +1,5 @@
 import Foundation
+import RiffetKit
 
 /// JSON calls to the connected server for routes RiffetKit has no method for yet (bots, the share
 /// capability). Credentials come from `ProjectDownloads.authorized`, like every other native request.
@@ -6,12 +7,17 @@ import Foundation
 enum ServerJSON {
     struct Failure: LocalizedError {
         let message: String
+        var status: Int?
+        var code: String?
         var errorDescription: String? { message }
     }
 
-    private struct Envelope: Decodable {
-        struct Detail: Decodable { let message: String? }
-        let error: Detail?
+    /// URLSession paths use the same error codes, parameters and language as RiffetApi.
+    nonisolated static func failure(status: Int, data: Data?, fallback: String) -> Failure {
+        let body = data.flatMap { String(data: $0, encoding: .utf8) }
+        let failure = ErrorsKt.httpFailure(status: Int32(status), body: body, fallback: fallback)
+        let message: String? = failure.message
+        return Failure(message: message ?? fallback, status: status, code: failure.code)
     }
 
     /// An empty answer (`{ ok: true }`) that is not read.
@@ -43,8 +49,7 @@ enum ServerJSON {
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
-            let message = (try? JSONDecoder().decode(Envelope.self, from: data))?.error?.message
-            throw Failure(message: message ?? HTTPURLResponse.localizedString(forStatusCode: status))
+            throw failure(status: status, data: data, fallback: HTTPURLResponse.localizedString(forStatusCode: status))
         }
         return try JSONDecoder().decode(T.self, from: data)
     }

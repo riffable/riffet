@@ -105,7 +105,7 @@ struct TranscriptView: View {
                 ShareImage.present(source)
             },
             focusMissed: { [workbench, sessionId = session.id] in
-                workbench.notice = SessionNotice(sessionId: sessionId, text: String(localized: "没有在这段会话的历史里找到这条收藏，原文可能已被改写或删除。"))
+                workbench.notice = SessionNotice(sessionId: sessionId, text: String(localized: "没有在这段会话的历史里找到这条消息。"))
             },
             openSession: { [workbench] id in workbench.open(sessionId: id) },
             openSessionInfo: { [workbench] in workbench.sessionInfoRequests += 1 },
@@ -190,10 +190,17 @@ struct TranscriptHost: NSViewControllerRepresentable {
             let item = items[index].key
             return .row(key, item: item == key ? nil : item)
         }
+        if let run = focus.runId, let index = items.firstIndex(where: { $0.key == "user:\(run)" }) {
+            return row(index)
+        }
         if !focus.messageIds.isEmpty {
             let ids = Set(focus.messageIds)
             if let index = items.lastIndex(where: { item in
                 item.event.nativeId.map(ids.contains) == true || (item.event.nativeAliases ?? []).contains(where: ids.contains)
+                    || item.event.sourceEvents.contains { event in
+                        event.nativeId.map(ids.contains) == true || (event.nativeAliases ?? []).contains(where: ids.contains)
+                            || (event.nativeId == nil && ids.contains(String(event.sequence)))
+                    }
             }) { return row(index) }
         }
         guard let sequence = focus.sequence else { return focus.exact ? .older : row(0) }

@@ -606,6 +606,9 @@ private fun pickerParamTitle(param: ModelParam): String =
 @Composable
 private fun pickerOptionLabel(param: ModelParam, value: String): String {
     val label = optionLabel(param, value)
-    return if (value == "default" && label.equals("default", ignoreCase = true)) stringResource(Res.string.settings_default) else label
+    if (value == "default" && paramKind(param) != ParamKind.EFFORT && label.equals("default", ignoreCase = true)) {
+        return stringResource(Res.string.settings_default)
+    }
+    return label
 }
 

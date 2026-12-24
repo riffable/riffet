@@ -37,6 +37,17 @@ data class ServerInfo(
     val isSelf: Boolean get() = self == true
 }
 
+/** The browser destinations from the entry server's link list. */
+@Serializable
+data class LinkWebAddresses(
+    val serverId: String? = null,
+    val webUrl: String? = null,
+    val localWebUrl: String? = null,
+)
+
+@Serializable
+data class LinkWebAddressesResponse(val links: List<LinkWebAddresses> = emptyList())
+
 /** Reachability of one linked peer's lists as observed through the entry server. */
 enum class LinkedServerStatus {
     LOADING,

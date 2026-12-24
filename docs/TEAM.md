@@ -202,12 +202,14 @@ Existing `Automation` ([ORCHESTRATION.md](ORCHESTRATION.md) §5) remains unchang
 - When a member calls a regular agent, if any unarchived called session is waiting for confirmation, the caller member row prioritizes showing the waiting indicator; unread state after a call finishes belongs only to the called session. Clicking a member row opens the last viewed session, falling back to the first session in the list.
 - The group header trailing edge provides a **New** quick action; archived members live on the management page rather than cluttering the daily sidebar.
 - Web and Mac expand sessions under each member. Pins are local to that member, newest pin first, followed by active sessions and then recent activity. The list shows five by default and always includes pinned, active and open sessions. Expansion is saved locally. The member row keeps only indicators for sessions outside the list.
-- On Web the session menu lets you edit tags, pin a session, turn it into a task, or change the task status. Pinning leaves the member order unchanged and keeps the session out of the main list and tab bar. See [Task board §4.3](TASK-BOARD.md) for automatic task creation.
+- On Web and Mac the session menu lets you edit tags, pin a session, turn it into a task, or change the task status. Pinning leaves the member order unchanged and keeps the session out of the main list and tab bar. See [Task board §4.3](TASK-BOARD.md) for automatic task creation.
 - *To observe*: Once users create more than roughly 6–8 members, evaluate also showing `project`-scoped members under their respective project trees.
 
 ### 5.2 Member home (shared skeleton across both modes)
 
-On the entry server, the Web new conversation menu lists team members below the agents in sidebar order. Choosing a member opens their new conversation page with their own directory, draft and defaults. Sending the first message creates the conversation.
+On Mac, drag members to reorder them on the entry server. Member settings group duties, memory and capabilities. Background runs and reports appear in the conversation sidebar and conversation info.
+
+On the entry server, the new conversation menu on Web and Mac lists team members below the agents in sidebar order. Choosing a member opens their new conversation page with their own directory, draft and defaults. Sending the first message creates the conversation.
 
 Selecting a member opens its home view. The header displays the member's name, scope badge (omitted when projectless), and three standard trailing icons (member info, side panel, more actions):
 

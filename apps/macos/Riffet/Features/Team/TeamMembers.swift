@@ -11,6 +11,39 @@ extension Workbench {
         return sortTeamMembers(members: teamMembers ?? [], order: settings?.teamMemberOrder)
     }
 
+    var orderedTeamMembers: [AgentMember] {
+        guard let order = pendingMemberOrder else { return sortedTeamMembers }
+        return sortTeamMembers(members: teamMembers ?? [], order: order)
+    }
+
+    var canOrderMembers: Bool {
+        connected && settings != nil && list.loaded && !list.unreachable && pendingMemberOrder == nil
+    }
+
+    func moveMember(_ id: String, to index: Int) {
+        var ids = orderedTeamMembers.map(\.id)
+        guard ids.indices.contains(index), let old = ids.firstIndex(of: id), index != old else { return }
+        ids.insert(ids.remove(at: old), at: index)
+        saveMemberOrder(ids)
+    }
+
+    func saveMemberOrder(_ ids: [String]) {
+        guard canOrderMembers, let api = host.api, Set(ids) == Set(sortedTeamMembers.map(\.id)) else { return }
+        let order = reorderTeamMembers(currentOrder: settings?.teamMemberOrder ?? [], nextVisibleIds: ids)
+        pendingMemberOrder = order
+        Task {
+            defer { pendingMemberOrder = nil }
+            do {
+                let saved = try await api.setTeamMemberOrder(order: order)
+                guard host.api === api else { return }
+                listStore.applySavedSettings(settings: saved)
+            } catch {
+                guard host.api === api else { return }
+                sessionMenuToast = .error(error.riffetMessage)
+            }
+        }
+    }
+
     func member(of session: Session) -> AgentMember? {
         guard let members = teamMembers else { return nil }
         return memberOf(session: session, projects: list.projects, members: members)

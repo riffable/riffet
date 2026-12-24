@@ -18,6 +18,30 @@ final class LocalBoundaryTests: XCTestCase {
         let anonymous = try XCTUnwrap(WebHandoff.url(for: .settings(section: "providers"), base: base, code: nil))
         XCTAssertNil(anonymous.fragment)
         XCTAssertEqual(anonymous.path, "/riffet/settings/providers")
+        let task = try XCTUnwrap(WebHandoff.url(for: .task(id: "a/b?x#y"), base: base, code: nil))
+        XCTAssertEqual(URLComponents(url: task, resolvingAgainstBaseURL: false)?.percentEncodedPath, "/riffet/tasks/a%2Fb%3Fx%23y")
+    }
+
+    @MainActor
+    func testSidebarOrderPreservesUnavailablePages() {
+        let layout = SidebarDestinations(saved: ["tasks", "unavailable", "plugins", "automations", "council"], web: true, board: true)
+        XCTAssertEqual(layout.reordered(["plugins", "automations", "council", "tasks"]),
+                       ["plugins", "unavailable", "automations", "council", "tasks"])
+    }
+
+    @MainActor
+    func testLinkedReportOnlyReadsImagesUnderItsOwnRoot() throws {
+        let root = try XCTUnwrap(URL(string: "riffet-report://preview/scope/"))
+        func resolve(_ path: String, entry: String = "reports/index.html") -> String? {
+            guard let target = URL(string: path, relativeTo: root)?.absoluteURL else { return nil }
+            return LinkedReport.imagePath(target, root: root, entry: entry)
+        }
+        XCTAssertEqual(resolve("images/a%20b.png?size=2"), "reports/images/a b.png")
+        XCTAssertNil(resolve("before.png", entry: "/tmp/index.html"))
+        for path in ["../private.png", "/file.png", "https://example.org/a.png", "%2e%2e/a.png",
+                     "a%2fb.png", "a%5cb.png", ".hidden/a.png", "notes.txt", "x.svg"] {
+            XCTAssertNil(resolve(path), path)
+        }
     }
 
     /// A project id or file path from the server must stay inside its own path segment / query value.

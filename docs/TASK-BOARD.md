@@ -2,7 +2,7 @@
 
 > 中文版：[TASK-BOARD.zh-CN.md](./TASK-BOARD.zh-CN.md)
 
-Date: 2026-11-16 (initial draft 2026-11-13). Status: P1 and P2 server and Web are implemented (Mac not started); P4 assistant main conversation server and Web are implemented, with assistant design itself moved to [ASSISTANT.md](ASSISTANT.md); P3 follow-up server and Web are implemented ([ASSISTANT.md](ASSISTANT.md) §7.2).
+Date: 2026-11-16 (initial draft 2026-11-13). Status: P1 and P2 server and Web are implemented (Mac provides session actions and a board shortcut); P4 assistant main conversation server and Web are implemented, with assistant design itself moved to [ASSISTANT.md](ASSISTANT.md); P3 follow-up server and Web are implemented ([ASSISTANT.md](ASSISTANT.md) §7.2).
 
 ## 1. Problem and goals
 
@@ -138,7 +138,7 @@ Sessions attach to a task via `Session.workItemId`; each session belongs to at m
 
 Under **Settings → Task board → New conversations as tasks**, enable standard sessions and team member sessions independently. Both default to off. Only the first message you send when starting a new session applies these preferences. Model chats, flow editors, background jobs, schedules, external chats and agent calls are excluded.
 
-New tasks start **In progress** and follow the session title. Standard sessions keep the selected agent and model. For a member session, both automatic creation and manual conversion assign the task to the member. Project sessions keep their project. Sessions in a personal or global member’s own directory have no project. On Web, change the linked task’s status from the session menu.
+New tasks start **In progress** and follow the session title. Standard sessions keep the selected agent and model. For a member session, both automatic creation and manual conversion assign the task to the member. Project sessions keep their project. Sessions in a personal or global member’s own directory have no project. On Web and Mac, change the linked task’s status from the session menu. On Mac the same action appears in the tab context menu and the conversation’s More menu.
 
 Auto-created tasks from before 2026-11-15 with no comments, questions, submissions, rework, or subtasks are cleaned up once on initial server startup while keeping their sessions.
 
@@ -266,6 +266,8 @@ Detailed visual tokens and prototypes are recorded under 2026-11-14 in [DECISION
 Mac opens the overview and task board settings on Web at `/tasks` and `/settings/workitems` (class M). Plugin approvals also belong to Inbox: listed on Web, while Mac, Android, and iOS do not yet have Inbox pages and will adopt `GET /api/plugin-approvals` alongside menu bar/notifications ([Mac scope](guide/mac-scope.md) §5 item 5) and mobile task views.
 
 ### Multi-server
+
+- Mac merges session task summaries from connected servers. Conversion and status changes go to the owning server. Unlinking removes its summaries. Session info opens task details on the owning server. The browser uses its own sign-in for a linked server. Session info shows the task number and status. The Web task page offers an undo preview for eligible submissions.
 
 - Both automatic creation preferences are category B. The server creating the session applies its own settings, shared by its clients and edited on that server.
 

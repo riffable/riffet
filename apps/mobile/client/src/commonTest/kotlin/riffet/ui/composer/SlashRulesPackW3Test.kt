@@ -6,6 +6,7 @@ import riffet.contracts.ModelInfo
 import riffet.contracts.NativeBackendCapabilities
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeInteractionTransport
+import riffet.contracts.NativeSlashAutoCompact
 import riffet.contracts.NativeSlashCatalog
 import riffet.contracts.NativeSlashItem
 import riffet.contracts.NativeSlashPolicy
@@ -76,6 +77,30 @@ class SlashRulesPackW3Test {
         assertEquals(SlashSubmission.CONVERSATION, slashSubmission("/Compact", null, cursor.copy(compactCommand = null)))
         assertNull(compactPrompt(cursor, NativeSlashCatalog(listOf(NativeSlashItem("summarize", kind = "skill")))))
         assertEquals(SlashSubmission.TERMINAL, slashSubmission("/other", NativeSlashCatalog(), cursor))
+    }
+
+    @Test
+    fun `a complete threshold command routes its arguments to the conversation`() {
+        val command = NativeSlashItem("autocompact", result = "terminal", autoCompact = NativeSlashAutoCompact(100_000))
+        val catalog = NativeSlashCatalog(listOf(command))
+        val cursor = capabilities()
+        assertEquals(command, autoCompactCommand(catalog))
+        assertEquals(SlashSubmission.CONVERSATION, slashSubmission("/autocompact 100k", catalog, cursor))
+        assertEquals(SlashSubmission.TERMINAL, slashSubmission("/autocompact", catalog, cursor))
+        assertEquals(SlashSubmission.TERMINAL, slashSubmission("/autocompact 100k", catalog.copy(reason = "offline"), cursor))
+        assertNull(autoCompactCommand(NativeSlashCatalog(listOf(command.copy(path = "/commands/autocompact")))))
+        assertNull(autoCompactCommand(NativeSlashCatalog(listOf(command.copy(kind = "skill")))))
+    }
+
+    @Test
+    fun `threshold input honors the provider minimum and Web integer limit`() {
+        assertEquals("auto", parseAutoCompactValue(" AUTO ", 100_000))
+        assertEquals("100k", parseAutoCompactValue(" 100K ", 100_000))
+        assertEquals("1m", parseAutoCompactValue("1m", 100_000))
+        assertEquals("9007199254740991", parseAutoCompactValue("9007199254740991", 100_000))
+        for (invalid in listOf("99k", "0.1m", "100 k", "-100k", "9007199254740992", "9007199255m")) {
+            assertNull(parseAutoCompactValue(invalid, 100_000), invalid)
+        }
     }
 
     @Test

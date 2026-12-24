@@ -83,3 +83,16 @@ extension PageScaffold where Actions == EmptyView {
         self.init(page: page, workbench: workbench, title: title, column: column, search: search, content: content, actions: { EmptyView() })
     }
 }
+
+extension WorkbenchPage {
+    @MainActor @ViewBuilder func webButton(in workbench: Workbench) -> some View {
+        if let webPage { WebHandoffButton(page: webPage, workbench: workbench) }
+    }
+
+    @MainActor func addWebAction(to menu: NSMenu, in workbench: Workbench) {
+        guard let webPage, WebHandoff.isAvailable(workbench) else { return }
+        menu.addItem(MenuAction.item(String(localized: "在 Web 中打开"), symbol: "arrow.up.right.square") {
+            WebHandoff.open(webPage, in: workbench)
+        })
+    }
+}

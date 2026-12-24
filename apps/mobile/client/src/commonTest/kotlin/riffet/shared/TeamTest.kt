@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import riffet.contracts.AgentMember
 import riffet.contracts.AgentMemberScope
 import riffet.contracts.AgentMemberTarget
@@ -19,7 +20,9 @@ import riffet.contracts.Session
 import riffet.contracts.SessionKind
 import riffet.contracts.SessionOrigin
 import riffet.contracts.SessionState
+import riffet.ui.sessionlist.canToggleCallListed
 import riffet.ui.sessionlist.unlistedSessionIds
+import riffet.ui.state.SessionListState
 
 class TeamTest {
     private val time = "2026-12-01T00:00:00.000Z"
@@ -28,6 +31,45 @@ class TeamTest {
         id = "member-a", name = "Assistant", scope = AgentMemberScope("personal"),
         projectId = assistantProject.id, createdAt = time, updatedAt = time,
     )
+
+    @Test fun teamOrderWritesOnlyTheSharedSetting() = runTest {
+        val order = moveTeamMemberToTop(listOf("archived", "first", "second"), listOf("first", "second"), "second")
+        val http = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Patch, request.method)
+            assertEquals("entry", request.url.host)
+            assertEquals("/api/settings", request.url.encodedPath)
+            val json = RiffetJson.instance
+            val patch = json.parseToJsonElement("""{"teamMemberOrder":["second","first","archived"]}""")
+            assertEquals(patch, json.parseToJsonElement((request.body as TextContent).text))
+            respond(patch.toString())
+        }) { installRiffetClient() }
+        try {
+            assertEquals(listOf("second", "first", "archived"), RiffetApi(http, "http://entry").setTeamMemberOrder(order).teamMemberOrder)
+        } finally { http.close() }
+    }
+
+    @Test fun memberRunsReadRecentReportsFromTheEntryServer() = runTest {
+        val http = HttpClient(MockEngine { request ->
+            assertEquals(HttpMethod.Get, request.method)
+            assertEquals("entry", request.url.host)
+            assertEquals("/api/team/members/member%20a/runs", request.url.encodedPath)
+            assertEquals("20", request.url.parameters["limit"])
+            respond("""
+                {"runs":[
+                    {"id":"run-a","job":"delegation","state":"done","outcome":"ask","title":"Review",
+                     "text":"Please review","sessionId":"run-session","createdAt":"$time"},
+                    {"id":"run-b","job":"delegation","state":"queued","title":"Watch","createdAt":"$time"}
+                ]}
+            """.trimIndent())
+        }) { installRiffetClient() }
+        try {
+            val (report, queued) = RiffetApi(http, "http://entry").teamMemberRuns("member a")
+            assertEquals("ask", report.outcome)
+            assertEquals("Please review", report.text)
+            assertEquals("run-session", report.sessionId)
+            assertNull(queued.outcome)
+        } finally { http.close() }
+    }
 
     @Test fun memberPatchOmitsUntouchedSettingsAndExplicitlyClearsAnOldModel() = runTest {
         val target = AgentMemberTarget("claude", "personal", "old", "default")
@@ -86,6 +128,17 @@ class TeamTest {
 
         assertEquals(setOf(memberCall.id, legacyCall.id, ordinaryCall.id), unlistedSessionIds(sessions, memberCall.id, listOf(assistantProject)))
         assertEquals(setOf(memberCall.id, legacyCall.id, ordinaryCall.id), unlistedSessionIds(sessions, ordinaryCall.id, listOf(assistantProject)))
+    }
+
+    @Test
+    fun `a flow step without a caller stays visible when open or explicitly listed`() {
+        val step = session("step").copy(origin = SessionOrigin("call", groupId = "flow"))
+        val list = SessionListState(sessions = listOf(step))
+
+        assertTrue(canToggleCallListed(step, list))
+        assertEquals(setOf(step.id), unlistedSessionIds(list.sessions))
+        assertEquals(emptySet(), unlistedSessionIds(list.sessions, openSessionId = step.id))
+        assertEquals(emptySet(), unlistedSessionIds(listOf(step.copy(listed = true))))
     }
 
     @Test

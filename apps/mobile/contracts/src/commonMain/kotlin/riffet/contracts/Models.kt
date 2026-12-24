@@ -329,6 +329,15 @@ data class SessionOrigin(
     val automationId: String? = null,
     val serverId: String? = null,
     val discussion: DiscussionOrigin? = null,
+    val channel: SessionOriginChannel? = null,
+)
+
+@Serializable
+data class SessionOriginChannel(
+    val kind: String,
+    val account: String,
+    val chatId: String,
+    val audience: String? = null,
 )
 
 @Serializable

@@ -132,7 +132,6 @@ msgstr "Agents and models"
 msgid "Agent 会在所选目录里读写文件"
 msgstr "The Agent reads and writes files in the chosen directory"
 
-#: src/app/SessionInfo.tsx
 #: src/app/sidebarDestinations.ts
 #: src/app/Workbench.tsx
 #: src/app/workbenchPalette.tsx

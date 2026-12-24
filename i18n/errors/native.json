@@ -662,8 +662,8 @@
     "target": "provider"
   },
   "NATIVE_MODEL_PROBE_FAILED": {
-    "zh": "{message}",
-    "en": "{message}"
+    "zh": "无法读取模型列表，请检查提供商设置",
+    "en": "Could not load the model list. Check the provider settings."
   },
   "NATIVE_MODEL_SOURCE_UNAVAILABLE": {
     "zh": "当前模型来源不可用，请检查提供商设置。",

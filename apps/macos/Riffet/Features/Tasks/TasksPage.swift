@@ -31,6 +31,7 @@ struct TasksPage: View {
                 content
             }
         } actions: {
+            WorkbenchPage.tasks.webButton(in: workbench)
             PageActionButton(title: String(localized: "新建自动化"), symbol: "plus") { sheet = .new(nil) }
                 .disabled(model.automations == nil)
         }

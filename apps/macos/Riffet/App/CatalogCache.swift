@@ -14,6 +14,42 @@ final class CatalogCache {
     private let host: MacHost
     private let store: SessionStore
 
+    /// One directory per linked server. Removing the link also retires reads still in flight.
+    private var peers: [String: (agents: [NativeBackendCatalogEntry], settings: AppSettings, savedAt: Date)] = [:]
+    @ObservationIgnored private var peerReads: [String: UUID] = [:]
+
+    func retainPeers(_ servers: [ServerInfo]) {
+        let linked = Set(servers.filter { !$0.isSelf && $0.compatible && $0.outbound }.map(\.id))
+        let online = Set(servers.filter { $0.online && linked.contains($0.id) }.map(\.id))
+        peers = peers.filter { linked.contains($0.key) }
+        for id in linked.subtracting(online) { peers[id]?.savedAt = .distantPast }
+        peerReads = peerReads.filter { online.contains($0.key) }
+    }
+
+    private func invalidatePeers() {
+        peerReads.removeAll()
+        for id in peers.keys { peers[id]?.savedAt = .distantPast }
+    }
+
+    func agents(on server: String) -> [NativeBackendCatalogEntry] { peers[server]?.agents ?? [] }
+    func settings(on server: String) -> AppSettings? { peers[server]?.settings }
+
+    func loadPeer(_ server: String, reload: Bool = false) async throws {
+        guard !server.isEmpty, let api = host.api else { return }
+        if !reload {
+            if let cached = peers[server], Date().timeIntervalSince(cached.savedAt) < Self.catalogTTL { return }
+            if peerReads[server] != nil { return }
+        }
+        let id = UUID()
+        peerReads[server] = id
+        defer { if peerReads[server] == id { peerReads[server] = nil } }
+        let target = api.forServer(serverId: server)
+        let agents = try await target.backends(recheckMissing: reload)
+        let settings = try await target.settings()
+        guard !Task.isCancelled, host.api === api, peerReads[server] == id else { return }
+        peers[server] = (agents, settings, Date())
+    }
+
     /// One observable slot per key: loading one backend's catalog does not re-render the pages
     /// showing another's.
     @ObservationIgnored private var slots: [String: CatalogSlot] = [:]
@@ -32,6 +68,7 @@ final class CatalogCache {
     /// stay on screen; the next read of each key goes to the server.
     func backendsChanged(_ revision: Int64) {
         backendRevision = revision
+        invalidatePeers()
     }
 
     /// Follows the open conversation's stream: the first Live after a reconnect or failure bumps
@@ -42,6 +79,7 @@ final class CatalogCache {
         }
         if connection is RiffetConnectionStateLive, refreshOnLive {
             connectionRevision += 1
+            invalidatePeers()
             refreshOnLive = false
         }
     }
@@ -51,35 +89,18 @@ final class CatalogCache {
     }
 
     func profileMissing(for session: Session) -> Bool {
-        projectSlot(session.agentID, profileId: session.backendProfileId, projectId: session.projectId).profileMissing
+        slot(sessionKey(session)).profileMissing
     }
 
     /// The backend's models and capabilities; throws so a picker can offer a retry.
     func loadCatalog(_ agent: String, profileId: String?, projectId: String?, reload: Bool = false) async throws -> NativeBackendCatalogEntry? {
         let slot = projectSlot(agent, profileId: profileId, projectId: projectId)
-        let connectionRevision = self.connectionRevision
-        let backendRevision = self.backendRevision
         if !reload, let entry = slot.entry, slot.connectionRevision == connectionRevision, slot.backendRevision == backendRevision,
            let savedAt = slot.savedAt, Date().timeIntervalSince(savedAt) < Self.catalogTTL { return entry }
         guard let api = host.api else { return nil }
-        let request = staleness()
-        let entry: NativeBackendCatalogEntry
-        do {
-            entry = try await api.agentCatalog(agentId: agent, profileId: profileId, projectId: projectId, allModels: false, global: projectId == nil)
-        } catch {
-            if request.isCurrent, error.riffetCode == "NATIVE_PROFILE_NOT_FOUND" {
-                slot.profileMissing = true
-                slot.savedAt = nil
-            }
-            throw error
+        return try await read(slot, cached: slot.entry) {
+            try await api.agentCatalog(agentId: agent, profileId: profileId, projectId: projectId, allModels: false, global: projectId == nil)
         }
-        guard request.isCurrent else { throw CancellationError() }
-        slot.profileMissing = false
-        if slot.entry !== entry { slot.entry = entry }
-        slot.connectionRevision = connectionRevision
-        slot.backendRevision = backendRevision
-        slot.savedAt = Date()
-        return entry
     }
 
     /// The catalog already loaded for [session], without a request. Prefers the session's own
@@ -101,16 +122,45 @@ final class CatalogCache {
         slot(sessionKey(session)).entry?.continuations ?? []
     }
 
-    /// Reads [session]'s own catalog, the only one that lists its continuations. Best effort: the
-    /// model list does not depend on it.
-    func loadSessionCatalog(for session: Session) async {
+    /// Like Web, an open conversation reads its own catalog, including compatible continuations.
+    func loadSessionCatalog(for session: Session) async throws {
         guard let api = host.api else { return }
-        let request = staleness()
-        guard let entry = try? await api.sessionCatalog(id: session.id), request.isCurrent else { return }
-        slot(sessionKey(session)).entry = entry
+        _ = try await read(slot(sessionKey(session)), cached: cached(for: session)) {
+            try await api.sessionCatalog(id: session.id)
+        }
     }
 
-    private func sessionKey(_ session: Session) -> String { "session|\(session.id)|\(session.backendProfileId ?? "")" }
+    private func sessionKey(_ session: Session) -> String {
+        "session|\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(session.projectId)"
+    }
+
+    /// A failed background refresh must not displace usable models or renew their freshness.
+    private func read(_ slot: CatalogSlot, cached: NativeBackendCatalogEntry?,
+                      fetch: () async throws -> NativeBackendCatalogEntry) async throws -> NativeBackendCatalogEntry {
+        let request = staleness()
+        let entry: NativeBackendCatalogEntry
+        do {
+            entry = try await fetch()
+        } catch {
+            guard request.isCurrent else { throw CancellationError() }
+            if error.riffetCode == "NATIVE_PROFILE_NOT_FOUND" {
+                slot.profileMissing = true
+                slot.savedAt = nil
+            }
+            if error.isTransientCatalogFailure, let last = slot.entry ?? cached, last.available,
+               !last.models.isEmpty || !last.capabilities.supportsModelSelection {
+                return last
+            }
+            throw error
+        }
+        guard request.isCurrent else { throw CancellationError() }
+        slot.profileMissing = false
+        if slot.entry !== entry { slot.entry = entry }
+        slot.connectionRevision = connectionRevision
+        slot.backendRevision = backendRevision
+        slot.savedAt = Date()
+        return entry
+    }
 
     private func slot(_ key: String) -> CatalogSlot {
         if let slot = slots[key] { return slot }
@@ -164,6 +214,17 @@ final class CatalogCache {
     }
 }
 
+private extension Error {
+    var isTransientCatalogFailure: Bool {
+        if (self as NSError).userInfo["KotlinException"] is RiffetNetworkException { return true }
+        switch riffetCode {
+        case "LINK_FAILED", "LINK_OFFLINE", "SERVICE_STARTING", "SERVICE_CLOSED": return true
+        case nil: return riffetStatus == 502 || riffetStatus == 503 || riffetStatus == 504
+        default: return false
+        }
+    }
+}
+
 /// One cached model catalog; views observe the slot of the key they show.
 @MainActor
 @Observable
@@ -178,6 +239,22 @@ final class CatalogSlot {
 }
 
 extension Workbench {
+    func agents(for projectId: String?) -> [NativeBackendCatalogEntry] {
+        guard let projectId, let id = host.api?.serverOf(objectId: projectId) else { return backends }
+        return catalogs.agents(on: id)
+    }
+
+    func loadAgents(for projectId: String?) async {
+        if let projectId, let id = host.api?.serverOf(objectId: projectId) {
+            try? await catalogs.loadPeer(id)
+        } else if backends.isEmpty { await loadBackends() }
+    }
+
+    var mentionServerKey: String {
+        let id = currentProjectId.map(serverOf) ?? ""
+        return id.isEmpty ? baseURL.absoluteString : "\(baseURL.absoluteString)|\(id)"
+    }
+
     /// What the sidebar warns about: the default agent is unavailable, or not signed in.
     var backendNotice: (label: String, detail: String?)? {
         guard let entry = defaultBackend else { return nil }

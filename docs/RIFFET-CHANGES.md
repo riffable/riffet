@@ -407,7 +407,7 @@ Web 项目历史更多菜单里的「从此版本协作」在服务器配置的�
 
 Web 复用「产出」的 [FileDiffDialog](../apps/web/src/app/panels/FileDiffDialog.tsx) 和[工作流详情](../apps/web/src/app/automations/workflows/RunDetails.tsx)。查看交付直接打开版本差异，执行会话另作来源入口。确认与撤销沿用[现有模式](design/system/patterns.md)。
 
-Mac：W 类，原生支持会话分段、文件历史比较和单文件撤销。文件历史设置和工作流定义管理为 M 类，在 Web 管理。iOS 和 Android 也可读取分段详情、比较版本并预览撤销单文件修改。差异见[跨端清单](PARITY.md)。
+Mac：W 类，原生支持按路径查历史、比较版本、从版本新建项目、按回合筛选产出和恢复中断的撤销。可撤销整文件、最新版本的一段修改、勾选的多个文件或回合。任务交付在 Web 任务详情中撤销。多文件撤销在同一服务器预览和确认，回执不明时先查历史。文件历史设置和工作流定义管理为 M 类，在 Web 管理。iOS 和 Android 也可读取分段详情、比较版本并预览撤销单文件修改。差异见[跨端清单](PARITY.md)。
 
 ### Agent 如何读取版本
 

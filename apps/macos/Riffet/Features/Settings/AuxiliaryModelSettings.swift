@@ -252,6 +252,7 @@ private struct AuxiliaryModelPreview: View {
     @State private var input = ""
     @State private var result = ""
     @State private var error: String?
+    @State private var errorDetails: String?
     @State private var generation: Task<Void, Never>?
 
     private var canGenerate: Bool {
@@ -286,7 +287,7 @@ private struct AuxiliaryModelPreview: View {
                     if input.utf16.count > selection.purpose.inputLimit {
                         SettingsCallout(.danger, message: String(localized: "最多 \(selection.purpose.inputLimit) 个字符"))
                     } else if let error {
-                        SettingsCallout(.danger, message: error)
+                        SettingsErrorText(message: error, details: errorDetails)
                     }
                 }
             },
@@ -312,6 +313,7 @@ private struct AuxiliaryModelPreview: View {
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = error.riffetMessage
+                errorDetails = error.modelDiagnostic
             }
         }
     }

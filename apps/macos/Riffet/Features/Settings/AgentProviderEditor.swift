@@ -20,6 +20,7 @@ struct AgentProviderEditor: View {
     @State private var clearKey = false
     @State private var catalog: [ModelInfo] = []
     @State private var catalogNote = ""
+    @State private var catalogFailure: (message: String, detail: String?)?
     @State private var reload = 0
     @State private var probing = false
     @State private var filter = ""
@@ -305,9 +306,12 @@ struct AgentProviderEditor: View {
                 if overrides("apiKey") {
                     SettingsFieldRow("API Key") {
                         HStack(spacing: Space.sm) {
-                            SecureField(keyPlaceholder, text: $apiKey)
-                                .font(.riffet(size: S(13), design: .monospaced))
-                                .formField()
+                            StoredSecretField(placeholder: keyPlaceholder, draft: $apiKey, api: workbench.host.api,
+                                              saved: current?.hasApiKey?.boolValue == true && !clearKey && draft.source == baseline.source) { api in
+                                guard let id = current?.id else { throw CancellationError() }
+                                return try await api.revealProviderSecret(backendId: backendWire(backend), profileId: id)
+                            }
+                                .id(current?.id)
                                 .disabled(saving)
                                 .onChange(of: apiKey) { _, value in if !value.isEmpty { clearKey = false } }
                             if current?.hasApiKey?.boolValue == true, !clearKey || draft.source == baseline.source {
@@ -368,7 +372,8 @@ struct AgentProviderEditor: View {
 
     private var keyPlaceholder: String {
         if clearKey { return String(localized: "保存后清除") }
-        return current?.hasApiKey?.boolValue == true ? String(localized: "已配置") : String(localized: "未配置")
+        if current?.hasApiKey?.boolValue == true { return current?.secretHint ?? String(localized: "已配置") }
+        return String(localized: "未配置")
     }
 
     /// The draft can be probed for models without saving it first.
@@ -501,23 +506,29 @@ struct AgentProviderEditor: View {
 
     // MARK: - Models
 
+    private func refreshCatalog() {
+        if matchesSaved || !canProbe { reload += 1 } else { Task { await probe() } }
+    }
+
     private var modelBlock: some View {
         SettingsBlock("模型") {
-            HStack(spacing: Space.sm) {
-                Text(catalogNote)
-                    .font(.riffet(size: S(11.5)))
-                    .foregroundStyle(palette.fg3)
-                    .lineLimit(1)
-                Spacer(minLength: Space.sm)
-                if probing { Spinner(size: .mini) }
-                Button {
-                    if matchesSaved || !canProbe { reload += 1 } else { Task { await probe() } }
-                } label: {
-                    Image(icon: "arrow.clockwise")
+            if let failure = catalogFailure {
+                SettingsErrorText(message: failure.message, details: failure.detail, retry: refreshCatalog)
+                    .disabled(saving || probing)
+            } else {
+                HStack(spacing: Space.sm) {
+                    Text(catalogNote)
+                        .font(RiffetFont.caption)
+                        .foregroundStyle(palette.fg3)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: Space.sm)
+                    if probing { Spinner(size: .mini) }
+                    Button(action: refreshCatalog) { Image(icon: "arrow.clockwise") }
+                        .buttonStyle(IconButtonStyle())
+                        .disabled(saving || probing)
+                        .tip("获取模型列表")
                 }
-                .buttonStyle(IconButtonStyle())
-                .disabled(saving || probing)
-                .tip("获取模型列表")
             }
 
             HStack(spacing: Space.sm) {
@@ -693,6 +704,7 @@ struct AgentProviderEditor: View {
     }
 
     private func loadCatalog(quiet: Bool = false) async {
+        catalogFailure = nil
         if !quiet { catalog = [] }
         guard let id = current?.id, matchesSaved, let api = workbench.host.api else {
             catalogNote = canProbe ? String(localized: "刷新模型列表") : ""
@@ -709,17 +721,17 @@ struct AgentProviderEditor: View {
             let entry = try await api.backendCatalog(backendId: backend, profileId: id, projectId: projectId, allModels: true, global: projectId == nil)
             guard !Task.isCancelled, request == catalogToken else { return }
             if !entry.available {
-                catalogNote = entry.reason ?? String(localized: "当前不可用")
+                catalogFailure = (String(localized: "当前不可用"), entry.reason.map { ErrorsKt.safeErrorDiagnostic(text: $0) })
             } else if let reason = entry.reason, !reason.isEmpty {
                 catalog = Array(entry.models)
-                catalogNote = String(localized: "CLI 可用，但获取模型列表失败：\(reason)")
+                catalogFailure = (String(localized: "无法读取模型列表，请检查提供商设置"), ErrorsKt.safeErrorDiagnostic(text: reason))
             } else {
                 catalog = Array(entry.models)
                 catalogNote = String(localized: "可用 · \(entry.models.count) 个模型")
             }
         } catch {
             guard !Task.isCancelled, request == catalogToken else { return }
-            catalogNote = error.riffetMessage
+            catalogFailure = (error.riffetMessage, nil)
         }
     }
 
@@ -731,6 +743,7 @@ struct AgentProviderEditor: View {
         let key = apiKey
         let clearingKey = clearKey
         probing = true
+        catalogFailure = nil
         catalogNote = String(localized: "读取中…")
         do {
             let body = ProbeBackendModelsBody(
@@ -746,7 +759,7 @@ struct AgentProviderEditor: View {
             catalogNote = found.isEmpty ? String(localized: "这个地址没有返回任何模型，可以手动填写模型 ID。") : String(localized: "可用 · \(found.count) 个模型")
         } catch {
             if request == catalogToken, key == apiKey, clearingKey == clearKey {
-                catalogNote = error.riffetMessage
+                catalogFailure = (error.riffetMessage, error.modelDiagnostic)
             }
         }
         probing = false

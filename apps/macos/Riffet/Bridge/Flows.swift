@@ -92,18 +92,30 @@ final class FlowSubscriptions {
 }
 
 extension Error {
-    /// The message a Kotlin exception carries, which the server's error envelope already phrased for people.
+    /// RiffetKit translates the error code and parameters; the raw server message is diagnostic only.
     var riffetMessage: String {
         let nsError = self as NSError
         if let exception = nsError.userInfo["KotlinException"] as? KotlinThrowable, let message = exception.message, !message.isEmpty {
             return message
         }
+        #if os(macOS)
+        if nsError.domain == NSURLErrorDomain {
+            switch URLError.Code(rawValue: nsError.code) {
+            case .timedOut, .cannotFindHost, .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet, .dnsLookupFailed:
+                return String(localized: "服务器未连接，请稍后重试")
+            default: break
+            }
+        }
+        #endif
         return localizedDescription
     }
 
     /// The HTTP status of a failed server call: 0 when the request never got an answer, nil when the
     /// error did not come from the server client at all.
     var riffetStatus: Int? {
+        #if os(macOS)
+        if let failure = self as? ServerJSON.Failure { return failure.status }
+        #endif
         let exception = (self as NSError).userInfo["KotlinException"] as? KotlinThrowable
         if let http = exception as? RiffetHttpException { return Int(http.status) }
         return exception == nil ? nil : 0
@@ -111,12 +123,24 @@ extension Error {
 
     /// The server's error code (`PATH_OUTSIDE_PROJECT`, …) when it sent one.
     var riffetCode: String? {
-        ((self as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.code
+        #if os(macOS)
+        if let failure = self as? ServerJSON.Failure { return failure.code }
+        #endif
+        let exception = (self as NSError).userInfo["KotlinException"]
+        return (exception as? RiffetHttpException)?.code ?? (exception as? RiffetUnauthenticatedException)?.code
     }
 
     /// A string field of the server error's `details` (`use` on `PLUGIN_MODEL_NOT_CHOSEN`).
     func riffetDetail(_ key: String) -> String? {
         ((self as NSError).userInfo["KotlinException"] as? RiffetHttpException)?.detail(key: key)
+    }
+
+    /// Only model operations with a separate, sanitized provider diagnostic expose details.
+    var modelDiagnostic: String? {
+        guard let http = (self as NSError).userInfo["KotlinException"] as? RiffetHttpException,
+              let code = http.code, ["TITLE_MODEL_FAILED", "AUXILIARY_MODEL_FAILED", "NATIVE_MODEL_PROBE_FAILED"].contains(code) else { return nil }
+        let raw = ErrorsKt.safeErrorDiagnostic(text: http.params["message"] ?? http.serverMessage)
+        return raw.isEmpty || raw == riffetMessage ? nil : raw
     }
 
     /// The plugin that owns the Agent behind this call is off (HTTP 503 `NATIVE_BACKEND_UNAVAILABLE`).

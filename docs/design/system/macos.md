@@ -80,7 +80,7 @@
 
 | 区域 | Mac | 来源 |
 |---|---|---|
-| 侧栏 | 210–400，默认 `style.layout.sidebarWidth`（244）；窗口放不下侧栏 + 主区 420 + 面板时自动收起，宽度够了再展开；双击边缘恢复默认宽度。顶部只有红绿灯和侧栏开关；团队、列表头和会话在同一个滚动区；头像与设置是列表下方的一行（[决定](../DECISIONS.md) 2026-12-12） | `Features/Workbench/WorkbenchView.swift`、`CustomWorkbench.swift`、`Features/Sidebar/CustomSidebar.swift` |
+| 侧栏 | 210–400，默认 `style.layout.sidebarWidth`（244）；窗口放不下侧栏 + 主区 420 + 面板时自动收起，宽度够了再展开；双击边缘恢复默认宽度。顶部只有红绿灯和侧栏开关；团队、列表头和会话在同一个滚动区。生效的筛选条件由标签表示，筛选按钮不常亮。团队、成员和筛选框展开时顶部固定，只有折叠箭头转动；头像与设置是列表下方的一行（[决定](../DECISIONS.md) 2026-12-12） | `Features/Workbench/WorkbenchView.swift`、`CustomWorkbench.swift`、`Features/Sidebar/CustomSidebar.swift` |
 | 主区 | 内缩 8 的卡片；会话窗口满铺 | `Features/Workbench/CustomWorkbench.swift` 的 `CustomCard` |
 | 右侧面板 | 300 到窗口宽 − 420，默认 `style.layout.rightPanel`（Riffet 320）；停靠、悬浮、全屏由用户切换 | `WorkbenchView.swift`、`InspectorFloat` |
 | 终端 | 140 到 min(详情高 × 0.6，详情高 − 240)，默认 240 | `WorkbenchView.swift` |
@@ -89,6 +89,12 @@
 侧边面板的当前页签用选中线标记，指针停在页签上时才显示浅底。悬浮时，把手和正文共用一层底色。把手区高 16，边缘缩放区向内外各占 3。拖动时面板跟随指针，松手后按[侧边面板](surfaces.md#31-形态与尺寸)的距离吸附。
 
 悬浮面板覆盖窗口标题栏时，拖面板只移动面板。面板外的标题栏仍可拖动窗口。
+
+输入框的命令和引用菜单沿输入框左缘对齐，向上或向下展开时都留 `Space.sm` 间距。菜单和输入框在同一轮布局中定位。
+
+会话信息展示会话属性、关联任务、侧边聊天、收藏和运行情况。任务行在所有状态下都只显示编号和状态，打开任务详情后再处理交付。空分组连同分隔线一起隐藏。浮层按内容定高，超过可用高度时内部滚动。末行悬停底色与卡片底边留 `Space.sm`。
+
+成员设置从团队成员菜单打开。工作流与互联服务器设置从命令面板打开。面板的新标签页统一提供变更、文件、插件视图和终端入口，变更统计跟随变更卡片。
 
 会话中的提问卡沿用[审批与交互](surfaces.md#16-审批与交互)的浅底和圆角。标题获得键盘焦点时显示快捷键，编辑回答时只给输入框画焦点边线。
 
@@ -106,7 +112,7 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 }
 ```
 
-- **页头**交给现有的 `pageChrome`，画成 `CustomPageBar`，高 `style.layout.header`，页面搜索框在操作左侧。操作排在右侧，图标按钮在前，主操作在最后。
+- **页头**交给现有的 `pageChrome`，画成 `CustomPageBar`，高 `style.layout.header`，页面搜索框与筛选相邻，常用图标按钮集中排列。每个页头最多一个图文主操作，放在最右侧。已有「更多」菜单时，插件源管理、在 Web 中打开等低频操作放进菜单。
 - **内容列**的档位与 Web 相同：`.document` 768，`.board` 1200，`.none` 由页面自己排。
 - **内边距**左右 32，顶部 40，底部 64（底部给最后一项留出滚动余量）；内容列宽度不含内边距。
 - 一页只有一个 `ScrollView`。表单页用 `.riffetForm(embedded: true)`，只排分组卡片，滚动和内边距交给骨架。
@@ -176,7 +182,7 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 ### 4.3 菜单与弹出层
 
 - 工作台的菜单就是 `DrawnMenu`，取值与 Web 的菜单浮层一致：
-  - 内边距 4、行高 32（带副标题的行 44）、分组标题 28；
+  - 内边距 4、行高 32（带副标题的行 44，服务器状态行按[新会话](surfaces.md)两行文字的行高取 36）、分组标题 28；
   - 圆角 `style.radii.menu`，行圆角按嵌套规则取；
   - 宽 176–360，阴影 `.pop`，子菜单延迟 0.2 秒。
 - 菜单项的规则同 Web：命令以动词开头；选项用名词，当前项打勾；危险项放在最后，前面加分隔线，文字用 `danger`。

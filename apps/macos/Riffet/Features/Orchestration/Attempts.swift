@@ -58,7 +58,7 @@ struct AttemptsSheet: View {
     }
 
     private var ready: Bool {
-        composer.canSend && rows.count >= 2 && rows.allSatisfy { $0.choice.agent != nil } && !hasDuplicate
+        workbench.isObjectServerAvailable(projectId) && composer.canSend && rows.count >= 2 && rows.allSatisfy { $0.choice.agent != nil } && !hasDuplicate
     }
 
     /// The `/` catalog follows the first row, like the home composer follows its own choice.
@@ -75,6 +75,7 @@ struct AttemptsSheet: View {
             references: workbench.references,
             addReference: { workbench.addReference(path: $0) },
             removeReference: { workbench.removeReference($0) },
+            projectId: projectId,
             enterSends: workbench.settings?.composerEnterBehavior != "newline",
             menuBelow: true
         )
@@ -142,7 +143,7 @@ struct AttemptsSheet: View {
         }
         .onAppear { composer.load(draftKey: "attempts.\(projectId)") }
         .task {
-            if workbench.backends.isEmpty { await workbench.loadBackends() }
+            await workbench.loadAgents(for: projectId)
             if rows.isEmpty {
                 rows = [Row(choice: initial), Row(choice: nextChoice(excluding: [initial]))]
             }
@@ -162,7 +163,7 @@ struct AttemptsSheet: View {
     /// The first available Agent the rows do not use yet, else the home page's one again (a different model is a fine comparison).
     private func nextChoice(excluding extra: [LaunchChoice] = []) -> LaunchChoice {
         let used = Set((rows.map(\.choice) + extra).compactMap(\.agent))
-        let unused = workbench.backends.first { $0.isPickable && $0.available && !used.contains($0.agent) }?.agent
+        let unused = workbench.agents(for: projectId).first { $0.isPickable && $0.available && !used.contains($0.agent) }?.agent
         return LaunchChoice(agent: unused ?? initial.agent)
     }
 

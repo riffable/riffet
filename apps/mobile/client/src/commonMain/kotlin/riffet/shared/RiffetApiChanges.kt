@@ -7,9 +7,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.contracts.FileHistoryPage
+import riffet.contracts.Project
 import riffet.contracts.RevisionFileDiff
 import riffet.contracts.RevisionFilePage
 import riffet.contracts.RevisionUndoPreview
+import riffet.contracts.RevisionUndoRecovery
 import riffet.contracts.RevisionUndoResult
 import kotlin.uuid.Uuid
 
@@ -18,7 +20,21 @@ private fun revisionPath(projectId: String, revisionId: String): String = "${cha
 
 @Throws(Exception::class)
 suspend fun RiffetApi.fileHistory(projectId: String, cursor: String? = null): FileHistoryPage =
-    get(changesPath(projectId), listOfNotNull(cursor?.let { "cursor" to it })).decode()
+    fileHistory(projectId, cursor, null)
+
+@Throws(Exception::class)
+suspend fun RiffetApi.fileHistory(projectId: String, cursor: String?, path: String?): FileHistoryPage =
+    get(changesPath(projectId), listOfNotNull(cursor?.let { "cursor" to it }, path?.let { "path" to it })).decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.createHistoryProject(projectId: String, revisionId: String, requestId: String): Project =
+    post("${revisionPath(projectId, revisionId)}/project", buildJsonObject {
+        put("requestId", requestId)
+    }).decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.recoverRevisionUndo(projectId: String, checkpointId: String): RevisionUndoRecovery =
+    post("${changesPath(projectId)}/recover", buildJsonObject { put("checkpointId", checkpointId) }).decode()
 
 @Throws(Exception::class)
 suspend fun RiffetApi.revisionFiles(projectId: String, revisionId: String, baseId: String? = null, cursor: String? = null): RevisionFilePage =
@@ -39,15 +55,30 @@ suspend fun RiffetApi.previewRevisionUndo(projectId: String, revisionId: String,
     post("${revisionPath(projectId, revisionId)}/undo", undoBody(path, currentId)).decode()
 
 @Throws(Exception::class)
+suspend fun RiffetApi.previewRevisionUndo(
+    projectId: String, revisionId: String, path: String, currentId: String, hunk: Int,
+): RevisionUndoPreview =
+    post("${revisionPath(projectId, revisionId)}/undo", undoBody(path, currentId, hunk = hunk)).decode()
+
+@Throws(Exception::class)
 suspend fun RiffetApi.applyRevisionUndo(
     projectId: String, revisionId: String, path: String, currentId: String, preview: RevisionUndoPreview, requestId: String,
 ): RevisionUndoResult =
     post("${revisionPath(projectId, revisionId)}/undo", undoBody(path, currentId, preview, requestId)).decode()
 
-private fun undoBody(path: String, currentId: String, preview: RevisionUndoPreview? = null, requestId: String? = null) =
+@Throws(Exception::class)
+suspend fun RiffetApi.applyRevisionUndo(
+    projectId: String, revisionId: String, path: String, currentId: String, preview: RevisionUndoPreview, requestId: String, hunk: Int,
+): RevisionUndoResult =
+    post("${revisionPath(projectId, revisionId)}/undo", undoBody(path, currentId, preview, requestId, hunk)).decode()
+
+private fun undoBody(
+    path: String, currentId: String, preview: RevisionUndoPreview? = null, requestId: String? = null, hunk: Int? = null,
+) =
     buildJsonObject {
         put("path", path)
         put("currentId", currentId)
+        hunk?.let { put("hunk", it) }
         if (preview == null) {
             put("preview", true)
         } else {
@@ -89,7 +120,7 @@ class RevisionFileInspection internal constructor(
         if (history.interruptedUndo != null) {
             throw RiffetHttpException(409, "UNDO_RECOVERY_REQUIRED", "An interrupted undo needs review")
         }
-        val currentId = history.revisions.firstOrNull()?.id
+        val currentId = history.headId ?: history.revisions.firstOrNull()?.id
             ?: throw RiffetHttpException(409, "UNDO_INCOMPLETE", "No current saved version")
         val preview = requestResolved(HttpMethod.Post, undoPath, body = undoBody(path, currentId)).decode<RevisionUndoPreview>()
         if (preview.mode != diff.afterRef?.mode) {

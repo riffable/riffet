@@ -834,7 +834,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
       set({ ...NO_PAGE, attemptsGroupId: groupId });
     },
   };
-  return { ...store, get, set, ...actions };
+  return { ...store, get, set, ...actions, initialMemberDialog: address.memberDialog };
 }
 
 export type NavStore = ReturnType<typeof createNavStore>;

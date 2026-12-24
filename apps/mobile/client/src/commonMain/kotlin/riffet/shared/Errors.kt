@@ -3,6 +3,8 @@ package riffet.shared
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import riffet.contracts.ApiError
+import riffet.contracts.RiffetJson
 import riffet.contracts.TextRef
 import riffet.i18n.L10n
 
@@ -20,6 +22,9 @@ sealed class RiffetException(message: String, cause: Throwable? = null) : Except
  * screen can tell "this code expired" from "this device was revoked".
  */
 class RiffetUnauthenticatedException(val code: String?, message: String) : RiffetException(message) {
+    override val message: String
+        get() = L10n.serverError(code ?: "UNAUTHENTICATED", emptyMap(), super.message.orEmpty())
+
     // The object locator can change while the response is in flight. Retain only the route kind.
     internal var viaLink = false
         private set
@@ -51,7 +56,19 @@ class RiffetHttpException(
     fun detail(key: String): String? = ((details as? JsonObject)?.get(key) as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     override val message: String
-        get() = L10n.serverError(code, params, serverMessage)
+        get() = if (code.isNullOrBlank() && (status == 0 || status == 502 || status == 503 || status == 504)) {
+            L10n.uiText("sync.serverUnreachable")
+        } else L10n.serverError(code, params, serverMessage)
+}
+
+/** Decode the same error envelope for Ktor, the sync handshake and native URLSession responses.
+ * Native downloads supply their own fallback so a proxy error page never becomes interface text. */
+fun httpFailure(status: Int, body: String?, fallback: String): RiffetHttpException {
+    val error = body?.let { runCatching { RiffetJson.instance.decodeFromString(ApiError.serializer(), it) }.getOrNull() }?.error
+    return RiffetHttpException(
+        status, error?.code, error?.message?.takeIf(String::isNotBlank) ?: fallback, error?.details,
+        error?.params.orEmpty().mapValues { it.value.content },
+    )
 }
 
 // The server and Web outbox sanitize through packages/plugin-api/src/kit/error-diagnostics.ts.
@@ -89,7 +106,7 @@ private fun hasClosingQuote(value: String): Boolean {
     return false
 }
 
-internal fun safeErrorDiagnostic(text: String): String {
+fun safeErrorDiagnostic(text: String): String {
     if (privateKey.containsMatchIn(text)) return REDACTED
     if (credentialField.findAll(text).any { match ->
             val value = match.groupValues[2].trimStart()

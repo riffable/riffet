@@ -23,6 +23,7 @@ final class PageModels {
     /// The conversations' composers, kept here rather than in the conversation view so a rebuilt view
     /// finds its drafts, attachments and uploads in flight where it left them.
     private(set) lazy var sessionComposers = ComposerPool()
+    private(set) lazy var remoteHome = RemoteHomeStore(preferences: createAppPreferences())
     private(set) lazy var homeFavorites = FolderFavoritesModel()
     /// The home page's attempt groups per project.
     private(set) lazy var attemptGroups = AttemptGroupsCache()

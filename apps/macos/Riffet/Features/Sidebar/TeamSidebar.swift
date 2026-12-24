@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import RiffetKit
+
+/// Only the sidebar that started a drag accepts it. No member data leaves the process.
+private struct MemberDrag: Codable, Transferable {
+    let source: UUID
+    let id: String
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "io.github.riffable.mac.team-member"))
+            .visibility(.ownProcess)
+    }
+}
 
 /// The 团队 group of the sidebar, between the destinations and the conversation list (docs/TEAM.md §5.1,
 /// DECISIONS 2026-12-02): one row per member, each unfolding in place to its conversations the way a
@@ -14,11 +25,15 @@ struct TeamSidebarGroup<Row: View>: View {
     /// Members whose whole history the reader unfolded; not remembered.
     @State private var showingAll: Set<String> = []
     @State private var headerHovering = false
+    @FocusState private var createFocused: Bool
+    @State private var setup = AssistantSetup()
+    @State private var dragSource = UUID()
+    @State private var targetId: String?
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let members = workbench.sortedTeamMembers
+        let members = workbench.orderedTeamMembers
         VStack(alignment: .leading, spacing: 0) {
             header
             if !collapsed {
@@ -34,13 +49,14 @@ struct TeamSidebarGroup<Row: View>: View {
         }
         .padding(.horizontal, Space.sm)
         .padding(.bottom, Space.xs)
+        .assistantSetupSheets(setup, workbench: workbench)
     }
 
     /// Creating a member is Web's (M 类, docs/TEAM.md §8.4): open Web when a server is connected.
     @ViewBuilder private var emptyRow: some View {
         if WebHandoff.isAvailable(workbench) {
             TeamEmptyCreateRow(style: style) {
-                WebHandoff.open(.home, in: workbench)
+                WebHandoff.open(.createMember, in: workbench)
             }
         } else {
             Text("暂无成员")
@@ -60,6 +76,7 @@ struct TeamSidebarGroup<Row: View>: View {
                 Image(icon: "chevron.right")
                     .font(.riffet(size: S(style.text.label - 2), weight: .medium))
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
+                    .animation(reduceMotion ? nil : Motion.fast, value: collapsed)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(headerHovering ? palette.fg3 : palette.fg4)
@@ -67,12 +84,22 @@ struct TeamSidebarGroup<Row: View>: View {
             .padding(.top, Space.xs)
             .frame(height: style.layout.sidebarRow)
             .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : Motion.fast, value: collapsed)
             .animation(reduceMotion ? nil : Motion.fast, value: headerHovering)
         }
         .buttonStyle(.plain)
-        .onHover { headerHovering = $0 }
         .accessibilityAddTraits(.isHeader)
+        .overlay(alignment: .trailing) {
+            if WebHandoff.isAvailable(workbench) && (collapsed || !workbench.orderedTeamMembers.isEmpty) {
+                Button { WebHandoff.open(.createMember, in: workbench) } label: { Image(icon: "plus") }
+                    .buttonStyle(IconButtonStyle(size: Space.xl))
+                    .focused($createFocused)
+                    .opacity(headerHovering || createFocused ? 1 : 0)
+                    .allowsHitTesting(headerHovering || createFocused)
+                    .accessibilityLabel("新建成员")
+                    .tip("新建成员")
+            }
+        }
+        .onHover { headerHovering = $0 }
     }
 
     @ViewBuilder private func block(of member: AgentMember, expanded wanted: Bool, members: [AgentMember]) -> some View {
@@ -90,8 +117,22 @@ struct TeamSidebarGroup<Row: View>: View {
             mark: markShown ? mark : .none, selected: selected,
             open: { workbench.sidebar.pick("member:" + member.id) },
             newConversation: { workbench.openNewConversationPage(of: member) },
-            toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) }
+            toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) },
+            configure: { setup.settingsMember = member },
+            moveToTop: members.first?.id == member.id ? nil : {
+                workbench.moveMember(member.id, to: 0)
+            }
         )
+        .draggable(MemberDrag(source: dragSource, id: member.id))
+        .dropDestination(for: MemberDrag.self) { items, point in
+            guard let item = items.first, item.source == dragSource, item.id != member.id,
+                  let index = workbench.orderedTeamMembers.firstIndex(where: { $0.id == member.id }) else { return false }
+            workbench.moveMember(item.id, to: index)
+            return true
+        } isTargeted: { targeted in
+            if targeted { targetId = member.id } else if targetId == member.id { targetId = nil }
+        }
+        .background(targetId == member.id ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
         if open {
             ForEach(shown, id: \.id) { session in row(session) }
             if hidden > 0 {
@@ -122,7 +163,7 @@ struct TeamSidebarGroup<Row: View>: View {
 }
 
 /// One member: avatar and name; the status of what it is doing at the end, giving way under the pointer to
-/// `+` and the chevron. Configuring a member is Web's (M 类), so there is no `⋯` menu here. Each tool is one view in a fixed place, so showing or hiding it never moves another.
+/// the new conversation, member menu and disclosure controls. Each has a fixed position.
 struct TeamMemberRow: View {
     let workbench: Workbench
     let member: AgentMember
@@ -134,6 +175,8 @@ struct TeamMemberRow: View {
     let open: () -> Void
     let newConversation: () -> Void
     let toggle: () -> Void
+    let configure: () -> Void
+    let moveToTop: (() -> Void)?
     @Environment(\.palette) private var palette
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -170,6 +213,16 @@ struct TeamMemberRow: View {
         .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .contextMenu { memberActions }
+    }
+
+    @ViewBuilder private var memberActions: some View {
+        Button("新对话", action: newConversation)
+        Button("成员设置", action: configure)
+        if let moveToTop {
+            Button("移到顶部", action: moveToTop)
+                .disabled(!workbench.canOrderMembers)
+        }
     }
 
     private func trailing(isHovered: Bool) -> some View {
@@ -188,6 +241,16 @@ struct TeamMemberRow: View {
                     .allowsHitTesting(isHovered)
                     .tip("新对话")
                     .accessibilityLabel("新对话")
+                Menu { memberActions } label: { Image(icon: "ellipsis") }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .frame(width: toolWidth, height: Space.xl)
+                    .foregroundStyle(palette.fg3)
+                    .opacity(isHovered ? 1 : 0)
+                    .allowsHitTesting(isHovered)
+                    .accessibilityLabel("成员操作")
+                    .tip("成员操作")
                 let chevronVisible = canExpand && (isHovered || expanded)
                 Button(action: toggle) {
                     Image(icon: "chevron.right")

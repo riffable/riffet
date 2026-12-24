@@ -288,7 +288,7 @@ struct GitWorktreesList: View {
         busy = true
         error = nil
         do {
-            let opened = try await workbench.openDirectory(worktree.path)
+            let opened = try await workbench.openDirectory(worktree.path, serverId: workbench.serverOf(projectId))
             guard activeProjectId == projectId, projectRevision == operationRevision else { return }
             workbench.showHome(projectId: opened.id)
         } catch {

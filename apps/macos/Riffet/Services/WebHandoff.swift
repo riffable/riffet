@@ -5,6 +5,9 @@ import RiffetKit
 /// A page of the connected server's Web (`apps/web/src/app/state/page-url.ts`).
 enum WebPage: Equatable {
     case home, stats, extensions, automations, marks, tasks, council, workflows
+    case task(id: String)
+    case member(id: String), createMember
+    case mainView(id: String)
     case plugins(id: String? = nil)
     /// A settings section by its Web id (`settingsSections.ts`); nil opens the dialog where it was.
     case settings(section: String? = nil)
@@ -18,7 +21,9 @@ enum WebPage: Equatable {
         case .extensions: "/extensions"
         case .automations: "/automations"
         case .marks: "/marks"
-        case .tasks: "/tasks"
+        case .tasks, .task: "/tasks"
+        case .member, .createMember: "/member"
+        case .mainView: "/view"
         case .council: "/council"
         case .workflows: "/workflows"
         case .plugins: "/plugins"
@@ -29,6 +34,9 @@ enum WebPage: Equatable {
 
     var query: [URLQueryItem] {
         switch self {
+        case .member(let id): return [URLQueryItem(name: "id", value: id), URLQueryItem(name: "dialog", value: "settings")]
+        case .createMember: return [URLQueryItem(name: "dialog", value: "create")]
+        case .mainView(let id): return [URLQueryItem(name: "id", value: id)]
         case .plugins(let id?): return [URLQueryItem(name: "id", value: id)]
         case let .provider(agent, profile): return [URLQueryItem(name: "backend", value: agent), URLQueryItem(name: "profile", value: profile)]
         default: return []
@@ -57,6 +65,7 @@ extension SettingsSection {
     /// the Mac's own preferences and for sections the Web has no counterpart of.
     var webSection: String? {
         switch pane {
+        case .connection: "devices"
         case .profile: "profile"
         case .assistant: "assistant"
         case .quickChat: "quickchat"
@@ -115,9 +124,36 @@ enum WebHandoff {
         guard var parts = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
         // A server behind a path prefix keeps it.
         parts.path = (parts.path.hasSuffix("/") ? String(parts.path.dropLast()) : parts.path) + page.path
+        if case .task(let id) = page {
+            guard !id.isEmpty, id != ".", id != ".." else { return nil }
+            parts.percentEncodedPath += "/" + ServerJSON.segment(id)
+        }
         parts.queryItems = page.query.isEmpty ? nil : page.query
         parts.fragment = code.map { "handoff=\($0)" }
         return parts.url
+    }
+
+    /// A peer opens at its own address. Never forward a pairing code or fall back to the entry.
+    static func open(_ page: WebPage, for session: Session, in workbench: Workbench) {
+        let owner = workbench.serverOf(session.id)
+        guard !owner.isEmpty else {
+            if workbench.listedSession(session.id) != nil { open(page, in: workbench) }
+            return
+        }
+        guard let api = workbench.host.api else { return }
+        Task {
+            do {
+                let address = try await api.linkedServerWebAddress(serverId: owner, entryIsLocal: workbench.local)
+                guard workbench.host.api === api, workbench.serverOf(session.id) == owner else { return }
+                guard let address, let base = URL(string: address), let target = url(for: page, base: base, code: nil),
+                      NSWorkspace.shared.open(target) else {
+                    workbench.sessionMenuToast = .error(String(localized: "无法打开互联服务器的网页"))
+                    return
+                }
+            } catch {
+                if workbench.host.api === api { workbench.sessionMenuToast = .error(error.riffetMessage) }
+            }
+        }
     }
 
     static func open(_ page: WebPage, in workbench: Workbench) {

@@ -173,14 +173,18 @@ final class TerminalDock {
     /// the request was in flight is left as it is.
     func refresh(projectId: String) async {
         guard let workbench, let api = workbench.host.api else { return }
+        let owner = api.targetServerId ?? api.serverOf(objectId: projectId)
         let before = Set(terminals.keys)
-        guard let all = try? await api.terminals() else { return }
-        let live = all.filter { $0.projectId == projectId && $0.kind == .shell && $0.state != .exited && $0.sessionId == nil && !ending.contains($0.id) }
+        guard let response = try? await api.forServer(serverId: owner).terminals(),
+              workbench.host.api === api else { return }
+        let all = response.filter { $0.projectId == projectId }
+        let live = all.filter { $0.kind == .shell && $0.state != .exited && $0.sessionId == nil && !ending.contains($0.id) }
         let added = shells(of: projectId).filter { shell in !before.contains(shell.id) && !all.contains { $0.id == shell.id } }
         shells[projectId] = live + added
         var named = Dictionary(all.filter { !ending.contains($0.id) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for shell in added { named[shell.id] = shell }
-        terminals = named
+        terminals = terminals.filter { $0.value.projectId != projectId || !before.contains($0.key) }
+        terminals.merge(named) { _, latest in latest }
         let known = Set(shells(of: projectId).map(\.id))
         let agent = workbench.selected?.terminalId
         for key in workbench.panels.keys(forProject: projectId) {

@@ -75,8 +75,11 @@ suspend fun RiffetApi.handoffSession(
     ).decode()
 
 @Throws(Exception::class)
-suspend fun RiffetApi.attemptGroups(projectId: String): List<AttemptGroup> =
-    get("/api/projects/${projectId.enc()}/attempts").decode()
+suspend fun RiffetApi.attemptGroups(projectId: String): List<AttemptGroup> {
+    val owner = targetServerId ?: locator.serverOf(projectId)
+    return forServer(owner).get("/api/projects/${projectId.enc()}/attempts").decode<List<AttemptGroup>>()
+        .also { groups -> locator.locate(groups.map { it.id }, owner) }
+}
 
 /** Runs [prompt] on every target in a worktree each; [requestId] makes a retry return the first group. */
 @Throws(Exception::class)
@@ -88,11 +91,13 @@ suspend fun RiffetApi.createAttempts(
     requestId: String? = null,
     attachments: List<Attachment> = emptyList(),
     context: List<PromptContextReference> = emptyList(),
-): CreateAttemptsResult =
-    post(
+): CreateAttemptsResult {
+    val owner = targetServerId ?: locator.serverOf(projectId)
+    return forServer(owner).post(
         "/api/projects/${projectId.enc()}/attempts",
         wireBody(CreateAttemptsBody(prompt, targets, base, requestId, attachments, context)),
-    ).decode()
+    ).decode<CreateAttemptsResult>().also { locator.locateOne(it.group.id, owner) }
+}
 
 @Throws(Exception::class)
 suspend fun RiffetApi.compareAttempts(groupId: String): AttemptComparisonResult =
@@ -185,7 +190,7 @@ suspend fun RiffetApi.createFollowUp(
     context: List<PromptContextReference> = emptyList(),
     id: String? = null,
 ): Automation =
-    post(
+    forServer(targetServerId ?: locator.serverOf(sessionId)).post(
         "/api/automations",
         wireBody(AutomationBody(id = id, prompt = prompt, followUp = FollowUpRef(sessionId),
             triggers = listOf(AutomationTrigger(kind = "once", at = at, timeZone = timeZone)),

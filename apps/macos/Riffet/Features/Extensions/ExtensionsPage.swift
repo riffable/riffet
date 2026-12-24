@@ -94,10 +94,15 @@ struct ExtensionsPage: View {
 
     @ViewBuilder
     private var toolbarActions: some View {
+        PageMenuButton(symbol: "ellipsis", help: String(localized: "更多操作")) {
+            let menu = NSMenu.choices(moreOptions)
+            menu.autoenablesItems = false
+            for item in menu.items { item.isEnabled = !store.busy }
+            WorkbenchPage.extensions.addWebAction(to: menu, in: workbench)
+            return menu
+        }
         PageActionButton(title: String(localized: "刷新目录"), symbol: "arrow.clockwise") { store.refresh() }
             .disabled(store.busy || store.loading)
-        PageMenuButton(symbol: "ellipsis", help: String(localized: "更多操作")) { NSMenu.choices(moreOptions) }
-            .disabled(store.busy)
     }
 
     /// The projects a scope can be picked from: non-project team members' directories, then user projects.

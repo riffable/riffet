@@ -91,6 +91,16 @@ final class ComposerModel {
 
     /// A send-later request is in flight: send and the clock wait for it.
     var schedulingLater = false
+    private var scheduledRequest: (date: String, text: String, items: Set<UUID>, references: [PromptContextReference], id: String)?
+
+    func scheduleID(for submission: Submission, at date: Date, references: [PromptContextReference]) -> String {
+        let at = TimePreset.iso(date)
+        if let last = scheduledRequest, last.date == at, last.text == submission.text,
+           last.items == submission.itemIds, last.references == references { return last.id }
+        let id = UUID().uuidString
+        scheduledRequest = (at, submission.text, submission.itemIds, references, id)
+        return id
+    }
 
     var uploading: Bool {
         items.contains { item in
@@ -101,11 +111,13 @@ final class ComposerModel {
         }
     }
 
-    var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.allSatisfy { if case .uploaded = $0.state { true } else { false } } }
+    private var preparing = 0
+    var canSend: Bool { preparing == 0 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.allSatisfy { if case .uploaded = $0.state { true } else { false } } }
 
     /// Switches to another draft, retaining in-memory attachments per draft key and persisted
     /// uploaded attachments across app restarts.
     func load(draftKey: String) {
+        scheduledRequest = nil
         cancelUploads()
         if let current = self.draftKey {
             Self.cache(items, for: current)
@@ -246,6 +258,7 @@ final class ComposerModel {
 
     /// Clears what [submission] sent; whatever was typed or attached while it was in flight stays.
     func clear(sent submission: Submission) {
+        scheduledRequest = nil
         if textRevision == submission.textRevision && text == submission.rawText {
             text = ""
             agentMentions = []
@@ -253,18 +266,6 @@ final class ComposerModel {
         items.removeAll { submission.itemIds.contains($0.id) }
         saveAttachments()
         notice = nil
-        desktopContext = nil
-    }
-
-    /// A restarted composer clears only the accepted text and attachment identities.
-    func clearAccepted(text accepted: String, attachmentIds: Set<String>) {
-        let sentWithPrefix = desktopContext.map { $0.promptPrefix + self.text }
-        if self.text == accepted || sentWithPrefix == accepted { self.text = "" }
-        items.removeAll { item in
-            if case let .uploaded(attachment) = item.state { return attachmentIds.contains(attachment.id) }
-            return false
-        }
-        saveAttachments()
         desktopContext = nil
     }
 
@@ -286,6 +287,7 @@ final class ComposerModel {
     }
 
     func clear() {
+        scheduledRequest = nil
         cancelUploads()
         text = ""
         items = []
@@ -418,7 +420,9 @@ final class ComposerModel {
 
     func accept(providers: [NSItemProvider], upload: @escaping (PickedFile) async throws -> Attachment) {
         let revision = intakeRevision
+        preparing += 1
         Task {
+            defer { if revision == intakeRevision { preparing -= 1 } }
             var urls: [URL] = []
             var images: [NSImage] = []
             for provider in providers {
@@ -469,7 +473,9 @@ final class ComposerModel {
             return
         }
         let revision = intakeRevision
+        preparing += 1
         Task {
+            defer { if revision == intakeRevision { preparing -= 1 } }
             do {
                 let files = try await Task.detached(priority: .userInitiated) { try urls.map(Self.prepareChatFile) }.value
                 guard revision == intakeRevision else { return }
@@ -507,7 +513,9 @@ final class ComposerModel {
         guard !images.isEmpty else { return }
         let datas = images.compactMap(\.tiffRepresentation)
         let revision = intakeRevision
+        preparing += 1
         Task {
+            defer { if revision == intakeRevision { preparing -= 1 } }
             let files = await Task.detached(priority: .userInitiated) {
                 datas.compactMap { tiff -> PickedFile? in
                     guard let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return nil }
@@ -574,6 +582,7 @@ final class ComposerModel {
 
     func cancelUploads() {
         intakeRevision += 1
+        preparing = 0
         active?.task.cancel()
         active = nil
         guard uploading else { return }

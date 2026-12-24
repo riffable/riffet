@@ -1587,7 +1587,7 @@ private const val PAGE_RETRY_MILLIS = 1_000L
  */
 internal fun syncFailureText(error: Throwable): String = when (error) {
     is RiffetHttpException -> error.message
-    is SyncRejectedException -> L10n.serverError(error.code, emptyMap(), error.message.orEmpty())
+    is SyncRejectedException -> L10n.serverError(error.code, error.params, error.message.orEmpty())
     else -> L10n.uiText("sync.serverUnreachable")
 }.ifBlank { L10n.uiText("sync.connectionFailed") }
 

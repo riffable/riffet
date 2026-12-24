@@ -16,16 +16,15 @@ struct SidebarSettings: View {
     private var form: some View {
         Form {
             if let workbench = model.workbench {
-                let saved = pending ?? workbench.settings?.sidebarPinned
-                let split = WorkbenchPage.split(saved: saved)
+                let split = workbench.sidebarDestinations(pending: pending)
                 if !split.pinned.isEmpty {
                     SettingsBlock("固定显示") {
                         SortableList(items: split.pinned, id: \.destinationId, title: \.title) { ids in
-                            save(workbench, WorkbenchPage.reordered(saved: saved, shown: ids))
+                            save(workbench, split.reordered(ids))
                         } row: { page, handle in
                             HStack(spacing: Space.sm) {
                                 handle
-                                row(page, pinned: true, workbench: workbench, saved: saved)
+                                row(page, pinned: true, workbench: workbench, split: split)
                             }
                         }
                     }
@@ -33,8 +32,21 @@ struct SidebarSettings: View {
                 if !split.more.isEmpty {
                     SettingsBlock("更多") {
                         ForEach(split.more, id: \.self) { page in
-                            row(page, pinned: false, workbench: workbench, saved: saved)
+                            row(page, pinned: false, workbench: workbench, split: split)
                         }
+                    }
+                }
+                let members = workbench.orderedTeamMembers
+                if members.count > 1 {
+                    SettingsBlock("团队") {
+                        SortableList(items: members, id: \.id, title: \.name, onMove: workbench.saveMemberOrder) { member, handle in
+                            HStack(spacing: Space.sm) {
+                                handle
+                                MemberAvatar(workbench: workbench, member: member, size: iconColumn)
+                                Text(member.name).lineLimit(1)
+                            }
+                        }
+                        .disabled(!workbench.canOrderMembers)
                     }
                 }
                 if let error { Section { SettingsErrorText(message: error) } }
@@ -44,10 +56,10 @@ struct SidebarSettings: View {
         .riffetForm()
     }
 
-    private func row(_ page: WorkbenchPage, pinned: Bool, workbench: Workbench, saved: [String]?) -> some View {
+    private func row(_ page: SidebarDestination, pinned: Bool, workbench: Workbench, split: SidebarDestinations) -> some View {
         SettingsRow(page.title) {
             Button {
-                save(workbench, WorkbenchPage.toggled(saved: saved, page: page, pinned: !pinned))
+                save(workbench, split.toggled(page, pinned: !pinned))
             } label: {
                 Image(icon: pinned ? "pin.fill" : "pin")
             }

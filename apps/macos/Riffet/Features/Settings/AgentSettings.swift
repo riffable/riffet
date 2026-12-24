@@ -552,7 +552,7 @@ struct AgentSettings: View {
 
     /// Read the same default provider the next session will use, including its parameter catalog.
     private func loadModelCatalog(_ workbench: Workbench) async {
-        guard !providersOnly, !backend.isEmpty, let api = workbench.host.api else { return }
+        guard !providersOnly, !backend.isEmpty else { return }
         let requested = modelCatalogScope(workbench)
         if modelCatalogKey != requested {
             modelCatalog = []
@@ -563,11 +563,15 @@ struct AgentSettings: View {
         modelCatalogError = nil
         defer { if modelCatalogScope(workbench) == requested { modelCatalogLoading = false } }
         do {
-            let entry = try await api.agentCatalog(agentId: backend, profileId: defaultProfileId(workbench.settings), projectId: nil, allModels: false, global: true)
+            guard let entry = try await workbench.catalogs.loadCatalog(
+                backend, profileId: defaultProfileId(workbench.settings), projectId: nil, reload: true
+            ) else { return }
             guard !Task.isCancelled, modelCatalogScope(workbench) == requested else { return }
             modelCatalog = Array(entry.models)
             modelCatalogDefault = entry.defaultModel
             if !entry.available { modelCatalogError = entry.reason ?? String(localized: "当前不可用") }
+        } catch is CancellationError {
+            return
         } catch {
             guard !Task.isCancelled, modelCatalogScope(workbench) == requested else { return }
             modelCatalogError = error.riffetMessage

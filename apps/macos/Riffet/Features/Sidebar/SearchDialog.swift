@@ -41,7 +41,7 @@ struct SearchDialog: View {
             let rest = workbench.sidebar.query.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
             return PaletteCommand.all(workbench: workbench, openSettings: openSettings).filter { $0.matches(rest) }.map(Result.init)
         }
-        let sessions = workbench.list.sessions
+        let sessions = workbench.list.sessions.filter { workbench.sidebar.matchesSearchServer($0.id) }
         let groups = visibleGroups(projects: workbench.projectList.filter { !$0.isBuiltInQuickChat && !$0.isAssistant }, sessions: sessions, query: "", showArchived: true)
         let names = Dictionary(groups.flatMap { group in group.sessions.map { ($0.id, group.project.name) } }, uniquingKeysWith: { first, _ in first })
         if workbench.sidebar.searchMode == .content && needle.isEmpty { return [] }
@@ -126,6 +126,12 @@ struct SearchDialog: View {
                 .onKeyPress(.downArrow) { guard !composing else { return .ignored }; move(1, in: items); return .handled }
                 .onKeyPress(.upArrow) { guard !composing else { return .ignored }; move(-1, in: items); return .handled }
             if !workbench.sidebar.searchingCommands {
+                if !workbench.serverOptions.isEmpty {
+                    ServerPicker(options: workbench.serverOptions, selected: workbench.sidebar.searchServerId, includesAll: true) { id in
+                        workbench.sidebar.searchServerId = id
+                        focused = true
+                    }
+                }
                 if workbench.sidebar.searchMode == .content {
                     ChoiceMenu(options: scopeOptions) {
                         HStack(spacing: Space.xs) {
@@ -150,7 +156,6 @@ struct SearchDialog: View {
         }
         .padding(.horizontal, Space.lg + Space.xs)
         .frame(height: 56)
-        .animation(Motion.standard, value: workbench.sidebar.searchMode)
     }
 
     private var composing: Bool {
@@ -168,13 +173,13 @@ struct SearchDialog: View {
             workbench.sidebar.searchSessionId = nil
             focused = true
         }]
-        if let session = workbench.selected, !workbench.showingHome {
+        if let session = workbench.selected, !workbench.showingHome, workbench.sidebar.matchesSearchServer(session.id) {
             options.append(ChoiceOption(title: String(localized: "当前会话 · \(session.shownTitle.ifEmpty(String(localized: "新会话")))"), selected: scope == session.id) {
                 workbench.sidebar.searchSessionId = session.id
                 focused = true
             })
         }
-        let sessions = workbench.list.sessions.sorted { ($0.lastActivityAt ?? $0.createdAt) > ($1.lastActivityAt ?? $1.createdAt) }
+        let sessions = workbench.list.sessions.filter { workbench.sidebar.matchesSearchServer($0.id) }.sorted { ($0.lastActivityAt ?? $0.createdAt) > ($1.lastActivityAt ?? $1.createdAt) }
         for session in sessions where session.id != workbench.selected?.id || workbench.showingHome {
             options.append(ChoiceOption(title: session.shownTitle.ifEmpty(String(localized: "新会话")), selected: scope == session.id) {
                 workbench.sidebar.searchSessionId = session.id
@@ -246,6 +251,9 @@ struct SearchDialog: View {
                             Text("已归档").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
                         }
                         Spacer(minLength: 0)
+                        if let badge = workbench.serverBadge(item.sessionId) {
+                            Text(badge.label).font(RiffetFont.caption).foregroundStyle(badge.offline ? palette.warning : palette.fg3).lineLimit(1)
+                        }
                         Text(item.project).font(.riffet(size: S(12))).foregroundStyle(item.command == nil ? palette.fg3 : palette.fg4).lineLimit(1)
                         if item.command?.external == true {
                             Image(icon: "arrow.up.right.square").font(RiffetFont.caption).foregroundStyle(palette.fg4)
@@ -307,7 +315,7 @@ struct SearchDialog: View {
             command.run()
             return
         }
-        let focus = (item.hit?.sequence).map { TranscriptFocus(sessionId: item.sessionId, sequence: $0) }
+        let focus = item.hit?.focus
         dismiss()
         workbench.open(sessionId: item.sessionId, focus: focus)
     }

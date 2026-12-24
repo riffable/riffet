@@ -102,9 +102,9 @@ enum AgentMentionModelMenu {
         in view: NSView,
         onSelect: @escaping (AgentMention) -> Void
     ) {
-        let serverKey = workbench.baseURL.absoluteString
+        let serverKey = workbench.mentionServerKey
         let backendId = mention.backendId
-        let backendEntry = workbench.backends.first { $0.agent == backendId }
+        let backendEntry = workbench.agents(for: projectId).first { $0.agent == backendId }
         let profiles = backendEntry?.profiles ?? []
         let activeProfileId = mention.backendProfileId
             ?? profiles.first(where: { $0.isDefault?.boolValue == true })?.id
@@ -427,11 +427,11 @@ enum ComposerMentionResolver {
         sessions: [Session],
         files: [FileEntry]
     ) -> [ComposerMentionGroup] {
-        let recent = workbench.map { RememberedAgentMentionStore.recentKeys(serverKey: $0.baseURL.absoluteString) } ?? []
+        let recent = workbench.map { RememberedAgentMentionStore.recentKeys(serverKey: $0.mentionServerKey) } ?? []
         let allAgents: [AgentMentionCandidate] = if supportsAgentMentions(workbench: workbench), let workbench {
             agentMentionCandidates(
-                backends: workbench.backends,
-                members: workbench.sortedTeamMembers,
+                backends: workbench.agents(for: workbench.currentProjectId),
+                members: workbench.isRemoteProject(workbench.currentProject) ? [] : workbench.sortedTeamMembers,
                 currentMemberId: workbench.selected?.agentMemberId
             )
         } else {
@@ -475,14 +475,14 @@ enum ComposerMentionResolver {
             let mention = AgentMention(backendId: candidate.backendId, backendProfileId: nil, model: nil, memberId: candidate.member?.id, label: candidate.label)
             let insert = "@\(candidate.label) "
             model.addAgentMention(mention)
-            if let workbench { RememberedAgentMentionStore.recordRecent(serverKey: workbench.baseURL.absoluteString, key: candidate.key) }
+            if let workbench { RememberedAgentMentionStore.recordRecent(serverKey: workbench.mentionServerKey, key: candidate.key) }
             model.replace(text: ns.replacingCharacters(in: replaceRange, with: insert), caret: start + (insert as NSString).length)
         case let .agent(candidate):
-            let remembered = workbench.flatMap { RememberedAgentMentionStore.read(serverKey: $0.baseURL.absoluteString, backendId: candidate.backendId, backends: $0.backends) }
+            let remembered = workbench.flatMap { RememberedAgentMentionStore.read(serverKey: $0.mentionServerKey, backendId: candidate.backendId, backends: $0.agents(for: $0.currentProjectId)) }
             let mention = AgentMention(backendId: candidate.backendId, backendProfileId: remembered?.backendProfileId, model: remembered?.model, memberId: nil, label: candidate.label)
             let insert = "@\(candidate.label)\(AgentMentionRulesKt.AGENT_PICKER_SLOT) "
             model.addAgentMention(mention)
-            if let workbench { RememberedAgentMentionStore.recordRecent(serverKey: workbench.baseURL.absoluteString, key: candidate.key) }
+            if let workbench { RememberedAgentMentionStore.recordRecent(serverKey: workbench.mentionServerKey, key: candidate.key) }
             model.replace(text: ns.replacingCharacters(in: replaceRange, with: insert), caret: start + (insert as NSString).length)
         case let .session(session):
             features.addSessionReference?(session)

@@ -165,17 +165,19 @@ final class AnchorOnlyView: NSView {
 /// primary action on screen.
 struct ChipButtonStyle: ButtonStyle {
     var active = false
+    var height: CGFloat = 26
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        ChipBody(configuration: configuration, active: active, palette: palette, enabled: enabled, reduceMotion: reduceMotion)
+        ChipBody(configuration: configuration, active: active, height: height, palette: palette, enabled: enabled, reduceMotion: reduceMotion)
     }
 
     private struct ChipBody: View {
         let configuration: Configuration
         let active: Bool
+        let height: CGFloat
         let palette: Palette
         let enabled: Bool
         let reduceMotion: Bool
@@ -187,7 +189,7 @@ struct ChipButtonStyle: ButtonStyle {
                 .font(.riffet(size: S(DisplayPreferences.shared.style.text.secondary)))
                 .foregroundStyle(enabled ? (active ? palette.fg : palette.fg2) : palette.fg4)
                 .padding(.horizontal, 8)
-                .frame(height: 26)
+                .frame(height: height)
                 .background(
                     shape.fill(configuration.isPressed ? palette.bgActive : (hovering || active) ? palette.bgHover : .clear)
                 )

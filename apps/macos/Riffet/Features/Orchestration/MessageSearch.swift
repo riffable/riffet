@@ -14,6 +14,12 @@ struct MessageHitRow: Identifiable, Hashable {
     /// The item's place in the transcript, for a hit found locally; opening it scrolls there.
     let sequence: Int64?
     let createdAt: String
+    var messageId: String?
+    var runId: String?
+
+    var focus: TranscriptFocus {
+        TranscriptFocus(sessionId: sessionId, sequence: sequence, messageIds: [messageId].compactMap { $0 }, runId: runId, exact: true)
+    }
 }
 
 /// Merges the local hits with the server's, local first (they can scroll to the message) and each
@@ -34,10 +40,10 @@ enum MessageHits {
             if let same = known[hit.sessionId], same.contains(where: { duplicate($0, hit) }) { continue }
             rows.append(MessageHitRow(
                 id: "remote:\(hit.sessionId):\(hit.messageId)", sessionId: hit.sessionId, title: hit.sessionTitle.isEmpty ? nil : hit.sessionTitle,
-                snippet: hit.snippet, highlights: ranges(of: query, in: hit.snippet), sequence: nil, createdAt: hit.at
+                snippet: hit.snippet, highlights: ranges(of: query, in: hit.snippet), sequence: nil, createdAt: hit.at, messageId: hit.messageId, runId: hit.runId
             ))
         }
-        return Array(rows.prefix(limit))
+        return Array(rows.sorted { $0.createdAt > $1.createdAt }.prefix(limit))
     }
 
     /// The same message found twice: same moment, or one snippet's text inside the other's.

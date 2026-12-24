@@ -8,6 +8,7 @@ import riffet.shared.callOriginSessionId
 import riffet.shared.isAssistant
 import riffet.shared.isQuickChat
 import riffet.shared.memberSessionIds
+import riffet.ui.state.SessionListState
 import riffet.ui.timeline.instantMillis
 
 /*
@@ -320,20 +321,34 @@ fun isDoneUnseen(session: Session): Boolean =
 /** Origins whose conversations live elsewhere: the 个人助理, 议会 and 讨论 open their own. */
 internal val UNLISTED_ORIGINS = setOf("assistant", "council", "discussion", "flow-edit")
 
+/** Whether the call relies on `listed` to appear in the main sidebar. */
+fun canToggleCallListed(session: Session, list: SessionListState): Boolean {
+    if (session.archivedAt != null || session.pinnedAt != null || session.agentMemberId != null) return false
+    val origin = session.origin?.takeIf { it.kind == "call" } ?: return false
+    val caller = origin.sessionId?.let { id -> list.sessions.firstOrNull { it.id == id } }
+    if (origin.groupId == null && (caller == null || caller.archivedAt != null)) return false
+    if (caller?.agentMemberId != null) return false
+    return list.projects.none { it.isAssistant && (it.id == session.projectId || it.id == caller?.projectId) }
+}
+
 /**
  * Conversations the task lists leave out, as the web sidebar's `selectSidebarSessions` does: those
  * of [UNLISTED_ORIGINS], calls from team member conversations, and unpinned, unlisted calls from
  * live conversations.
  */
 fun unlistedSessionIds(sessions: List<Session>, openSessionId: String? = null, projects: List<Project> = emptyList()): Set<String> {
-    @Suppress("UNUSED_PARAMETER")
-    val ignoredOpenSessionId = openSessionId
     val live = sessions.asSequence().filter { it.archivedAt == null }.mapTo(HashSet()) { it.id }
     val memberSessionIds = memberSessionIds(sessions, projects)
     return sessions.asSequence().filter { session ->
         val callerId = session.callOriginSessionId
-        session.origin?.kind in UNLISTED_ORIGINS ||
-            callerId in memberSessionIds || (session.listed != true && session.pinnedAt == null && callerId in live)
+        val origin = session.origin
+        val callDependsOnListed = if (origin?.kind == "call" && origin.groupId != null) {
+            session.id != openSessionId
+        } else {
+            callerId in live
+        }
+        origin?.kind in UNLISTED_ORIGINS ||
+            callerId in memberSessionIds || (session.listed != true && session.pinnedAt == null && callDependsOnListed)
     }.mapTo(HashSet()) { it.id }
 }
 

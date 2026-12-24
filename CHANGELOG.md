@@ -6,6 +6,15 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Session Info on Mac and Web keeps the linked task and drops the workflow shortcut. On Mac, open member settings from the team member menu, and workflows and linked server settings from the command palette.
+- Model menus and summaries on Mac, iPhone and Android now use the same Effort levels and Fast label as Web.
+- On Mac, Session Info no longer duplicates Changes, Files, plugin views or Terminal. Open them from a new tab in the side panel.
+- On Mac, start a team conversation from the Agent menu, reorder members, read background reports and open another conversation alongside the current one. Select text in images and set the auto-compaction threshold in supported Claude Code sessions.
+- On Mac, start workflows from a conversation, compare deliveries and check for conflicts before merging. Filter history by path, create a project from a version and preview undo by file, hunk or turn. Undo task submissions from the task details on Web.
+- On Mac, open task details and settings on the linked server that owns them. Reveal or copy saved provider and channel keys on demand.
+- On Mac, right-click a conversation to turn it into a task or change its status. Pin the task board to the sidebar, add or remove agent calls from the list, and reopen side chats from conversation info.
+- On Mac, check server availability and manage linked servers from the new conversation menu. Choose a server before selecting a project or opening a remote folder. Drafts and Agent choices follow the server. Filter search by server and open the sender’s conversation from an incoming message.
+- On Mac, click anywhere from your avatar up to the Settings button to open the personal menu. Active sidebar filters appear as chips, without a persistent highlight or dot on the filter button.
 - On Web, start a new conversation with a team member from the Agent menu on the new conversation page.
 - On iPhone, linked server names no longer crowd conversation titles. Approval details show the server, and you can open a summary of goals, to-dos and workflows without hiding queued messages.
 - On Android, linked server labels no longer crowd conversation and approval titles. Pickers explain a shared restriction once, and conversation notices share a details view.
@@ -20,6 +29,12 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Fixed the Team heading jumping in the Mac sidebar. Command and mention menus now stay aligned with the input as results change.
+- Mac keeps usable models when a background refresh loses its connection. Linked server failures now show a localized explanation, and provider settings put model diagnostics in expandable details.
+- On Mac, HTML reports on linked servers show their relative images. The plugin page groups source management and Open in Web under More.
+- On Mac, taking back a queued message preserves draft text and attachments. Sending waits for image preparation, unconfirmed session creation has a separate retry, and regular Save respects file conflicts.
+- Mac file downloads, canvas, terminals, and project tasks now use the project’s server. Mark All as Read respects the sidebar’s server filter.
+- On Mac, pasted images in conversations on linked servers now appear inline. Previewing and downloading attachments no longer returns a 404 for those files.
 - When a bot is restricted to linked accounts, it now tells other users they lack access in direct messages and when they @mention it in a group.
 - Linked machines and other tools selected during a turn now load once the Agent is idle and the turn has finished.
 - Queued slash commands no longer open the Web terminal before they run.

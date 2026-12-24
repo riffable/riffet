@@ -97,6 +97,7 @@
 保留英文、不翻译的：
 
 - **模型名**：原样书写（`gpt-5`、`claude-sonnet`），不加中文。
+- 模型参数 `Effort`、`Fast` 和标准推理档位沿用 Web 的英文名称，`xhigh` 保留小写。其他档位显示提供商给出的标签。
 - **工具名**：`Read`、`Bash`、`Edit` 等，原样、用界面字体的 500 字重（[DECISIONS](../DECISIONS.md) 2026-10-27）。
 - **Git 面板**：面板内所有可见文案都用英文，中文界面下也一样，复数写对（1 file / 2 files）；面板以外照常本地化（[DECISIONS](../DECISIONS.md) 2026-11-12）。日期与相对时间也是英文（`apps/web/src/app/panels/gitFormat.ts`）。
 - 品牌与产品名：Riffet、Codex、Claude、Cursor。

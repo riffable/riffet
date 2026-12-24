@@ -25,6 +25,7 @@ struct ChangesPanel: View {
     @Environment(\.palette) private var palette
     @Environment(\.inspectorPanelVisible) private var panelVisible
     @State private var section: GitSection = .changes
+    @State private var historyPath: String?
     /// Sections opened so far; they stay mounted behind the shown one.
     @State private var visitedSections: Set<GitSection> = [.changes]
     @State private var selected: GitEntry?
@@ -106,7 +107,7 @@ struct ChangesPanel: View {
             if let notice { GitNoticeBar(notice: notice, busy: busy) { backup in Task { await undo(backup) } } }
         }
         // Pages switch without a slide: every frame of one re-laid out the whole window.
-        .onChange(of: project.id) { if !commitMessage.isEmpty { commitMessage = "" } }
+        .onChange(of: project.id) { historyPath = nil; if !commitMessage.isEmpty { commitMessage = "" } }
         .task(id: project.id) {
             selected = nil
             openedCheckpoint = nil
@@ -181,8 +182,8 @@ struct ChangesPanel: View {
         case .history:
             GitHistoryView(workbench: workbench, project: project, refreshToken: refreshToken, revision: git.revision, onOpen: { openedCommit = $0 }, onSwitched: switched)
         case .fileHistory:
-            ProjectFileHistory(api: workbench.host.api, projectId: project.id, visible: panelVisible && section == .fileHistory, revision: refreshToken) { recorded in
-                notice = GitNotice(text: recorded ? "Change undone" : "Undone. History could not be updated.")
+            ProjectFileHistory(workbench: workbench, projectId: project.id, visible: panelVisible && section == .fileHistory, revision: refreshToken, filter: $historyPath) { result in
+                notice = result
                 switched()
             }
             .id(project.id)
@@ -378,7 +379,7 @@ struct ChangesPanel: View {
                         .accessibilityLabel(GitCopy.unstage)
                         .disabled(busy)
                 }
-                if workbench.local {
+                if workbench.isOnThisMac(project.id) {
                     Button { FileOpener.open(path: entry.path, line: nil, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
                         .buttonStyle(IconButtonStyle())
                         .tip(plain("Open in Editor"))
@@ -450,11 +451,14 @@ struct ChangesPanel: View {
 
     @ViewBuilder
     private func entryMenu(_ entry: GitEntry) -> some View {
-        if !entry.path.hasSuffix("/") { Button(plain("View Diff")) { open(entry) } }
+        if !entry.path.hasSuffix("/") {
+            Button(plain("View Diff")) { open(entry) }
+            Button(GitSection.fileHistory.title) { historyPath = entry.path; section = .fileHistory }
+        }
         if gitUnstaged(entry: entry) { Button(GitCopy.stage) { Task { await stage([entry.path], true) } }.disabled(busy) }
         if gitStaged(entry: entry) { Button(GitCopy.unstage) { Task { await stage([entry.path], false) } }.disabled(busy) }
         Divider()
-        if workbench.local, !entry.path.hasSuffix("/") { Button(plain("Open in Editor")) { FileOpener.open(path: entry.path, line: nil, projectId: project.id, workbench: workbench) } }
+        if workbench.isOnThisMac(project.id), !entry.path.hasSuffix("/") { Button(plain("Open in Editor")) { FileOpener.open(path: entry.path, line: nil, projectId: project.id, workbench: workbench) } }
         Button(GitCopy.copyPath) { copyToPasteboard(entry.path) }
         Divider()
         Button(GitCopy.discard, role: .destructive) { Task { await discard([entry.path]) } }.disabled(busy)

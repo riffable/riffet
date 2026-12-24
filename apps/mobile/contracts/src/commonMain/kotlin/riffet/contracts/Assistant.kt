@@ -65,6 +65,23 @@ data class AssistantRunUsage(
     val waiting: Int = 0,
 )
 
+/** A background run of a team member or personal assistant. */
+@Serializable
+data class AssistantRunSummary(
+    val id: String,
+    val memberId: String? = null,
+    val job: String,
+    val state: String,
+    val outcome: String? = null,
+    val title: String,
+    val text: String? = null,
+    val error: String? = null,
+    val sessionId: String? = null,
+    val createdAt: String,
+    val startedAt: String? = null,
+    val endedAt: String? = null,
+)
+
 /** `GET`/`PUT /api/team/members/:id/instructions`. */
 @Serializable
 data class AssistantInstructions(val text: String, val custom: Boolean)

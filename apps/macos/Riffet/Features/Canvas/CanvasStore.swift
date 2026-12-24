@@ -68,7 +68,7 @@ final class CanvasStore {
     init(workbench: Workbench, sessionId: String) {
         self.workbench = workbench
         self.sessionId = sessionId
-        reader = CanvasReader(base: workbench.baseURL.absoluteString.hasSuffix("/") ? String(workbench.baseURL.absoluteString.dropLast()) : workbench.baseURL.absoluteString)
+        reader = CanvasReader(api: { [weak workbench] in workbench?.host.api })
         locale = (Bundle.main.preferredLocalizations.first ?? "zh-Hans").hasPrefix("zh") ? "zh-Hans" : "en"
         images.onBroken = { [weak self] key in self?.imageBroken(key) }
     }
@@ -423,7 +423,11 @@ final class CanvasStore {
             frames[node.id] = CGRect(x: node.x, y: node.y, width: node.w, height: node.h)
             switch node.kind {
             case .user(let user):
-                for id in user.images ?? [] { if let request = reader.attachment(id) { images.register(id, request: request) } }
+                let session = node.ti.flatMap { next.turns.indices.contains($0) ? next.turns[$0].si : nil }
+                    .flatMap { next.sessions.indices.contains($0) ? next.sessions[$0].id : nil }
+                for id in user.images ?? [] {
+                    if let request = reader.attachment(id, sessionId: session) { images.register(id, request: request) }
+                }
             case .artifacts(let shelf):
                 for item in shelf.items {
                     keys.insert(item.key)

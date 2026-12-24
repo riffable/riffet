@@ -1,17 +1,12 @@
 import SwiftUI
 import RiffetKit
 
-/// 会话信息 (the web's `SessionInfo`): one of the conversation toolbar's three entries, beside the
-/// panel button and ⋯. It holds what the session is and where it can take you — its directory and
-/// branch, the panel's views, the terminal — and the work running in it, so the toolbar carries no
-/// counts and ⋯ only what can be done to the session. A dot on the button says something runs.
+/// Session facts and activity. The adjacent panel button owns tab navigation.
 struct SessionInfoButton: View {
     let workbench: Workbench
     let session: Session
     var size: CGFloat = 28
     @State private var open = false
-    /// The assistant's 记忆 and 规则 sheets outlive the popover that opens them.
-    @State private var assistantSetup = AssistantSetup()
 
     var body: some View {
         Button { open.toggle() } label: {
@@ -24,9 +19,8 @@ struct SessionInfoButton: View {
         .tip("会话信息")
         .accessibilityLabel("会话信息")
         .stylePopover(isPresented: $open, arrowEdge: .bottom) {
-            SessionInfoView(workbench: workbench, session: workbench.selected ?? session, setup: assistantSetup) { open = false }
+            SessionInfoView(workbench: workbench, session: workbench.selected ?? session) { open = false }
         }
-        .assistantSetupSheets(assistantSetup, workbench: workbench)
         .onChange(of: session.id) { open = false }
         .onChange(of: workbench.sessionInfoRequests) { open = true }
     }
@@ -49,58 +43,38 @@ private struct RunningDot: View {
 private struct SessionInfoView: View {
     let workbench: Workbench
     let session: Session
-    let setup: AssistantSetup
     let close: () -> Void
     @Environment(\.palette) private var palette
     @Environment(\.popupAvailableSize) private var available
-    @Environment(\.openSettings) private var openSettings
 
     private var quickChat: Bool { session.agentID == AgentDirectory.quickChat }
     private var project: Project? { quickChat ? nil : workbench.project(session.projectId) }
     private var assistant: Bool { workbench.isAssistantSession(session) }
-    private var member: AgentMember? { workbench.member(of: session) }
+    private var member: AgentMember? { workbench.foregroundMember(session) }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 facts
-                if let project, !workbench.quickChatContext, !assistant {
+                if let task = workbench.task(for: workbench.listedSession(session.id) ?? session) {
                     PanelRule()
-                    places(project)
+                    taskRow(task)
                 }
                 if let member {
-                    PanelRule()
-                    memberRows(member)
+                    MemberRunsSection(workbench: workbench, member: member, onOpen: close)
+                        .id(member.id)
                 }
+                DiscussionRows(workbench: workbench, session: session, close: close)
                 SessionMarksSection(workbench: workbench, session: session, close: close)
                 SessionWorkActions(workbench: workbench, onOpen: close)
             }
         }
+        .scrollBounceBehavior(.basedOnSize)
+        // Reserve space inside the rounded surface even when the list scrolls to the last row.
+        .padding(.vertical, Space.xs)
         .frame(width: 320)
-        .frame(maxHeight: min(560, max(200, available.height)))
+        .frame(maxHeight: min(560, available.height), alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
-        .task(id: "\(session.id)|\(member?.id ?? "")") {
-            if let member { await setup.load(workbench, memberId: member.id) }
-        }
-    }
-
-    /// What the member is made of: its memory, rules, abilities and team settings.
-    private func memberRows(_ member: AgentMember) -> some View {
-        VStack(spacing: 0) {
-            PlaceRow(symbol: "brain", title: String(localized: "记忆"), active: false) {
-                Text(setup.memoryNote).font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
-            } action: { close(); setup.openMemory(memberId: member.id) }
-            PlaceRow(symbol: "checkmark.shield", title: String(localized: "规则"), active: false) {
-                Text(setup.instructionsNote).font(RiffetFont.text(RiffetTextSize.x2xs)).foregroundStyle(palette.fg3)
-            } action: { close(); Task { await setup.openRules(workbench, memberId: member.id) } }
-            PlaceRow(symbol: "sparkles", title: String(localized: "能力"), active: false) {
-                EmptyView()
-            } action: { close(); setup.openAbilities(workbench, projectId: member.projectId) }
-            PlaceRow(symbol: "gearshape", title: String(localized: "设置"), active: false) {
-                EmptyView()
-            } action: { close(); SidebarFooterSupport.openSettings(openSettings, on: .assistant) }
-        }
-        .padding(Space.xs)
     }
 
     // MARK: Facts
@@ -111,6 +85,12 @@ private struct SessionInfoView: View {
         let model = (session.model ?? "").isEmpty ? nil : modelSelectionSummary(catalog: catalog?.models ?? [], selection: session.model)
         let approval = quickChat ? nil : (workbench.status?.approval ?? session.approval).flatMap { $0.isEmpty ? nil : $0 }
         return Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: Space.md, verticalSpacing: 6) {
+            if let badge = workbench.serverBadge(session.id) {
+                GridRow {
+                    label("服务器")
+                    Text(badge.label).font(RiffetFont.caption).foregroundStyle(badge.offline ? palette.warning : palette.fg)
+                }
+            }
             if let model {
                 GridRow {
                     label("模型")
@@ -129,7 +109,7 @@ private struct SessionInfoView: View {
                     label("目录")
                     CopyValue(value: project.cwd, label: String(localized: "目录")) {
                         Text(project.isTaskWorkspace ? String(localized: "未关联项目") : project.name).foregroundStyle(palette.fg)
-                            + Text("  " + (workbench.local ? (project.cwd as NSString).abbreviatingWithTildeInPath : project.cwd)).foregroundStyle(palette.fg3)
+                            + Text("  " + (workbench.isOnThisMac(project.id) ? (project.cwd as NSString).abbreviatingWithTildeInPath : project.cwd)).foregroundStyle(palette.fg3)
                     }
                 }
             }
@@ -152,56 +132,35 @@ private struct SessionInfoView: View {
             }
         }
         .padding(.horizontal, Space.md)
-        .padding(.vertical, Space.md)
+        .padding(.vertical, Space.sm)
     }
 
     private func label(_ text: LocalizedStringKey) -> some View {
         Text(text).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).gridColumnAlignment(.leading)
     }
 
-    // MARK: Places
-
-    /// Where the session can take you: the panel's views and the terminal. Lighter than the facts:
-    /// rows that lead on, the one shown now marked.
-    private func places(_ project: Project) -> some View {
-        let git = GitStatusModel.model(for: project.id).status
-        let inspector = workbench.inspector
-        return VStack(spacing: 0) {
-            ForEach(workbench.inspectorViews) { view in
-                PlaceRow(symbol: view.symbol, title: view.title, active: inspector.open && inspector.tab == view.tab) {
-                    if view.tab == .changes, let git, !git.entries.isEmpty { changeHint(git) }
-                } action: {
-                    close()
-                    workbench.showInspector(view.tab)
-                }
-            }
-            let opening = workbench.terminalDock.openingShell
-            PlaceRow(symbol: "terminal", title: opening ? String(localized: "正在打开终端…") : String(localized: "终端"), active: false) {
-                EmptyView()
+    @ViewBuilder private func taskRow(_ task: WorkItemSummary) -> some View {
+        let title = String(localized: "任务 #\(task.number)")
+        let status = WorkItemStatusIcon.label(task.status)
+        if WebHandoff.isAvailable(workbench) {
+            PlaceRow(symbol: "checklist", title: title, external: true) {
+                Text(status).font(RiffetFont.caption).foregroundStyle(palette.fg3)
             } action: {
                 close()
-                Task { await workbench.terminalDock.openShell(projectId: project.id) }
+                WebHandoff.open(.task(id: task.id), for: session, in: workbench)
             }
-            .disabled(opening)
-        }
-        .padding(Space.xs)
-    }
-
-    private func changeHint(_ git: GitStatus) -> some View {
-        let added = git.added?.int64Value ?? 0
-        let removed = git.removed?.int64Value ?? 0
-        return Group {
-            if added > 0 || removed > 0 {
-                HStack(spacing: 4) {
-                    Text("+\(added.formatted())").foregroundStyle(palette.success)
-                    Text("−\(removed.formatted())").foregroundStyle(palette.danger)
-                }
-            } else {
-                Text("\(git.entries.count) 个文件").foregroundStyle(palette.fg3)
+            .padding(Space.xs)
+        } else {
+            HStack(spacing: Space.sm) {
+                WorkItemStatusIcon(status: task.status)
+                Text(title)
+                Spacer()
+                Text(status).font(RiffetFont.caption).foregroundStyle(palette.fg3)
             }
+            .font(RiffetFont.label)
+            .padding(.horizontal, Space.md)
+            .padding(.vertical, Space.sm)
         }
-        .font(.riffet(size: S(11.5)))
-        .monospacedDigit()
     }
 }
 
@@ -243,7 +202,7 @@ private struct CopyValue<Content: View>: View {
 private struct PlaceRow<Hint: View>: View {
     let symbol: String
     let title: String
-    let active: Bool
+    var external = false
     @ViewBuilder let hint: Hint
     let action: () -> Void
     @Environment(\.palette) private var palette
@@ -251,18 +210,17 @@ private struct PlaceRow<Hint: View>: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.sm) {
-                Image(icon: symbol).font(.riffet(size: S(13))).foregroundStyle(palette.fg3).frame(width: 18)
-                Text(title).font(.riffet(size: S(13))).foregroundStyle(palette.fg).lineLimit(1)
+                Image(icon: symbol).font(RiffetFont.label).foregroundStyle(palette.fg3).frame(width: 18)
+                Text(title).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
                 Spacer(minLength: Space.sm)
                 hint
-                Image(icon: "chevron.right").font(.riffet(size: S(9), weight: .semibold)).foregroundStyle(palette.fg4)
+                Image(icon: external ? "arrow.up.right" : "chevron.right").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
             }
             .padding(.horizontal, Space.sm)
-            .frame(height: 28)
-            .background(active ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .frame(height: Space.xxl)
             .contentShape(Rectangle())
         }
-        .buttonStyle(HoverRowStyle(radius: 8))
+        .buttonStyle(HoverRowStyle())
     }
 }
 
@@ -308,6 +266,36 @@ struct InfoSection<Content: View>: View {
                 content
             }
             .padding(Space.xs)
+        }
+    }
+}
+
+/// Side chats are in the merged list but deliberately absent from normal sidebar groups.
+private struct DiscussionRows: View {
+    let workbench: Workbench
+    let session: Session
+    let close: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        let threads = workbench.list.sessions.filter {
+            $0.origin?.kind == "discussion" && $0.origin?.sessionId == session.id
+                && workbench.serverOf($0.id) == workbench.serverOf(session.id)
+        }.sorted { activityAt(session: $0) > activityAt(session: $1) }
+        if !threads.isEmpty {
+            InfoSection(title: String(localized: "侧边聊天"), count: threads.count) {
+                ForEach(expanded ? threads : Array(threads.prefix(3)), id: \.id) { thread in
+                    PlaceRow(symbol: "bubble.left", title: thread.origin?.discussion?.quote.exact ?? thread.shownTitle) {
+                        EmptyView()
+                    } action: {
+                        close()
+                        workbench.openCall(sessionId: thread.id)
+                    }
+                }
+                if !expanded, threads.count > 3 {
+                    Button("其余 \(threads.count - 3) 个") { expanded = true }.buttonStyle(ChipButtonStyle())
+                }
+            }
         }
     }
 }

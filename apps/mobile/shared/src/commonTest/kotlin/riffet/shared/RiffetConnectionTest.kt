@@ -214,7 +214,7 @@ class RiffetConnectionTest {
         val error = assertFailsWith<RiffetNetworkException> {
             connection.pair(payload(hosts.first()).copy(hosts = hosts))
         }
-        assertEquals("no route to office.lan", error.message)
+        assertEquals("no route to office.lan", generateSequence<Throwable>(error) { it.cause }.last().message)
         assertTrue(seen.none { it.url.encodedPath == "/api/devices/pair" })
         assertNull(connection.apiOrNull())
         connection.close()

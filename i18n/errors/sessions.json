@@ -32,12 +32,12 @@
     "en": "Enter a message"
   },
   "TITLE_MODEL_FAILED": {
-    "zh": "{message}",
-    "en": "{message}"
+    "zh": "无法生成标题，请检查标题模型设置",
+    "en": "Could not generate a title. Check the title model settings."
   },
   "AUXILIARY_MODEL_FAILED": {
-    "zh": "{message}",
-    "en": "{message}"
+    "zh": "辅助模型请求失败，请检查辅助模型设置",
+    "en": "The auxiliary model request failed. Check the auxiliary model settings."
   },
   "TASK_WORKSPACE_UNAVAILABLE": {
     "zh": "工作目录不可用，请恢复原位置后重试",

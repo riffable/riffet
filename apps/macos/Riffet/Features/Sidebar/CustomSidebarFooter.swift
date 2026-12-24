@@ -9,9 +9,7 @@ struct CustomSidebarFooter: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.openSettings) private var openSettings
     @Environment(\.appearsActive) private var appearsActive
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var menuAnchor = MenuAnchor()
-    @State private var profileHovered = false
 
     private var ownerName: String? {
         workbench.owner?.name.flatMap { $0.isEmpty ? nil : $0 }
@@ -44,17 +42,12 @@ struct CustomSidebarFooter: View {
                 .padding(.leading, Space.xs)
                 .padding(.trailing, ownerName == nil ? Space.xs : Space.sm)
                 .frame(height: Space.xl + Space.xs)
-                .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(profileHovered ? palette.bgHover : .clear))
-                .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
-            .onHover { profileHovered = $0 }
-            .animation(reduceMotion ? nil : Motion.fast, value: profileHovered)
+            .buttonStyle(HoverRowStyle())
             .background(MenuAnchorView(anchor: menuAnchor))
             .tip(SidebarFooterSupport.menuHelp(workbench))
             .accessibilityLabel(SidebarFooterSupport.menuHelp(workbench))
-
-            Spacer(minLength: Space.xs)
 
             Button {
                 openSettings()
@@ -68,6 +61,5 @@ struct CustomSidebarFooter: View {
         }
         .padding(.horizontal, Space.sm)
         .padding(.vertical, Space.sm)
-        .frame(maxWidth: .infinity)
     }
 }

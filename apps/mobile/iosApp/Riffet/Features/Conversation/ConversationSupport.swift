@@ -97,11 +97,11 @@ enum ConversationWorkbenchCommands {
         if let catalog, catalog.capabilities.supportsModelSelection,
            fastSelection(catalog: catalog.models, selection: session.model ?? catalog.defaultModel, args: "") != nil {
             items.append(NativeSlashItem(name: "fast", description: String(localized: "切换快速模式（用量更高）", bundle: .riffet),
-                                         hint: "[on|off]", kind: "command", path: nil, result: nil, goal: nil))
+                                         hint: "[on|off]", kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         if caps?.supportsDiscussion?.boolValue == true, session.origin?.kind != "discussion", !assistant {
             items.append(NativeSlashItem(name: "btw", description: String(localized: "针对最近的回答另开讨论", bundle: .riffet),
-                                         hint: String(localized: "问题", bundle: .riffet), kind: "command", path: nil, result: nil, goal: nil))
+                                         hint: String(localized: "问题", bundle: .riffet), kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         return items
     }
@@ -116,32 +116,32 @@ enum ConversationWorkbenchCommands {
         supportsMcp: Bool = false
     ) -> [NativeSlashItem] {
         var items: [NativeSlashItem] = [
-            NativeSlashItem(name: "model", description: String(localized: "切换模型与参数", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil),
-            NativeSlashItem(name: "status", description: String(localized: "查看会话详情", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil),
-            NativeSlashItem(name: "rename", description: String(localized: "重命名当前会话", bundle: .riffet), hint: String(localized: "新标题", bundle: .riffet), kind: "command", path: nil, result: nil, goal: nil),
+            NativeSlashItem(name: "model", description: String(localized: "切换模型与参数", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil),
+            NativeSlashItem(name: "status", description: String(localized: "查看会话详情", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil),
+            NativeSlashItem(name: "rename", description: String(localized: "重命名当前会话", bundle: .riffet), hint: String(localized: "新标题", bundle: .riffet), kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil),
         ]
         if supportsPlan {
-            items.append(NativeSlashItem(name: "plan", description: String(localized: "切换规划模式", bundle: .riffet), hint: "off", kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "plan", description: String(localized: "切换规划模式", bundle: .riffet), hint: "off", kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         if supportsPermissions {
-            items.append(NativeSlashItem(name: "permissions", description: String(localized: "权限模式", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "permissions", description: String(localized: "权限模式", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         if hasContext {
-            items.append(NativeSlashItem(name: "context", description: String(localized: "查看上下文用量", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "context", description: String(localized: "查看上下文用量", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         if supportsUsage {
-            items.append(NativeSlashItem(name: "usage", description: String(localized: "账号额度", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "usage", description: String(localized: "账号额度", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         if supportsMcp {
-            items.append(NativeSlashItem(name: "mcp", description: String(localized: "MCP 服务", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "mcp", description: String(localized: "MCP 服务", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
-        items.append(NativeSlashItem(name: "skills", description: String(localized: "会话技能", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
-        items.append(NativeSlashItem(name: "help", description: String(localized: "可用命令", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+        items.append(NativeSlashItem(name: "skills", description: String(localized: "会话技能", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
+        items.append(NativeSlashItem(name: "help", description: String(localized: "可用命令", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         if supportsDiff {
-            items.append(NativeSlashItem(name: "diff", description: String(localized: "查看项目变更", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "diff", description: String(localized: "查看项目变更", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         if supportsTerminal {
-            items.append(NativeSlashItem(name: "terminal", description: String(localized: "打开会话终端", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil))
+            items.append(NativeSlashItem(name: "terminal", description: String(localized: "打开会话终端", bundle: .riffet), hint: nil, kind: "command", path: nil, result: nil, goal: nil, autoCompact: nil))
         }
         return items
     }

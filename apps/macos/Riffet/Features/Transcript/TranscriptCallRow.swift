@@ -109,9 +109,9 @@ extension RowBuilder {
     }
 
     /// Renders a returned `[Riffet 调用结果]` delivery envelope as a muted bubble with sender attribution.
-    mutating func placeCallDeliveryBubble(_ delivery: CallDelivery, right: CGFloat, limit: CGFloat, y: CGFloat) -> CGFloat {
+    mutating func placeDeliveryBubble(body message: String, sender: String, sessionId: String, detail: String?, right: CGFloat, limit: CGFloat, y: CGFloat) -> CGFloat {
         var cursor = y
-        let body = text.plain(delivery.body, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
+        let body = text.plain(message, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
         let layout = TextLayout(body, width: limit - 28)
         let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
         let origin = CGPoint(x: right - bubble.width, y: cursor)
@@ -125,13 +125,13 @@ extension RowBuilder {
         ))
         cursor += bubble.height + 4
         let attribution = NSMutableAttributedString()
-        let nameAttr = NSMutableAttributedString(attributedString: text.plain(delivery.agentName, size: RiffetTextSize.xs.size, weight: .medium, color: style.color(\.fg3)))
-        if !delivery.callId.isEmpty {
-            nameAttr.addAttribute(.link, value: SessionLink.url(delivery.callId), range: NSRange(location: 0, length: nameAttr.length))
+        let nameAttr = NSMutableAttributedString(attributedString: text.plain(sender, size: RiffetTextSize.xs.size, weight: .medium, color: style.color(\.fg3)))
+        if !sessionId.isEmpty {
+            nameAttr.addAttribute(.link, value: SessionLink.url(sessionId), range: NSRange(location: 0, length: nameAttr.length))
         }
         attribution.append(nameAttr)
-        if let branch = delivery.branch, !branch.isEmpty {
-            attribution.append(text.plain(" · \(branch)", size: RiffetTextSize.xs.size, color: style.color(\.fg4)))
+        if let detail, !detail.isEmpty {
+            attribution.append(text.plain(" · \(detail)", size: RiffetTextSize.xs.size, color: style.color(\.fg4)))
         }
         let attrLayout = TextLayout(attribution, width: limit)
         fragments.append(Fragment(

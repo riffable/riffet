@@ -124,13 +124,15 @@ private final class SidebarTopHostingCell<Content: View>: NSTableCellView {
     static var identifier: NSUserInterfaceItemIdentifier { NSUserInterfaceItemIdentifier("sidebar.top") }
 
     private let host: NSHostingView<AnyView>
-    private var lastHeight: CGFloat = 0
     var onHeightChange: ((CGFloat) -> Void)?
 
     override init(frame frameRect: NSRect) {
         host = NSHostingView(rootView: AnyView(EmptyView()))
         host.sizingOptions = []
         super.init(frame: frameRect)
+        clipsToBounds = true
+        host.autoresizingMask = [.width, .height]
+        host.frame = bounds
         addSubview(host)
     }
 
@@ -140,24 +142,15 @@ private final class SidebarTopHostingCell<Content: View>: NSTableCellView {
         let wrapped = AnyView(
             content
                 .environment(\.palette, palette)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] h in
-                    guard let self, h > 0, abs(h - self.lastHeight) > 0.5 else { return }
-                    self.lastHeight = h
-                    self.onHeightChange?(ceil(h))
+                // Measure at the column width, independent of the old row height. While AppKit
+                // applies that measurement, keep the team header at the top of its old bounds.
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { ceil($0.size.height) } action: { [weak self] height in
+                    if height > 0 { self?.onHeightChange?(height) }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
         )
         host.rootView = wrapped
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        host.frame = bounds
-        let fit = ceil(host.fittingSize.height)
-        if fit > 0, abs(fit - lastHeight) > 0.5, bounds.width > 0 {
-            lastHeight = fit
-            onHeightChange?(fit)
-        }
     }
 }
 
@@ -567,13 +560,15 @@ final class SidebarTableController<TopSection: View>: NSViewController, NSTableV
             // Row 0 is exclusively held by `topCell` (no reuse identifier so AppKit never pools it).
             let cell = topCell ?? SidebarTopHostingCell<TopSection>()
             cell.onHeightChange = { [weak self] height in
-                guard let self, abs(height - self.topSectionHeight) > 0.5 else { return }
+                guard let self, height != self.topSectionHeight else { return }
                 self.topSectionHeight = height
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.table.numberOfRows > 0 else { return }
+                    guard let self, self.topSectionHeight == height, self.table.numberOfRows > 0 else { return }
                     NSAnimationContext.runAnimationGroup { ctx in
                         ctx.duration = 0
+                        ctx.allowsImplicitAnimation = false
                         self.table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: 0))
+                        self.table.layoutSubtreeIfNeeded()
                     }
                 }
             }
@@ -791,10 +786,12 @@ final class SidebarTableController<TopSection: View>: NSViewController, NSTableV
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(MenuAction.item(String(localized: "在新窗口中打开"), rowMenu.openInWindow))
+        if let compare = rowMenu.compare { menu.addItem(MenuAction.item(String(localized: "在右侧打开"), compare)) }
         menu.addItem(.separator())
         menu.addItem(MenuAction.item(session.pinnedAt == nil ? String(localized: "置顶") : String(localized: "取消置顶"), rowMenu.togglePin))
         menu.addItem(MenuAction.item(String(localized: "重命名…"), rowMenu.rename))
         if let editTags = rowMenu.editTags { menu.addItem(MenuAction.item(String(localized: "编辑标签…"), editTags)) }
+        rowMenu.taskMenu?.append(to: menu)
         if let tabs = rowMenu.tabs, session.archivedAt == nil {
             if tabs.isKept(session.id) {
                 menu.addItem(MenuAction.item(String(localized: "移出标签栏")) { tabs.close(session.id) })
@@ -836,7 +833,7 @@ final class SidebarTableController<TopSection: View>: NSViewController, NSTableV
         menu.addItem(.separator())
         menu.addItem(MenuAction.item(String(localized: "重命名…")) { [actions] in actions.renameProject(project) })
         menu.addItem(MenuAction.item(String(localized: "编辑标签…")) { [actions] in actions.editProjectTags(project) })
-        if workbench.local {
+        if workbench.isOnThisMac(project.id) {
             menu.addItem(.separator())
             menu.addItem(MenuAction.item(String(localized: "在 Finder 中显示")) {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.cwd)])
@@ -846,10 +843,12 @@ final class SidebarTableController<TopSection: View>: NSViewController, NSTableV
             })
         }
         menu.addItem(MenuAction.item(String(localized: "复制路径")) { copyToPasteboard(project.cwd) })
-        let isFav = favorites.favorite(at: project.cwd) != nil
-        menu.addItem(MenuAction.item(isFav ? String(localized: "取消收藏此文件夹") : String(localized: "收藏此文件夹")) { [favorites] in
-            Task { await favorites.toggle(project.cwd) }
-        })
+        if !workbench.isRemoteProject(project) {
+            let isFav = favorites.favorite(at: project.cwd) != nil
+            menu.addItem(MenuAction.item(isFav ? String(localized: "取消收藏此文件夹") : String(localized: "收藏此文件夹")) { [favorites] in
+                Task { await favorites.toggle(project.cwd) }
+            })
+        }
         menu.addItem(.separator())
         menu.addItem(MenuAction.item(project.archivedAt == nil ? String(localized: "归档项目") : String(localized: "恢复项目")) { [workbench, actions] in
             Task { if let err = await workbench.updateProject(project, archived: project.archivedAt == nil) { actions.reportProjectError(err) } }

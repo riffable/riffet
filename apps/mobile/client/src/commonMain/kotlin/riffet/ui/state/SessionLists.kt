@@ -4,6 +4,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -39,6 +42,7 @@ import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSessionCreateInput
 import riffet.shared.PromptContextReference
 import riffet.shared.RiffetApi
+import riffet.shared.convertSessionToWorkItem
 import riffet.shared.RiffetHttpException
 import riffet.shared.RiffetNetworkException
 import riffet.shared.RiffetUnauthenticatedException
@@ -50,7 +54,10 @@ import riffet.shared.fileReferences
 import riffet.shared.importExternalSession
 import riffet.shared.markAllSessionsSeen
 import riffet.shared.markSessionSeen
+import riffet.shared.markSessionsSeen
 import riffet.shared.projects
+import riffet.shared.createWorktreeProject
+import riffet.shared.createHistoryProject
 import riffet.shared.promoteProject
 import riffet.shared.releaseTerminalHold
 import riffet.shared.sessionDeletion
@@ -58,6 +65,8 @@ import riffet.shared.sessionReferences
 import riffet.shared.updateProject
 import riffet.shared.updateSession
 import riffet.ui.composer.newClientId
+import riffet.ui.home.ServerScopeKind
+import riffet.ui.home.inServerScope
 import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.isUnread
 import riffet.ui.timeline.platformNowMillis
@@ -112,6 +121,12 @@ internal class SessionLists(
         var projectRefreshJob: Job? = null
         var saveJob: Job? = null
         @Volatile var retired: Boolean = false
+        val workItems = WorkItemReads(
+            scope, api, background,
+            enabled = { !retired && !unauthenticated.value },
+            bootstrap = { refreshJob?.takeIf { it.isActive } },
+            onChange = { publishMerged() },
+        )
         val reads = SessionReads(
             scope, api, background,
             enabled = { !retired && !unauthenticated.value },
@@ -149,7 +164,6 @@ internal class SessionLists(
     private var entryCachedAt: Long? = null
     private var lastConfirmedAt: Long? = null
     private var entryCanDeleteSessions: Boolean = false
-    private var entryWorkItems: List<WorkItemSummary>? = null
     private var entryTeamMembers: List<AgentMember>? = null
     private var selfServerId: String? = null
     private var servers: List<ServerInfo> = emptyList()
@@ -204,12 +218,13 @@ internal class SessionLists(
     private var projectsRevision: Long? = null
     private var projectsRevisionLoaded = false
     private var requestedProjectsRevision: Long? = null
-    private var workItemRefreshJob: Job? = null
-    private var workItemReads = 0L
-    private var workItemApplied = 0L
-    private var workItemsRevision: Long? = null
-    private var workItemsRevisionLoaded = false
-    private var requestedWorkItemsRevision: Long? = null
+    private val workItems = WorkItemReads(
+        scope, api, background,
+        enabled = { !unauthenticated.value },
+        bootstrap = { refreshJob?.takeIf { it.isActive } },
+        onChange = { publishMerged() },
+        onFailure = { if (it is RiffetUnauthenticatedException) signedOut() },
+    )
 
     private val reads = SessionReads(
         scope, api, background,
@@ -227,6 +242,7 @@ internal class SessionLists(
         if (localChange) localListRevision++
         val peerProjects = ArrayList<Project>()
         val peerSessions = ArrayList<Session>()
+        var mergedWorkItems = workItems.items
         val linkedStatus = LinkedHashMap<String, LinkedServerStatus>()
         for (peer in peers.values) {
             linkedStatus[peer.serverId] = peer.status
@@ -238,6 +254,11 @@ internal class SessionLists(
             api.locator.locate(keptProjects.map { it.id }, peer.serverId)
             api.locator.locate(keptSessions.map { it.id }, peer.serverId)
             api.locator.locate(keptSessions.mapNotNull { it.origin?.groupId }, peer.serverId)
+            peer.workItems.items?.let { items ->
+                api.locator.locate(items.map { it.id }, peer.serverId)
+                val current = mergedWorkItems
+                mergedWorkItems = if (current.isNullOrEmpty()) items else if (items.isEmpty()) current else current + items
+            }
             peerProjects.addAll(keptProjects)
             peerSessions.addAll(keptSessions)
         }
@@ -258,7 +279,7 @@ internal class SessionLists(
             unreachable = entryUnreachable,
             cachedAt = entryCachedAt,
             canDeleteSessions = entryCanDeleteSessions,
-            workItems = entryWorkItems,
+            workItems = mergedWorkItems,
             teamMembers = entryTeamMembers,
             selfServerId = selfServerId,
             servers = servers,
@@ -304,6 +325,7 @@ internal class SessionLists(
         peerSnapshot = peers.toMap()
         peer.retired = true
         peer.reads.cancel()
+        peer.workItems.cancelRead()
         peer.refreshJob?.cancel()
         peer.projectRefreshJob?.cancel()
         peer.saveJob?.cancel()
@@ -357,6 +379,7 @@ internal class SessionLists(
             publishMerged()
             try {
                 val read = peer.reads.begin()
+                val workItemRead = peer.workItems.begin()
                 val projectRead = ++peer.projectReads
                 val projectWritesAtStart = peer.projectWrites
                 val sessionsAtStart = peer.sessions
@@ -381,6 +404,7 @@ internal class SessionLists(
                 if (fresh) {
                     peer.sessions = if (held === sessionsAtStart) reconciled else reconcileSessions(held, bootstrap.sessions)
                 }
+                peer.workItems.accept(workItemRead, bootstrap.workItemSummaries, bootstrap.revisions?.workItems)
                 peer.loaded = true
                 publishMerged()
                 schedulePeerSave(peer)
@@ -423,7 +447,7 @@ internal class SessionLists(
     fun listsChanged(data: String?) {
         if (unauthenticated.value) return
         refreshProjects(data.revision(PROJECTS_PATTERN))
-        data.revision(WORK_ITEMS_PATTERN)?.let(::refreshWorkItems)
+        workItems.changed(data.revision(WORK_ITEMS_PATTERN))
         reads.changed(data.revision(REVISION_PATTERN))
     }
 
@@ -431,6 +455,7 @@ internal class SessionLists(
         if (unauthenticated.value) return
         val peer = peers[serverId] ?: return
         refreshPeerProjects(peer, data.revision(PROJECTS_PATTERN))
+        peer.workItems.changed(data.revision(WORK_ITEMS_PATTERN))
         peer.reads.changed(data.revision(REVISION_PATTERN))
     }
 
@@ -499,35 +524,6 @@ internal class SessionLists(
         job.start()
     }
 
-    /** Task summaries have their own revision; an older server never pushes one, so this is not called for it. */
-    private fun refreshWorkItems(revision: Long?) {
-        if (unauthenticated.value || revision == null || workItemsRevisionLoaded && revision == workItemsRevision) return
-        if (workItemRefreshJob?.isActive == true && requestedWorkItemsRevision == revision) return
-        workItemRefreshJob?.cancel()
-        requestedWorkItemsRevision = revision
-        val job = scope.launch(start = CoroutineStart.LAZY) {
-            refreshJob?.takeIf { it.isActive }?.join()
-            if (unauthenticated.value) return@launch
-            if (workItemsRevisionLoaded && revision == workItemsRevision) return@launch
-            val read = ++workItemReads
-            try {
-                val items = withContext(background) { api.workItemSummaries() }
-                if (read != workItemReads || read <= workItemApplied) return@launch
-                workItemApplied = read
-                workItemsRevision = revision
-                workItemsRevisionLoaded = true
-                entryWorkItems = items
-                publishMerged()
-            } catch (cancellation: CancellationException) {
-                throw cancellation
-            } catch (error: Throwable) {
-                if (error is RiffetUnauthenticatedException) signedOut()
-            }
-        }
-        workItemRefreshJob = job
-        job.start()
-    }
-
     fun applySavedSettings(settings: AppSettings) {
         settingsWrites++
         entrySettings = settings
@@ -561,7 +557,7 @@ internal class SessionLists(
             try {
                 val read = reads.begin()
                 val writesAtStart = settingsWrites
-                val workItemRead = ++workItemReads
+                val workItemRead = workItems.begin()
                 val projectRead = ++projectReads
                 val projectWritesAtStart = projectWrites
                 val sessionsAtStart = entrySessions
@@ -577,16 +573,10 @@ internal class SessionLists(
                 val fresh = reads.acceptBootstrap(read, bootstrap)
                 val freshProjects = projectRead == projectReads && projectRead > projectApplied && projectWritesAtStart == projectWrites
                 if (freshProjects) projectApplied = projectRead
-                val freshWorkItems = bootstrap.workItemSummaries != null && workItemRead == workItemReads && workItemRead > workItemApplied
-                if (freshWorkItems) workItemApplied = workItemRead
                 bootstrap.revisions?.let { revisions ->
                     if (freshProjects) {
                         projectsRevision = revisions.projects
                         projectsRevisionLoaded = true
-                    }
-                    if (freshWorkItems) {
-                        workItemsRevision = revisions.workItems
-                        workItemsRevisionLoaded = revisions.workItems != null
                     }
                 }
                 val held = entrySessions
@@ -599,7 +589,7 @@ internal class SessionLists(
                 entryLoaded = true
                 entryCachedAt = null
                 entryCanDeleteSessions = bootstrap.protocol?.features?.contains(DELETE_FEATURE) == true
-                if (freshWorkItems) entryWorkItems = bootstrap.workItemSummaries
+                workItems.accept(workItemRead, bootstrap.workItemSummaries, bootstrap.revisions?.workItems)
                 entryTeamMembers = bootstrap.teamMembers?.filter { it.archivedAt == null }
                     ?: entryTeamMembers.takeIf { bootstrap.protocol?.features?.contains(TEAM_MEMBERS_FEATURE) == true }
                 adoptServers(bootstrap.servers.orEmpty(), bootstrap.serverId)
@@ -825,33 +815,33 @@ internal class SessionLists(
             project = targetApi.updateProject(project.id, archived = false)
             requireCurrent(current)
         }
+        return publishProject(project, target)
+    }
+
+    suspend fun createWorktreeProject(projectId: String, name: String?): Project =
+        createDerivedProject(projectId, api.locator.serverOf(projectId)) { it.createWorktreeProject(projectId, name = name) }
+
+    suspend fun createHistoryProject(projectId: String, revisionId: String, requestId: String, serverId: String?): Project =
+        createDerivedProject(projectId, serverId?.takeIf { it.isNotEmpty() }) { it.createHistoryProject(projectId, revisionId, requestId) }
+
+    private suspend fun createDerivedProject(projectId: String, target: String?, create: suspend (RiffetApi) -> Project): Project {
+        val current = captureTarget(projectId)
+        requireCurrent { api.locator.serverOf(projectId) == target && current() }
+        val project = create(api.forServer(target))
+        requireCurrent(current)
+        return publishProject(project, target)
+    }
+
+    suspend fun promoteProject(id: String, name: String): Project =
+        createDerivedProject(id, api.locator.serverOf(id)) { it.promoteProject(id, name) }
+
+    private fun publishProject(project: Project, target: String?): Project {
         if (target != null) {
             api.locator.locateOne(project.id, target)
             peers[target]?.let { peer ->
                 peer.projectWrites++
                 peer.projects = peer.projects.filterNot { it.id == project.id } + project
                 peer.loaded = true
-                schedulePeerSave(peer)
-            }
-        } else {
-            projectWrites++
-            entryProjects = entryProjects.filterNot { it.id == project.id } + project
-            scheduleListSave()
-        }
-        publishMerged(localChange = true)
-        return project
-    }
-
-    suspend fun promoteProject(id: String, name: String): Project {
-        val target = api.locator.serverOf(id)
-        val current = captureTarget(id)
-        val project = api.promoteProject(id, name)
-        requireCurrent(current)
-        if (target != null) {
-            api.locator.locateOne(project.id, target)
-            peers[target]?.let { peer ->
-                peer.projectWrites++
-                peer.projects = peer.projects.filterNot { it.id == project.id } + project
                 schedulePeerSave(peer)
             }
         } else {
@@ -957,23 +947,52 @@ internal class SessionLists(
         return updated
     }
 
+    fun supportsWorkItems(serverId: String): Boolean {
+        if (routingOwner != null) return routingOwner.supportsWorkItems(serverId)
+        return if (serverId.isEmpty()) workItems.items != null else peers[serverId]?.workItems?.items != null
+    }
+
     suspend fun updateWorkItemStatus(id: String, status: String): WorkItemSummary {
-        val updated = withContext(background) { api.updateWorkItemStatus(id, status) }
-        if (!unauthenticated.value) applyWorkItem(updated)
+        if (routingOwner != null) return routingOwner.updateWorkItemStatus(id, status)
+        val owner = api.locator.serverOf(id)
+        val current = captureTarget(id)
+        val summaries = workItemsFor(owner)
+        val known = summaries.items
+        if ((known != null || entryLoaded) && known.orEmpty().none { it.id == id }) {
+            throw CancellationException("Task is no longer in the list")
+        }
+        val updated = withContext(background) { api.forServer(owner).updateWorkItemStatus(id, status) }
+        requireCurrent(current)
+        if (!unauthenticated.value) {
+            summaries.apply(updated)
+            publishMerged(localChange = true)
+        }
         return updated
     }
 
-    private fun applyWorkItem(updated: WorkItemSummary) {
-        workItemReads++
-        workItemApplied = workItemReads
-        val current = entryWorkItems
-        entryWorkItems = when {
-            current == null -> listOf(updated)
-            current.any { it.id == updated.id } -> current.map { if (it.id == updated.id) updated else it }
-            else -> current + updated
+    suspend fun convertSessionToWorkItem(id: String): Session {
+        val owner = api.locator.serverOf(id)
+        val current = captureTarget(id)
+        if (routingOwner != null) {
+            val session = routingOwner.convertSessionToWorkItem(id)
+            requireCurrent(current)
+            if (core.value.selected?.id == id) core.replaceSelected(session)
+            return session
         }
-        publishMerged(localChange = true)
+        if (knownSession(id) == null) throw CancellationException("Session is no longer in the list")
+        val summaries = workItemsFor(owner)
+        val result = withContext(background) { api.forServer(owner).convertSessionToWorkItem(id) }
+        requireCurrent(current)
+        if (!unauthenticated.value) {
+            summaries.apply(result.workItem)
+            (peers[owner]?.reads ?: reads).invalidate()
+            applySession(result.session, owner, localChange = true)
+        }
+        return result.session
     }
+
+    private fun workItemsFor(owner: String?): WorkItemReads =
+        if (owner == null) workItems else peers[owner]?.workItems ?: throw CancellationException("Server selection changed")
 
     fun applySession(session: Session, serverId: String? = null, localChange: Boolean = false) {
         val owner = serverId?.takeIf { it.isNotEmpty() }
@@ -1063,6 +1082,61 @@ internal class SessionLists(
         }
         publishMerged(localChange = true)
         scheduleListSave()
+    }
+
+    /** Marks the entry server and only the linked sessions visible in the selected workbench scope. */
+    suspend fun markServerScopeSeen(serverScope: ServerScopeKind, peerId: String?) {
+        val snapshot = _list.value
+        val idsByServer = snapshot.sessions
+            .filter { inServerScope(it, serverScope, peerId, snapshot) }
+            .groupBy { snapshot.objectServers[it.id] ?: snapshot.objectServers[it.projectId] }
+        val targets = peers.values.filter { peer ->
+            peer.status != LinkedServerStatus.OFFLINE && snapshot.servers.any { it.id == peer.serverId && it.online }
+                && peer.serverId in idsByServer
+        }
+        val current = captureServer(null)
+
+        fun applyReceipt(held: List<Session>, started: List<Session>, seenIds: Set<String>): List<Session> {
+            val seenAt = started.filter { it.id in seenIds }.associate { it.id to activityAt(it) }
+            return held.map { session ->
+                val time = seenAt[session.id]
+                if (time != null && time > session.seenActivityAt.orEmpty()) {
+                    session.copy(seenActivityAt = time)
+                } else session
+            }
+        }
+
+        val destinations: List<PeerList?> = if (serverScope == ServerScopeKind.PEER) targets else listOf(null) + targets
+        val failures = coroutineScope {
+            destinations.map { peer ->
+                async {
+                    requireCurrent(current)
+                    if (peer?.retired == true) return@async null
+                    val started = if (peer == null) entrySessions else idsByServer.getValue(peer.serverId)
+                    val ids = if (peer == null) null else started.map { it.id }
+                    val seenIds = try {
+                        withContext(background) { (peer?.api ?: api).markSessionsSeen(ids) }
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (error: Exception) {
+                        requireCurrent(current)
+                        return@async error.takeUnless { peer?.retired == true }
+                    }
+                    requireCurrent(current)
+                    if (peer == null) {
+                        entrySessions = applyReceipt(entrySessions, started, seenIds)
+                        publishMerged(localChange = true)
+                        scheduleListSave()
+                    } else if (!peer.retired) {
+                        peer.sessions = applyReceipt(peer.sessions, started, seenIds)
+                        publishMerged(localChange = true)
+                        schedulePeerSave(peer)
+                    }
+                    null
+                }
+            }.awaitAll()
+        }
+        failures.filterNotNull().firstOrNull()?.let { throw it }
     }
 
     suspend fun createSession(
@@ -1228,16 +1302,13 @@ internal class SessionLists(
         projectReads++
         projectsRevision = null
         projectsRevisionLoaded = false
-        workItemRefreshJob?.cancel()
-        workItemRefreshJob = null
-        workItemReads++
-        workItemsRevision = null
-        workItemsRevisionLoaded = false
+        workItems.cancelRead()
         serversRefreshJob?.cancel()
         serversRefreshJob = null
         for (peer in peers.values) {
             peer.retired = true
             peer.reads.cancel()
+            peer.workItems.cancelRead()
             peer.refreshJob?.cancel()
             peer.projectRefreshJob?.cancel()
             peer.saveJob?.cancel()

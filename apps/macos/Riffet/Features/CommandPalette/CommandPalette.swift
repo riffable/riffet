@@ -48,6 +48,23 @@ struct PaletteCommand: Identifiable {
                 workbench.toggleCanvasPage()
             }, at: min(7, result.count))
         }
+        if let session = workbench.selected, workbench.page == nil, !workbench.showingHome,
+           !workbench.quickChatContext, !workbench.isAssistantSession(session),
+           let project = workbench.project(session.projectId) {
+            if workbench.workflowSession.activeSessionId == session.id {
+                result.append(PaletteCommand(id: "workflows", title: String(localized: "工作流"), detail: project.name, symbol: "square.stack.3d.up") {
+                    guard workbench.selected?.id == session.id, workbench.workflowSession.activeSessionId == session.id else { return }
+                    workbench.workflowSession.showingWorkflows = true
+                })
+            }
+            if workbench.isRemoteSession(session), WebHandoff.isAvailable(workbench) {
+                result.append(PaletteCommand(id: "web:server-settings", title: String(localized: "服务器设置"),
+                                             detail: workbench.serverBadge(session.id)?.label ?? "", symbol: "gearshape", external: true) {
+                    guard workbench.selected?.id == session.id, workbench.isRemoteSession(session) else { return }
+                    WebHandoff.open(.settings(), for: session, in: workbench)
+                })
+            }
+        }
         for command in workbench.pluginCommandList {
             result.append(PaletteCommand(id: "plugin:\(command.id)", title: command.title, detail: command.pluginTitle, symbol: "puzzlepiece.extension") {
                 workbench.pluginCommands.run(command, in: workbench)
@@ -60,10 +77,12 @@ struct PaletteCommand: Identifiable {
             })
         }
         if WebHandoff.isAvailable(workbench) {
-            result.append(PaletteCommand(id: "web:tasks", title: String(localized: "任务看板"), detail: "", symbol: "checklist", external: true) {
-                WebHandoff.open(.tasks, in: workbench)
-            })
-            result.append(PaletteCommand(id: "web:council", title: String(localized: "模型协作"), detail: "", symbol: WebSidebarPage.council.symbol, external: true) {
+            if workbench.hasTaskBoard {
+                result.append(PaletteCommand(id: "web:tasks", title: String(localized: "任务看板"), detail: "", symbol: "checklist", external: true) {
+                    WebHandoff.open(.tasks, in: workbench)
+                })
+            }
+            result.append(PaletteCommand(id: "web:council", title: String(localized: "模型协作"), detail: "", symbol: SidebarDestination.council.symbol, external: true) {
                 WebHandoff.open(.council, in: workbench)
             })
             for row in WebSettingsRow.all {

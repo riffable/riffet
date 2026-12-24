@@ -99,8 +99,6 @@ final class SessionTabs {
 
     /// In the order the reader keeps them; which zone a tab shows in follows its conversation's pin.
     private(set) var entries: [SessionTabEntry] { didSet { save() } }
-    /// Conversations that finished a turn while their tab was not the one on screen.
-    private(set) var unread: Set<String> = []
     /// The conversation last read: where the next tab opens.
     private(set) var anchor = ""
 
@@ -108,7 +106,7 @@ final class SessionTabs {
     @ObservationIgnored private let storeKey: String
     @ObservationIgnored private var index = SessionIndex()
     @ObservationIgnored private var closed: [(sessionId: String, index: Int)] = []
-    @ObservationIgnored private var seen: [String: (state: SessionState, pinned: Bool)] = [:]
+    @ObservationIgnored private var pinnedIds: Set<String> = []
     @ObservationIgnored private var launchedSession: (id: String, at: Date)?
     @ObservationIgnored private var lastCurrent: String?
 
@@ -202,7 +200,7 @@ final class SessionTabs {
         let list = workbench.list
         let sessions = index.sessions(list)
         let current = self.current
-        if list.loaded { observe(sessions, current: current) }
+        if list.loaded { observe(sessions) }
         // A conversation the server no longer lists loses its tab, once a fresh list has loaded:
         // never on a cached or loading list, which may simply not have it yet.
         let fresh = list.loaded && !list.loading && list.cachedAt == nil && list.error == nil
@@ -218,21 +216,10 @@ final class SessionTabs {
     }
 
     /// What the list says about each conversation, to tell a change from a re-read.
-    private func observe(_ sessions: [String: Session], current: String?) {
-        var next: [String: (state: SessionState, pinned: Bool)] = [:]
-        next.reserveCapacity(sessions.count)
-        let tabbed = Set(entries.map(\.sessionId))
-        var finished: [String] = []
-        var unpinned: Set<String> = []
-        for (id, session) in sessions {
-            let pinned = session.pinnedAt != nil
-            next[id] = (session.state, pinned)
-            guard let before = seen[id], tabbed.contains(id) else { continue }
-            if id != current, before.state.isActive, session.state == .idle { finished.append(id) }
-            if before.pinned && !pinned { unpinned.insert(id) }
-        }
-        seen = next
-        unread.formUnion(finished)
+    private func observe(_ sessions: [String: Session]) {
+        let next = Set(sessions.values.filter { $0.pinnedAt != nil }.map(\.id))
+        let unpinned = pinnedIds.subtracting(next).intersection(sessions.keys)
+        pinnedIds = next
         // An unpinned one returns to the front of the normal zone, where it is easy to find.
         if !unpinned.isEmpty {
             entries = entries.filter { unpinned.contains($0.sessionId) } + entries.filter { !unpinned.contains($0.sessionId) }
@@ -243,7 +230,6 @@ final class SessionTabs {
     private func select(_ id: String, keep wanted: Bool) {
         guard let session = session(id), session.archivedAt == nil else { return }
         let keep = wanted || openMode == .keep
-        unread.remove(id)
         anchor = id
         if let at = entries.firstIndex(where: { $0.sessionId == id }) {
             if keep, entries[at].preview { entries[at].preview = false }
@@ -317,7 +303,6 @@ final class SessionTabs {
 
     private func remove(_ ids: Set<String>) {
         entries.removeAll { ids.contains($0.sessionId) }
-        unread.subtract(ids)
     }
 
     private func remember(_ ids: [String], in zones: (pinned: [SessionTabItem], normal: [SessionTabItem])) {

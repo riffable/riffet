@@ -1,6 +1,7 @@
 package riffet.ui.timeline
 
 import riffet.shared.ClientPerf
+import riffet.shared.parsePeerMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -147,7 +148,7 @@ data class SpeedTag(val label: String, val estimated: Boolean, val description: 
 /** A turn's output token count as the web prints it (`↓ 2.3k tokens` / `↓ ~2.3k tokens`). */
 data class TokenTag(val outputTokens: Long, val label: String, val estimated: Boolean)
 
-data class TurnTick(val rowKey: String, val preview: String, val time: String?)
+data class TurnTick(val rowKey: String, val preview: String, val time: String?, val sourceTurn: String? = null)
 
 /**
  * The open transcript's rows, docks and working line, recomputed on [context] whenever the timeline,
@@ -546,7 +547,11 @@ internal fun presentTimeline(
             is TimelineRow.Trigger -> it.key
         } }.mapNotNull { row ->
             val user = (row as? TimelineRow.Single)?.item as? TimelineItem.User ?: return@mapNotNull null
-            TurnTick(row.key, user.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(120) ?: L10n.uiText("timeline.attachmentTick"), timelineItemTime(user))
+            val peer = parsePeerMessage(user.text)
+            val firstLine = (peer?.body ?: user.text).lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+            val preview = if (peer == null) firstLine ?: L10n.uiText("timeline.attachmentTick")
+                else listOfNotNull(peer.title.ifEmpty { peer.backendId }, firstLine).joinToString(" · ")
+            TurnTick(row.key, preview.take(120), timelineItemTime(user), sourceTurn = user.event.turn)
         },
     )
 }

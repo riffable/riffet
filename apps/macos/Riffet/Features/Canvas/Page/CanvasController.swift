@@ -1026,7 +1026,7 @@ final class CanvasController {
             ImageViewer.shared.show(image: image, source: source, projectId: projectId, label: name)
         }
         if let src { present(.url(src)); return }
-        if let path, let url = URL(string: workbench.baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/api/sessions/\(session.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? session)/media?path=\(path.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? path)") {
+        if let path, let url = CanvasReader.mediaURL(api: workbench.host.api, session: session, path: path) {
             present(.url(url.absoluteString))
         } else if let inlineNode {
             Task { @MainActor [weak self] in

@@ -274,13 +274,7 @@ struct RoomContextDisclosureView: View {
     var body: some View {
         if !sections.isEmpty {
             VStack(alignment: .trailing, spacing: Space.xs) {
-                Button {
-                    if reduceMotion {
-                        expanded.toggle()
-                    } else {
-                        withAnimation(Motion.fast) { expanded.toggle() }
-                    }
-                } label: {
+                Button { expanded.toggle() } label: {
                     HStack(spacing: Space.xs) {
                         Image(icon: "chevron.right")
                             .font(RiffetFont.footnote)

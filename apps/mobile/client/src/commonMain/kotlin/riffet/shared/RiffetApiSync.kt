@@ -7,6 +7,7 @@ import riffet.cache.SyncWindow
 import riffet.contracts.SyncLane
 import riffet.contracts.LaneFind
 import riffet.contracts.SessionOutputDiff
+import riffet.contracts.SessionOutputScope
 import riffet.contracts.SessionOutputsSummary
 import riffet.contracts.SyncOutline
 import riffet.contracts.TimelineChanges
@@ -25,7 +26,7 @@ suspend fun RiffetApi.sessionOutputDiff(id: String, path: String, lane: String? 
         get(
             "/api/v3/sessions/${id.enc()}/outputs/diff",
             listOfNotNull("path" to path, lane?.let { "lane" to it }, turn?.let { "turn" to it }),
-        ).decode<SessionOutputDiff>()
+        ).decode<SessionOutputDiff>().takeIf { turn == null || it.scope == SessionOutputScope(lane, turn) }
     } catch (error: RiffetHttpException) {
         if (error.status == 404) null else throw error
     }

@@ -7,6 +7,10 @@ import RiffetKit
 @Observable
 final class CallSplitController {
     private(set) var splits: [CallSplitEntry] = []
+    /// A manually opened comparison belongs to this window, never to a caller's remembered calls.
+    private(set) var comparison: String?
+
+    func compare(_ id: String) { comparison = id }
     /// Live calls for the currently open caller session (`GET /api/sessions/:id/calls`).
     private(set) var sessionCalls: [AgentCall] = []
     /// Transient inline `/` query cards per session, cleared on dismiss or next sent message.
@@ -35,6 +39,7 @@ final class CallSplitController {
     }
 
     func activeCalleeId(for callerId: String?) -> String? {
+        if let comparison, let callerId, comparison != callerId { return comparison }
         guard let callerId, let current = activeCallSplit(splits: splits), current.callerId == callerId else { return nil }
         return current.calleeId
     }
@@ -61,6 +66,7 @@ final class CallSplitController {
         }
         let callee = workbench.list.sessions.first { $0.id == calleeId }
         if canSplit, canOpenInCallSplit(callee: callee, callerId: callerId) || (callee == nil && workbench.role == .main) {
+            comparison = nil
             splits = rememberCallSplit(splits: splits, callerId: callerId, calleeId: calleeId, limit: 100)
             persistSplits()
         } else {
@@ -70,6 +76,7 @@ final class CallSplitController {
 
     /// Suspends the active call split when leaving the caller, and restores the remembered call when returning.
     func handleSessionSwitch(to nextSessionId: String?, in workbench: Workbench) {
+        if nextSessionId == nil || comparison == nextSessionId { comparison = nil }
         splits = suspendCallSplit(splits: splits, nextSessionId: nextSessionId)
         if let nextSessionId {
             let liveChildren = Set(
@@ -85,11 +92,13 @@ final class CallSplitController {
 
     /// Manual close forgets the active split so returning to the caller will not auto-reopen it.
     func closeManually(callerId: String? = nil, calleeId: String? = nil) {
+        if let comparison, calleeId == nil || calleeId == comparison { self.comparison = nil; return }
         splits = closeCallSplit(splits: splits, callerId: callerId, calleeId: calleeId)
         persistSplits()
     }
 
     func sessionsRemoved(_ ids: Set<String>) {
+        if let comparison, ids.contains(comparison) { self.comparison = nil }
         let next = pruneCallSplits(splits: splits, removedIds: ids)
         if next != splits {
             splits = next
@@ -261,7 +270,7 @@ struct CallSplitPane: View {
     }
 
     private var calleeSession: Session? {
-        attached?.workbench.selected ?? main.list.sessions.first { $0.id == calleeId }
+        (attached?.calleeId == calleeId ? attached?.workbench.selected : nil) ?? main.list.sessions.first { $0.id == calleeId }
     }
 
     private var calleeMember: AgentMember? {
@@ -275,14 +284,14 @@ struct CallSplitPane: View {
             Group {
                 if failed {
                     VStack(spacing: Space.sm) {
-                        Text("无法打开被调用会话")
+                        Text("无法打开会话")
                             .font(RiffetFont.label)
                             .foregroundStyle(palette.fg3)
-                        Button("关闭调用分屏") { main.callSplit.closeManually(calleeId: calleeId) }
+                        Button("关闭分栏") { main.callSplit.closeManually(calleeId: calleeId) }
                             .buttonStyle(ChipButtonStyle())
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let attached, let session = attached.workbench.selected {
+                } else if let attached, attached.calleeId == calleeId, let session = attached.workbench.selected {
                     ConversationView(workbench: attached.workbench, session: session)
                         .environment(\.workbenchScope, attached.workbench)
                 } else {
@@ -332,6 +341,7 @@ struct CallSplitPane: View {
             .accessibilityLabel("切换完整会话")
 
             Button {
+                main.callSplit.closeManually(calleeId: calleeId)
                 WindowRouter.shared.openConversation(calleeId)
             } label: {
                 Image(icon: "macwindow.badge.plus")
@@ -346,8 +356,8 @@ struct CallSplitPane: View {
                 Image(icon: "xmark")
             }
             .buttonStyle(IconButtonStyle(size: CustomChrome.control(style)))
-            .tip("关闭调用分屏")
-            .accessibilityLabel("关闭调用分屏")
+            .tip("关闭分栏")
+            .accessibilityLabel("关闭分栏")
         }
         .padding(.horizontal, Space.md)
         .frame(height: style.layout.header)
@@ -394,7 +404,7 @@ struct CallSplitPane: View {
             listStore: main.store
         )
         attached = Attached(window: window, workbench: sub, calleeId: calleeId)
-        let opened = await sub.openReading(sessionId: calleeId)
+        let opened = await sub.openReading(sessionId: calleeId, registerWindow: false)
         if !Task.isCancelled { failed = !opened }
     }
 
@@ -436,8 +446,8 @@ struct CallSplitNarrowBar: View {
                 Image(icon: "xmark").font(RiffetFont.footnote)
             }
             .buttonStyle(IconButtonStyle(size: RiffetTextSize.xl.size))
-            .tip("关闭调用分屏")
-            .accessibilityLabel("关闭调用分屏")
+            .tip("关闭分栏")
+            .accessibilityLabel("关闭分栏")
         }
         .padding(.horizontal, Space.md)
         .frame(height: Space.xxl)

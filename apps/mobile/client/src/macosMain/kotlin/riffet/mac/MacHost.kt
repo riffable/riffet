@@ -277,7 +277,7 @@ class MacHost(private val secrets: SecretStore) {
         val next = RiffetConnection(
             ServerTokenStore(secrets, url),
             config = RiffetClientConfig(
-                features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", AgentIds.PLUGIN_AGENTS_FEATURE),
+                features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
                 pluginCapabilities = PluginCapabilities.MACOS,
             ),
         )

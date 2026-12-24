@@ -18,6 +18,7 @@ struct ConversationView: View {
     @State private var catalogError: String?
     @State private var catalogLoading = false
     @State private var slash: NativeSlashCatalog?
+    @State private var threshold: CompactThreshold?
     @State private var orchestrator = SessionOrchestrator()
     @State private var autoOpenSpent = false
     @State private var autoOpenTask: Task<Void, Never>?
@@ -31,7 +32,7 @@ struct ConversationView: View {
     @State private var expandedDockPanel: ExpandedDockPanel?
     @State private var dockOverlayBoundary = DockOverlayBoundary()
     @State private var roomSession = RoomSessionController()
-    @State private var workflowSession = WorkflowSessionController()
+    private var workflowSession: WorkflowSessionController { workbench.workflowSession }
 
     private enum ExpandedDockPanel: Equatable {
         case workflow
@@ -72,7 +73,7 @@ struct ConversationView: View {
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
     private func sendEnabled(_ state: ConversationState) -> Bool {
-        !providerMissing && (catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live)
+        !providerMissing && (!workbench.isRemoteSession(session) || workbench.isObjectServerAvailable(session.id)) && (catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live)
     }
 
     private var defaultSendSteers: Bool {
@@ -136,6 +137,12 @@ struct ConversationView: View {
             }
         }
         .sessionOrchestration(orchestrator, workbench: workbench, session: session)
+        .sheet(isPresented: Bindable(workflowSession).showingWorkflows) {
+            SessionWorkflows(workbench: workbench, session: session)
+        }
+        .sheet(item: $threshold) { target in
+            CompactThresholdSheet(workbench: workbench, target: target)
+        }
         .onDisappear {
             composer.flushDraft()
             roomSession.stop()
@@ -145,6 +152,11 @@ struct ConversationView: View {
             if covered { composer.flushDraft() } else { autoOpen(state.autoOpenAttention, state: state) }
         }
         // Again once the connection is live: a load attempted before the server answered found nothing.
+        .task(id: "\(catalogKey)|\(workbench.serverOf(session.projectId))|\(workbench.isObjectServerAvailable(session.projectId))") {
+            if workbench.isRemoteSession(session), workbench.isObjectServerAvailable(session.projectId) {
+                await workbench.loadAgents(for: session.projectId)
+            }
+        }
         .task(id: catalogKey) {
             await loadCatalog(reload: false)
         }
@@ -171,6 +183,7 @@ struct ConversationView: View {
         // Each write re-renders the page, so only what differs is written; the `/` menu already read
         // for the new conversation shows at once instead of disappearing until it is read again.
         .onChange(of: session.id) { _, _ in
+            threshold = nil
             if composer.notice != nil { composer.notice = nil }
             autoOpenTask?.cancel()
             if autoOpenSpent { autoOpenSpent = false }
@@ -430,7 +443,7 @@ struct ConversationView: View {
                         }
                     },
                     onOpenWebEditor: WebHandoff.isAvailable(workbench) ? {
-                        WebHandoff.open(.workflows, in: workbench)
+                        WebHandoff.open(.workflows, for: session, in: workbench)
                     } : nil
                 )
                 .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.workflowTrigger).allowsHitTesting(false))
@@ -576,7 +589,7 @@ struct ConversationView: View {
                     if live, canOpenRequiredSettings(state) {
                         Button("在 Web 中打开") {
                             guard canOpenRequiredSettings(self.state) else { return }
-                            WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), in: workbench)
+                            WebHandoff.open(.settings(section: self.state.requiredAction?.target == "provider" ? "providers" : "backends"), for: session, in: workbench)
                         }.buttonStyle(ChipButtonStyle())
                     } else if live && canOpenRequiredTerminal(state) {
                         Button("打开终端") {
@@ -623,7 +636,7 @@ struct ConversationView: View {
     private func composerView(_ state: ConversationState, fullscreen: Binding<Bool>?) -> some View {
         ComposerView(
             model: composer,
-            placeholder: session.archivedAt != nil ? String(localized: "会话已归档") : quickChat ? String(localized: "发送消息…") : providerMissing ? String(localized: "提供商已移除，无法继续发送") : defaultSendSteers ? String(localized: "补充当前任务…") : workbench.working ? String(localized: "输入下一条消息…") : String(localized: "给 \(state.label) 发消息"),
+            placeholder: workbench.isRemoteSession(session) && !workbench.isObjectServerAvailable(session.id) ? String(localized: "服务器未连接") : session.archivedAt != nil ? String(localized: "会话已归档") : quickChat ? String(localized: "发送消息…") : providerMissing ? String(localized: "提供商已移除，无法继续发送") : defaultSendSteers ? String(localized: "补充当前任务…") : workbench.working ? String(localized: "输入下一条消息…") : String(localized: "给 \(state.label) 发消息"),
             working: workbench.working,
             // Background tasks live in the toolbar; the composer still offers the global stop action.
             background: workbench.backgroundSubagents,
@@ -639,7 +652,9 @@ struct ConversationView: View {
                 SessionControls(workbench: workbench, session: session, catalog: catalog)
             }
         } trailing: {
-            SessionModelControls(workbench: workbench, session: session, catalog: catalog, quickChat: quickChat, loading: catalogLoading && catalog?.models.isEmpty != false, refresh: { await loadCatalog(reload: true) })
+            SessionModelControls(workbench: workbench, session: session, catalog: catalog, quickChat: quickChat,
+                loading: catalogLoading && catalog?.models.isEmpty != false, refresh: { await loadCatalog(reload: true) },
+                threshold: thresholdAction)
         }
     }
 
@@ -659,7 +674,7 @@ struct ConversationView: View {
             references: quickChat ? [] : workbench.references(for: session.projectId),
             addReference: quickChat ? nil : { workbench.addReference(path: $0) },
             removeReference: quickChat ? nil : { workbench.removeReference($0) },
-            sessionCandidates: catalog?.capabilities.supportsSessionReferences == true ? workbench.list.sessions : [],
+            sessionCandidates: catalog?.capabilities.supportsSessionReferences == true ? workbench.referenceSessions(for: session.projectId) : [],
             sessionProjects: workbench.list.projects,
             currentSessionId: session.id,
             projectId: session.projectId,
@@ -808,7 +823,8 @@ struct ConversationView: View {
     }
 
     private var catalogStatus: CatalogStatus? {
-        if let catalogError, !providerMissing { return .failed(catalogError) }
+        guard !providerMissing else { return nil }
+        if let catalogError { return .failed(catalogError) }
         if let catalog, catalog.capabilities.supportsModelSelection, catalog.models.isEmpty { return .empty }
         return nil
     }
@@ -848,7 +864,7 @@ struct ConversationView: View {
                 .transition(ComposerMotion.insert)
             }
         }
-        .id("\(feedbackScope)|catalog")
+        .id("\(feedbackScope)|catalog|\(session.agentID)|\(session.backendProfileId ?? "")")
     }
 
     // MARK: Terminal
@@ -903,7 +919,7 @@ struct ConversationView: View {
 
     private func canOpenRequiredSettings(_ state: ConversationState) -> Bool {
         guard let target = state.requiredAction?.target, target == "settings" || target == "provider" else { return false }
-        return !workbench.isRemoteSession(session) && WebHandoff.isAvailable(workbench)
+        return WebHandoff.isAvailable(workbench)
     }
 
     private func canOpenRequiredTerminal(_ state: ConversationState) -> Bool {
@@ -951,6 +967,7 @@ struct ConversationView: View {
         guard !Task.isCancelled else { return }
         let request = RequestContext { catalogKey }
         // A catalog already on screen is refreshed quietly; only a missing one shows as loading.
+        if catalogError != nil { catalogError = nil }
         let shows = reload || catalog == nil
         if shows != catalogLoading { catalogLoading = shows }
         // Only the load for the current context owns its loading and error state.
@@ -958,10 +975,9 @@ struct ConversationView: View {
             if shows, request.isCurrent, isCurrentSession, catalogLoading { catalogLoading = false }
         }
         do {
-            _ = try await workbench.catalogs.loadCatalog(session.agentID, profileId: session.backendProfileId, projectId: session.projectId, reload: reload)
-            await workbench.catalogs.loadSessionCatalog(for: session)
-            guard request.isCurrent, isCurrentSession else { return }
-            catalogError = nil
+            try await workbench.catalogs.loadSessionCatalog(for: session)
+        } catch is CancellationError {
+            return
         } catch {
             guard request.isCurrent, isCurrentSession else { return }
             catalogError = error.riffetMessage
@@ -971,12 +987,12 @@ struct ConversationView: View {
     /// Schedules the draft as a later turn of this conversation; the draft is cleared once the server has it.
     private func sendLater(_ date: Date) async {
         let composer = composer
-        guard composer.canSend, !composer.schedulingLater, composer.submissionRoute(slash, capabilities: catalog?.capabilities) != .reject else { return }
+        guard isCurrentSession, workbench.isObjectServerAvailable(session.id), composer.canSend, !composer.schedulingLater, composer.submissionRoute(slash, capabilities: catalog?.capabilities) != .reject else { return }
         composer.schedulingLater = true
         defer { composer.schedulingLater = false }
         let submission = composer.submission()
         do {
-            try await workbench.sendLater(submission.text, attachments: submission.attachments, at: date, id: UUID().uuidString)
+            try await workbench.sendLater(submission.text, attachments: submission.attachments, at: date, id: composer.scheduleID(for: submission, at: date, references: workbench.references))
             composer.clear(sent: submission)
             composer.flushDraft()
             workbench.pageModels.tasks.reload()
@@ -985,12 +1001,24 @@ struct ConversationView: View {
         }
     }
 
+    private var thresholdAction: (() -> Void)? {
+        guard !quickChat, session.archivedAt == nil, workbench.isObjectServerAvailable(session.id),
+              let target = CompactThreshold(session: session, catalog: slash) else { return nil }
+        return { threshold = target }
+    }
+
     private func send(interrupt: Bool, state: ConversationState, enqueue: Bool = false) async {
         // This conversation's composer, even if the page has moved on by the time the send returns.
         let composer = composer
         guard isCurrentSession, composer.canSend, sendEnabled(state) else { return }
         let submission = composer.submission()
         let text = submission.text
+        if let target = CompactThreshold(session: session, catalog: slash), submission.attachments.isEmpty,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/" + target.name.lowercased() {
+            threshold = target
+            composer.clear(sent: submission)
+            return
+        }
         let startsNewTopic = text.trimmingCharacters(in: .whitespacesAndNewlines) == "/new" && supportsNewTopic
         let destination: SlashSubmission = startsNewTopic ? .conversation : composer.submissionRoute(slash, capabilities: catalog?.capabilities)
         guard destination != .reject else { return }
@@ -1501,7 +1529,12 @@ struct ComposerDocks: View {
                         }
                         if showEdit {
                         Button {
-                            Task { if let draft = await workbench.takeBack(run) { composer.restore(draft) } }
+                            Task {
+                                if let draft = await workbench.takeBack(run) {
+                                    composer.restore(draft, merging: true)
+                                    composer.flushDraft()
+                                }
+                            }
                         } label: { Image(icon: "pencil.line").font(.riffet(size: S(12))) }
                             .buttonStyle(IconButtonStyle(size: 26))
                             .tip("移回输入框编辑")

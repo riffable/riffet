@@ -62,12 +62,7 @@ struct PluginsPage: View {
         } actions: {
             PageMenuButton(symbol: (browsing ? store.marketSource : store.filter) == "all" ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill", help: String(localized: "筛选"), build: filterMenu)
                 .disabled(store.busy || store.dirty || (browsing && !store.multipleSources))
-            if browsing {
-                PageActionButton(title: String(localized: "插件源"), symbol: "square.stack.3d.up") { managingSources = true }
-                    .disabled(store.marketList == nil)
-            }
             PageMenuButton(symbol: "ellipsis", help: String(localized: "更多"), build: moreMenu)
-                .disabled(store.busy || store.dirty || !store.connected)
             PageActionButton(title: String(localized: "安装"), symbol: "plus") {
                 if store.dirty { installing = true } else { Task { await store.choosePackage() } }
             }
@@ -367,6 +362,14 @@ struct PluginsPage: View {
 
     private func moreMenu() -> NSMenu {
         let menu = NSMenu()
+        menu.autoenablesItems = false
+        let ready = store.connected && !store.busy && !store.dirty
+        let sources = MenuAction.item(String(localized: "管理插件源…"), symbol: "square.stack.3d.up") { managingSources = true }
+        sources.isEnabled = ready && store.marketList != nil
+        menu.addItem(sources)
+        WorkbenchPage.plugins.addWebAction(to: menu, in: workbench)
+        menu.addItem(.separator())
+        let start = menu.items.count
         menu.addItem(MenuAction.item(String(localized: "检查更新"), symbol: "arrow.down.circle") {
             if !browsing { store.filter = "updates" }
             Task { await store.loadMarket(refresh: true) }
@@ -376,10 +379,11 @@ struct PluginsPage: View {
         })
         menu.addItem(.separator())
         if store.recovery {
-            menu.addItem(MenuAction.item(String(localized: "恢复原启用策略")) { Task { await store.setRecovery(false) } })
+            menu.addItem(MenuAction.item(String(localized: "恢复原启用策略"), symbol: "play") { Task { await store.setRecovery(false) } })
         } else {
-            menu.addItem(MenuAction.item(String(localized: "暂停所有外部插件")) { recoveryConfirm = true })
+            menu.addItem(MenuAction.item(String(localized: "暂停所有外部插件"), symbol: "pause") { recoveryConfirm = true })
         }
+        for item in menu.items.dropFirst(start) where !item.isSeparatorItem { item.isEnabled = ready }
         return menu
     }
 
@@ -612,7 +616,10 @@ struct PluginsPage: View {
                 ForEach(views, id: \.id) { view in
                     HStack {
                         Text(localizedText(view.title, fallback: view.id)); Spacer()
-                        if view.locations.contains("sidebar") {
+                        if view.locations.contains("main") && view.clients.contains("web") {
+                            WebHandoffButton(page: .mainView(id: view.id), workbench: workbench)
+                                .disabled(!item.enabled || item.stopping != nil || item.rejected)
+                        } else if view.locations.contains("sidebar") {
                             Button("打开") { workbench.page = nil; workbench.showInspector(InspectorTab(rawValue: view.id)) }.buttonStyle(SolidButtonStyle(kind: .secondary))
                                 .disabled(!item.enabled || item.stopping != nil || workbench.currentProject == nil || !workbench.inspectorViews.contains { $0.id == view.id })
                         }

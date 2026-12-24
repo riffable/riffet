@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import riffet.contracts.LINK_BUDGET_SEARCH_WAIT_MS
 import riffet.contracts.NativeBackendCatalogEntry
 import riffet.contracts.NativeBackendId
 import riffet.contracts.NativeInteraction
@@ -25,6 +26,7 @@ import riffet.contracts.RiffetJson
 import riffet.contracts.Run
 import riffet.contracts.Session
 import riffet.contracts.SessionListDelta
+import riffet.contracts.SessionWorkItemResult
 import riffet.contracts.TerminalInfo
 
 // RiffetApi endpoints — sessions: the list, the native conversation stream and transcript, runs, interactions and per-session config. Transport and auth rules: see RiffetApi.kt.
@@ -78,6 +80,10 @@ internal suspend fun RiffetApi.createSessionReceipt(body: NativeSessionCreateInp
 suspend fun RiffetApi.updateSession(id: String, body: SessionUpdate): Session =
     patch("/api/sessions/${id.enc()}", wireBody(body)).decode()
 
+/** Converts the session, or returns its existing task on retry. */
+internal suspend fun RiffetApi.convertSessionToWorkItem(id: String): SessionWorkItemResult =
+    post("/api/sessions/${id.enc()}/work-item", buildJsonObject { put("workItemId", "new") }).decode()
+
 /** The conversation was shown in the foreground up to [activityAt]; the server keeps the latest such time and answers with the session. */
 @Throws(Exception::class)
 suspend fun RiffetApi.markSessionSeen(id: String, activityAt: String): Session =
@@ -87,6 +93,23 @@ suspend fun RiffetApi.markSessionSeen(id: String, activityAt: String): Session =
 @Throws(Exception::class)
 suspend fun RiffetApi.markAllSessionsSeen() {
     post("/api/sessions/seen", buildJsonObject { put("all", true) }).discard()
+}
+
+@Serializable
+private data class SeenSessionsReceipt(val sessionIds: List<String>)
+
+/** A null list marks every session visible on the target server. */
+internal suspend fun RiffetApi.markSessionsSeen(sessionIds: List<String>?): Set<String> {
+    suspend fun mark(body: JsonObject): List<String> =
+        post("/api/sessions/seen", body).decode<SeenSessionsReceipt>().sessionIds
+
+    if (sessionIds == null) return mark(buildJsonObject { put("all", true) }).toSet()
+    return buildSet {
+        // The endpoint accepts at most 5,000 explicit ids per request.
+        for (batch in sessionIds.chunked(5_000)) {
+            addAll(mark(buildJsonObject { put("sessionIds", wireBody(batch)) }))
+        }
+    }
 }
 
 /** `session-delete-v1`: what deleting [id] would remove; a deleted id answers 410 `SESSION_DELETED`. */
@@ -302,7 +325,7 @@ suspend fun RiffetApi.searchMessages(query: String, limit: Int = 50, sessionId: 
         add("q" to query)
         add("limit" to limit.toString())
         if (sessionId != null) add("sessionId" to sessionId)
-    }).decode()
+    }, timeoutMillis = if (targetServerId != null) LINK_BUDGET_SEARCH_WAIT_MS.toLong() else null).decode()
 
 /** Warms a CLI for [body]'s project so the first message starts faster; the server may skip it. */
 @Throws(Exception::class)

@@ -270,7 +270,7 @@ msgstr "No such automation"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.AUXILIARY_MODEL_FAILED"
-msgstr "{message}"
+msgstr "The auxiliary model request failed. Check the auxiliary model settings."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/settings.json
@@ -2359,6 +2359,11 @@ msgstr "A parent task can have at most 8 open sub-tasks; wait for some to finish
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
+msgid "error.LINK_ABORTED"
+msgstr "The request was canceled."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/links.json
 msgid "error.LINK_ADDRESS_REQUIRED"
 msgstr "The link string has no address to reach; use riffet link ssh instead"
 
@@ -2400,7 +2405,7 @@ msgstr "The link string has expired or was already used; create a new one"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
 msgid "error.LINK_FAILED"
-msgstr "{message}"
+msgstr "The linked server did not respond."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/links.json
@@ -2890,7 +2895,7 @@ msgstr "Choose a provider and model again."
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.NATIVE_MODEL_PROBE_FAILED"
-msgstr "{message}"
+msgstr "Could not load the model list. Check the provider settings."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
@@ -4795,7 +4800,7 @@ msgstr "The theme library couldn't be saved; check disk space and permissions"
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json
 msgid "error.TITLE_MODEL_FAILED"
-msgstr "{message}"
+msgstr "Could not generate a title. Check the title model settings."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/sessions.json

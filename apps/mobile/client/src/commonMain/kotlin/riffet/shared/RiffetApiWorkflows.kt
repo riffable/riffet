@@ -1,8 +1,13 @@
 package riffet.shared
 
+import kotlinx.serialization.Serializable
+import riffet.contracts.GitDeliveryPreview
+import riffet.contracts.GitDeliveryPreviewFileRequest
 import riffet.contracts.ProjectWorkflowsResponse
 import riffet.contracts.SessionWorkflowsResponse
 import riffet.contracts.WorkflowAction
+import riffet.contracts.WorkflowDeliveryDiff
+import riffet.contracts.WorkflowDeliveryList
 import riffet.contracts.WorkflowLibraryResponse
 import riffet.contracts.WorkflowMessage
 import riffet.contracts.WorkflowMessageSendRequest
@@ -68,6 +73,45 @@ suspend fun RiffetApi.sendWorkflowMessage(
 suspend fun RiffetApi.workflowWorktrees(projectId: String, runId: String): List<WorkflowWorktreeEntry> =
     get("/api/projects/${projectId.enc()}/workflows/runs/${runId.enc()}/worktrees")
         .decode<WorkflowWorktreesResponse>().worktrees
+
+private fun workflowDeliveryPath(projectId: String, runId: String, attemptId: String, versionId: String): String =
+    "/api/projects/${projectId.enc()}/workflows/runs/${runId.enc()}/worktrees/${attemptId.enc()}/deliveries/${versionId.enc()}"
+
+@Throws(Exception::class)
+suspend fun RiffetApi.workflowDelivery(
+    projectId: String, runId: String, attemptId: String, versionId: String, offset: Int = 0, baseVersionId: String? = null,
+): WorkflowDeliveryList =
+    get(
+        workflowDeliveryPath(projectId, runId, attemptId, versionId),
+        listOfNotNull("offset" to offset.toString(), baseVersionId?.let { "baseVersionId" to it }),
+    ).decode()
+
+@Throws(Exception::class)
+suspend fun RiffetApi.workflowDeliveryDiff(
+    projectId: String, runId: String, attemptId: String, versionId: String, path: String, baseVersionId: String? = null,
+): WorkflowDeliveryDiff =
+    get(
+        workflowDeliveryPath(projectId, runId, attemptId, versionId) + "/diff",
+        listOfNotNull("path" to path, baseVersionId?.let { "baseVersionId" to it }),
+    ).decode()
+
+@Serializable
+private data class MergePreviewRequest(
+    val strategy: String,
+    val commitPending: Boolean,
+    val file: GitDeliveryPreviewFileRequest? = null,
+)
+
+/** Computes a preview for the current delivery without applying it. */
+@Throws(Exception::class)
+suspend fun RiffetApi.workflowMergePreview(
+    projectId: String, runId: String, attemptId: String, versionId: String, strategy: String,
+    commitPending: Boolean, file: GitDeliveryPreviewFileRequest? = null,
+): GitDeliveryPreview =
+    post(
+        workflowDeliveryPath(projectId, runId, attemptId, versionId) + "/merge-preview",
+        wireBody(MergePreviewRequest(strategy, commitPending, file)),
+    ).decode()
 
 /** `POST /api/projects/:id/workflows/runs/:runId/worktrees/cleanup`: removes inactive shadow worktrees. */
 @Throws(Exception::class)

@@ -527,25 +527,6 @@ final class TranscriptCell: NSView, FragmentHost {
     }
 }
 
-/// A menu item that runs a closure.
-final class MenuAction: NSObject {
-    private let action: () -> Void
-
-    private init(_ action: @escaping () -> Void) { self.action = action }
-
-    static func item(_ title: String, symbol: String? = nil, _ action: @escaping () -> Void) -> NSMenuItem {
-        let target = MenuAction(action)
-        let item = NSMenuItem(title: title, action: #selector(invoke), keyEquivalent: "")
-        item.target = target
-        if let symbol { item.image = NSImage.icon(symbol, accessibilityDescription: nil) }
-        // The item holds its target weakly.
-        item.representedObject = target
-        return item
-    }
-
-    @objc private func invoke() { action() }
-}
-
 /// A row view that never draws selection.
 final class TranscriptRowView: NSTableRowView {
     override func drawSelection(in dirtyRect: NSRect) {}

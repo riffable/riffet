@@ -67,7 +67,7 @@ struct LaunchTargetPicker: View {
     var body: some View {
         if compact {
             NativeChipMenu(text: agentLabel, symbol: "sparkle") { agentEntries }
-                .task { if workbench.backends.isEmpty { await workbench.loadBackends() } }
+                .task(id: catalogKey) { await workbench.loadAgents(for: projectId) }
         } else {
             VStack(alignment: .leading, spacing: Space.sm) {
                 row("Agent") {
@@ -77,7 +77,7 @@ struct LaunchTargetPicker: View {
                 hint
             }
             .task(id: catalogKey) {
-                if workbench.backends.isEmpty { await workbench.loadBackends() }
+                await workbench.loadAgents(for: projectId)
                 await load(reload: false)
             }
         }
@@ -144,7 +144,7 @@ struct LaunchTargetPicker: View {
 
     private var agentLabel: String {
         guard let id = choice.agent else { return String(localized: "默认 Agent") }
-        return workbench.backends.first { $0.agent == id }?.label ?? backendLabel(id)
+        return workbench.agents(for: projectId).first { $0.agent == id }?.label ?? backendLabel(id)
     }
 
     private var agentEntries: [NativeMenuEntry] {
@@ -152,7 +152,7 @@ struct LaunchTargetPicker: View {
         if allowsDefault {
             entries.append(.item(String(localized: "默认 Agent"), subtitle: String(localized: "使用设置里的默认 Agent"), checked: choice.agent == nil) { choice = LaunchChoice() })
         }
-        for entry in workbench.backends.filter(\.isPickable) {
+        for entry in workbench.agents(for: projectId).filter(\.isPickable) {
             let id = entry.agent
             entries.append(.item(
                 entry.label,
@@ -235,7 +235,7 @@ struct LaunchTargetPicker: View {
 enum NativeMenuEntry {
     case header(String)
     case separator
-    case item(String, subtitle: String? = nil, symbol: String? = nil, checked: Bool = false, enabled: Bool = true, action: () -> Void)
+    case item(String, subtitle: String? = nil, symbol: String? = nil, status: MenuItemStatus? = nil, checked: Bool = false, enabled: Bool = true, action: () -> Void)
     /// A row that opens [entries] beside it.
     case submenu(String, symbol: String? = nil, entries: [NativeMenuEntry])
 }
@@ -254,10 +254,9 @@ extension MenuAnchor {
                     menu.addItem(.sectionHeader(title: title))
                 case .separator:
                     menu.addItem(.separator())
-                case .item(let title, let subtitle, let symbol, let checked, let enabled, let action):
-                    let item = MenuAction.item(title) { selected = action }
+                case .item(let title, let subtitle, let symbol, let status, let checked, let enabled, let action):
+                    let item = MenuAction.item(title, symbol: symbol, status: status) { selected = action }
                     item.subtitle = subtitle
-                    if let symbol { item.image = NSImage.icon(symbol, accessibilityDescription: nil) }
                     item.state = checked ? .on : .off
                     item.isEnabled = enabled
                     menu.addItem(item)

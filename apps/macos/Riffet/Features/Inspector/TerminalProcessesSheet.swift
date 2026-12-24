@@ -174,7 +174,7 @@ struct TerminalProcessesSheet: View {
                 .strokeBorder(palette.line, lineWidth: 1 / scale)
         )
 
-        if workbench.local, let url = URL(string: "http://127.0.0.1:\(entry.port)") {
+        if workbench.isOnThisMac(workbench.currentProjectId), workbench.host.api?.serverOf(objectId: terminalId) == nil, let url = URL(string: "http://127.0.0.1:\(entry.port)") {
             Button { NSWorkspace.shared.open(url) } label: { content }
                 .buttonStyle(.plain)
                 .tip(String(localized: "打开端口 \(entry.port)"))
