@@ -35,6 +35,58 @@ describe('detectDeviceAuthInText', () => {
     expect(detectDeviceAuthInText('trace 4110-9345 and 7092-4494')).toEqual([]);
   });
 
+  it('ignores hyphen-joined worktree paths and UUID fragments', () => {
+    const releaseNotes = [
+      'check:privacy：测试假 URL https://user@peer.test/ 被误报为邮箱（verify.yml 扫工作树）。',
+      '我已在独立 worktree /tmp/riffet-push-prep 启动修复。',
+    ].join('\n');
+    expect(detectDeviceAuthInText(releaseNotes)).toEqual([]);
+    expect(detectDeviceAuthInText(
+      '[claude-surface] {"session":"44e972ab-b3a4-474a-8654-a453d06f8b3d","op":"send"}',
+    )).toEqual([]);
+  });
+
+  it('does not turn unrelated URLs into verification pages', () => {
+    const found = detectDeviceAuthInText(
+      'device code: ABCD-EFGH\nsee https://user@peer.test/ and https://example.test/docs',
+    );
+    expect(found).toHaveLength(1);
+    expect(found[0]?.code).toBe('ABCD-EFGH');
+    expect(found[0]?.verificationUri).toBeUndefined();
+  });
+
+  it('accepts verification endpoints with query parameters', () => {
+    const found = detectDeviceAuthInText(
+      'Enter code ABCD-EFGH at https://login.example.test/device?user_code=ABCD-EFGH',
+    );
+    expect(found[0]?.verificationUri).toBe('https://login.example.test/device?user_code=ABCD-EFGH');
+  });
+
+  it('normalizes trailing punctuation before matching verification endpoints', () => {
+    const ascii = detectDeviceAuthInText('ABCD-EFGH\nhttps://login.example.test/device.');
+    expect(ascii[0]?.verificationUri).toBe('https://login.example.test/device');
+
+    const cjk = detectDeviceAuthInText(
+      'ABCD-EFGH\nhttps://login.example.test/device?user_code=ABCD-EFGH。',
+    );
+    expect(cjk[0]?.verificationUri).toBe('https://login.example.test/device?user_code=ABCD-EFGH');
+  });
+
+  it('accepts scheme-less device URLs and device-labeled hosts', () => {
+    const bare = detectDeviceAuthInText('ABCD-EFGH\ngithub.com/login/device');
+    expect(bare[0]?.verificationUri).toBe('https://github.com/login/device');
+
+    const sso = detectDeviceAuthInText(
+      'Then enter the code: ABCD-EFGH\nhttps://device.sso.us-east-1.amazonaws.com/',
+    );
+    expect(sso[0]?.verificationUri).toBe('https://device.sso.us-east-1.amazonaws.com/');
+
+    const hyphenated = detectDeviceAuthInText(
+      'Enter code ABCD-EFGH at https://login.example.test/verification-code',
+    );
+    expect(hyphenated[0]?.verificationUri).toBe('https://login.example.test/verification-code');
+  });
+
   it('ignores the Riffet handoff OSC URL payload', () => {
     const osc = '\x1b]7777;riffet-open;https://github.com/login/device\x07';
     // The OSC itself carries no code; even with the device URL it must not invent one.

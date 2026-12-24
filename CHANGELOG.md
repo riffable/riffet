@@ -36,6 +36,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Terminal device-code detection no longer mistakes hyphenated paths, UUID fragments, verification-related filenames, or unrelated test URLs for an OAuth authorization page.
 - In the web sidebar, the icons for showing and hiding older sessions now line up with member avatars, and their labels line up with session titles.
 - Selecting one server keeps other servers’ sessions out of the sidebar and scopes search and new sessions to that server. Open tabs and drafts stay in place.
 - Feishu group replies now mention the sender in the footer by default. You can turn this off in the bot’s card settings. Agents can tag up to five participants in the body of a reply. If the sender is tagged there, the footer skips the duplicate.

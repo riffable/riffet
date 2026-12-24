@@ -18,7 +18,7 @@ export interface DeviceAuthCandidate {
   provider?: 'github' | 'microsoft' | 'google' | 'generic';
 }
 
-const CODE_RE = /(?<![A-Z0-9])([A-Z0-9]{4}-[A-Z0-9]{4})(?![A-Z0-9])/gi;
+const CODE_RE = /(?<![A-Z0-9_-])([A-Z0-9]{4}-[A-Z0-9]{4})(?![A-Z0-9_-])/gi;
 
 // Strong device-flow wording in English and Chinese. A code needs one of these
 // (or a verification URL) within the nearby window to be considered.
@@ -27,6 +27,9 @@ const CONTEXT_RE =
 
 const URL_RE = /https?:\/\/[^\s"'<>()\[\]]+/gi;
 const BARE_HOST_RE = /\b(github\.com|microsoft\.com|microsoftonline\.com|accounts\.google\.com)\b\/[^\s"'<>()\[\]]*/gi;
+const URL_TRAILING_PUNCT_RE = /[.,;:。，；：、!?]+$/;
+const DEVICE_SEGMENT_RE = /^(?:device(?:[-_]?(?:code|auth))?|devicelogin|verification(?:[-_]?code)?|verify(?:[-_]?code)?)$/i;
+const DEVICE_HOST_LABEL_RE = /^(?:device(?:[-_].*)?|devicelogin|verify(?:[-_].*)?|verification(?:[-_].*)?)$/i;
 
 const WINDOW_BEFORE = 240;
 const WINDOW_AFTER = 200;
@@ -57,21 +60,43 @@ function detectProvider(text: string, uri?: string): DeviceAuthCandidate['provid
   return 'generic';
 }
 
-function pickVerificationUri(window: string, provider: DeviceAuthCandidate['provider']): string | undefined {
-  const urls = window.match(URL_RE) ?? [];
-  const deviceUrl = urls.find(u => /\/device|devicecode|verif|oauth\/(?:authorize|device)|user_code/i.test(u));
-  if (deviceUrl) return deviceUrl.replace(/[.,;:]+$/, '');
-  const anyUrl = urls[0];
-  if (anyUrl) return anyUrl.replace(/[.,;:]+$/, '');
-  // gh prints "open github.com in your browser" without the /login/device path.
-  const bare = window.match(BARE_HOST_RE)?.[0];
-  if (bare) {
-    if (/^github\.com/i.test(bare)) return 'https://github.com/login/device';
-    if (/microsoft|microsoftonline/i.test(bare)) return 'https://microsoft.com/devicelogin';
-    return `https://${bare.replace(/^\/\//, '')}`;
+function parseHttpUrl(raw: string): URL | undefined {
+  try {
+    const url = new URL(raw.replace(URL_TRAILING_PUNCT_RE, ''));
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : undefined;
+  } catch {
+    return undefined;
   }
+}
+
+function extractVerificationUrls(window: string): string[] {
+  const schemeUrls = (window.match(URL_RE) ?? [])
+    .map(url => url.replace(URL_TRAILING_PUNCT_RE, ''));
+  const bareUrls = (window.match(BARE_HOST_RE) ?? [])
+    .map(url => `https://${url.replace(URL_TRAILING_PUNCT_RE, '')}`);
+  return [...schemeUrls, ...bareUrls];
+}
+
+/**
+ * Only actual verification endpoints count. A filename such as `verify.yml`,
+ * a test URL with userinfo, or an unrelated documentation link must not.
+ */
+function isVerificationUrl(raw: string): boolean {
+  const url = parseHttpUrl(raw);
+  if (!url || url.username || url.password) return false;
+  const segments = url.pathname.split('/').filter(Boolean);
+  if (segments.some(segment => DEVICE_SEGMENT_RE.test(segment))) return true;
+  if (url.hostname.split('.').some(label => DEVICE_HOST_LABEL_RE.test(label))) return true;
+  return /[?&](?:user_code|device_code)=/i.test(url.search);
+}
+
+function pickVerificationUri(window: string, provider: DeviceAuthCandidate['provider']): string | undefined {
+  const deviceUrl = extractVerificationUrls(window).find(isVerificationUrl);
+  if (deviceUrl) return deviceUrl;
+  // gh prints "open github.com in your browser" without the /login/device path.
   if (provider === 'github') return 'https://github.com/login/device';
   if (provider === 'microsoft') return 'https://microsoft.com/devicelogin';
+  if (provider === 'google') return 'https://accounts.google.com/device';
   return undefined;
 }
 
@@ -92,7 +117,7 @@ export function detectDeviceAuthInText(text: string): DeviceAuthCandidate[] {
     const end = Math.min(clean.length, match.index + match[0].length + WINDOW_AFTER);
     const window = clean.slice(start, end);
     const hasContext = CONTEXT_RE.test(window);
-    const hasDeviceUrl = /\/device|devicecode|verif|user_code/i.test(window);
+    const hasDeviceUrl = extractVerificationUrls(window).some(isVerificationUrl);
     if (!hasContext && !hasDeviceUrl) continue;
     seen.add(code);
     const provider = detectProvider(window);
