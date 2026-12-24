@@ -12,7 +12,7 @@ import { isRecord, pixelEdge, records, str } from './values.js';
 /** Sync rows retain the server's folded turn identity; source Run ids are provenance, not grouping. */
 export type TimelineItem = { turn?: string } & (
   | {
-      kind: 'user'; key: string; text: string; event: ProjectedEvent; attachments: UserAttachment[]; references?: CapturedSessionReference[]; run?: Run;
+      kind: 'user'; key: string; text: string; senderName?: string; event: ProjectedEvent; attachments: UserAttachment[]; references?: CapturedSessionReference[]; run?: Run;
       /** A loaded status row owns this failure. Client-only; the Run retains its outcome. */
       failureShown?: boolean;
     }

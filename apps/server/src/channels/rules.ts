@@ -7,12 +7,12 @@ import type { ChannelSharedState } from './shared.js';
 
 /*
  * Rules of a bot or a chat (docs/design/channels.md「承接与规则」): reading a patch, checking what it
- * names, and the one-bot-per-group limit on triggers that do not need an @.
+ * names, and the one-bot-per-group limit on triggers that cover the whole group without an @.
  */
 
 const MAX_ID_LEN = 200;
 
-const CARD_FIELDS = ['header', 'process', 'stopButton'] as const;
+const CARD_FIELDS = ['header', 'process', 'stopButton', 'mentionOnComplete'] as const;
 const FOOTER_FIELDS = ['model', 'changes', 'context', 'elapsed'] as const;
 
 export function validCard(value: unknown): CardPatch {
@@ -158,13 +158,14 @@ export class ChannelRuleChecks {
     try { return this.state.deps.store.originChain(projectId).some(id => projectIds.includes(id)); } catch { return false; }
   }
 
-  /** In one group, at most one of this server's bots takes messages without an @. Checks the group chats of `account`, or just `chatId` of it. */
+  /** In one group, at most one of this server's bots takes chat-wide messages without an @. */
   assertTriggerFree(account: StoredAccount, candidate: { account?: StoredAccount; chat?: ChannelChat }, only?: string): void {
     const accounts = this.state.bindings.accounts().map(item => item.id === candidate.account?.id ? candidate.account : item);
     const chats = this.state.bindings.chats().map(item => item.key === candidate.chat?.key ? candidate.chat : item);
     const open = (item: ChannelChat): boolean => {
       const owner = accounts.find(entry => entry.id === item.account);
-      const trigger = owner ? effectiveRules(owner, item).trigger : 'topic';
+      if (!owner) return false;
+      const trigger = effectiveRules(owner, item).trigger;
       return trigger === 'ambient' || trigger === 'all';
     };
     for (const chat of chats) {

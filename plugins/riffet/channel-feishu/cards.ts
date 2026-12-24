@@ -9,6 +9,7 @@
 import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnSubagent, TurnView } from '@riffet/plugin-api';
 import { renderMarkdown, type AnswerMedia, type CardElement, type TableMode } from './markdown.js';
 import { HERO, SUB, STRONG, buttonRow, callbackValue, card as kitCard, commandGroup, md, note, oneLine, plain, safe, select, selectBlock, simpleCard, surface, type Card, type CallbackValue } from './kit.js';
+import { escapeMentionMarkup, mentionIds } from './mentions.js';
 
 export { callbackValue, type Card, type CallbackValue };
 
@@ -105,11 +106,18 @@ export function answerElements(answer: string, mode: AnswerMode, media?: AnswerM
 
 const RUNNING = new Set<TurnView['status']>(['queued', 'running', 'waiting']);
 const WAITING_TEXT: Partial<Record<TurnView['status'], string>> = { queued: '排队中', waiting: '等待确认' };
+export const isLiveTurn = (view: TurnView): boolean => RUNNING.has(view.status);
 
 function promptBlock(view: TurnView): CardElement[] {
   if (view.source !== 'other-client' || !view.prompt?.trim()) return [];
-  const quoted = view.prompt.trim().slice(0, 500).replace(/<(\/?)font/gi, '＜$1font').split('\n').map(line => `> ${line}`).join('\n');
+  const quoted = escapeMentionMarkup(view.prompt.trim().slice(0, 500)).replace(/<(\/?)font/gi, '＜$1font').split('\n').map(line => `> ${line}`).join('\n');
   return [{ tag: 'markdown', content: `<font color='grey'>来自其他端</font>\n${quoted}` }];
+}
+
+/** A dedicated Markdown element keeps the official Feishu tags outside the answer renderer. */
+function mentionLine(userIds?: readonly string[]): CardElement[] {
+  const ids = mentionIds(userIds);
+  return ids.length ? [md(ids.map(id => `<at id=${id}></at>`).join(' '))] : [];
 }
 
 const greyText = (text: string, align?: 'right'): CardElement => ({
@@ -123,7 +131,7 @@ function formatContext(footer: TurnView['footer']): string | undefined {
     const text = `${formatTokens(footer.context.used)}/${formatTokens(footer.context.size)}${pct >= 50 ? ` (${pct}%)` : ''}`;
     return `<font color='${color}'>${text}</font>`;
   }
-  if (footer.contextPercent !== undefined) {
+  if (footer.contextPercent !== undefined && footer.contextPercent > 0) {
     const pct = Math.min(100, Math.max(0, Math.round(footer.contextPercent)));
     const color = pct >= 95 ? 'red' : pct >= 80 ? 'orange' : 'grey';
     return `<font color='${color}'>上下文 ${pct}%</font>`;
@@ -257,8 +265,18 @@ function subagentsPanel(view: TurnView, mode: AnswerMode): CardElement | undefin
   return byteLength(panel) <= MAX_SUBAGENT_PANEL_BYTES ? panel : undefined;
 }
 
+export function turnStatusText(view: TurnView): string | undefined {
+  const reason = view.error?.trim();
+  switch (view.status) {
+    case 'failed': return reason ? `失败：${reason}` : '失败';
+    case 'cancelled': return reason ? `已取消：${reason}` : '已取消';
+    case 'interrupted': return reason || '已中断';
+    default: return undefined;
+  }
+}
+
 function trailingElements(view: TurnView, hasContent: boolean, mode: AnswerMode): CardElement[] {
-  if (RUNNING.has(view.status)) {
+  if (isLiveTurn(view)) {
     const columns: CardElement[] = [{
       tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center',
       elements: [{ tag: 'button', text: plain(WAITING_TEXT[view.status] ?? '处理中'), type: 'text', disabled: true, icon: ICON_LOADING }],
@@ -271,9 +289,10 @@ function trailingElements(view: TurnView, hasContent: boolean, mode: AnswerMode)
     }
     return [{ tag: 'hr' }, { tag: 'column_set', flex_mode: 'none', horizontal_spacing: 'small', columns }];
   }
-  const status = view.status === 'failed'
-    ? [{ tag: 'markdown', content: `<font color='red'>${oneLine(view.error ? `失败：${view.error}` : '失败', 300)}</font>` }]
-    : view.status === 'completed' ? [] : [grey('已中断')];
+  const statusText = turnStatusText(view);
+  const status = statusText ? [view.status === 'failed'
+    ? md(`<font color='red'>${oneLine(statusText, 300)}</font>`)
+    : grey(oneLine(statusText, 300))] : [];
   const panel = subagentsPanel(view, mode);
   const footer = footerElement(view);
   const tail = [...status, ...(footer ? [footer] : [])];
@@ -284,7 +303,8 @@ function trailingElements(view: TurnView, hasContent: boolean, mode: AnswerMode)
 const headerOf = (view: TurnView) => view.card.header ? { title: oneLine(view.title, 60) || 'Riffet' } : undefined;
 
 export function turnCard(view: TurnView, mode: AnswerMode = 'native', answerOverride?: string): Card {
-  const content = [...promptBlock(view), ...answerElements(answerOverride ?? view.answer, mode)];
+  const mentions = isLiveTurn(view) ? [] : mentionLine(view.mentionUserIds);
+  const content = [...mentions, ...promptBlock(view), ...answerElements(answerOverride ?? view.answer, mode)];
   return card([...content, ...trailingElements(view, content.length > 0, mode)], headerOf(view));
 }
 
@@ -361,7 +381,7 @@ function splitTable(element: CardElement, maxBytes: number): CardElement[] {
  * last one the footer; the caller sends the first by editing the original message and the rest as replies.
  */
 export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: AnswerMedia): Card[] {
-  const lead = promptBlock(view);
+  const lead = [...mentionLine(view.mentionUserIds), ...promptBlock(view)];
   const trail = trailingElements(view, lead.length > 0 || view.answer.trim().length > 0, mode);
   const header = headerOf(view);
   const answer = answerElements(view.answer, mode, media).flatMap(element =>
@@ -385,7 +405,7 @@ export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: 
 
 /** A card that says the content could not be shown, keeping the controls and footer. */
 export function placeholderCard(view: TurnView): Card {
-  return turnCard(view, 'single', '无法显示此内容');
+  return turnCard({ ...view, title: '', prompt: undefined, error: undefined }, 'single', '无法显示此内容');
 }
 
 // ── Notices ──
@@ -401,7 +421,7 @@ const CLOSED_LABEL: Record<NonNullable<InteractionView['closed']>['outcome'], st
   cancelled: '已取消',
 };
 
-export function interactionCard(view: InteractionView): Card {
+export function interactionCard(view: InteractionView, mentionUserIds?: readonly string[]): Card {
   const { interaction } = view;
   const count = interaction.questionCount && interaction.questionCount > 1 ? `${interaction.questionIndex ?? 1}/${interaction.questionCount}` : undefined;
   const title = oneLine(`${oneLine(interaction.title, 60) || 'Riffet'}${count ? ` ${count}` : ''}`, 70);
@@ -412,6 +432,7 @@ export function interactionCard(view: InteractionView): Card {
 
   const hero: CardElement[] = [];
   if (interaction.message?.trim()) hero.push(...renderMarkdown(interaction.message.slice(0, 4000), { single: true }));
+  const mentions = mentionLine(mentionUserIds);
 
   const asksForAnswer = (interaction.kind === 'question' || interaction.kind === 'choice') && (interaction.options.length > 0 || interaction.allowOther);
   if (asksForAnswer) {
@@ -431,14 +452,14 @@ export function interactionCard(view: InteractionView): Card {
     }
     controls.push({ tag: 'button', text: plain('提交'), type: 'primary', name: formSubmitName(view.ref), form_action_type: 'submit' });
     // A form only works at the card's root, so the coloured block goes inside it, not around it.
-    return kitCard({ title, elements: [{ tag: 'form', name: 'answer', elements: [surface(HERO, [...hero, ...controls])] }] });
+    return kitCard({ title, elements: [{ tag: 'form', name: 'answer', elements: [surface(HERO, [...mentions, ...hero, ...controls])] }] });
   } else if (interaction.actions.length > 0) {
     hero.push(buttonRow(interaction.actions.slice(0, 6).map(action => ({
       text: action.label || action.id, value: callbackValue(view.ref, action.id), type: action.tone ?? 'default',
     }))));
   }
   if (!hero.length) hero.push(md('**等待回答**'));
-  return kitCard({ title, elements: [surface(HERO, hero)] });
+  return kitCard({ title, elements: [surface(HERO, [...mentions, ...hero])] });
 }
 
 // ── Project picker ──

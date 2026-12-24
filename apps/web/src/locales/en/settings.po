@@ -4086,6 +4086,10 @@ msgid "完成"
 msgstr "Done"
 
 #: src/app/settings/channels/CardSettings.tsx
+msgid "完成时 @ 发送人"
+msgstr "Mention the sender on completion"
+
+#: src/app/settings/channels/CardSettings.tsx
 msgid "定位重定向问题"
 msgstr "Locate the redirect issue"
 

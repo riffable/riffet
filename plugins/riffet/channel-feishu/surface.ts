@@ -5,17 +5,20 @@
  * tables to code blocks, then one markdown element, then a stable prefix plus the latest text.
  * The final render is split into several cards when the limits need it.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ChannelAddress, ChannelContext, ReplyAnchor, SurfaceState, TurnFile, TurnSurface, TurnView } from '@riffet/plugin-api';
-import { finalCards, placeholderCard, turnCard, CARD_SAFE_BYTES, type AnswerMode, type Card } from './cards.js';
-import { CotRun, type CotOutcome, type CotRunState } from './cot.js';
+import { finalCards, isLiveTurn, placeholderCard, turnCard, turnStatusText, CARD_SAFE_BYTES, type AnswerMode, type Card } from './cards.js';
+import { CotRun, stripAnsi, type CotOutcome, type CotRunState } from './cot.js';
 import { CHANNEL_SEND_BUDGET } from '@contracts';
 import type { AnswerImage, AnswerMedia } from './markdown.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
+import { oneLine } from './kit.js';
+import { mentionIds } from './mentions.js';
 
 export interface SurfaceDeps {
   api: FeishuApi;
   log: ChannelContext['log'];
+  botOpenId?: string;
   budget?: PatchBudget;
 }
 
@@ -162,9 +165,14 @@ interface SurfaceData {
   sentLength: number;
   cot?: CotRunState;
   done?: boolean;
+  mentioned?: boolean;
 }
 
-const renderKey = (view: TurnView): string => `${view.status}\u0000${view.answer}`;
+const renderKey = (view: TurnView): string => {
+  const { context, contextPercent } = view.footer;
+  const meter = view.card.footer.context ? `${context?.used ?? ''}/${context?.size ?? ''}/${contextPercent ?? ''}` : '';
+  return `${view.status}\u0000${view.error ?? ''}\u0000${meter}\u0000${view.answer}`;
+};
 
 const OUTCOME: Record<TurnView['status'], CotOutcome> = {
   completed: 'done', failed: 'failed', cancelled: 'interrupted', interrupted: 'interrupted', queued: 'interrupted', running: 'interrupted', waiting: 'interrupted',
@@ -177,14 +185,15 @@ class FeishuTurnSurface implements TurnSurface {
   private messageId?: string;
   private extra: string[] = [];
   private sentLength = 0;
-  /** What the card on screen shows (status + answer); a patch is due whenever the view differs. */
+  /** What the card on screen shows; a patch is due whenever its status, reason or answer differs. */
   private renderedKey?: string;
   private timer?: ReturnType<typeof setTimeout>;
   private working?: Promise<void>;
   private lastPatchAt = 0;
   private failures = 0;
   private done = false;
-  private finishing = false;
+  private mentioned = false;
+  private finishing?: Promise<void>;
 
   constructor(
     private readonly deps: SurfaceDeps,
@@ -197,9 +206,10 @@ class FeishuTurnSurface implements TurnSurface {
     this.view = view;
     this.mode = resumed?.mode ?? 'native';
     this.messageId = resumed?.messageId;
-    this.extra = resumed?.extra ?? [];
+    this.extra = [...(resumed?.extra ?? [])];
     this.sentLength = resumed?.sentLength ?? 0;
     this.done = resumed?.done ?? false;
+    this.mentioned = resumed?.mentioned ?? false;
   }
 
   private get budget(): PatchBudget { return this.deps.budget ?? sharedBudget; }
@@ -227,16 +237,17 @@ class FeishuTurnSurface implements TurnSurface {
       v: 1, sessionId: this.view.sessionId, runId: this.view.runId, chatId: this.chatId,
       ...(this.target ? { target: this.target } : {}),
       ...(this.messageId ? { messageId: this.messageId } : {}),
-      ...(this.extra.length ? { extra: this.extra } : {}),
+      ...(this.extra.length ? { extra: [...this.extra] } : {}),
       mode: this.mode, sentLength: this.sentLength,
-      ...(this.cot ? { cot: this.cot.state() } : {}),
+      ...(this.cot && !this.done ? { cot: this.cot.state() } : {}),
       ...(this.done ? { done: true } : {}),
+      ...(this.mentioned ? { mentioned: true } : {}),
     };
     return { kind: 'feishu', data: data as unknown as Record<string, unknown> };
   }
 
   update(view: TurnView): void {
-    if (this.finishing || this.done) return;
+    if (this.finishing || this.done || !isLiveTurn(view)) return;
     this.view = view;
     if (this.cot && !this.cotClosing) {
       try { this.cot.sync(view.steps); } catch (error) { this.deps.log.warn('feishu process sync failed', { error: String(error) }); }
@@ -249,6 +260,7 @@ class FeishuTurnSurface implements TurnSurface {
 
   /** With COT active, wait for real answer text (except turns started elsewhere); without COT, open the card immediately for status/stop controls. */
   async start(): Promise<void> {
+    if (!isLiveTurn(this.view)) return;
     if (this.view.source === 'other-client' || !this.cot) await this.runExclusive(() => this.createCard());
     this.update(this.view);
   }
@@ -328,22 +340,24 @@ class FeishuTurnSurface implements TurnSurface {
     }
   }
 
-  async finish(view: TurnView): Promise<void> {
-    if (this.finishing) return;
-    this.finishing = true;
+  finish(view: TurnView): Promise<void> {
+    return this.finishing ??= this.finishTurn(view);
+  }
+
+  private async finishTurn(view: TurnView): Promise<void> {
     this.view = view;
     if (this.timer) { clearTimeout(this.timer); this.timer = undefined; }
     await this.working?.catch(() => undefined);
     // Give COT a short window to settle cleanly above the final answer card without letting a COT outage stall delivery.
-    const closing = this.closeCot(view, OUTCOME[view.status], view.error);
+    const outcome = OUTCOME[view.status];
+    const closing = this.closeCot(view, outcome, outcome === 'interrupted' ? turnStatusText(view) : view.error);
     await this.waitCotClose();
     try {
       await this.renderFinal(view);
-    } catch (error) {
-      this.deps.log.warn('feishu final card failed', { error: String(error) });
+      this.done = true;
+    } finally {
+      await closing;
     }
-    await closing;
-    this.done = true;
   }
 
   private async withRateLimitRetry<T>(work: () => Promise<T>): Promise<T> {
@@ -362,6 +376,22 @@ class FeishuTurnSurface implements TurnSurface {
   private sendOnce(card: Card): Promise<string> {
     const uuid = randomUUID();
     return this.withRateLimitRetry(() => deliverCard(this.deps.api, this.chatId, this.target, card, uuid));
+  }
+
+  private async sendFinalText(view: TurnView, content: 'summary' | 'continuation' | 'blocked'): Promise<void> {
+    const status = turnStatusText(content === 'blocked' ? { ...view, error: undefined } : view);
+    const summary = content === 'summary' ? oneLine(stripAnsi(view.answer), 1000) : '';
+    const note = content !== 'summary' || !status ? '无法显示此内容' : '';
+    const mentions = this.mentioned ? [] : view.mentionUserIds ?? [];
+    const text = [mentions.map(id => `<at user_id="${id}"></at>`).join(' '), status && oneLine(status, 300), summary || note].filter(Boolean).join('\n');
+    // Keep the key across retries and host recovery. A later correction is a different message.
+    const uuid = createHash('sha256').update(JSON.stringify([view.sessionId, view.runId, view.status, text])).digest('hex').slice(0, 40);
+    const { api } = this.deps;
+    const target = this.target;
+    await this.withRateLimitRetry(() => target
+      ? api.replyMessage(target, 'text', { text }, true, uuid)
+      : api.sendMessage(this.chatId, 'text', { text }, uuid));
+    this.mentioned ||= mentions.length > 0;
   }
 
   /** One upload: retried only when rate limited, so a stalled uplink costs one timeout, not six. */
@@ -408,16 +438,20 @@ class FeishuTurnSurface implements TurnSurface {
     }
   }
 
-  private async renderFinal(view: TurnView): Promise<void> {
-    const files = view.files ?? [];
+  private async renderFinal(rawView: TurnView): Promise<void> {
+    const ids = this.mentioned ? [] : mentionIds(rawView.mentionUserIds, this.deps.botOpenId);
+    const view = { ...rawView, mentionUserIds: ids };
+    // A provisional result keeps its partial answer on the original card, so a correction can replace it.
+    const preview = view.status === 'interrupted' || (this.done && view.status !== 'completed');
+    const files = view.status === 'completed' ? view.files ?? [] : [];
     const images = await this.uploadImages(files);
     // A linked file follows the cards; its local path would be a dead link in them either way.
     const media: AnswerMedia = { images, files: new Set(files.filter(file => file.kind === 'file').map(file => file.ref)) };
-    const state = { mode: this.mode };
+    const state: { mode: AnswerMode } = { mode: preview ? 'window' : this.mode };
     let cards: Card[] = [];
     const build = (mode: AnswerMode): Card => {
-      this.mode = mode;
-      cards = finalCards(view, mode, media);
+      if (!preview) this.mode = mode;
+      cards = preview ? [turnCard(view, mode)] : finalCards(view, mode, media);
       return cards[0]!;
     };
     // An image the card refuses is dropped, not the card: the rest goes out as text.
@@ -431,12 +465,20 @@ class FeishuTurnSurface implements TurnSurface {
     const sendFirst = (card: Card): Promise<string> => first
       ? this.withRateLimitRetry(() => this.deps.api.patchCard(first, card)).then(() => first)
       : this.sendOnce(card);
-    let placeholder = false;
-    const firstId = await sendDegrading(state, build, () => { placeholder = true; return placeholderCard(view); }, sendFirst, recover);
-    this.messageId = firstId;
+    let moderated = false;
+    try {
+      this.messageId = await sendDegrading(state, build, () => { moderated = true; return placeholderCard(view); }, sendFirst, recover);
+    } catch (error) {
+      this.deps.log.warn('feishu final card failed', { error: String(error) });
+      await this.sendFinalText(view, moderated ? 'blocked' : 'summary');
+      if (!moderated) await this.sendFiles(files);
+      return;
+    }
+    this.mentioned ||= ids.length > 0;
     this.sentLength = view.answer.length;
-    // The first card is the original message; the rest follow it as replies. A placeholder has no rest.
-    for (const card of placeholder ? [] : cards.slice(1)) {
+    if (moderated) return;
+    // The first card is the original message; any unsent continuations follow it in the thread.
+    for (const card of cards.slice(1 + this.extra.length)) {
       try {
         this.extra.push(await this.sendOnce(card).catch(error => {
           if (!(error instanceof FeishuApiError) || !error.isInvalidImageKey()) throw error;
@@ -444,6 +486,9 @@ class FeishuTurnSurface implements TurnSurface {
         }));
       } catch (error) {
         this.deps.log.warn('feishu continuation card failed', { error: String(error) });
+        const blocked = error instanceof FeishuApiError && error.isModeration();
+        await this.sendFinalText(view, blocked ? 'blocked' : 'continuation');
+        if (blocked) return;
         break;
       }
     }
@@ -459,8 +504,9 @@ function parseData(state: SurfaceState): SurfaceData | undefined {
 export async function openTurnSurface(deps: SurfaceDeps, address: ChannelAddress, view: TurnView, anchor?: ReplyAnchor): Promise<TurnSurface> {
   const target = replyTarget(address, anchor);
   // Open the COT right away so the user sees ONE live process card from t=0; the answer card waits until answer text arrives or finish().
-  const cot = view.card.process ? await CotRun.open(deps.api, { chatId: address.chatId, ...(target ? { originMessageId: target } : {}) }, view.runId, view.sessionId) : undefined;
-  if (view.card.process && !cot) deps.log.warn('feishu process message unavailable for this turn', { chatId: address.chatId });
+  const showProcess = view.card.process && (isLiveTurn(view) || view.steps.length > 0);
+  const cot = showProcess ? await CotRun.open(deps.api, { chatId: address.chatId, ...(target ? { originMessageId: target } : {}) }, view.runId, view.sessionId) : undefined;
+  if (showProcess && !cot) deps.log.warn('feishu process message unavailable for this turn', { chatId: address.chatId });
   const surface = new FeishuTurnSurface(deps, address.chatId, target, cot, view);
   await surface.start();
   return surface;

@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Group conversations now show who sent each message. Agents can distinguish participants and tag someone in their reply. Feishu bots mention the sender on failures and questions, with an option to do so on completion.
 - Agents can start calls, follow up and send guidance without fixed turn or message limits. Calls queue when the server is busy and free up capacity while waiting for your input.
 - Session Info on Mac and Web keeps the linked task and drops the workflow shortcut. On Mac, open member settings from the team member menu, and workflows and linked server settings from the command palette.
 - Model menus and summaries on Mac, iPhone and Android now use the same Effort levels and Fast label as Web.
@@ -30,6 +31,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Feishu reply cards use the last measured Claude Code prompt when the live context meter reads zero. Missing usage no longer appears as 0%.
+- Group messages now require an @mention by default, including replies in threads. Private chats still need no mention. Feishu cards show why a task failed and update when the result arrives late.
 - Fixed the Team heading jumping in the Mac sidebar. Command and mention menus now stay aligned with the input as results change.
 - Mac keeps usable models when a background refresh loses its connection. Linked server failures now show a localized explanation, and provider settings put model diagnostics in expandable details.
 - On Mac, HTML reports on linked servers show their relative images. The plugin page groups source management and Open in Web under More.

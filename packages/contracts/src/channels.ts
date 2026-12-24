@@ -46,6 +46,7 @@ export interface ChannelCardCapabilities {
   process?: boolean;
   header?: boolean;
   stopButton?: boolean;
+  mentionOnComplete?: boolean;
   footer?: boolean;
 }
 
@@ -70,7 +71,7 @@ export interface ChannelAccountIdentity {
   value: string;
 }
 
-/** How a bot's reply card looks, per bot. Everything is on by default. */
+/** How a bot's reply card looks, per bot. */
 export interface ChannelCardOptions {
   /** The title bar with the conversation's title. */
   header: boolean;
@@ -78,6 +79,8 @@ export interface ChannelCardOptions {
   process: boolean;
   /** 中断 while the turn runs. */
   stopButton: boolean;
+  /** Mention the sender of a successful group turn. Off by default. */
+  mentionOnComplete?: boolean;
   /** Footer, left: the model with its fast / effort marks. Right: line changes, context use, elapsed time. */
   footer: { model: boolean; changes: boolean; context: boolean; elapsed: boolean };
 }

@@ -557,6 +557,28 @@ describe('timeline projection contract', () => {
     expect(items.map(item => item.kind === 'user' || item.kind === 'assistant' ? item.text : item.kind)).toEqual(['first', 'answer', 'second']);
   });
 
+  it.each(['group', 'p2p'] as const)('projects original channel text from pending to echo (%s)', chatType => {
+    const prompt = 'Check the draft';
+    const channelMessage = { account: 'bot', chatId: 'chat', chatType, senderId: 'person-id', senderName: 'Avery', requestRef: 'turn-ref' };
+    const input = { text: prompt, attachmentIds: [], context: [], channelMessage };
+    const queued = nativeRun('channel-input', 'queued', prompt, 1, { delivery: 'queued', input });
+    const pending = timelineRows(buildTimeline([], [queued]));
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({ kind: 'user', text: prompt, pending: 'queued' });
+    if (chatType === 'group') expect(pending[0]).toHaveProperty('senderName', 'Avery');
+    else expect(pending[0]).not.toHaveProperty('senderName');
+
+    const renderedText = prompt + '\n\n<riffet_channel_message>File reference: Review, turn-ref</riffet_channel_message>';
+    const sending = nativeRun(queued.id, 'queued', prompt, 1, { delivery: 'input_sent', renderedText, input });
+    const echo = ev(2, 'user_message_chunk', text(renderedText), { nativeId: 'cli-user-message' });
+    const received = timelineRows(buildTimeline(projectEvents([echo]), [sending]));
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ kind: 'user', key: pending[0]?.key, text: prompt });
+    if (chatType === 'group') expect(received[0]).toHaveProperty('senderName', 'Avery');
+    else expect(received[0]).not.toHaveProperty('senderName');
+    expect(JSON.stringify(received[0])).not.toContain('turn-ref');
+  });
+
   it('replaces an exact queue receipt with its later human record while keeping native sources and the input key', () => {
     const run = nativeRun('queued-input', 'running', 'follow-up', 1, {
       nativeMessageId: 'queue-receipt', nativeTurnId: 'turn-next', delivery: 'observed',

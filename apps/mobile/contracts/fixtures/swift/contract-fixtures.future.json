@@ -4680,6 +4680,30 @@
             "futureField": 4
           }
         ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text",
+              "futureField": 4
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text",
+          "futureField": 4
+        },
         "futureField": 4
       },
       "contextSnapshots": [
@@ -4862,6 +4886,30 @@
             "futureField": 4
           }
         ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text",
+              "futureField": 4
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text",
+          "futureField": 4
+        },
         "futureField": 4
       },
       "contextSnapshots": [
@@ -5044,6 +5092,30 @@
             "futureField": 4
           }
         ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text",
+              "futureField": 4
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text",
+          "futureField": 4
+        },
         "futureField": 4
       },
       "contextSnapshots": [
@@ -5226,6 +5298,30 @@
             "futureField": 4
           }
         ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text",
+              "futureField": 4
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text",
+          "futureField": 4
+        },
         "futureField": 4
       },
       "contextSnapshots": [
@@ -5408,6 +5504,30 @@
             "futureField": 4
           }
         ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text",
+              "futureField": 4
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text",
+          "futureField": 4
+        },
         "futureField": 4
       },
       "contextSnapshots": [
@@ -5590,6 +5710,30 @@
             "futureField": 4
           }
         ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text",
+              "futureField": 4
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text",
+          "futureField": 4
+        },
         "futureField": 4
       },
       "contextSnapshots": [
@@ -5779,6 +5923,30 @@
               "futureField": 4
             }
           ],
+          "channelMessage": {
+            "account": "text",
+            "chatId": "text",
+            "chatType": "p2p",
+            "chatName": "text",
+            "senderId": "text",
+            "senderName": "text",
+            "senderRef": "text",
+            "sentAt": "text",
+            "initiatorId": "text",
+            "initiatorName": "text",
+            "initiatorRef": "text",
+            "mentions": [
+              {
+                "id": "text",
+                "name": "text",
+                "ref": "text",
+                "futureField": 4
+              }
+            ],
+            "replyTo": "text",
+            "requestRef": "text",
+            "futureField": 4
+          },
           "futureField": 4
         },
         "contextSnapshots": [
@@ -6343,6 +6511,30 @@
                 "futureField": 4
               }
             ],
+            "channelMessage": {
+              "account": "text",
+              "chatId": "text",
+              "chatType": "p2p",
+              "chatName": "text",
+              "senderId": "text",
+              "senderName": "text",
+              "senderRef": "text",
+              "sentAt": "text",
+              "initiatorId": "text",
+              "initiatorName": "text",
+              "initiatorRef": "text",
+              "mentions": [
+                {
+                  "id": "text",
+                  "name": "text",
+                  "ref": "text",
+                  "futureField": 4
+                }
+              ],
+              "replyTo": "text",
+              "requestRef": "text",
+              "futureField": 4
+            },
             "futureField": 4
           },
           "contextSnapshots": [
@@ -6934,6 +7126,30 @@
                 "futureField": 4
               }
             ],
+            "channelMessage": {
+              "account": "text",
+              "chatId": "text",
+              "chatType": "p2p",
+              "chatName": "text",
+              "senderId": "text",
+              "senderName": "text",
+              "senderRef": "text",
+              "sentAt": "text",
+              "initiatorId": "text",
+              "initiatorName": "text",
+              "initiatorRef": "text",
+              "mentions": [
+                {
+                  "id": "text",
+                  "name": "text",
+                  "ref": "text",
+                  "futureField": 4
+                }
+              ],
+              "replyTo": "text",
+              "requestRef": "text",
+              "futureField": 4
+            },
             "futureField": 4
           },
           "contextSnapshots": [
@@ -7217,6 +7433,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",
@@ -7305,6 +7522,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",
@@ -7633,6 +7851,30 @@
                 "futureField": 4
               }
             ],
+            "channelMessage": {
+              "account": "text",
+              "chatId": "text",
+              "chatType": "p2p",
+              "chatName": "text",
+              "senderId": "text",
+              "senderName": "text",
+              "senderRef": "text",
+              "sentAt": "text",
+              "initiatorId": "text",
+              "initiatorName": "text",
+              "initiatorRef": "text",
+              "mentions": [
+                {
+                  "id": "text",
+                  "name": "text",
+                  "ref": "text",
+                  "futureField": 4
+                }
+              ],
+              "replyTo": "text",
+              "requestRef": "text",
+              "futureField": 4
+            },
             "futureField": 4
           },
           "contextSnapshots": [
@@ -7820,6 +8062,30 @@
               "futureField": 4
             }
           ],
+          "channelMessage": {
+            "account": "text",
+            "chatId": "text",
+            "chatType": "p2p",
+            "chatName": "text",
+            "senderId": "text",
+            "senderName": "text",
+            "senderRef": "text",
+            "sentAt": "text",
+            "initiatorId": "text",
+            "initiatorName": "text",
+            "initiatorRef": "text",
+            "mentions": [
+              {
+                "id": "text",
+                "name": "text",
+                "ref": "text",
+                "futureField": 4
+              }
+            ],
+            "replyTo": "text",
+            "requestRef": "text",
+            "futureField": 4
+          },
           "futureField": 4
         },
         "contextSnapshots": [
@@ -8593,6 +8859,30 @@
                 "futureField": 4
               }
             ],
+            "channelMessage": {
+              "account": "text",
+              "chatId": "text",
+              "chatType": "p2p",
+              "chatName": "text",
+              "senderId": "text",
+              "senderName": "text",
+              "senderRef": "text",
+              "sentAt": "text",
+              "initiatorId": "text",
+              "initiatorName": "text",
+              "initiatorRef": "text",
+              "mentions": [
+                {
+                  "id": "text",
+                  "name": "text",
+                  "ref": "text",
+                  "futureField": 4
+                }
+              ],
+              "replyTo": "text",
+              "requestRef": "text",
+              "futureField": 4
+            },
             "futureField": 4
           },
           "contextSnapshots": [
@@ -8870,6 +9160,7 @@
     },
     "kind": "user",
     "text": "text",
+    "senderName": "text",
     "attachments": [
       {
         "name": "text",
@@ -9516,6 +9807,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",
@@ -9606,6 +9898,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",
@@ -9698,6 +9991,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",
@@ -12004,7 +12298,29 @@
             "memberId": "text",
             "label": "text"
           }
-        ]
+        ],
+        "channelMessage": {
+          "account": "text",
+          "chatId": "text",
+          "chatType": "p2p",
+          "chatName": "text",
+          "senderId": "text",
+          "senderName": "text",
+          "senderRef": "text",
+          "sentAt": "text",
+          "initiatorId": "text",
+          "initiatorName": "text",
+          "initiatorRef": "text",
+          "mentions": [
+            {
+              "id": "text",
+              "name": "text",
+              "ref": "text"
+            }
+          ],
+          "replyTo": "text",
+          "requestRef": "text"
+        }
       },
       "contextSnapshots": [
         {
@@ -12167,7 +12483,29 @@
               "memberId": "text",
               "label": "text"
             }
-          ]
+          ],
+          "channelMessage": {
+            "account": "text",
+            "chatId": "text",
+            "chatType": "p2p",
+            "chatName": "text",
+            "senderId": "text",
+            "senderName": "text",
+            "senderRef": "text",
+            "sentAt": "text",
+            "initiatorId": "text",
+            "initiatorName": "text",
+            "initiatorRef": "text",
+            "mentions": [
+              {
+                "id": "text",
+                "name": "text",
+                "ref": "text"
+              }
+            ],
+            "replyTo": "text",
+            "requestRef": "text"
+          }
         },
         "contextSnapshots": [
           {
@@ -12656,7 +12994,29 @@
                 "memberId": "text",
                 "label": "text"
               }
-            ]
+            ],
+            "channelMessage": {
+              "account": "text",
+              "chatId": "text",
+              "chatType": "p2p",
+              "chatName": "text",
+              "senderId": "text",
+              "senderName": "text",
+              "senderRef": "text",
+              "sentAt": "text",
+              "initiatorId": "text",
+              "initiatorName": "text",
+              "initiatorRef": "text",
+              "mentions": [
+                {
+                  "id": "text",
+                  "name": "text",
+                  "ref": "text"
+                }
+              ],
+              "replyTo": "text",
+              "requestRef": "text"
+            }
           },
           "contextSnapshots": [
             {
@@ -13179,7 +13539,29 @@
                 "memberId": "text",
                 "label": "text"
               }
-            ]
+            ],
+            "channelMessage": {
+              "account": "text",
+              "chatId": "text",
+              "chatType": "p2p",
+              "chatName": "text",
+              "senderId": "text",
+              "senderName": "text",
+              "senderRef": "text",
+              "sentAt": "text",
+              "initiatorId": "text",
+              "initiatorName": "text",
+              "initiatorRef": "text",
+              "mentions": [
+                {
+                  "id": "text",
+                  "name": "text",
+                  "ref": "text"
+                }
+              ],
+              "replyTo": "text",
+              "requestRef": "text"
+            }
           },
           "contextSnapshots": [
             {
@@ -13419,6 +13801,7 @@
     },
     "kind": "user",
     "text": "text",
+    "senderName": "text",
     "attachments": [
       {
         "name": "text",
@@ -13493,6 +13876,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",
@@ -13575,6 +13959,7 @@
         },
         "kind": "user",
         "text": "text",
+        "senderName": "text",
         "attachments": [
           {
             "name": "text",

@@ -102,12 +102,13 @@ private fun userMessageText(
 @Composable
 internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurnOutput: Boolean = false) {
     // An answer another member handed back reads as theirs; a called conversation's first message shows the request, not the brief.
-    val callDelivery = remember(item.text) { riffet.shared.parseCallDelivery(item.text) }
+    val senderName = item.senderName
+    val callDelivery = remember(item.text, senderName) { if (senderName == null) riffet.shared.parseCallDelivery(item.text) else null }
     if (callDelivery != null) {
         CallDeliveryRow(item, callDelivery)
         return
     }
-    val shownText = remember(item.text) { riffet.shared.stripCallBrief(item.text) }
+    val shownText = remember(item.text, senderName) { if (senderName == null) riffet.shared.stripCallBrief(item.text) else item.text }
     rememberResourceEnvironment()
     val designMetrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -210,10 +211,13 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                 CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message), size = designMetrics.inlineControlHeight)
             }
             val showDelivery = delivery != null && sendFailure == null
-            if (showDelivery || time != null || item.from != null) {
+            if (showDelivery || time != null || item.from != null || senderName != null) {
                 val showTime = time != null && !sending
                 Spacer(Modifier.width(4.dp))
-                if (item.from != null) {
+                if (senderName != null) {
+                    Text(text = senderName, style = type.caption, color = colors.fg3, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                } else if (item.from != null) {
                     Icon(RiffetIcons.Bot, null, modifier = Modifier.size(12.dp), tint = colors.fg3)
                     Spacer(Modifier.width(4.dp))
                     Text(
@@ -223,9 +227,9 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
                         maxLines = 1,
                         softWrap = false,
                     )
-                    if (item.run?.isSteer() == true || showDelivery || showTime) {
-                        Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
-                    }
+                }
+                if ((senderName != null || item.from != null) && (item.run?.isSteer() == true || showDelivery || showTime)) {
+                    Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                 }
                 if (item.run?.isSteer() == true) {
                     Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)

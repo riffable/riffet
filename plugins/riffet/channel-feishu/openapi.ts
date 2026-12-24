@@ -51,8 +51,8 @@ export class FeishuApiError extends Error {
     this.name = 'FeishuApiError';
   }
   private text(): string { return `${this.msg} ${this.detail ?? ''}`; }
-  /** 230028: the content was blocked by moderation; only this payload is refused. */
-  isModeration(): boolean { return this.code === 230028; }
+  /** Blocked content must not be retried as plain text. */
+  isModeration(): boolean { return this.code === 230028 || this.code === 230022; }
   isRateLimit(): boolean { return this.httpStatus === 429 || this.code === 230020; }
   isCardElementLimit(): boolean { return this.code !== undefined && CARD_LIMIT_CODES.has(this.code) && ELEMENT_LIMIT.test(this.text()); }
   isCardTableLimit(): boolean { return this.code !== undefined && CARD_LIMIT_CODES.has(this.code) && TABLE_LIMIT.test(this.text()); }

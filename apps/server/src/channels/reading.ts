@@ -17,8 +17,9 @@ import { CHANNEL_READ_BUDGET, type Session } from '../../../../packages/contract
 import { AppError } from '../errors.js';
 import type { ImReadingTools } from '../riffet-mcp/im-tools.js';
 import type { McpToolResult } from '../riffet-mcp/tool-catalog.js';
+import { memberName } from './senders.js';
 import { MAX_ATTACHMENT_BYTES } from './shared.js';
-import type { ChannelConnection, ChannelMessage, ChannelReadFailure, InboundAttachment, InboundMessage } from './types.js';
+import type { ChannelAddress, ChannelConnection, ChannelMessage, ChannelReadFailure, InboundAttachment, InboundMessage } from './types.js';
 
 /** Material for one inbound message: text to add to the prompt (empty when none) and files to attach. */
 export interface Material { text: string; files: InboundAttachment[] }
@@ -41,12 +42,14 @@ function stamp(iso: string): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function senderOf(message: ChannelMessage): string {
+function senderOf(message: ChannelMessage, address?: ChannelAddress): string {
   if (message.sender.self) return `${message.sender.name ?? 'Bot'} (this bot)`;
+  if (address && !message.sender.bot && message.sender.id) return memberName(address, message.sender.id, message.sender.name);
   return message.sender.name ?? (message.sender.bot ? 'Bot' : `Member ${message.sender.id.slice(-4)}`);
 }
 
 interface TranscriptOptions {
+  address?: ChannelAddress;
   /** Names of the attachments that were attached, by attachment. */
   attached?: Map<InboundAttachment, string>;
   /** Message and thread ids, for the tools to read further. */
@@ -56,7 +59,7 @@ interface TranscriptOptions {
 /** Messages in order as a transcript; a bundle's messages are quoted one level deeper. */
 export function transcript(messages: ChannelMessage[], options: TranscriptOptions = {}, depth = 0): string {
   const blocks = messages.map(message => {
-    const head = [senderOf(message), stamp(message.time)].filter(Boolean).join(' · ')
+    const head = [senderOf(message, depth ? undefined : options.address), stamp(message.time)].filter(Boolean).join(' · ')
       // Messages inside a bundle cannot be read on their own, so only the top level carries ids.
       + (options.ids && !depth ? ` [${message.id}${message.threadId ? ` · thread ${message.threadId}` : ''}]` : '');
     const lines = [`**${head}**`, message.markdown || '(empty)'];
@@ -157,7 +160,7 @@ async function catchUp(input: GatherInput): Promise<Section | undefined> {
     return { title, messages: [], note: `(${describeFailure(error)})` };
   }
   if (!found.length) return undefined;
-  return { title: `${title} (${found.length})`, messages: found.reverse(), ...(more ? { note: '(Older messages not listed)' } : {}) };
+  return { title, messages: found.reverse(), ...(more ? { note: '(Older messages not listed)' } : {}) };
 }
 
 /** What the inbound message leans on, read from the chat. Reads that fail are noted, never fatal. */
@@ -178,22 +181,27 @@ export async function gatherMaterial(input: GatherInput): Promise<Material> {
   }
 
   const caught = await catchUp(input);
-  if (caught) sections.push(caught);
 
-  // The conversation took the previous message in already; one in the catch-up is shown there.
-  if (m.replyTo && m.replyTo !== input.previous?.id && !caught?.messages.some(item => item.id === m.replyTo)) {
+  // Keep the explicit quote relationship even if the target is also in the catch-up.
+  if (m.replyTo) {
+    const at = caught?.messages.findIndex(item => item.id === m.replyTo) ?? -1;
+    const quoted = at >= 0 ? caught?.messages.splice(at, 1)[0] : undefined;
     try {
-      sections.unshift({ title: 'Quoted message', messages: [await connection.readMessage(m.address.chatId, m.replyTo)] });
+      sections.unshift({ title: 'Quoted message', messages: [quoted ?? await connection.readMessage(m.address.chatId, m.replyTo)] });
     } catch (error) {
       sections.unshift({ title: 'Quoted message', messages: [], note: `(${describeFailure(error)})` });
     }
+  }
+  if (caught && (caught.messages.length || caught.note)) {
+    if (caught.messages.length) caught.title += ` (${caught.messages.length})`;
+    sections.push(caught);
   }
   if (!sections.length) return { text: '', files: [] };
 
   const { files, attached } = await download(sections.flatMap(section => section.messages), Math.max(0, Math.min(input.slots - 1, CHANNEL_READ_BUDGET.materialFiles)));
   const body = clip(sections.map(section => [
     `### ${section.title}`,
-    section.messages.length ? transcript(section.messages, { attached }) : undefined,
+    section.messages.length ? transcript(section.messages, { attached, address: m.address }) : undefined,
     section.note,
   ].filter(Boolean).join('\n\n')).join('\n\n'), CHANNEL_READ_BUDGET.materialChars);
   // Only a forwarded bundle or card is itself what the user sent; a quote or catch-up is context.
@@ -220,8 +228,10 @@ export function promptOf(text: string, material: Material, ownAttachments: boole
 // ── Tools ──
 
 export interface ChatSource {
+  canMention?(sessionId: string): boolean;
+  mention?(sessionId: string, requestRef: string, target: { ref: string } | { message: string }): Promise<boolean>;
   /** The chat a session is bound to, with its live connection; undefined when it has none or the platform cannot read. */
-  chatOf(sessionId: string): { connection: ChannelConnection; chatId: string; threadId?: string } | undefined;
+  chatOf(sessionId: string): { address?: ChannelAddress; connection: ChannelConnection; chatId: string; threadId?: string } | undefined;
 }
 
 const toolError = (code: string, message: string): AppError => new AppError(code, message, 400);
@@ -292,7 +302,7 @@ export function createChatReading(source: ChatSource): ImReadingTools {
       !thread && chat.threadId ? `Current session thread: ${chat.threadId}` : undefined,
       page.cursor ? `Older messages: cursor=${page.cursor}` : 'No older messages',
     ].filter(Boolean).join('\n');
-    const body = page.messages.length ? transcript([...page.messages].reverse(), { ids: true }) : '(No messages)';
+    const body = page.messages.length ? transcript([...page.messages].reverse(), { ids: true, address: chat.address }) : '(No messages)';
     // No `structuredContent`: Claude Code hands only that to the model when present, dropping the text.
     return { content: [{ type: 'text', text: clip(`${head}\n\n${body}`, CHANNEL_READ_BUDGET.materialChars) }] };
   }
@@ -323,7 +333,7 @@ export function createChatReading(source: ChatSource): ImReadingTools {
         } catch { /* left out; the transcript counts it */ }
       }
     }
-    return { content: [{ type: 'text', text: clip(transcript([full], { ids: true, attached }), CHANNEL_READ_BUDGET.materialChars) }, ...images] };
+    return { content: [{ type: 'text', text: clip(transcript([full], { ids: true, attached, address: chat.address }), CHANNEL_READ_BUDGET.materialChars) }, ...images] };
   }
 
   return {
@@ -331,6 +341,19 @@ export function createChatReading(source: ChatSource): ImReadingTools {
       const chat = source.chatOf(session.id);
       return Boolean(chat?.connection.readMessage && chat.connection.readMessages);
     },
-    call: (session, name, args) => name === 'im_history' ? read(session, args) : message(session, args),
+    canMention: session => Boolean(source.canMention?.(session.id)),
+    async call(session, name, args) {
+      if (name === 'im_history') return read(session, args);
+      if (name === 'im_message') return message(session, args);
+      if (name !== 'im_mention' || !source.canMention?.(session.id)) throw toolError('TOOL_NOT_AVAILABLE', 'Group mentions are not available');
+      const request = textArg(args, 'requestRef', 64);
+      const ref = textArg(args, 'ref', 64);
+      const id = textArg(args, 'message', 128);
+      const target = ref && !id ? { ref } : id && !ref ? { message: id } : undefined;
+      if (!request || !target || !await source.mention?.(session.id, request, target)) {
+        throw toolError('INVALID_ARGUMENT', 'Use the active requestRef and either a participant ref or an earlier message in this thread');
+      }
+      return { content: [{ type: 'text', text: 'Mention selected for the final reply.' }] };
+    },
   };
 }

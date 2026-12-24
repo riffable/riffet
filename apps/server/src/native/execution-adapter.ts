@@ -10,6 +10,7 @@ import type { DispatchSnapshot, NativeDispatcherBackend } from './dispatch.js';
 import { lifecycleOf } from '../store/run-lifecycle.js';
 import { failedDeliveryRun, hasReleasedUnheardTurn, observedRun, providerEndedRun, steerRun } from '../store/runs.js';
 import { runtimeAdmissionHold } from './lane.js';
+import { renderChannelInput } from './channel-input.js';
 
 const now = () => Date.now();
 
@@ -78,7 +79,7 @@ export class ExecutionAdapter {
 
   /** Materialise attachments and render `@path` context onto the text the CLI actually receives. */
   async render(input: NativeRunInput): Promise<string> {
-    return (await materializeNativeInput(this.workspace, input)).text;
+    return (await materializeNativeInput(this.workspace, renderChannelInput(input))).text;
   }
 
   /** Whether the session's terminal is running; a backend without one never has a CLI to wait for. */
@@ -103,7 +104,7 @@ export class ExecutionAdapter {
     if (session.resumePicker) return false;
     // The terminal accepts the same argument it is given here; a longer draft goes through the
     // paste path, which streams through a tmux paste-buffer and has no comparable limit.
-    if (!launchArgAccepted(initial.input.text)) return false;
+    if (!launchArgAccepted(renderChannelInput(initial.input).text)) return false;
     // A live terminal cannot absorb a positional argv prompt retroactively — fall back to paste.
     return !this.hasLiveTerminal(session);
   }

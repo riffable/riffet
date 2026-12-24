@@ -4086,6 +4086,10 @@ msgid "完成"
 msgstr "完成"
 
 #: src/app/settings/channels/CardSettings.tsx
+msgid "完成时 @ 发送人"
+msgstr "完成时 @ 发送人"
+
+#: src/app/settings/channels/CardSettings.tsx
 msgid "定位重定向问题"
 msgstr "定位重定向问题"
 

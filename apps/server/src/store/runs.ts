@@ -11,7 +11,7 @@ import { bucketOfRun, executionOfLifecycle, shapeOf, legacyLifecycleOf, lifecycl
 import type { RunEvent } from './run-machine.js';
 import { annotatedRun, isRetiredUnconfirmed, steerFallbackPatch, stepRun, withErrorRef, type Step, type StepContext } from './run-step.js';
 import {
-  fingerprint, normalizeNativeConfig, now, PENDING_FORK_BRIEF_PREFIX, searchScope,
+  fingerprint, nativeInputIdentity, normalizeNativeConfig, now, PENDING_FORK_BRIEF_PREFIX, searchScope,
   type MessageSearchHit, type PendingForkBrief, type StorePort,
 } from './shared.js';
 
@@ -64,9 +64,10 @@ export function acceptNativeRun(
   // Ordinary requests need no session lookup before the transaction; long, qualified side-chat selectors do.
   const owner = typeof config?.model === 'string' && config.model.length > NATIVE_MODEL_LIMIT ? port.getSession(sessionId) : undefined;
   const normalizedConfig = normalizeNativeConfig(config, owner?.backendId === 'chat' && owner.origin?.kind === 'discussion');
+  const inputIdentity = nativeInputIdentity(normalizedInput);
   const idempotencyFingerprint = fingerprint(steer
-    ? { input: normalizedInput, intent: 'steer', target: { nativeSessionId: steer.target.nativeSessionId, turnId: steer.target.turnId }, ...(steer.sourceRunId ? { sourceRunId: steer.sourceRunId } : {}) }
-    : { input: normalizedInput, config: normalizedConfig });
+    ? { input: inputIdentity, intent: 'steer', target: { nativeSessionId: steer.target.nativeSessionId, turnId: steer.target.turnId }, ...(steer.sourceRunId ? { sourceRunId: steer.sourceRunId } : {}) }
+    : { input: inputIdentity, config: normalizedConfig });
   return port.transaction(() => {
     const session = port.getSession(sessionId);
     if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Native submissions require a native conversation', 409);

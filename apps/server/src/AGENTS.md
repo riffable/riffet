@@ -24,6 +24,10 @@ verify:
 
 ## 外部行为
 
+- 群话题默认逐条 @，私聊话题免 @。群聊的触发判断先于聊天登记和命令处理。
+- 群聊身份由 `channels/senders.ts` 按消息记录。提问、提醒和停止按回合查发送人，排队消息不接手当前回合。
+- 通道收到推测的结束时，`channels/turn-tracker.ts` 保留原卡，按同一 `runId` 的已确认结果更正，避免把晚到的失败显示成中断。
+- 通道上下文为零时，`stats/ledger.ts#lastPromptTokens` 按结束时间截断，后台续跑可能复用回合 ID 和回执。
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
 - 条件屏幕批次和主屏插件的 `watch_frame`、`act_if_unchanged` 只发给选中的设备流。断线或服务重启后取消，重连时跳过这些调用。投递、启动恢复和重连共用 `riffet-mcp/devices.ts#boundAction` 判断。
 - 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。

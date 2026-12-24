@@ -1018,11 +1018,15 @@ export const CHANNEL_READ_BUDGET = {
   fileBytes: 24 * 1024 * 1024,
   /** People whose display names are kept, and how long a chat's member list stays fresh. */
   names: 2_000,
+  nameWaitMs: 1_200,
   memberListTtlMs: 60 * 60_000,
 } as const;
 
 /** Local files an IM bot's answer names and sends with it (docs/design/channels.md「出站」的「图片与文件」). */
 export const CHANNEL_SEND_BUDGET = {
+  /** Finished cards awaiting a confirmed outcome. Active turns are never evicted. */
+  correctionCards: 64,
+  correctionTtlMs: 24 * 60 * 60_000,
   /** Images shown in one answer, and files sent after it; the rest stay as written. */
   images: 10,
   files: 5,

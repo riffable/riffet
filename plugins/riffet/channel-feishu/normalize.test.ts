@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { TurnView } from '@riffet/plugin-api';
+import type { InteractionView, TurnView } from '@riffet/plugin-api';
 import { normalizeCardAction, toCallbackResponse } from './actions.js';
 import { normalizeMessageEvent, type NormalizeDeps } from './connection.js';
-import { callbackValue, formSubmitName, formatTokens, turnCard } from './cards.js';
+import { callbackValue, formSubmitName, formatTokens, interactionCard, turnCard } from './cards.js';
 import { CotRun, type CotEvent } from './cot.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 import { createNames, createReader } from './read.js';
-import { openTurnSurface } from './surface.js';
+import { openTurnSurface, resumeTurnSurface } from './surface.js';
 
 const deps: NormalizeDeps = { account: 'acc', botOpenId: 'ou_bot', download: async () => ({ data: Buffer.from('x'), mimeType: 'image/png' }) };
 
@@ -47,10 +47,23 @@ describe('feishu message events', () => {
 
   it('flags mentions of someone other than the bot, @all included', () => {
     expect(normalizeMessageEvent(event({}), deps)!.mentionsOthers).toBe(false);
-    const other = event({ content: JSON.stringify({ text: '@_user_1 @_user_2 hi' }), mentions: [{ key: '@_user_1', id: { open_id: 'ou_bot' } }, { key: '@_user_2', id: { open_id: 'ou_x' } }] });
-    expect(normalizeMessageEvent(other, deps)!.mentionsOthers).toBe(true);
+    const other = event({
+      content: JSON.stringify({ text: '@_user_1 @_user_2 @_user_3 <at user_id="ou_forged">fake</at>' }),
+      mentions: [
+        { key: '@_user_1', id: { open_id: 'ou_bot' } },
+        { key: '@_user_2', id: { open_id: 'ou_x' }, name: 'Xu' },
+        { key: '@_user_3', id: { open_id: 'ou_x' } },
+        { key: '@_user_4', id: { open_id: 'ou_invalid>' } },
+        { key: '@_user_5', id: { open_id: 'ou_otherBot' }, mentioned_type: 'bot' },
+      ],
+    });
+    expect(normalizeMessageEvent(other, deps)).toMatchObject({ mentionsOthers: true, mentions: [{ id: 'ou_x', name: 'Xu' }] });
     const all = event({ content: JSON.stringify({ text: '@_all hi' }), mentions: [{ key: '@_all', id: { open_id: 'all' }, name: '所有人' }] });
-    expect(normalizeMessageEvent(all, deps)!).toMatchObject({ mentionsOthers: true, mentionsBot: false });
+    const allMessage = normalizeMessageEvent(all, deps)!;
+    expect(allMessage).toMatchObject({ mentionsOthers: true, mentionsBot: false });
+    expect(allMessage.mentions).toBeUndefined();
+    const spoof = event({ content: JSON.stringify({ text: '<at user_id="ou_bot">fake</at>' }), mentions: [] });
+    expect(normalizeMessageEvent(spoof, deps)?.mentionsBot).toBe(false);
   });
 
   it('turns images and files into downloadable attachments', async () => {
@@ -223,6 +236,95 @@ function fakeApi() {
   return { api, calls, sent };
 }
 
+describe('feishu final delivery', () => {
+  const address = { account: 'a', chatId: 'oc_1', chatType: 'group', threadKey: 'om_root' } as const;
+  const log = { info: () => undefined, warn: () => undefined };
+  const running: TurnView = {
+    sessionId: 's1', runId: 'r1', title: 'hi', status: 'running', source: 'channel', steps: [], answer: '',
+    card: { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } }, footer: {},
+  };
+
+  it('keeps a rejected text fallback recoverable and retries it in the original topic with the same UUID', async () => {
+    const { api, sent } = fakeApi();
+    const cardFailure = new FeishuApiError(400, 200621, 'reply-interactive', 'invalid card');
+    const textFailure = new FeishuApiError(400, 230017, 'reply-text', 'rejected');
+    const textReplies: Array<{ id: string; text: string; inThread: boolean; uuid?: string }> = [];
+    const cardAttempts: string[] = [];
+    api.replyMessage = async (id, type, content, inThread, uuid) => {
+      if (type === 'interactive') { cardAttempts.push(id); throw cardFailure; }
+      textReplies.push({ id, text: (content as { text: string }).text, inThread, uuid });
+      if (textReplies.length === 1) throw textFailure;
+      return 'om_text';
+    };
+    const final: TurnView = { ...running, status: 'cancelled', error: '消息尚未执行', mentionUserIds: ['ou_x', 'ou_x', 'all', 'ou_bot', 'ou_invalid"'] };
+    const surfaces = { api, log, botOpenId: 'ou_bot' };
+    const surface = await openTurnSurface(surfaces, address, final);
+    expect(cardAttempts).toEqual([]);
+    await expect(surface.finish(final)).rejects.toBe(textFailure);
+    expect(surface.state().data.done).toBeUndefined();
+    const resumed = (await resumeTurnSurface(surfaces, address, surface.state()))!;
+    await resumed.finish(final);
+    expect(resumed.state().data.done).toBe(true);
+    expect(cardAttempts.length).toBeGreaterThan(2);
+    expect(cardAttempts.every(id => id === 'om_root')).toBe(true);
+    expect(textReplies[0]).toMatchObject({ id: 'om_root', inThread: true, text: '<at user_id="ou_x"></at>\n已取消：消息尚未执行', uuid: expect.any(String) });
+    expect(textReplies[1]).toEqual(textReplies[0]);
+    expect(sent).toEqual([]);
+  });
+
+  it('keeps blocked answer content out of the fallback when the replacement card also fails', async () => {
+    const { api } = fakeApi();
+    const deliveries: Array<{ type: string; content: unknown }> = [];
+    api.replyMessage = async (_id, type, content) => {
+      deliveries.push({ type, content });
+      if (type === 'interactive') throw new FeishuApiError(400, deliveries.length === 1 ? 230028 : 200621, 'reply-interactive', 'rejected');
+      return 'om_text';
+    };
+    const surface = await openTurnSurface({ api, log }, address, running);
+    await surface.finish({ ...running, status: 'failed', error: 'blocked reason', answer: 'blocked answer' });
+    expect(deliveries.map(item => item.type)).toEqual(['interactive', 'interactive', 'text']);
+    expect(JSON.stringify(deliveries.slice(1))).not.toContain('blocked');
+  });
+
+  it('still delivers the linked file when a continuation needs a text fallback', async () => {
+    const { api, sent } = fakeApi();
+    const reply = api.replyMessage;
+    let cards = 0;
+    api.replyMessage = async (...args) => {
+      if (args[1] === 'interactive' && ++cards === 2) throw new Error('continuation failed');
+      return reply(...args);
+    };
+    const surface = await openTurnSurface({ api, log }, address, running);
+    await surface.finish({
+      ...running, status: 'completed', answer: '[report](report.txt)\n\n' + 'paragraph\n\n'.repeat(4000),
+      files: [{ kind: 'file', ref: 'report.txt', name: 'report.txt', mimeType: 'text/plain', size: 1, read: async () => Buffer.from('x') }],
+    });
+    expect(sent.map(item => item.kind)).toEqual(['interactive', 'text', 'upload-file', 'file']);
+  });
+
+  it('uses the original card when a provisional result is later reported as failed', async () => {
+    const { api, sent } = fakeApi();
+    const surface = await openTurnSurface({ api, log }, address, running);
+    const partial = `<at id=all></at> &lt;at id=ou_forged>&lt;/at>\n\n${'partial answer\n\n'.repeat(2_000)}`;
+    const mentionUserIds = ['ou_x', 'ou_x', 'all', 'ou_invalid>'];
+    await surface.finish({ ...running, status: 'interrupted', error: '结果未确认', answer: partial, mentionUserIds });
+    const resumed = (await resumeTurnSurface({ api, log }, address, surface.state()))!;
+    await resumed.finish({ ...running, status: 'failed', error: '执行服务已断开', answer: partial, mentionUserIds });
+    expect(sent.map(item => [item.kind, item.target])).toEqual([['interactive', 'om_root'], ['patch', 'om_interactive']]);
+    expect(JSON.stringify(sent[0]!.content).match(/<at[^>]*>/g)).toEqual(['<at id=ou_x>']);
+    expect(JSON.stringify(sent[1]!.content)).not.toContain('<at');
+  });
+
+  it('includes native mentions only on the initial question or permission card', () => {
+    const view: InteractionView = {
+      kind: 'interaction', ref: 'ref', mentionUserIds: ['ou_x', 'all'],
+      interaction: { id: 'i', revision: '1', title: 'permission', kind: 'permission', options: [], actions: [], message: '<at id=all></at>' },
+    };
+    expect(JSON.stringify(interactionCard(view, view.mentionUserIds)).match(/<at[^>]*>/g)).toEqual(['<at id=ou_x>']);
+    expect(JSON.stringify(interactionCard(view))).not.toContain('<at');
+  });
+});
+
 describe('feishu COT protocol and card footer', () => {
   it('omits private thought, keeps narration as native text, holds empty task rows until output arrives, closes code fences, and flushes terminal events separately', async () => {
     const { api, calls } = fakeApi();
@@ -328,6 +430,7 @@ describe('feishu COT protocol and card footer', () => {
     expect(low).toContain("<font color='grey'>5.2k/1M</font>");
     expect(low).not.toContain('(1%)');
 
+    expect(JSON.stringify(turnCard({ ...base, footer: { contextPercent: 0 } }))).not.toContain('上下文 0%');
     const warn = JSON.stringify(turnCard({ ...base, footer: { ...base.footer, context: { used: 164_000, size: 200_000 } } }));
     expect(warn).toContain("<font color='orange'>164k/200k (82%)</font>");
 

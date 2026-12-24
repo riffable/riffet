@@ -10,7 +10,7 @@ import { SettingsGroup, SettingsRow } from '../SettingsLayout';
 import { botName } from './shared';
 
 const ALL_ON: ChannelCardOptions = { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } };
-const ALL_CAPS: Required<ChannelCardCapabilities> = { process: true, header: true, stopButton: true, footer: true };
+const ALL_CAPS = { process: true, header: true, stopButton: true, footer: true, mentionOnComplete: false };
 const cardOf = (account: ChannelAccountInfo): ChannelCardOptions => ({ ...ALL_ON, ...account.rules.card, footer: { ...ALL_ON.footer, ...account.rules.card?.footer } });
 
 /** One bot's reply card: a live preview of what the platform shows, and what goes on it. */
@@ -22,7 +22,7 @@ export function CardSettings({ account, capabilities, busy, run, onBack }: {
   onBack: () => void;
 }) {
   const { t } = useLingui();
-  const caps = { ...ALL_CAPS, ...(capabilities ? { process: Boolean(capabilities.process), header: Boolean(capabilities.header), stopButton: Boolean(capabilities.stopButton), footer: Boolean(capabilities.footer) } : {}) };
+  const caps = capabilities ?? ALL_CAPS;
   const [card, setCard] = useState(() => cardOf(account));
   const [phase, setPhase] = useState<'running' | 'done'>('running');
   useEffect(() => setCard(cardOf(account)), [account]);
@@ -35,8 +35,8 @@ export function CardSettings({ account, capabilities, busy, run, onBack }: {
       catch (reason) { setCard(previous); throw reason; }
     }, t`无法保存`);
   };
-  const top = (key: 'header' | 'process' | 'stopButton', label: string, description?: string) => <SettingsRow title={label} description={description}>
-    <Switch aria-label={label} checked={card[key]} disabled={busy} onCheckedChange={(value) => void save({ [key]: value })} />
+  const top = (key: 'header' | 'process' | 'stopButton' | 'mentionOnComplete', label: string, description?: string) => <SettingsRow title={label} description={description}>
+    <Switch aria-label={label} checked={card[key] ?? false} disabled={busy} onCheckedChange={(value) => void save({ [key]: value })} />
   </SettingsRow>;
   const foot = (key: keyof ChannelCardOptions['footer'], label: string) => <SettingsRow title={label}>
     <Switch aria-label={label} checked={card.footer[key]} disabled={busy} onCheckedChange={(value) => void save({ footer: { [key]: value } })} />
@@ -83,9 +83,10 @@ export function CardSettings({ account, capabilities, busy, run, onBack }: {
     {caps.process && <SettingsGroup>
       {top('process', t`思考过程`, t`单独一条消息，展示思考与工具调用`)}
     </SettingsGroup>}
-    {(caps.header || caps.stopButton) && <SettingsGroup title={t`卡片`}>
+    {(caps.header || caps.stopButton || caps.mentionOnComplete) && <SettingsGroup title={t`卡片`}>
       {caps.header && top('header', t`标题栏`)}
       {caps.stopButton && top('stopButton', t`中断按钮`)}
+      {caps.mentionOnComplete && top('mentionOnComplete', t`完成时 @ 发送人`)}
     </SettingsGroup>}
     {caps.footer && <SettingsGroup title={t`页脚`} note={<Trans>新设置从下一条回复开始生效</Trans>}>
       {foot('model', t`模型`)}

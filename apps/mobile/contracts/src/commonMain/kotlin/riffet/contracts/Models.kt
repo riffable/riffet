@@ -396,12 +396,34 @@ data class AgentMention(
 )
 
 @Serializable
+data class ChannelMention(val id: String, val name: String? = null, val ref: String? = null)
+
+@Serializable
+data class ChannelMessageContext(
+    val account: String,
+    val chatId: String,
+    val chatType: String,
+    val chatName: String? = null,
+    val senderId: String,
+    val senderName: String,
+    val senderRef: String? = null,
+    val sentAt: String? = null,
+    val initiatorId: String? = null,
+    val initiatorName: String? = null,
+    val initiatorRef: String? = null,
+    val mentions: List<ChannelMention>? = null,
+    val replyTo: String? = null,
+    val requestRef: String? = null,
+)
+
+@Serializable
 data class NativeRunInput(
     val text: String,
     val attachmentIds: List<String>,
     val context: List<NativeRunContextReference>,
     val references: List<SessionReferenceInput>? = null,
     val agents: List<AgentMention>? = null,
+    val channelMessage: ChannelMessageContext? = null,
 )
 
 @Serializable

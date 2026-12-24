@@ -139,6 +139,42 @@ describe('NativeDispatcher durable delivery', () => {
     expect(cli === 'running' ? backend.writes : runtime.argvSpawns).toEqual(cli === 'running' ? [{ sessionId: session.id, text: 'inspect once' }] : ['inspect once']);
   });
 
+  it.each(['running', 'cold'] as const)('dispatches persisted channel context to a %s CLI while keeping the original prompt', async cli => {
+    const { store, createSession, workspace, makeRuntime } = setup();
+    let session = createSession();
+    if (cli === 'running') {
+      session = store.updateSession(session.id, { terminalId: `terminal-${session.id}` });
+      saveNativeTerminal(store, session);
+    }
+    const original = input('Check the first draft\nthen send the result.');
+    const channelMessage = {
+      account: 'raw-bot-id', chatId: 'raw-group-id', chatType: 'group' as const, chatName: 'Review',
+      senderId: 'raw-sender-id', senderName: 'Avery', senderRef: 'person-a',
+      initiatorId: 'raw-initiator-id', initiatorName: 'Robin', initiatorRef: 'person-r',
+      mentions: [{ id: 'raw-mention-id', name: 'Morgan', ref: 'person-m' }],
+      sentAt: '2026-01-01T01:02:03.000Z', replyTo: 'raw-reply-id', requestRef: 'request-m',
+    };
+    const run = store.acceptNativeRun(session.id, 'channel-message', { ...original, channelMessage }, config);
+    const retry = store.acceptNativeRun(session.id, run.commandId, { ...original, channelMessage: { ...channelMessage, senderName: 'Other display name' } }, config);
+    expect(retry.id).toBe(run.id);
+    expect(retry.native?.input).toEqual({ ...original, channelMessage });
+    const runtime = makeRuntime(), backend = new FakeNative(store);
+    const send = dispatcher(store, backend, runtime, workspace);
+    cleanups.push(() => store.close(), () => send.close());
+    send.kick();
+    await until(() => store.getRun(run.id).native?.delivery === 'input_sent', 'channel message dispatch');
+
+    const writes = cli === 'cold' ? runtime.argvSpawns : backend.writes.map(write => write.text);
+    expect(writes).toHaveLength(1);
+    const sent = writes[0]!;
+    expect(sent.startsWith(original.text + '\n\n')).toBe(true);
+    for (const value of ['group', 'Review', 'Avery', 'Robin', 'Morgan', 'person-a', 'person-r', 'person-m', 'request-m', channelMessage.sentAt]) {
+      expect(sent).toContain(value);
+    }
+    expect(sent).not.toContain('raw-');
+    expect(store.getRun(run.id)).toMatchObject({ prompt: original.text, native: { input: { ...original, channelMessage }, renderedText: sent } });
+  });
+
   it('does not retake a failed checkpoint when a preparing run retries after restart', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = createSession(), run = accept(session.id, 'checkpoint-retry', 'inspect once');

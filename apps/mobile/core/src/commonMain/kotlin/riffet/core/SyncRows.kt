@@ -40,6 +40,7 @@ fun timelineItem(row: TimelineRow, sessionId: String, run: Run? = null, failureS
             references = body.references.orEmpty(),
             failureShown = failureShown,
             from = str(event.data["from"])?.takeIf { it == "coordinator" || it == "peer" },
+            senderName = body.senderName,
         )
         is TimelineRow.Body.Assistant -> TimelineItem.Assistant(
             key = row.key,
@@ -140,7 +141,8 @@ fun pendingUserItem(run: Run): TimelineItem.User {
         sourceEvents = emptyList(),
     )
     val attachments = native?.input?.attachmentIds?.map { UserAttachment(id = it, name = it) }.orEmpty()
-    return TimelineItem.User(key = userRowKey(run), text = run.prompt, event = event, attachments = attachments, run = run)
+    val sender = native?.input?.channelMessage?.takeIf { it.chatType == "group" && it.senderName != it.senderId }
+    return TimelineItem.User(key = userRowKey(run), text = run.prompt, event = event, attachments = attachments, run = run, senderName = sender?.senderName)
 }
 
 /**

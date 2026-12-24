@@ -50,6 +50,7 @@ import { ThemeService } from './themes/index.js';
 import { codexGeneratedImageHomes, migratePluginStorage } from './compat.js';
 import { SessionLock } from './agent-host/session-lock.js';
 import { NativeDispatcher } from './native/dispatch.js';
+import { renderChannelInput } from './native/channel-input.js';
 import { buildSessionControlSnapshot } from './native/control.js';
 import { streamedStops } from './native/stop-receipt.js';
 import { defaultBackendForClient, effectiveSettingsForClient, registerProjectVisibilityHook, registerSessionVisibilityHook } from './native/client-features.js';
@@ -612,7 +613,12 @@ export async function createApp(options: AppOptions = {}) {
   const nativeBackends:NativeBackendService=new NativeBackendService({store,terminal,workspace,runtime:sessionLock,registry:backendRegistry,stats,
     defaultProfileId:backendId=>settings.getSettings().nativeBackendDefaults?.[backendId]?.profileId,
     profiles:{get:backendId=>settings.getNativeBackendProfiles(backendId),getConfig:(backendId,profileId)=>settings.getNativeBackendProfileConfig(backendId,profileId)},
-    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{const input=await contextReferences.render(run);const withCalls=agentCallsRef?await agentCallsRef.render(run,input):input;const withRoom=roomRef?await roomRef.renderForMain(run,withCalls):withCalls;return conversationRules.render(run,withRoom);}, conversationRulesText:sessionId=>conversationRules.activeBlock(sessionId),
+    riffetMcp, standing:assistantStanding, prepareContextInput:async run=>{
+      const input=await contextReferences.render(run);
+      const withCalls=agentCallsRef?await agentCallsRef.render(run,input):input;
+      const withRoom=roomRef?await roomRef.renderForMain(run,withCalls):withCalls;
+      return renderChannelInput(await conversationRules.render(run,withRoom),run.native!.input.text);
+    }, conversationRulesText:sessionId=>conversationRules.activeBlock(sessionId),
   });
   nativeBackendsRef=nativeBackends;
   // A plugin's Agent backends are registered while it is enabled and withdrawn when it is not; evaluated by `refreshWithin` below.
@@ -799,7 +805,7 @@ export async function createApp(options: AppOptions = {}) {
     }catch{return undefined;}
   },subscribeControlRefresh,watchQueue:(sessionId,listener)=>dispatch.watchPhase(sessionId,listener)});
   // Needs the timeline, so it is built here rather than beside orchestration. Unfinished turn cards are taken over once connected.
-  const channels=channelsRef=new ChannelService({store,settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,taskWorkspaces,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
+  const channels=channelsRef=new ChannelService({store,lastPromptTokens:run=>stats.lastPromptTokens(run),settings,nativeBackends,dispatch,sessionCommands,sessionLock,timeline,ingest,workspace,owner,auth,team:()=>team,taskWorkspaces,stateDir,...(options.channelProviders?{providers:()=>options.channelProviders!}:{providers:()=>plugins.imChannels().map(({id,title,provider})=>channelProvider(id,provider,title)),onProvidersChanged:listener=>plugins.onChange(listener)})});
   const mail=mailRef=new MailService({providers:()=>plugins.mailProviders(),onProvidersChanged:listener=>plugins.onChange(listener),approvals:()=>({request:request=>pluginApprovals.request(CORE_MAIL_APPROVAL_PLUGIN_ID,request),withdraw:id=>pluginApprovals.withdraw(CORE_MAIL_APPROVAL_PLUGIN_ID,id)})});
   mailToolsRef=createMailAgentTools(mail);
   const codeHosting=codeHostingRef=new CodeHostingService({stateDir,providers:()=>plugins.codeHostingProviders(),onProvidersChanged:listener=>plugins.onChange(listener),approvals:()=>({request:request=>pluginApprovals.request(CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID,request),withdraw:id=>pluginApprovals.withdraw(CORE_CODE_HOSTING_APPROVAL_PLUGIN_ID,id)})});

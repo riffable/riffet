@@ -74,6 +74,8 @@ export interface InboundMessage {
   text: string;
   attachments: InboundAttachment[];
   mentionsBot: boolean;
+  /** People explicitly tagged in this message, excluding this bot and broadcast mentions. */
+  mentions?: Array<{ id: string; name?: string }>;
   /** Mentions someone other than this bot (a person, another bot, or everyone); `ambient` groups leave it alone. */
   mentionsOthers?: boolean;
   /** Already inside a thread/topic (a reply there continues it). */
@@ -225,6 +227,8 @@ export interface TurnSubagent {
 
 /** Everything a provider needs to draw one turn. Rebuilt whole on every change; providers diff. */
 export interface TurnView {
+  /** Verified recipients for this card only. Never infer a platform mention from model text. */
+  mentionUserIds?: string[];
   sessionId: string;
   runId: string;
   title: string;
@@ -278,6 +282,8 @@ export interface TurnSurface {
 export interface SurfaceState { kind: ChannelKind; data: Record<string, unknown> }
 
 export interface InteractionView {
+  /** Verified recipients for this card only. Never infer a platform mention from model text. */
+  mentionUserIds?: string[];
   kind: 'interaction';
   interaction: NativeInteraction;
   /** Opaque ref the provider puts on every control of this card. */
@@ -354,6 +360,9 @@ export interface ChannelContext {
 }
 
 export interface ChannelConnection {
+  /** Best-effort names after admission, scoped to this account and chat. */
+  resolveSenderName?(chatId: string, userId: string): Promise<string | undefined>;
+  resolveChatName?(chatId: string): Promise<string | undefined>;
   /** The bot's display name on the platform, once known. */
   readonly botName?: string;
   readonly avatarUrl?: string;

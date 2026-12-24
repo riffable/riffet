@@ -644,10 +644,10 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
       );
     } else {
       const commandId = item.run?.commandId;
-      const peer = parsePeerMessage(item.text);
-      const callDelivery = peer ? undefined : parseCallDelivery(item.text);
-      const isCallerTurn = !peer && !callDelivery && Boolean(context.callSender && (commandId?.startsWith('call-open-') || commandId?.startsWith('call-follow-') || hasCallBriefPrefix(item.text)));
-      const roomEnvelope = !peer && !callDelivery && !isCallerTurn ? parseRoomEnvelope(item.text) : undefined;
+      const peer = item.senderName ? undefined : parsePeerMessage(item.text);
+      const callDelivery = item.senderName || peer ? undefined : parseCallDelivery(item.text);
+      const isCallerTurn = !item.senderName && !peer && !callDelivery && Boolean(context.callSender && (commandId?.startsWith('call-open-') || commandId?.startsWith('call-follow-') || hasCallBriefPrefix(item.text)));
+      const roomEnvelope = !item.senderName && !peer && !callDelivery && !isCallerTurn ? parseRoomEnvelope(item.text) : undefined;
       const displayText = peer
         ? peer.body
         : callDelivery
@@ -659,10 +659,10 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
         ? { kind: 'agent' as const, name: peer.title, backendId: peer.backendId, sessionId: peer.sessionId }
         : callDelivery
         ? (context.resolveCallSender?.(callDelivery.callId, callDelivery.agentName) ?? { kind: 'agent' as const, name: callDelivery.agentName, sessionId: callDelivery.callId })
-        : context.callSender
+        : !item.senderName && context.callSender
           ? (isCallerTurn ? context.callSender : { kind: 'owner' as const, owner: context.owner })
           : undefined;
-      const message = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} failureNavigation={context.failureNavigation} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
+      const message = <UserMessage stopShown={row.stopped} hasTurnOutput={settled} progressShown={progressShown} from={item.event.data.from === 'coordinator' || item.event.data.from === 'peer' ? item.event.data.from : undefined} sender={sender} branch={callDelivery?.branch} markdown={Boolean(callDelivery || peer)} text={displayText} attachments={item.attachments} references={item.references} recipientSessionId={context.sessionId} onOpenSession={context.onOpenSession} more={truncationControl(item, context.onExpandRow, '-mx-2')} time={timelineItemTime(item) || undefined} footerPinned={footerPinned || Boolean(item.senderName)} metaSlot={item.senderName && <span className="min-w-0 truncate">{item.senderName}</span>} run={item.run} failureShown={item.failureShown} runActionPending={actionPending} outcomeInNotice={outcomeInNotice} onOpenTerminal={context.onOpenTerminal} failureNavigation={context.failureNavigation} onRetryNativeRun={context.onRetryNativeRun} onCancelNativeRun={context.onCancelNativeRun} onCheckNativeRun={context.onCheckNativeRun} onContinueNativeRun={context.onContinueNativeRun} nativeRecoveries={context.nativeRecoveries} onRestoreNativeRun={context.onRestoreNativeRun} />;
       content = roomEnvelope?.sections.length
         ? <div className="flex flex-col items-end gap-2"><RoomContextDisclosure sections={roomEnvelope.sections} />{message}</div>
         : message;

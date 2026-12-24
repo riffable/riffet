@@ -2195,6 +2195,81 @@
                         "backendId"
                       ]
                     }
+                  },
+                  "channelMessage": {
+                    "type": "object",
+                    "properties": {
+                      "account": {
+                        "type": "string"
+                      },
+                      "chatId": {
+                        "type": "string"
+                      },
+                      "chatType": {
+                        "type": "string",
+                        "enum": [
+                          "p2p",
+                          "group"
+                        ]
+                      },
+                      "chatName": {
+                        "type": "string"
+                      },
+                      "senderId": {
+                        "type": "string"
+                      },
+                      "senderName": {
+                        "type": "string"
+                      },
+                      "senderRef": {
+                        "type": "string"
+                      },
+                      "sentAt": {
+                        "type": "string"
+                      },
+                      "initiatorId": {
+                        "type": "string"
+                      },
+                      "initiatorName": {
+                        "type": "string"
+                      },
+                      "initiatorRef": {
+                        "type": "string"
+                      },
+                      "mentions": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "ref": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id"
+                          ]
+                        }
+                      },
+                      "replyTo": {
+                        "type": "string"
+                      },
+                      "requestRef": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "account",
+                      "chatId",
+                      "chatType",
+                      "senderId",
+                      "senderName"
+                    ]
                   }
                 },
                 "required": [
@@ -3553,6 +3628,81 @@
                             "backendId"
                           ]
                         }
+                      },
+                      "channelMessage": {
+                        "type": "object",
+                        "properties": {
+                          "account": {
+                            "type": "string"
+                          },
+                          "chatId": {
+                            "type": "string"
+                          },
+                          "chatType": {
+                            "type": "string",
+                            "enum": [
+                              "p2p",
+                              "group"
+                            ]
+                          },
+                          "chatName": {
+                            "type": "string"
+                          },
+                          "senderId": {
+                            "type": "string"
+                          },
+                          "senderName": {
+                            "type": "string"
+                          },
+                          "senderRef": {
+                            "type": "string"
+                          },
+                          "sentAt": {
+                            "type": "string"
+                          },
+                          "initiatorId": {
+                            "type": "string"
+                          },
+                          "initiatorName": {
+                            "type": "string"
+                          },
+                          "initiatorRef": {
+                            "type": "string"
+                          },
+                          "mentions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "ref": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id"
+                              ]
+                            }
+                          },
+                          "replyTo": {
+                            "type": "string"
+                          },
+                          "requestRef": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "account",
+                          "chatId",
+                          "chatType",
+                          "senderId",
+                          "senderName"
+                        ]
                       }
                     },
                     "required": [
@@ -6308,6 +6458,81 @@
                                   "backendId"
                                 ]
                               }
+                            },
+                            "channelMessage": {
+                              "type": "object",
+                              "properties": {
+                                "account": {
+                                  "type": "string"
+                                },
+                                "chatId": {
+                                  "type": "string"
+                                },
+                                "chatType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "p2p",
+                                    "group"
+                                  ]
+                                },
+                                "chatName": {
+                                  "type": "string"
+                                },
+                                "senderId": {
+                                  "type": "string"
+                                },
+                                "senderName": {
+                                  "type": "string"
+                                },
+                                "senderRef": {
+                                  "type": "string"
+                                },
+                                "sentAt": {
+                                  "type": "string"
+                                },
+                                "initiatorId": {
+                                  "type": "string"
+                                },
+                                "initiatorName": {
+                                  "type": "string"
+                                },
+                                "initiatorRef": {
+                                  "type": "string"
+                                },
+                                "mentions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "ref": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ]
+                                  }
+                                },
+                                "replyTo": {
+                                  "type": "string"
+                                },
+                                "requestRef": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "account",
+                                "chatId",
+                                "chatType",
+                                "senderId",
+                                "senderName"
+                              ]
                             }
                           },
                           "required": [
@@ -9038,6 +9263,81 @@
                                   "backendId"
                                 ]
                               }
+                            },
+                            "channelMessage": {
+                              "type": "object",
+                              "properties": {
+                                "account": {
+                                  "type": "string"
+                                },
+                                "chatId": {
+                                  "type": "string"
+                                },
+                                "chatType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "p2p",
+                                    "group"
+                                  ]
+                                },
+                                "chatName": {
+                                  "type": "string"
+                                },
+                                "senderId": {
+                                  "type": "string"
+                                },
+                                "senderName": {
+                                  "type": "string"
+                                },
+                                "senderRef": {
+                                  "type": "string"
+                                },
+                                "sentAt": {
+                                  "type": "string"
+                                },
+                                "initiatorId": {
+                                  "type": "string"
+                                },
+                                "initiatorName": {
+                                  "type": "string"
+                                },
+                                "initiatorRef": {
+                                  "type": "string"
+                                },
+                                "mentions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "ref": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ]
+                                  }
+                                },
+                                "replyTo": {
+                                  "type": "string"
+                                },
+                                "requestRef": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "account",
+                                "chatId",
+                                "chatType",
+                                "senderId",
+                                "senderName"
+                              ]
                             }
                           },
                           "required": [
@@ -10106,6 +10406,9 @@
                           "const": "user"
                         },
                         "text": {
+                          "type": "string"
+                        },
+                        "senderName": {
                           "type": "string"
                         },
                         "attachments": {
@@ -12301,6 +12604,9 @@
                           "const": "user"
                         },
                         "text": {
+                          "type": "string"
+                        },
+                        "senderName": {
                           "type": "string"
                         },
                         "attachments": {
@@ -15367,6 +15673,81 @@
                                   "backendId"
                                 ]
                               }
+                            },
+                            "channelMessage": {
+                              "type": "object",
+                              "properties": {
+                                "account": {
+                                  "type": "string"
+                                },
+                                "chatId": {
+                                  "type": "string"
+                                },
+                                "chatType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "p2p",
+                                    "group"
+                                  ]
+                                },
+                                "chatName": {
+                                  "type": "string"
+                                },
+                                "senderId": {
+                                  "type": "string"
+                                },
+                                "senderName": {
+                                  "type": "string"
+                                },
+                                "senderRef": {
+                                  "type": "string"
+                                },
+                                "sentAt": {
+                                  "type": "string"
+                                },
+                                "initiatorId": {
+                                  "type": "string"
+                                },
+                                "initiatorName": {
+                                  "type": "string"
+                                },
+                                "initiatorRef": {
+                                  "type": "string"
+                                },
+                                "mentions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "ref": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ]
+                                  }
+                                },
+                                "replyTo": {
+                                  "type": "string"
+                                },
+                                "requestRef": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "account",
+                                "chatId",
+                                "chatType",
+                                "senderId",
+                                "senderName"
+                              ]
                             }
                           },
                           "required": [
@@ -16717,6 +17098,81 @@
                                 "backendId"
                               ]
                             }
+                          },
+                          "channelMessage": {
+                            "type": "object",
+                            "properties": {
+                              "account": {
+                                "type": "string"
+                              },
+                              "chatId": {
+                                "type": "string"
+                              },
+                              "chatType": {
+                                "type": "string",
+                                "enum": [
+                                  "p2p",
+                                  "group"
+                                ]
+                              },
+                              "chatName": {
+                                "type": "string"
+                              },
+                              "senderId": {
+                                "type": "string"
+                              },
+                              "senderName": {
+                                "type": "string"
+                              },
+                              "senderRef": {
+                                "type": "string"
+                              },
+                              "sentAt": {
+                                "type": "string"
+                              },
+                              "initiatorId": {
+                                "type": "string"
+                              },
+                              "initiatorName": {
+                                "type": "string"
+                              },
+                              "initiatorRef": {
+                                "type": "string"
+                              },
+                              "mentions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "ref": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id"
+                                  ]
+                                }
+                              },
+                              "replyTo": {
+                                "type": "string"
+                              },
+                              "requestRef": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "account",
+                              "chatId",
+                              "chatType",
+                              "senderId",
+                              "senderName"
+                            ]
                           }
                         },
                         "required": [
@@ -20129,6 +20585,81 @@
                                   "backendId"
                                 ]
                               }
+                            },
+                            "channelMessage": {
+                              "type": "object",
+                              "properties": {
+                                "account": {
+                                  "type": "string"
+                                },
+                                "chatId": {
+                                  "type": "string"
+                                },
+                                "chatType": {
+                                  "type": "string",
+                                  "enum": [
+                                    "p2p",
+                                    "group"
+                                  ]
+                                },
+                                "chatName": {
+                                  "type": "string"
+                                },
+                                "senderId": {
+                                  "type": "string"
+                                },
+                                "senderName": {
+                                  "type": "string"
+                                },
+                                "senderRef": {
+                                  "type": "string"
+                                },
+                                "sentAt": {
+                                  "type": "string"
+                                },
+                                "initiatorId": {
+                                  "type": "string"
+                                },
+                                "initiatorName": {
+                                  "type": "string"
+                                },
+                                "initiatorRef": {
+                                  "type": "string"
+                                },
+                                "mentions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "ref": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id"
+                                    ]
+                                  }
+                                },
+                                "replyTo": {
+                                  "type": "string"
+                                },
+                                "requestRef": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "account",
+                                "chatId",
+                                "chatType",
+                                "senderId",
+                                "senderName"
+                              ]
                             }
                           },
                           "required": [
@@ -21176,6 +21707,9 @@
                 "const": "user"
               },
               "text": {
+                "type": "string"
+              },
+              "senderName": {
                 "type": "string"
               },
               "attachments": {
@@ -23350,6 +23884,9 @@
                       "const": "user"
                     },
                     "text": {
+                      "type": "string"
+                    },
+                    "senderName": {
                       "type": "string"
                     },
                     "attachments": {
@@ -25556,6 +26093,9 @@
                       "const": "user"
                     },
                     "text": {
+                      "type": "string"
+                    },
+                    "senderName": {
                       "type": "string"
                     },
                     "attachments": {

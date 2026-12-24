@@ -215,10 +215,10 @@ enum TranscriptNativeRow {
                   !user.text.isEmpty,
                   user.run == nil,
                   !single.stopped,
-                  CallDeliveryKt.parseCallDelivery(text: user.text) == nil else { return nil }
-            let stripped = CallDeliveryKt.stripCallBrief(text: user.text)
+                  user.senderName != nil || CallDeliveryKt.parseCallDelivery(text: user.text) == nil else { return nil }
+            let stripped = user.senderName == nil ? CallDeliveryKt.stripCallBrief(text: user.text) : user.text
             guard !stripped.isEmpty, !stripped.contains("http://"), !stripped.contains("https://"), !stripped.contains("www.") else { return nil }
-            let sender = conversationAgentSender(user.from)
+            let sender = user.senderName ?? conversationAgentSender(user.from)
             let time = ServerTime.date(user.event.createdAt)?.formatted(Date.FormatStyle(date: .omitted, time: .shortened).locale(AppLocalization.shared.locale))
             let metaParts = [sender, time].compactMap { $0 }.filter { !$0.isEmpty }
             return .userBubble(

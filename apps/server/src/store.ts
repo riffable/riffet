@@ -12,6 +12,7 @@ import {
   type WorkbenchEvent, type AppSettings, type TitleRule, type TitleRuleContext,
   SERVER_BUDGET, matchTitleRule, renderDisplayTitle,
 } from '../../../packages/contracts/src/index.js';
+import { ChannelMessageContextSchema } from '../../../packages/contracts/src/schema/run.js';
 import { AppError } from './errors.js';
 import { sessionReferenceInputs } from './context-references/input.js';
 import { agentMentionInputs } from './native/agent-mentions.js';
@@ -32,7 +33,7 @@ import type { RunEvent } from './store/run-machine.js';
 import { withStanding } from './store/run-lifecycle.js';
 import {
   ACTIVE_SESSION_STATES, clientTitleSource, deepFreeze, DELETED_PREFIX,
-  fingerprint, normalizeNativeConfig, normalizedNativeSessionInput, now,
+  fingerprint, nativeInputIdentity, normalizeNativeConfig, normalizedNativeSessionInput, now,
   PENDING_NATIVE_CONFIG_PREFIX, SESSION_SETTING_PREFIXES, SESSION_SNAPSHOT_PRUNE_EVERY, SESSION_SNAPSHOTS_KEPT,
   sessionDeleted, type DeletedSession, type MessageSearchHit, type StoredFolderFavorite, type StorePort,
 } from './store/shared.js';
@@ -56,12 +57,15 @@ function normalizeNativeInput(input: NativeRunInput): NativeRunInput {
   }
   const references = sessionReferenceInputs(input.references);
   const agents = agentMentionInputs(input.agents);
+  const channelMessage = input.channelMessage === undefined ? undefined : ChannelMessageContextSchema.safeParse(input.channelMessage);
+  if (channelMessage && !channelMessage.success) throw new AppError('INVALID_NATIVE_INPUT', 'Invalid channel message context');
   return {
     ...(references ? { references } : {}),
     ...(agents ? { agents } : {}),
     text: input.text,
     attachmentIds: [...input.attachmentIds],
     context: input.context.map(({ path, line }) => ({ path, ...(line !== undefined ? { line } : {}) })),
+    ...(channelMessage?.data ? { channelMessage: channelMessage.data } : {}),
   };
 }
 
@@ -745,7 +749,7 @@ export class Store {
     const normalized = normalizedNativeSessionInput(sessionInput);
     const normalizedInput = normalizeNativeInput(input);
     const { terminalAppearance: _terminalAppearance, toolGroups: _toolGroups, extensionsOff: _extensionsOff, workItemId: _workItemId, ...creationIdentity } = normalized;
-    const creationFingerprint = fingerprint({ session: creationIdentity, commandId, input: normalizedInput });
+    const creationFingerprint = fingerprint({ session: creationIdentity, commandId, input: nativeInputIdentity(normalizedInput) });
     const config = normalizeNativeConfig({
       ...(normalized.model !== undefined ? { model: normalized.model } : {}),
       mode: normalized.mode,

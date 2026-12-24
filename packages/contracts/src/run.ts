@@ -11,6 +11,25 @@ export interface NativeRunInput {
   references?: SessionReferenceInput[];
   /** Agents the owner @-mentioned: this conversation may call them through Riffet (docs/AGENT-CALLS.md §3). */
   agents?: AgentMention[];
+  /** Set by the server's IM ingress when it accepts an inbound message. */
+  channelMessage?: ChannelMessageContext;
+}
+/** Identity and routing of the inbound message that owns a Run. */
+export interface ChannelMessageContext {
+  account: string;
+  chatId: string;
+  chatType: 'p2p' | 'group';
+  chatName?: string;
+  senderId: string;
+  senderName: string;
+  senderRef?: string;
+  sentAt?: string;
+  initiatorId?: string;
+  initiatorName?: string;
+  initiatorRef?: string;
+  mentions?: Array<{ id: string; name?: string; ref?: string }>;
+  replyTo?: string;
+  requestRef?: string;
 }
 /**
  * An Agent named in a message; the conversation's Agent may call it (docs/AGENT-CALLS.md §3). What the owner picked

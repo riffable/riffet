@@ -300,14 +300,14 @@ struct RowBuilder {
             }
             cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
         }
-        let peer = CallDeliveryKt.parsePeerMessage(text: item.text)
-        let roomEnvelope = peer == nil && item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
+        let peer = item.senderName == nil ? CallDeliveryKt.parsePeerMessage(text: item.text) : nil
+        let roomEnvelope = item.senderName == nil && peer == nil && item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
         if let roomEnvelope, roomEnvelope.hasSections {
             cursor += roomEnvelopeDisclosure(roomEnvelope, key: item.key, right: x + width, limit: limit, y: cursor)
         }
-        let callDelivery = item.from == nil ? CallDeliveryKt.parseCallDelivery(text: item.text) : nil
+        let callDelivery = item.senderName == nil && item.from == nil ? CallDeliveryKt.parseCallDelivery(text: item.text) : nil
         let rawDisplayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
-        let displayText = peer?.body ?? CallDeliveryKt.stripCallBrief(text: rawDisplayText)
+        let displayText = item.senderName != nil ? item.text : (peer?.body ?? CallDeliveryKt.stripCallBrief(text: rawDisplayText))
         if let peer {
             cursor += placeDeliveryBubble(body: peer.body, sender: peer.title.isEmpty ? peer.backendId : peer.title,
                                           sessionId: peer.sessionId, detail: peer.backendId, right: x + width, limit: limit, y: cursor)
@@ -409,11 +409,10 @@ struct RowBuilder {
             footerStatus = nil
         }
         let time = timelineItemTime(item: item)
-        // A message another agent wrote names who: the main conversation, or another agent.
         let source: String? = switch item.from {
         case "coordinator": String(localized: "主对话")
         case "peer": String(localized: "另一个 Agent")
-        default: nil
+        default: item.senderName
         }
         let steer = item.run.flatMap { $0.isSteer() ? $0 : nil }
         let footer = FooterSpec(status: footerStatus, time: time, copy: displayText, trailing: true,
@@ -424,9 +423,9 @@ struct RowBuilder {
             fragments.append(Fragment(frame: CGRect(x: x, y: cursor, width: width, height: 20), kind: .footer(footer)))
             cursor += 20
         } else {
-            // The footer takes only its time and copy, so the actions can stand beside it.
             let timeWidth = formatDateTime(value: time).map { ceil(Self.lineWidth($0, font: NSFont.riffetDigits(size: style.s(11)))) } ?? 0
-            let footerWidth = min(width, timeWidth + (displayText.isEmpty ? 0 : (timeWidth > 0 ? 8 : 0) + 20))
+            let senderWidth = item.senderName.map { min(limit, ceil(Self.lineWidth($0, font: metaFont)) + style.s(11) + 22) } ?? 0
+            let footerWidth = min(width, senderWidth + timeWidth + (displayText.isEmpty ? 0 : (timeWidth > 0 ? 8 : 0) + 20))
             fragments.append(Fragment(frame: CGRect(x: x + width - footerWidth, y: cursor, width: footerWidth, height: 20), kind: .footer(footer)))
             let gap: CGFloat = footerWidth > 0 ? 8 : 0
             cursor += max(20, flow(actions, right: x + width - footerWidth - gap, width: width - footerWidth - gap, y: cursor, spacing: 8))

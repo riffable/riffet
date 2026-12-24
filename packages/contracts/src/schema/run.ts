@@ -79,12 +79,30 @@ export const CapturedSessionReferenceSchema = z.object({
   }),
 });
 
+export const ChannelMessageContextSchema = z.object({
+  account: z.string(),
+  chatId: z.string(),
+  chatType: z.enum(['p2p', 'group']),
+  chatName: z.string().optional(),
+  senderId: z.string(),
+  senderName: z.string(),
+  senderRef: z.string().optional(),
+  sentAt: z.string().optional(),
+  initiatorId: z.string().optional(),
+  initiatorName: z.string().optional(),
+  initiatorRef: z.string().optional(),
+  mentions: z.array(z.object({ id: z.string(), name: z.string().optional(), ref: z.string().optional() })).optional(),
+  replyTo: z.string().optional(),
+  requestRef: z.string().optional(),
+});
+
 export const NativeRunInputSchema = z.object({
   text: z.string(),
   attachmentIds: z.array(z.string()),
   context: z.array(z.object({ path: z.string(), line: z.number().optional() })),
   references: z.array(SessionReferenceInputSchema).optional(),
   agents: z.array(AgentMentionSchema).optional(),
+  channelMessage: ChannelMessageContextSchema.optional(),
 });
 
 export const NativeRunConfigSchema = z.object({

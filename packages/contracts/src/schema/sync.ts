@@ -369,6 +369,7 @@ export const TimelineRowSchema = z.discriminatedUnion('kind', [
   RowBaseSchema.extend({
     kind: z.literal('user'),
     text: z.string(),
+    senderName: z.string().optional(),
     attachments: z.array(UserAttachmentSchema),
     references: z.array(CapturedSessionReferenceSchema).optional(),
     agents: z.array(AgentMentionSchema).optional(),

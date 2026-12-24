@@ -44,8 +44,9 @@ export function pendingOf(item: TimelineItem): Pending | undefined {
  */
 function withoutText(item: TimelineItem): Record<string, unknown> {
   const data = item.event.data;
-  if (item.kind === 'user' && item.run?.native?.contextSnapshots?.length && chunkText(item.event) !== item.text) {
-    // The row already restores Run.prompt; do not retain the CLI echo's injected reference data and local paths.
+  const native = item.kind === 'user' ? item.run?.native : undefined;
+  if (item.kind === 'user' && (native?.contextSnapshots?.length || native?.input.channelMessage) && chunkText(item.event) !== item.text) {
+    // The row already restores Run.prompt; omit the delivery metadata and references from the echo.
     const { text: _text, content, ...rest } = data;
     if (isRecord(content)) {
       const { text: _contentText, ...contentFields } = content;

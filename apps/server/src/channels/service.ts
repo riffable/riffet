@@ -27,6 +27,7 @@ import type {
   ActionReply, ChannelAddress, ChannelConnection, ChannelProvider, ImChannelProvider,
   InboundAction, InboundAttachment, InboundMessage, ReplyAnchor,
 } from './types.js';
+import { groupMessage, messageContext } from './senders.js';
 import { createChatReading, gatherMaterial, promptOf } from './reading.js';
 
 /** What a message resolves to under the rules: where it runs and who takes it. */
@@ -145,12 +146,21 @@ export class ChannelService {
   private connectionOf(account: string): ChannelConnection | undefined { return this.runtimes.get(account)?.connection; }
 
   /** The chat a session is bound to, on its live connection: all `im_history` / `im_message` may read. */
-  chatOf(sessionId: string): { connection: ChannelConnection; chatId: string; threadId?: string } | undefined {
+  chatOf(sessionId: string): { address: ChannelAddress; connection: ChannelConnection; chatId: string; threadId?: string } | undefined {
     const address = this.bindings.addressOf(sessionId);
     const connection = address ? this.connectionOf(address.account) : undefined;
     if (!address || !connection) return undefined;
     const threadId = this.bindings.threadOf(sessionId);
-    return { connection, chatId: address.chatId, ...(threadId ? { threadId } : {}) };
+    return { address, connection, chatId: address.chatId, ...(threadId ? { threadId } : {}) };
+  }
+
+  canMention(sessionId: string): boolean {
+    const address = this.bindings.addressOf(sessionId);
+    return address?.chatType === 'group' && this.runtimes.get(address.account)?.provider?.meta?.card?.mentionOnComplete === true;
+  }
+
+  async mention(sessionId: string, requestRef: string, target: { ref: string } | { message: string }): Promise<boolean> {
+    return this.canMention(sessionId) && this.turnTracker.mention(sessionId, requestRef, target);
   }
 
   /** The chat-reading tools of the Riffet MCP (docs/design/channels.md「读取聊天」). */
@@ -314,11 +324,11 @@ export class ChannelService {
 
   /** Whether a group message is for this bot under the chat's `trigger`. */
   private triggered(rules: ChannelRules, m: InboundMessage): boolean {
+    if (m.mentionsBot) return true;
     switch (rules.trigger) {
-      case 'mention': return m.mentionsBot;
-      case 'topic': return m.mentionsBot || Boolean(this.bindings.conversation(m.address, rules.sessions === 'chat'));
-      // An unknown mention list is no leave to answer.
-      case 'ambient': return m.mentionsBot || m.mentionsOthers === false;
+      case 'mention': return false;
+      case 'topic': return m.inThread && m.mentionsOthers === false && this.bindings.hasBoundTopic(m.address, rules.sessions === 'chat', m.threadId);
+      case 'ambient': return m.mentionsOthers === false;
       case 'all': return true;
     }
   }
@@ -355,10 +365,10 @@ export class ChannelService {
     const account = this.bindings.accounts().find(item => item.id === m.account);
     if (!account) return;
     let chat = this.bindings.chat(chatKey(m.account, m.address.chatId));
-    if (bound) chat = this.touch(m, chat);
     const rules = effectiveRules(account, chat);
     if (m.address.chatType === 'group' && !this.triggered(rules, m)) return;
-    if (!bound) {
+    if (bound) this.touch(m, chat);
+    else {
       const mode = m.address.chatType === 'p2p' ? rules.access : rules.groupAccess;
       if (mode === 'owners') {
         if (!this.bindings.claim(key, now)) return;
@@ -392,6 +402,11 @@ export class ChannelService {
     const conversation = this.bindings.conversation(m.address, flat, slot);
     const textForCommand = routed ? routed.rest : m.text;
     const parsed = textForCommand ? parseCommand(textForCommand) : undefined;
+    if (guest && chat.chatType === 'group' && parsed) {
+      const allowed = GUEST_COMMANDS.has(parsed.name) && (parsed.name !== 'new' || !conversation ||
+        (conversation.initiator?.id === m.sender.id && !this.deps.store.listActiveRuns(conversation.sessionId).length));
+      if (!allowed) { await this.reply(connection, m.address, m.anchor, REPLY.botOwnerOnly); return; }
+    }
     const command = parsed && (!guest || GUEST_COMMANDS.has(parsed.name)) ? parsed : undefined;
     if (command) { await this.command(command, m, chat, conversation?.sessionId, connection, routed?.route); return; }
     const effectiveText = routed ? routed.rest : m.text;
@@ -410,7 +425,17 @@ export class ChannelService {
       }
       case 'stop': {
         if (!sessionId) { await this.reply(connection, m.address, m.anchor, REPLY.noSession); return; }
-        try { await this.reply(connection, m.address, m.anchor, await this.stop(sessionId) ? REPLY.stopped : REPLY.nothingRunning); }
+        try {
+          if (chat.chatType === 'group' && !this.identities.isBound(m.account, m.sender.id)) {
+            const run = this.turnTracker.current(sessionId);
+            if (!run || groupMessage(run, m.address)?.senderId !== m.sender.id) {
+              await this.reply(connection, m.address, m.anchor, run ? REPLY.turnOwnerOnly : REPLY.nothingRunning);
+              return;
+            }
+            await this.stopRun(run);
+            await this.reply(connection, m.address, m.anchor, REPLY.stopped);
+          } else await this.reply(connection, m.address, m.anchor, await this.stop(sessionId) ? REPLY.stopped : REPLY.nothingRunning);
+        }
         catch (error) { await this.reply(connection, m.address, m.anchor, REPLY.failed(errorMessage(error))); }
         return;
       }
@@ -549,15 +574,22 @@ export class ChannelService {
       let session = existing ? (() => { try { return store.getSession(existing.sessionId); } catch { return undefined; } })() : undefined;
       // The last message the conversation admitted, read before this one becomes the anchor.
       let previous = session && existing?.anchorMessageId ? { id: existing.anchorMessageId, ...(existing.anchorAt ? { at: existing.anchorAt } : {}) } : undefined;
-      const anchor = { messageId: m.anchor.messageId, ...(m.time ? { at: m.time } : {}), ...(m.threadId ? { threadId: m.threadId } : {}) };
       if (!session && 'problem' in plan) { await this.hold(m, chat, plan.problem, connection); return; }
       if (m.attachments.length > MAX_ATTACHMENTS) throw new AppError('TOO_MANY_ATTACHMENTS', `Use at most ${MAX_ATTACHMENTS} attachments`);
-      const material = await gatherMaterial({ message: m, connection, ...(previous ? { previous } : {}), flat, slots: MAX_ATTACHMENTS - m.attachments.length });
+      const [channelMessage, material] = await Promise.all([
+        messageContext(m, connection, session ? existing : undefined, { chatName: chat.name, senderName: m.address.chatType === 'p2p' ? this.bindings.identity(m.account, m.sender.id)?.name : undefined }),
+        gatherMaterial({ message: m, connection, ...(previous ? { previous } : {}), flat, slots: MAX_ATTACHMENTS - m.attachments.length }),
+      ]);
+      if (channelMessage.chatName && !chat.name) this.bindings.touchChat(m.account, chat.chatId, chat.chatType, { name: channelMessage.chatName });
+      const anchor = {
+        messageId: m.anchor.messageId, at: m.time, threadId: m.threadId,
+        initiator: session ? existing?.initiator : { id: channelMessage.senderId, name: channelMessage.senderName },
+      };
       const projectId = session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined);
       // The sender's own attachments must all arrive; a file read from the chat is left out if it fails.
       const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
       const bodyText = routed ? routed.rest : m.text;
-      const input = { text: promptOf(bodyText, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [] };
+      const input = { text: promptOf(bodyText, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [], channelMessage };
       this.anchors.set(m.messageId, m.anchor);
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');
@@ -640,13 +672,9 @@ export class ChannelService {
     return true;
   }
 
-  private async stopRun(sessionId: string, runId: string): Promise<void> {
-    const { store, dispatch } = this.deps;
-    if (store.getRun(runId).state === 'queued') {
-      try { dispatch.cancel(sessionId, runId); return; }
-      catch (error) { if (!(error instanceof AppError && error.code === 'RUN_ALREADY_DISPATCHED')) throw error; }
-    }
-    await this.stop(sessionId);
+  private async stopRun(run: Run): Promise<void> {
+    // A queued card can cross the dispatch fence between the click and the stop.
+    await this.deps.dispatch.interrupt(run.sessionId, { requestId: randomUUID(), commandId: run.commandId });
   }
 
   private addRef(entry: RefEntry): string {
@@ -662,14 +690,16 @@ export class ChannelService {
     const bound = this.identities.isBound(a.account, a.operator.id);
     const entry = this.refs.get(a.ref);
     if (!entry || entry.account !== a.account) return bound ? { toast: { tone: 'info', text: '这张卡片已失效' } } : { toast: { tone: 'error', text: '没有权限' } };
-    // Someone admitted but not bound may stop a turn and answer questions of the chats they may use; the rest is for the bound.
+    // Group guests must also own the specific turn, checked after resolving the live action.
     if (!bound && !((entry.kind === 'stop' || entry.kind === 'interaction') && this.guestOf(entry.sessionId, a))) return { toast: { tone: 'error', text: '没有权限' } };
     if (!this.bindings.claim(`${a.account}:action:${a.eventId}`)) return {};
     if (entry.kind === 'stop') {
       let run: Run | undefined;
       try { run = this.deps.store.getRun(entry.runId); } catch { run = undefined; }
       if (!run || isTerminalRun(run)) return { toast: { tone: 'info', text: '这个回合已结束' } };
-      void this.stopRun(entry.sessionId, entry.runId).catch(error => this.notify(entry.sessionId, REPLY.failed(errorMessage(error))));
+      const address = this.bindings.addressOf(entry.sessionId);
+      if (!bound && address?.chatType === 'group' && groupMessage(run, address)?.senderId !== a.operator.id) return { toast: { tone: 'error', text: REPLY.turnOwnerOnly } };
+      void this.stopRun(run).catch(error => this.notify(entry.sessionId, REPLY.failed(errorMessage(error))));
       return { toast: { tone: 'info', text: REPLY.stopped } };
     }
     if (entry.kind === 'access') return this.access.press(a, entry);
@@ -682,7 +712,7 @@ export class ChannelService {
   private guestOf(sessionId: string, a: InboundAction): boolean {
     const address = this.bindings.addressOf(sessionId);
     const chat = address && this.bindings.chat(chatKey(address.account, address.chatId));
-    return Boolean(chat && this.mayUse(a.account, a.operator.id, chat));
+    return Boolean(chat && chat.account === a.account && this.mayUse(a.account, a.operator.id, chat));
   }
 
   private async answer(a: InboundAction, entry: Extract<RefEntry, { kind: 'interaction' }>, bound: boolean): Promise<ActionReply> {
@@ -693,8 +723,12 @@ export class ChannelService {
       if (follow) this.turnTracker.syncInteraction(follow, current);
       return { toast: { tone: 'warning', text: '已在其他端处理' } };
     }
-    // Approvals run commands on this server: only a bound person gives them. Questions are for whoever may use the chat.
+    // Permissions always need a bound identity. A group guest may answer their own question.
     if (!bound && current.kind !== 'question' && current.kind !== 'choice') return { toast: { tone: 'error', text: REPLY.approvalOwnerOnly } };
+    const address = this.bindings.addressOf(entry.sessionId);
+    if (!bound && address?.chatType === 'group' && groupMessage(this.turnTracker.current(entry.sessionId), address)?.senderId !== a.operator.id) {
+      return { toast: { tone: 'error', text: REPLY.turnOwnerOnly } };
+    }
     const key = answerKey(entry.interactionId, entry.revision);
     if (follow?.answered.has(key)) return { toast: { tone: 'info', text: '已提交过' } };
     follow?.answered.add(key);

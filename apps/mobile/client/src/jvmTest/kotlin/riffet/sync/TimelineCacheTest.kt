@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -24,6 +25,8 @@ import riffet.cache.TimelineSnapshot
 import riffet.cache.safeName
 import riffet.contracts.TimelineRow
 import riffet.contracts.RiffetJson
+import riffet.core.TimelineItem
+import riffet.core.timelineItem
 
 /** The v3 device copy (docs/SYNC-V3.md, 预算): replay log round-trip, torn writes, window caps and LRU. */
 class TimelineCacheTest {
@@ -42,7 +45,8 @@ class TimelineCacheTest {
     @Test
     fun openingOneLaneReadsOnlyItsPairAndPreservesMixedRows(): Unit = runBlocking {
         val messages = listOf(
-            decoded(userRow("q", 1, 1, "提问", "r1", "queued")),
+            decoded(row("q", 1, 1, "提问", kind = "user", runId = "r1",
+                extra = ""","attachments":[],"pending":"queued","senderName":"李明"""")),
             decoded(row("a", 2, 2, "答复", extra = ""","phase":"final_answer"""", runId = "r1")),
             decoded(row("new", 3, 3, kind = "future")),
             decoded(row("bad", 4, 4, kind = "user")),
@@ -62,6 +66,7 @@ class TimelineCacheTest {
         val stored = assertNotNull(TimelineCache(isolated, url, io = EmptyCoroutineContext).load("target"))
         assertEquals(listOf(meta("target"), log("target")), reads)
         assertEquals(messages, stored.rows)
+        assertEquals("李明", assertIs<TimelineItem.User>(timelineItem(stored.rows.first(), "target")).senderName)
         assertEquals(4L, stored.meta.lastSeq)
         assertEquals(messages.map { RiffetJson.instance.encodeToString(TimelineRow.serializer(), it).encodeToByteArray().size }, stored.sizes)
     }

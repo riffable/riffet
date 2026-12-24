@@ -26,7 +26,7 @@ import { T2Bridge } from './t2-bridge.js';
 import { callT2Tool, T2_TOOL_NAMES, t2ToolDefinitions } from './t2-tools.js';
 import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
-import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
+import { IM_MENTION_TOOL, IM_TOOLS, type ImReadingTools } from './im-tools.js';
 import { MAIL_TOOLS, type MailAgentTools } from './mail-tools.js';
 import { CODE_HOSTING_TOOLS, type CodeHostingAgentTools } from './code-hosting-tools.js';
 import { buildRemoteTools, callRemoteTool, maxRemoteWaitSeconds, REMOTE_TOOL_NAMES, type LinkedServersSource } from './remote.js';
@@ -429,7 +429,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // An assistant with the board already has session_list, listing every conversation; it is not offered twice.
     const sessionTools = allowMessages ? [...(assistantTools.some(tool => tool.name === SESSION_LIST_TOOL.name) ? [] : [SESSION_LIST_TOOL]), SESSION_SEND_TOOL] : [];
     // A conversation from an IM chat reads that chat back (docs/design/channels.md「读取聊天」).
-    const chatTools = this.deps.chatReading?.()?.allowed(session) === true ? IM_TOOLS : [];
+    const chat = this.deps.chatReading?.();
+    const chatTools = chat?.allowed(session) ? IM_TOOLS.filter(tool => tool !== IM_MENTION_TOOL || chat.canMention?.(session)) : [];
     const mailTools = this.deps.mail?.()?.allowed(session) === true ? MAIL_TOOLS : [];
     const codeHostingTools = this.deps.codeHosting?.()?.allowed(session) === true ? CODE_HOSTING_TOOLS : [];
     const terminalTools = !project.system && this.deps.terminal?.() ? TERMINAL_TOOLS : [];
@@ -603,7 +604,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const boardOffers = Boolean(boardTool && allowsAssistantTool(role, boardTool.audience) && this.memberAllowsTool(member, boardTool.definition.name, session));
     if (IM_TOOLS.some(item => item.name === raw.name)) {
       const chat = this.deps.chatReading?.();
-      if (!chat || !chat.allowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is only available in a conversation from an IM chat`);
+      if (!chat || !chat.allowed(session) || (raw.name === IM_MENTION_TOOL.name && !chat.canMention?.(session))) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is only available in a conversation from an IM chat`);
       try {
         return await chat.call(session, raw.name as string, args);
       } catch (error) {

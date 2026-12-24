@@ -1,5 +1,7 @@
 import { catalogEntry, catalogParams, paramKind, parseSelection, resolveCatalogSelection, type ModelInfo, type ModelParam, type Run, type Session } from '../../../../packages/contracts/src/index.js';
+import type { NativeStopState } from '../../../../packages/contracts/src/control.js';
 import type { TimelineRow } from '../../../../packages/contracts/src/sync.js';
+import { describeFailure } from '../../../../packages/timeline/src/failures.js';
 import { contentDiffStats } from '../../../../packages/timeline/src/lineDiff.js';
 import { describeToolRow, type ToolRowPresentation } from '../../../../packages/timeline/src/toolPresentation.js';
 import { stripRoot } from '../../../../packages/timeline/src/toolTitle.js';
@@ -30,6 +32,13 @@ export const isTerminalRun = (run: Run): boolean => {
   return life ? !unended(life) : legacy;
 };
 
+/** An inferred end releases the CLI, but a later provider outcome can still correct the card. */
+export function inferredEnd(run: Run): boolean {
+  const life = lifecycleOf(run);
+  const execution = life && executionOfLifecycle(life);
+  return execution?.kind === 'settled' && execution.finality === 'inferred';
+}
+
 /** `run.state === 'completed'`, read from the lifecycle. */
 export function completedRun(run: Run, label: string): boolean {
   const legacy = run.state === 'completed';
@@ -54,6 +63,8 @@ export interface ProjectInput {
   /** `timeline.turnText()` answer of a completed turn; preferred over the streamed one. */
   finalAnswer?: string;
   stopRef?: string;
+  /** Confirmed stop receipt for this exact run. */
+  stop?: NativeStopState;
   /** The bot's merged card options, read when the view is built. */
   card: ChannelCardOptions;
   /** The Agent's display name ("Claude Code", "Cursor", "Codex"). */
@@ -66,8 +77,6 @@ export interface ProjectInput {
   redactions?: OutboundRedaction['hits'];
   /** Latest `used` / `size` tokens of the context meter, when reported. */
   context?: { used: number; size: number };
-  /** Latest `used / size` of the context meter, in percent. */
-  contextPercent?: number;
   now?: number;
 }
 
@@ -428,13 +437,22 @@ export function projectTurn(input: ProjectInput): TurnView {
   // Only a finished turn has a settled answer; an interrupted one keeps what was streamed, never the thoughts.
   const completed = completedRun(run, 'channels/projector.projectTurn');
   const answer = redacted(completed && input.finalAnswer?.trim() ? input.finalAnswer : streamed);
-  const error = completed ? undefined : redacted(run.error ?? failures.at(-1) ?? '').trim() || undefined;
   const lifeNow = lifecycleOf(run);
   const lifeExecution = lifeNow && executionOfLifecycle(lifeNow);
   const queued = lifeNow ? ['queued', 'preparing', 'fenced'].includes(lifeNow.ingress.kind) : run.state === 'queued';
   const running = !lifeNow ? run.state === 'running' : lifeNow.role === 'steer' ? Boolean(lifeNow.target.open)
     : lifeExecution?.kind === 'running';
   const status: TurnView['status'] = queued ? 'queued' : running ? (input.waiting ? 'waiting' : 'running') : run.state;
+  let reason = run.error?.trim() || failures.at(-1);
+  if (status === 'cancelled' && lifeNow?.ingress.kind === 'aborted' && lifeNow.ingress.cause === 'withdrawn') reason = '消息尚未执行';
+  if (status === 'interrupted' && lifeExecution?.kind === 'settled') {
+    if (lifeExecution.finality === 'inferred') {
+      if (lifeExecution.by === 'runtime_exit') reason ||= '执行进程已退出';
+      else reason = failures.at(-1) ?? '结果未确认';
+    } else if (input.stop?.replacementRunId) reason = '已中断，切换到下一条消息';
+    else if (input.stop || lifeExecution.by === 'user_stop') reason ||= '已停止';
+  }
+  const error = !completed && reason ? describeFailure(redacted(reason)).message : undefined;
   const end = terminal ? Date.parse(run.updatedAt) : (input.now ?? Date.now());
   const elapsedMs = Math.max(0, end - Date.parse(run.createdAt));
   const selection = session.model ? parseSelection(readSelection(input.models, session.model)) : undefined;
@@ -446,8 +464,7 @@ export function projectTurn(input: ProjectInput): TurnView {
     ...(selection?.model ? { model: input.modelName ?? selection.model } : {}),
     ...(marks.length ? { modelMarks: marks } : {}),
     ...(Number.isFinite(elapsedMs) ? { elapsedMs } : {}),
-    ...(context ? { context } : {}),
-    ...(input.contextPercent !== undefined ? { contextPercent: input.contextPercent } : {}),
+    ...(context ? { context, contextPercent: Math.min(100, Math.round(context.used / context.size * 100)) } : {}),
     ...(edits ? { changes: { added, removed } } : {}),
   };
   return {

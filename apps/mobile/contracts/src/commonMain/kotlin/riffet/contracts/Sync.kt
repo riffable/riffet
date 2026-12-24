@@ -73,6 +73,7 @@ data class TimelineRow(
             val pending: Pending? = null,
             val references: List<CapturedSessionReference>? = null,
             val agents: List<AgentMention>? = null,
+            val senderName: String? = null,
         ) : Body
 
         @Serializable

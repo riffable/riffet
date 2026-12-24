@@ -30,6 +30,19 @@ function complete(store: Store, runId: string, timings: Record<string, number>) 
 }
 
 describe('StatsLedger', () => {
+  it('reads only the last measured main prompt before the run ended, even when a background task reuses its receipt', () => {
+    const { store, session, run } = setup();
+    const ledger = new StatsLedger(store);
+    const step = { nativeMessageId: 'receipt', window: 'transcript' as const, tokenSource: 'provider' as const, outputTokens: 12 };
+    ledger.recordUsage(session.id, run.id, { ...step, stepId: 'first', inputTokens: 80, endedAt: 1_000 });
+    ledger.recordUsage(session.id, run.id, { ...step, stepId: 'last', inputTokens: 10, cacheReadTokens: 120, cacheWriteTokens: 20, endedAt: 2_000 });
+    ledger.recordUsage(session.id, run.id, { ...step, stepId: 'child', agentKind: 'subagent', inputTokens: 999, endedAt: 2_500 });
+    ledger.recordUsage(session.id, run.id, { ...step, stepId: 'background', inputTokens: 777, endedAt: 4_000 });
+    const ended = seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeMessageId: 'receipt', timings: { completedAt: 3_000 } }, { state: 'completed' })!;
+    expect(ledger.lastPromptTokens(ended)).toBe(150);
+    ledger.close();
+  });
+
   const observation = (patch: Partial<UsageObservation> = {}): UsageObservation => ({
     nativeSessionId: 'native-chat', nativeTurnId: 'native-turn', requestId: 'request-1', scope: 'agent-turn', agentKind: 'main',
     startedAt: 1_000, endedAt: 3_000, status: 'completed',

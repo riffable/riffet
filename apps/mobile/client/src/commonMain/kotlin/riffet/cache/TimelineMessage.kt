@@ -36,6 +36,7 @@ private class Message(
     val pending: TimelineRow.Pending? = null,
     val references: List<CapturedSessionReference>? = null,
     val agents: List<AgentMention>? = null,
+    val senderName: String? = null,
     val job: NativeJob? = null,
     val subagent: TimelineRow.Subagent? = null,
     val activity: NativeActivity? = null,
@@ -43,7 +44,7 @@ private class Message(
     fun decoded(): TimelineRow? {
         val body = when (kind) {
             "assistant" -> TimelineRow.Body.Assistant(text ?: return null, phase)
-            "user" -> TimelineRow.Body.User(text ?: return null, attachments ?: return null, pending, references, agents)
+            "user" -> TimelineRow.Body.User(text ?: return null, attachments ?: return null, pending, references, agents, senderName)
             "tool" -> TimelineRow.Body.Tool(job, subagent, activity)
             else -> return null
         }

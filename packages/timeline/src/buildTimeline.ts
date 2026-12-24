@@ -22,9 +22,15 @@ function sameAttachments(left: UserAttachment[], right: UserAttachment[]): boole
   });
 }
 
+function groupSender(run?: Run): { senderName?: string } {
+  const message = run?.native?.input.channelMessage;
+  const name = message?.senderName.trim();
+  return message?.chatType === 'group' && name && name !== message.senderId ? { senderName: name } : {};
+}
+
 function sameTimelineItem(left: TimelineItem | undefined, right: TimelineItem): left is TimelineItem {
   if (!left || left.kind !== right.kind || left.key !== right.key || left.event !== right.event) return false;
-  if (left.kind === 'user' && right.kind === 'user') return left.text === right.text && left.run === right.run && sameAttachments(left.attachments, right.attachments);
+  if (left.kind === 'user' && right.kind === 'user') return left.text === right.text && left.senderName === right.senderName && left.run === right.run && sameAttachments(left.attachments, right.attachments);
   if (left.kind === 'assistant' && right.kind === 'assistant') return left.text === right.text && left.phase === right.phase;
   if (left.kind === 'thought' && right.kind === 'thought') return left.text === right.text && left.channel === right.channel;
   if (left.kind === 'tool' && right.kind === 'tool') return left.job === right.job;
@@ -51,7 +57,9 @@ function sameTimelineItem(left: TimelineItem | undefined, right: TimelineItem): 
  */
 function unconfirmedNativeRun({ runs, nativeChatId, previousNativeChatIds }: TimelineContext, stored: string, event: ProjectedEvent, echoed: Set<string>): Run | undefined {
   const receiptAt = Date.parse(event.createdAt);
-  const samePrompt = (sent: string) => samePromptText(sent, stored);
+  const marker = stored.indexOf('File reference:');
+  const withoutFileReferences = marker >= 0 ? stored.slice(0, marker).trimEnd() : undefined;
+  const samePrompt = (sent: string) => samePromptText(sent, stored) || (withoutFileReferences !== undefined && samePromptText(sent, withoutFileReferences));
   const clearEcho = stored.trim() === '/clear' && event.type === 'user_message_chunk' && event.data.commandId === undefined
     && chunkText(event).trim() === '/clear' && nativeSourceIds(event).some(id => id.startsWith('claude:'));
   const prevPrefixChat = nativeSourceIds(event).map(id => id.startsWith('prev:') ? id.slice(5).split(':', 1)[0] : undefined).find(Boolean);
@@ -221,6 +229,7 @@ type PreviousRow = (key: string) => TimelineItem | undefined;
 /** A run row's event is made up on every build, so it is matched by the run it stands for instead. */
 function sameRunRow(left: TimelineItem | undefined, right: Extract<TimelineItem, { kind: 'user' }>): left is TimelineItem {
   return left?.kind === 'user' && left.key === right.key && left.run === right.run && left.text === right.text
+    && left.senderName === right.senderName
     && sameAttachments(left.attachments, right.attachments)
     && left.event.projectionKey === right.event.projectionKey && left.event.sequence === right.event.sequence
     && left.event.runId === right.event.runId
@@ -324,7 +333,7 @@ function compactedTurn(events: ProjectedEvent[], context: TimelineContext, pass:
     projectionKey: `receipt:${compactedRun.id}`, sourceEvents: [],
   } satisfies ProjectedEvent;
   const attachments = compactedRun.native!.input.attachmentIds.map((id) => ({ id, name: id }));
-  const item = { kind: 'user', key: userRowKey(compactedRun, `user:${compactedRun.id}`), text: compactedRun.prompt, event, attachments, run: compactedRun } satisfies TimelineItem;
+  const item = { kind: 'user', key: userRowKey(compactedRun, `user:${compactedRun.id}`), text: compactedRun.prompt, ...groupSender(compactedRun), event, attachments, run: compactedRun } satisfies TimelineItem;
   const prior = previous(item.key);
   claim(pass, pass.echoedRuns, compactedRun.id, afterEvents);
   claim(pass, pass.seenRunIds, compactedRun.id, afterEvents);
@@ -366,7 +375,7 @@ function eventRow(event: ProjectedEvent, index: number, context: TimelineContext
         ? commandRun ?? nativeRun
         : unclaimed(nativeRun) ?? unclaimed(commandRun) ?? (sourceIds.length ? undefined : event.runId ? unclaimed(runById.get(event.runId)) : marker >= 0
           ? fileReferenceRuns.get(text.slice(0, marker).trimEnd())
-          : undefined) ?? unconfirmedNativeRun(context, marker >= 0 ? text.slice(0, marker).trimEnd() : text, event, pass.echoedRuns);
+          : undefined) ?? unconfirmedNativeRun(context, text, event, pass.echoedRuns);
       const reusedClaim = Boolean(event.type === 'user_message_chunk' && !run && (nativeRun || commandRun));
       // A queue receipt names a command, not an execution. Its source run id cannot claim a
       // different submission when its command identity did not resolve.
@@ -379,7 +388,7 @@ function eventRow(event: ProjectedEvent, index: number, context: TimelineContext
       const itemText = run?.prompt ?? text;
       const attachments = messageAttachments(event, run?.native?.input.attachmentIds);
       if (!text.trim() && !attachments.length) return undefined;
-      const item = reuse({ kind: 'user', key: turnKey, text: itemText, event, attachments, ...(run ? { run } : {}) });
+      const item = reuse({ kind: 'user', key: turnKey, text: itemText, ...groupSender(run), event, attachments, ...(run ? { run } : {}) });
       if (run?.native && event.type === 'user_message_chunk') claim(pass, pass.claimedHumanRuns, run.id, index);
       if (runKey) claim(pass, pass.echoedRuns, runKey, index);
       if (!run?.native) claim(pass, pass.echoedPrompts, itemText, index);
@@ -597,7 +606,7 @@ function placeRunRows(items: TimelineItem[], events: ProjectedEvent[], context: 
       projectionKey: `pending:${run.id}`, sourceEvents: [],
     };
     const attachments = run.native?.input.attachmentIds.map((id) => ({ id, name: id })) ?? [];
-    const item = { kind: 'user', key: userRowKey(run, `user:${run.id}`), text: run.prompt, event, attachments, run } satisfies TimelineItem;
+    const item = { kind: 'user', key: userRowKey(run, `user:${run.id}`), text: run.prompt, ...groupSender(run), event, attachments, run } satisfies TimelineItem;
     const prior = previous(item.key);
     const resolved = sameRunRow(prior, item) ? prior : item;
     placed?.set(resolved.key, resolved);

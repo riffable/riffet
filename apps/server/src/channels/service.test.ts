@@ -2,11 +2,12 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { seedNativeRun } from '../store/testing.js';
 import { createApp } from '../app.js';
 import { createPairingCode } from '../pairing.js';
 import { REPLY } from './commands.js';
 import { projectTurn } from './projector.js';
-import type { AccessRequestView, ChannelConnection, ChannelMessage, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
+import type { TurnView, AccessRequestView, ChannelConnection, ChannelMessage, ProviderRegistration, ChannelContext, ChannelProvider, InboundMessage, InteractionView, ModelPickerView, PanelView, ProjectPickerView } from './types.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
@@ -14,16 +15,18 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(
 /** A provider that records what the core renders and lets the test play the platform. */
 function fakeProvider() {
   const sent: string[] = [];
+  const finished: TurnView[] = [];
   const pickers: ProjectPickerView[] = [];
   const cards: InteractionView[] = [];
   const panels: PanelView[] = [];
+  const acknowledge = vi.fn<ChannelConnection['acknowledge']>(async () => undefined);
   let context!: ChannelContext;
   const registrations: ProviderRegistration[] = [];
   /** The platform's messages by id, each in one chat; pages of threads by thread id, newest first. */
   const chat = { messages: new Map<string, ChannelMessage & { chatId: string }>(), threads: new Map<string, string[]>(), reads: [] as string[] };
   const absent = () => Object.assign(new Error('absent'), { readFailure: { reason: 'absent' } });
   const connection: ChannelConnection = {
-    openTurn: async () => ({ update: () => undefined, finish: async () => undefined, state: () => ({ kind: 'feishu', data: {} }) }),
+    openTurn: async () => ({ update: () => undefined, finish: async view => { finished.push(view); }, state: () => ({ kind: 'feishu', data: {} }) }),
     resumeTurn: async () => undefined,
     showInteraction: async (_address, view) => { cards.push(view); return { messageId: 'i' }; },
     updateInteraction: async (_sent, view) => { cards.push(view); },
@@ -31,7 +34,7 @@ function fakeProvider() {
     showPanel: async (_address, view) => { panels.push(view); return { messageId: 'panel' }; },
     updatePanel: async (_sent, view) => { panels.push(view); },
     send: async (_address, text) => { sent.push(text); return { messageId: 's' }; },
-    acknowledge: async () => undefined,
+    acknowledge,
     readMessage: async (chatId, id) => {
       chat.reads.push(`${chatId}/${id}`);
       const found = chat.messages.get(id);
@@ -54,7 +57,11 @@ function fakeProvider() {
     account: '', messageId, address: { account: '', chatId: 'oc_1', chatType, threadKey: messageId }, sender: { id: sender }, text, attachments: [],
     mentionsBot: true, inThread: false, anchor: { messageId, inThread: false },
   });
-  return { provider, registrations, sent, pickers, cards, panels, chat, context: () => context, message };
+  const groupMessage = (id: string, sender?: string): InboundMessage => {
+    const inbound = message(id, id, sender, 'group');
+    return { ...inbound, address: { ...inbound.address, chatId: 'oc_group' }, mentionsOthers: false };
+  };
+  return { provider, registrations, sent, pickers, cards, panels, acknowledge, connection, finished, chat, context: () => context, message, groupMessage };
 }
 
 async function boot() {
@@ -103,8 +110,8 @@ describe('channel core', () => {
     sent.length = 0;
 
     // No project yet: the message is held, and the same platform message id is not processed again.
-    inbound(message('m3', 'hello'));
-    inbound(message('m3', 'hello'));
+    inbound({ ...message('m3', 'hello'), mentionsBot: false });
+    inbound({ ...message('m3', 'hello'), mentionsBot: false });
     await vi.waitFor(() => expect(sent).toEqual([expect.stringContaining('项目')]));
     expect(store.listSessions()).toHaveLength(0);
 
@@ -118,10 +125,157 @@ describe('channel core', () => {
     await channels.updateAccount(account.id, { rules: { trigger: 'mention' } });
 
     // The conversation continues in its thread; a replay of the same message adds nothing.
-    inbound({ ...message('m4', 'more'), address: { account: account.id, chatId: 'oc_1', chatType: 'p2p', threadKey: 'm3' } });
+    inbound({ ...message('m4', 'more'), mentionsBot: false, inThread: true, address: { account: account.id, chatId: 'oc_1', chatType: 'p2p', threadKey: 'm3' } });
     await vi.waitFor(() => expect(store.listRuns(session!.id)).toHaveLength(2));
     expect(store.listSessions()).toHaveLength(1);
     expect(store.listRuns(session!.id).map(run => run.commandId)).toEqual(['m3', 'm4']);
+  });
+
+  it('requires a bot mention for each group message by default, including in an open group topic', async () => {
+    const { channels, account, store, inbound, bind, useProject, groupMessage, sent, acknowledge } = await boot();
+    await bind();
+    await useProject();
+    await channels.updateAccount(account.id, { rules: { groupAccess: 'open' } });
+
+    inbound({ ...groupMessage('unaddressed'), mentionsBot: false });
+    expect(channels.state().chats.every(chat => chat.chatType === 'p2p')).toBe(true);
+
+    const root = groupMessage('g1', 'ou_guest');
+    inbound(root);
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const session = store.listSessions()[0]!;
+    expect(session.origin?.channel?.audience).toBe('public');
+
+    const followUp = (id: string): InboundMessage => ({
+      ...groupMessage(id, 'ou_guest'), address: root.address, inThread: true,
+      anchor: { messageId: id, inThread: true }, threadId: 'topic1',
+    });
+    const download = vi.fn<InboundMessage['attachments'][number]['download']>();
+    inbound({ ...followUp('noise'), mentionsBot: false, attachments: [{ kind: 'file', download }] });
+    inbound({ ...followUp('another-person'), mentionsBot: false, mentionsOthers: true });
+    inbound({ ...followUp('command'), sender: { id: 'ou_owner' }, text: '/new', mentionsBot: false });
+    inbound(followUp('g2'));
+    await vi.waitFor(() => expect(store.listRuns(session.id).map(run => run.commandId)).toEqual(['g1', 'g2']));
+    expect(acknowledge.mock.calls.map(([anchor]) => anchor.messageId)).toEqual(['g1', 'g2']);
+    expect(download).not.toHaveBeenCalled();
+    expect(sent).toEqual([REPLY.bound]);
+  });
+
+  it('keeps sender, question, stop and selected mention on the active group turn while someone else queues', async () => {
+    const { channels, account, store, inbound, bind, useProject, groupMessage, connection, provider, nativeBackends, context, cards, finished, sent } = await boot();
+    await bind();
+    await useProject();
+    provider.meta = { fields: [], card: { mentionOnComplete: true } };
+    connection.resolveSenderName = async () => 'Sam';
+    connection.resolveChatName = async () => 'Design';
+    await channels.updateAccount(account.id, { rules: { groupAccess: 'open' } });
+    const root = groupMessage('one', 'ou_alice');
+    inbound({ ...root, mentions: [{ id: 'ou_tagged', name: 'Pat' }], time: '2026-01-01T01:02:03Z' });
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const session = store.listSessions()[0]!;
+    const follow = { ...groupMessage('two', 'ou_bob'), address: root.address, inThread: true };
+    inbound(follow);
+    await vi.waitFor(() => expect(store.listRuns(session.id)).toHaveLength(2));
+    const [first, second] = store.listRuns(session.id);
+    const alice = first!.native!.input.channelMessage!;
+    const bob = second!.native!.input.channelMessage!;
+    expect(first!.prompt).toBe('one');
+    expect(alice).toMatchObject({ chatName: 'Design', senderId: 'ou_alice', senderName: 'Sam', sentAt: '2026-01-01T01:02:03.000Z' });
+    expect(bob).toMatchObject({ senderName: 'Sam', senderId: 'ou_bob', initiatorId: 'ou_alice', initiatorRef: alice.senderRef });
+    expect(bob.senderRef).not.toBe(alice.senderRef);
+
+    const question = { id: 'ask', revision: 'rev', title: '?', kind: 'question' as const, multiple: false, options: [], actions: [] };
+    vi.spyOn(nativeBackends, 'status').mockReturnValue({ phase: 'attention', activeTurnId: first!.id, interaction: question });
+    seedNativeRun(store, first!.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeTurnId: 't', nativeMessageId: 'p' }, { state: 'running' });
+    const service = channels as unknown as { follows: Map<string, unknown>; syncInteraction(follow: unknown, next: unknown): void };
+    service.syncInteraction(service.follows.get(session.id), question);
+    await vi.waitFor(() => expect(cards[0]?.mentionUserIds).toEqual(['ou_alice']));
+    const denied = await context().action({ account: account.id, eventId: 'e1', operator: { id: 'ou_bob' }, ref: cards[0]!.ref, action: 'submit' });
+    expect(denied.toast?.text).toBe(REPLY.turnOwnerOnly);
+    inbound({ ...follow, messageId: 'other-stop', text: '/stop' });
+    await vi.waitFor(() => expect(sent).toContain(REPLY.turnOwnerOnly));
+
+    const select = (requestRef: string | undefined, ref: string | undefined) => channels.chatReading.call(session, 'im_mention', { requestRef, ref });
+    await expect(select(bob.requestRef, bob.senderRef)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await expect(select(alice.requestRef, 'all')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await select(alice.requestRef, alice.mentions![0]!.ref);
+    seedNativeRun(store, first!.id, ['observed'], { stage: 'completed' }, { state: 'completed' });
+    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_tagged']));
+    seedNativeRun(store, second!.id, ['queued'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: '409' });
+    await vi.waitFor(() => expect(finished[1]?.mentionUserIds).toEqual(['ou_bob']));
+  });
+
+  it('uses the group member name for a bound owner, keeping the private binding nickname out of the topic', async () => {
+    const { channels, account, store, inbound, useProject, groupMessage, message, connection } = await boot();
+    inbound({ ...message('bind', `/bind ${channels.bindCode(account.id).code}`), sender: { id: 'ou_owner', name: 'Private' } });
+    await vi.waitFor(() => expect(channels.state().identities[0]?.name).toBe('Private'));
+    await useProject();
+    connection.resolveSenderName = async () => 'Group name';
+    inbound(groupMessage('hello'));
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const run = store.listRuns(store.listSessions()[0]!.id)[0]!;
+    expect(run.native!.input.channelMessage).toMatchObject({ senderName: 'Group name', initiatorName: 'Group name' });
+  });
+
+  it('resolves a requested mention from this thread only and combines it with the optional completion mention', async () => {
+    const { channels, account, store, inbound, bind, useProject, groupMessage, connection, provider, nativeBackends, chat, finished } = await boot();
+    await bind();
+    await useProject();
+    provider.meta = { fields: [], card: { mentionOnComplete: true } };
+    await channels.updateAccount(account.id, { rules: { card: { mentionOnComplete: true } } });
+    const root = groupMessage('question');
+    connection.resolveSenderName = async () => { throw new Error('no permission'); };
+    const put = (id: string, threadId: string, user: string, time: string) => chat.messages.set(id, {
+      id, threadId, chatId: root.address.chatId, sender: { id: user }, time, markdown: 'message', attachments: [],
+    });
+    put('question', 'here', 'ou_owner', '2026-01-02T00:00:00Z');
+    put('previous', 'here', 'ou_match', '2026-01-01T00:00:00Z');
+    put('other', 'elsewhere', 'ou_other', '2026-01-01T00:00:00Z');
+    inbound({ ...root, threadId: 'here', inThread: true });
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const session = store.listSessions()[0]!;
+    const run = store.listRuns(session.id)[0]!;
+    const message = run.native!.input.channelMessage!;
+    expect(message.senderName).not.toContain(root.sender.id);
+    vi.spyOn(nativeBackends, 'status').mockReturnValue({ phase: 'busy', activeTurnId: run.id });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeTurnId: 't', nativeMessageId: 'p' }, { state: 'running' });
+    const select = (id: string) => channels.chatReading.call(session, 'im_mention', { requestRef: message.requestRef, message: id });
+    await expect(select('other')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+    await select('previous');
+    seedNativeRun(store, run.id, ['observed'], { stage: 'completed' }, { state: 'completed' });
+    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_owner', 'ou_match']));
+    await expect(select('previous')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it.each(['topic', 'chat'] as const)('admits unmentioned messages only in a bound topic with known mentions in %s session mode', async sessions => {
+    const { channels, account, store, inbound, bind, useProject, groupMessage, sent, acknowledge } = await boot();
+    await bind();
+    await useProject();
+    await channels.updateAccount(account.id, { rules: { sessions } });
+
+    const root = groupMessage('g1');
+    inbound(root);
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const session = store.listSessions()[0]!;
+    const key = `${account.id}:${root.address.chatId}`;
+    channels.patchChat(key, { rules: { trigger: 'topic' } });
+
+    const followUp = (id: string): InboundMessage => ({
+      ...groupMessage(id), address: { ...root.address, threadKey: 'topic1', aliases: ['g1'] },
+      mentionsBot: false, inThread: true, anchor: { messageId: id, inThread: true }, threadId: 'topic1',
+    });
+    const bindings = store.getSetting('channels:conversations', {});
+    inbound({ ...groupMessage('top-level'), mentionsBot: false });
+    inbound({ ...followUp('new-topic'), address: { ...root.address, threadKey: 'topic2' }, threadId: 'topic2' });
+    inbound({ ...followUp('mentions-other'), mentionsOthers: true });
+    inbound({ ...followUp('unknown-mentions'), mentionsOthers: undefined });
+    expect(store.getSetting('channels:conversations', {})).toEqual(bindings);
+
+    inbound(followUp('g2'));
+    await vi.waitFor(() => expect(store.listRuns(session.id).map(run => run.commandId)).toEqual(['g1', 'g2']));
+    expect(store.listSessions()).toHaveLength(1);
+    expect(acknowledge.mock.calls.map(([anchor]) => anchor.messageId)).toEqual(['g1', 'g2']);
+    expect(sent).toEqual([REPLY.bound]);
   });
 
   it('lets a stranger ask under request access, sends the held message once on approval, and keeps approvals from a guest', async () => {

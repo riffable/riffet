@@ -4,6 +4,7 @@
  * decorative colour; a card is a header, then colour blocks, then actions and a note.
  */
 import { renderMarkdown, type CardElement } from './markdown.js';
+import { escapeMentionMarkup } from './mentions.js';
 
 export type Card = Record<string, unknown>;
 
@@ -21,13 +22,13 @@ export const plain = (content: string) => ({ tag: 'plain_text', content });
 
 /** One line of at most `max` characters with no angle brackets, for plain text and card labels. */
 export const oneLine = (text: string, max: number): string => {
-  const flat = text.replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  const flat = escapeMentionMarkup(text).replace(/[<>]/g, ' ').replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 
 /** User text placed inside a markdown element: one line, and no `<` that could open a tag. */
 export const safe = (text: string, max: number): string => {
-  const flat = text.replace(/\s+/g, ' ').trim().replace(/</g, '＜').replace(/>/g, '＞');
+  const flat = escapeMentionMarkup(text).replace(/\s+/g, ' ').trim().replace(/</g, '＜').replace(/>/g, '＞');
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 };
 

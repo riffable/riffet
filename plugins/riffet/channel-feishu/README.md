@@ -9,12 +9,15 @@ Talk to Riffet conversations from Feishu or Lark. Message the bot in a private c
 ## Configuration
 
 - Settings › Bots lists the bots, their connection state and a checklist of what is still missing: app activation, permissions (with a link to request them) and the first message received.
-- Only bound Feishu accounts can use a bot; everyone else is ignored. Bind with the one-time code shown in settings (valid 5 minutes), sent as `/bind <code>` to the bot in a private chat. A bot created by scanning binds the person who scanned automatically.
-- Chat commands: `/new`, `/stop`, `/project`, `/status`, `/flat on|off` (groups) and `/bind <code>`. Other messages starting with `/` go to the conversation as they are.
+- By default, only bound Feishu accounts can use a bot. Bind with the one-time code shown in settings (valid 5 minutes), sent as `/bind <code>` to the bot in a private chat. A bot created by scanning binds the person who scanned automatically.
+- Chat commands: `/new`, `/stop`, `/project`, `/status` and `/bind <code>`. Other messages starting with `/` go to the conversation as they are.
 
 ## Groups and conversations
 
-- In a group, @ the bot to start a conversation; each topic is its own conversation. In a topic that is already bound, bound users do not need to @ the bot (this needs the permission to read all group messages; without it, @ the bot there too). `/flat on` makes the whole group share one conversation.
+- Group messages show who wrote them. The bot tags the sender on failure or when asking a question. Enable “Mention the sender on completion” in the bot’s card settings for successful replies. Ask the Agent to tag a participant in its reply by mentioning them in your request.
+- By default, @ the bot in every group message, including replies in a topic. Private chats and their topics need no @.
+- With **@ to start a topic**, messages in a topic already bound to the bot can omit the @ when they mention no one else. Replies without an @ require permission to read all group messages.
+- Each topic has its own conversation by default. The **One session per chat** setting makes the whole group share one conversation.
 - Each chat is bound to one project, chosen the first time you use it and changed with `/project`. Projects are not created from Feishu.
 - Turns started in other clients are shown in the same topic and marked as coming from another client.
 

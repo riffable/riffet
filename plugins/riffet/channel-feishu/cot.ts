@@ -419,7 +419,7 @@ export class CotRun {
               role: 'tool',
               status: 'error',
               isError: true,
-              content: { type: 'text', text: outcome === 'interrupted' ? '已中断' : '失败' },
+              content: { type: 'text', text: truncate(message || (outcome === 'interrupted' ? '已中断' : '失败'), 300) },
             }));
           }
         }

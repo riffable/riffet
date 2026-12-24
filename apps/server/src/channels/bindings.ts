@@ -1,4 +1,5 @@
 import type { ChannelCardOptions, ChannelChat, ChannelGrant, ChannelHandler, ChannelKind, ChannelRules } from '../../../../packages/contracts/src/channels.js';
+import { CHANNEL_SEND_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { Project } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import { mergeChannelRoutes } from './routing.js';
@@ -44,7 +45,7 @@ export function mergeCardPatch(...layers: Array<CardPatch | undefined>): CardPat
 }
 
 /** Defaults of a bot that has set nothing. */
-const baseRules = (): Omit<ChannelRules, 'card'> => ({ handler: { kind: 'agent' }, trigger: 'topic', sessions: 'topic', access: 'owners', groupAccess: 'owners' });
+const baseRules = (): Omit<ChannelRules, 'card'> => ({ handler: { kind: 'agent' }, trigger: 'mention', sessions: 'topic', access: 'owners', groupAccess: 'owners' });
 
 /** What a bot sets: its stored rules, over the legacy `defaultProjectId` and `card` of records written before `rules`. */
 export function accountStoredRules(account: Pick<StoredAccount, 'rules' | 'card' | 'defaultProjectId'>): StoredRules {
@@ -112,12 +113,15 @@ export interface StoredIdentity { id: string; account: string; userId: string; n
  * last message the conversation admitted, sent at `anchorAt`. `threadId`: the platform thread it lives in,
  * for reading it back.
  */
-export interface StoredConversation { sessionId: string; address: ChannelAddress; anchorMessageId?: string; anchorAt?: string; threadId?: string }
+export interface StoredConversation { initiator?: { id: string; name: string }; sessionId: string; address: ChannelAddress; anchorMessageId?: string; anchorAt?: string; threadId?: string }
 
 /** An admitted inbound message as a conversation's anchor. */
-export interface AnchorInput { messageId: string; at?: string; threadId?: string }
+export interface AnchorInput { initiator?: StoredConversation['initiator']; messageId: string; at?: string; threadId?: string }
 /** A turn card not yet finished: what a restart needs to take it over again. */
 export interface StoredSurface {
+  /** The process has closed, but the provider may still correct the inferred outcome. */
+  correctionUntil?: number;
+  mentionUserId?: string;
   account: string; address: ChannelAddress; sessionId: string; runId: string;
   source: 'channel' | 'other-client'; anchor?: { messageId: string; inThread: boolean }; state: SurfaceState;
 }
@@ -180,6 +184,7 @@ export class ChannelBindings {
     const conversations = this.read<StoredConversation>('conversations');
     for (const [key, value] of Object.entries(conversations)) if (value.address.account === id) delete conversations[key];
     this.write('conversations', conversations);
+    this.forgetSurfaces(address => address.account === id);
   }
 
   identities(): StoredIdentity[] { return Object.values(this.read<StoredIdentity>('identities')); }
@@ -292,12 +297,26 @@ export class ChannelBindings {
     const conversations = this.read<StoredConversation>('conversations');
     for (const [name, value] of Object.entries(conversations)) if (chatKey(value.address.account, value.address.chatId) === key) delete conversations[name];
     this.write('conversations', conversations);
+    this.forgetSurfaces(address => chatKey(address.account, address.chatId) === key);
     return true;
   }
 
   // ---- conversations -----------------------------------------------------------------------------
 
   conversations(): StoredConversation[] { return Object.values(this.read<StoredConversation>('conversations')); }
+  /** Checks topic admission without adding aliases for the incoming message. */
+  hasBoundTopic(address: ChannelAddress, flat: boolean, threadId?: string): boolean {
+    if (!address.threadKey) return false;
+    const keys = addressKeys(address, flat);
+    const all = this.read<StoredConversation>('conversations');
+    if (!flat) return keys.some(key => all[key] !== undefined);
+
+    // A chat-wide binding only grants implicit admission in the topic it points to.
+    const entry = all[keys[0]!];
+    if (entry?.threadId && threadId) return entry.threadId === threadId;
+    const topic = entry?.threadId ?? entry?.address.threadKey;
+    return topic !== undefined && (topic === address.threadKey || topic === threadId || address.aliases?.includes(topic) === true);
+  }
   /** The conversation any key of the address names; the keys it was missing are written, so the next lookup hits either. */
   conversation(address: ChannelAddress, flat: boolean, slot?: string): StoredConversation | undefined {
     const keys = addressKeys(address, flat, slot);
@@ -309,7 +328,7 @@ export class ChannelBindings {
   bind(address: ChannelAddress, flat: boolean, sessionId: string, anchor?: AnchorInput, slot?: string): void {
     const all = this.read<StoredConversation>('conversations');
     const { aliases: _aliases, chatName: _chatName, ...primary } = address;
-    const kept = anchor ? { anchorMessageId: anchor.messageId, ...(anchor.at ? { anchorAt: anchor.at } : {}), ...(anchor.threadId ? { threadId: anchor.threadId } : {}) } : {};
+    const kept = anchor ? { ...(anchor.initiator ? { initiator: anchor.initiator } : {}), anchorMessageId: anchor.messageId, ...(anchor.at ? { anchorAt: anchor.at } : {}), ...(anchor.threadId ? { threadId: anchor.threadId } : {}) } : {};
     const entry: StoredConversation = { sessionId, address: primary, ...kept };
     // Always point the active conversation slot here so unprefixed follow-ups continue this session.
     for (const key of addressKeys(address, flat)) all[key] = entry;
@@ -359,11 +378,49 @@ export class ChannelBindings {
 
   // ---- unfinished turn cards -----------------------------------------------------------------------
 
-  surfaces(): StoredSurface[] { return Object.values(this.read<StoredSurface>('surfaces')); }
-  setSurface(surface: StoredSurface): void { const all = this.read<StoredSurface>('surfaces'); all[surface.runId] = surface; this.write('surfaces', all); }
+  // The global run listener receives every session's updates, including non-channel turns.
+  private correctionIds?: Set<string>;
+
+  correction(runId: string): StoredSurface | undefined {
+    this.correctionIds ??= new Set(this.surfaces().filter(item => item.correctionUntil !== undefined).map(item => item.runId));
+    if (!this.correctionIds.has(runId)) return undefined;
+    return this.surfaces().find(item => item.runId === runId);
+  }
+
+  surfaces(): StoredSurface[] {
+    const all = this.read<StoredSurface>('surfaces');
+    const now = Date.now();
+    let expired = false;
+    for (const item of Object.values(all)) {
+      if (item.correctionUntil !== undefined && item.correctionUntil <= now) { delete all[item.runId]; this.correctionIds?.delete(item.runId); expired = true; }
+    }
+    if (expired) this.write('surfaces', all);
+    return Object.values(all);
+  }
+  setSurface(surface: StoredSurface): void {
+    const all = this.read<StoredSurface>('surfaces');
+    all[surface.runId] = surface;
+    if (surface.correctionUntil !== undefined) {
+      const pending = Object.values(all).filter(item => item.correctionUntil !== undefined)
+        .sort((a, b) => b.correctionUntil! - a.correctionUntil!);
+      for (const item of pending.slice(CHANNEL_SEND_BUDGET.correctionCards)) delete all[item.runId];
+    }
+    this.write('surfaces', all);
+    if (surface.correctionUntil !== undefined) this.correctionIds = undefined;
+    else this.correctionIds?.delete(surface.runId);
+  }
+  private forgetSurfaces(matches: (address: ChannelAddress) => boolean): void {
+    const all = this.read<StoredSurface>('surfaces');
+    for (const surface of Object.values(all)) {
+      if (matches(surface.address)) delete all[surface.runId];
+    }
+    this.write('surfaces', all);
+    this.correctionIds = undefined;
+  }
   removeSurface(runId: string): void {
     const all = this.read<StoredSurface>('surfaces');
     if (!all[runId]) return;
     delete all[runId]; this.write('surfaces', all);
+    this.correctionIds?.delete(runId);
   }
 }

@@ -7,8 +7,9 @@ import * as Lark from '@larksuiteoapi/node-sdk';
 import type { ChannelAccount, ChannelAddress, ChannelContext, InboundAttachment, InboundMessage } from '@riffet/plugin-api';
 import { normalizeCardAction, toCallbackResponse } from './actions.js';
 import { renderBody, tidy, type RenderHooks } from './content.js';
-import { downloadable } from './read.js';
+import { downloadable, type Names } from './read.js';
 import type { FeishuApi } from './openapi.js';
+import { isOpenId } from './mentions.js';
 
 const record = (value: unknown): Record<string, unknown> => (value && typeof value === 'object' ? value as Record<string, unknown> : {});
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value ? value : undefined);
@@ -25,7 +26,7 @@ export interface NormalizeDeps {
   download(messageId: string, key: string, type: 'image' | 'file'): Promise<{ data: Buffer; mimeType: string }>;
 }
 
-interface Mention { key: string; openId?: string; name?: string }
+interface Mention { key: string; openId?: string; name?: string; type?: string }
 
 /**
  * One `im.message.receive_v1` event as an `InboundMessage`, or undefined for the bot's own echo and
@@ -56,8 +57,13 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
   const aliases = [...new Set([rootId, threadId, !rootId && !parentId && threadId ? messageId : undefined].filter((key): key is string => Boolean(key) && key !== threadKey))];
 
   const mentions: Mention[] = (Array.isArray(message.mentions) ? message.mentions : []).map(record).map(mention => ({
-    key: text(mention.key) ?? '', openId: text(record(mention.id).open_id), name: text(mention.name),
+    key: text(mention.key) ?? '', openId: text(record(mention.id).open_id), name: text(mention.name), type: text(mention.mentioned_type),
   }));
+  const people = new Map<string, { id: string; name?: string }>();
+  for (const { key, openId, name, type } of mentions) {
+    if (key === '@_all' || !isOpenId(openId) || openId === deps.botOpenId || (type && type !== 'user')) continue;
+    if (!people.has(openId) || name) people.set(openId, { id: openId, ...(name ? { name } : {}) });
+  }
   const mentionOf = (key: string): Mention | undefined => mentions.find(mention => mention.key === key || (mention.openId && mention.openId === key));
   let mentionsBot = mentions.some(mention => mention.openId === deps.botOpenId);
   // Any mention that is not this bot counts, `@_all` (key in the text, openId missing or `all`) included.
@@ -70,7 +76,8 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
   const hooks: RenderHooks = {
     mention(key, fallback) {
       const mention = mentionOf(key);
-      if (mention?.openId === deps.botOpenId || key === deps.botOpenId) { mentionsBot = true; return ''; }
+      // Rich posts also carry structured at elements. A text literal alone cannot address the bot.
+      if (mention?.openId === deps.botOpenId || (messageType === 'post' && key === deps.botOpenId)) { mentionsBot = true; return ''; }
       mentionsOthers = true;
       return `@${mention?.name ?? fallback ?? ''}`;
     },
@@ -94,6 +101,7 @@ export function normalizeMessageEvent(raw: unknown, deps: NormalizeDeps): Inboun
     attachments,
     mentionsBot,
     mentionsOthers,
+    ...(people.size ? { mentions: [...people.values()] } : {}),
     inThread,
     anchor: { messageId, inThread },
     ...(Number.isFinite(sentAt) && sentAt > 0 ? { time: new Date(sentAt).toISOString() } : {}),
@@ -111,6 +119,7 @@ export interface SocketOptions {
   account: ChannelAccount;
   api: FeishuApi;
   botOpenId: string;
+  names: Names;
   ctx: ChannelContext;
 }
 
@@ -118,7 +127,7 @@ const redactUrls = (message: string): string => message.replace(/\bwss?:\/\/\S+/
 const flatten = (parts: unknown[]): string => redactUrls(parts.map(part => (typeof part === 'string' ? part : part instanceof Error ? part.message : JSON.stringify(part))).join(' ').replace(/\s+/g, ' ').trim());
 
 /** Starts the long connection and resolves once it is really up; rejects when it is not within the timeout. */
-export async function openSocket({ account, api, botOpenId, ctx }: SocketOptions): Promise<FeishuSocket> {
+export async function openSocket({ account, api, botOpenId, names, ctx }: SocketOptions): Promise<FeishuSocket> {
   let state: 'connecting' | 'connected' | 'disconnected' | 'error' = 'connecting';
   let reason: string | undefined;
   let lastEventAt: string | undefined;
@@ -168,7 +177,10 @@ export async function openSocket({ account, api, botOpenId, ctx }: SocketOptions
       touch();
       try {
         const message = normalizeMessageEvent(data, normalizeDeps);
-        if (message) ctx.inbound(message);
+        if (message) {
+          for (const mention of message.mentions ?? []) names.learn(mention.id, mention.name);
+          ctx.inbound(message);
+        }
       } catch (error) {
         ctx.log.warn('feishu message event dropped', { error: String(error) });
       }

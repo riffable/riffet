@@ -82,6 +82,8 @@ export const REPLY = {
   handlerUnavailable: '承接这个聊天的成员不可用，请在 Riffet 的机器人设置里更换',
   accessDenied: '你暂无权限使用此机器人，请联系机器人管理员开通。',
   requestSent: '已发出使用申请',
+  turnOwnerOnly: '只有本轮发送人或机器人管理员可以操作',
+  botOwnerOnly: '只有机器人管理员可以操作',
   approvalOwnerOnly: '只有绑定的人能审批',
   modelNoSession: '新会话的模型在 Riffet 的机器人设置里设置',
   modelSwitched: (summary: string) => `已切换为 ${summary}`,

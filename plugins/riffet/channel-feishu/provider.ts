@@ -7,6 +7,8 @@ import type {
 } from '@riffet/plugin-api';
 import { interactionCard, noticeCard, panelCard, projectPickerCard } from './cards.js';
 import { openSocket } from './connection.js';
+import { text } from './content.js';
+import { isOpenId, mentionIds } from './mentions.js';
 import { onboarding } from './onboarding.js';
 import { createFeishuApi, FeishuApiError, feishuDomain, type FeishuApi } from './openapi.js';
 import { createNames, createReader } from './read.js';
@@ -71,12 +73,13 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
 
   // The bot's own open_id is what tells a mention of the bot from any other.
   const bot = await api.botInfo().catch(fail);
-  const socket = await openSocket({ account, api, botOpenId: bot.openId, ctx }).catch(fail);
+  const names = createNames(api);
+  const socket = await openSocket({ account, api, botOpenId: bot.openId, names, ctx }).catch(fail);
   ctx.log.info('feishu connected', { bot: bot.name });
 
-  const surfaces: SurfaceDeps = { api, log: ctx.log };
+  const surfaces: SurfaceDeps = { api, log: ctx.log, botOpenId: bot.openId };
   const reactions = createReactions(api);
-  const reader = createReader({ api, names: createNames(api), botOpenId: bot.openId, appId: api.appId, ...(bot.name ? { botName: bot.name } : {}) });
+  const reader = createReader({ api, names, botOpenId: bot.openId, appId: api.appId, ...(bot.name ? { botName: bot.name } : {}) });
   let closed = false;
 
   const send = async (address: ChannelAddress, card: Record<string, unknown>, anchor?: ReplyAnchor): Promise<SentRef> => ({
@@ -92,7 +95,7 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
       if (!surface) await closeOrphanedSurface(surfaces, state);
       return surface;
     },
-    showInteraction: (address, view: InteractionView, anchor) => send(address, interactionCard(view), anchor),
+    showInteraction: (address, view: InteractionView, anchor) => send(address, interactionCard(view, mentionIds(view.mentionUserIds, bot.openId)), anchor),
     async updateInteraction(sent, view) {
       try { await api.patchCard(sent.messageId, interactionCard(view)); } catch (error) { ctx.log.warn('feishu interaction update failed', { error: String(error) }); }
     },
@@ -107,6 +110,17 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
     },
     readMessage: (chatId, messageId) => reader.readMessage(chatId, messageId),
     readMessages: (chatId, query) => reader.readMessages(chatId, query),
+    async resolveSenderName(chatId, userId) {
+      if (!isOpenId(userId)) return undefined;
+      await names.resolve(chatId, [userId]);
+      return names.get(userId);
+    },
+    async resolveChatName(chatId) {
+      try {
+        const data = await api.call('GET', `/open-apis/im/v1/chats/${encodeURIComponent(chatId)}`, { label: 'chat-info' });
+        return text(data.name)?.trim() || undefined;
+      } catch { return undefined; }
+    },
     async close() {
       if (closed) return;
       closed = true;
@@ -136,7 +150,7 @@ export const feishuProvider: ImChannelProvider = {
         ],
       },
     ],
-    card: { process: true, header: true, stopButton: true, footer: true },
+    card: { process: true, header: true, stopButton: true, footer: true, mentionOnComplete: true },
     hints: {
       summary: { 'zh-Hans': '扫码创建或填应用凭据', en: 'Scan to create or enter app credentials' },
       credentialSource: { 'zh-Hans': '从开放平台应用凭证页获取 App ID 与 App Secret', en: 'Copy App ID and App Secret from the Developer Console' },

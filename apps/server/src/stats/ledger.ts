@@ -343,6 +343,26 @@ export class StatsLedger implements StatsSink {
   }
 
   /**
+   * Claude's last prompt occupancy, not the sum of a turn's requests. The transcript records
+   * uncached input, reads and writes separately. A background continuation can reuse both the
+   * run and the native receipt, so stop at the time the original turn ended.
+   */
+  lastPromptTokens(run: Run): number | undefined {
+    const message = run.native?.nativeMessageId;
+    const end = run.native?.timings?.completedAt ?? run.native?.timings?.interruptedAt ?? epoch(run.updatedAt);
+    if (!message || !end || run.native?.slashCommand) return undefined;
+    try {
+      const row = this.store.db.prepare(`SELECT COALESCE(input_tokens,0) + COALESCE(cache_read_tokens,0)
+        + COALESCE(cache_write_tokens,0) AS used FROM usage_steps
+        WHERE run_id=? AND session_id=? AND native_message_id=? AND backend_id='claude'
+          AND agent_kind='main' AND token_source='provider' AND window='transcript'
+          AND suppressed_by IS NULL AND observation_id IS NULL AND ended_at<=?
+        ORDER BY ended_at DESC, at DESC, rowid DESC LIMIT 1`).get(run.id, run.sessionId, message, end);
+      return tokens(row?.used) || undefined;
+    } catch { return undefined; }
+  }
+
+  /**
    * The measured main-agent turns of a session, one per native receipt, including turns typed in the
    * CLI that have no Run; a turn a Run owns carries its id and the Run's stored aggregate. A sync
    * stream sends these after its `hello`, so a reopened conversation shows every turn's speed.

@@ -8,6 +8,7 @@ import remarkParse from 'remark-parse';
 import remarkGfm from 'remark-gfm';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import type { Code, List, Root, RootContent, Table } from 'mdast';
+import { escapeMentionMarkup } from './mentions.js';
 
 export type CardElement = Record<string, unknown>;
 /** `native`: real table elements; `code`: tables as code blocks (after a table-limit error). */
@@ -865,7 +866,7 @@ function pieces(source: string, tables: TableMode, images: ReadonlyMap<string, A
 
 export function renderMarkdown(source: string, options: RenderOptions = {}): CardElement[] {
   const normalized = normalizeRichBlocksForFeishu(source);
-  const cleaned = cleanInline(normalized, options.media);
+  const cleaned = escapeMentionMarkup(cleanInline(normalized, options.media));
   if (!cleaned.trim()) return [];
   if (options.single) {
     // One element: tables are code blocks, since a native table cannot live inside Markdown text.

@@ -1,4 +1,4 @@
-import type { ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Session } from '../../../../packages/contracts/src/index.js';
+import type { ModelInfo, NativeBackendCatalogEntry, NativeInteraction, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
 import type { ChannelConnectionStatus, ChannelHealth, ChannelKind, ChannelRegistrationState } from '../../../../packages/contracts/src/channels.js';
 import type { AgentTeamService } from '../assistant/team.js';
 import type { SessionLock } from '../agent-host/session-lock.js';
@@ -21,6 +21,7 @@ import type {
 
 export interface ChannelDeps {
   store: Store;
+  lastPromptTokens(run: Run): number | undefined;
   settings: SettingsService;
   nativeBackends: NativeBackendService;
   dispatch: NativeDispatcher;
@@ -93,6 +94,7 @@ export type RefEntry =
 export interface Tracker {
   runId: string; sessionId: string; commandId: string; address: ChannelAddress;
   source: TurnView['source']; anchor?: ReplyAnchor;
+  mentionUserId?: string;
   surface?: TurnSurface; opening?: Promise<TurnSurface | undefined>;
   timer?: NodeJS.Timeout; finishing: boolean; persisted?: string; persistedAt?: number; persistedIds?: string; stopRef: string;
 }
@@ -103,7 +105,6 @@ export interface SessionFollow {
   sessionId: string; following: Following; trackers: Set<string>;
   waiting: boolean; shown?: Shown; answered: Set<string>;
   context?: { used: number; size: number };
-  contextPercent?: number;
   chain: Promise<void>;
 }
 

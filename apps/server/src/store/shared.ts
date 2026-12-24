@@ -105,6 +105,11 @@ export function fingerprint(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
+/** A channel retry keeps the first accepted metadata snapshot even if names or refs have changed. */
+export function nativeInputIdentity({ channelMessage: _channelMessage, ...input }: NativeRunInput): Omit<NativeRunInput, 'channelMessage'> {
+  return input;
+}
+
 /** Drops receipts past their TTL and the oldest beyond the per-session cap; `keepKey` always survives. */
 export function retainedReceipts<T extends { createdAt: string }>(receipts: Record<string, T>, keepKey: string, nowMs = Date.now()): Record<string, T> {
   const age = (receipt: T) => { const at = Date.parse(receipt.createdAt); return Number.isFinite(at) ? at : nowMs; };

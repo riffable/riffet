@@ -332,6 +332,7 @@ struct ConversationTimelineItem: View {
             let blockageCheck = messageOwnsCheck ? blockage?.actions.first : nil
             let sendFailure = user.failureShown || noticeOwnsRecovery || messageOwnsCheck ? nil : TimelineFormatKt.presentSendFailure(run: user.run)
             let needsCheck = blockageCheck != nil || (!noticeOwnsRecovery && runNeedsCheck)
+            let callDelivery = user.senderName == nil ? CallDeliveryKt.parseCallDelivery(text: user.text) : nil
             VStack(alignment: .trailing, spacing: 8) {
                 if !user.attachments.isEmpty {
                     ConversationUserAttachments(workbench: workbench, projectID: projectID, attachments: user.attachments)
@@ -339,12 +340,12 @@ struct ConversationTimelineItem: View {
                 ForEach(user.references, id: \.snapshotRef) { reference in
                     ConversationSessionReferenceChip(workbench: workbench, recipientID: user.event.sessionId, reference: reference)
                 }
-                if let delivery = CallDeliveryKt.parseCallDelivery(text: user.text) {
+                if let delivery = callDelivery {
                     CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
                                        delivery: delivery, at: user.event.createdAt)
                 } else if !user.text.isEmpty {
                     Text(conversationUserMessageText(
-                        CallDeliveryKt.stripCallBrief(text: user.text),
+                        user.senderName == nil ? CallDeliveryKt.stripCallBrief(text: user.text) : user.text,
                         linkColor: palette.accent,
                         underlineColor: palette.lineStrong,
                         agents: user.run?.native?.input.agents,
@@ -353,11 +354,15 @@ struct ConversationTimelineItem: View {
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                         .frame(maxWidth: 300, alignment: .trailing)
+                }
+                if callDelivery == nil && (!user.text.isEmpty || user.senderName != nil) {
                     let sender = conversationAgentSender(user.from)
                     let date = ServerTime.date(user.event.createdAt)
-                    if sender != nil || date != nil {
+                    if user.senderName != nil || sender != nil || date != nil {
                         HStack(spacing: 4) {
-                            if let sender {
+                            if let name = user.senderName {
+                                Text(name).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
+                            } else if let sender {
                                 Label(sender, systemImage: ConversationToolHeader.symbol(kind: "agent")).labelStyle(.titleAndIcon).riffetFont(.caption).foregroundStyle(palette.fg3)
                             }
                             if let date {

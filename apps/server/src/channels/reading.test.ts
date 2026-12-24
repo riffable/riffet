@@ -93,6 +93,13 @@ describe('channels reading single-source English wrappers', () => {
     expect(withQuote.text).toContain('### Quoted message');
     expect(withQuote.text).toContain('### Earlier messages in this thread (1)');
 
+    const quotedHistory = await gatherMaterial({
+      message: inbound({ threadId: 'th-1', replyTo: 'h1' }), connection, flat: false, slots: 4,
+    });
+    expect(quotedHistory.text).toContain('### Quoted message');
+    expect(quotedHistory.text.match(/Earlier thread note/g)).toHaveLength(1);
+    expect(quotedHistory.text).toContain('Carol');
+
     const forwardedOnly = await gatherMaterial({
       message: inbound({ messageId: 'fwd', text: '', nested: true }),
       connection,

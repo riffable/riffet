@@ -30,11 +30,22 @@ export const IM_MESSAGE_TOOL: ToolDefinition = {
   }, ['message']),
 };
 
-export const IM_TOOLS = [IM_HISTORY_TOOL, IM_MESSAGE_TOOL];
+export const IM_MENTION_TOOL: ToolDefinition = {
+  name: 'im_mention',
+  description: 'Tag one participant on the successful final reply to this group request. Use only when the current sender asks to notify someone. Pass the current requestRef and either a participant ref (sender, initiator, or someone tagged in this request) or an earlier message ID from this same thread. Replaces an earlier selection. Sends no separate message.',
+  inputSchema: object({
+    requestRef: { type: 'string', description: 'The current group message requestRef.' },
+    ref: { type: 'string', description: 'One participant ref. Names and platform IDs are not accepted.' },
+    message: { type: 'string', description: 'An earlier message from the intended person in this thread, as returned by im_history.' },
+  }, ['requestRef']),
+};
+
+export const IM_TOOLS = [IM_HISTORY_TOOL, IM_MESSAGE_TOOL, IM_MENTION_TOOL];
 
 /** Chat reading as `channels/reading.ts` offers it. */
 export interface ImReadingTools {
   /** Bound to a chat on a connected platform that reads messages back. */
   allowed(session: Session): boolean;
+  canMention?(session: Session): boolean;
   call(session: Session, name: string, args: Record<string, unknown>): Promise<McpToolResult>;
 }
