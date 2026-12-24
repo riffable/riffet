@@ -230,6 +230,9 @@ function activateOnKey(event: KeyboardEvent<HTMLElement>, run: () => void): void
  */
 const quietRowTool = 'grid size-6 shrink-0 place-items-center rounded-small text-fg-4 transition-colors hover:text-fg-2 data-[state=open]:text-fg-2';
 
+// With actions, ListRow puts the leading inset on the trigger inside the row.
+const desktopRowInsets = 'pr-2 [&>[data-row-trigger]]:pl-2';
+
 function RowMenu({ children, label, quiet = false }: { children: ReactNode; label: string; quiet?: boolean }) {
   return (
     <DropdownMenu>
@@ -311,9 +314,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       selected={selected}
       aria-current={selected ? 'page' : undefined}
       leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} suppressTip={!mobile} />}
-      // The others recede a step so the selected row reads first. On desktop `px-2` matches the
-      // primary nav and project rows so titles align on the same vertical axis.
-      className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : 'px-2', member && !selected && 'text-fg-3', session.archivedAt && 'opacity-60')}
+      className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : desktopRowInsets, member && !selected && 'text-fg-3', session.archivedAt && 'opacity-60')}
       // Decoration, not controls: in `actions` a click on them would stay theirs and never open the row.
       trailing={<>
       {member && session.pinnedAt && <IconPin aria-label={t`置顶`} className="size-3 shrink-0 text-fg-4" />}
@@ -1108,8 +1109,8 @@ export function Sidebar(props: Props) {
                         aria-current={selected ? 'page' : undefined}
                         disabled={offline && !memberSessions.length}
                         onClick={select}
-                        leading={<MemberAvatar member={member} serverId={serverId} size={18} className={cn('-translate-x-0.5', selected && 'text-fg')} />}
-                        className={cn('cursor-default select-none', mobile ? 'text-fg hover:text-fg' : 'px-2')}
+                        leading={<MemberAvatar member={member} serverId={serverId} size={18} className={cn('-mx-px', selected && 'text-fg')} />}
+                        className={cn('cursor-default select-none', mobile ? 'text-fg hover:text-fg' : desktopRowInsets)}
                         actions={
                           <span data-sort-ignore className="flex shrink-0 items-center">
                             {status && <span className="hidden shrink-0 items-center no-hover:inline-flex">{status}</span>}
