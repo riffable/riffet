@@ -352,7 +352,6 @@
 |---|---|---|
 | 会话页 §9.1 | 停靠卡片出现、收起时改变输入框区域的高度，提示出现时转录的顶边下移一次；都没有在真机上看过键盘弹出、小屏和超大字号。待按 §1.2、§1.3（2026-12-21）收口：`AgentCallCardView` 仍为 3 行 64–88pt 边框卡且相邻 0pt 紧贴；`sessionNavigator.open` 向路径直接 `append` 缺少栈内防环路去重；`RiffetNotice` 尾按钮强制 44pt 可见高（单行 ≥ 60pt，多动作换行达 120–160pt），顶/底浮层可同时叠出多条且 `profilePending` 与详情面板重复；`WorkflowRunDockRow` 绕过 `ConversationDock` 的 2 卡上限；展开输入框文本区垂直内边距 14pt 偏厚；`AgentCallCardView` 预览按钮（28pt）与 `ConversationToolDiff` 复制/下载按钮（30pt）点击区不足 44pt；`MOBILE_IOS_TRANSCRIPT.rowPitch`（28）与实际渲染（32）未统一 | 大 |
 | 子 Agent §9.5 | 运行中时顶栏没有「停止」（`Conversation/ConversationTool.swift`），服务端同样缺接口 | 中 |
-| 团队 §9.12 | iPhone 只显示当前成员的头像，其他成员的状态在成员面板里（[iOS](ios.md) §3.1） | — |
 | 字阶与行 §1.1、§3 | `MOBILE_IOS_TEXT` 缺行 15 / 400 与元信息 12 两档；页面标题档在 iOS 用顶栏里的大字号标题（[iOS](ios.md) §2.1），不另设；系统列表的行高没有按 48 / 60 / 64 核对 | 中 |
 | 新会话页 §9.13 | iPhone 的输入框和标签栏共用底座，iPad 保留居中布局。服务器选择只在有互联服务器时可用 | — |
 | 设置首页 §2.4 | iPhone 保留个人封面，首组为工作环境。外观的新会话页、界面风格、文字与间距、动效，通用的手势与触觉，连接的手机控制，iOS 没有对应的页面，首页上没有这几行 | 中 |

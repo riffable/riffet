@@ -141,8 +141,8 @@ struct ConversationComposer: View {
                     .overlay {
                         if reading {
                             RiffetReadingBar(pending: pending, offscreen: interactionOffscreen,
-                                running: showsStop, hasTurns: hasTurns, outline: openOutline,
-                                jump: jumpToPending, reply: { focused = true }) { stopButton }
+                                hasTurns: hasTurns, outline: openOutline,
+                                jump: jumpToPending, reply: { focused = true })
                         }
                     }
             }
@@ -424,12 +424,7 @@ struct ConversationComposer: View {
     private var stopButton: some View {
         Group {
             if workbench.sendState.interrupting { ProgressView().frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget) }
-            else if reading {
-                Button(action: stop) {
-                    Image(systemName: "stop.fill").riffetFont(.label).foregroundStyle(palette.danger)
-                        .frame(width: RiffetMetrics.hitTarget, height: RiffetMetrics.hitTarget)
-                }
-            } else {
+            else {
                 RiffetSendButton(enabled: canStop, stop: true, action: stop)
             }
         }

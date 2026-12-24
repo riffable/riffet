@@ -116,22 +116,23 @@ struct TeamTab: View {
                 ?? String(localized: "新话题", bundle: .riffet)
             : nil
         let othersWaiting = workbench.listPresentation.hasOtherWaitingMember(memberId: member.id)
-        let barState = TeamBarState(current: member, waiting: othersWaiting, topic: topicLine)
-        let avatar = bar.avatarView(workbench)
+        let behind = Array(members.filter { $0.id != member.id }.prefix(1))
+        let barState = TeamBarState(current: member, behind: behind, waiting: othersWaiting, topic: topicLine)
+        let avatars = bar.avatarsView(workbench)
         let title = bar.titleView()
         return Group {
             if let shown {
                 // A member of a project works in code like any conversation there; the others have the assistant's restrictions.
                 ConversationView(workbench: workbench, sessionID: shown, focusApproval: attention == shown,
                                  assistant: member.scope.kind == "project" ? nil : setup, member: member,
-                                 teamAvatars: avatar, teamTitle: title)
+                                 teamAvatars: avatars, teamTitle: title)
                     .id(shown)
             } else {
                 NewTaskView(workbench: workbench, onStart: { [owner = member.id] session in begin(session.id, owner: owner) }, onOpenSession: { navigator.open($0) },
                             assistant: setup, member: member,
                             pageContent: AnyView(TeamMemberIntro(workbench: workbench, member: member)))
                     .id("compose." + member.id)
-                    .toolbar { composeToolbar(avatar: avatar, title: title) }
+                    .toolbar { composeToolbar(avatars: avatars, title: title) }
                     .sheet(isPresented: $detailsOpen) {
                         MemberPanel(workbench: workbench, member: member, setup: setup, open: { navigator.open($0) }, onDeleted: { switchTo(nil) })
                     }
@@ -186,8 +187,8 @@ struct TeamTab: View {
         return picked ?? topics.first?.id
     }
 
-    @ToolbarContentBuilder private func composeToolbar(avatar: AnyView, title: AnyView) -> some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) { avatar }
+    @ToolbarContentBuilder private func composeToolbar(avatars: AnyView, title: AnyView) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { avatars }
             .teamTitleBackgroundHidden()
         ToolbarItem(placement: .principal) { title }
             .teamTitleBackgroundHidden()
@@ -285,6 +286,7 @@ struct TeamRootTarget: Equatable {
 /// What the bar's title shows, compared so that only a change reaches it.
 struct TeamBarState: Equatable {
     let current: AgentMember
+    let behind: [AgentMember]
     let waiting: Bool
     let topic: String?
 }
@@ -295,16 +297,16 @@ struct TeamBarState: Equatable {
     @ObservationIgnored var openTopics: () -> Void = {}
 }
 
-/// The bar's leading avatar and principal title as stable views for the tab's life, reading its model: handed to
+/// The bar's leading avatars and principal title as stable views for the tab's life, reading its model: handed to
 /// the conversation, new views on each pass would count as a change to it and run its body again (ios-performance.md §2.3).
 @MainActor private final class TeamBarSlot {
     let model = TeamBarModel()
-    private var builtAvatar: AnyView?
+    private var builtAvatars: AnyView?
     private var builtTitle: AnyView?
-    func avatarView(_ workbench: Workbench) -> AnyView {
-        if let builtAvatar { return builtAvatar }
-        let view = AnyView(TeamBarAvatarHost(workbench: workbench, model: model))
-        builtAvatar = view
+    func avatarsView(_ workbench: Workbench) -> AnyView {
+        if let builtAvatars { return builtAvatars }
+        let view = AnyView(TeamBarAvatarsHost(workbench: workbench, model: model))
+        builtAvatars = view
         return view
     }
     func titleView() -> AnyView {
@@ -315,13 +317,13 @@ struct TeamBarState: Equatable {
     }
 }
 
-private struct TeamBarAvatarHost: View {
+private struct TeamBarAvatarsHost: View {
     let workbench: Workbench
     let model: TeamBarModel
 
     var body: some View {
         if let state = model.state {
-            TeamBarAvatar(workbench: workbench, current: state.current, waiting: state.waiting,
+            TeamBarAvatars(workbench: workbench, current: state.current, behind: state.behind, waiting: state.waiting,
                            openMembers: { model.openMembers() })
         }
     }

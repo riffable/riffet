@@ -565,15 +565,13 @@ struct RiffetHomeDock<Content: View>: View {
 }
 
 /// Keep the trailing hit target mounted while the leading part of the capsule opens and closes.
-struct RiffetReadingBar<Stop: View>: View {
+struct RiffetReadingBar: View {
     let pending: String?
     let offscreen: Bool
-    let running: Bool
     let hasTurns: Bool
     let outline: () -> Void
     let jump: () -> Void
     let reply: () -> Void
-    @ViewBuilder let stop: () -> Stop
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -591,15 +589,13 @@ struct RiffetReadingBar<Stop: View>: View {
             actions
         }
         .foregroundStyle(palette.fg)
-        .riffetAnimation(RiffetMotion.effects, value: running)
     }
 
     private var actions: some View {
         let label = String(localized: "回复", bundle: .riffet)
         let expanded = pending != nil && offscreen
-        let showText = pending == nil && !running
+        let showText = pending == nil
         return HStack(spacing: 0) {
-            if running && pending == nil { stop().transition(.opacity) }
             if let pending {
                 Button(action: jump) {
                     HStack(spacing: RiffetMetrics.terminalInset) {
