@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import type { AgentMember, LinkedTeamMember, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,8 +36,8 @@ async function boot() {
   const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
   const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).find(value => value?.startsWith('cw_session='))!;
   const { csrfToken } = await login.json() as { csrfToken: string };
-  const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown) => {
-    const response = await fetch(base + path, { method, headers: { cookie, 'x-csrf-token': csrfToken, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown, headers?: Record<string, string>) => {
+    const response = await fetch(base + path, { method, headers: { cookie, 'x-csrf-token': csrfToken, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json().catch(() => ({})) as T & { error?: { code?: string } } };
   };
   cleanups.push(async () => { await created.app.close(); await rm(stateDir, { recursive: true, force: true }); });
@@ -256,6 +257,141 @@ describe('server links', () => {
       const response = await a.call('POST', peer + '/' + action, { clientSessionId: randomUUID(), commandId: randomUUID(), target: { backendId: 'claude' } });
       expect(response.body.error?.code).toBe('LINK_FORBIDDEN');
     }
+  });
+
+  it('shares an ordered roster, history and member avatars with a negotiated workbench', async () => {
+    const peer = `/api/servers/${b.serverId}`;
+    const features = { 'x-riffet-features': 'linked-team-v1' };
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2sAAAAASUVORK5CYII=';
+    const avatar = { kind: 'image', type: 'image/png', data: png };
+    const { body: first } = await b.call<AgentMember>('POST', '/api/team/members', { name: 'First', scope: { kind: 'personal' }, avatar, description: 'private instructions' });
+    const { body: second } = await b.call<AgentMember>('POST', '/api/team/members', { name: 'Second', scope: { kind: 'personal' }, avatar });
+    expect((await b.call('PATCH', '/api/settings', { teamMemberOrder: [second.id, first.id] })).status).toBe(200);
+    const history = b.store.createSession({ projectId: first.projectId, kind: 'native', agentMemberId: first.id, backendId: 'claude' });
+    const legacy = (await a.call('GET', `${peer}/bootstrap`)).body;
+    expect(legacy).not.toHaveProperty('teamMembers');
+    expect(legacy).not.toHaveProperty('linkedTeamMembers');
+    const read = await a.call<{ linkedTeamMembers: LinkedTeamMember[]; projects: Project[]; sessions: Session[] }>('GET', `${peer}/bootstrap`, undefined, features);
+    const summaries = [second, first].map(({ id, name, projectId, scope, avatar }) => ({ id, name, projectId, scope, avatar }));
+    expect(read.body.linkedTeamMembers.slice(0, 2)).toEqual(summaries);
+    expect(read.body.projects).toContainEqual(expect.objectContaining({ id: first.projectId }));
+    expect(read.body.sessions).toContainEqual(expect.objectContaining({ id: history.id, agentMemberId: first.id }));
+    expect(read.body).not.toHaveProperty('teamMembers');
+    expect((await a.call('GET', `${peer}/team/members/${first.id}/memory`, undefined, features)).status).toBe(403);
+    expect((await a.call('PATCH', `${peer}/team/members/${first.id}`, { name: 'No' }, features)).status).toBe(403);
+    expect((await a.call('GET', `${peer}/projects/${first.projectId}/file?path=AGENTS.md`, undefined, features)).status).toBe(403);
+    const image = first.avatar?.kind === 'image' ? first.avatar.url : '';
+    const path = `${peer}${image.replace('/api', '')}`;
+    const response = await fetch(a.base + path + '&features=linked-team-v1', { headers: { cookie: a.cookie } });
+    expect(response.status).toBe(200);
+    expect(Buffer.from(await response.arrayBuffer()).toString('base64')).toBe(png);
+    expect((await a.call('GET', path)).status).toBe(403);
+
+    const snapshots: LinkedTeamMember[][] = [];
+    const connect = () => {
+      const socket = new WebSocket(`ws://127.0.0.1:${a.port}${peer}/lists/stream?features=linked-team-v1`, { headers: { cookie: a.cookie, origin: a.base } });
+      socket.on('message', raw => {
+        const message = JSON.parse(raw.toString());
+        if (message.event === 'team') snapshots.push(message.data.linkedTeamMembers);
+      });
+      return socket;
+    };
+    const socket = connect();
+    try {
+      await until(() => snapshots.length === 1);
+      expect(snapshots[0]?.slice(0, 2)).toEqual(summaries);
+      expect((await b.call('PATCH', '/api/settings', { teamMemberOrder: [first.id, second.id] })).status).toBe(200);
+      await until(() => snapshots.at(-1)?.[0]?.id === first.id);
+      expect((await b.call('PATCH', `/api/team/members/${first.id}`, { archived: true })).status).toBe(200);
+      await until(() => snapshots.at(-1)?.[0]?.id === second.id);
+    } finally { socket.close(); }
+    expect((await a.call('GET', path, undefined, features)).status).toBe(404);
+    const beforeReconnect = snapshots.length;
+    const reconnected = connect();
+    try {
+      await until(() => snapshots.length > beforeReconnect);
+      expect(snapshots.at(-1)?.some(member => member.id === first.id)).toBe(false);
+    } finally { reconnected.close(); }
+  });
+
+  it('starts or resumes a linked member guest conversation with the owning server’s launch settings', async () => {
+    const peer = `/api/servers/${b.serverId}`;
+    const features = { 'x-riffet-features': 'linked-team-v1' };
+    const { body: member } = await b.call<AgentMember>('POST', '/api/team/members', {
+      name: 'Remote member', scope: { kind: 'global' }, target: { backendId: 'claude', model: 'sonnet' },
+      toolGroups: ['riffet.agents', 'riffet.sessions', `server:${a.serverId}`],
+    });
+    expect(member.id).toBeTruthy();
+    const project = b.store.getProject(member.projectId);
+    const otherDir = join(b.stateDir, 'project-member-test');
+    await mkdir(otherDir);
+    const otherProject = b.store.createProject(otherDir, 'Other');
+    const history = b.store.createSession({ projectId: member.projectId, kind: 'native', agentMemberId: member.id, backendId: 'claude' });
+    const create = { kind: 'native', clientSessionId: randomUUID(), projectId: project.id, agentMemberId: member.id };
+    expect((await a.call('POST', `${peer}/sessions`, create)).status).toBe(403);
+    expect((await a.call('POST', `${peer}/sessions`, { ...create, agentMemberId: undefined }, features)).status).toBe(403);
+    expect((await a.call('POST', `${peer}/sessions`, { ...create, projectId: otherProject.id }, features)).body.error?.code).toBe('INVALID_PROJECT');
+    expect((await a.call('POST', `${peer}/sessions`, { ...create, clientSessionId: undefined }, features)).status).toBe(400);
+    for (const override of [{ backendId: 'codex' }, { approval: 'bypassPermissions' }, { cursorSessionId: randomUUID() }, { toolGroups: ['riffet.agents'] }]) {
+      expect((await a.call('POST', `${peer}/sessions`, { ...create, ...override }, features)).status).toBe(403);
+    }
+    // This test exercises HTTP transport and persisted acceptance without depending on a developer's CLI login.
+    const availability = vi.spyOn(b.nativeBackends.catalog, 'assertProfileAvailable').mockResolvedValue();
+    const kick = vi.spyOn(b.dispatch, 'kick').mockImplementation(() => undefined);
+    try {
+      const historyPath = `/sessions/${history.id}/native/send`;
+      const followUp = { commandId: randomUUID(), text: 'Continue on my original session' };
+      expect((await a.call('POST', `${peer}${historyPath}`, followUp, { ...features, cookie: '' })).status).toBe(401);
+      const continued = await a.call<Run>('POST', `${peer}${historyPath}`, followUp, features);
+      expect(continued.status, JSON.stringify(continued.body)).toBe(202);
+      expect(b.store.getRun(continued.body.id).sessionId).toBe(history.id);
+      const resumed = b.store.getSession(history.id);
+      expect(resumed.origin).toEqual(history.origin);
+      expect(resumed.agentMemberId).toBe(member.id);
+      const retried = await a.call<Run>('POST', `${peer}${historyPath}`, followUp, features);
+      expect(retried.status).toBe(202);
+      expect(retried.body.id).toBe(continued.body.id);
+      expect(b.store.listRuns(history.id)).toHaveLength(1);
+
+      const want = { id: create.clientSessionId, projectId: project.id, agentMemberId: member.id, backendId: 'claude', model: 'sonnet', origin: { kind: 'link', serverId: a.serverId } };
+      const idle = await a.call<Session>('POST', `${peer}/sessions`, create, features);
+      expect(idle.body).toMatchObject({ ...want, state: 'idle' });
+      expect(idle.body.toolGroups).toBeUndefined();
+      const tools = b.riffetMcp.tools(b.store.getSession(idle.body.id)).map(tool => tool.name);
+      for (const localTool of ['agent_member', 'member_memory', 'task_plan', 'server_status', 'agent_call', 'session_send', 'remote_exec']) {
+        expect(tools).not.toContain(localTool);
+      }
+      expect((await a.call<Session>('POST', `${peer}/sessions`, create, features)).body.id).toBe(idle.body.id);
+      expect(a.store.findSession(idle.body.id)).toBeUndefined();
+      const send = await a.call<Run>('POST', `${peer}/sessions/${idle.body.id}/native/send`, { commandId: randomUUID(), text: 'Next' }, features);
+      expect(send.status, JSON.stringify(send.body)).toBe(202);
+      expect(b.store.getRun(send.body.id).sessionId).toBe(idle.body.id);
+      for (const [action, body] of [['fork', {}], ['handoff', {}], ['native/configure', { approval: 'bypassPermissions' }]] as const) {
+        expect((await a.call('POST', `${peer}/sessions/${idle.body.id}/${action}`, body, features)).status).toBe(403);
+      }
+      expect((await a.call('PATCH', `${peer}/sessions/${idle.body.id}`, { toolGroups: ['riffet.agents'] }, features)).status).toBe(403);
+      const firstMessage = { ...create, clientSessionId: randomUUID(), initialMessage: { commandId: randomUUID(), text: 'First' } };
+      const started = await a.call<{ session: Session; run: Run }>('POST', `${peer}/sessions`, firstMessage, features);
+      expect(started.status, JSON.stringify(started.body)).toBe(202);
+      expect(started.body.session).toMatchObject({ ...want, id: firstMessage.clientSessionId });
+      expect((await a.call<{ run: Run }>('POST', `${peer}/sessions`, firstMessage, features)).body.run.id).toBe(started.body.run.id);
+      const { body: scoped } = await b.call<AgentMember>('POST', '/api/team/members', {
+        name: 'Project member', scope: { kind: 'project', projectIds: [otherProject.id] }, target: { backendId: 'claude' },
+      });
+      const scopedCreate = { ...create, clientSessionId: randomUUID(), agentMemberId: scoped.id };
+      expect((await a.call('POST', `${peer}/sessions`, scopedCreate, features)).body.error?.code).toBe('INVALID_PROJECT');
+      const scopedStarted = await a.call<Session>('POST', `${peer}/sessions`, { ...scopedCreate, projectId: otherProject.id }, features);
+      expect(scopedStarted.body).toMatchObject({ agentMemberId: scoped.id, projectId: otherProject.id });
+      expect((await a.call('POST', `${peer}/sessions/${scopedStarted.body.id}/fork`, {}, features)).status).toBe(403);
+      expect((await b.call('PATCH', `/api/team/members/${member.id}`, { archived: true })).status).toBe(200);
+      expect((await a.call('POST', `${peer}/sessions`, { ...create, clientSessionId: randomUUID() }, features)).body.error?.code).toBe('TEAM_MEMBER_ARCHIVED');
+      expect((await a.call<Session>('POST', `${peer}/sessions`, create, features)).body.id).toBe(idle.body.id);
+      expect((await a.call<{ run: Run }>('POST', `${peer}/sessions`, firstMessage, features)).body.run.id).toBe(started.body.run.id);
+      expect((await a.call<Run>('POST', `${peer}${historyPath}`, followUp, features)).body.id).toBe(continued.body.id);
+      expect((await a.call('POST', `${peer}/sessions`, { ...create, title: 'Changed' }, features)).status).toBe(409);
+      expect((await a.call('POST', `${peer}/sessions`, { ...firstMessage, title: 'Changed' }, features)).status).toBe(409);
+      expect(b.store.listRuns(history.id)).toHaveLength(1);
+    } finally { availability.mockRestore(); kick.mockRestore(); }
   });
 
   it('reveals a saved secret to its own clients only, and keeps its masked form from a peer', async () => {

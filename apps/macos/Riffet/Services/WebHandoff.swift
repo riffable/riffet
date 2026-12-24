@@ -140,11 +140,15 @@ enum WebHandoff {
             if workbench.listedSession(session.id) != nil { open(page, in: workbench) }
             return
         }
-        guard let api = workbench.host.api else { return }
+        open(page, on: owner, in: workbench)
+    }
+
+    static func open(_ page: WebPage, on owner: String, in workbench: Workbench) {
+        guard !owner.isEmpty, let api = workbench.host.api else { return }
         Task {
             do {
                 let address = try await api.linkedServerWebAddress(serverId: owner, entryIsLocal: workbench.local)
-                guard workbench.host.api === api, workbench.serverOf(session.id) == owner else { return }
+                guard workbench.host.api === api, workbench.sidebar.peerServers.contains(where: { $0.id == owner }) else { return }
                 guard let address, let base = URL(string: address), let target = url(for: page, base: base, code: nil),
                       NSWorkspace.shared.open(target) else {
                     workbench.sessionMenuToast = .error(String(localized: "无法打开互联服务器的网页"))

@@ -21,12 +21,12 @@ struct PaletteCommand: Identifiable {
     @MainActor
     static func all(workbench: Workbench, openSettings: OpenSettingsAction) -> [PaletteCommand] {
         var result: [PaletteCommand] = [
-            PaletteCommand(id: "new", title: String(localized: "新会话"), detail: "⌘N", symbol: "square.and.pencil") { workbench.showHome() },
-            PaletteCommand(id: "stats", title: String(localized: "打开统计"), detail: "⇧⌘U", symbol: "chart.bar") { workbench.page = .stats },
-            PaletteCommand(id: "tasks", title: String(localized: "打开自动化"), detail: "⇧⌘J", symbol: "clock") { workbench.page = .tasks },
-            PaletteCommand(id: "plugins", title: String(localized: "管理插件"), detail: "", symbol: WorkbenchPage.plugins.symbol) { workbench.page = .plugins },
-            PaletteCommand(id: "extensions", title: String(localized: "打开扩展管理"), detail: "⇧⌘E", symbol: WorkbenchPage.extensions.symbol) { workbench.page = .extensions },
-            PaletteCommand(id: "marks", title: String(localized: "打开收藏夹"), detail: "⇧⌘L", symbol: "bookmark") { workbench.page = .marks },
+            PaletteCommand(id: "new", title: String(localized: "新会话"), detail: "⌘N", symbol: "square.and.pencil") { workbench.newSessionToWrite(focus: false) },
+            PaletteCommand(id: "stats", title: String(localized: "打开统计"), detail: "⇧⌘U", symbol: "chart.bar") { workbench.show(.stats) },
+            PaletteCommand(id: "tasks", title: String(localized: "打开自动化"), detail: "⇧⌘J", symbol: "clock") { workbench.show(.tasks) },
+            PaletteCommand(id: "plugins", title: String(localized: "管理插件"), detail: "", symbol: WorkbenchPage.plugins.symbol) { workbench.show(.plugins) },
+            PaletteCommand(id: "extensions", title: String(localized: "打开扩展管理"), detail: "⇧⌘E", symbol: WorkbenchPage.extensions.symbol) { workbench.show(.extensions) },
+            PaletteCommand(id: "marks", title: String(localized: "打开收藏夹"), detail: "⇧⌘L", symbol: "bookmark") { workbench.show(.marks) },
             PaletteCommand(id: "activity", title: String(localized: "打开活动"), detail: "", symbol: WorkbenchPage.activity.symbol) { workbench.page = .activity },
             PaletteCommand(id: "sidebar", title: String(localized: "收起/展开侧栏"), detail: "⌘B", symbol: "sidebar.left") {
                 NotificationCenter.default.post(name: .riffetToggleSidebar, object: workbench)
@@ -77,13 +77,13 @@ struct PaletteCommand: Identifiable {
             })
         }
         if WebHandoff.isAvailable(workbench) {
-            if workbench.hasTaskBoard {
+            if workbench.hasTaskBoard || !workbench.sidebar.includesEntry {
                 result.append(PaletteCommand(id: "web:tasks", title: String(localized: "任务看板"), detail: "", symbol: "checklist", external: true) {
-                    WebHandoff.open(.tasks, in: workbench)
+                    workbench.openSidebarPage(.tasks)
                 })
             }
             result.append(PaletteCommand(id: "web:council", title: String(localized: "模型协作"), detail: "", symbol: SidebarDestination.council.symbol, external: true) {
-                WebHandoff.open(.council, in: workbench)
+                workbench.openSidebarPage(.council)
             })
             for row in WebSettingsRow.all {
                 result.append(PaletteCommand(id: "web:settings:\(row.section)", title: String(localized: "设置：\(row.title)"), detail: "", symbol: row.symbol, external: true) {

@@ -20,6 +20,9 @@ import { memoryPressure, type MemoryPressure } from '../native/agent-processes.j
 import { NATIVE_MODEL_LIMIT } from '../session-identity.js';
 import { lifecycleOf } from '../store/run-lifecycle.js';
 import { requireSessionModel, resolveNativeSessionInput } from '../native/session-input.js';
+import { guardLinkedMemberTurn } from './sessions.js';
+
+const LINKED_MEMBER_LOCAL_CONTROLS = new Set(['configure', 'model', 'mode', 'approval', 'runtime-control', 'keys']);
 
 /** The memory pressure a prewarm is admitted under, read at most every few seconds: every open page asks every 30 s. */
 let pressureRead: { at: number; level: Promise<MemoryPressure> } | undefined;
@@ -66,6 +69,18 @@ async function stopResponse(streamed: boolean, start: (accepted?: StopAccepted) 
 
 export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const {store,settings,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,readNativeInput,contextReferences}=deps;
+  const nativeRoute='/api/sessions/:id/native/';
+  app.addHook('preHandler',async request=>{
+    const route=request.routeOptions.url;
+    if(!request.headers['x-riffet-link']||request.method!=='POST'||!route?.startsWith(nativeRoute))return;
+    // Receipt reads and cancellation must survive a later membership change.
+    // New inputs validate the binding at admission, after checking for a receipt.
+    const operation=route.slice(nativeRoute.length);
+    if(!LINKED_MEMBER_LOCAL_CONTROLS.has(operation))return;
+    const session=store.getSession((request.params as { id: string }).id);
+    if(guardLinkedMemberTurn(deps,request,session))
+      throw new AppError('LINK_FORBIDDEN','Linked member conversations use the server’s launch settings',403);
+  });
   const requireStopSupport=async(session:Session,stop:NativeStopRequest|NativeRunStopRequest,targeted:boolean)=>{
     if(readStopReceipt(store,session.id,stop))return;
     const capabilities=await nativeBackends.capabilities(session);
@@ -111,6 +126,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const prepared=await contextReferences.prepare(session.id,input,request.headers);
     const current=store.getSession(session.id);
     const result=contextReferences.commit(session.id,prepared,snapshots=>{
+      guardLinkedMemberTurn(deps,request,current);
       contextReferences.validateSources(session.id,input,request.headers);
       return store.acceptNativeRun(session.id,commandId,input,{model:current.model,mode:current.mode,approval:current.approval},request.body.expectedConfigRevision,undefined,snapshots,{replaceInput:true});
     });
@@ -145,6 +161,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     if(prepared.length)await nativeBackends.assertSteerInput?.(session,input,{sessionReferenceExcerptLengths:prepared.map(item=>item.metadata.excerpt.length)});
     const current=store.getSession(session.id);
     const run=contextReferences.commit(session.id,prepared,snapshots=>{
+      guardLinkedMemberTurn(deps,request,current);
       contextReferences.validateSources(session.id,input,request.headers);
       return store.acceptNativeRun(session.id,commandId,input,owner?.native?.resolvedConfig??owner?.native?.config??{model:current.model,mode:current.mode,approval:current.approval},undefined,{target,ownerRunId:owner?.id},snapshots);
     });
@@ -172,6 +189,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
       return stopResponse(true,accepted=>dispatch.interruptAndSend(session.id,commandId,()=>run,stop,receipt.replacementFingerprint,accepted));
     }
     const stop=parseInput(NativeStopRequestSchema,request.body.stop,'NATIVE_STOP_TARGET_REQUIRED');
+    guardLinkedMemberTurn(deps,request,session);
     await assertTaskWorkspaceAvailable(store.getProject(session.projectId));
     sessionCommands.admit(session);nativeBackends.assertAvailable(session);
     if(streamed)await requireStopSupport(session,stop,true);
@@ -182,6 +200,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const result=await stopResponse(streamed,accepted=>dispatch.interruptAndSend(session.id,commandId,()=>{
       if(sessionCommands.isArchiving(session.id))throw new AppError('ARCHIVED_SESSION','This conversation is archived',409);
       const latest=store.getSession(session.id);
+      guardLinkedMemberTurn(deps,request,latest);
       return contextReferences.commit(session.id,prepared,snapshots=>store.acceptNativeRun(session.id,commandId,input,{model:latest.model,mode:latest.mode,approval:latest.approval},request.body.expectedConfigRevision,undefined,snapshots,{replaceInput:true}));
     },stop,replacementFingerprint,accepted));
     contextReferences.finishInterrupt(session.id,commandId);
@@ -226,6 +245,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     await nativeBackends.assertSteerInput?.(session,source.native.input,{sessionReferenceExcerptLengths:source.native.contextSnapshots?.map(item=>item.excerpt.length)});
     const owner=active.ownerRunId?store.listRuns(session.id).find(run=>run.id===active.ownerRunId&&!(lifecycleOf(run)?lifecycleOf(run)!.role==='steer':run.native?.intent==='steer')):undefined;
     const current=store.getSession(session.id);
+    guardLinkedMemberTurn(deps,request,current);
     const run=store.steerQueuedNativeRun(session.id,source.id,commandId,target,owner?.native?.resolvedConfig??owner?.native?.config??{model:current.model,mode:current.mode,approval:current.approval},owner?.id);
     const result=await dispatch.steer(session.id,run.id);
     reply.code(202);return result;
@@ -238,6 +258,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     const streamed=request.query.delivery==='stream';
     const receipt=streamed ? readStopReceipt(store,session.id,stop) : undefined;
     if(!receipt?.streamed || !receipt.result){
+      guardLinkedMemberTurn(deps,request,session);
       await assertTaskWorkspaceAvailable(store.getProject(session.projectId));
       sessionCommands.admit(session);nativeBackends.assertAvailable(session);
       if(streamed)await requireStopSupport(session,stop,true);
@@ -257,6 +278,7 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
     if(request.body?.outcome!=='continue')throw new AppError('NATIVE_RECOVERY_REQUIRED','Check the message status before continuing',409);
     const ids=request.body.queuedRunIds;
     if(!Array.isArray(ids)||ids.length>1000||ids.some(id=>typeof id!=='string'||!id||id.length>200)||new Set(ids).size!==ids.length)throw new AppError('INVALID_INPUT','queuedRunIds must identify the reviewed queue');
+    if(ids.length)guardLinkedMemberTurn(deps,request,request.params.id);
     return dispatch.continue(request.params.id,request.params.runId,ids as string[]);
   });
   app.post<{Body:{projectId:string;backendId?:string;backendProfileId?:string;model?:string;mode?:string;approval?:string;claimId?:string}}>('/api/native/prewarm',async(request)=>{
@@ -318,7 +340,12 @@ export function registerNativeRoutes(app: FastifyInstance, deps: RouteDeps): voi
       ...caller,
     };
     try{
-      const result=await sessionLock.withSession(request.params.id,()=>nativeBackends.respondInteraction(store.getSession(request.params.id),request.body));
+      const result=await sessionLock.withSession(request.params.id,async()=>{
+        const session=store.getSession(request.params.id);
+        if(guardLinkedMemberTurn(deps,request,session)&&(await nativeBackends.interaction(session))?.kind==='permission')
+          throw new AppError('LINK_FORBIDDEN','Resolve permission requests on the member’s server',403);
+        return nativeBackends.respondInteraction(session,request.body);
+      });
       console.info('[riffet] native interaction',{...fields,status:result.status});
       return result;
     }catch(error){

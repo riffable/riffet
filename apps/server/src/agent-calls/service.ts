@@ -1,6 +1,6 @@
 import { workflowTarget } from './workflow.js';
 import { randomUUID } from 'node:crypto';
-import { isPublicSession } from '../session-audience.js';
+import { isLinkedMemberSession, isPublicSession } from '../session-audience.js';
 import {
   AGENT_CALL_BUDGET, isStandingMemberBackend,
   type WorkflowStep, type WorkflowAttempt, type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember,
@@ -142,7 +142,7 @@ export class AgentCallService {
 
   /** Whether a conversation may call Agents at all: a called one may not (depth 1, §3). */
   callsAllowed(session: Session): boolean {
-    return session.origin?.kind !== 'call';
+    return session.origin?.kind !== 'call' && !isLinkedMemberSession(session);
   }
 
   /** Client cards include current progress. The caller's tool list also omits server-initiated calls. */

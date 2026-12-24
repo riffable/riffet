@@ -5,7 +5,7 @@ import type {
   SessionOutputsSummary, FileHistorySettings, SyncLane, GitDeliveryMerge, WorkflowPlan, WorkflowDefinition, WorkflowSave, WorkflowStart, WorkflowRun, WorkflowMessage, WorkflowAction, WorkflowEvent, WorkflowWorktreeEntry, WorkflowWorktreeCleanupResult,
   WebhookDeliveryList, WebhookEndpoint, WebhookEndpointInput, WebhookEndpointList, WebhookEndpointSecret,
   ImageOcrCapabilities, ImageOcrDraftInput, ImageOcrFileInput, ImageOcrMediaInput, ImageOcrResult, ListRevisions, SessionListDelta,
-  AgentMember, AgentMemberCreate, AgentMemberList, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
+  AgentMember, AgentMemberCreate, AgentMemberList, LinkedTeamMember, MemberImportPreview, MemberImportRequest, MemberImportResult, AgentMemberUpdate, AgentMemberUserProfile, AssistantDelegation, AssistantDelegationTrigger,
   AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, MemberMemoryChangeDetail, MemberMemoryEdit, MemberMemoryStatus, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
@@ -42,18 +42,18 @@ import { registerBounded } from './cache-registry';
 import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, PLUGIN_CHANNEL_ROUTE, PLUGIN_CLIENT_CAPABILITIES, pageCapabilitiesOf, pluginCapabilitiesValue, type PluginClientName, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_NO_REPLIES_PROTOCOL } from '@contracts';
 import { HttpError } from './errors';
 import { newId } from './utils';
-import { currentServer, locate, serverOfObject, serverPath, withServer } from './server-routing';
-import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures, workbenchPost } from './api/transport';
+import { currentServer, linkedReferenceSupport, locate, serverOfObject, serverPath, withServer } from './server-routing';
+import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures } from './api/transport';
 import { changesApi } from './api/changes';
 import { codeHostingApi } from './api/code-hosting';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
-import { isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry, type NativeSessionCreateInput, type NativeSteerInput } from './api/native-outbox';
-import { nativeOutboxPayload } from './native-outbox-storage';
+import { createNativeSendApi, isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry } from './api/native-outbox';
 
 // The request layer's protocol subdomains; callers keep importing them from here.
 export { CLIENT_FEATURES, etagRevision, onSessionDeletedResponse, onUnauthenticated, readSseStream, request, requestResponse, setCsrfToken, withClientFeatures, type ConditionalList } from './api/transport';
 export { isUnreachable, SERVER_UNAVAILABLE_CODES, subscribeServerReachability, type ServerReachabilityEvent } from './api/reachability';
+export { linkedTeamAvatarUrl, readLinkedTeamMembers } from './api/linked-team';
 export {
   isAgentReference, isFileReference, isSessionReference, mergeRestoredReferences, messageContext, restoreContext, restoreNewSessionContext, sameContextReference,
   type AgentContextReference, type FileContextReference, type PromptContextReference, type SessionContextReference,
@@ -147,6 +147,8 @@ export interface Bootstrap {
   workItemSummaries?: WorkItemSummary[];
   /** Team members on this server (docs/TEAM.md); absent from an older server or a linked server. */
   teamMembers?: AgentMember[];
+  /** Display summaries carried by a linked server that supports `linked-team-v1`. */
+  linkedTeamMembers?: LinkedTeamMember[];
   /** Where each list stood when read (`list-delta`); absent from an older server. */
   revisions?: ListRevisions;
   settings: AppSettings;
@@ -361,13 +363,7 @@ export const api = {
   updateFolderFavorite: (id: string, body: { label?: string | null; used?: true }) => request<FolderFavorite>(`/api/folder-favorites/${encodeURIComponent(id)}`, json('PATCH', body)),
   reorderFolderFavorites: (ids: string[], projectId?: string) => request<FolderFavoritesResponse>('/api/folder-favorites/order', json('PUT', { ids, ...(projectId ? { projectId } : {}) })),
   deleteFolderFavorite: (id: string) => request<{ ok: true }>(`/api/folder-favorites/${encodeURIComponent(id)}`, json('DELETE')),
-  createSession: (body: { clientSessionId?: string; agentMemberId?: string | null; toolGroups?: string[]; extensionsOff?: string[]; projectId: string; kind: 'native'; backendId?: NativeBackendId; backendProfileId?: string; nativeSessionId?: string; title?: string; model?: string; mode?: string; approval?: string; resumePicker?: boolean }) => request<Session>(serverPath('/api/sessions', serverOfObject(body.projectId)), json('POST', body)),
-  createNativeSession: (input: NativeSessionCreateInput, workbenchConnectionId?: string) => {
-    const failure = nativeOutboxFailure(input);
-    if (failure || input.rejected) return Promise.reject(new Error(failure?.error));
-    const body = nativeOutboxPayload(input);
-    return requireReferenceProtocol(body.initialMessage).then(() => request<NativeSessionCreateResult>(serverPath('/api/sessions', serverOfObject(body.projectId)), workbenchPost({ ...body, kind: 'native' }, workbenchConnectionId)));
-  },
+  createSession: (body: { clientSessionId?: string; agentMemberId?: string | null; toolGroups?: string[]; extensionsOff?: string[]; projectId: string; kind: 'native'; backendId?: NativeBackendId; backendProfileId?: string; nativeSessionId?: string; title?: string; model?: string; mode?: string; approval?: string; resumePicker?: boolean }) => request<Session>(serverPath('/api/sessions', currentServer() ?? serverOfObject(body.projectId)), json('POST', body)),
   sessionDeletion: (id: string) => request<SessionDeletionPreview>(`/api/sessions/${encodeURIComponent(id)}/deletion`),
   deleteSession: (id: string, sessionIds: string[]) => request<SessionDeletionReceipt>(`/api/sessions/${encodeURIComponent(id)}`, json('DELETE', { sessionIds })),
   updateSession: (id: string, body: { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
@@ -406,10 +402,7 @@ export const api = {
     const body = await request<unknown>(`/api/sessions/${encodeURIComponent(id)}/blobs/${encodeURIComponent(blobRef)}`, { signal });
     return typeof body === 'string' ? body : JSON.stringify(body, null, 2);
   },
-  nativeSteer: (id: string, body: NativeSteerInput) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/steer`, json('POST', body))),
-  nativeSend: (id: string, body: NativeMessageInput, workbenchConnectionId?: string) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/send`, workbenchPost(body, workbenchConnectionId))),
-  /** Confirms a live CLI interrupt and accepts this follow-up before releasing the dispatch queue. */
-  nativeInterruptAndSend: (id: string, body: NativeMessageInput, streamed = false) => requireReferenceProtocol(body).then(() => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/interrupt-and-send${streamed ? '?delivery=stream' : ''}`, json('POST', body))),
+  ...createNativeSendApi('/api/sessions', requireReferenceProtocol),
   sendQueuedNativeRunNow: (id: string, runId: string, stop: NativeStopRequest, streamed = false) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(runId)}/send-now${streamed ? '?delivery=stream' : ''}`, json('POST', { stop })),
   nativePrewarm: (body: { projectId: string; backendId?: NativeBackendId; backendProfileId?: string; model?: string; mode?: string; approval?: string; claimId?: string }) => request<{ state: string; reason?: string; claimId?: string }>(serverPath('/api/native/prewarm', serverOfObject(body.projectId)), json('POST', body)).then((answer) => { if (answer.claimId) locate([answer.claimId], serverOfObject(body.projectId)); return answer; }),
   // `keepalive` lets it leave with a closing page.
@@ -1097,12 +1090,12 @@ export function listsStreamUrl(serverId?: string): string {
  * the conversation or project it belongs to (`ownerId`).
  */
 export function attachmentPath(id: string, ownerId?: string): string {
-  return serverPath(`/api/attachments/${encodeURIComponent(id)}`, serverOfObject(id) ?? serverOfObject(ownerId));
+  return serverPath(`/api/attachments/${encodeURIComponent(id)}`, currentServer() ?? serverOfObject(id) ?? serverOfObject(ownerId));
 }
 
 /** Remembers where an attachment found through its owner lives, for the image loads that follow without one. */
 function located<T>(id: string, ownerId: string | undefined, read: Promise<T>): Promise<T> {
-  const server = serverOfObject(id) ?? serverOfObject(ownerId);
+  const server = currentServer() ?? serverOfObject(id) ?? serverOfObject(ownerId);
   return server ? read.then((value) => { locate([id], server); return value; }) : read;
 }
 
@@ -1227,16 +1220,20 @@ export function openWebSocket(url: string | URL, protocols?: string | string[]):
   return protocols === undefined ? new WebSocket(url) : new WebSocket(url, protocols);
 }
 
-async function requireReferenceProtocol(input: Pick<NativeMessageInput, 'references'>): Promise<void> {
+async function requireReferenceProtocol(input: Pick<NativeMessageInput, 'references'>, server?: string): Promise<void> {
   if (!input.references?.length) return;
-  if (sessionReferencesSupported === undefined) {
-    try { await api.bootstrap(); }
+  let supported = server ? linkedReferenceSupport(server) : sessionReferencesSupported;
+  if (supported === undefined) {
+    try {
+      const data = await apiFor(server).bootstrap();
+      supported = data.protocol?.features.includes('session-references-v1') ?? false;
+    }
     catch (error) {
       // Only negotiation was read: no submission crossed the transport boundary.
       throw new HttpError(409, error instanceof Error ? error.message : i18n._(msg`服务器版本过旧，请更新后重试`), 'REFERENCE_PREFLIGHT_FAILED', { accepted: false });
     }
   }
-  if (!sessionReferencesSupported) throw new HttpError(409, i18n._(msg`服务器版本过旧，请更新后重试`), 'FEATURE_REQUIRED', { accepted: false });
+  if (!supported) throw new HttpError(409, i18n._(msg`服务器版本过旧，请更新后重试`), 'FEATURE_REQUIRED', { accepted: false });
 }
 
 function extensionUrl(scope: ExtensionContext, suffix = ''): string {

@@ -11854,6 +11854,78 @@
     "restrictedSettings": "unsupported",
     "futureField": 4
   },
+  "LinkedTeamMember": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "global",
+      "projectIds": [
+        "text"
+      ],
+      "futureField": 4
+    },
+    "avatar": {
+      "kind": "emoji",
+      "value": "text",
+      "futureField": 4
+    },
+    "futureField": 4
+  },
+  "LinkedTeamMember#$.scope.kind=personal": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "personal",
+      "projectIds": [
+        "text"
+      ],
+      "futureField": 4
+    },
+    "avatar": {
+      "kind": "emoji",
+      "value": "text",
+      "futureField": 4
+    },
+    "futureField": 4
+  },
+  "LinkedTeamMember#$.scope.kind=project": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "project",
+      "projectIds": [
+        "text"
+      ],
+      "futureField": 4
+    },
+    "avatar": {
+      "kind": "emoji",
+      "value": "text",
+      "futureField": 4
+    },
+    "futureField": 4
+  },
+  "LinkedTeamMember#$.avatar=branch1": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "global",
+      "projectIds": [
+        "text"
+      ],
+      "futureField": 4
+    },
+    "avatar": {
+      "kind": "image",
+      "url": "text",
+      "futureField": 4
+    },
+    "futureField": 4
+  },
   "ShareCapability#unknown-enum": {
     "available": true,
     "reason": "future-value",

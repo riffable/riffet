@@ -11,7 +11,7 @@ import { PROTOCOL_INFO, summarizeWorkItem } from '../../../../packages/contracts
 import type { ServerInfo } from '../../../../packages/contracts/src/index.js';
 import { withoutQuickChats } from '../chat/quick-chat.js';
 import type { ModelChatPredicate } from '../backends/types.js';
-import { projectVisibleToClient, visibleProjectsForClient, visibleProjectItemsForClient, visibleSessionsForClient } from '../native/client-features.js';
+import { clientSupportsFeature, projectVisibleToClient, visibleProjectsForClient, visibleProjectItemsForClient, visibleSessionsForClient } from '../native/client-features.js';
 import type { RouteDeps } from './deps.js';
 
 export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void {
@@ -134,9 +134,13 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
     const projects=store.listProjects();
     const projectsById=new Map(projects.map(project=>[project.id,project]));
     const workItemSummaries=deps.workItems.list().filter(item=>{const project=item.projectId?projectsById.get(item.projectId):undefined;return !project||projectVisibleToClient(request.headers,project);}).map(summarizeWorkItem);
-    const teamMembers=request.headers['x-riffet-link']?undefined:deps.team?.()?.list();
+    const linked=Boolean(request.headers['x-riffet-link']);
+    const team=deps.team?.();
+    const members=linked
+      ? clientSupportsFeature(request.headers,'linked-team-v1') ? {linkedTeamMembers:team?.linkedMembers(deps.settings.getSettings().teamMemberOrder)??[]} : {}
+      : {teamMembers:team?.list()};
     const chatVisible: ModelChatPredicate = id => deps.nativeBackends.isModelChat(id);
-    return {diagrams:deps.diagrams.availability(),projects:visibleProjectsForClient(request.headers,withoutQuickChats(projects,request,chatVisible)),sessions:visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request,chatVisible),id=>projectsById.get(id)),terminals:visibleProjectItemsForClient(request.headers,terminal.listSnapshot(),id=>projectsById.get(id)),workItemSummaries,...(teamMembers?{teamMembers}:{}),...linkedServers(request,deps),revisions:{sessions:store.listRevision,terminals:store.terminalsRevision,projects:store.projectRevision,workItems:store.workItemsRevision},settings:await effectiveSettings(request.headers),owner:deps.owner.get(),access:deps.clientAccess(request),protocol:PROTOCOL_INFO,csrfToken:context.kind==='cookie'&&context.cookie?auth.csrf(context.cookie):''};
+    return {diagrams:deps.diagrams.availability(),projects:visibleProjectsForClient(request.headers,withoutQuickChats(projects,request,chatVisible)),sessions:visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request,chatVisible),id=>projectsById.get(id)),terminals:visibleProjectItemsForClient(request.headers,terminal.listSnapshot(),id=>projectsById.get(id)),workItemSummaries,...members,...linkedServers(request,deps),revisions:{sessions:store.listRevision,terminals:store.terminalsRevision,projects:store.projectRevision,workItems:store.workItemsRevision},settings:await effectiveSettings(request.headers),owner:deps.owner.get(),access:deps.clientAccess(request),protocol:PROTOCOL_INFO,csrfToken:context.kind==='cookie'&&context.cookie?auth.csrf(context.cookie):''};
   });
 }
 /**

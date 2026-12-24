@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ServerInfo } from '@contracts';
-import { api, requestResponse, subscribeServerReachability, type Bootstrap, type ServerReachabilityEvent } from '@/lib/api';
+import { WEB_STORAGE_BUDGET, type LinkedTeamMember, type ServerInfo, type Session } from '@contracts';
+import { api, apiFor, linkedTeamAvatarUrl, requestResponse, subscribeServerReachability, type Bootstrap, type ProjectRecord, type ServerReachabilityEvent } from '@/lib/api';
 import { HttpError } from '@/lib/errors';
 import { forgetServer, locate } from '@/lib/server-routing';
 import { isUncertainRequest } from '../session/nativeOutbox';
 import { createListsStore } from './listsStore';
+import { createServerLists } from './serverLists';
 import { readServerAvailability } from './serverAvailability';
 import { createSettingsStore } from './settingsStore';
 
@@ -259,6 +260,107 @@ describe('server availability', () => {
     } finally {
       disconnect();
       unsubscribe();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('follows a linked roster independently and clears its lists and cache when the link is removed', async () => {
+    const member = { id: 'member', name: 'Reviewer', projectId: 'assistant', scope: { kind: 'global' } } satisfies LinkedTeamMember;
+    const project = (id: string, system: ProjectRecord['system']) => ({ id, system }) as ProjectRecord;
+    const conversation = { id: 'remote-conversation', projectId: 'assistant', agentMemberId: member.id, createdAt: '2026-12-01T00:00:00Z' } as Session;
+    const empty: Bootstrap = { projects: [], sessions: [], terminals: [], settings: {}, csrfToken: '', protocol: { features: ['list-delta'], version: 3 } };
+    const source = new Map<string, EventTarget>();
+    class FakeEventSource extends EventTarget {
+      constructor(url: string) { super(); source.set(url.split('?')[0]!, this); }
+      close() {}
+    }
+    const values = new Map<string, string>();
+    const storage = {
+      get length() { return values.size; },
+      key: (index: number) => [...values.keys()][index] ?? null,
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    };
+    let servers = SERVERS;
+    let peerOffline = false;
+    let pendingPeer: Promise<Response> | undefined;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url === '/api/servers') return Response.json({ servers });
+      if (url === '/api/servers/peer-1/bootstrap') {
+        return pendingPeer ?? Response.json({ ...empty, linkedTeamMembers: [member], projects: [project('assistant', 'assistant'), project('chat', 'quick-chat')], sessions: [conversation] });
+      }
+      if (url === '/api/servers/peer-2/bootstrap') return Response.json({ ...empty, projects: [project('old-assistant', 'assistant')] });
+      if (url === '/api/bootstrap') return Response.json({ ...empty, servers });
+      if (url === '/api/servers/peer-1/sessions' && !peerOffline) return Response.json(init?.method === 'POST' ? conversation : [conversation]);
+      if (url === '/api/servers/peer-1/terminals' && !peerOffline) return Response.json([]);
+      if (url === `/api/servers/peer-1/sessions/${conversation.id}/native/send` && !peerOffline) return Response.json({ id: 'run', sessionId: conversation.id });
+      throw new TypeError('Failed to fetch');
+    });
+    vi.useFakeTimers();
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInterval, clearInterval, localStorage: storage }));
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+    const lists = createServerLists({ settings: createSettingsStore({}), selectedSessionId: () => '', handlers: { selectSession() {}, reload() {} } });
+    const push = (path: string, type: string, data: unknown) => source.get(path)?.dispatchEvent(new MessageEvent(type, { data: JSON.stringify(data) }));
+    const peerStream = '/api/servers/peer-1/lists/stream';
+    let disconnect: (() => void) | undefined;
+    try {
+      await lists.load();
+      disconnect = lists.connect();
+      const roster = lists.get().linkedTeams;
+      const projects = lists.get().projects;
+      expect(roster).toEqual({ 'peer-1': [member] });
+      expect(projects.map(({ id }) => id)).toEqual(['assistant']);
+      expect(lists.get().sessions.map(({ id }) => id)).toEqual([conversation.id]);
+      expect(lists.get().teamMembers).toEqual([]);
+      expect(linkedTeamAvatarUrl('/api/team/members/member/avatar?v=hash', 'peer-1')).toMatch(/^\/api\/servers\/peer-1\/team\/members\/member\/avatar\?v=hash&features=.*linked-team-v1/);
+      expect(linkedTeamAvatarUrl('/api/servers/peer-2/team/members/member/avatar', 'peer-1')).toBeUndefined();
+      await expect(apiFor('peer-1').createSession({ kind: 'native', projectId: member.projectId, agentMemberId: member.id, clientSessionId: conversation.id })).resolves.toMatchObject({ id: conversation.id });
+      await expect(api.nativeSend(conversation.id, { commandId: 'command', text: 'Review' })).resolves.toMatchObject({ sessionId: conversation.id });
+
+      push(peerStream, 'team', { linkedTeamMembers: [member] });
+      expect(lists.get().linkedTeams).toBe(roster);
+      peerOffline = true;
+      await expect(requestResponse('/api/servers/peer-1/sessions')).rejects.toThrow();
+      expect(lists.get().linkedStatus['peer-1']).toBe('offline');
+      expect(lists.get().linkedTeams).toBe(roster);
+
+      const previousStream = source.get(peerStream);
+      peerOffline = false;
+      lists.retryConnection('peer-1');
+      await vi.waitFor(() => expect(lists.get().linkedStatus['peer-1']).toBe('fresh'));
+      expect(source.get(peerStream)).not.toBe(previousStream);
+      const renamed = { ...member, name: 'Maintainer' };
+      push(peerStream, 'team', { linkedTeamMembers: [renamed] });
+      previousStream?.dispatchEvent(new MessageEvent('team', { data: JSON.stringify({ linkedTeamMembers: [member] }) }));
+      expect(lists.get().linkedTeams).toEqual({ 'peer-1': [renamed] });
+      expect(lists.get().projects).toBe(projects);
+      await vi.advanceTimersByTimeAsync(2_000 + WEB_STORAGE_BUDGET.listWriteMs);
+      const peerCache = 'riffet.lists.peer-1';
+      expect(JSON.parse(values.get(peerCache)!).bootstrap.linkedTeamMembers).toEqual([renamed]);
+      expect(JSON.parse(values.get('riffet.lists')!).bootstrap.linkedTeamMembers).toBeUndefined();
+
+      let finishPeer!: (response: Response) => void;
+      pendingPeer = new Promise((resolve) => { finishPeer = resolve; });
+      const loading = lists.load();
+      await vi.waitFor(() => expect(fetchSpy.mock.calls.filter(([url]) => url === '/api/servers/peer-1/bootstrap')).toHaveLength(2));
+      servers = SERVERS.filter(({ id }) => id !== 'peer-1');
+      push('/api/lists/stream', 'servers', {});
+      await vi.waitFor(() => expect(lists.get().linkedTeams).toEqual({}));
+      finishPeer(Response.json({ ...empty, linkedTeamMembers: [member] }));
+      await loading;
+      lists.upsertSession({ ...conversation, title: 'Late update' });
+      await vi.advanceTimersByTimeAsync(WEB_STORAGE_BUDGET.listWriteMs);
+      expect(lists.get().linkedTeams).toEqual({});
+      expect(lists.get().projects).toEqual([]);
+      expect(lists.get().sessions).toEqual([]);
+      expect(values.has(peerCache)).toBe(false);
+    } finally {
+      disconnect?.();
+      vi.useRealTimers();
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }

@@ -56,6 +56,11 @@ it('scopes unread results to the selected server filter and includes work launch
       expect(result.rows).toEqual(expected);
       expect(result.unreadCount).toBe(expected.length);
     }
+    for (const serverFilter of ['local', 'mac']) {
+      const selectedSessionId = serverFilter === 'local' ? fromMac.id : finished.id;
+      const filtered = selectSidebarSessions(sessions, projects, { ...selection, serverFilter, selectedSessionId });
+      expect(filtered.rows.map((item) => item.id)).not.toContain(selectedSessionId);
+    }
     const opened = selectSidebarSessions([fromMac], projects, { ...selection, selectedSessionId: fromMac.id });
     expect(opened.rows).toEqual([fromMac]);
     expect(opened.unreadCount).toBe(0);

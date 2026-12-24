@@ -410,7 +410,7 @@ fun SessionList(
                 else unlistedSessionIds(list.sessions, selectedSessionId, list.projects)
             list.sessions.filter { session ->
                 session.id !in unlisted && (
-                    session.id == selectedSessionId || effectiveServerScope == ServerScopeKind.ALL ||
+                    (effectiveServerScope == ServerScopeKind.RELEVANT && session.id == selectedSessionId) ||
                         inServerScope(session, effectiveServerScope, effectiveServerPeerId, list.selfServerId, list.objectServers)
                     )
             }

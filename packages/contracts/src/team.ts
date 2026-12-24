@@ -81,6 +81,9 @@ export interface AgentMember {
   updatedAt: string;
 }
 
+/** An active member shown on a linked server's workbench. Image URLs address the member's avatar on its own server. */
+export type LinkedTeamMember = Pick<AgentMember, 'id' | 'name' | 'projectId' | 'scope' | 'avatar'>;
+
 /** Which package a member came from; `version` is the exporting server's timestamp, compared as text. */
 export interface AgentMemberOrigin {
   packageId: string;

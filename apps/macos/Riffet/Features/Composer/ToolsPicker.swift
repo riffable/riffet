@@ -288,8 +288,6 @@ struct ToolsPicker: View {
     var ruleNote: String? = nil
     /// Opens Web settings on the conversation rules section.
     var onManageRules: (() -> Void)? = nil
-    /// Surfaced inline inside the popover when saving a toggle failed.
-    var error: String? = nil
     let setGroups: ([String]) -> Void
     let setOff: ([String]) -> Void
 
@@ -634,21 +632,6 @@ struct ToolsPicker: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if let error, !error.isEmpty {
-                    PanelRule().padding(.vertical, Space.xs)
-                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                        Image(icon: "exclamationmark.circle")
-                            .font(RiffetFont.caption)
-                            .foregroundStyle(palette.danger)
-                            .accessibilityHidden(true)
-                        Text(verbatim: error)
-                            .font(RiffetFont.caption)
-                            .foregroundStyle(palette.danger)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, Space.sm)
-                    .padding(.vertical, Space.xs)
-                }
                 if let footnote = shownPanelNote, offered {
                     PanelRule().padding(.vertical, Space.xs)
                     HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
@@ -790,7 +773,6 @@ struct SessionToolsPicker: View {
     @State private var pendingOff: [String]?
     @State private var groupsRequest = 0
     @State private var offRequest = 0
-    @State private var saveError: String?
 
     private static func scope(_ workbench: Workbench, _ session: Session) -> String? {
         if workbench.project(session.projectId)?.isTaskWorkspace == true { return ToolsPickerModel.projectlessScope }
@@ -829,14 +811,12 @@ struct SessionToolsPicker: View {
             note: session.terminalId != nil || session.nativeSessionId != nil ? String(localized: "Agent 空闲时重启后生效") : nil,
             ruleNote: session.terminalId != nil || session.nativeSessionId != nil ? String(localized: "下条消息生效") : nil,
             onManageRules: local && WebHandoff.isAvailable(workbench) ? { WebHandoff.open(.settings(section: "rules"), in: workbench) } : nil,
-            error: saveError,
             setGroups: { next in saveGroups(next, local: local) },
             setOff: { next in saveOff(next) }
         )
         .onChange(of: session.id) { _, _ in
             pendingGroups = nil
             pendingOff = nil
-            saveError = nil
         }
     }
 
@@ -848,8 +828,6 @@ struct SessionToolsPicker: View {
         groupsRequest += 1
         let request = groupsRequest
         let targetSessionId = session.id
-        saveError = nil
-        workbench.reportConfigurationError(nil, for: targetSessionId)
         pendingGroups = next
         Task {
             do {
@@ -860,9 +838,8 @@ struct SessionToolsPicker: View {
             } catch {
                 guard request == groupsRequest, session.id == targetSessionId else { return }
                 pendingGroups = nil
-                let message = error.riffetMessage.isEmpty ? String(localized: "无法更新技能与工具") : String(localized: "无法更新技能与工具：\(error.riffetMessage)")
-                saveError = message
-                workbench.reportConfigurationError(message, for: targetSessionId)
+                guard workbench.selected?.id == targetSessionId else { return }
+                workbench.actionToast = OperationFailure(error, fallback: String(localized: "无法更新技能与工具")).toast
             }
         }
     }
@@ -871,8 +848,6 @@ struct SessionToolsPicker: View {
         offRequest += 1
         let request = offRequest
         let targetSessionId = session.id
-        saveError = nil
-        workbench.reportConfigurationError(nil, for: targetSessionId)
         pendingOff = next
         Task {
             do {
@@ -882,9 +857,8 @@ struct SessionToolsPicker: View {
             } catch {
                 guard request == offRequest, session.id == targetSessionId else { return }
                 pendingOff = nil
-                let message = error.riffetMessage.isEmpty ? String(localized: "无法更新技能与工具") : String(localized: "无法更新技能与工具：\(error.riffetMessage)")
-                saveError = message
-                workbench.reportConfigurationError(message, for: targetSessionId)
+                guard workbench.selected?.id == targetSessionId else { return }
+                workbench.actionToast = OperationFailure(error, fallback: String(localized: "无法更新技能与工具")).toast
             }
         }
     }

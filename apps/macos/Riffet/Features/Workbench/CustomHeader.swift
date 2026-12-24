@@ -79,16 +79,16 @@ struct CustomHeader<Status: View>: View {
     }
 
     private func titleLabel(_ session: Session, style: StyleSpec) -> some View {
-        let member = workbench.member(of: session)
+        let member = workbench.displayedMember(of: session)
         let label = session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle
         return HStack(spacing: 6) {
             if let member {
-                MemberAvatar(workbench: workbench, member: member, size: S(style.text.body))
+                MemberAvatar(workbench: workbench, member: member, size: S(style.text.body), serverId: workbench.serverOf(session.id))
             } else if let agent = session.agent {
                 AgentIcon(id: agent, size: S(style.text.body), color: agentMarkColor(agent, palette) ?? palette.fg3)
             }
             if let badge = workbench.serverBadge(session.id) {
-                Text(badge.label).font(RiffetFont.caption).foregroundStyle(badge.offline ? palette.warning : palette.fg3).lineLimit(1)
+                Text(badge.name).font(RiffetFont.caption).foregroundStyle(badge.offline ? palette.warning : palette.fg3).lineLimit(1)
             }
             Text(label)
                 .font(.riffet(size: S(style.text.body), weight: .medium))
@@ -107,9 +107,18 @@ struct CustomHeader<Status: View>: View {
     @ViewBuilder
     private func trailing(_ style: StyleSpec, conversation: Session?) -> some View {
         let quickChat = workbench.quickChatContext
+        let peerOffline = conversation.flatMap { workbench.serverBadge($0.id) }?.offline == true
+        let retryHere = workbench.list.unreachable ? !sidebarShown : peerOffline
         HStack(spacing: 2) {
             // The work running in the conversation is in 会话信息.
-            if conversation != nil, !quickChat { status }
+            if retryHere {
+                Button { workbench.store.retryConnection() } label: {
+                    Image(icon: "wifi.exclamationmark").foregroundStyle(palette.warning)
+                }
+                .buttonStyle(IconButtonStyle(size: CustomChrome.control(style)))
+                .tip("重试连接")
+                .accessibilityLabel("重试连接")
+            } else if conversation != nil, !quickChat { status }
             if workbench.page == nil, !quickChat {
                 if let conversation { SessionInfoButton(workbench: workbench, session: conversation, size: CustomChrome.control(style)) }
                 if !workbench.inspectorUnavailable { inspectorButton(style) }
@@ -243,7 +252,7 @@ private struct SessionTabsBar: View {
                         Rectangle().fill(palette.line).frame(width: 1, height: 16).padding(.horizontal, Space.xs)
                     }
                 }
-                Button { workbench.showHome() } label: { Image(icon: "plus") }
+                Button { workbench.newSessionToWrite(focus: false) } label: { Image(icon: "plus") }
                     .buttonStyle(IconButtonStyle(size: control))
                     .tip("新会话 (⌘N)")
                     .accessibilityLabel("新会话 (⌘N)")

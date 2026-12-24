@@ -667,6 +667,41 @@ class SessionComposerSteerTest {
         } finally { client.close() }
     }
 
+    @Test fun `unlink during reference discovery keeps the send addressed to the original peer`() = runTest {
+        val discovering = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val posts = mutableListOf<String>()
+        val client = HttpClient(MockEngine { request ->
+            val headers = headersOf(HttpHeaders.ContentType, "application/json")
+            when (request.url.encodedPath) {
+                "/health" -> {
+                    discovering.complete(Unit)
+                    release.await()
+                    respond("""{"ok":true,"protocol":{"version":3,"features":["session-references-v1"]}}""", headers = headers)
+                }
+                else -> {
+                    posts += request.url.encodedPath
+                    respond("""{"error":{"code":"LINK_NOT_FOUND","message":"Not linked"}}""", HttpStatusCode.NotFound, headers)
+                }
+            }
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(client, "http://localhost").also { it.locator.locateOne("s", "peer") }
+            val core = openCore(session(), emptyList())
+            val composer = SessionComposer(
+                api, backgroundScope, NativeSendOutbox(InMemoryOutboxStore()), core,
+                MutableStateFlow(SessionListState()), SessionInteractions(api, core),
+                captureTarget = { { api.serverOf("s") == "peer" } },
+            )
+            val send = async { composer.send("reference", emptyList(), listOf(sessionReference(session("source"))), false) }
+            discovering.await()
+            api.locator.forgetServer("peer")
+            release.complete(Unit)
+            assertFalse(send.await())
+            assertEquals(listOf("/api/servers/peer/sessions/s/native/send"), posts)
+        } finally { client.close() }
+    }
+
     @Test fun `an unknown ordinary message rejected on exact retry keeps all content recoverable`() = runTest {
         val requests = mutableListOf<String>()
         val inconclusive = listOf(

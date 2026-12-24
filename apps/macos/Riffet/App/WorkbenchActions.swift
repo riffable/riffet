@@ -68,12 +68,11 @@ extension Workbench {
     }
 
     /// Starts the CLI again for a conversation whose process is gone (`POST /api/sessions/:id/start`).
-    func reopen(_ session: Session, restartBinding: SessionNativeRuntime? = nil) async -> String? {
-        guard let api = host.api, !reopeningSessionIds.contains(session.id) else { return nil }
+    func reopen(_ session: Session, restartBinding: SessionNativeRuntime? = nil) async {
+        guard let api = host.api, !reopeningSessionIds.contains(session.id), isObjectServerAvailable(session.id) else { return }
         let opened = store.openSession.value
-        guard opened.sessionId == session.id else { return nil }
+        guard opened.sessionId == session.id else { return }
         let epoch = opened.epoch
-        if selected?.id == session.id { recoveryError = nil }
         reopeningSessionIds.insert(session.id)
         defer { reopeningSessionIds.remove(session.id) }
         do {
@@ -85,19 +84,15 @@ extension Workbench {
             if let updated = result.session { store.applySession(session: updated) }
             let current = store.openSession.value
             if current.epoch == epoch, current.sessionId == session.id { store.retry() }
-            return nil
         } catch {
-            let message = error.riffetMessage
             let current = store.openSession.value
-            if current.epoch == epoch, current.sessionId == session.id, current.status == nil || current.status?.phase == .offline {
-                recoveryError = SessionNotice(sessionId: session.id, text: message)
-            }
-            return message
+            guard current.epoch == epoch, current.sessionId == session.id, !Task.isCancelled else { return }
+            actionToast = OperationFailure(error, fallback: String(localized: "无法恢复会话")).toast
         }
     }
 
     var canStop: Bool {
-        guard let selected, selected.archivedAt == nil, selected.terminalHold == nil,
+        guard let selected, selected.archivedAt == nil, selected.terminalHold == nil, isObjectServerAvailable(selected.id),
               connection is RiffetConnectionStateLive, !sendState.interrupting else { return false }
         if let control {
             return (!sendState.sending || control.stops != nil) &&
@@ -108,10 +103,11 @@ extension Workbench {
     }
 
     func interrupt(sessionID: String) async {
+        guard isObjectServerAvailable(sessionID) else { return }
         do {
             try await store.interrupt(sessionId: sessionID)
         } catch is CancellationError {} catch {
-            if selected?.id == sessionID { configurationError = error.riffetMessage }
+            if selected?.id == sessionID { actionToast = OperationFailure(error, fallback: String(localized: "无法停止任务")).toast }
         }
     }
 
@@ -168,7 +164,7 @@ extension Workbench {
             guard let restored = try await store.takeBackQueued(run: run) else { return nil }
             draft = restored
         } catch {
-            if request.isCurrent, selected?.id == run.sessionId { actionToast = .error(error.riffetMessage) }
+            if request.isCurrent, selected?.id == run.sessionId { actionToast = OperationFailure(error, fallback: String(localized: "无法取回消息")).toast }
             return nil
         }
         if referencesSessionId == run.sessionId {
@@ -184,6 +180,7 @@ extension Workbench {
     }
 
     func upload(_ file: PickedFile, projectId: String?, quickChat: Bool = false) async throws -> Attachment {
+        guard isObjectServerAvailable(projectId) else { throw LocalPairing.Failure(message: String(localized: "服务器未连接")) }
         if let source = file.source {
             if quickChat, source.size > BudgetsKt.FILE_BUDGET_INLINE_ATTACHMENT_BYTES {
                 throw LocalPairing.Failure(message: String(localized: "附件超过 24 MiB"))
@@ -261,10 +258,6 @@ extension Workbench {
         if role == .window { listStore.applySession(session: updated) }
         if archived == true, role == .main, selected?.id == session.id { showHome(projectId: session.projectId) }
         return updated
-    }
-
-    func reportConfigurationError(_ message: String?, for sessionId: String) {
-        if selected?.id == sessionId { configurationError = message }
     }
 
     // MARK: Terminal conversations (docs/TERMINAL-SESSIONS.md)
@@ -456,11 +449,9 @@ extension Workbench {
         let request = RequestContext { self.selected?.id }
         do {
             try await store.runBlockageAction(blockage: blockage, action: action)
-            guard request.isCurrent else { return }
-            configurationError = nil
         } catch {
             guard request.isCurrent else { return }
-            configurationError = error.riffetMessage
+            actionToast = OperationFailure(error, fallback: String(localized: "操作失败")).toast
         }
     }
 
@@ -471,11 +462,9 @@ extension Workbench {
         defer { if runtimeActionPendingSession == sessionId { runtimeActionPendingSession = nil } }
         do {
             try await api.nativeRuntimeAction(id: sessionId, action: action.id, revision: control.revision)
-            guard request.isCurrent else { return }
-            configurationError = nil
         } catch {
             guard request.isCurrent else { return }
-            configurationError = error.riffetMessage
+            actionToast = OperationFailure(error, fallback: String(localized: "操作失败")).toast
         }
     }
 
@@ -485,7 +474,6 @@ extension Workbench {
         do {
             let updated = try await api.nativeSetModel(id: session.id, model: model)
             guard request.isCurrent else { return }
-            configurationError = nil
             store.applySession(session: updated)
             // A quick chat's model belongs to that conversation; its default lives in settings.
             if !isRemoteSession(session), session.agentID != AgentDirectory.quickChat {
@@ -494,7 +482,7 @@ extension Workbench {
             }
         } catch {
             guard request.isCurrent else { return }
-            configurationError = String(localized: "模型设置失败：\(error.riffetMessage)")
+            actionToast = OperationFailure(error, fallback: String(localized: "无法设置模型")).toast
         }
     }
 
@@ -508,11 +496,10 @@ extension Workbench {
             // Read the new provider's catalog before the session moves, so the chip does not blink out.
             try? await catalogs.loadSessionCatalog(for: updated)
             guard request.isCurrent else { return }
-            configurationError = nil
             store.applySession(session: updated)
         } catch {
             guard request.isCurrent else { return }
-            configurationError = String(localized: "模型设置失败：\(error.riffetMessage)")
+            actionToast = OperationFailure(error, fallback: String(localized: "无法设置模型")).toast
         }
     }
 
@@ -575,11 +562,10 @@ extension Workbench {
         do {
             let updated = try await api.nativeSetApproval(id: session.id, approval: approval)
             guard request.isCurrent else { return }
-            configurationError = nil
             store.applySession(session: updated)
         } catch {
             guard request.isCurrent else { return }
-            configurationError = String(localized: "审批设置失败：\(error.riffetMessage)")
+            actionToast = OperationFailure(error, fallback: String(localized: "无法设置审批权限")).toast
         }
     }
 
@@ -589,11 +575,10 @@ extension Workbench {
         do {
             let updated = try await api.nativeSetMode(id: session.id, mode: mode)
             guard request.isCurrent else { return }
-            configurationError = nil
             store.applySession(session: updated)
         } catch {
             guard request.isCurrent else { return }
-            configurationError = String(localized: "模式设置失败：\(error.riffetMessage)")
+            actionToast = OperationFailure(error, fallback: String(localized: "无法设置模式")).toast
         }
     }
 }

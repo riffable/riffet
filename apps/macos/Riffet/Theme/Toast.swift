@@ -31,11 +31,13 @@ struct RiffetToast: Identifiable, Equatable {
     let id: UUID
     let message: String
     let tone: Tone
+    let detail: String?
 
-    init(message: String, tone: Tone = .info) {
+    init(message: String, tone: Tone = .info, detail: String? = nil) {
         self.id = UUID()
         self.message = message
         self.tone = tone
+        self.detail = detail
     }
 
     static func success(_ message: String) -> RiffetToast { RiffetToast(message: message, tone: .success) }
@@ -49,6 +51,7 @@ struct RiffetToast: Identifiable, Equatable {
 struct RiffetToastView: View {
     let toast: RiffetToast
     var onClose: (() -> Void)?
+    var onDetails: (() -> Void)?
 
     @Environment(\.palette) private var palette
 
@@ -56,17 +59,19 @@ struct RiffetToastView: View {
     static let maxWidth: CGFloat = 360
 
     var body: some View {
-        HStack(alignment: .top, spacing: Space.sm) {
+        HStack(spacing: Space.sm) {
             Image(icon: toast.tone.symbol)
                 .font(RiffetFont.label)
                 .foregroundStyle(iconColor)
-                .padding(.top, Space.xxs)
                 .accessibilityHidden(true)
             CappedWidth(maxWidth: Self.maxWidth) {
                 Text(toast.message)
                     .font(RiffetFont.label)
                     .foregroundStyle(palette.fg)
                     .fixedSize(horizontal: false, vertical: true)
+            }
+            if let onDetails {
+                Button("查看详情", action: onDetails).buttonStyle(ChipButtonStyle())
             }
             if let onClose {
                 Button(action: onClose) {
@@ -135,16 +140,19 @@ private struct RiffetToastModifier: ViewModifier {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.covered) private var covered
     @State private var hovering = false
+    @State private var detail: String?
     @State private var timing: FeedbackTiming?
     @State private var dismissTask: Task<Void, Never>?
 
-    private var reading: Bool { !hovering && !covered && scenePhase == .active }
+    private var reading: Bool { detail == nil && !hovering && !covered && scenePhase == .active }
 
     func body(content: Content) -> some View {
         content
             .overlay(alignment: alignment) {
                 if let toast {
-                    RiffetToastView(toast: toast, onClose: { dismiss(toast.id) })
+                    RiffetToastView(toast: toast, onClose: { dismiss(toast.id) }, onDetails: toast.detail.map { text in
+                        { detail = text }
+                    })
                         .padding(.horizontal, Space.lg)
                         .padding(alignment.vertical == .top ? .top : .bottom, inset)
                         .onHover { over in
@@ -162,7 +170,11 @@ private struct RiffetToastModifier: ViewModifier {
             }
             .animation(reduceMotion ? nil : Motion.standard, value: toast?.id)
             .onChange(of: reading) { _, _ in refresh() }
-            .onChange(of: toast?.id) { _, _ in hovering = false }
+            .noticeSheet("错误详情", message: $detail)
+            .onChange(of: toast?.id) { _, _ in
+                hovering = false
+                if toast == nil { detail = nil }
+            }
             .onDisappear { cancel() }
     }
 

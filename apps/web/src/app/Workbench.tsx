@@ -28,8 +28,7 @@ import { NoProjects, NewSessionHome, NewSessionComposer } from './ProjectHome';
 import { ConversationHostContext, type ConversationHost } from './conversationHost';
 import { Sidebar, type SessionAction } from './Sidebar';
 import { councilAttention } from './state/councilStore';
-import { creationDraftKey, readDraft, writeDraft } from './session/composerDraft';
-import { joinQuotes, splitQuotes } from './session/quotes';
+import { appendDraftQuote, creationDraftKey } from './session/composerDraft';
 import { quoteIntoComposer } from './session/composerQuotes';
 import { DEFAULT_SESSION_VIEW, SessionViewContext } from './session/sessionViewPrefs';
 import { localizedText, usePlugins } from '@/lib/plugins';
@@ -41,6 +40,9 @@ import { useWorkbenchBootstrap } from './use-workbench-bootstrap';
 import { useGlobalShortcuts } from './use-global-shortcuts';
 import { useSecurityAlerts } from './use-security-alerts';
 import { usePluginCommands } from './usePluginCommands';
+import { openLinkedPage } from './openLinkedPage';
+import { SIDEBAR_DESTINATION_META } from './sidebarDestinations';
+import { useLinkedMember } from './team/linkedMember';
 import { clearContext, useSessionActions } from './use-session-actions';
 import { useProjectActions } from './use-project-actions';
 import { useTerminalActions } from './use-terminal-actions';
@@ -268,6 +270,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   const session = sessions.find((item) => item.id === selectedSessionId && item.projectId === selectedProjectId);
   // Active team member: explicit nav selection, or inferred from the open session/assistant project.
   const activeMember = useMemo(() => {
+    if (serverOfObject(project?.id) || serverOfObject(session?.id)) return undefined;
     const active = teamMembers.filter((item) => !item.archivedAt);
     if (selectedMemberId) return active.find((item) => item.id === selectedMemberId);
     if (session?.agentMemberId) {
@@ -282,7 +285,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       return active.find((item) => item.projectId === project?.id);
     }
     return undefined;
-  }, [teamMembers, selectedMemberId, session?.agentMemberId, project]);
+  }, [teamMembers, selectedMemberId, session?.id, session?.agentMemberId, project]);
   const missingHome = routeKind === 'member' ? !activeMember || !project || Boolean(project.archivedAt)
     : routeKind === 'project' && (!project || Boolean(project.archivedAt));
   const [createMemberOpen, setCreateMemberOpen] = useState(nav.initialMemberDialog?.kind === 'create');
@@ -309,7 +312,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     onChrome: setCustomPanelChrome,
   } : undefined), [usesModelChatPanel, isModelChatSession, t]);
   const editingMember = useMemo(() => editingMemberId ? teamMembers.find((item) => item.id === editingMemberId) : undefined, [teamMembers, editingMemberId]);
-  const panelMemberId = activeMember?.id ?? session?.agentMemberId ?? project?.agentMemberId ?? selectedMemberId;
+  const panelMemberId = serverOfObject(project?.id) ? '' : activeMember?.id ?? session?.agentMemberId ?? project?.agentMemberId ?? selectedMemberId;
   const panelScope = panelScopeKey(selectedProjectId, panelMemberId);
   const homeServerOptions = useHomeServerOptions();
   /** Only set when the reader picked a linked server that has no registered projects yet. */
@@ -318,9 +321,9 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     ? ''
     : project && !project.system
       ? (serverOfObject(project.id) ?? '')
-      : (pickedServerId && homeServerOptions.some((item) => item.id === pickedServerId && item.usable) ? pickedServerId : '');
+      : (pickedServerId && homeServerOptions.some((item) => item.id === pickedServerId) ? pickedServerId : '');
   useEffect(() => { if (project && !project.system && pickedServerId) setPickedServerId(''); }, [project, pickedServerId]);
-  useEffect(() => { if (pickedServerId && !homeServerOptions.some((item) => item.id === pickedServerId && item.usable)) setPickedServerId(''); }, [pickedServerId, homeServerOptions]);
+  useEffect(() => { if (pickedServerId && !homeServerOptions.some((item) => item.id === pickedServerId)) setPickedServerId(''); }, [pickedServerId, homeServerOptions]);
   // The 助理 or team member home composer starts with that member's own agent, model and approval.
   const assistantHome = Boolean((activeMember || isAssistantProject(project)) && !session);
   // On the new-session page targeting a linked server, the agent list, providers and read-only
@@ -505,17 +508,16 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     const entries = catalog.peekProfiles(project?.id ?? '', homeBackendId, profiles, remoteHomeServerId || undefined);
     return entries.length ? entries : undefined;
   }, [profilesCurrent, session, quickChat, project, projectlessTasks, remoteHomeServerId, catalogBackends, homeBackendId, catalog]);
-  const { creationRestore, pendingCreations, recoverCreation, newSession, selectProject, selectNoProject, acknowledgeCreation, selectSession, openMessageHit, openMark, openLaunched, findSession, openSessionById, openImported, onAttemptsStarted, createNative, reopenNative, sessionAction } = useSessionActions({ loaded, project, session, sessions, terminals, nativeRunSeed, homeBackendId, homeProfileId, loadBootstrap });
+  const { creationRestore, pendingCreations, recoverCreation, startNewSession, newSession, selectProject, selectNoProject, acknowledgeCreation, selectSession, openMessageHit, openMark, openLaunched, findSession, openSessionById, openImported, onAttemptsStarted, createNative, reopenNative, sessionAction } = useSessionActions({ setPickedServerId, serverFilter: sidebarSessions.serverFilter, loaded, project, session, sessions, terminals, nativeRunSeed, homeBackendId, homeProfileId, loadBootstrap });
+  const openLinkedMember = useLinkedMember(sidebarSessions.serverFilter, selectSession);
   useGlobalShortcuts(desktop, newSession);
   // A new conversation that starts from a quote (a collaboration's conclusion): added to the new-session draft, kept with
   // what was already written there, and the reader says what to do with it.
   const draftSessionWithQuote = useCallback((quote: string) => {
-    const key = 'riffet.draft.new:home';
-    const draft = readDraft(key);
-    const { quotes, body } = splitQuotes(draft.text);
-    if (!writeDraft(key, { ...draft, text: joinQuotes([...quotes, quote], body) })) pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
-    newSession();
-  }, [newSession, t]);
+    void startNewSession(serverId => {
+      if (!appendDraftQuote(creationDraftKey(undefined, serverId), quote)) pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
+    });
+  }, [startNewSession, t]);
   /** Where the task tab of the new-conversation page lands. */
   const taskTarget = projectlessTasks ? regular.find((item) => item.id === taskProjectId && !item.archivedAt) : lastTaskProject;
   const modelChatHome = useModelChatHome({ recentModel, auxiliaryChat: settings.auxiliaryModels?.chat, taskTarget, createNative });
@@ -747,22 +749,21 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   /** Built when the palette opens, so the labels describe the workbench as it is then. */
   const paletteActions = useWorkbenchPalette({
     desktop, sidebarCollapsed, project, session, quickChat, pageOpen, anyPageOpen, attemptsGroupId,
-    workItemsSupported, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews,
+    workItemsSupported: workItemsSupported || !sidebarSessions.includesEntry, workspaceMultiPane, activeSessionPaneId, mainViews, sidebarViews,
     pluginActions: () => pluginCommands.actions(),
-    newSession, openPage, openMainView, openSettingsAt, sessionAction, onError: pushError,
+    newSession, openMainView, openSettingsAt, sessionAction, onError: pushError,
+    openPage: page => {
+      if (!sidebarSessions.includesEntry && page in SIDEBAR_DESTINATION_META) void openLinkedPage(sidebarSessions.serverFilter, page);
+      else openPage(page);
+    },
   });
 
   // Hooks stay above the early return below: a first visit with nothing cached renders it once, then the full shell.
   const terminalQuoteTarget = memberDraft || (useWorkspaceCanvas && activeWorkspaceSessionId)
-    || ((isModelChatSession || session?.kind === 'native') && session?.id) || creationDraftKey();
+    || ((isModelChatSession || session?.kind === 'native') && session?.id) || creationDraftKey(undefined, remoteHomeServerId);
   const addTerminalQuote = useCallback((quote: string) => {
-    if (!quoteIntoComposer(terminalQuoteTarget, quote)) {
-      const key = `riffet.draft.${terminalQuoteTarget}`;
-      const draft = readDraft(key);
-      const { quotes, body } = splitQuotes(draft.text);
-      if (!writeDraft(key, { ...draft, text: joinQuotes([...quotes, quote], body) })) {
-        pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
-      }
+    if (!quoteIntoComposer(terminalQuoteTarget, quote) && !appendDraftQuote(terminalQuoteTarget, quote)) {
+      pushError(t`草稿无法保存到浏览器，刷新后会丢失`);
     }
     if (window.matchMedia(MOBILE_LAYOUT_QUERY).matches) ui.setPanelOpen(false);
   }, [terminalQuoteTarget, ui, t]);
@@ -798,7 +799,10 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       onSelectProject={selectProject}
       onSelectSession={selectFromSidebar}
       onNewSession={newSession}
-      onAddProject={() => { void nav.navigate(() => { ui.set({ addProjectOpen: true }); ui.setMobileSidebar(false); }); }}
+      onAddProject={() => {
+        if (!sidebarSessions.includesEntry) void chooseSessionDirectory(sidebarSessions.serverFilter);
+        else void nav.navigate(() => { ui.set({ addProjectOpen: true }); ui.setMobileSidebar(false); });
+      }}
       onProjectAction={(target, action) => void projectAction(target, action)}
       onSessionAction={onSessionAction}
       onOpenSettings={openSettingsAt}
@@ -811,6 +815,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       teamMembers={teamMembers}
       activeMemberId={anyPageOpen ? '' : activeMember?.id ?? ''}
       onSelectMember={openMember}
+      onLinkedMember={openLinkedMember}
       onNewMemberSession={openNewMemberSession}
       onCreateMember={() => { setCreateMemberOpen(true); ui.setMobileSidebar(false); }}
       onEditMember={(member) => { openMemberConfig(member.id); ui.setMobileSidebar(false); }}
@@ -940,6 +945,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         recentModel={recentModel}
         project={project}
         member={activeMember}
+        onLinkedMember={openLinkedMember}
         onNewMemberSession={openNewMemberSession}
         onOpenMemberConfig={activeMember ? (tab) => openMemberConfig(activeMember.id, tab) : undefined}
         referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
@@ -1475,6 +1481,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       </SidebarPeekTrigger.Provider>
 
       <WorkbenchOverlays
+        sidebarServerFilter={sidebarSessions.serverFilter}
         addProject={addProject}
         paletteActions={paletteActions}
         startSessionInDirectory={startSessionInDirectory}

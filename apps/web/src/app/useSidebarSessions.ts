@@ -11,7 +11,7 @@ const SERVER_FILTER_KEY = 'riffet.sidebarServerFilter';
 
 export function inSidebarServerScope(session: Session, serverFilter: string, selfServerId?: string): boolean {
   if (serverFilter === 'all') return true;
-  const owner = serverOfObject(session.id);
+  const owner = serverOfObject(session.id) ?? serverOfObject(session.projectId);
   if (serverFilter === 'local') return !owner;
   if (serverFilter === 'relevant') return !owner || (selfServerId !== undefined && session.origin?.kind === 'link' && session.origin.serverId === selfServerId);
   return owner === serverFilter;
@@ -62,8 +62,8 @@ export function selectSidebarSessions(sessions: readonly Session[], visibleProje
       if (!session.listed && !session.pinnedAt && (origin.groupId ? !selected : caller && !caller.archivedAt)) continue;
     }
     const inScope = inSidebarServerScope(session, filters.serverFilter, filters.selfServerId);
-    // Keep the open row reachable without admitting an out-of-scope session to the unread count.
-    if (!inScope && !selected) continue;
+    // Only the default mixed list makes an exception for the open conversation.
+    if (!inScope && !(selected && filters.serverFilter === 'relevant')) continue;
     if (!session.archivedAt) {
       for (const tag of session.tags ?? []) tags.add(tag);
     }
@@ -88,6 +88,7 @@ export function useSidebarSessions(projects: readonly ProjectRecord[], sessions:
   const peerServers = useMemo(() => servers.filter((item) => !item.self && item.outbound && item.compatible), [servers]);
   const serverFilter = peerServers.length > 0 && (storedFilter === 'all' || storedFilter === 'local' || peerServers.some((item) => item.id === storedFilter))
     ? storedFilter : 'relevant';
+  const includesEntry = serverFilter === 'all' || serverFilter === 'local' || serverFilter === 'relevant';
   const setServerFilter = (value: string) => {
     writeStored(SERVER_FILTER_KEY, value === 'relevant' ? undefined : value);
     setStoredFilter(value);
@@ -97,5 +98,5 @@ export function useSidebarSessions(projects: readonly ProjectRecord[], sessions:
   const result = useMemo(() => selectSidebarSessions(sessions, visibleProjects, {
     selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly,
   }, assistantProjectIds), [sessions, visibleProjects, selectedSessionId, serverFilter, selfServerId, showArchived, filterTag, unreadOnly, activeOnly, assistantProjectIds]);
-  return { ...result, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter, showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly };
+  return { ...result, includesEntry, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter, showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly };
 }

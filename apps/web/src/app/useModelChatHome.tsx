@@ -8,13 +8,12 @@ import { ModelChatInspector } from './model-chat/ModelChatInspector';
 import type { InspectorTab } from './model-chat/ModelChatTranscript';
 import { estimateTextTokens, inferModelProtocol } from './model-chat/tree';
 import type { NewSessionComposerProps } from './ProjectHome';
-import { readDraft, writeDraft } from './session/composerDraft';
+import { serverOfObject } from '@/lib/server-routing';
+import { creationDraftKey, readDraft, writeDraft } from './session/composerDraft';
 import { joinQuotes, splitQuotes } from './session/quotes';
 import { NO_PAGE } from './state/navStore';
 import { useStores } from './state/stores';
 import type { PanelChrome } from './panels/PanelChrome';
-
-const NEW_SESSION_DRAFT = 'riffet.draft.new:home';
 
 /**
  * The quick-chat composer on the new-conversation page: the parameters and pinned documents it
@@ -64,13 +63,14 @@ export function useModelChatHome({ recentModel, auxiliaryChat, taskTarget, creat
   }, [ui]);
 
   const promoteToAgent = useCallback((payload: { prompt: string; title?: string; docs?: ModelChatPinnedDoc[] }) => {
-    const draft = readDraft(NEW_SESSION_DRAFT);
+    const key = 'riffet.draft.' + creationDraftKey(undefined, serverOfObject(taskTarget?.id));
+    const draft = readDraft(key);
     const { quotes, body } = splitQuotes(draft.text);
     const docNotes = (payload.docs ?? [])
       .filter((doc) => doc.pinned && doc.text.trim())
       .map((doc) => `[${doc.name}]\n${doc.text.slice(0, 4_000)}`);
     const nextBody = [body.trim(), payload.prompt.trim(), ...docNotes].filter(Boolean).join('\n\n');
-    if (!writeDraft(NEW_SESSION_DRAFT, { ...draft, text: joinQuotes(quotes, nextBody) })) toast.error(t`草稿无法保存到浏览器，刷新后会丢失`);
+    if (!writeDraft(key, { ...draft, text: joinQuotes(quotes, nextBody) })) toast.error(t`草稿无法保存到浏览器，刷新后会丢失`);
     void nav.navigate(() => {
       nav.set({ projectId: taskTarget?.id ?? '', sessionId: '', ...NO_PAGE });
       ui.set({ previewTarget: undefined, mobileSidebar: false });

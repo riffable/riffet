@@ -19,6 +19,30 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('projectless request contract', () => {
+  it('keeps creation, reference checks and draft acknowledgement on the peer after unlink', async () => {
+    vi.stubGlobal('window', { dispatchEvent: vi.fn() });
+    const body = { clientSessionId: 'peer-creation', projectId: 'project', targetServerId: 'peer',
+      initialMessage: { commandId: 'first', text: 'hello', references: [{ kind: 'session' as const, sessionId: 'source' }] } };
+    saveNativeCreateRequest(body);
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ protocol: { features: ['session-references-v1'] } }))
+      .mockResolvedValueOnce(Response.json({}));
+    vi.stubGlobal('fetch', fetcher);
+    locate(['project'], 'peer');
+    const pending = api.createNativeSession(listNativeCreateRequests()[0]!);
+    forgetServer('peer');
+    await pending;
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['/api/servers/peer/bootstrap', '/api/servers/peer/sessions']);
+    expect(JSON.parse(fetcher.mock.calls[1]![1].body)).not.toHaveProperty('targetServerId');
+    const localKey = 'riffet.draft.' + creationDraftKey();
+    const draft = JSON.stringify({ projectId: 'project', text: 'hello', attachments: [], references: [] });
+    const peerKey = 'riffet.draft.' + creationDraftKey(undefined, body.targetServerId);
+    sessionStorage.setItem(localKey, draft);
+    sessionStorage.setItem(peerKey, draft);
+    expect(acknowledgeRecoveredCreationDraft(body)).toBe(true);
+    expect(sessionStorage.getItem(peerKey)).toBeNull();
+    expect(sessionStorage.getItem(localKey)).toBe(draft);
+  });
+
   it('keeps the exact first-send identity without a project through retry and acknowledgement', () => {
     const body = { clientSessionId: 'creation-id', projectless: true, backendId: 'codex' as const, model: 'gpt-5.4?effort=high', initialMessage: { commandId: 'command-id', text: '分析文件', attachments: [{ id: 'attachment-id' }] } };
     saveNativeCreateRequest(body);

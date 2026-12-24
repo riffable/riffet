@@ -13,6 +13,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { isAssistantProject } from '@/lib/project-family';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
+import { serverOfObject } from '@/lib/server-routing';
 import type { ProjectRecord } from '@/lib/api';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { parseSelection } from '@/lib/models';
@@ -132,7 +133,10 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   const state = session ? stateMeta[session.state] : undefined;
   const teamMembers = useLists((state) => state.teamMembers);
   const selectedMemberId = useNav((state) => state.memberId);
-  const member = session?.agentMemberId
+  const owner = serverOfObject(session?.id) ?? serverOfObject(project?.id);
+  const peerMember = useLists(state => owner ? state.linkedTeams[owner]?.find(item =>
+    session?.agentMemberId ? item.id === session.agentMemberId : item.projectId === project?.id && item.scope.kind !== 'project') : undefined);
+  const member = owner ? undefined : session?.agentMemberId
     ? teamMembers.find((item) => item.id === session.agentMemberId)
     : selectedMemberId
       ? teamMembers.find((item) => item.id === selectedMemberId)
@@ -192,7 +196,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
   const modelLabel = cleanLabel(selection.model);
   // Switches (fast=true) are the composer's icons, not words; only valued parameters such as effort read here.
   const modelDetail = Object.values(selection.params).filter((value) => value !== 'true' && value !== 'false').join(' · ');
-  const projectName = managedWorkspace ? t`未关联项目` : ownDirectory ? (member?.name ?? t`个人助理`) : originProject?.name ?? project?.name;
+  const projectName = managedWorkspace ? t`未关联项目` : ownDirectory ? (peerMember?.name ?? member?.name ?? t`个人助理`) : originProject?.name ?? project?.name;
   const worktreeBadge = project?.worktree && (
     <Badge className="min-w-0 max-w-32 shrink rounded-full md:max-w-48">
       <IconGitBranch className="shrink-0" aria-hidden="true" />
@@ -332,7 +336,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
 
         {/* On a phone the title starts right after the menu button's own padding (mobile.md §10.2). */}
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm md:pl-1">
-          {project && !session && !(center && mobile) && <><span className="min-w-0 truncate font-medium text-fg">{assistantPage ? (member?.name ?? t`个人助理`) : projectName}</span>{worktreeBadge}</>}
+          {project && !session && !(center && mobile) && <><span className="min-w-0 truncate font-medium text-fg">{assistantPage ? (peerMember?.name ?? member?.name ?? t`个人助理`) : projectName}</span>{worktreeBadge}</>}
           {project && session && !mobile && (
             <>
               {sessionServer && (

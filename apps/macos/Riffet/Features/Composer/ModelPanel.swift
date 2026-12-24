@@ -52,7 +52,7 @@ struct ModelPanel: View {
     @State private var viewingProviderId: String?
     @FocusState private var searchFocused: Bool
 
-    private var members: [AgentMember] { memberWorkbench?.orderedTeamMembers ?? [] }
+    private var members: [AgentMember] { memberWorkbench.map { $0.members(on: $0.homeServerId) } ?? [] }
     private var memberMatches: [AgentMember] {
         let query = trimmedQuery
         return query.isEmpty ? members : members.filter { $0.name.localizedCaseInsensitiveContains(query) }
@@ -373,7 +373,7 @@ struct ModelPanel: View {
                     ForEach(memberMatches, id: \.id) { member in
                         Button { startMember?(member) } label: {
                             HStack(spacing: Space.sm) {
-                                MemberAvatar(workbench: memberWorkbench, member: member, size: iconColumn)
+                                MemberAvatar(workbench: memberWorkbench, member: member, size: iconColumn, serverId: memberWorkbench.homeServerId)
                                 Text(member.name).font(RiffetFont.label).lineLimit(1).foregroundStyle(palette.fg)
                                 Spacer(minLength: 0)
                             }

@@ -3828,16 +3828,7 @@
         }
       }
     },
-    "无法安排稍后发送：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cannot schedule send later: %@"
-          }
-        }
-      }
-    },
+
     "无法生成二维码": {
       "localizations": {
         "en": {
@@ -11205,16 +11196,7 @@
         }
       }
     },
-    "审批设置失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't change the approval setting: %@"
-          }
-        }
-      }
-    },
+
     "审阅意见": {
       "localizations": {
         "en": {
@@ -14972,16 +14954,7 @@
         }
       }
     },
-    "无法创建 Worktree：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can't create Worktree: %@"
-          }
-        }
-      }
-    },
+
     "无法删除自动化：%@": {
       "localizations": {
         "en": {
@@ -16776,26 +16749,8 @@
         }
       }
     },
-    "模型设置失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't change the model: %@"
-          }
-        }
-      }
-    },
-    "模式设置失败：%@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't change the mode: %@"
-          }
-        }
-      }
-    },
+
+
     "橙色": {
       "localizations": {
         "en": {
@@ -26240,12 +26195,12 @@
         }
       }
     },
-    "本机与本机发起": {
+    "本机相关": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This machine & remote from here"
+            "value": "Local & started here"
           }
         }
       }
@@ -26256,26 +26211,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "All servers"
-          }
-        }
-      }
-    },
-    "仅本机": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This machine only"
-          }
-        }
-      }
-    },
-    "恢复默认服务器范围": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reset server scope"
           }
         }
       }
@@ -27256,16 +27191,7 @@
         }
       }
     },
-    "无法更新技能与工具：%@" : {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't update skills & tools: %@"
-          }
-        }
-      }
-    },
+
     "实时预览" : {
       "localizations": {
         "en": {
@@ -28772,6 +28698,186 @@
           "stringUnit": {
             "state": "translated",
             "value": "Set as Comparison Base"
+          }
+        }
+      }
+    },
+    "无法安排稍后发送": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not schedule message"
+          }
+        }
+      }
+    },
+    "无法打开目录": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not open folder"
+          }
+        }
+      }
+    },
+    "无法创建 Worktree": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create worktree"
+          }
+        }
+      }
+    },
+    "无法读取待确认的会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load pending conversation"
+          }
+        }
+      }
+    },
+    "无法读取 Agent 列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load agents"
+          }
+        }
+      }
+    },
+    "无法放弃重试": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not discard retry"
+          }
+        }
+      }
+    },
+    "无法创建会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not create conversation"
+          }
+        }
+      }
+    },
+    "无法读取模型列表": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load models"
+          }
+        }
+      }
+    },
+    "无法启动工作流": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not start workflow"
+          }
+        }
+      }
+    },
+    "无法加载工作流": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not load workflows"
+          }
+        }
+      }
+    },
+    "无法恢复会话": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not reopen conversation"
+          }
+        }
+      }
+    },
+    "无法停止任务": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not stop task"
+          }
+        }
+      }
+    },
+    "无法取回消息": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not take back message"
+          }
+        }
+      }
+    },
+    "无法设置模型": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not set model"
+          }
+        }
+      }
+    },
+    "无法设置审批权限": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not set approval permissions"
+          }
+        }
+      }
+    },
+    "无法设置模式": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not set mode"
+          }
+        }
+      }
+    },
+    "工作流操作失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workflow action failed"
+          }
+        }
+      }
+    },
+    "附件上传失败": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not upload attachment"
           }
         }
       }

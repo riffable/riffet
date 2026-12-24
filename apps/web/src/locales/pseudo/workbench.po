@@ -344,7 +344,6 @@ msgid "仅保存在这个浏览器"
 msgstr ""
 
 #: src/app/SessionSearchDialog.tsx
-#: src/app/Sidebar.tsx
 msgid "仅本机"
 msgstr ""
 
@@ -604,8 +603,8 @@ msgstr ""
 msgid "全部插件源"
 msgstr ""
 
+#: src/app/ServerMenu.tsx
 #: src/app/SessionSearchDialog.tsx
-#: src/app/Sidebar.tsx
 msgid "全部服务器"
 msgstr ""
 
@@ -1658,10 +1657,6 @@ msgstr ""
 msgid "恢复默认"
 msgstr ""
 
-#: src/app/Sidebar.tsx
-msgid "恢复默认服务器范围"
-msgstr ""
-
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/plugins/TasksView.tsx
 msgid "成功"
@@ -1795,6 +1790,10 @@ msgstr ""
 
 #: src/app/App.tsx
 msgid "扫码配对"
+msgstr ""
+
+#: src/app/use-session-actions.ts
+msgid "找不到项目"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -2398,6 +2397,10 @@ msgstr ""
 msgid "无法恢复默认"
 msgstr ""
 
+#: src/app/openLinkedPage.ts
+msgid "无法打开互联服务器的网页"
+msgstr ""
+
 #: src/plugins/CodeFile.tsx
 msgid "无法打开文件"
 msgstr ""
@@ -2693,6 +2696,11 @@ msgstr ""
 msgid "服务器"
 msgstr ""
 
+#: src/app/team/linkedMember.ts
+#: src/app/use-session-actions.ts
+msgid "服务器未连接"
+msgstr ""
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "服务器版本不兼容"
 msgstr ""
@@ -2705,7 +2713,7 @@ msgstr ""
 msgid "服务器离线，重连后可发送"
 msgstr ""
 
-#: src/app/Sidebar.tsx
+#: src/app/ServerMenu.tsx
 msgid "服务器范围"
 msgstr ""
 
@@ -2765,8 +2773,8 @@ msgstr ""
 msgid "本机"
 msgstr ""
 
-#: src/app/Sidebar.tsx
-msgid "本机与本机发起"
+#: src/app/ServerMenu.tsx
+msgid "本机相关"
 msgstr ""
 
 #: src/app/team/MemberConfigDialog.tsx
@@ -3334,7 +3342,7 @@ msgctxt "plugin-detail-tab"
 msgid "管理"
 msgstr ""
 
-#: src/app/ProjectHome.tsx
+#: src/app/ServerMenu.tsx
 msgid "管理互联…"
 msgstr ""
 

@@ -44,7 +44,7 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 排障
 
-- Mac 请求经 ServerJSON.failure 将错误交给共享层 httpFailure。iPhone 也编译 Bridge/Flows.swift，引用 ServerJSON 时要限定在 `#if os(macOS)` 内。
+- Mac 的 `ServerJSON.failure` 复用共享层 `httpFailure`，会话操作用 `OperationFailure` 分开摘要和脱敏详情。iPhone 也编译 `Bridge/Flows.swift`，引用 ServerJSON 要限定在 `#if os(macOS)` 内。
 - 普通行用 AppKit，成员行和标签用 SwiftUI。修改会话任务操作时核对两套入口和会话「更多」，统一从 `SessionTaskMenu` 取右键目标。
 
 - 互联转发会过滤重定向地址。远端 HTML 报告由 `HtmlSitePreview` 读取正文和相对图片，勿把设备凭据交给网页。

@@ -99,7 +99,7 @@ export function useHomeServerOptions(): HomeServerOption[] {
   const servers = useLists((state) => state.servers);
   const linkedStatus = useLists((state) => state.linkedStatus);
   return useMemo(() => {
-    if (servers.length < 2) return [];
+    if (!servers.some(item => !item.self && item.outbound && item.compatible)) return [];
     const mapped = servers.map((item): HomeServerOption => {
       if (item.self) {
         return {

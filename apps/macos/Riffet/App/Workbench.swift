@@ -95,7 +95,7 @@ final class Workbench {
         Workbench(store: host.installDetached(), host: host, baseURL: detachedURL, local: false, connected: false)
     }
 
-    private(set) var list = SessionListState(projects: [], sessions: [], settings: nil, backendRevision: 0, loading: false, loaded: false, error: nil, unreachable: false, cachedAt: nil, canDeleteSessions: false, workItems: nil, teamMembers: nil, selfServerId: nil, servers: [], linkedStatus: [:], objectServers: [:], localListRevision: 0)
+    private(set) var list = SessionListState(projects: [], sessions: [], settings: nil, backendRevision: 0, loading: false, loaded: false, error: nil, unreachable: false, cachedAt: nil, canDeleteSessions: false, workItems: nil, teamMembers: nil, selfServerId: nil, servers: [], linkedStatus: [:], objectServers: [:], localListRevision: 0, linkedTeam: [:])
     /// Background-computed list lookups, active/waiting sets, sorted team members and member row states.
     private(set) var listPresentation: SessionListPresentation
     /// The list's backend revision on its own: model catalogs follow it, not every list frame.
@@ -111,6 +111,8 @@ final class Workbench {
     private(set) var linkedStatus: [String: LinkedServerStatus] = [:]
     private(set) var teamMembers: [AgentMember]?
     var pendingMemberOrder: [String]?
+    var creatingLinkedMembers: Set<String> = []
+    @ObservationIgnored var linkedMemberRequests: [String: String] = [:]
     // Everything below that belongs to the open conversation is written together by
     // `apply(_ state:)`, from the store's one atomic `openSession` snapshot: a switch never pairs
     // the new title with the previous conversation's interaction card, queue or status.
@@ -139,8 +141,6 @@ final class Workbench {
     var canStopStartingRun = false
     private(set) var sendState = ComposerSendState(sending: false, interrupting: false, pendingRunIds: [], error: nil, notice: nil)
     private(set) var connection: RiffetConnectionState = RiffetConnectionStateIdle.shared
-    var configurationError: String?
-    var recoveryError: SessionNotice?
     private(set) var context: NativeContext?
     private(set) var history: NativeHistoryState?
     private(set) var loadingHistory = false
@@ -483,10 +483,8 @@ final class Workbench {
         let switched = session?.id != previous?.id
         if switched {
             actionToast = nil
-            configurationError = nil
             if showsCanvasPage { showsCanvasPage = false }
         }
-        if switched || (state.status != nil && state.status?.phase != .offline) { recoveryError = nil }
         if let session, let current = selected {
             if !Self.sameForDisplay(current, session) { selected = session }
         } else if switched {
@@ -694,6 +692,13 @@ final class Workbench {
         let serverId = list.serverOf(objectId: objectId)
         guard !serverId.isEmpty else { return !list.unreachable }
         return !list.unreachable && serverOptions.first { $0.id == serverId }?.usable == true
+    }
+
+    func serverUnavailableReason(_ objectId: String?) -> String? {
+        guard !isObjectServerAvailable(objectId) else { return nil }
+        if !list.unreachable, let objectId,
+           let reason = serverOptions.first(where: { $0.id == serverOf(objectId) })?.reason { return reason }
+        return String(localized: "服务器未连接")
     }
 
     var selectedProject: Project? { project(selected?.projectId) }
@@ -945,15 +950,31 @@ final class Workbench {
         composer.focus()
     }
 
-    /// ⌘N: the new-session page, its composer taking the keyboard. No other way onto the page (a click,
-    /// launch, a conversation closing) moves the keyboard there.
-    func newSessionToWrite() {
+    /// Only an explicit New Session follows the sidebar scope. Reopening an existing draft does not.
+    func newSessionToWrite(focus: Bool = true) {
         if role == .window {
-            showInMain { $0.newSessionToWrite() }
+            showInMain { $0.newSessionToWrite(focus: focus) }
             return
         }
+        if let target = sidebar.scopedServerId {
+            guard let option = serverOptions.first(where: { $0.id == target }), option.usable else {
+                DrawnDialog.notice(String(localized: "新会话"), message: String(localized: "服务器未连接"))
+                return
+            }
+            let current = homeTaskProjectId
+            if (current.map(serverOf) ?? "") != target || (current == nil && !supportsProjectlessTasks) {
+                if let project = projectsByRecentUse.first(where: { serverOf($0.id) == target }) {
+                    selectHomeProject(project.id)
+                } else if target.isEmpty && supportsProjectlessTasks {
+                    selectHomeProject(nil)
+                } else {
+                    sidebar.browsingServer = target
+                    return
+                }
+            }
+        }
         showHome()
-        pageModels.composers.model(for: homeDraftKey).focus()
+        if focus { pageModels.composers.model(for: homeDraftKey).focus() }
     }
 
     func showHomeTab(quickChat: Bool) {

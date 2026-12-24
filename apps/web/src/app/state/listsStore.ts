@@ -1,7 +1,8 @@
+import { setLinkedReferenceSupport } from '@/lib/server-routing';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkflowEvent, type WorkItemSummary } from '@contracts';
-import { apiFor, etagRevision, isUnreachable, listsSocketUrl, listsStreamUrl, openEventSource, openWebSocket, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
+import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type LinkedTeamMember, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkflowEvent, type WorkItemSummary } from '@contracts';
+import { apiFor, etagRevision, isUnreachable, listsSocketUrl, listsStreamUrl, openEventSource, openWebSocket, readLinkedTeamMembers, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
 import { reconcileById, sameRecord } from '@/lib/reconcile';
@@ -46,6 +47,8 @@ export interface ListsState {
   terminals: TerminalInfo[];
   /** Standing team members on this server (docs/TEAM.md). */
   teamMembers: AgentMember[];
+  /** The lightweight roster, held by this linked server's store when available. */
+  linkedTeamMembers?: LinkedTeamMember[];
   /** The workbench owner's personal info (docs/OWNER.md); absent until a server that has one has answered. */
   owner: OwnerInfo | undefined;
   /** This browser's access to the entry server (docs/TRANSPORT-SECURITY.md §4); absent until an answer that has one. */
@@ -75,6 +78,8 @@ export interface ListsDeps {
   server?: string;
   /** Where the lists are kept between visits; the entry server's copy by default. */
   cache?: ListCache;
+  /** A read may finish after its linked server was removed from the workbench. */
+  retired?: () => boolean;
 }
 
 /**
@@ -99,8 +104,9 @@ export function createListsStore(deps: ListsDeps) {
     projects: cached?.bootstrap.projects ?? [],
     sessions: cached?.bootstrap.sessions ?? [],
     terminals: cached?.bootstrap.terminals.filter(item => item.state !== 'exited') ?? [],
-    teamMembers: cached?.bootstrap.teamMembers ?? [],
-    owner: cached?.bootstrap.owner,
+    teamMembers: linked ? [] : cached?.bootstrap.teamMembers ?? [],
+    linkedTeamMembers: linked ? cached?.bootstrap.linkedTeamMembers : undefined,
+    owner: linked ? undefined : cached?.bootstrap.owner,
     access: linked ? undefined : cached?.bootstrap.access,
     status: cached ? 'syncing' : 'fresh',
     savedAt: cached?.savedAt ?? 0,
@@ -135,6 +141,7 @@ export function createListsStore(deps: ListsDeps) {
   /** The project revision the held projects were read at, when known. */
   let projectsVersion: number | undefined;
   let pendingBootstrap: { result: Promise<Bootstrap>; supersededBy?: Promise<Bootstrap> } | undefined;
+  let linkedTeamUpdates = 0;
   let reconnectNow: (() => void) | undefined;
   /** The `ETag` each list was last applied with. Absent means the server sent none, so every poll reads in full. */
   const etags: { sessions?: string; terminals?: string } = {};
@@ -216,13 +223,32 @@ export function createListsStore(deps: ListsDeps) {
     if (draining) return;
     draining = true;
     void (async () => {
-      while (unconfirmed.size) {
+      while (unconfirmed.size && !deps.retired?.()) {
         const batch = [...unconfirmed.keys()].slice(0, 10);
         for (const id of batch) unconfirmed.delete(id);
         // A failed check proves nothing and cleans nothing up.
         await Promise.all(batch.map((id) => confirmSessionGone(id)));
       }
-    })().finally(() => { draining = false; });
+    })().finally(() => {
+      draining = false;
+      if (deps.retired?.()) unconfirmed.clear();
+    });
+  };
+
+  /** Update the same saved snapshot after list pushes and out-of-band shell changes. */
+  const refreshCache = () => {
+    const { projects, sessions, terminals, teamMembers, linkedTeamMembers, owner, loaded } = store.get();
+    if (!loaded) return;
+    const workItemSummaries = deps.workItems?.summaries();
+    listCache.refresh({
+      projects, sessions, terminals,
+      ...(linked ? { linkedTeamMembers } : { teamMembers }),
+      ...(workItemSummaries !== undefined ? { workItemSummaries } : {}),
+      ...(owner ? { owner } : {}),
+      settings: linked ? {} : deps.settings.current(),
+      csrfToken: '',
+      protocol: negotiatedProtocol,
+    });
   };
 
   const actions = {
@@ -245,11 +271,14 @@ export function createListsStore(deps: ListsDeps) {
       const requestedWorkItemsTicket = deps.workItems?.ticket() ?? 0;
       const requestedProjectsGeneration = ++projectsGeneration;
       const requestedDiagramUpdate = diagramUpdates;
+      const requestedTeamUpdate = linkedTeamUpdates;
       const sessionsAtRequest = store.get().sessions;
       revision += 1;
       const pending: NonNullable<typeof pendingBootstrap> = { result: api.bootstrap().then((data) => {
         if (pending.supersededBy) return pending.supersededBy;
+        if (deps.retired?.()) return data;
         negotiatedProtocol = data.protocol;
+        if (deps.server) setLinkedReferenceSupport(deps.server, data.protocol?.features.includes('session-references-v1') ?? false);
         revision += 1;
         bootstrapGeneration += 1;
         terminalsGeneration += 1;
@@ -265,7 +294,10 @@ export function createListsStore(deps: ListsDeps) {
         const sessions = reconcileById(current.sessions, mergeBootstrapSessions(sessionsAtRequest, current.sessions, receivedSessions));
         if (applyProjects) { projectsGeneration += 1; projectsVersion = data.revisions?.projects; }
         const terminals = reconcileById(current.terminals, data.terminals.filter(notClosing));
-        const next = { ...data, sessions, terminals, settings, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
+        const linkedTeamMembers = linked && requestedTeamUpdate === linkedTeamUpdates
+          ? reconcileLinkedTeam(current.linkedTeamMembers, readLinkedTeamMembers(data.linkedTeamMembers))
+          : current.linkedTeamMembers;
+        const next = { ...data, sessions, terminals, settings, linkedTeamMembers, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
         listCache.save(next);
         // The baseline a later delta's state changes are told against.
         sessionStates = new Map(sessions.map((item) => [item.id, item.state]));
@@ -280,6 +312,7 @@ export function createListsStore(deps: ListsDeps) {
           projects: applyProjects ? reconcileById(current.projects, data.projects) : current.projects,
           sessions,
           terminals,
+          linkedTeamMembers,
           ...(!linked && data.teamMembers ? { teamMembers: reconcileById(current.teamMembers, data.teamMembers) } : {}),
           // A full read is the server's word: its revision can go down (a restored backup, a fresh state directory).
           ...(data.owner && !linked ? { owner: data.owner } : {}),
@@ -400,29 +433,13 @@ export function createListsStore(deps: ListsDeps) {
       });
     },
 
-    /** Updates the local list copy after an out-of-band shell change (e.g. a work-item status change). */
-    refreshCache() {
-      const { projects, sessions, terminals, teamMembers, owner, loaded } = store.get();
-      if (!loaded) return;
-      const workItemSummaries = deps.workItems?.summaries();
-      listCache.refresh({
-        projects, sessions, terminals,
-        ...(!linked ? { teamMembers } : {}),
-        ...(workItemSummaries !== undefined ? { workItemSummaries } : {}),
-        ...(owner ? { owner } : {}),
-        settings: linked ? {} : deps.settings.current(),
-        csrfToken: '',
-        protocol: negotiatedProtocol,
-      });
-    },
+    refreshCache,
 
     /** Takes deleted conversations out of the lists and of the copy the next visit paints from. */
     removeSessions(ids: readonly string[]) {
       const gone = new Set(ids);
       mutate((current) => current.sessions.some((item) => gone.has(item.id)) ? { sessions: current.sessions.filter((item) => !gone.has(item.id)) } : current);
-      const { projects, sessions, terminals, teamMembers, owner, loaded } = store.get();
-      const workItemSummaries = deps.workItems?.summaries();
-      if (loaded) listCache.refresh({ projects, sessions, terminals, ...(!linked ? { teamMembers } : {}), ...(workItemSummaries !== undefined ? { workItemSummaries } : {}), ...(owner ? { owner } : {}), settings: linked ? {} : deps.settings.current(), csrfToken: '', protocol: negotiatedProtocol });
+      refreshCache();
     },
     upsertSession(incoming: Session) {
       // A late write for a deleted conversation (a stream frame, a slow response) must not bring it back.
@@ -493,11 +510,7 @@ export function createListsStore(deps: ListsDeps) {
       /** Lists read after the bootstrap update the local copy too, so the next visit paints them. */
       const saveSoon = () => {
         window.clearTimeout(saveTimer);
-        saveTimer = window.setTimeout(() => {
-          const { projects, sessions, terminals, teamMembers, owner } = store.get();
-          const workItemSummaries = deps.workItems?.summaries();
-          listCache.refresh({ projects, sessions, terminals, ...(!linked ? { teamMembers } : {}), ...(workItemSummaries !== undefined ? { workItemSummaries } : {}), ...(owner ? { owner } : {}), settings: linked ? {} : deps.settings.current(), csrfToken: '', protocol: negotiatedProtocol });
-        }, SAVE_DEBOUNCE_MS);
+        saveTimer = window.setTimeout(refreshCache, SAVE_DEBOUNCE_MS);
       };
       let wantedProjectsVersion: number | undefined, requestedProjectsVersion: number | undefined;
       let projectsInFlight = false, projectsAgain = false;
@@ -731,8 +744,29 @@ export function createListsStore(deps: ListsDeps) {
           if (active && store.get().loaded) { store.set((current) => ({ teamMembers: reconcileById(current.teamMembers, members) })); saveSoon(); }
         }).catch(() => {});
       };
+      let streamTeamReceived = false;
+      const linkedTeam = (event: Event) => {
+        try {
+          const parsed = JSON.parse((event as MessageEvent<string>).data) as Pick<Bootstrap, 'linkedTeamMembers'>;
+          const incoming = readLinkedTeamMembers(parsed?.linkedTeamMembers);
+          if (!incoming) return;
+          streamTeamReceived = true;
+          linkedTeamUpdates += 1;
+          const current = store.get().linkedTeamMembers;
+          const linkedTeamMembers = reconcileLinkedTeam(current, incoming);
+          if (current !== linkedTeamMembers) {
+            store.set({ linkedTeamMembers });
+            saveSoon();
+          }
+        } catch { /* malformed roster */ }
+      };
       const reconnected = () => {
-        if (linked) { announceWorkflow(undefined); announceAgentCalls(undefined); }
+        if (linked) {
+          announceWorkflow(undefined);
+          announceAgentCalls(undefined);
+          // A peer downgraded while disconnected opens its stream without a roster snapshot.
+          if (!streamTeamReceived && store.get().linkedTeamMembers && !pendingBootstrap) deps.handlers.reload();
+        }
         else { refreshOwner(); refreshTeam(); announceTask(undefined); announcePlugins(); emitPluginData(undefined); announceDevices(); announceChannels(); announceApprovals(); announceInbox(); announceCouncil(); announceWorkflow(undefined); announceAgentCalls(undefined); announceServers(); }
         // A `list-delta` server opens the stream with a `changed` naming every list's revision; an older one is read again.
         if (hasDelta()) return;
@@ -760,6 +794,7 @@ export function createListsStore(deps: ListsDeps) {
         closeStream = undefined;
         pushed = false;
         streamOpen = false;
+        streamTeamReceived = false;
         close?.();
       };
       const streamOpened = (generation: number) => {
@@ -789,8 +824,7 @@ export function createListsStore(deps: ListsDeps) {
         try { acceptDiagrams(JSON.parse((event as MessageEvent<string>).data)); } catch { /* legacy payload */ }
         if (!linked) announcePlugins();
       };
-      // Linked objects use that server's lists, diagram engines, workflow events and agent call events.
-      const events: Record<string, (event: Event) => void> = linked ? { changed, integrations, workflows, 'agent-calls': agentCalls } : {
+      const events: Record<string, (event: Event) => void> = linked ? { changed, integrations, team: linkedTeam, workflows, 'agent-calls': agentCalls } : {
         changed, task, owner, team: refreshTeam, integrations, 'plugin-data': pluginData, devices: announceDevices, channels: announceChannels, 'plugin-approvals': announceApprovals, inbox: announceInbox, notice: announceInbox, council: announceCouncil, workflows, 'agent-calls': agentCalls, servers: announceServers, security: announceSecurity,
       };
       const retry = (probeNow: boolean, expectedGeneration: number) => {
@@ -918,6 +952,15 @@ export function createListsStore(deps: ListsDeps) {
 }
 
 export type ListsStore = ReturnType<typeof createListsStore>;
+
+function reconcileLinkedTeam(previous: LinkedTeamMember[] | undefined, incoming: LinkedTeamMember[] | undefined): LinkedTeamMember[] | undefined {
+  if (!previous || !incoming) return incoming;
+  const scopes = new Map(previous.map(({ id, scope }) => [id, scope]));
+  return reconcileById(previous, incoming.map((member) => {
+    const scope = scopes.get(member.id);
+    return scope && sameRecord(scope, member.scope) ? { ...member, scope } : member;
+  }));
+}
 
 /** Keep changes since the request. The full list supplies membership and replaces untouched cached rows. */
 function mergeBootstrapSessions(atRequest: Session[], held: Session[], received: Session[]): Session[] {

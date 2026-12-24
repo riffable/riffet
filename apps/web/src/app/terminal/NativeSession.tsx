@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { ResizeHandle } from '@/components/ui/resize-handle';
 import { isFileReference, isSessionReference, type ForkSessionResult, type PromptContextReference } from '@/lib/api';
-import { serverOfObject } from '@/lib/server-routing';
+import { linkedReferenceSupport, serverOfObject } from '@/lib/server-routing';
 import { workbenchAppearanceConnection } from '@/lib/workbench-appearance';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
@@ -184,9 +184,12 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   // or file mentions, which all act on a project's code or open another conversation there (docs/ASSISTANT.md §3).
   const projectSystem = useLists((state) => state.projects.find((project) => project.id === session.projectId)?.system);
   const assistant = projectSystem === 'assistant';
+  const serverId = serverOfObject(session.id) ?? serverOfObject(session.projectId);
+  const referencesEnabled = useLists(() => serverId ? linkedReferenceSupport(serverId) : sessionReferences);
+  const linkedMember = Boolean(serverId && (assistant || session.agentMemberId));
   // Private interactive conversation of a member with workbenchAdmin: binds live appearance changes.
   const assistantMain = useLists((state) => {
-    if (session.archivedAt || session.state === 'archived' || session.listed === false) return false;
+    if (serverId || session.archivedAt || session.state === 'archived' || session.listed === false) return false;
     const kind = session.origin?.kind;
     if (kind !== undefined && kind !== 'fork' && kind !== 'handoff' && kind !== 'attempt' && kind !== 'template' && kind !== 'channel') return false;
     if (kind === 'channel' && session.origin?.channel?.audience === 'public') return false;
@@ -206,7 +209,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     && session.origin?.kind !== 'call';
   const discussionAllowed = session.origin?.kind !== 'discussion' && !assistant;
   const memberRunsOwnerId = useLists((state) => {
-    if (session.origin?.kind === 'assistant') return undefined;
+    if (serverId || session.origin?.kind === 'assistant') return undefined;
     if (session.agentMemberId) return session.agentMemberId;
     const project = state.projects.find((item) => item.id === session.projectId);
     return project?.agentMemberId ?? (project?.system === 'assistant' ? state.teamMembers.find((item) => !item.archivedAt && item.projectId === project.id)?.id : undefined);
@@ -330,7 +333,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const { pendingRuntimeAction, runRuntimeAction, runBlockageAction, restartingBackend, restartBackend, repairingNativeModel, reopen } = useNativeLifecycle({
     session, connected: native.connected, runtimeControl, catalog, backendId, onReopen, onSessionChanged, onTerminalChanged, retryConnection: native.retryConnection, onError,
   });
-  const serverId = serverOfObject(session.id);
   const slash = useSlashCatalog(backendId, { sessionId: session.id, serverId, profileId: session.backendProfileId });
   const queryScope = JSON.stringify([serverId, session.id, session.projectId, backendId, session.backendProfileId ?? session.nativeRuntime?.profileId, session.nativeSessionId]);
   const query = typeof dialog === 'object' && dialog.scope === queryScope && paneActive ? dialog : undefined;
@@ -519,7 +521,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   // flight. A running turn deliberately is not one of them — the backends record a mid-turn switch and
   // apply it at the next idle moment, so the control stays live and the change lands with the next
   // turn. Leaving it `disabled` is what made a phone tap do nothing and drop the keyboard.
-  const pickersBlocked = archived || serverOffline;
+  const pickersBlocked = linkedMember || archived || serverOffline;
   const pickerBlocked = serverOffline ? serverAvailability.actionDisabledReason : pickerBlockReason({
     archived,
     catalogUnavailable: catalogLoading || Boolean(catalogError) || catalog.length === 0,
@@ -603,7 +605,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   }, [native]);
   const conversationCommands = useConversationCommands({
     session, selection, capabilities: backendCapabilities, provider, refreshSlash: slash.refresh,
-    catalog, working, assistantMain, canFork: !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
+    catalog, working, assistantMain, canFork: !linkedMember && !assistant && !!onLaunched, discussionAllowed, paneActive, timeline: timelineRef,
     openQuery: name => { changeView('chat'); setDialog({ name, scope: queryScope }); requestAnimationFrame(() => transcriptScrollRef.current?.followSent()); },
     openTerminal: supportsTerminal && (terminalLive || !reopenDisabled) ? () => { changeView('chat'); openTerminal(); } : undefined,
     openHandoff: !assistant && !session.handedOffTo && onLaunched ? () => setDialog('handoff') : undefined,
@@ -735,7 +737,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     inlineSkills: slash.catalog?.inlineSkills ?? backendCapabilities?.inlineSkills,
     onSlashMenuOpen: slash.refresh,
     fileMentions: !assistant && Boolean(root),
-    sessionMentions: sessionReferences && backendCapabilities?.supportsSessionReferences === true,
+    sessionMentions: referencesEnabled && backendCapabilities?.supportsSessionReferences === true,
     agentMentions,
     collaboration,
     referenceSessions: referenceSessions,
@@ -925,7 +927,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           retryFailedTurnBlockedReason={serverOffline ? serverAvailability.sendDisabledReason : undefined}
           onRetryFailedTurn={retryFailedTurn}
           failureNavigation={failureNavigation}
-          onTurnAction={archived || assistant ? undefined : turnAction}
+          onTurnAction={archived || assistant || linkedMember ? undefined : turnAction}
           onDiscuss={discussionAllowed && !archived ? discuss : undefined}
           onQuote={archived || held ? undefined : quote}
           lead={lineage}

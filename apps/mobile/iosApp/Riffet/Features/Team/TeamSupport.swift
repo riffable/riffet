@@ -11,8 +11,7 @@ extension Workbench {
     func member(_ id: String) -> AgentMember? { list.teamMembers?.first { $0.id == id } }
     /// The member a conversation belongs to; nil for an ordinary one.
     func member(of session: Session) -> AgentMember? {
-        guard let members = list.teamMembers else { return nil }
-        return memberOf(session: session, projects: list.projects, members: members)
+        memberOf(session: session, list: list)
     }
     func project(of member: AgentMember) -> Project? { project(member.projectId) }
     /// The bound project's name of a `project` member, for the caption after its name.

@@ -176,13 +176,14 @@ export function SessionSearchResults({ open, sessions, projects, currentSessionI
     }).sort((left, right) => left.score - right.score).map(({ session }) => session);
   }, [ordered, needle, projectMap]);
   const linkedStatus = useLists((state) => state.linkedStatus);
-  const linked = useMemo(() => {
+  const searchServers = useMemo(() => {
+    if (scope) return matchesServer(scope) ? [serverOfObject(scope) ?? ''] : [];
+    if (effectiveServerFilter === 'local') return [''];
     const online = Object.keys(linkedStatus).filter((id) => linkedStatus[id] !== 'offline');
-    if (effectiveServerFilter === 'local') return [];
     if (effectiveServerFilter !== 'all') return online.filter((id) => id === effectiveServerFilter);
-    return online;
-  }, [linkedStatus, effectiveServerFilter]);
-  const found = useMessageSearch(open && mode === 'content' ? needle : '', scope || undefined, linked);
+    return ['', ...online];
+  }, [linkedStatus, effectiveServerFilter, scope, matchesServer]);
+  const found = useMessageSearch(open && mode === 'content' ? needle : '', scope || undefined, searchServers);
   // A linked server's own system conversations (its assistant, quick chats) are not in this workbench's lists.
   const search = useMemo(() => ({
     ...found,

@@ -200,7 +200,7 @@ final class KmpBridgeScalingTests: XCTestCase {
             servers: [],
             linkedStatus: ["peer-a": .fresh, "peer-b": .offline],
             objectServers: objectServers,
-            localListRevision: 0
+            localListRevision: 0, linkedTeam: [:]
         )
 
         XCTAssertTrue(list.hasObjectServers())

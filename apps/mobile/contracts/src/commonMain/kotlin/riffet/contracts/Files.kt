@@ -181,6 +181,8 @@ data class Bootstrap(
     val serverId: String? = null,
     /** This server first, then its linked peers (`server-links-v1`); absent from older servers or linked replies. */
     val servers: List<ServerInfo>? = null,
+    /** Ordered, limited team roster for a negotiated linked reply. */
+    val linkedTeamMembers: List<LinkedTeamMember>? = null,
 )
 
 /** A task as the conversation list shows it; [status] stays a string so a new status does not break decoding. */

@@ -4,6 +4,7 @@ import { api, type PromptContextReference } from '@/lib/api';
 import { isMemberSession } from '@/lib/project-family';
 import { sessionActivityAt } from '@/lib/session-order';
 import { loadCachedLists } from '@/lib/list-cache';
+import { serverOfObject } from '@/lib/server-routing';
 import { onSessionsDeleted } from '@/lib/session-deletion';
 import { writeStored } from '@/lib/utils';
 import { createCatalogStore, type CatalogState } from './catalogStore';
@@ -179,10 +180,19 @@ export function WorkbenchEffects() {
     if (project && !project.system && !project.archivedAt) nav.rememberProjectVisit(project.id);
   }, [loaded, projectId, sessionId, lists, nav]);
   useEffect(() => {
-    if (!loaded || !memberId || !sessionId) return;
+    if (!loaded || !sessionId) return;
     const sync = () => {
+      if (nav.get().sessionId !== sessionId) return;
+      const { linkedTeams, teamMembers, sessions } = lists.get();
+      const serverId = serverOfObject(sessionId);
+      if (serverId) {
+        const session = sessions.find((item) => item.id === sessionId);
+        const member = session && linkedTeams[serverId]?.find((item) => isMemberSession(item, session, serverId));
+        if (member) nav.rememberMemberSession(member.id, sessionId, serverId);
+        return;
+      }
+      if (!memberId) return;
       if (nav.get().memberSessions[memberId] === sessionId) return;
-      const { teamMembers, sessions } = lists.get();
       const member = teamMembers.find((item) => item.id === memberId && !item.archivedAt);
       if (!member) return;
       const session = sessions.find((item) => item.id === sessionId);

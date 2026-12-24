@@ -663,6 +663,11 @@ class SessionStore(
     /** Handles a `changed` revision push from a linked peer's lists stream. */
     fun peerListsChanged(serverId: String, data: String?) = lists.peerListsChanged(serverId, data)
 
+    internal fun peerListIdentity(serverId: String): Any? = lists.peerListIdentity(serverId)
+
+    internal fun replaceLinkedTeamMembers(serverId: String, peerIdentity: Any, members: List<riffet.contracts.LinkedTeamMember>) =
+        lists.replaceLinkedTeamMembers(serverId, peerIdentity, members)
+
     /**
      * Writes session metadata (rename, pin, archive, tags) and folds the server's copy into the list
      * and, when it is the open one, into [selected]. Throws on failure; nothing is guessed locally.
@@ -837,6 +842,11 @@ class SessionStore(
         toolGroups: List<String>?,
         extensionsOff: List<String>?,
     ): Session = lists.createSession(projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff, agentMemberId)
+
+    /** Creates an empty conversation on the named peer with the member's own defaults. */
+    @Throws(Exception::class)
+    suspend fun createLinkedMemberSession(serverId: String, memberId: String, projectId: String, clientSessionId: String): Session =
+        lists.createLinkedMemberSession(serverId, memberId, projectId, clientSessionId)
 
     /** Folds a member the server answered with into the list; an archived one leaves it. */
     fun applyTeamMember(member: AgentMember) = lists.applyTeamMember(member)

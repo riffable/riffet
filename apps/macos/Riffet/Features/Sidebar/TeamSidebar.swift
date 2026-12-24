@@ -33,16 +33,25 @@ struct TeamSidebarGroup<Row: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let members = workbench.orderedTeamMembers
+        let members = workbench.sidebar.includesEntry ? workbench.orderedTeamMembers : []
+        let peers = workbench.sidebar.peerServers.filter { workbench.sidebar.scopedServerId == nil || workbench.sidebar.scopedServerId == $0.id }
+        let relevant = workbench.sidebar.serverFilter == "relevant"
         VStack(alignment: .leading, spacing: 0) {
             header
             if !collapsed {
-                if members.isEmpty {
-                    emptyRow
-                } else {
-                    let expandedIds = Set(expandedRaw.split(separator: ",").map(String.init))
-                    ForEach(members, id: \.id) { member in
-                        block(of: member, expanded: expandedIds.contains(member.id), members: members)
+                let expandedIds = Set(expandedRaw.split(separator: ",").map(String.init))
+                if members.isEmpty && !peers.contains(where: { !workbench.members(on: $0.id).isEmpty }) { emptyRow }
+                ForEach(members, id: \.id) { member in
+                    block(of: member, server: "", expandedIds: expandedIds, listed: workbench.listedSessions(of: member),
+                          state: workbench.listPresentation.teamMemberRowStateOf(memberId: member.id))
+                }
+                ForEach(peers, id: \.id) { peer in
+                    ForEach(workbench.members(on: peer.id), id: \.id) { member in
+                        let listed = workbench.list.linkedMemberSessions(serverId: peer.id, memberId: member.id, relevantOnly: relevant)
+                        if !relevant || !listed.isEmpty {
+                            block(of: member, server: peer.id, expandedIds: expandedIds, listed: listed,
+                                  state: workbench.list.linkedMemberRowState(serverId: peer.id, memberId: member.id, relevantOnly: relevant))
+                        }
                     }
                 }
             }
@@ -56,7 +65,7 @@ struct TeamSidebarGroup<Row: View>: View {
     @ViewBuilder private var emptyRow: some View {
         if WebHandoff.isAvailable(workbench) {
             TeamEmptyCreateRow(style: style) {
-                WebHandoff.open(.createMember, in: workbench)
+                workbench.openSidebarPage(.createMember)
             }
         } else {
             Text("暂无成员")
@@ -89,8 +98,10 @@ struct TeamSidebarGroup<Row: View>: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(.isHeader)
         .overlay(alignment: .trailing) {
-            if WebHandoff.isAvailable(workbench) && (collapsed || !workbench.orderedTeamMembers.isEmpty) {
-                Button { WebHandoff.open(.createMember, in: workbench) } label: { Image(icon: "plus") }
+            if WebHandoff.isAvailable(workbench) && (collapsed || !workbench.members(on: workbench.sidebar.scopedServerId ?? "").isEmpty) {
+                Button {
+                    workbench.openSidebarPage(.createMember)
+                } label: { Image(icon: "plus") }
                     .buttonStyle(IconButtonStyle(size: Space.xl))
                     .focused($createFocused)
                     .opacity(headerHovering || createFocused ? 1 : 0)
@@ -102,46 +113,61 @@ struct TeamSidebarGroup<Row: View>: View {
         .onHover { headerHovering = $0 }
     }
 
-    @ViewBuilder private func block(of member: AgentMember, expanded wanted: Bool, members: [AgentMember]) -> some View {
-        let listed = workbench.listedSessions(of: member)
-        let open = wanted && !listed.isEmpty
-        let (shown, hidden, canCollapse) = slice(listed, member: member)
-        let state = workbench.listPresentation.teamMemberRowStateOf(memberId: member.id)
+    @ViewBuilder private func block(of member: AgentMember, server: String, expandedIds: Set<String>,
+                                    listed: [Session], state: MemberRowState?) -> some View {
+        let local = server.isEmpty
+        let key = workbench.memberKey(member, server: server)
+        let open = expandedIds.contains(key) && !listed.isEmpty
+        let (shown, hidden, canCollapse) = slice(listed, key: key)
         let openId = workbench.sidebarSelectedSessionId
         // A listed conversation carries its own mark; the member keeps only what the list does not show.
         let mark = state?.mark ?? .none
         let markShown = mark != .none && !(open && shown.contains { $0.id == state?.session?.id })
-        let selected = workbench.isCurrent(member) && !(open && shown.contains { $0.id == openId })
-        TeamMemberRow(
+        let current = local ? workbench.isCurrent(member) : listed.contains { $0.id == openId }
+        let selected = current && !(open && shown.contains { $0.id == openId })
+        let item = TeamMemberRow(
+            serverId: server, canCreate: local || (workbench.isObjectServerAvailable(member.projectId) && !workbench.creatingLinkedMembers.contains(key)),
             workbench: workbench, member: member, style: style, expanded: open, canExpand: !listed.isEmpty,
             mark: markShown ? mark : .none, selected: selected,
-            open: { workbench.sidebar.pick("member:" + member.id) },
-            newConversation: { workbench.openNewConversationPage(of: member) },
-            toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: member.id) },
-            configure: { setup.settingsMember = member },
-            moveToTop: members.first?.id == member.id ? nil : {
+            open: {
+                if local { workbench.sidebar.pick("member:" + member.id) }
+                else { workbench.openLinkedMember(member, on: server, history: listed) }
+            },
+            newConversation: {
+                if local { workbench.openNewConversationPage(of: member) }
+                else { workbench.openLinkedMember(member, on: server) }
+            },
+            toggle: { expandedRaw = toggleCollapsed(raw: expandedRaw, id: key) },
+            configure: {
+                if local { setup.settingsMember = member }
+                else { WebHandoff.open(.member(id: member.id), on: server, in: workbench) }
+            },
+            moveToTop: !local || workbench.orderedTeamMembers.first?.id == member.id ? nil : {
                 workbench.moveMember(member.id, to: 0)
             }
         )
-        .draggable(MemberDrag(source: dragSource, id: member.id))
-        .dropDestination(for: MemberDrag.self) { items, point in
-            guard let item = items.first, item.source == dragSource, item.id != member.id,
-                  let index = workbench.orderedTeamMembers.firstIndex(where: { $0.id == member.id }) else { return false }
-            workbench.moveMember(item.id, to: index)
-            return true
-        } isTargeted: { targeted in
-            if targeted { targetId = member.id } else if targetId == member.id { targetId = nil }
-        }
-        .background(targetId == member.id ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
+        if local {
+            item
+                .draggable(MemberDrag(source: dragSource, id: member.id))
+                .dropDestination(for: MemberDrag.self) { items, point in
+                    guard let item = items.first, item.source == dragSource, item.id != member.id,
+                          let index = workbench.orderedTeamMembers.firstIndex(where: { $0.id == member.id }) else { return false }
+                    workbench.moveMember(item.id, to: index)
+                    return true
+                } isTargeted: { targeted in
+                    if targeted { targetId = member.id } else if targetId == member.id { targetId = nil }
+                }
+                .background(targetId == member.id ? palette.bgActive : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
+        } else { item }
         if open {
             ForEach(shown, id: \.id) { session in row(session) }
             if hidden > 0 {
                 CustomLinkRow(symbol: "ellipsis", title: String(localized: "展开其余 \(hidden) 个会话"), style: style) {
-                    showingAll.insert(member.id)
+                    showingAll.insert(key)
                 }
             } else if canCollapse {
                 CustomLinkRow(symbol: "chevron.up", title: String(localized: "收起历史会话"), style: style) {
-                    showingAll.remove(member.id)
+                    showingAll.remove(key)
                 }
             }
         }
@@ -149,10 +175,10 @@ struct TeamSidebarGroup<Row: View>: View {
 
     /// The conversations to draw: pinned and active ones and the first few others, all of them once unfolded, and the
     /// open one wherever it is.
-    private func slice(_ all: [Session], member: AgentMember) -> (sessions: [Session], hidden: Int, canCollapse: Bool) {
+    private func slice(_ all: [Session], key: String) -> (sessions: [Session], hidden: Int, canCollapse: Bool) {
         let limit = max(WorkbenchSidebar.projectLimit, all.filter { $0.pinnedAt != nil || $0.state.isActive }.count)
         guard all.count > limit else { return (all, 0, false) }
-        if showingAll.contains(member.id) { return (all, 0, true) }
+        if showingAll.contains(key) { return (all, 0, true) }
         var visible = Array(all.prefix(limit))
         if let openId = workbench.sidebarSelectedSessionId, let open = all.first(where: { $0.id == openId }),
            !visible.contains(where: { $0.id == open.id }) {
@@ -165,6 +191,8 @@ struct TeamSidebarGroup<Row: View>: View {
 /// One member: avatar and name; the status of what it is doing at the end, giving way under the pointer to
 /// the new conversation, member menu and disclosure controls. Each has a fixed position.
 struct TeamMemberRow: View {
+    let serverId: String
+    let canCreate: Bool
     let workbench: Workbench
     let member: AgentMember
     let style: StyleSpec
@@ -190,16 +218,23 @@ struct TeamMemberRow: View {
         HStack(spacing: 0) {
             Button(action: open) {
                 HStack(spacing: Space.sm) {
-                    MemberAvatar(workbench: workbench, member: member, size: iconColumn)
+                    MemberAvatar(workbench: workbench, member: member, size: iconColumn, serverId: serverId)
                     Text(member.name)
                         .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
                         .foregroundStyle(appearsActive ? palette.fg : palette.fg2)
                         .lineLimit(1)
+                    if !serverId.isEmpty, workbench.sidebar.scopedServerId == nil, let badge = workbench.serverBadge(member.projectId) {
+                        Image(icon: "link").font(RiffetFont.caption)
+                            .foregroundStyle(badge.offline ? palette.warning : palette.fg4)
+                            .tip(badge.label)
+                            .accessibilityLabel(badge.label)
+                    }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .disabled(!canExpand && !canCreate)
             trailing(isHovered: isHovered)
         }
         .padding(.leading, rowInset)
@@ -217,7 +252,7 @@ struct TeamMemberRow: View {
     }
 
     @ViewBuilder private var memberActions: some View {
-        Button("新对话", action: newConversation)
+        Button("新对话", action: newConversation).disabled(!canCreate)
         Button("成员设置", action: configure)
         if let moveToTop {
             Button("移到顶部", action: moveToTop)
@@ -236,6 +271,7 @@ struct TeamMemberRow: View {
             }
             HStack(spacing: 0) {
                 Button(action: newConversation) { Image(icon: "plus") }
+                    .disabled(!canCreate)
                     .buttonStyle(QuietRowToolStyle(width: toolWidth, style: style))
                     .opacity(isHovered ? 1 : 0)
                     .allowsHitTesting(isHovered)

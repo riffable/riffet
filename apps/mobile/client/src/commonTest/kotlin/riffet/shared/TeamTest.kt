@@ -175,6 +175,15 @@ class TeamTest {
         assertEquals(MemberRowState(null, MemberRowMark.NONE), memberRowState(member, projects, sessions, members))
         assertEquals(MemberRowState(waiting, MemberRowMark.WAITING), memberRowState(otherMember, projects, sessions, members))
         assertEquals(MemberRowState(null, MemberRowMark.NONE), memberRowState(otherMember, projects, sessions, members, mapOf(caller.id to "peer")))
+
+        val local = session("entry").copy(agentMemberId = member.id)
+        val remote = local.copy(id = "remote", state = SessionState.WAITING)
+        val list = riffet.ui.state.SessionListState(
+            sessions = listOf(remote, local), teamMembers = members, objectServers = mapOf(remote.id to "peer"),
+        )
+        assertEquals(listOf(local), memberSessions(member, list))
+        assertEquals(local, memberRowState(member, list).session)
+        assertEquals(null, memberOf(remote, list))
     }
 
     @Test

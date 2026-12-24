@@ -3,8 +3,8 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { Notice } from '@/components/ui/notice';
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconCodebase, IconColumns2, IconEllipsis, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconInbox, IconLaptop, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconServer, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
-import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconCodebase, IconColumns2, IconEllipsis, IconExternalLink, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconInbox, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
+import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type LinkedTeamMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner, StatusDot } from '@/components/ui/controls';
@@ -36,6 +36,8 @@ import { useLists, useStores, useWorkItems } from './state/stores';
 import { useServerAvailability } from './state/serverAvailability';
 import { ServerAction } from './ServerAvailability';
 import { SIDEBAR_DESTINATION_META, WEB_SIDEBAR_DESTINATIONS, type WebSidebarDestination } from './sidebarDestinations';
+import { openLinkedPage } from './openLinkedPage';
+import { SidebarServerPicker } from './ServerMenu';
 import { SidebarDestinationRows, sidebarNavRow } from './SidebarDestinationRows';
 import { useSidebarPinned, useTeamMemberOrder } from './useSidebarPinned';
 import type { ViewEntry } from '@/plugins/catalog';
@@ -86,6 +88,7 @@ interface Props {
   teamMembers?: AgentMember[];
   activeMemberId?: string;
   onSelectMember?: (member: AgentMember) => void;
+  onLinkedMember?: (serverId: string, member: LinkedTeamMember, history?: Session[]) => void;
   onNewMemberSession?: (member: AgentMember) => void;
   onCreateMember?: () => void;
   onEditMember?: (member: AgentMember) => void;
@@ -258,12 +261,13 @@ function TaskStatusSub({ workItemId, status, disabled }: { workItemId: string; s
  * One conversation row. It takes plain values and the sidebar's stable callbacks, so a list update
  * re-renders only the rows whose conversation (or label) actually changed.
  */
-export const SessionRow = memo(function SessionRow({ session, selected, mobile, projectName, time, marked, member, hideTags, canToggleListed, onSelect, onAction, onHover }: {
+export const SessionRow = memo(function SessionRow({ session, selected, mobile, hideServer, projectName, time, marked, member, hideTags, canToggleListed, onSelect, onAction, onHover }: {
   session: Session;
   selected: boolean;
   mobile: boolean;
   /** Set in the time layout, where conversations of different projects share one list. */
   projectName?: string;
+  hideServer?: boolean;
   /** Member conversations stay on their member's page, outside workspace panes and tabs. */
   member?: boolean;
   /** Recomputed by the sidebar on each render, so the label ages with it as it always did. */
@@ -314,7 +318,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       trailing={<>
       {member && session.pinnedAt && <IconPin aria-label={t`置顶`} className="size-3 shrink-0 text-fg-4" />}
       {marked && <Tip label={t`已收藏`} disabled={mobile || Boolean(onHover)}><span role="img" aria-label={t`已收藏`} className="inline-flex shrink-0 text-accent"><IconBookmarkFilled className="size-3.5" /></span></Tip>}
-      {server && (
+      {server && (!hideServer || server.offline) && (
         <Tip label={server.label} disabled={mobile || Boolean(onHover)}>
           {server.multiPeer ? (
             <span aria-label={server.label} className={cn('max-w-16 shrink-0 truncate rounded bg-subtle px-1 py-px font-mono text-2xs', server.offline ? 'text-warning' : 'text-fg-4')}>
@@ -393,10 +397,11 @@ function measurePlace(event: SyntheticEvent<HTMLElement>) {
 }
 
 /** One project header row; checks its own server availability so offline write actions disable cleanly. */
-const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobile, summary, onToggle, onOpenProject, onNewSession, onProjectAction }: {
+const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobile, hideServer, summary, onToggle, onOpenProject, onNewSession, onProjectAction }: {
   project: ProjectRecord;
   open: boolean;
   activeProject: boolean;
+  hideServer?: boolean;
   mobile: boolean;
   summary: ProjectGroupSummary;
   onToggle: (projectId: string) => void;
@@ -444,7 +449,7 @@ const ProjectRow = memo(function ProjectRow({ project, open, activeProject, mobi
       </span>
       <span className={cn('min-w-0 flex-1 truncate', mobile && 'font-medium')}>{project.name}</span>
       {project.pinnedAt && <IconPin aria-hidden className="size-3 shrink-0 text-fg-4" />}
-      <ServerTag objectId={project.id} className="max-w-[40%] shrink-0 truncate font-normal text-fg-4" />
+      {(!hideServer || serverOffline) && <ServerTag objectId={project.id} className="max-w-[40%] shrink-0 truncate font-normal text-fg-4" />}
       {collapsedStatus && <span className="hidden shrink-0 items-center no-hover:inline-flex">{collapsedStatus}</span>}
       <span className="grid shrink-0 items-center justify-items-end" onClick={(event) => event.stopPropagation()}>
         {collapsedStatus && (
@@ -507,7 +512,7 @@ export function Sidebar(props: Props) {
   // The phone drawer keeps its own established look; the desktop restyle stops at the breakpoint.
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const hover = useHoverCard<Session>({ disabled: mobile });
-  const { rows, tags, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter,
+  const { rows, tags, includesEntry, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter,
     showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly } = props.sessionList;
   const hasLinkedServers = peerServers.length > 0;
   const [searchOpen, setSearchOpen] = useState(false);
@@ -572,45 +577,62 @@ export function Sidebar(props: Props) {
 
   const finePointer = useMediaQuery('(any-pointer: fine)');
   const { saved: teamOrder, save: saveTeamOrder, canEdit: canEditTeamOrder } = useTeamMemberOrder();
-  const orderedTeam = useMemo(() => sortTeamMembers(props.teamMembers ?? [], teamOrder), [props.teamMembers, teamOrder]);
-  const orderedTeamIds = useMemo(() => orderedTeam.map((member) => member.id), [orderedTeam]);
-  const teamById = useMemo(() => new Map(orderedTeam.map((member) => [member.id, member])), [orderedTeam]);
-  const canReorderTeam = !mobile && finePointer && canEditTeamOrder && orderedTeam.length > 1;
+  const linkedTeams = useLists(state => state.linkedTeams);
+  const linkedStatus = useLists(state => state.linkedStatus);
+  const orderedTeam = useMemo(() => {
+    const rows: { key: string; member: LinkedTeamMember; local?: AgentMember; serverId?: string; history: Session[] }[] = [];
+    const scoped = sessions.filter(item => inSidebarServerScope(item, serverFilter, selfServerId));
+    if (includesEntry) {
+      for (const member of sortTeamMembers(props.teamMembers ?? [], teamOrder)) {
+        rows.push({ key: member.id, member, local: member, history: sortSessionsByActivity(sessionsOfMember(member, scoped)) });
+      }
+    }
+    for (const peer of peerServers) {
+      if (serverFilter !== peer.id && serverFilter !== 'all' && serverFilter !== 'relevant') continue;
+      for (const member of linkedTeams[peer.id] ?? []) {
+        const history = sortSessionsByActivity(sessionsOfMember(member, scoped, peer.id));
+        if (serverFilter === 'relevant' && !history.length) continue;
+        rows.push({ key: `${peer.id}:${member.id}`, member, serverId: peer.id, history });
+      }
+    }
+    return rows;
+  }, [includesEntry, props.teamMembers, teamOrder, sessions, linkedTeams, serverFilter, selfServerId, peerServers]);
+  const orderedTeamIds = useMemo(() => orderedTeam.map(row => row.key), [orderedTeam]);
+  const teamById = useMemo(() => new Map(orderedTeam.map(row => [row.key, row])), [orderedTeam]);
+  const localTeamOnly = orderedTeam.every(row => row.local);
+  const canReorderTeam = localTeamOnly && !mobile && finePointer && canEditTeamOrder && orderedTeam.length > 1;
   const memberSessionById = useMemo(() => {
     const map = new Map<string, Session>();
     if (!orderedTeam.length) return map;
     const sessionsById = new Map(sessions.map((item) => [item.id, item]));
     const assistantProjectsById = new Map(projects.filter(isAssistantProject).map((project) => [project.id, project]));
-    const membersByProjectId = new Map(orderedTeam.filter((member) => member.scope.kind !== 'project').map((member) => [member.projectId, member]));
+    const membersByProjectId = new Map(orderedTeam.map(row => row.member).filter((member) => member.scope.kind !== 'project').map((member) => [member.projectId, member]));
     const waitingCallsByMemberId = new Map<string, Session>();
     for (const item of sessions) {
       if (item.archivedAt || item.state !== 'waiting' || item.agentMemberId || item.origin?.kind !== 'call' || !item.origin.sessionId) continue;
       const caller = sessionsById.get(item.origin.sessionId);
-      if (!caller || serverOfObject(caller.id)) continue;
+      if (!caller || !inSidebarServerScope(caller, serverFilter, selfServerId)) continue;
+      const owner = serverOfObject(caller.id);
+      if (owner !== serverOfObject(item.id)) continue;
       const project = assistantProjectsById.get(caller.projectId);
       const memberId = caller.agentMemberId ?? (project && (project.agentMemberId ?? membersByProjectId.get(project.id)?.id));
-      if (memberId && !waitingCallsByMemberId.has(memberId)) waitingCallsByMemberId.set(memberId, item);
+      if (!memberId) continue;
+      const key = owner ? `${owner}:${memberId}` : memberId;
+      if (!waitingCallsByMemberId.has(key)) waitingCallsByMemberId.set(key, item);
     }
-    for (const member of orderedTeam) {
-      const owned = sessions.filter((item) => !item.archivedAt && !serverOfObject(item.id) && item.origin?.kind !== 'room' && (
-        item.agentMemberId === member.id
-        || (member.scope.kind !== 'project' && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
-      ));
-      const waiting = owned.find((item) => item.state === 'waiting') ?? waitingCallsByMemberId.get(member.id);
-      if (waiting) { map.set(member.id, waiting); continue; }
-      const running = owned.find((item) => item.state === 'running' || item.state === 'starting');
-      if (running) { map.set(member.id, running); continue; }
-      const unread = owned.find((item) => isDoneUnseen(item));
-      if (unread) { map.set(member.id, unread); continue; }
-      const latest = sortSessionsByActivity(owned)[0];
-      if (latest) map.set(member.id, latest);
+    for (const { key, member, serverId } of orderedTeam) {
+      const owned = sessions.filter(item => !item.archivedAt && serverOfObject(item.id) === serverId && item.origin?.kind !== 'room'
+        && inSidebarServerScope(item, serverFilter, selfServerId) && (
+          item.agentMemberId === member.id
+          || (member.scope.kind !== 'project' && item.projectId === member.projectId && !item.agentMemberId && item.origin?.kind !== 'call')
+        ));
+      const current = owned.find(item => item.state === 'waiting') ?? waitingCallsByMemberId.get(key)
+        ?? owned.find(item => item.state === 'running' || item.state === 'starting')
+        ?? owned.find(isDoneUnseen) ?? sortSessionsByActivity(owned)[0];
+      if (current) map.set(key, current);
     }
     return map;
-  }, [orderedTeam, projects, sessions]);
-  const memberSessionsById = useMemo(
-    () => new Map(orderedTeam.map((member) => [member.id, sortSessionsByActivity(sessionsOfMember(member, sessions))])),
-    [orderedTeam, sessions],
-  );
+  }, [orderedTeam, projects, sessions, serverFilter, selfServerId]);
 
   const toggleProject = useCallback((id: string) => setCollapsed((current) => {
     const next = new Set(current);
@@ -631,7 +653,9 @@ export function Sidebar(props: Props) {
   });
 
   const selectedSidebarProjectId = visibleProjects.get(selectedProjectId)?.id;
-  const canStartSession = Boolean(selectedProjectId || props.onSelectNoProject || projects.some((project) => !project.system && !project.archivedAt));
+  const scopedPeer = peerServers.find(item => item.id === serverFilter);
+  const peerOffline = Boolean(scopedPeer && (!scopedPeer.online || linkedStatus[serverFilter] === 'offline'));
+  const canStartSession = !peerOffline && Boolean(scopedPeer || selectedProjectId || props.onSelectNoProject || projects.some((project) => !project.system && !project.archivedAt));
   const groups = useMemo(() => {
     if (layout !== 'project') return [];
     const byProject = new Map<string, Session[]>();
@@ -693,6 +717,7 @@ export function Sidebar(props: Props) {
       session={session}
       selected={session.id === selectedSessionId}
       mobile={mobile}
+      hideServer={!includesEntry || layout === 'project'}
       projectName={project?.name}
       time={relativeTime(sessionActivityAt(session))}
       canToggleListed={canToggleCallListed(session, sessions, projects)}
@@ -836,6 +861,7 @@ export function Sidebar(props: Props) {
         const { project, open, forceOpen, summary } = entry;
         return (
           <ProjectRow
+            hideServer={!includesEntry}
             project={project}
             open={open}
             activeProject={project.id === selectedSidebarProjectId && !selectedSessionId}
@@ -852,10 +878,11 @@ export function Sidebar(props: Props) {
   };
 
   const owner = useLists((state) => state.owner);
-  const linkedStatus = useLists((state) => state.linkedStatus);
+  const createMember = peerOffline ? undefined : includesEntry ? props.onCreateMember : linkedTeams[serverFilter]
+    ? () => void openLinkedPage(serverFilter, 'member') : undefined;
   const markAllSeen = async () => {
     const requests: Promise<unknown>[] = [];
-    if (serverFilter === 'all' || serverFilter === 'local' || serverFilter === 'relevant') {
+    if (includesEntry) {
       requests.push(api.markAllSessionsSeen());
     }
     const targets = peerServers.filter((peer) => peer.online && linkedStatus[peer.id] !== 'offline'
@@ -879,8 +906,8 @@ export function Sidebar(props: Props) {
   const mainViews = props.mainViews ?? [];
   const mainViewMap = useMemo(() => new Map(mainViews.map((view) => [view.id, view])), [mainViews]);
   const destinations: Partial<Record<WebSidebarDestination, { open: () => void; active?: boolean | undefined; trailing?: ReactNode }>> = {
-    ...(props.onOpenTasks ? { tasks: {
-      open: props.onOpenTasks, active: props.tasksActive,
+    ...(!includesEntry || props.onOpenTasks ? { tasks: {
+      open: props.onOpenTasks ?? (() => void openLinkedPage(serverFilter, 'tasks')), active: props.tasksActive,
       trailing: props.tasksCount ? <span className="ml-auto text-2xs tabular-nums text-fg-4">{props.tasksCount}</span> : null,
     } } : {}),
     ...(props.onOpenCollaborations ? { collaborations: { open: props.onOpenCollaborations, active: props.collaborationsActive } } : {}),
@@ -913,6 +940,10 @@ export function Sidebar(props: Props) {
     if (id in SIDEBAR_DESTINATION_META) {
       const meta = SIDEBAR_DESTINATION_META[id as WebSidebarDestination];
       const entry = destinations[id as WebSidebarDestination]!;
+      if (!includesEntry) {
+        return { icon: meta.icon, label: t(meta.label), open: () => void openLinkedPage(serverFilter, id as WebSidebarDestination),
+          active: false, trailing: <IconExternalLink className="ml-auto size-3 shrink-0 text-fg-4" /> };
+      }
       return { icon: meta.icon, label: t(meta.label), open: entry.open, active: entry.active, trailing: entry.trailing };
     }
     const view = mainViewMap.get(id)!;
@@ -957,7 +988,7 @@ export function Sidebar(props: Props) {
   );
 
   const serverFiltered = hasLinkedServers && serverFilter !== 'relevant';
-  const activeFilterCount = Number(serverFiltered) + Number(activeOnly) + Number(unreadOnly) + Number(showArchived) + Number(Boolean(filterTag));
+  const activeFilterCount = Number(activeOnly) + Number(unreadOnly) + Number(showArchived) + Number(Boolean(filterTag));
   const emptyMessage = (needle || filterTag || serverFiltered || showArchived || (unreadOnly && activeOnly))
     ? t`没有匹配的结果`
     : unreadOnly
@@ -967,11 +998,12 @@ export function Sidebar(props: Props) {
         : layout === 'time' ? t`还没有会话` : t`还没有项目`;
 
   return (
-    <nav onKeyDown={handleNavKeyDown} className={cn('mobile-sidebar flex h-full min-h-0 w-full flex-col', mobile ? 'bg-canvas' : 'bg-transparent')} aria-label={t`工作区导航`}>
+    <nav onKeyDown={handleNavKeyDown} className={cn('mobile-sidebar @container/sidebar flex h-full min-h-0 w-full flex-col', mobile ? 'bg-canvas' : 'bg-transparent')} aria-label={t`工作区导航`}>
       <div data-touch-bar className={cn('flex shrink-0 items-center gap-2', mobile ? 'h-12 px-3' : 'h-13 pl-4 pr-2')}>
         <BrandMark className="size-5 shrink-0 text-fg" />
-        <span className="text-base font-semibold tracking-tight text-fg">Riffet</span>
-        <div className="ml-auto flex items-center">
+        <span className={cn('text-base font-semibold tracking-tight text-fg', hasLinkedServers && (serverFilter === 'local' || !includesEntry) && '@max-3xs/sidebar:hidden')}>Riffet</span>
+        <div className="ml-auto flex min-w-0 items-center">
+          {hasLinkedServers && <SidebarServerPicker peers={peerServers} value={serverFilter} onChange={setServerFilter} manage={() => props.onOpenSettings('links')} />}
           <Tip label={t`搜索内容`} kbd={searchHint}><Button size="icon-sm" variant="quiet" aria-label={t`搜索内容`} onClick={() => props.onOpenSearch()}><IconSearch /></Button></Tip>
           {props.onCollapse && <Tip label={t`收起侧边栏`} kbd={sidebarHint}><Button size="icon-sm" variant="quiet" aria-label={t`收起侧边栏`} onClick={props.onCollapse}><IconPanelLeft /></Button></Tip>}
           {props.onPin && <Tip label={t`固定侧边栏`} kbd={sidebarHint}><Button size="icon-sm" variant="quiet" aria-label={t`固定侧边栏`} onClick={props.onPin}><IconPanelLeft /></Button></Tip>}
@@ -1001,7 +1033,7 @@ export function Sidebar(props: Props) {
       {insecureBanner}
 
       <div ref={scrollRef} onScroll={hover.hideNow} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {props.onSelectMember && (
+        {(includesEntry || linkedTeams[serverFilter]) && props.onSelectMember && (
           <div data-sidebar-team className="mb-1">
             <div data-touch-row className={cn('group/team flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-1 h-7')}>
               <button
@@ -1013,12 +1045,12 @@ export function Sidebar(props: Props) {
                 <span><Trans>团队</Trans></span>
                 <IconChevronRight className={cn('size-3 shrink-0 transition-transform duration-[var(--duration-fast)]', !teamCollapsed && 'rotate-90')} />
               </button>
-              {props.onCreateMember && (
+              {createMember && (
                 <div className={cn('ml-auto flex items-center gap-0.5', orderedTeam.length > 0 && 'opacity-0 transition-opacity group-hover/team:opacity-100 focus-within:opacity-100 no-hover:opacity-100')}>
                   <ServerAction>
                     {({ offline }) => (
                       <Tip label={t`新建成员`} disabled={offline}>
-                        <button type="button" aria-label={t`新建成员`} disabled={offline} onClick={props.onCreateMember} className="grid size-6 place-items-center rounded-small text-fg-3 hover:bg-hover hover:text-fg disabled:opacity-50">
+                        <button type="button" aria-label={t`新建成员`} disabled={offline} onClick={createMember} className="grid size-6 place-items-center rounded-small text-fg-3 hover:bg-hover hover:text-fg disabled:opacity-50">
                           <IconPlus className="size-3.5" />
                         </button>
                       </Tip>
@@ -1029,9 +1061,9 @@ export function Sidebar(props: Props) {
             </div>
             <Collapse open={!teamCollapsed}>
               <div className="flex flex-col gap-px">
-                {orderedTeam.length === 0 ? props.onCreateMember && (
+                {orderedTeam.length === 0 ? createMember && (
                   <ServerAction>{({ offline }) => (
-                    <ListRow disabled={offline} onClick={props.onCreateMember} leading={<IconPlus className="size-3.5" />} className={cn('cursor-default select-none text-fg-3', !mobile && 'px-2')}><Trans>新建成员</Trans></ListRow>
+                    <ListRow disabled={offline} onClick={createMember} leading={<IconPlus className="size-3.5" />} className={cn('cursor-default select-none text-fg-3', !mobile && 'px-2')}><Trans>新建成员</Trans></ListRow>
                   )}</ServerAction>
                 ) : (
                 <SortableList
@@ -1039,29 +1071,31 @@ export function Sidebar(props: Props) {
                   drag="row"
                   variant="inset"
                   disabled={!canReorderTeam}
-                  label={(id) => teamById.get(id)?.name ?? id}
-                  onReorder={(nextIds) => saveTeamOrder((current) => reorderTeamMembers(current, nextIds))}
+                  label={(id) => teamById.get(id)?.member.name ?? id}
+                  onReorder={(nextIds) => { if (canReorderTeam) saveTeamOrder(current => reorderTeamMembers(current, nextIds)); }}
                 >
                   {(id) => {
-                    const member = teamById.get(id)!;
-                    const memberSessions = memberSessionsById.get(member.id) ?? [];
-                    const expanded = memberSessions.length > 0 && expandedMembers.has(member.id);
-                    const showAll = allMemberSessions.has(member.id);
+                    const { member, local, serverId, history: memberSessions } = teamById.get(id)!;
+                    const offline = Boolean(serverId && (linkedStatus[serverId] === 'offline' || !peerServers.find(peer => peer.id === serverId)?.online));
+                    const start = () => serverId ? props.onLinkedMember?.(serverId, member) : local && props.onNewMemberSession?.(local);
+                    const select = () => serverId ? props.onLinkedMember?.(serverId, member, memberSessions) : local && props.onSelectMember?.(local);
+                    const expanded = memberSessions.length > 0 && expandedMembers.has(id);
+                    const showAll = allMemberSessions.has(id);
                     const { shown, limit } = visibleSessionGroup(memberSessions, selectedSessionId, showAll);
                     // With its conversations listed, the open one is marked there rather than on the member.
-                    const selected = props.activeMemberId === member.id && !(expanded && shown.some((item) => item.id === selectedSessionId));
+                    const selected = (local ? props.activeMemberId === id : memberSessions.some(item => item.id === selectedSessionId)) && !(expanded && shown.some((item) => item.id === selectedSessionId));
                     // A listed conversation carries its own mark; the member row keeps only what is not listed (a call it started).
-                    const memberSession = memberSessionById.get(member.id);
+                    const memberSession = memberSessionById.get(id);
                     const status = memberSession && !(expanded && memberSessions.includes(memberSession))
                       ? <SessionIndicator session={memberSession} mobile={mobile} selected={memberSession.id === selectedSessionId} />
                       : undefined;
-                    const isFirst = orderedTeamIds[0] === member.id;
+                    const isFirst = orderedTeamIds[0] === id;
                     const chevron = memberSessions.length > 0 && (
                       <button
                         type="button"
                         aria-expanded={expanded}
                         aria-label={expanded ? t`收起会话` : t`展开会话`}
-                        onClick={() => toggleMember(member.id)}
+                        onClick={() => toggleMember(id)}
                         className={quietRowTool}
                       >
                         <IconChevronRight className={cn('size-3 transition-transform duration-[var(--duration-fast)]', expanded && 'rotate-90')} />
@@ -1072,8 +1106,9 @@ export function Sidebar(props: Props) {
                       <ListRow
                         selected={selected}
                         aria-current={selected ? 'page' : undefined}
-                        onClick={() => props.onSelectMember?.(member)}
-                        leading={<MemberAvatar member={member} size={18} className={cn('-translate-x-0.5', selected && 'text-fg')} />}
+                        disabled={offline && !memberSessions.length}
+                        onClick={select}
+                        leading={<MemberAvatar member={member} serverId={serverId} size={18} className={cn('-translate-x-0.5', selected && 'text-fg')} />}
                         className={cn('cursor-default select-none', mobile ? 'text-fg hover:text-fg' : 'px-2')}
                         actions={
                           <span data-sort-ignore className="flex shrink-0 items-center">
@@ -1086,27 +1121,27 @@ export function Sidebar(props: Props) {
                                 <span className={cn('flex items-center gap-0.5', rowReveal)}>
                                 {!mobile && props.onNewMemberSession && (
                                   <Tip label={t`新会话`}>
-                                    <button type="button" aria-label={t`新会话`} onClick={() => props.onNewMemberSession?.(member)} className={quietRowTool}>
+                                    <button type="button" aria-label={t`新会话`} disabled={offline} onClick={start} className={quietRowTool}>
                                       <IconPlus className="size-3.5" />
                                     </button>
                                   </Tip>
                                 )}
                                 <RowMenu quiet label={t`成员操作`}>
                                   {mobile && props.onNewMemberSession && (
-                                    <DropdownMenuItem onSelect={() => props.onNewMemberSession?.(member)}><IconSquarePen /><Trans>新会话</Trans></DropdownMenuItem>
+                                    <DropdownMenuItem disabled={offline} onSelect={start}><IconSquarePen /><Trans>新会话</Trans></DropdownMenuItem>
                                   )}
                                   {props.onEditMember && (
-                                    <DropdownMenuItem onSelect={() => props.onEditMember?.(member)}><IconSettings2 /><Trans>配置…</Trans></DropdownMenuItem>
+                                    <DropdownMenuItem onSelect={() => serverId ? void openLinkedPage(serverId, 'member', member.id) : local && props.onEditMember?.(local)}><IconSettings2 /><Trans>配置…</Trans></DropdownMenuItem>
                                   )}
-                                  {canEditTeamOrder && !isFirst && (
-                                    <DropdownMenuItem onSelect={() => saveTeamOrder((current) => moveTeamMemberToTop(current, orderedTeamIds, member.id))}>
+                                  {localTeamOnly && canEditTeamOrder && !isFirst && (
+                                    <DropdownMenuItem onSelect={() => saveTeamOrder((current) => moveTeamMemberToTop(current, orderedTeamIds, id))}>
                                       <IconArrowUp /><Trans>移到顶部</Trans>
                                     </DropdownMenuItem>
                                   )}
-                                  {props.onDeleteMember && (
+                                  {local && props.onDeleteMember && (
                                     <>
                                       <DropdownMenuSeparator />
-                                      <DropdownMenuItem variant="danger" onSelect={() => props.onDeleteMember?.(member)}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
+                                      <DropdownMenuItem variant="danger" onSelect={() => props.onDeleteMember?.(local)}><IconTrash2 /><Trans>删除…</Trans></DropdownMenuItem>
                                     </>
                                   )}
                                 </RowMenu>
@@ -1118,12 +1153,13 @@ export function Sidebar(props: Props) {
                         }
                       >
                         {member.name}
+                        {serverId && includesEntry && <ServerTag objectId={member.projectId} className="ml-1 text-2xs font-normal text-fg-4" />}
                       </ListRow>
                       <Collapse open={expanded}>
                         <div data-sort-ignore className="flex flex-col gap-px pt-px">
                           {shown.map((item) => (
                             <SessionRow
-                              member
+                              member hideServer
                               key={item.id}
                               session={item}
                               selected={item.id === selectedSessionId}
@@ -1135,9 +1171,9 @@ export function Sidebar(props: Props) {
                             />
                           ))}
                           {shown.length < memberSessions.length && (
-                            <FoldRow hidden={memberSessions.length - shown.length} mobile={mobile} onClick={() => toggleAllMemberSessions(member.id)} />
+                            <FoldRow hidden={memberSessions.length - shown.length} mobile={mobile} onClick={() => toggleAllMemberSessions(id)} />
                           )}
-                          {showAll && memberSessions.length > limit && <FoldRow mobile={mobile} onClick={() => toggleAllMemberSessions(member.id)} />}
+                          {showAll && memberSessions.length > limit && <FoldRow mobile={mobile} onClick={() => toggleAllMemberSessions(id)} />}
                         </div>
                       </Collapse>
                       </>
@@ -1202,16 +1238,6 @@ export function Sidebar(props: Props) {
                 <DropdownMenuCheckboxItem checked={unreadOnly} onCheckedChange={(value) => setUnreadOnly(value === true)}><Trans>只看未读</Trans></DropdownMenuCheckboxItem>
                 <DropdownMenuCheckboxItem checked={activeOnly} onCheckedChange={(value) => setActiveOnly(value === true)}><Trans>仅进行中</Trans></DropdownMenuCheckboxItem>
                 <DropdownMenuItem onSelect={() => { void markAllSeen().catch((error) => toast.error(errorMessage(error))); }}><Trans>全部标为已读</Trans></DropdownMenuItem>
-                {hasLinkedServers && <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel><Trans>服务器范围</Trans></DropdownMenuLabel>
-                  <DropdownMenuRadioGroup value={serverFilter} onValueChange={setServerFilter}>
-                    <DropdownMenuRadioItem value="relevant"><Trans>本机与本机发起</Trans></DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="all"><Trans>全部服务器</Trans></DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="local"><Trans>仅本机</Trans></DropdownMenuRadioItem>
-                    {peerServers.map((peer) => <DropdownMenuRadioItem key={peer.id} value={peer.id}>{peer.name}</DropdownMenuRadioItem>)}
-                  </DropdownMenuRadioGroup>
-                </>}
                 {tags.length > 0 && <>
                   <DropdownMenuSeparator />
                   <DropdownMenuLabel><Trans>按标签筛选</Trans></DropdownMenuLabel>
@@ -1222,12 +1248,12 @@ export function Sidebar(props: Props) {
                 </>}
                 {layout === 'time' && <>
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem onSelect={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></DropdownMenuItem>
+                  <DropdownMenuItem disabled={peerOffline} onSelect={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></DropdownMenuItem>
                 </>}
               </DropdownMenuContent>
             </DropdownMenu>
             {layout === 'project' && (
-              <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-small text-fg-4 transition-colors hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
+              <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} disabled={peerOffline} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-small text-fg-4 transition-colors hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
             )}
           </div>
         </div>
@@ -1253,13 +1279,6 @@ export function Sidebar(props: Props) {
 
         {activeFilterCount > 0 && (
           <div className="mb-1 flex flex-wrap items-center gap-1 px-2">
-            {serverFiltered && (
-                <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent">
-                {serverFilter === 'all' ? <IconLink className="size-3" /> : serverFilter === 'local' ? <IconLaptop className="size-3" /> : <IconServer className="size-3" />}
-                {serverFilter === 'all' ? <Trans>全部服务器</Trans> : serverFilter === 'local' ? <Trans>仅本机</Trans> : peerServers.find((item) => item.id === serverFilter)?.name}
-                <button type="button" aria-label={t`恢复默认服务器范围`} onClick={() => setServerFilter('relevant')} className="grid size-4 place-items-center rounded-piece hover:bg-accent/15"><IconX className="size-3" /></button>
-              </span>
-            )}
             {activeOnly && (
                 <span className="inline-flex h-6 items-center gap-1 rounded-small bg-accent-soft pl-2 pr-1 text-xs text-accent">
                 <Trans>仅进行中</Trans>
@@ -1298,7 +1317,7 @@ export function Sidebar(props: Props) {
         {layout === 'project' && !groups.length && (
           <div className="flex flex-col items-center gap-2 px-3 py-8 text-center">
             <p className="text-sm text-fg-3">{emptyMessage}</p>
-            {!needle && activeFilterCount === 0 && <Button size="sm" onClick={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></Button>}
+            {!needle && activeFilterCount === 0 && <Button size="sm" disabled={peerOffline} onClick={props.onAddProject}><IconFolderPlus /><Trans>添加项目</Trans></Button>}
           </div>
         )}
         {needle && (

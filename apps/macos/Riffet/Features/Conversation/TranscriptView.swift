@@ -341,6 +341,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
             }
             fallbackFooterModel = resolvedModelLabel(workbench.status?.model ?? sessionRecord?.model)
         }
+        let members = workbench.host.api?.serverOf(objectId: sessionId) == nil ? workbench.teamMembers ?? [] : []
         return TranscriptFeed(
             sessionId: sessionId,
             identity: presentation,
@@ -370,8 +371,8 @@ struct TranscriptHost: NSViewControllerRepresentable {
             callContext: CallRowContext(
                 calls: workbench.selected?.id == sessionId ? workbench.callSplit.sessionCalls : [],
                 activeCallId: workbench.callSplit.activeCalleeId(for: sessionId),
-                teamMembers: workbench.teamMembers ?? [],
-                memberAvatarURLs: Dictionary((workbench.teamMembers ?? []).compactMap { m in
+                teamMembers: members,
+                memberAvatarURLs: Dictionary(members.compactMap { m in
                     workbench.host.api?.memberAvatarUrl(member: m).map { (m.id, $0) }
                 }, uniquingKeysWith: { first, _ in first })
             ),

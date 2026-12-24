@@ -4,6 +4,7 @@ import { AppError } from '../errors.js';
 import { failedDeliveryRun } from '../native/run-settlement.js';
 import type { Store } from '../store.js';
 import { lifecycleOf } from '../store/run-lifecycle.js';
+import { isLinkedMemberSession } from '../session-audience.js';
 
 /** Command ids of delivered session messages: `peer-<nonce>-<sender session id>` (docs/SESSION-MESSAGES.md §4.1). */
 export const PEER_COMMAND_PREFIX = 'peer-';
@@ -43,7 +44,7 @@ export class SessionMessageService {
   /** Only a conversation someone attends messages others (§5): not one a call opened (it answers its caller), a background run of a member, or a council seat. */
   allowed(session: Session): boolean {
     const origin = session.origin?.kind;
-    return origin !== 'call' && origin !== 'assistant' && origin !== 'council' && origin !== 'room';
+    return !isLinkedMemberSession(session) && origin !== 'call' && origin !== 'assistant' && origin !== 'council' && origin !== 'room';
   }
 
   list(caller: Session, args: Record<string, unknown>): Record<string, unknown> {

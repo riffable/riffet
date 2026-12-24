@@ -68,7 +68,7 @@ struct MemberSessionsContent: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        let groups = MemberDayGroups.make(memberSessions(member: member, sessions: workbench.list.sessions))
+        let groups = MemberDayGroups.make(memberSessions(member: member, list: workbench.list))
         List {
             VStack(spacing: 10) {
                 MemberAvatarView(workbench: workbench, member: member, size: 64)

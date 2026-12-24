@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextRange
@@ -90,9 +91,12 @@ private fun mentionedIn(text: String, name: String): Boolean {
 internal fun rememberMentionTargets(api: RiffetApi?, store: SessionStore, session: Session): MentionTargets? {
     val list by store.list.collectAsState() // compose-pitfalls: allow active composer mention lookup
     if (session.agent == null || session.agent == "chat") return null
-    val members = list.teamMembers.orEmpty()
-    val backends: State<List<riffet.contracts.NativeBackendCatalogEntry>> = produceState(emptyList(), api, list.backendRevision) {
-        value = api?.let { client -> runCatching { client.backends() }.getOrDefault(emptyList()) }.orEmpty()
+    val serverId = list.serverOf(session.id)
+    val members = if (serverId.isEmpty()) list.teamMembers.orEmpty() else list.linkedTeamMembersOf(serverId).orEmpty()
+    val backends: State<List<riffet.contracts.NativeBackendCatalogEntry>> = key(api, serverId) {
+        produceState(emptyList(), list.backendRevision) {
+            value = api?.forServer(serverId)?.let { client -> runCatching { client.backends() }.getOrDefault(emptyList()) }.orEmpty()
+        }
     }
     val own = if (members.isNotEmpty()) memberOf(session, list.projects, members) else null
     return remember(members, backends.value, own?.id, list.projects) {

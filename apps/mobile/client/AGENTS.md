@@ -26,10 +26,10 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
 - 明确拒绝的待发消息保留服务端错误码和参数，已存在的失败记录负责显示该次错误。恢复权限取 `RunStanding`，错误目录只提供可用的导航建议。
 - 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
-- 本模块不依赖任何 UI 框架；Compose 与 SwiftUI 只消费这里的状态。
+- 保持 UI 无关，Compose 与 SwiftUI 只读状态。
 - `SessionListPresentation` 在后台流预计算默认会话列表分组、时间带、摘要与排序后的团队成员行状态，界面组合期只读结果。
 - `tempoBackgroundDispatcher` 在 Android 上以独立 `THREAD_PRIORITY_BACKGROUND` 线程池隔离 `TempoWork` 后台切片；从 `TempoWork` 调用的读取须走线程安全快照（如 `SessionLists.peerSnapshot`），不在共享调度器线程上修改优先级。
-- 新增数据结构放 `:contracts`，不在这里重复定义线上格式。
+- 线上格式只在 `:contracts` 定义。
 
 ## 外部行为
 
@@ -38,14 +38,14 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 设备调用和取消按流顺序登记。断线取消条件批次、帧监测和条件手势。
 - 成员编辑以打开时的快照为准，只提交改动的字段。切换模型时需要清除的旧配置用 JSON `null` 表示。
 - 压缩命令取自当前提供商的 `compactCommand`。同名技能优先，能力未加载时不按默认策略自动打开终端。
-- 需要在进程退出前写出日志时用 `AppLog.flush()`。只有导出时才用 `AppLog.export()` 合并两份日志。
+- 退出前用 `AppLog.flush()` 写日志。仅导出时用 `AppLog.export()` 合并。
 
 - 普通前台唤醒只提前结束当前 SSE 退避。正在连接的请求沿用原队列，换网时才替换旧网络上的连接。发布连接状态后再通知可达性，避免恢复回调重复重拨。
 - Android 时间线随可见订阅执行分组和 Markdown 准备。恢复时同一窗口沿用上一帧，重新打开同一会话按 epoch 隔离。Apple 宿主保持持续投影，供原生界面同步读取。
 
 - 模型选择器只缓存基础额度和模型状态。摘要和详情路径随用量读取，停用或切服后不恢复。带单位的补充余额单列，摘要不重复显示。
 - 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
-- 终端、尝试组和任务按 ID 记录所属服务器。Mac 批量已读只向对端提交筛选范围内的会话 ID。
+- 成员 ID 可跨服重复，按 SessionListState 解析成员和话题。终端、尝试组和任务按 ID 记录归属。Mac 批量已读只提交筛选内的会话。
 
 - `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
 - 打开会话只读对应通道的元数据。首次容量淘汰或索引维护才需要完整目录，扫描时保留本次进程读过的访问时间。

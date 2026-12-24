@@ -1,4 +1,4 @@
-import { isDoneUnseen, type AgentMember, type Session } from '@contracts';
+import { isDoneUnseen, type AgentMember, type LinkedTeamMember, type Session } from '@contracts';
 import type { ProjectRecord } from './api';
 import { isActiveSession, isWaitingSession, sessionActivityAt, sortSessionsByActivity } from './session-order';
 import { serverOfObject } from './server-routing';
@@ -188,8 +188,8 @@ export function descendantWorktreeFile(projectId: string, path: string, projects
 }
 
 /** Whether a session belongs to a team member's interactive conversation list (excluding archived sessions and background runs). */
-export function isMemberSession(member: AgentMember, item: Session): boolean {
-  return !item.archivedAt && !serverOfObject(item.id)
+export function isMemberSession(member: LinkedTeamMember, item: Session, serverId?: string): boolean {
+  return !item.archivedAt && (serverOfObject(item.id) ?? serverOfObject(item.projectId)) === serverId
     && item.origin?.kind !== 'assistant'
     && item.origin?.kind !== 'council'
     && item.origin?.kind !== 'discussion'
@@ -201,8 +201,8 @@ export function isMemberSession(member: AgentMember, item: Session): boolean {
 }
 
 /** Interactive conversations belonging to a team member (mirrors server `team.listSessions`, excluding background runs). */
-export function sessionsOfMember(member: AgentMember, sessions: readonly Session[]): Session[] {
-  return sessions.filter((item) => isMemberSession(member, item));
+export function sessionsOfMember(member: LinkedTeamMember, sessions: readonly Session[], serverId?: string): Session[] {
+  return sessions.filter((item) => isMemberSession(member, item, serverId));
 }
 
 /**

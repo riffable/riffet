@@ -1,10 +1,13 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import type { ModelChatConfigPatch, NativeBackendId, NativeStopRequest, NativeTurnTarget, TextRef, ToolGroupId } from '@contracts';
+import type { NativeSessionCreateResult } from '../api';
+import type { ModelChatConfigPatch, NativeBackendId, NativeStopRequest, NativeTurnTarget, Run, TextRef, ToolGroupId } from '@contracts';
 import { safeDiagnostic, safeErrorParams } from '../../../../../packages/plugin-api/src/kit/error-diagnostics';
+import { currentServer, serverOfObject, serverPath } from '../server-routing';
 import { HttpError } from '../errors';
 import { nativeOutboxPayload, readNativeOutbox, removeNativeOutbox, writeNativeOutbox } from '../native-outbox-storage';
 import type { MessageContextInput } from './context-references';
+import { json, request, workbenchPost } from './transport';
 
 export interface NativeMessageInput extends MessageContextInput {
   commandId: string;
@@ -15,6 +18,34 @@ export interface NativeMessageInput extends MessageContextInput {
 }
 
 export interface NativeSteerInput extends Omit<NativeMessageInput, 'expectedConfigRevision' | 'stop'> { target: NativeTurnTarget; }
+
+/** First sends and outbox replays address their server before awaiting reference negotiation. */
+export function createNativeSendApi(sessionsPath: string, requireReferenceProtocol: (body: Pick<NativeMessageInput, 'references'>, server?: string) => Promise<void>) {
+  const sessionPath = (id: string) => serverPath(`${sessionsPath}/${encodeURIComponent(id)}/native`);
+  return {
+    createNativeSession: (input: NativeSessionCreateInput, workbenchConnectionId?: string) => {
+      const failure = nativeOutboxFailure(input);
+      if (failure || input.rejected) return Promise.reject(new Error(failure?.error));
+      const { targetServerId, ...body } = nativeOutboxPayload(input);
+      const server = targetServerId ?? currentServer() ?? serverOfObject(body.projectId);
+      const path = serverPath(sessionsPath, server);
+      return requireReferenceProtocol(body.initialMessage, server).then(() => request<NativeSessionCreateResult>(path, workbenchPost({ ...body, kind: 'native' }, workbenchConnectionId)));
+    },
+    nativeSteer: (id: string, body: NativeSteerInput) => {
+      const path = `${sessionPath(id)}/steer`;
+      return requireReferenceProtocol(body, currentServer() ?? serverOfObject(id)).then(() => request<Run>(path, json('POST', body)));
+    },
+    nativeSend: (id: string, body: NativeMessageInput, workbenchConnectionId?: string) => {
+      const path = `${sessionPath(id)}/send`;
+      return requireReferenceProtocol(body, currentServer() ?? serverOfObject(id)).then(() => request<Run>(path, workbenchPost(body, workbenchConnectionId)));
+    },
+    /** Confirms a live CLI interrupt and accepts this follow-up before releasing the dispatch queue. */
+    nativeInterruptAndSend: (id: string, body: NativeMessageInput, streamed = false) => {
+      const path = `${sessionPath(id)}/interrupt-and-send${streamed ? '?delivery=stream' : ''}`;
+      return requireReferenceProtocol(body, currentServer() ?? serverOfObject(id)).then(() => request<Run>(path, json('POST', body)));
+    },
+  };
+}
 
 interface NativeOutboxFailure {
   error: string;
@@ -51,6 +82,8 @@ export function nativeOutboxUncertainReason(record: NativeOutboxRecovery): Nativ
 export interface NativeSessionCreateInput extends NativeOutboxRecovery {
   /** Local acknowledgements, omitted from the create protocol. */
   draftCleared?: boolean;
+  /** Local routing metadata. Empty for the entry, absent on older records. */
+  targetServerId?: string;
   rejected?: boolean;
   backendId?: NativeBackendId;
   backendProfileId?: string;

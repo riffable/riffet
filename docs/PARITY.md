@@ -19,6 +19,7 @@
 
 | 功能 | Web | Mac | iOS | Android | 参考位置 | 登记日期 |
 | --- | --- | --- | --- | --- | --- | --- |
+| 在侧栏切换服务器，查看对应的团队并发起成员会话 | done | done | todo | todo | `docs/SERVER-LINKS.zh-CN.md` | 2026-12-24 |
 | 成员记忆整理状态、来源、变更详情、更正与撤销 | done | web | todo | todo | `docs/TEAM.zh-CN.md` | 2026-12-24 |
 | 新会话的 Agent 菜单可发起成员会话 | done | done | todo | todo | `docs/TEAM.zh-CN.md` | 2026-12-24 |
 | 成员会话菜单中转为任务、修改任务状态 | done | done | todo | todo | `apps/web/src/app/Sidebar.tsx` | 2026-12-24 |

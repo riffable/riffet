@@ -287,7 +287,7 @@ struct WorkbenchView: View {
                 workbench.sidebar.searchMode = .title
                 workbench.sidebar.query = ">"
             }
-            workbench.sidebar.searchServerId = "all"
+            workbench.sidebar.searchServerId = workbench.sidebar.scopedServerId ?? "all"
             workbench.sidebar.searchSessionId = nil
             searchPresented = true
         }
@@ -309,7 +309,7 @@ struct WorkbenchView: View {
             } : nil,
             refresh: { workbench.refresh() },
             toggleSidebar: { toggleSidebar() },
-            openPage: { page in workbench.page = page },
+            openPage: { page in workbench.show(page) },
             previousSession: { if let tabs = tabCommands { tabs.step(-1) } else { workbench.openAdjacentSession(-1) } },
             nextSession: { if let tabs = tabCommands { tabs.step(1) } else { workbench.openAdjacentSession(1) } },
             tabs: tabCommands,
@@ -1010,7 +1010,7 @@ struct SessionTitleView: View {
         } else if state.needsResume, session.agentID != AgentDirectory.quickChat, !workbench.providerMissing(for: session) {
             // Not running and nothing asked of the reader (a message resumes it too): a quiet glyph, not a chip.
             let disabled = workbench.reopening || (session.model != nil && workbench.catalogs.cached(for: session) == nil)
-            Button { Task { _ = await workbench.reopen(session) } } label: {
+            Button { Task { await workbench.reopen(session) } } label: {
                 Image(icon: resumeHovered && !disabled ? "play.fill" : "zzz")
                     .imageScale(resumeHovered && !disabled ? .small : .medium)
             }
@@ -1269,11 +1269,7 @@ struct SessionMenu: View {
                 message: { _ in Text("运行中的任务会中断，对话记录保留") },
                 action: { binding in
                     SheetAction("重启并应用", kind: .danger) {
-                        Task {
-                            if let error = await workbench.reopen(session, restartBinding: binding) {
-                                workbench.notice = SessionNotice(sessionId: session.id, text: error)
-                            }
-                        }
+                        Task { await workbench.reopen(session, restartBinding: binding) }
                     }
                 }
             )
@@ -1336,7 +1332,7 @@ struct SessionMenu: View {
         }
         if state.needsResume, !quickChat, !workbench.providerMissing(for: session) {
             let item = add(String(localized: "恢复会话"), "arrow.clockwise") {
-                Task { _ = await workbench.reopen(session) }
+                Task { await workbench.reopen(session) }
             }
             item.isEnabled = !workbench.reopening && (session.model == nil || workbench.catalogs.cached(for: session) != nil)
             menu.addItem(.separator())

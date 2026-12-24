@@ -28,7 +28,9 @@ import riffet.contracts.AgentMember
 import riffet.contracts.AppSettings
 import riffet.contracts.Attachment
 import riffet.contracts.ExternalSessionImport
+import riffet.contracts.LINKED_TEAM_FEATURE
 import riffet.contracts.LinkedServerStatus
+import riffet.contracts.LinkedTeamMember
 import riffet.contracts.NativeBackendId
 import riffet.contracts.Project
 import riffet.contracts.ServerInfo
@@ -101,42 +103,6 @@ internal class SessionLists(
     private val onUnreachable: () -> Unit = {},
 ) {
 
-    private inner class PeerList(
-        val serverId: String,
-        val api: RiffetApi,
-        val cache: ListCache?,
-    ) {
-        var projects: List<Project> = emptyList()
-        var sessions: List<Session> = emptyList()
-        var loaded: Boolean = false
-        var bootstrapSucceeded: Boolean = false
-        var status: LinkedServerStatus = LinkedServerStatus.LOADING
-        var projectsRevision: Long? = null
-        var projectsRevisionLoaded: Boolean = false
-        var requestedProjectsRevision: Long? = null
-        var projectReads = 0L
-        var projectApplied = 0L
-        var projectWrites = 0L
-        var refreshJob: Job? = null
-        var projectRefreshJob: Job? = null
-        var saveJob: Job? = null
-        @Volatile var retired: Boolean = false
-        val workItems = WorkItemReads(
-            scope, api, background,
-            enabled = { !retired && !unauthenticated.value },
-            bootstrap = { refreshJob?.takeIf { it.isActive } },
-            onChange = { publishMerged() },
-        )
-        val reads = SessionReads(
-            scope, api, background,
-            enabled = { !retired && !unauthenticated.value },
-            bootstrap = { refreshJob?.takeIf { it.isActive } ?: if (!bootstrapSucceeded) startPeerRefresh(this) else null },
-            held = { sessions },
-            onFailure = { peerOffline(this) },
-            onAnswer = { next, removed -> acceptSessions(this, next, removed) },
-        )
-    }
-
     private fun openSessionId(): String? = core.value.sessionId
 
     private val initialList = SessionListState()
@@ -173,6 +139,9 @@ internal class SessionLists(
     @Volatile private var peerSnapshot: Map<String, PeerList> = emptyMap()
     private val retiringCaches = mutableMapOf<String, Job>()
     @Volatile private var lifetime = Any()
+    private val linkedTeamEnabled = LINKED_TEAM_FEATURE in api.config.features
+
+    fun peerListIdentity(serverId: String): Any? = peerSnapshot[serverId]
 
     /** Capture before suspension. Unlink + relink of the same server has a new PeerList. */
     fun captureTarget(id: String): () -> Boolean {
@@ -244,13 +213,14 @@ internal class SessionLists(
         val peerSessions = ArrayList<Session>()
         var mergedWorkItems = workItems.items
         val linkedStatus = LinkedHashMap<String, LinkedServerStatus>()
+        val linkedTeam = LinkedHashMap<String, LinkedTeamList>()
         for (peer in peers.values) {
             linkedStatus[peer.serverId] = peer.status
             if (!peer.loaded) continue
-            // Linked peer's own system projects (assistant, quick-chat, task-workspace) stay in its own workbench.
-            val systemIds = peer.projects.filter { it.system != null }.mapTo(HashSet()) { it.id }
-            val keptProjects = if (systemIds.isEmpty()) peer.projects else peer.projects.filterNot { it.id in systemIds }
-            val keptSessions = if (systemIds.isEmpty()) peer.sessions else peer.sessions.filterNot { it.projectId in systemIds }
+            val hiddenProjectIds = peer.hiddenProjectIds()
+            val keptProjects = if (hiddenProjectIds.isEmpty()) peer.projects else peer.projects.filterNot { it.id in hiddenProjectIds }
+            val keptSessions = if (hiddenProjectIds.isEmpty()) peer.sessions else peer.sessions.filterNot { it.projectId in hiddenProjectIds }
+            peer.teamMembers?.let { linkedTeam[peer.serverId] = LinkedTeamList(it, keptProjects, keptSessions) }
             api.locator.locate(keptProjects.map { it.id }, peer.serverId)
             api.locator.locate(keptSessions.map { it.id }, peer.serverId)
             api.locator.locate(keptSessions.mapNotNull { it.origin?.groupId }, peer.serverId)
@@ -286,6 +256,7 @@ internal class SessionLists(
             linkedStatus = linkedStatus,
             objectServers = api.locator.snapshot(),
             localListRevision = localListRevision,
+            linkedTeam = linkedTeam,
         )
     }
 
@@ -306,7 +277,13 @@ internal class SessionLists(
         for ((id, info) in wanted) {
             val existing = peers[id]
             if (existing == null) {
-                val peer = PeerList(id, api.forServer(id), cache?.forPeer(id, retiringCaches[id]))
+                val peer = PeerList(
+                    id, api.forServer(id), cache?.forPeer(id, retiringCaches[id]), scope, background, unauthenticated,
+                    bootstrap = ::startPeerRefresh,
+                    onWorkItems = { publishMerged() },
+                    onFailure = ::peerOffline,
+                    onSessions = ::acceptSessions,
+                )
                 if (!info.online) peer.status = LinkedServerStatus.OFFLINE
                 peers[id] = peer
                 peerSnapshot = peers.toMap()
@@ -382,6 +359,7 @@ internal class SessionLists(
                 val workItemRead = peer.workItems.begin()
                 val projectRead = ++peer.projectReads
                 val projectWritesAtStart = peer.projectWrites
+                val teamWritesAtStart = peer.teamWrites
                 val sessionsAtStart = peer.sessions
                 val (bootstrap, reconciled) = withContext(background) {
                     val result = peer.api.bootstrap()
@@ -401,6 +379,7 @@ internal class SessionLists(
                 }
                 val held = peer.sessions
                 if (freshProjects) peer.projects = bootstrap.projects
+                if (linkedTeamEnabled) peer.acceptTeamBootstrap(teamWritesAtStart, bootstrap.linkedTeamMembers)
                 if (fresh) {
                     peer.sessions = if (held === sessionsAtStart) reconciled else reconcileSessions(held, bootstrap.sessions)
                 }
@@ -457,6 +436,14 @@ internal class SessionLists(
         refreshPeerProjects(peer, data.revision(PROJECTS_PATTERN))
         peer.workItems.changed(data.revision(WORK_ITEMS_PATTERN))
         peer.reads.changed(data.revision(REVISION_PATTERN))
+    }
+
+    fun replaceLinkedTeamMembers(serverId: String, peerIdentity: Any, members: List<LinkedTeamMember>) {
+        if (!linkedTeamEnabled || unauthenticated.value) return
+        val peer = peers[serverId] ?: return
+        if (peer !== peerIdentity || peer.retired) return
+        peer.replaceTeam(members)
+        publishMerged()
     }
 
     private fun refreshPeerProjects(peer: PeerList, revision: Long?) {
@@ -1186,6 +1173,20 @@ internal class SessionLists(
         return result.session
     }
 
+    suspend fun createLinkedMemberSession(serverId: String, memberId: String, projectId: String, clientSessionId: String): Session {
+        val current = captureServer(serverId)
+        requireCurrent(current)
+        if (routingOwner != null) {
+            val session = routingOwner.createLinkedMemberSession(serverId, memberId, projectId, clientSessionId)
+            requireCurrent(current)
+            return session
+        }
+        val peer = peers[serverId] ?: throw CancellationException("Server selection changed")
+        val session = peer.createMemberSession(memberId, projectId, clientSessionId) { current() && !unauthenticated.value }
+        applySession(session, serverId, localChange = true)
+        return session
+    }
+
     private fun foldCreated(result: riffet.shared.NativeSessionCreateResult, target: String?) {
         if (target != null) {
             api.locator.locateOne(result.session.id, target)
@@ -1316,6 +1317,7 @@ internal class SessionLists(
         peers.clear()
         peerSnapshot = emptyMap()
         if (routingOwner == null) api.locator.clear()
+        if (_list.value.linkedStatus.isNotEmpty()) publishMerged()
         prefetchJob?.cancel()
         prefetchJob = null
         knownStates = null

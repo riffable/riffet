@@ -86,19 +86,59 @@ private struct HomePickerLabel: View {
     }
 }
 
-/// The same linked servers are available to new conversations and search.
+/// Sidebar and search include aggregate scopes. Creation always targets one usable server.
 struct ServerPicker: View {
+    enum Mode { case creation, search, sidebar }
     let options: [HomeServerOption]
     let selected: String
-    var includesAll = false
+    @Environment(\.palette) private var palette
+    var mode: Mode = .creation
     var manageLinks: (() -> Void)?
     let choose: (String) -> Void
     @State private var anchor = MenuAnchor()
     @State private var open = false
 
+    private func showMenu() {
+        open = true
+        defer { open = false }
+        anchor.popUp(entries: entries)
+    }
+
+    @ViewBuilder private func sidebarButton(_ current: HomeServerOption?) -> some View {
+        if let current {
+            Button(action: showMenu) {
+                HStack(spacing: Space.xs) {
+                    Image(icon: "externaldrive")
+                        .foregroundStyle(current.online ? palette.fg2 : palette.warning)
+                    Text(verbatim: current.alias.flatMap { $0.isEmpty ? nil : $0 } ?? current.name)
+                        .lineLimit(1)
+                        .allowsTightening(true)
+                        .truncationMode(.middle)
+                        .foregroundStyle(palette.fg2)
+                }
+                .font(RiffetFont.footnote)
+            }
+            .buttonStyle(SolidButtonStyle(kind: .secondary))
+            .controlSize(.small)
+            .clipShape(Capsule())
+        } else {
+            Button(action: showMenu) {
+                Image(icon: selected == "all" ? "globe" : "externaldrive")
+            }
+            .buttonStyle(IconButtonStyle(active: open))
+        }
+    }
+
+    private func key(_ item: HomeServerOption) -> String {
+        mode == .sidebar && item.isSelf ? "local" : item.id
+    }
+
     private var entries: [NativeMenuEntry] {
         var result: [NativeMenuEntry] = []
-        if includesAll {
+        if mode == .sidebar {
+            result.append(.item(String(localized: "本机相关"), checked: selected == "relevant") { choose("relevant") })
+        }
+        if mode != .creation {
             result.append(.item(String(localized: "全部服务器"), checked: selected == "all") { choose("all") })
             result.append(.separator)
         } else {
@@ -107,7 +147,7 @@ struct ServerPicker: View {
         for item in options {
             let status = item.reason.map(MenuItemStatus.unavailable) ?? .available
             result.append(.item(item.name, subtitle: item.subtitle, status: status,
-                                checked: item.id == selected, enabled: item.usable || includesAll) { choose(item.id) })
+                                checked: key(item) == selected, enabled: item.usable || mode != .creation) { choose(key(item)) })
         }
         if let manageLinks {
             result.append(.separator)
@@ -117,22 +157,26 @@ struct ServerPicker: View {
     }
 
     var body: some View {
-        let current = options.first { $0.id == selected }
-        let title = current?.name ?? String(localized: "全部服务器")
+        let current = options.first { key($0) == selected }
+        let title = selected == "relevant" ? String(localized: "本机相关") : current?.name ?? String(localized: "全部服务器")
         let symbol = current?.usable == false ? "exclamationmark.triangle" : current?.isSelf == true ? "laptopcomputer" : "server.rack"
-        if includesAll {
+        if mode == .sidebar {
+            let detail = [title, current?.reason].compactMap { $0 }.joined(separator: " · ")
+            sidebarButton(current)
+                .background(MenuAnchorView(anchor: anchor))
+                .accessibilityLabel("服务器范围")
+                .accessibilityValue(Text(verbatim: detail))
+                .tip(detail)
+                .frame(maxWidth: 128, alignment: .trailing)
+        } else if mode == .search {
             NativeChipMenu(text: title, symbol: symbol) { entries }
         } else {
-            Button {
-                open = true
-                defer { open = false }
-                anchor.popUp(entries: entries)
-            } label: {
+            Button(action: showMenu) {
                 HomePickerLabel(text: title, symbol: symbol)
             }
             .buttonStyle(ChipButtonStyle(active: open, height: Space.xl + Space.xs))
             .background(MenuAnchorView(anchor: anchor))
-            .accessibilityHint(Text(current?.reason ?? ""))
+            .tip(current?.reason ?? "")
         }
     }
 }
@@ -686,7 +730,7 @@ struct HomeDirectoryPicker: View {
     let taskProject: Project?
     let setup: Bool
     let available: Bool
-    @Binding var error: String?
+    @Binding var error: OperationFailure?
     private var targetAPI: RiffetApi? { workbench.host.api?.forServer(serverId: serverId) }
     @State private var isolating = false
     @State private var worktreeSource: Project?
@@ -785,7 +829,7 @@ struct HomeDirectoryPicker: View {
             chooseProject(opened.id)
         } catch is CancellationError {
             return
-        } catch { self.error = error.riffetMessage }
+        } catch { self.error = OperationFailure(error, fallback: String(localized: "无法打开目录")) }
     }
 
     private func openFavorite(_ path: String) {
@@ -807,7 +851,7 @@ struct HomeDirectoryPicker: View {
             chooseProject(created.id)
             error = nil
         } catch {
-            self.error = String(localized: "无法创建 Worktree：\(error.riffetMessage)")
+            self.error = OperationFailure(error, fallback: String(localized: "无法创建 Worktree"))
         }
     }
 

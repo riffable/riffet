@@ -8,11 +8,13 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Url
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -25,7 +27,11 @@ import kotlinx.serialization.json.jsonObject
 import kotlin.coroutines.EmptyCoroutineContext
 import riffet.cache.InMemoryLocalFiles
 import riffet.cache.TimelineCache
+import riffet.contracts.AgentMemberAvatar
+import riffet.contracts.AgentMemberScope
+import riffet.contracts.LINKED_TEAM_FEATURE
 import riffet.contracts.LinkedServerStatus
+import riffet.contracts.LinkedTeamMember
 import riffet.contracts.NativeBackendId
 import riffet.contracts.ServerInfo
 import riffet.contracts.Session
@@ -42,6 +48,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -504,6 +511,109 @@ class LinkedServerRoutingTest {
 
         store.clear()
         http.close()
+    }
+
+    @Test
+    fun linkedRosterKeepsMembersInTheirOwnServerAndDiscardsAnUnlinkedCreation() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+        val stamp = "2026-11-20T00:00:00Z"
+        val createStarted = CompletableDeferred<Unit>()
+        val releaseCreate = CompletableDeferred<Unit>()
+        var createRequests = 0
+        val peer = """{"id":"peer","name":"Peer","online":true,"compatible":true,"inbound":false,"outbound":true}"""
+        val local = """{"id":"member","name":"Entry member","scope":{"kind":"personal"},"projectId":"local","createdAt":"$stamp","updatedAt":"$stamp"}"""
+        val review = """{"id":"review","name":"Review","projectId":"assistant","scope":{"kind":"global"}}"""
+        val member = """{"id":"member","name":"Peer member","projectId":"work","scope":{"kind":"project","projectIds":["work"]},"avatar":{"kind":"image","url":"/api/team/members/member/avatar?v=abcdef012345"}}"""
+        fun project(id: String, extra: String = "") =
+            """{"id":"$id","name":"$id","cwd":"/work/$id","createdAt":"$stamp","updatedAt":"$stamp"$extra}"""
+        fun session(id: String, project: String, memberId: String, extra: String = "") =
+            """{"id":"$id","projectId":"$project","agentMemberId":"$memberId","kind":"native","title":"$id","tags":[],"mode":"agent","state":"idle","createdAt":"$stamp","updatedAt":"$stamp"$extra}"""
+        val http = HttpClient(MockEngine(MockEngineConfig().apply {
+            this.dispatcher = dispatcher
+            addHandler { request ->
+                when (request.method.value to request.url.encodedPath) {
+                    "GET" to "/api/bootstrap" -> respond(
+                        """{"serverId":"entry","servers":[$peer],"projects":[],"sessions":[${session("local-session", "local", "member")}],"terminals":[],"settings":{},"teamMembers":[$local]}""",
+                        headers = headers,
+                    )
+                    "GET" to "/api/servers" -> respond("""{"servers":[]}""", headers = headers)
+                    "GET" to "/api/servers/peer/bootstrap" -> {
+                        assertTrue(LINKED_TEAM_FEATURE in checkNotNull(request.headers[FeaturesHeader]).split(","))
+                        val projects = listOf(
+                            project("work"),
+                            project("assistant", ""","system":"assistant","agentMemberId":"review""""),
+                            project("quick", ""","system":"quick-chat""""),
+                            project("unlisted-assistant", ""","system":"assistant","agentMemberId":"absent""""),
+                        ).joinToString()
+                        val sessions = listOf(
+                            session("peer-work", "work", "member"),
+                            session("peer-guest", "work", "member", ""","origin":{"kind":"link","serverId":"entry"}"""),
+                            session("peer-assistant", "assistant", "review"),
+                            session("quick-session", "quick", "member"),
+                        ).joinToString()
+                        respond("""{"projects":[$projects],"sessions":[$sessions],"terminals":[],"settings":{},"linkedTeamMembers":[$review,$member]}""", headers = headers)
+                    }
+                    "POST" to "/api/servers/peer/sessions" -> {
+                        val id = if (++createRequests == 1) "new" else "late"
+                        assertEquals(
+                            Json.parseToJsonElement("""{"kind":"native","projectId":"work","agentMemberId":"member","clientSessionId":"$id"}"""),
+                            Json.parseToJsonElement(request.body.toByteArray().decodeToString()),
+                        )
+                        if (id == "late") {
+                            createStarted.complete(Unit)
+                            releaseCreate.await()
+                        }
+                        respond(session(id, "work", "member", ""","origin":{"kind":"link","serverId":"entry"}"""), headers = headers)
+                    }
+                    else -> error("Unexpected request ${request.method} ${request.url.encodedPath}")
+                }
+            }
+        })) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://entry.test", config = RiffetClientConfig(features = listOf(LINKED_TEAM_FEATURE)), parseContext = dispatcher)
+            val store = SessionStore(api, CoroutineScope(dispatcher), InMemoryOutboxStore(), background = dispatcher)
+            store.refresh()
+            testScheduler.advanceUntilIdle()
+            val list = store.list.value
+            val oldPeerIdentity = assertNotNull(store.peerListIdentity("peer"))
+            assertEquals(listOf("Entry member"), list.teamMembers.orEmpty().map { it.name })
+            val roster = assertNotNull(list.linkedTeamMembersOf("peer"))
+            assertEquals(listOf("review", "member"), roster.map { it.id })
+            assertNull(roster.last().target)
+            assertEquals(setOf("peer-work", "peer-guest"), list.linkedMemberSessions("peer", "member", false).map { it.id }.toSet())
+            assertEquals("peer-guest", list.linkedMemberRowState("peer", "member", true)?.session?.id)
+            assertEquals(listOf("peer-assistant"), list.linkedMemberSessions("peer", "review", false).map { it.id })
+            assertEquals(setOf("work", "assistant"), list.projects.map { it.id }.toSet())
+            assertEquals("peer", store.serverOf("assistant"))
+            assertEquals("peer", store.serverOf("peer-assistant"))
+            assertNull(store.serverOf("quick-session"))
+            val avatarApi = api.forServer("peer")
+            val avatar = Url(assertNotNull(avatarApi.memberAvatarUrl(roster.last())))
+            assertEquals("/api/servers/peer/team/members/member/avatar", avatar.encodedPath)
+            assertTrue(LINKED_TEAM_FEATURE in checkNotNull(avatar.parameters["features"]).split(","))
+            assertNull(avatarApi.memberAvatarUrl(roster.last().copy(avatar = AgentMemberAvatar("image", url = "/api/files?path=any"))))
+
+            assertFailsWith<CancellationException> { store.createLinkedMemberSession("peer", "member", "assistant", "wrong-project") }
+            assertEquals("new", store.createLinkedMemberSession("peer", "member", "work", "new").id)
+            assertEquals("peer", store.serverOf("new"))
+            assertTrue(store.list.value.linkedMemberSessions("peer", "member", true).any { it.id == "new" })
+            val late = async { store.createLinkedMemberSession("peer", "member", "work", "late") }
+            createStarted.await()
+            store.refreshServers()
+            testScheduler.advanceUntilIdle()
+            releaseCreate.complete(Unit)
+            late.join()
+            assertTrue(late.isCancelled)
+            store.replaceLinkedTeamMembers("peer", oldPeerIdentity, listOf(LinkedTeamMember("member", "Stale", "work", AgentMemberScope("project"))))
+            assertNull(store.list.value.linkedTeamMembersOf("peer"))
+            assertNull(store.serverOf("late"))
+            assertTrue(store.list.value.sessions.none { it.id == "late" })
+            assertEquals(2, createRequests)
+            store.clear()
+        } finally {
+            http.close()
+        }
     }
 
     @Test

@@ -19,6 +19,10 @@ extension Workbench {
 
     /// Opens [destination].
     func show(_ destination: WorkbenchPage) {
+        if let web = SidebarDestination.native(destination).externalPage(in: self) {
+            openSidebarPage(web)
+            return
+        }
         page = destination
     }
 }

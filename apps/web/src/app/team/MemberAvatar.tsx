@@ -11,7 +11,7 @@ import {
 } from '@contracts';
 import { IconBot } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { avatarStylePreviewUrl } from '@/lib/api';
+import { avatarStylePreviewUrl, linkedTeamAvatarUrl } from '@/lib/api';
 import { squareAvatar } from '@/lib/avatar-upload';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -39,7 +39,8 @@ export function avatarInputFromDraft(draft: MemberAvatarDraft): AgentMemberAvata
  * Displays a team member's avatar: uploaded/generated picture, saved emoji, name monogram, or bot mark.
  * `size` is in pixels (matching `OwnerAvatar`).
  */
-export function MemberAvatar({ member, draft, name, size = 20, className }: {
+export function MemberAvatar({ member, serverId, draft, name, size = 20, className }: {
+  serverId?: string;
   member?: Pick<AgentMember, 'id' | 'name' | 'avatar'>;
   draft?: MemberAvatarDraft;
   name?: string;
@@ -58,7 +59,7 @@ export function MemberAvatar({ member, draft, name, size = 20, className }: {
       else emoji = draft.avatar.value;
     }
   } else if (member?.avatar) {
-    if (member.avatar.kind === 'image') imageUrl = member.avatar.url;
+    if (member.avatar.kind === 'image') imageUrl = serverId ? linkedTeamAvatarUrl(member.avatar.url, serverId) : member.avatar.url;
     else emoji = member.avatar.value;
   }
 

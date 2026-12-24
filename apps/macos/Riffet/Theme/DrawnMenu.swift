@@ -254,6 +254,7 @@ private final class MenuRowsView: NSView {
     let rows: [MenuRow]
     let look: MenuLook
     let hasIcons: Bool
+    let hasStatus: Bool
     let trailingWidth: CGFloat
     let contentHeight: CGFloat
     private(set) var scrollY: CGFloat = 0
@@ -294,10 +295,11 @@ private final class MenuRowsView: NSView {
     }
 
     @MainActor
-    init(rows: [MenuRow], look: MenuLook, hasIcons: Bool, trailingWidth: CGFloat, contentHeight: CGFloat, size: CGSize) {
+    init(rows: [MenuRow], look: MenuLook, hasIcons: Bool, hasStatus: Bool, trailingWidth: CGFloat, contentHeight: CGFloat, size: CGSize) {
         self.rows = rows
         self.look = look
         self.hasIcons = hasIcons
+        self.hasStatus = hasStatus
         self.trailingWidth = trailingWidth
         self.contentHeight = contentHeight
         super.init(frame: NSRect(origin: .zero, size: size))
@@ -358,28 +360,34 @@ private final class MenuRowsView: NSView {
             let radius = min(look.rowRadius, r.height / 2)
             NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
         }
-        var left = r.minX + (row.statusColor == nil ? MenuMetric.inset : Space.sm)
+        guard let title = row.titleText else { return }
+        let titleHeight = ceil(title.size().height)
+        let subtitleHeight = row.subtitleText.map { ceil($0.size().height) } ?? 0
+        let gap = row.statusColor != nil && row.subtitleText != nil ? Space.xs : 0
+        let titleMidY = r.midY - (gap + subtitleHeight) / 2
+        // A server menu has one text column, even when Manage Links contributes an icon.
+        let markerX = r.minX + Space.sm + MenuMetric.statusDot / 2
+        let left = hasStatus
+            ? r.minX + Space.sm + MenuMetric.statusDot + Space.sm
+            : r.minX + MenuMetric.inset + (hasIcons ? row.iconSize + MenuMetric.gap : 0)
         if let color = row.statusColor {
             let dot = MenuMetric.statusDot
             color.setFill()
-            NSBezierPath(ovalIn: NSRect(x: left, y: r.midY - dot / 2, width: dot, height: dot)).fill()
-            left += dot + Space.sm
-        } else if hasIcons {
-            if let icon = row.icon {
-                let image = look.tinted(icon, row.enabled ? look.fg3 : look.fg4)
-                let scale = min(row.iconSize / max(image.size.width, 1), row.iconSize / max(image.size.height, 1), 1.2)
-                let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
-                let box = NSRect(x: left + (row.iconSize - size.width) / 2, y: r.midY - size.height / 2, width: size.width, height: size.height)
-                image.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            }
-            left += row.iconSize + MenuMetric.gap
+            NSBezierPath(ovalIn: NSRect(x: markerX - dot / 2, y: titleMidY - dot / 2, width: dot, height: dot)).fill()
+        } else if let icon = row.icon {
+            let image = look.tinted(icon, row.enabled ? look.fg3 : look.fg4)
+            let scale = min(row.iconSize / max(image.size.width, 1), row.iconSize / max(image.size.height, 1), 1.2)
+            let size = NSSize(width: image.size.width * scale, height: image.size.height * scale)
+            let centerX = hasStatus ? markerX : r.minX + MenuMetric.inset + row.iconSize / 2
+            let box = NSRect(x: centerX - size.width / 2, y: r.midY - size.height / 2, width: size.width, height: size.height)
+            image.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
         var right = r.maxX - MenuMetric.inset
         if trailingWidth > 0 {
             if row.hasSubmenu {
                 drawSymbol("chevron.right", weight: .semibold, size: 11, color: look.fg3, rightEdge: right, midY: r.midY)
             } else if row.checked {
-                drawSymbol("checkmark", weight: row.statusColor == nil ? .semibold : .regular, size: 12, color: row.enabled ? look.fg : look.fg4, rightEdge: right, midY: r.midY)
+                drawSymbol("checkmark", weight: hasStatus ? .regular : .semibold, size: 12, color: row.enabled ? look.fg : look.fg4, rightEdge: right, midY: r.midY)
             } else if let key = row.keyText {
                 let size = key.size()
                 key.draw(at: NSPoint(x: right - ceil(size.width), y: r.midY - size.height / 2))
@@ -393,17 +401,11 @@ private final class MenuRowsView: NSView {
                         options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             right -= width + Space.sm
         }
-        guard let title = row.titleText else { return }
-        let width = max(0, right - left)
-        let titleHeight = ceil(title.size().height)
+        let titleRect = NSRect(x: left, y: titleMidY - titleHeight / 2, width: max(0, right - left), height: titleHeight)
+        title.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         if let subtitle = row.subtitleText {
-            let subtitleHeight = ceil(subtitle.size().height)
-            let gap = row.statusColor == nil ? 0 : Space.xs
-            let top = r.midY - (titleHeight + gap + subtitleHeight) / 2
-            title.draw(with: NSRect(x: left, y: top, width: width, height: titleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            subtitle.draw(with: NSRect(x: left, y: top + titleHeight + gap, width: width, height: subtitleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        } else {
-            title.draw(with: NSRect(x: left, y: r.midY - titleHeight / 2, width: width, height: titleHeight), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            let subtitleRect = NSRect(x: left, y: titleRect.maxY + gap, width: titleRect.width, height: subtitleHeight)
+            subtitle.draw(with: subtitleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         }
     }
 
@@ -527,7 +529,7 @@ private final class MenuLevel {
         let container = NSView(frame: NSRect(origin: .zero, size: panel.frame.size))
         let card = MenuCardView(look: look, size: size)
         card.frame.origin = NSPoint(x: margin, y: margin)
-        let list = MenuRowsView(rows: rows, look: look, hasIcons: hasIcons, trailingWidth: trailing, contentHeight: contentHeight, size: size)
+        let list = MenuRowsView(rows: rows, look: look, hasIcons: hasIcons, hasStatus: hasStatus, trailingWidth: trailing, contentHeight: contentHeight, size: size)
         card.addSubview(list)
         container.addSubview(card)
         panel.contentView = container

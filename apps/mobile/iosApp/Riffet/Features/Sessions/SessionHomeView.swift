@@ -128,15 +128,12 @@ struct SessionHomeView: View {
         var waiting = 0
         var failed = 0
         for session in list.sessions where !isTeamSession(session, memberProjects) {
+            guard activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list) else { continue }
             if !unlisted.contains(session.id) {
                 tags.formUnion(session.tags)
-                if session.state == .failed, needsAttention(session),
-                   activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list) {
-                    failed += 1
-                }
+                if session.state == .failed, needsAttention(session) { failed += 1 }
             }
-            guard !useProjection, session.state.isActive, session.archivedAt == nil,
-                  activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list) else { continue }
+            guard !useProjection, session.state.isActive, session.archivedAt == nil else { continue }
             running += 1
             if session.state == .waiting { waiting += 1 }
         }
@@ -215,7 +212,7 @@ struct SessionHomeView: View {
             let owner = activeProjectMap[session.projectId]
             let matchesScope = scope == nil || owner?.id == scope || session.projectId == scope ||
                 (projectlessScope && owner?.system == "task-workspace") || (session.projectId == chats && filter == .quickChat)
-            guard (session.id == openSessionID || activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list)),
+            guard ((activeScope == .relevant && session.id == openSessionID) || activeScope == .all || HomeServersKt.inServerScope(session: session, scope: activeScope, peerId: activePeer, list: list)),
                   (session.projectId == chats ? withChats : filter != .quickChat),
                   (session.archivedAt != nil || liveProjectMap[session.projectId] == nil) == (filter == .archived), matchesScope,
                   filter != .running || session.state.isActive,
@@ -247,7 +244,7 @@ struct SessionHomeView: View {
         let key: [AnyHashable] = [HeldIdentity(list),"\(activeScope)", activePeer, openSessionID, scope]
         if scopeCache.key == key { return scopeCache.entries }
         let scoped = listedSessions(list.sessions).filter {
-            $0.id == openSessionID || activeScope == .all ||
+            (activeScope == .relevant && $0.id == openSessionID) || activeScope == .all ||
                 HomeServersKt.inServerScope(session: $0, scope: activeScope, peerId: activePeer, list: list)
         }
         let groups = SidebarModelKt.visibleGroups(projects: list.projects, sessions: scoped, query: "", showArchived: false)
@@ -317,7 +314,7 @@ struct SessionHomeView: View {
         let stats = homeStats
         hasher.combine(stats.runningCount)
         hasher.combine(stats.waitingCount)
-        hasher.combine(workbench.plugins.waitingApprovals)
+        hasher.combine(scopedApprovals.count)
         hasher.combine(palette.id)
         hasher.combine(colorScheme)
         return hasher.finalize()
@@ -425,13 +422,18 @@ struct SessionHomeView: View {
         let total: Int
         switch filter {
         case .running: total = stats.runningCount
-        case .waiting: total = stats.waitingCount + workbench.plugins.waitingApprovals
+        case .waiting: total = stats.waitingCount + scopedApprovals.count
         default: return filter.title
         }
         return total > 0 ? "\(filter.title) \(total)" : filter.title
     }
+    private var scopedApprovals: [ServerApproval] {
+        let target: String? = effectiveServerScope == .local ? "" : effectiveServerPeerID
+        return workbench.plugins.listedApprovals(query: trimmedQuery, shown: scope == nil && tag == nil)
+            .filter { target == nil || $0.serverId == target }
+    }
     private var shownApprovals: [ServerApproval] {
-        workbench.plugins.listedApprovals(query: trimmedQuery, shown: (filter == .all || filter == .waiting) && scope == nil && tag == nil)
+        filter == .all || filter == .waiting ? scopedApprovals : []
     }
     private var serverScopeSymbol: String {
         switch effectiveServerScope {

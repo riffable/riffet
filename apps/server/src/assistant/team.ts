@@ -24,6 +24,7 @@ import {
   type AssistantFile,
   type AssistantInstructions,
   type AssistantMemory,
+  type LinkedTeamMember,
   type NativeBackendId,
   type OwnerAvatarGenerateRequest,
   type OwnerAvatarType,
@@ -374,6 +375,19 @@ export class AgentTeamService {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
       return a.createdAt.localeCompare(b.createdAt);
     });
+  }
+
+  linkedMembers(order: readonly string[] = []): LinkedTeamMember[] {
+    const ranks = new Map(order.map((id, index) => [id, index]));
+    return this.list()
+      .sort((a, b) => (ranks.get(a.id) ?? order.length) - (ranks.get(b.id) ?? order.length))
+      .map(({ id, name, projectId, scope, avatar }) => ({
+        id, name, projectId,
+        scope: { kind: scope.kind, ...(scope.projectIds ? { projectIds: scope.projectIds } : {}) },
+        ...(avatar?.kind === 'emoji' ? { avatar: { kind: 'emoji', value: avatar.value } }
+          : avatar?.kind === 'image' && avatar.url.startsWith(`/api/team/members/${encodeURIComponent(id)}/avatar?v=`)
+            ? { avatar: { kind: 'image', url: avatar.url } } : {}),
+      }));
   }
 
   find(id: string): AgentMember | undefined {

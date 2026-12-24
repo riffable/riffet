@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconCheck, IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconGitBranch, IconHistory, IconLaptop, IconLink, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
-import { isModelChatBackendId, AGENT_CALL_TOOL_GROUP, CODE_HOSTING_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
+import { IconChevronRight, IconColumns2, IconFolderClosed, IconFolderPlus, IconGitBranch, IconHistory, IconLaptop, IconServer, IconSettings2, IconSquareTerminal, IconTerminal } from '@/components/icons';
+import { isModelChatBackendId, AGENT_CALL_TOOL_GROUP, CODE_HOSTING_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, defaultBackendMode, defaultBackendPermission, MODEL_CHAT_DEFAULT_CONFIG, SESSION_MESSAGE_TOOL_GROUP, PREWARM_BUDGET, type AgentMember, type LinkedTeamMember, type AppSettings, type Attachment, type AttemptGroup, type ModelChatConfig, type ModelChatConfigPatch, type ModelChatEffort, type ModelChatPinnedDoc, type ModelInfo, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendProfile, type Session, type ToolGroupId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { LiveBrandMark } from '@/components/BrandMark';
 import { RunnerGame } from '@/components/runner/RunnerGame';
@@ -9,12 +9,12 @@ import { closeRunner, useRunnerOpen } from '@/components/runner/store';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { FeedbackNotices, type FeedbackMessage } from '@/components/ui/feedback-notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { api, nativeOutboxFailure, type NativeSessionCreateInput, type ProjectRecord, type PromptContextReference } from '@/lib/api';
-import { serverOfObject } from '@/lib/server-routing';
+import { linkedReferenceSupport, serverOfObject } from '@/lib/server-routing';
 import { catalogEntry, catalogParams, catalogSelection, parseSelection, pickedSelection } from '@/lib/models';
 import { backendSelection, launchSelection, sessionBackend, useBackendLabel } from '@/lib/backends';
 import { LEGACY_DEFAULT_BACKEND_ID } from '@/lib/legacy-identity';
@@ -51,7 +51,8 @@ import { AssistantSetup } from './work-items/AssistantSetup';
 import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionsList } from './team/MemberSessionsList';
 import type { MemberConfigTab } from './team/MemberConfigDialog';
-import { formatServerPlatform, type HomeServerOption } from './useServerLabel';
+import { ServerMenuItems } from './ServerMenu';
+import { type HomeServerOption } from './useServerLabel';
 import { collectNonDefaultChips, inferModelProtocol } from './model-chat/tree';
 
 export interface ProfileCatalog extends Pick<NativeBackendCatalogEntry, 'models' | 'available' | 'reason'> { profile: NativeBackendProfile }
@@ -93,6 +94,7 @@ export interface NewSessionComposerProps {
   project?: ProjectRecord;
   /** Standing team member whose home composer is open (docs/TEAM.md). */
   member?: AgentMember;
+  onLinkedMember?: (server: string, member: LinkedTeamMember, history?: Session[], project?: string) => void;
   onNewMemberSession?: (member: AgentMember) => void;
   onOpenMemberConfig?: (tab?: MemberConfigTab) => void;
   referenceProjectId?: string;
@@ -175,7 +177,7 @@ interface Props extends NewSessionComposerProps {
 /**
  * The directory, agent, model and first message of a new conversation: the project page's hero.
  */
-export function NewSessionComposer({ project, member, onNewMemberSession, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
+export function NewSessionComposer({ project, member, onLinkedMember, onNewMemberSession, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
   const quickChat = isModelChatBackendId(backendId);
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
@@ -227,6 +229,7 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
     rememberToolGroups(next, pickScope);
   }, [member, memberToolGroupsKey, pickScope]);
   const activeServerId = serverId ?? (project && !project.system ? (serverOfObject(project.id) ?? '') : '');
+  const referencesEnabled = useLists(() => activeServerId ? linkedReferenceSupport(activeServerId) : sessionReferences);
   const activeServer = serverOptions?.find((item) => item.id === activeServerId) ?? serverOptions?.[0];
   const { phones } = useControllablePhones(member ? toolGroups : NO_TOOL_GROUPS);
   const pluginTools = usePluginToolGroups(member ? toolGroups : NO_TOOL_GROUPS);
@@ -243,8 +246,20 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
   const toolsOffered = callsOffered || (!quickChat && offersRiffetTools(capabilities) && (phones.length > 0 || pluginTools.available.length > 0 || linkedServerTools.offered));
   const teamMembers = useLists((state) => state.teamMembers);
   // The same destination as the sidebar +. Each member owns its directory, draft and launch settings.
+  const linkedMembers = useLists(state => state.linkedTeams[activeServerId]);
   const memberChoices = useMemo(() => {
-    if (!onNewMemberSession || activeServerId || assistant || quickChat) return undefined;
+    if (!onNewMemberSession || assistant || quickChat) return undefined;
+    if (activeServerId) {
+      if (!linkedMembers?.length || !onLinkedMember) return undefined;
+      return {
+        label: t`团队`,
+        options: linkedMembers.map(item => ({ id: item.id, label: item.name, icon: <MemberAvatar member={item} serverId={activeServerId} size={16} /> })),
+        onChange: (id: string) => {
+          const target = linkedMembers.find(item => item.id === id);
+          if (target) onLinkedMember(activeServerId, target, [], project?.id);
+        },
+      };
+    }
     const members = sortTeamMembers(teamMembers, settings.teamMemberOrder);
     if (!members.length) return undefined;
     return {
@@ -255,9 +270,9 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
         if (target) onNewMemberSession(target);
       },
     };
-  }, [activeServerId, assistant, quickChat, teamMembers, settings.teamMemberOrder, onNewMemberSession, t]);
+  }, [activeServerId, assistant, quickChat, teamMembers, settings.teamMemberOrder, onNewMemberSession, linkedMembers, onLinkedMember, project?.id, t]);
   const agentMentions = useMemo<AgentMentionSource | undefined>(
-    () => callsOffered ? { projectId: project?.id ?? '', serverId: activeServerId, backends, members: teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
+    () => callsOffered ? { projectId: project?.id ?? '', serverId: activeServerId, backends, members: activeServerId ? [] : teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
     [callsOffered, project?.id, activeServerId, backends, teamMembers, member],
   );
   const [selection, setSelection] = useState(defaultModel);
@@ -298,7 +313,7 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
   const extensionPick = extensionToggles && project ? { backendId, ...(activeProfileId ? { profileId: activeProfileId } : {}), projectId: project.id, toggles: extensionToggles, off: extensionsOff, onChange: (next: string[]) => setExtensionsOffPick({ scope: extensionScope, off: next }) } : undefined;
   const extensionsOffered = useExtensionsOffered(extensionPick);
   const { nav, ui } = useStores();
-  const draftKey = creationDraftKey(member?.id);
+  const draftKey = creationDraftKey(member?.id, activeServerId);
   // After unmount, late receipts update the stored draft. Drop the live copy so stale references cannot return.
   useEffect(() => {
     if (member?.id) return () => ui.clearReferencesFor(draftKey);
@@ -569,7 +584,7 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
     return onCreate(input).then(created => { if (!created) claims.handedOff = undefined; return created; }, (error: unknown) => { claims.handedOff = undefined; throw error; });
   };
 
-  const hasServerPill = Boolean(serverOptions && serverOptions.length > 0);
+  const hasServerPill = Boolean(serverOptions?.length);
   const [directoryMenuOpen, setDirectoryMenuOpen] = useState(false);
   const scopedDirectories = useMemo(
     () => hasServerPill ? directories.filter((item) => (serverOfObject(item.id) ?? '') === activeServerId) : directories,
@@ -582,8 +597,8 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
   if (backendIssue) creationNotices.push({ id: `backend:${backendIssue}`, text: backendIssue, tone: 'danger' });
   if (selectionHeld) creationNotices.push({ id: 'selection', text: t`模型选择已保留，目录恢复前暂不能发送。`, tone: 'neutral' });
   if (needsRemoteDirectory) creationNotices.push({ id: 'remote-directory', text: t`先在 ${activeServer?.name ?? ''} 选择一个目录`, tone: 'neutral' });
-  const localCreations = useMemo(() => pendingCreations?.filter(body => body.projectId === project?.id && body.agentMemberId === member?.id),
-    [pendingCreations, project?.id, member?.id]);
+  const localCreations = useMemo(() => pendingCreations?.filter(body => body.projectId === project?.id && body.agentMemberId === member?.id && (body.targetServerId ?? activeServerId) === activeServerId),
+    [pendingCreations, project?.id, member?.id, activeServerId]);
 
   return (
     <div className="relative flex flex-col">
@@ -601,27 +616,7 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-[min(19rem,calc(100vw-1.5rem))]">
             <DropdownMenuLabel>{t`在哪台服务器新建？`}</DropdownMenuLabel>
-            {serverOptions.map((item) => {
-              const subtitle = item.note || [item.alias && item.alias !== item.name ? item.alias : '', formatServerPlatform(item.platform)].filter(Boolean).join(' · ');
-              return (
-                <DropdownMenuItem key={item.id || 'self'} disabled={!item.usable} onSelect={() => onSelectServer?.(item.id)}>
-                  <StatusDot tone={item.usable ? 'success' : 'idle'} className="shrink-0" />
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate">{item.name}</span>
-                    {!item.reason && subtitle && <span className="truncate text-2xs text-fg-4">{subtitle}</span>}
-                  </span>
-                  {item.reason && <span className="shrink-0 text-2xs text-fg-3">{item.reason}</span>}
-                  <span className="grid size-4 shrink-0 place-items-center">{item.id === activeServerId && <IconCheck className="size-4 text-fg" />}</span>
-                </DropdownMenuItem>
-              );
-            })}
-            {onOpenLinksSettings && <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={onOpenLinksSettings}>
-                <IconLink className="size-4 text-fg-3" />
-                <span>{t`管理互联…`}</span>
-              </DropdownMenuItem>
-            </>}
+            <ServerMenuItems serverOptions={serverOptions} activeServerId={activeServerId} onSelectServer={onSelectServer} onOpenLinksSettings={onOpenLinksSettings} />
           </DropdownMenuContent>
         </DropdownMenu>}
         {!quickChat && !assistant && (needsRemoteDirectory ? (
@@ -675,7 +670,7 @@ export function NewSessionComposer({ project, member, onNewMemberSession, refere
         inlineSkills={!quickChat && (slash.catalog?.inlineSkills ?? capabilities?.inlineSkills)}
         onSlashMenuOpen={quickChat ? undefined : slash.refresh}
         fileMentions={!quickChat && Boolean(project) && !isAssistantProject(project)}
-        sessionMentions={!quickChat && sessionReferences && capabilities?.supportsSessionReferences === true}
+        sessionMentions={!quickChat && referencesEnabled && capabilities?.supportsSessionReferences === true}
         agentMentions={agentMentions}
         collaboration={project && !project.system && !member && agentMentions && onOpenReferenceSession ? {
           main: { backendId, backendProfileId: activeProfileId, model: submitSelection || undefined },

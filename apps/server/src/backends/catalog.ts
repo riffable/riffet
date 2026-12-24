@@ -401,6 +401,14 @@ export class BackendCatalog {
     return this.driverCapabilities(driver, profile, profile, options);
   }
 
+  async assertProfileAvailable(backendId: NativeBackendId, profile: NativeBackendProfileConfig, capabilities: NativeBackendCapabilities): Promise<void> {
+    const driver = this.registry.require(backendId);
+    const { result } = await this.backendAvailability(driver, profile);
+    if (!result.available || await this.terminalHostIssue(driver, capabilities, result.cliMissing)) {
+      throw new AppError('NATIVE_BACKEND_UNAVAILABLE', 'The member’s Agent is unavailable on this server', 409);
+    }
+  }
+
   normalizeModel(backendId: NativeBackendId, profileId: string | undefined, model: string): string {
     const driver = this.registry.require(backendId);
     const profile = this.validateProfile(backendId, profileId);

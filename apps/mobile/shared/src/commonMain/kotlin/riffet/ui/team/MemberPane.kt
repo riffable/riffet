@@ -154,8 +154,8 @@ internal fun MemberPaneSessions(entries: MemberPaneEntries, store: SessionStore)
     val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val now = platformNowMillis()
     var allOpen by remember(member.id) { mutableStateOf(false) }
-    val sessions = remember(member, list.sessions) {
-        memberSessions(member, list.sessions)
+    val sessions = remember(member, list.sessions, list.objectServers) {
+        memberSessions(member, list)
     }
     if (sessions.isEmpty()) return
     val running = sessions.count(::sessionRunning)
@@ -267,7 +267,7 @@ private fun MemberFootnote(entries: MemberPaneEntries, store: SessionStore) {
     val list by store.list.collectAsState() // compose-pitfalls: allow mounted only inside open member detail pane
     val now = platformNowMillis()
     val member = entries.member
-    val latest = remember(member, list.sessions) { memberSessions(member, list.sessions).maxOfOrNull { activityAt(it) } }
+    val latest = remember(member, list.sessions, list.objectServers) { memberSessions(member, list).maxOfOrNull { activityAt(it) } }
     val created = relativeTimeAgo(member.createdAt, now) ?: return
     val active = relativeTimeAgo(latest, now)
     PaneFootnote(if (active != null) stringResource(Res.string.details_created_active, created, active) else stringResource(Res.string.details_created, created))

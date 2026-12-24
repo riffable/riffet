@@ -162,8 +162,8 @@ internal fun Workbench(
     // Standing team members (docs/TEAM.md): 团队 shows the active member, or an empty state until one is created.
     val team = list.teamMembers
     val teamPage = navigation.teamPage
-    val sessionMember = remember(session?.id, session?.agentMemberId, list.projects, team) {
-        if (session != null && team != null) memberOf(session, list.projects, team) else null
+    val sessionMember = remember(session?.id, session?.agentMemberId, list.projects, team, list.objectServers) {
+        session?.let { memberOf(it, list) }
     }
     // The member the 团队 tab rests on (mobile.md §9.12): the one last opened on this device, else the first in order.
     var teamMemberId by remember(preferences) { mutableStateOf(preferences.string(PreferenceKeys.TEAM_MEMBER)) }
@@ -187,7 +187,7 @@ internal fun Workbench(
                 if (listed != null) listed.takeIf { it.archivedAt == null }
                 else state.started?.takeIf { it.id == id && it.archivedAt == null }
             }
-            picked ?: memberSessions(member, prepared.list.sessions).firstOrNull()
+            picked ?: memberSessions(member, prepared.list).firstOrNull()
         }
     }
     val switchTeam: (AgentMember, Boolean) -> Unit = { member, newTopic ->

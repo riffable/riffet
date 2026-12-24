@@ -61,27 +61,30 @@ class ListsFeed(
                 }
             }
         }
+        val peerIdentities = mutableMapOf<String, Any>()
         val peerWatcher = launch {
             store.list
                 .map { state ->
                     state.servers
                         .filter { it.self != true && it.outbound && it.compatible }
-                        .map { it.id }
-                        .toSet()
+                        .mapNotNull { server -> store.peerListIdentity(server.id)?.let { server.id to it } }
+                        .toMap()
                 }
                 .distinctUntilChanged()
-                .collect { peerIds ->
+                .collect { peers ->
                     for (id in peerJobs.keys.toList()) {
-                        if (id !in peerIds) {
+                        if (peers[id] !== peerIdentities[id]) {
                             peerJobs.remove(id)?.cancel()
+                            peerIdentities.remove(id)
                             peerSessions.remove(id)
                             peerPending.remove(id)
                             onPeerRemoved(id)
                         }
                     }
-                    for (id in peerIds) {
+                    for ((id, identity) in peers) {
                         if (id !in peerJobs) {
-                            peerJobs[id] = launch { runPeer(id) }
+                            peerIdentities[id] = identity
+                            peerJobs[id] = launch { runPeer(id, identity) }
                         }
                     }
                 }
@@ -91,6 +94,7 @@ class ListsFeed(
                 when (event) {
                     is ListsStreamEvent.Changed -> changed(event.data)
                     is ListsStreamEvent.Team -> store.replaceTeamMembers(event.members)
+                    is ListsStreamEvent.LinkedTeam -> Unit
                     is ListsStreamEvent.Servers -> store.refreshServers()
                     is ListsStreamEvent.Workflows -> onWorkflowEvent(event.event)
                     is ListsStreamEvent.AgentCalls -> onAgentCalls(event.callerSessionId)
@@ -119,13 +123,15 @@ class ListsFeed(
         }
     }
 
-    private suspend fun runPeer(serverId: String) {
+    private suspend fun runPeer(serverId: String, identity: Any) {
         val peerStream = api.forServer(serverId).listsStream()
         peerSessions[serverId] = peerStream
         try {
             peerStream.events.collect { event ->
+                if (store.peerListIdentity(serverId) !== identity) return@collect
                 when (event) {
                     is ListsStreamEvent.Changed -> peerChanged(serverId, event.data)
+                    is ListsStreamEvent.LinkedTeam -> store.replaceLinkedTeamMembers(serverId, identity, event.members)
                     is ListsStreamEvent.Plugin -> onPluginEvent(serverId, event)
                     is ListsStreamEvent.Workflows -> onWorkflowEvent(event.event)
                     is ListsStreamEvent.AgentCalls -> onAgentCalls(event.callerSessionId)
@@ -133,8 +139,10 @@ class ListsFeed(
                 }
             }
         } finally {
-            if (peerSessions[serverId] === peerStream) peerSessions.remove(serverId)
-            peerPending.remove(serverId)
+            if (peerSessions[serverId] === peerStream) {
+                peerSessions.remove(serverId)
+                peerPending.remove(serverId)
+            }
         }
     }
 

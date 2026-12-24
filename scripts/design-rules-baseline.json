@@ -103,7 +103,7 @@
     "apps/macos/Riffet/Features/ExternalImport/ExternalImportDialog.swift": 15,
     "apps/macos/Riffet/Features/ExternalImport/TerminalHoldBar.swift": 6,
     "apps/macos/Riffet/Features/Favorites/FolderFavorites.swift": 4,
-    "apps/macos/Riffet/Features/Home/HomeView.swift": 6,
+    "apps/macos/Riffet/Features/Home/HomeView.swift": 5,
     "apps/macos/Riffet/Features/Inspector/ChangesPanel.swift": 18,
     "apps/macos/Riffet/Features/Inspector/FileNavigation.swift": 7,
     "apps/macos/Riffet/Features/Inspector/FilePreviewSupport.swift": 1,

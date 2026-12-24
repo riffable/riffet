@@ -10645,5 +10645,65 @@
   },
   "DeviceAdbGrant#$.restrictedSettings=unsupported": {
     "restrictedSettings": "unsupported"
+  },
+  "LinkedTeamMember": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "global",
+      "projectIds": [
+        "text"
+      ]
+    },
+    "avatar": {
+      "kind": "emoji",
+      "value": "text"
+    }
+  },
+  "LinkedTeamMember#$.scope.kind=personal": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "personal",
+      "projectIds": [
+        "text"
+      ]
+    },
+    "avatar": {
+      "kind": "emoji",
+      "value": "text"
+    }
+  },
+  "LinkedTeamMember#$.scope.kind=project": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "project",
+      "projectIds": [
+        "text"
+      ]
+    },
+    "avatar": {
+      "kind": "emoji",
+      "value": "text"
+    }
+  },
+  "LinkedTeamMember#$.avatar=branch1": {
+    "id": "text",
+    "name": "text",
+    "projectId": "text",
+    "scope": {
+      "kind": "global",
+      "projectIds": [
+        "text"
+      ]
+    },
+    "avatar": {
+      "kind": "image",
+      "url": "text"
+    }
   }
 }

@@ -64,6 +64,10 @@ final class WorkbenchSidebar {
         return workbench.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
     }
     var hasLinkedServers: Bool { !peerServers.isEmpty }
+    var scopeOptions: [HomeServerOption] {
+        let peers = Set(peerServers.map(\.id))
+        return workbench?.serverOptions.filter { $0.isSelf || peers.contains($0.id) } ?? []
+    }
     /// Active server scope: `"relevant"` (default, entry + remote started here), `"all"`, `"local"`, or a peer's `id`.
     var serverFilter: String {
         get {
@@ -81,6 +85,15 @@ final class WorkbenchSidebar {
         }
     }
     var serverFiltered: Bool { hasLinkedServers && serverFilter != "relevant" }
+    /// nil for a mixed list, "" for the entry, otherwise the single selected peer.
+    var scopedServerId: String? {
+        switch scopeSpec(for: serverFilter) {
+        case (.local, _): ""
+        case let (.peer, id): id
+        default: nil
+        }
+    }
+    var includesEntry: Bool { scopedServerId?.isEmpty ?? true }
     /// Inline sidebar filter bar state, kept separate from the ⌘K palette's `query`.
     var inlineFilterOpen = false
     /// Projects the reader collapsed despite `forceOpen` during the current inline filter query.
@@ -96,7 +109,10 @@ final class WorkbenchSidebar {
         }
     }
     var inlineNeedle: String { inlineQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
-    var hasActiveFilters: Bool { serverFiltered || activeOnly || unreadOnly || showArchived || !tag.isEmpty }
+    var hasListFilters: Bool { activeOnly || unreadOnly || showArchived || !tag.isEmpty }
+    var hasActiveFilters: Bool { serverFiltered || hasListFilters }
+    /// The directory sheet also serves New Session when the chosen server has no projects yet.
+    var browsingServer: String?
     var query = "" {
         didSet { if query != oldValue { clearMessageHits() } }
     }
@@ -230,7 +246,7 @@ final class WorkbenchSidebar {
     /// Call visibility, server scope and the unread/active filters depend on the currently open conversation.
     func openSessionChanged(previous: Session? = nil) {
         let outOfScopeChange: Bool = {
-            guard let list, list.hasObjectServers(), serverFilter != "all" else { return false }
+            guard let list, list.hasObjectServers(), serverFilter == "relevant" else { return false }
             let (scope, peerId) = scopeSpec(for: serverFilter)
             if let previous, !HomeServersKt.inServerScope(session: previous, scope: scope, peerId: peerId, list: list) { return true }
             if let current = workbench?.selected, !HomeServersKt.inServerScope(session: current, scope: scope, peerId: peerId, list: list) { return true }
@@ -353,7 +369,7 @@ final class WorkbenchSidebar {
                 && $0.agentMemberId == nil
                 && !assistantProjects.contains(nativeString($0.projectId))
                 && !unlisted.contains($0.id)
-                && ($0.id == open || input.activeFilter == "all" || HomeServersKt.inServerScope(session: $0, scope: input.scope, peerId: input.peerId, list: list))
+                && ((input.activeFilter == "relevant" && $0.id == open) || input.activeFilter == "all" || HomeServersKt.inServerScope(session: $0, scope: input.scope, peerId: input.peerId, list: list))
         }
         let tags = Set(listed.lazy.filter { $0.archivedAt == nil }.flatMap(\.tags)).sorted()
         let sessions = listed.filter {
@@ -447,6 +463,7 @@ final class WorkbenchSidebar {
                 return
             }
             if id.hasPrefix("member:") {
+                guard self.includesEntry else { return }
                 if let member = workbench.teamMembers?.first(where: { $0.id == String(id.dropFirst(7)) }) { workbench.openMember(member) }
             } else {
                 workbench.open(sessionId: id)

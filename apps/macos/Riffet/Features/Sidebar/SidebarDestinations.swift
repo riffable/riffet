@@ -33,6 +33,19 @@ enum SidebarDestination: Hashable {
         }
     }
 
+    @MainActor func externalPage(in workbench: Workbench) -> WebPage? {
+        if workbench.sidebar.includesEntry { return webPage }
+        guard case let .native(page) = self else { return webPage }
+        switch page {
+        case .tasks: return .automations
+        case .plugins: return .plugins()
+        case .extensions: return .extensions
+        case .stats: return .stats
+        case .marks: return .marks
+        case .activity, .assistant: return nil
+        }
+    }
+
     var webPage: WebPage? {
         switch self {
         case .native: nil
@@ -79,10 +92,15 @@ struct SidebarDestinations {
 }
 
 extension Workbench {
+    func openSidebarPage(_ page: WebPage) {
+        if let peer = sidebar.scopedServerId, !peer.isEmpty { WebHandoff.open(page, on: peer, in: self) }
+        else { WebHandoff.open(page, in: self) }
+    }
+
     func shows(_ page: WorkbenchPage) -> Bool { self.page == page }
 
     func sidebarDestinations(pending: [String]? = nil) -> SidebarDestinations {
-        SidebarDestinations(saved: pending ?? settings?.sidebarPinned, web: WebHandoff.isAvailable(self), board: hasTaskBoard)
+        SidebarDestinations(saved: pending ?? settings?.sidebarPinned, web: WebHandoff.isAvailable(self), board: hasTaskBoard || !sidebar.includesEntry)
     }
 
     /// The 更多 row's menu: the unpinned pages, then 自定义侧栏. The chosen action runs after the menu closes.
@@ -93,11 +111,11 @@ extension Workbench {
         for destination in sidebarDestinations().more {
             let item = MenuAction.item(destination.title, symbol: destination.symbol) {
                 chosen = {
-                    if case let .native(page) = destination { self.show(page) }
-                    else if let web = destination.webPage { WebHandoff.open(web, in: self) }
+                    if let web = destination.externalPage(in: self) { self.openSidebarPage(web) }
+                    else if case let .native(page) = destination { self.show(page) }
                 }
             }
-            if case let .native(page) = destination { item.state = shows(page) ? .on : .off }
+            if destination.externalPage(in: self) == nil, case let .native(page) = destination { item.state = shows(page) ? .on : .off }
             menu.addItem(item)
         }
         if menu.numberOfItems > 0 { menu.addItem(.separator()) }

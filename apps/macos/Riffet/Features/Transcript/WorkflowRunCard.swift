@@ -10,7 +10,6 @@ final class WorkflowSessionController {
     private(set) var draft: WorkflowDraftSummary?
     @ObservationIgnored private var revision = 0
     private(set) var busyRunIds: Set<String> = []
-    private(set) var error: String?
     private(set) var activeSessionId: String?
     var decisionNotes: [String: String] = [:]
     var showingWorkflows = false
@@ -28,7 +27,6 @@ final class WorkflowSessionController {
             stop()
             runs = []
             draft = nil
-            error = nil
             decisionNotes = [:]
             return
         }
@@ -37,7 +35,6 @@ final class WorkflowSessionController {
         activeSessionId = sessionId
         draft = nil
         runs = []
-        error = nil
         decisionNotes = [:]
 
         pollTask = Task { [weak self] in
@@ -81,21 +78,21 @@ final class WorkflowSessionController {
         draft = response.draft
     }
 
-    func perform(_ action: WorkflowAction, on run: WorkflowRun, api: RiffetApi?) async {
-        guard let api, let owner = activeSessionId, !busyRunIds.contains(run.id) else { return }
+    func perform(_ action: WorkflowAction, on run: WorkflowRun, api: RiffetApi?) async -> OperationFailure? {
+        guard let api, let owner = activeSessionId, !busyRunIds.contains(run.id) else { return nil }
         busyRunIds.insert(run.id)
-        error = nil
         defer { busyRunIds.remove(run.id) }
         do {
             let updated = try await api.workflowAction(projectId: run.projectId, runId: run.id, action: action)
-            guard activeSessionId == owner else { return }
+            guard activeSessionId == owner else { return nil }
             revision += 1
             if let idx = runs.firstIndex(where: { $0.id == updated.id }) {
                 runs[idx] = updated
             }
+            return nil
         } catch {
-            guard activeSessionId == owner else { return }
-            self.error = error.riffetMessage
+            guard activeSessionId == owner else { return nil }
+            return OperationFailure(error, fallback: String(localized: "工作流操作失败"))
         }
     }
 }
@@ -192,7 +189,6 @@ struct WorkflowRunSummaryRow: View {
 struct WorkflowRunDetailOverlay: View {
     let run: WorkflowRun
     let busy: Bool
-    let error: String?
     @Binding var decisionNotes: [String: String]
     let onAction: (WorkflowAction) -> Void
     let onOpenSession: (String) -> Void
@@ -233,12 +229,6 @@ struct WorkflowRunDetailOverlay: View {
                 .buttonStyle(IconButtonStyle(size: 24))
                 .tip(String(localized: "收起"))
                 .accessibilityLabel(String(localized: "收起"))
-            }
-
-            if let error, !error.isEmpty {
-                Text(error)
-                    .font(RiffetFont.footnote)
-                    .foregroundStyle(palette.danger)
             }
 
             ScrollView {

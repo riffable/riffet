@@ -44,8 +44,16 @@ final class CatalogCache {
         peerReads[server] = id
         defer { if peerReads[server] == id { peerReads[server] = nil } }
         let target = api.forServer(serverId: server)
-        let agents = try await target.backends(recheckMissing: reload)
-        let settings = try await target.settings()
+        let agents: [NativeBackendCatalogEntry]
+        let settings: AppSettings
+        do {
+            agents = try await target.backends(recheckMissing: reload)
+            settings = try await target.settings()
+        } catch {
+            guard !Task.isCancelled, host.api === api, peerReads[server] == id else { throw CancellationError() }
+            if error.isTransientServerFailure, peers[server]?.agents.contains(where: \.isInstalledPickable) == true { return }
+            throw error
+        }
         guard !Task.isCancelled, host.api === api, peerReads[server] == id else { return }
         peers[server] = (agents, settings, Date())
     }
@@ -147,7 +155,7 @@ final class CatalogCache {
                 slot.profileMissing = true
                 slot.savedAt = nil
             }
-            if error.isTransientCatalogFailure, let last = slot.entry ?? cached, last.available,
+            if error.isTransientServerFailure, let last = slot.entry ?? cached, last.available,
                !last.models.isEmpty || !last.capabilities.supportsModelSelection {
                 return last
             }
@@ -214,8 +222,8 @@ final class CatalogCache {
     }
 }
 
-private extension Error {
-    var isTransientCatalogFailure: Bool {
+extension Error {
+    var isTransientServerFailure: Bool {
         if (self as NSError).userInfo["KotlinException"] is RiffetNetworkException { return true }
         switch riffetCode {
         case "LINK_FAILED", "LINK_OFFLINE", "SERVICE_STARTING", "SERVICE_CLOSED": return true

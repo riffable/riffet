@@ -3,9 +3,10 @@ import { msg } from '@lingui/core/macro';
 import { isModelChatBackendId, isNativeBackendId, type Attachment } from '@contracts';
 import { restoreContext, sameContextReference, isFileReference, type NativeSessionCreateInput, type PromptContextReference } from '@/lib/api';
 import { mentionsDeletedSession } from '@/lib/session-deletion';
+import { serverOfObject } from '@/lib/server-routing';
 import { writeStored } from '@/lib/utils';
 import { inlineMentionRanges, stripAgentPickerSlots } from './agentMentions';
-import { splitQuotes } from './quotes';
+import { joinQuotes, splitQuotes } from './quotes';
 import type { PendingUpload } from './composerAttachmentIntake';
 
 /**
@@ -34,8 +35,15 @@ const isReference = (value: unknown): value is PromptContextReference => {
   return item?.kind === 'session' ? typeof item.sessionId === 'string' && Boolean(item.sessionId) && (item.fromRunId === undefined || typeof item.fromRunId === 'string' && Boolean(item.fromRunId)) && (item.title === undefined || typeof item.title === 'string') && (item.backendId === undefined || isNativeBackendId(item.backendId)) : typeof item?.path === 'string' && (item.line === undefined || typeof item.line === 'number');
 };
 
-// Task and quick chat share the home draft. A member owns its draft even when two members share a project.
-export const creationDraftKey = (memberId?: string) => memberId ? `new:member:${memberId}` : 'new:home';
+export function appendDraftQuote(target: string, quote: string): boolean {
+  const key = 'riffet.draft.' + target;
+  const draft = readDraft(key);
+  const { quotes, body } = splitQuotes(draft.text);
+  return writeDraft(key, { ...draft, text: joinQuotes([...quotes, quote], body) });
+}
+
+// Each server has its own home draft. Entry members keep individual drafts even in a shared project.
+export const creationDraftKey = (memberId?: string, serverId?: string) => serverId ? 'new:home:' + serverId : memberId ? `new:member:${memberId}` : 'new:home';
 
 export const recoveredCreationEvent = 'riffet:acknowledge-creation-draft';
 
@@ -59,7 +67,7 @@ export function creationDraftRemainder(draft: StoredDraft, body: NativeSessionCr
 
 /** Synchronize the mounted composer before navigating, then acknowledge its persisted sent text. */
 export function acknowledgeRecoveredCreationDraft(body: NativeSessionCreateInput): boolean {
-  const key = `riffet.draft.${creationDraftKey(body.agentMemberId)}`;
+  const key = `riffet.draft.${creationDraftKey(body.agentMemberId, body.targetServerId ?? serverOfObject(body.projectId))}`;
   const detail = { key, body, handled: false, saved: true };
   window.dispatchEvent(new CustomEvent(recoveredCreationEvent, { detail }));
   if (detail.handled) return detail.saved;

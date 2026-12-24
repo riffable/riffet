@@ -16,7 +16,8 @@ import { PluginDirectoryHost } from '../plugins/DirectoryRequest';
  * Dialogs opened from anywhere (add project, command palette, directory browser). Each reads its
  * own open state, so opening one re-renders this and nothing else.
  */
-export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDirectory, onSelectSession, onSelectProject, onOpenMessage, onImported, onError }: {
+export function WorkbenchOverlays({ sidebarServerFilter, addProject, paletteActions, startSessionInDirectory, onSelectSession, onSelectProject, onOpenMessage, onImported, onError }: {
+  sidebarServerFilter: string;
   addProject: (input: { cwd: string; name?: string }, server?: string) => Promise<boolean>;
   paletteActions: () => PaletteAction[];
   startSessionInDirectory: (path: string, server?: string) => Promise<void>;
@@ -78,7 +79,7 @@ export function WorkbenchOverlays({ addProject, paletteActions, startSessionInDi
           ...(searchInitial?.mode !== undefined ? { initialMode: searchInitial.mode } : {}),
           ...(searchInitial?.token !== undefined ? { initialToken: searchInitial.token } : {}),
           initialScope: searchInitial?.scope,
-          initialServerFilter: searchInitial?.serverFilter,
+          initialServerFilter: searchInitial?.serverFilter ?? (sidebarServerFilter === 'relevant' ? 'all' : sidebarServerFilter),
           initialSelectedKey: searchInitial?.selectedKey,
           onChooseResult: (search) => nav.updateVisit({ search }),
           onSelectSession,

@@ -16,6 +16,7 @@ import type * as run from './run.js';
 import type * as session from './session.js';
 import type * as share from './share.js';
 import type * as sync from './sync.js';
+import type * as team from './team.js';
 
 type Out<S> = S extends { _zod: { output: infer O } } ? O : never;
 type In<S> = S extends { _zod: { input: infer I } } ? I : never;
@@ -82,6 +83,7 @@ interface Checked {
   RiffetDeviceAction: Drift<'RiffetDeviceAction', contracts.RiffetDeviceAction, typeof devices.RiffetDeviceActionSchema>;
   DeviceAdbStatus: Drift<'DeviceAdbStatus', contracts.DeviceAdbStatus, typeof devices.DeviceAdbStatusSchema>;
   DeviceAdbGrant: Drift<'DeviceAdbGrant', contracts.DeviceAdbGrant, typeof devices.DeviceAdbGrantSchema>;
+  LinkedTeamMember: Drift<'LinkedTeamMember', contracts.LinkedTeamMember, typeof team.LinkedTeamMemberSchema>;
 }
 
 type Nothing<T extends never> = T;

@@ -76,6 +76,14 @@ internal suspend fun RiffetApi.createSessionReceipt(body: NativeSessionCreateInp
     return post("/api/sessions", wireBody(body)).decode()
 }
 
+/** The same create endpoint returns the session directly when there is no initial message. */
+internal suspend fun RiffetApi.createIdleSession(projectId: String, memberId: String, clientSessionId: String): Session =
+    post("/api/sessions", wireBody(NativeSessionCreateInput(
+        clientSessionId = clientSessionId,
+        projectId = projectId,
+        agentMemberId = memberId,
+    ))).decode()
+
 @Throws(Exception::class)
 suspend fun RiffetApi.updateSession(id: String, body: SessionUpdate): Session =
     patch("/api/sessions/${id.enc()}", wireBody(body)).decode()

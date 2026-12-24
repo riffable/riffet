@@ -3,6 +3,7 @@ import { msg } from '@lingui/core/macro';
 import { WEB_NAVIGATION_BUDGET, type AgentMember, type NativeBackendId, type Session } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { backToPreviousPage, commitPageUrl, currentPageEntry, installHistory, isPageHistoryRestoring, type PageHistoryEntry } from '@/lib/overlay-navigation';
+import { serverOfObject } from '@/lib/server-routing';
 import { toast } from '@/lib/toast';
 import { errorMessage, isRecord, newId, readStored, writeStored } from '@/lib/utils';
 import type { StatsUiState } from '@/lib/stats-query';
@@ -186,6 +187,7 @@ function readNavigationVisits(): { scope: string; visits: Map<string, VisitState
 }
 
 function selectionOfSession(session: Session, lists: SelectionLists | undefined): Selection & { memberId: string } {
+  if (serverOfObject(session.id) || serverOfObject(session.projectId)) return { projectId: session.projectId, sessionId: session.id, memberId: '' };
   const project = lists?.projects.find((item) => item.id === session.projectId);
   const memberId = session.agentMemberId ?? project?.agentMemberId
     ?? lists?.teamMembers?.find((item) => !item.archivedAt && item.scope.kind !== 'project' && item.projectId === session.projectId)?.id
@@ -555,6 +557,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
       const lists = selectionLists();
       const session = next.sessionId ? lists?.sessions.find((item) => item.id === next.sessionId) : undefined;
       if (session) Object.assign(next, selectionOfSession(session, lists));
+      else if (serverOfObject(next.sessionId) || serverOfObject(next.projectId)) next.memberId = '';
       else if (next.sessionId !== current.sessionId && patch.memberId === undefined) next.memberId = '';
       else if (next.projectId !== current.projectId && patch.memberId === undefined && !next.sessionId) next.memberId = '';
     }
@@ -704,12 +707,13 @@ export function createNavStore(cachedLists?: SelectionLists) {
       set({ projectVisits });
       writeStored(STORAGE_KEYS.projectVisits, JSON.stringify(projectVisits));
     },
-    rememberMemberSession(memberId: string, sessionId: string) {
-      if (!memberId || !sessionId) return;
+    rememberMemberSession(memberId: string, sessionId: string, serverId?: string) {
+      if (!memberId || !sessionId || serverOfObject(sessionId) !== serverId) return;
+      const key = serverId ? `${serverId}:${memberId}` : memberId;
       const current = get().memberSessions;
-      if (current[memberId] === sessionId) return;
-      const entries = Object.entries(current).filter(([id]) => id !== memberId);
-      entries.push([memberId, sessionId]);
+      if (current[key] === sessionId) return;
+      const entries = Object.entries(current).filter(([id]) => id !== key);
+      entries.push([key, sessionId]);
       const memberSessions = Object.fromEntries(entries.slice(-WEB_NAVIGATION_BUDGET.maxVisitSnapshots));
       set({ memberSessions });
       writeStored(STORAGE_KEYS.memberSessions, JSON.stringify(memberSessions));

@@ -12,7 +12,8 @@ struct SessionWorkflows: View {
     @State private var requestId = UUID()
     @State private var loading = true
     @State private var starting = false
-    @State private var error: String?
+    @State private var error: OperationFailure?
+    @State private var actionToast: RiffetToast?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
     private var controller: WorkflowSessionController { workbench.workflowSession }
@@ -31,13 +32,17 @@ struct SessionWorkflows: View {
                 }
             }, cancelTitle: "关闭", busy: starting) {
                 VStack(alignment: .leading, spacing: Space.md) {
-                    if let error { SettingsErrorText(message: error, retry: { Task { await load() } }) }
+                    if let error { SettingsErrorText(message: error.message, details: error.detail, retry: definition == nil ? { Task { await load() } } : nil) }
                     if let run {
-                        WorkflowRunDetailOverlay(run: run, busy: controller.busyRunIds.contains(run.id), error: controller.error,
+                        WorkflowRunDetailOverlay(run: run, busy: !current || controller.busyRunIds.contains(run.id),
                             decisionNotes: Binding(get: { controller.decisionNotes }, set: { controller.decisionNotes = $0 }),
                             onAction: { action in
                                 guard current else { return }
-                                Task { await controller.perform(action, on: run, api: workbench.host.api) }
+                                Task {
+                                    if let failure = await controller.perform(action, on: run, api: workbench.host.api) {
+                                        actionToast = failure.toast
+                                    }
+                                }
                             }, onOpenSession: { id in dismiss(); workbench.open(sessionId: id) },
                             onClose: { inspected = nil })
                         if run.attempts.contains(where: { $0.worktreeProjectId != nil }) {
@@ -58,6 +63,7 @@ struct SessionWorkflows: View {
                             InfoSection(title: String(localized: "发起协作"), count: choices.count) {
                                 ForEach(choices, id: \.id) { item in
                                     row(item.plan.name, detail: "v\(item.version)") {
+                                        error = nil
                                         selected = item.id
                                         requestId = UUID()
                                     }
@@ -81,6 +87,7 @@ struct SessionWorkflows: View {
                 }
                 .disabled(starting)
             }
+            .riffetToast($actionToast, alignment: .top, inset: Space.md)
             .task { await load() }
     }
 
@@ -106,7 +113,7 @@ struct SessionWorkflows: View {
     }
 
     private func load() async {
-        guard let api = workbench.host.api else { loading = false; error = String(localized: "服务器未连接"); return }
+        guard let api = workbench.host.api else { loading = false; error = OperationFailure(String(localized: "服务器未连接")); return }
         loading = true
         defer { loading = false }
         await controller.refresh(sessionId: session.id, api: api)
@@ -115,7 +122,7 @@ struct SessionWorkflows: View {
             guard !Task.isCancelled, current else { return }
             choices = result.definitions
             error = nil
-        } catch { if !Task.isCancelled { self.error = error.riffetMessage } }
+        } catch { if !Task.isCancelled { self.error = OperationFailure(error, fallback: String(localized: "无法加载工作流")) } }
     }
 
     private func start(_ definition: WorkflowDefinition) async {
@@ -130,6 +137,9 @@ struct SessionWorkflows: View {
             guard current, workbench.host.api === api else { return }
             await controller.refresh(sessionId: session.id, api: api)
             dismiss()
-        } catch { if current { self.error = error.riffetMessage } }
+        } catch {
+            guard !Task.isCancelled, controller.activeSessionId == session.id else { return }
+            self.error = OperationFailure(error, fallback: String(localized: "无法启动工作流"))
+        }
     }
 }

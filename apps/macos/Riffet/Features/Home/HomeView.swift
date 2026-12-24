@@ -6,7 +6,7 @@ struct HomeView: View {
     @Bindable var workbench: Workbench
     let serverId: String
     let draftKey: String
-    @State private var remoteError: String?
+    @State private var remoteError: OperationFailure?
     private var targetSettings: AppSettings? { serverId.isEmpty ? workbench.settings : workbench.catalogs.settings(on: serverId) }
     private var targetBackends: [NativeBackendCatalogEntry] { serverId.isEmpty ? workbench.backends : workbench.catalogs.agents(on: serverId) }
     private var targetAPI: RiffetApi? { workbench.host.api?.forServer(serverId: serverId) }
@@ -27,7 +27,7 @@ struct HomeView: View {
     @State private var tools = ToolsPickerModel()
     @State private var catalog: NativeBackendCatalogEntry?
     @State private var loadedCatalogKey: String?
-    @State private var catalogError: String?
+    @State private var catalogError: OperationFailure?
     @State private var catalogLoading = false
     /// Catalogs for the agent's other providers, keyed by profile id: the model menu lists
     /// providers beside their models, and a switch can seed the composer without a blank frame.
@@ -50,7 +50,8 @@ struct HomeView: View {
     @State private var creationError: FailureDisplay?
     private var pendingKey: String { "riffet.creation|\(draftKey)" }
     private var projectless: Bool { serverId.isEmpty && !quickChat && project == nil && workbench.supportsProjectlessTasks }
-    @State private var error: String?
+    @State private var error: OperationFailure?
+    @State private var failureDetail: String?
     @State private var defaultsApplied = false
     @State private var attempting = false
     /// The warm CLI held for this page's choice (`PrewarmWatcher`).
@@ -153,8 +154,8 @@ struct HomeView: View {
                 if isCurrentProvider {
                     let available = currentCatalog?.available ?? entry.available
                     let issue = !available
-                        ? (currentCatalog?.reason ?? entry.reason ?? String(localized: "\(entry.label) 不可用"))
-                        : catalogError
+                        ? String(localized: "\(entry.label) 不可用")
+                        : catalogError?.message
                     return ProviderModels(
                         profile: profile,
                         models: available ? currentCatalog?.models : [],
@@ -170,7 +171,7 @@ struct HomeView: View {
                         ?? workbench.catalogs.cached(entry.agent, profileId: realProfileId, projectId: project?.id)
                     let available = cached?.available ?? true
                     let issue = !available
-                        ? (cached?.reason ?? String(localized: "\(entry.label) 不可用"))
+                        ? String(localized: "\(entry.label) 不可用")
                         : otherCatalogIssues[profile.id]
                     return ProviderModels(
                         profile: profile,
@@ -188,7 +189,7 @@ struct HomeView: View {
                 let isDefault = profile.id == defaultProfileId
                 let available = (!isDefault || entry.available) && (cached?.available ?? true)
                 let issue = !available
-                    ? (cached?.reason ?? (isDefault ? entry.reason : nil) ?? String(localized: "\(entry.label) 不可用"))
+                    ? String(localized: "\(entry.label) 不可用")
                     : agentCatalogIssues[key]
                 return ProviderModels(
                     profile: profile,
@@ -211,7 +212,7 @@ struct HomeView: View {
 
     var body: some View {
         let project = self.project
-        let currentCatalogKey = catalogKey(project)
+        let currentCatalogKey = "\(catalogKey(project))|\(available)"
         page(project)
             .background { PrewarmWatcher(lease: prewarm, api: targetAPI, request: available ? prewarmRequest(project) : nil) }
             .onAppear {
@@ -239,11 +240,16 @@ struct HomeView: View {
                 guard !Task.isCancelled else { return }
                 // Keep the same context usable while reconnecting. Another profile's catalog stays
                 // only as a disabled placeholder (`catalogCurrent`) until this one's lands.
+                guard available else {
+                    catalogError = nil
+                    catalogLoading = false
+                    return
+                }
                 if loadedCatalogKey != catalogContextKey { seedCatalog() }
                 await loadCatalog(reload: false)
             }
-            .task(id: profileCatalogsKey) {
-                await loadProfileCatalogs()
+            .task(id: "\(profileCatalogsKey)|\(available)") {
+                if available { await loadProfileCatalogs() }
             }
             .task(id: currentCatalogKey) {
                 guard !Task.isCancelled else { return }
@@ -251,12 +257,13 @@ struct HomeView: View {
                 let context = catalogContextKey
                 // The menu read for this context stays while it is read again.
                 if slashContextKey != context, slash != nil { slash = nil }
-                guard !quickChat, !backend.isEmpty else { return }
+                guard available, !quickChat, !backend.isEmpty else { return }
                 let loaded = await workbench.catalogs.slashCatalog(agent: backend, profileId: profileId, projectId: project?.id)
                 guard request.isCurrent else { return }
                 if loaded !== slash { slash = loaded }
                 slashContextKey = context
             }
+            .noticeSheet("错误详情", message: $failureDetail)
             .onDisappear { composer.flushDraft() }
             .onChange(of: project?.id) { _, _ in
                 composer.cancelUploads()
@@ -319,6 +326,7 @@ struct HomeView: View {
                 minLines: 3,
                 features: features(project),
                 sendEnabled: canCreate,
+                serverUnavailableReason: workbench.serverUnavailableReason(project?.id),
                 busy: creating,
                 onSend: { _ in create() },
                 onStop: nil,
@@ -342,7 +350,7 @@ struct HomeView: View {
                         usageAvailable: workbench.isObjectServerAvailable(project?.id),
                         loading: catalogLoading,
                         agents: agentModelGroups,
-                        memberWorkbench: serverId.isEmpty ? workbench : nil,
+                        memberWorkbench: workbench,
                         activeAgentId: backend,
                         activeProviderId: resolvedProfileId ?? "default",
                         leadingAgentId: backend,
@@ -422,10 +430,11 @@ struct HomeView: View {
                 NoticeBar(tone: .warning, symbol: "exclamationmark.triangle", text: String(localized: "有 \(workbench.sharedSkipped) 项未能读取")) {}
                     .padding(.top, Space.sm)
             }
-            status
-                .font(.riffet(size: S(12)))
-                .padding(.top, Space.sm)
-                .padding(.leading, Space.xs)
+            if available || pendingCreation != nil || creationError != nil {
+                status
+                    .font(RiffetFont.caption)
+                    .padding(.top, Space.sm)
+            }
         }
     }
 
@@ -495,7 +504,7 @@ struct HomeView: View {
         ComposerFeatures(
             slash: quickChat ? nil : slash,
             unknownCommandHint: String(localized: "发送给 \(currentCatalog?.label ?? backendLabel(backend))"),
-            searchFiles: (quickChat ? nil : project).map { project in { query in (try? await workbench.host.api?.find(projectId: project.id, query: query)) ?? [] } },
+            searchFiles: (quickChat || !available ? nil : project).map { project in { query in (try? await workbench.host.api?.find(projectId: project.id, query: query)) ?? [] } },
             references: quickChat ? [] : workbench.references(for: project?.id),
             addReference: { workbench.addReference(path: $0) },
             removeReference: { workbench.removeReference($0) },
@@ -511,10 +520,7 @@ struct HomeView: View {
 
     @ViewBuilder
     private var status: some View {
-        if !available {
-            Text(workbench.serverOptions.first { $0.id == serverId }?.reason ?? String(localized: "服务器未连接"))
-                .foregroundStyle(palette.warning)
-        } else if let pendingCreation, !creating {
+        if let pendingCreation, !creating {
             let name = pendingCreation.body.projectId.flatMap(workbench.project)?.name ?? String(localized: "未关联项目")
             HStack {
                 Text("上次创建尚未确认 · \(name)").lineLimit(1)
@@ -525,12 +531,8 @@ struct HomeView: View {
                     .disabled(!available)
                 Button("放弃重试") { discardRetry(pendingCreation) }.buttonStyle(ChipButtonStyle())
             }
-        } else if let remoteError {
-            HStack {
-                Text(remoteError).foregroundStyle(palette.danger)
-                Button("重试") { Task { await loadRemote(recheck: true) } }.buttonStyle(ChipButtonStyle())
-            }
-        } else if let failure = creationError, failure.detail != nil || failure.code != nil {
+            if let error { failureNotice(error) }
+        } else if let failure = creationError {
             VStack(alignment: .leading, spacing: Space.xs) {
                 NoticeBar(tone: .danger, symbol: "exclamationmark.circle", text: failure.message) { EmptyView() }
                 if let detail = failure.detail {
@@ -544,24 +546,29 @@ struct HomeView: View {
                     Text(code).foregroundStyle(palette.fg3).textSelection(.enabled)
                 }
             }
-        } else if let catalog = currentCatalog, !catalog.available {
-            HStack(spacing: Space.sm) {
-                Label(catalog.reason ?? String(localized: "\(catalog.label) 当前不可用"), icon: "exclamationmark.triangle").foregroundStyle(palette.danger)
-                Button("重新检测") { Task { await loadCatalog(reload: true) } }.buttonStyle(ChipButtonStyle())
-            }
-        } else if let error = error ?? creationError?.message {
-            HStack(spacing: Space.sm) {
-                Label(error, icon: "xmark.octagon").foregroundStyle(palette.danger)
-            }
+        } else if let error {
+            failureNotice(error)
+        } else if let remoteError {
+            failureNotice(remoteError) { await loadRemote(recheck: true) }
         } else if let catalogError {
-            HStack(spacing: Space.sm) {
-                Text("模型列表加载失败：\(catalogError)").foregroundStyle(palette.danger).lineLimit(3)
-                Button("重试") { Task { await loadCatalog(reload: true) } }.buttonStyle(ChipButtonStyle())
+            failureNotice(catalogError) { await loadCatalog(reload: true) }
+        } else if let catalog = currentCatalog, !catalog.available {
+            failureNotice(OperationFailure(String(localized: "\(catalog.label) 当前不可用"), diagnostic: catalog.reason)) {
+                await loadCatalog(reload: true)
             }
-        } else if let catalog = currentCatalog, catalog.capabilities.supportsModelSelection, catalog.models.isEmpty {
-            HStack(spacing: Space.sm) {
-                Text("没有可用模型").foregroundStyle(palette.fg3)
-                Button("重试") { Task { await loadCatalog(reload: true) } }.buttonStyle(ChipButtonStyle())
+        } else if let catalog = currentCatalog, catalog.capabilities.supportsModelSelection, catalog.models.isEmpty, !catalogLoading {
+            failureNotice(OperationFailure(String(localized: "没有可用模型"))) { await loadCatalog(reload: true) }
+        }
+    }
+
+    private func failureNotice(_ failure: OperationFailure, retry: (() async -> Void)? = nil) -> some View {
+        NoticeBar(tone: .danger, symbol: "exclamationmark.circle", text: failure.message) {
+            if let detail = failure.detail {
+                Button("查看详情") { failureDetail = detail }.buttonStyle(ChipButtonStyle())
+            }
+            if let retry {
+                Button("重试") { Task { await retry() } }.buttonStyle(ChipButtonStyle())
+                    .disabled(!available || catalogLoading)
             }
         }
     }
@@ -690,6 +697,7 @@ struct HomeView: View {
     }
 
     private func chooseAgentModel(_ targetAgent: String, profileId targetProfile: String?, model value: String) {
+        guard available else { return }
         let realProfile = realProfileId(for: targetAgent, profileId: targetProfile)
         if targetAgent == backend {
             chooseModel(value, inProvider: realProfile)
@@ -712,6 +720,7 @@ struct HomeView: View {
     /// Re-probes CLI availability and lazily preloads other installed agents' catalogs when the
     /// unified three-column menu opens, so newly installed CLIs appear and cross-agent search finds models.
     private func refreshAgentMenuOnOpen() async {
+        guard available else { return }
         if serverId.isEmpty { await workbench.loadBackends(recheckMissing: true) }
         else { await loadRemote(recheck: true) }
         for entry in installedBackends {
@@ -729,6 +738,7 @@ struct HomeView: View {
     }
 
     private func loadAgentCatalog(_ targetAgent: String, profileId targetProfile: String?, reload: Bool) async {
+        guard available else { return }
         let realProfile = realProfileId(for: targetAgent, profileId: targetProfile)
         if targetAgent == backend {
             if let realProfile, realProfile != resolvedProfileId {
@@ -746,13 +756,13 @@ struct HomeView: View {
             guard !Task.isCancelled else { return }
             if let loaded {
                 agentCatalogs[key] = loaded
-                agentCatalogIssues[key] = loaded.models.isEmpty ? loaded.reason : nil
+                agentCatalogIssues[key] = loaded.models.isEmpty ? String(localized: "没有可用模型") : nil
             }
         } catch is CancellationError {
             return
         } catch {
             guard !Task.isCancelled else { return }
-            agentCatalogIssues[key] = error.riffetMessage
+            agentCatalogIssues[key] = OperationFailure.catalog(error).message
         }
     }
 
@@ -770,7 +780,7 @@ struct HomeView: View {
     /// without the loading state; [quietly] keeps it off for an explicit re-read too, like the
     /// model menu's as it opens.
     private func loadCatalog(reload: Bool, quietly: Bool = false) async {
-        guard !Task.isCancelled, !backend.isEmpty else { return }
+        guard !Task.isCancelled, available, !backend.isEmpty else { return }
         let key = catalogKey
         let request = RequestContext { catalogKey }
         if catalogError != nil { catalogError = nil }
@@ -792,7 +802,7 @@ struct HomeView: View {
             return
         } catch {
             guard request.isCurrent else { return }
-            catalogError = error.riffetMessage
+            catalogError = .catalog(error)
         }
     }
 
@@ -813,7 +823,7 @@ struct HomeView: View {
     }
 
     private func loadProfileCatalog(_ profile: String, reload: Bool) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, available else { return }
         let request = RequestContext { profileCatalogsKey }
         let context = otherCatalogContext
         // A retry shows as loading; a routine re-read keeps the issue until its answer.
@@ -825,13 +835,13 @@ struct HomeView: View {
             guard let entry else { otherCatalogContexts[profile] = nil; return }
             otherCatalogs[profile] = entry
             otherCatalogContexts[profile] = context
-            otherCatalogIssues[profile] = entry.models.isEmpty ? entry.reason : nil
+            otherCatalogIssues[profile] = entry.models.isEmpty ? String(localized: "没有可用模型") : nil
         } catch is CancellationError {
             return
         } catch {
             guard request.isCurrent else { return }
             otherCatalogContexts[profile] = nil
-            otherCatalogIssues[profile] = error.riffetMessage
+            otherCatalogIssues[profile] = OperationFailure.catalog(error).message
         }
     }
 
@@ -880,10 +890,12 @@ struct HomeView: View {
         do {
             try await workbench.catalogs.loadPeer(serverId, reload: recheck)
             guard !Task.isCancelled, available else { return }
-            remoteError = installedBackends.isEmpty ? String(localized: "没有找到可用的 Agent") : nil
+            remoteError = installedBackends.isEmpty ? OperationFailure(String(localized: "没有找到可用的 Agent")) : nil
             applyDefaults()
+        } catch is CancellationError {
+            return
         } catch {
-            if !Task.isCancelled { remoteError = error.riffetMessage }
+            if !Task.isCancelled, available { remoteError = OperationFailure(error, fallback: String(localized: "无法读取 Agent 列表")) }
         }
     }
 
@@ -953,7 +965,7 @@ struct HomeView: View {
             if let pendingCreation {
                 UserDefaults.standard.set(pendingCreation.id, forKey: pendingKey)
             }
-        } catch { self.error = error.riffetMessage }
+        } catch { self.error = OperationFailure(error, fallback: String(localized: "无法读取待确认的会话")) }
     }
 
     private func discardRetry(_ request: PendingSessionCreation) {
@@ -963,7 +975,8 @@ struct HomeView: View {
             UserDefaults.standard.removeObject(forKey: pendingKey)
             pendingCreation = nil
             creationError = nil
-        } catch { self.error = error.riffetMessage }
+            error = nil
+        } catch { self.error = OperationFailure(error, fallback: String(localized: "无法放弃重试")) }
     }
 
     private var canCreate: Bool {
@@ -1045,7 +1058,9 @@ struct HomeView: View {
                     } catch { /* Keep the request if clearing its durable record fails. */ }
                 }
                 prewarm.sendFailed()
-                creationError = rejection ?? FailureDisplay(message: error.riffetMessage, code: nil, detail: nil, recoveryTarget: nil)
+                let failure = OperationFailure(error, fallback: String(localized: "无法创建会话"))
+                creationError = FailureDisplay(message: failure.message, code: rejection?.code ?? error.riffetCode,
+                                               detail: rejection?.detail ?? failure.detail, recoveryTarget: rejection?.recoveryTarget)
             }
             creating = false
         }

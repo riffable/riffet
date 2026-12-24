@@ -158,7 +158,7 @@ class RiffetNavigation {
         if (request !== requested) return
         val target = prepared.sessionById(request.sessionId) ?: return
         val list = prepared.list
-        val member = list.teamMembers?.let { memberOf(target, list.projects, it) }
+        val member = memberOf(target, list)
         if (switchMember == null && member != null) return
         requested = null
         restored = true
@@ -167,7 +167,7 @@ class RiffetNavigation {
         pluginsOpen = false
         inboxOpen = false
         pairingRequested = false
-        if (member != null && memberSessions(member, list.sessions).any { it.id == target.id }) {
+        if (member != null && memberSessions(member, list).any { it.id == target.id }) {
             close()
             teamPage = null
             switchMember?.invoke(member, target.id)

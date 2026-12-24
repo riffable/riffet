@@ -134,6 +134,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/themes', prefix: true, policy: 'deny' },
   { path: '/api/appearance', prefix: true, policy: 'deny' },
   { path: '/api/workbench', prefix: true, policy: 'deny' },
+  { path: '/api/team/members/:id/avatar', methods: ['GET'], policy: 'serve' },
   { path: '/api/team', prefix: true, policy: 'deny' },
   { path: '/api/channels', prefix: true, policy: 'deny' },
   // Mail accounts stay on the server that holds their CLI/OAuth credentials (Class B).

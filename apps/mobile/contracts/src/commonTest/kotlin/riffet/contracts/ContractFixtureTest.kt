@@ -120,6 +120,7 @@ class ContractFixtureTest {
         "DeviceLease" -> DeviceLease.serializer()
         "DeviceAdbStatus" -> DeviceAdbStatus.serializer()
         "DeviceAdbGrant" -> DeviceAdbGrant.serializer()
+        "LinkedTeamMember" -> LinkedTeamMember.serializer()
         "Session" -> Session.serializer()
         "SessionListDelta" -> SessionListDelta.serializer()
         "SessionState" -> SessionState.serializer()

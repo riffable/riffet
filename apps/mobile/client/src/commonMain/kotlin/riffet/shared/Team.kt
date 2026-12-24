@@ -24,9 +24,11 @@ import riffet.contracts.AssistantPack
 import riffet.contracts.AssistantPacks
 import riffet.contracts.AssistantRunUsage
 import riffet.contracts.AssistantSettingsUpdate
+import riffet.contracts.LINKED_TEAM_FEATURE
 import riffet.contracts.Project
 import riffet.contracts.Session
 import riffet.contracts.SessionState
+import riffet.ui.state.SessionListState
 import riffet.ui.sessionlist.UNLISTED_ORIGINS
 import riffet.ui.sessionlist.activityAt
 import riffet.ui.sessionlist.isUnread
@@ -144,8 +146,16 @@ suspend fun RiffetApi.memberFiles(id: String): List<AgentMemberFile> =
 fun RiffetApi.memberFileUrl(id: String, path: String): String = "$baseUrl/api/team/members/${id.enc()}/file?path=${path.encodeURLParameter()}"
 
 /** An image avatar's absolute URL; null for an emoji or no avatar. */
-fun RiffetApi.memberAvatarUrl(member: AgentMember): String? =
-    member.avatar?.takeIf { it.kind == "image" }?.url?.let { if (it.startsWith("http")) it else "$baseUrl$it" }
+fun RiffetApi.memberAvatarUrl(member: AgentMember): String? {
+    val url = member.avatar?.takeIf { it.kind == "image" }?.url ?: return null
+    if (targetServerId == null) return if (url.startsWith("http")) url else "$baseUrl$url"
+    if (LINKED_TEAM_FEATURE !in config.features) return null
+    val prefix = "/api/team/members/${member.id.enc()}/avatar?v="
+    if (!url.startsWith(prefix) || !url.removePrefix(prefix).matches(avatarVersion)) return null
+    return resolveUrl("$url&features=${negotiatedFeatures.encodeURLParameter()}")
+}
+
+private val avatarVersion = Regex("[0-9a-f]{12}")
 
 /** The member's delegations; one whose capabilities leave delegations off answers an empty list. */
 @Throws(Exception::class)
@@ -218,10 +228,18 @@ fun moveTeamMemberToTop(currentOrder: List<String>, visibleIds: List<String>, id
  * The member's conversations in sidebar order: the ones it owns, and for a member with its own project the
  * conversations there that nobody else owns. Background runs and archived ones are left out.
  */
-fun memberSessions(member: AgentMember, sessions: List<Session>): List<Session> = sessions
+fun memberSessions(member: AgentMember, sessions: List<Session>): List<Session> =
+    memberSessions(member, sessions, emptyMap())
+
+fun memberSessions(member: AgentMember, list: SessionListState): List<Session> =
+    memberSessions(member, list.sessions, list.objectServers)
+
+// Member IDs such as "default" can occur on every server. Only the entry supplies the team.
+private fun memberSessions(member: AgentMember, sessions: List<Session>, owners: Map<String, String>): List<Session> = sessions
     .filter { session ->
-        session.archivedAt == null && session.origin?.kind != "assistant" && (
-            session.agentMemberId == member.id ||
+        session.archivedAt == null && session.origin?.kind != "assistant" &&
+            session.id !in owners && session.projectId !in owners && (
+                session.agentMemberId == member.id ||
                 member.scope.kind != "project" && session.agentMemberId == null && session.origin?.kind != "call" && session.projectId == member.projectId
             )
     }
@@ -235,7 +253,7 @@ data class MemberRowState(val session: Session?, val mark: MemberRowMark)
 
 fun memberRowState(
     member: AgentMember,
-    list: riffet.ui.state.SessionListState,
+    list: SessionListState,
 ): MemberRowState = memberRowState(member, list.projects, list.sessions, list.teamMembers ?: listOf(member), list.objectServers)
 
 fun memberRowState(
@@ -245,7 +263,7 @@ fun memberRowState(
     members: List<AgentMember> = listOf(member),
     objectServers: Map<String, String> = emptyMap(),
 ): MemberRowState {
-    val owned = memberSessions(member, sessions)
+    val owned = memberSessions(member, sessions, objectServers)
     owned.firstOrNull { it.state == SessionState.WAITING }?.let { return MemberRowState(it, MemberRowMark.WAITING) }
     val sessionsById by lazy { sessions.associateBy { it.id } }
     sessions.asSequence()
@@ -298,6 +316,11 @@ internal val Session.callOriginSessionId: String?
  * The member a conversation belongs to: the one it names, else the owner of its standing project. Null for an
  * ordinary conversation.
  */
+fun memberOf(session: Session, list: SessionListState): AgentMember? {
+    if (session.id in list.objectServers || session.projectId in list.objectServers) return null
+    return memberOf(session, list.projects, list.teamMembers ?: return null)
+}
+
 fun memberOf(session: Session, projects: List<Project>, members: List<AgentMember>): AgentMember? {
     session.agentMemberId?.let { id -> return members.firstOrNull { it.id == id } }
     val project = projects.firstOrNull { it.id == session.projectId } ?: return null

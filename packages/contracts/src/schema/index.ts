@@ -14,6 +14,7 @@ import * as session from './session.js';
 import * as sync from './sync.js';
 import * as share from './share.js';
 import * as devices from './devices.js';
+import * as team from './team.js';
 
 export interface ContractDefinition {
   schema: z.ZodType;
@@ -71,6 +72,7 @@ export const CONTRACTS = {
   RiffetDeviceAction: marked(devices.RiffetDeviceActionSchema),
   DeviceAdbStatus: marked(devices.DeviceAdbStatusSchema),
   DeviceAdbGrant: marked(devices.DeviceAdbGrantSchema),
+  LinkedTeamMember: marked(team.LinkedTeamMemberSchema),
 } satisfies Record<string, ContractDefinition>;
 
 export type ContractName = keyof typeof CONTRACTS;

@@ -304,17 +304,17 @@ Limits are declared centrally in `TEAM_BUDGET` inside `packages/contracts/src/bu
 
 Checklist per [Multi-server guide](guide/multi-server.md) §2:
 
-1. **Classification**: `personal` and `global` members belong to **Category C** (user-personal preferences and tools, local to the entry server); `project`-bound members attach to the project's machine and are **also treated as local-only (Category C boundary) in phase 1**—created and used only on the project's host server, with cross-server viewing deferred until cross-server dispatch supports them.
-2. **Category A merging and offline**: Phase 1 does not merge member lists across servers; regular execution sessions tied to projects continue appearing as Category A in the session list with their server badge and read-only offline state.
-3. **Route link policy**: All `/api/team/*` routes are registered as `deny` in the link policy table (returning `403 LINK_FORBIDDEN`); regular project sessions under members reuse `/api/sessions`'s `serve` policy.
-4. **Client requests**: Clients send requests to the local entry through the server-routing request layer (`lib/server-routing.ts`) without hardcoding `/api/team/...` paths in feature code.
-5. **Object identifiers**: Member `id` uses UUIDs (`default` for the migrated member), avoiding cross-server numbering collisions; no per-server auto-increment IDs are introduced.
+1. Member configuration stays on its host (B). Conversations and the identity needed to open them follow the work object (A).
+2. Mac and Web consume ordered `linkedTeamMembers` in bootstrap and list-stream snapshots with `linked-team-v1`. An unavailable peer retains cached history. Unlinking discards it.
+3. The only linked team route is the negotiated avatar read. Management, permissions and memory stay on the host.
+4. Clients target the owner explicitly for `POST /api/sessions`. The host verifies project scope and applies its own member settings. Any authorized entry can continue an existing conversation with its original memory scope and tool grants. Its origin still determines guest status and list filtering.
+5. Member IDs, including `default`, are server-local. Key history and disclosure by server and member ID.
 6. **Plugin extension scope**: Existing `assistantEvents` and `assistantPack` remain `global` (local members only); no new `object`-scoped extension points are added.
 7. **Riffet MCP tools**: Like regular local sessions, members can explicitly attach linked servers via `toolGroups` (`server:<id>` → `remote_list` / `remote_exec`), subject in real time to the peer's inbound toggle; `defineRead` tools continue following `servers` declarations (querying across servers only when `global`-scoped and marked `linked`).
-8. **Entry cache**: No cross-server member cache; local member lists sync via `bootstrap` and the lists stream.
+8. Summaries follow each server’s lists and retain their last values while offline. Avatar URLs target the owning server.
 9. **Alerts and push**: Emitted by the member's host server; when proxied by an entry server, deduplicated by `(serverId, memberId, runId)`.
-10. **Protocol compatibility**: Add a `ProtocolFeature` (such as `team-members`) in `packages/contracts/src/protocol.ts`; peers or older clients lacking it fall back to the legacy singleton Assistant view (mapped to `default`).
-11. **Control protection**: Denying `/api/team/*` over links prevents peers from reading or modifying local member memories, MCP credentials, or workbench settings.
+10. Entry teams use `team-members`. Peer rosters require `linked-team-v1` and stay hidden with older versions.
+11. Only the member summaries needed for work and avatar reads cross the link. Member memory, MCP credentials and workbench settings remain private to the owner.
 
 ### 8.4 Client scope
 

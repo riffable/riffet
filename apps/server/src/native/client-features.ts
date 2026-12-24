@@ -250,11 +250,17 @@ export function registerProjectVisibilityHook(app: FastifyInstance, store: Pick<
     if (route.startsWith('/api/task-workspaces/') && !clientSupportsFeature(request.headers, 'projectless-tasks')) throw new AppError('FEATURE_REQUIRED', 'Update the client to use task workspaces', 409);
     const id = (request.params as { id?: string })?.id;
     let project: Project | undefined;
-    if (id && route.startsWith('/api/projects/:id')) project = checkProject(request.headers, id);
+    if (id && route.startsWith('/api/projects/:id')) {
+      project = checkProject(request.headers, id);
+      if (request.headers['x-riffet-link'] && project?.system === 'assistant')
+        throw new AppError('LINK_FORBIDDEN', 'Open the member’s server to access its project files and settings', 403);
+    }
     if (id && (route.startsWith('/api/sessions/:id') || route.startsWith('/api/v3/sessions/:id'))) checkSession(request.headers, id);
     if (id && route.startsWith('/api/terminals/:id')) {
       const terminal = store.getTerminal(id);
-      checkProject(request.headers, terminal.projectId);
+      const terminalProject = checkProject(request.headers, terminal.projectId);
+      if (request.headers['x-riffet-link'] && terminalProject?.system === 'assistant')
+        throw new AppError('LINK_FORBIDDEN', 'Open the member’s server to access its terminal', 403);
       checkSession(request.headers, terminal.sessionId);
     }
     checkProject(request.headers, query.projectId);
@@ -273,7 +279,9 @@ export function registerProjectVisibilityHook(app: FastifyInstance, store: Pick<
     if (!route?.startsWith('/api/') || route.startsWith(LINKED_SERVER_ROUTE)) return;
     const body = request.body as { projectId?: unknown; sessionId?: unknown; isolate?: unknown } | undefined;
     if (!body || typeof body !== 'object') return;
-    checkProject(request.headers, body.projectId);
+    const project = checkProject(request.headers, body.projectId);
+    if (request.headers['x-riffet-link'] && route === '/api/terminals' && project?.system === 'assistant')
+      throw new AppError('LINK_FORBIDDEN', 'Open the member’s server to access its terminal', 403);
     checkSession(request.headers, body.sessionId);
     if (route === '/api/sessions/:id/fork' && body.isolate === true) {
       const session = store.getSession((request.params as { id: string }).id);

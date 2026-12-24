@@ -29,6 +29,7 @@ import { proxiedRequest } from '../auth.js';
 import { isLoopbackHost } from '../connection-addresses.js';
 import { AppError } from '../errors.js';
 import { requestPromptLanguage } from '../locale.js';
+import { clientSupportsFeature } from '../native/client-features.js';
 import { decodePackage, exportMemberPackage, importMemberPackage, previewMemberImport, type MemberPackageContext } from '../assistant/member-package.js';
 import { addAssistantPack, listAssistantPacks, removeAssistantPack } from '../assistant/packs.js';
 import type { RouteDeps } from './deps.js';
@@ -39,7 +40,7 @@ const TEAM_BODY_LIMIT = Math.ceil(OWNER_AVATAR_MAX_BYTES / 3) * 4 + 256 * 1024;
 /** A member package travels as base64 in JSON like every other team body: no second parser, and the request layer sends it as it does the avatar. */
 const PACKAGE_BODY_LIMIT = Math.ceil(TEAM_BUDGET.packageBytes / 3) * 4 + 64 * 1024;
 
-/** Team & members (docs/TEAM.md): class C entry-server routes, denied over server links. */
+/** Team management stays on the owning server. A linked workbench can read an active member's avatar. */
 export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void {
   const team = () => {
     const service = deps.team?.();
@@ -122,7 +123,13 @@ export function registerTeamRoutes(app: FastifyInstance, deps: RouteDeps): void 
   });
 
   app.get<{ Params: { id: string } }>('/api/team/members/:id/avatar', async (request, reply) => {
-    const found = team().avatarFile(request.params.id);
+    const service = team();
+    if (request.headers['x-riffet-link']) {
+      if (!clientSupportsFeature(request.headers, 'linked-team-v1')) throw new AppError('LINK_FORBIDDEN', 'The linked client must support team members', 403);
+      const member = service.find(request.params.id);
+      if (member?.archivedAt || member?.avatar?.kind !== 'image') throw new AppError('FILE_NOT_FOUND', 'Avatar not found', 404);
+    }
+    const found = service.avatarFile(request.params.id);
     if (!found) throw new AppError('FILE_NOT_FOUND', 'Avatar not found', 404);
     return reply.type(found.type)
       .header('X-Content-Type-Options', 'nosniff')

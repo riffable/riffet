@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonElement
 
 /** The protocol feature a server with team members declares. */
 const val TEAM_MEMBERS_FEATURE = "team-members"
+const val LINKED_TEAM_FEATURE = "linked-team-v1"
 
 /** [kind] is `emoji` (with [value]) or `image` (with [url], served under `/api/team/members/:id/avatar`). */
 @Serializable
@@ -65,7 +66,20 @@ data class AgentMember(
 )
 
 @Serializable
-data class AgentMemberList(val members: List<AgentMember> = emptyList())
+data class AgentMemberList(
+    val members: List<AgentMember> = emptyList(),
+    val linkedTeamMembers: List<LinkedTeamMember>? = null,
+)
+
+/** The member identity a linked server exposes to a client that requested [LINKED_TEAM_FEATURE]. */
+@Serializable
+data class LinkedTeamMember(
+    val id: String,
+    val name: String,
+    val projectId: String,
+    val scope: AgentMemberScope,
+    val avatar: AgentMemberAvatar? = null,
+)
 
 /** USER.md belongs to the entry server and is shared by its team. */
 @Serializable

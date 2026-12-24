@@ -71,7 +71,7 @@ internal fun TeamTab(
     var panelOpen by remember { mutableStateOf(false) }
     var topicsOpen by remember { mutableStateOf(false) }
     // The member's conversations: the bar's second line and its topic sheet (mobile.md §9.12).
-    val topics = remember(current, list.sessions) { memberSessions(current, list.sessions) }
+    val topics = remember(current, list.sessions, list.objectServers) { memberSessions(current, list) }
     val anchor = remember { TeamHeaderAnchor() }
     val focusRequest = remember { ComposerFocusRequest() }
 

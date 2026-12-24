@@ -12,7 +12,7 @@ final class ComposerModel {
             case queued
             case uploading
             case uploaded(Attachment)
-            case failed(String)
+            case failed(OperationFailure)
         }
 
         var id = UUID()
@@ -566,7 +566,7 @@ final class ComposerModel {
                 try Task.checkCancellation()
                 state = .uploaded(try await upload(item.file))
             } catch {
-                state = .failed(error.riffetMessage)
+                state = .failed(OperationFailure(error, fallback: String(localized: "附件上传失败")))
             }
             guard let self, intakeRevision == revision, active?.id == item.id else { return }
             active = nil
@@ -588,7 +588,7 @@ final class ComposerModel {
         guard uploading else { return }
         for index in items.indices {
             switch items[index].state {
-            case .queued, .uploading: items[index].state = .failed(String(localized: "已取消"))
+            case .queued, .uploading: items[index].state = .failed(OperationFailure(String(localized: "已取消")))
             case .uploaded, .failed: break
             }
         }

@@ -6,6 +6,7 @@ import { backendVisibleToClient, defaultBackendForClient, projectVisibleToClient
 import type { Automation, Session } from '../../../../packages/contracts/src/index.js';
 import { checkLocal } from './workflows.js';
 import type { RouteDeps } from './deps.js';
+import { guardLinkedMemberTurn } from './sessions.js';
 
 type Body = Record<string, unknown>;
 /** The idempotency keys of a launch: a retried request with the same pair returns what the first created. */
@@ -27,9 +28,11 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   const parseTarget = (value: unknown) => launchTarget(value, id => nativeBackends.isModelChat(id));
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/review',async(request,reply)=>{
     const body=request.body??{};
+    const commandId=requireString(body.commandId,'commandId',100);
+    if(request.headers['x-riffet-link']&&!store.findRunByCommand(request.params.id,commandId))guardLinkedMemberTurn(deps,request,request.params.id);
     const lang=requestPromptLanguage(request.headers,settings?.getSettings().assistant?.locale);
     const text=reviewMessage(reviewComments(body.comments),optionalText(body.note,'note',5_000),lang);
-    reply.code(202);return orchestration.message(request.params.id,text,requireString(body.commandId,'commandId',100));
+    reply.code(202);return orchestration.message(request.params.id,text,commandId);
   });
   /** The checkpoints taken before each of this conversation's turns, newest first; restore one through the project checkpoint routes. */
   app.get<{Params:{id:string}}>('/api/sessions/:id/checkpoints',async(request)=>{
@@ -40,7 +43,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   const checkMemberLaunch = (request: { headers: import('node:http').IncomingHttpHeaders; params: { id: string } }) => {
     if (!request.headers['x-riffet-link']) return;
     const source = store.getSession(request.params.id);
-    if (store.getProject(source.projectId).system === 'assistant') throw new AppError('LINK_FORBIDDEN', 'Team members are local to their server', 403);
+    if (source.agentMemberId || store.getProject(source.projectId).system === 'assistant') throw new AppError('LINK_FORBIDDEN', 'Open a fresh conversation with the team member through the link', 403);
   };
   // A fork or handoff of a task's conversation gets a task of its own, so their statuses move apart.
   const attachOwnTask = (session: Session, source: Session) => {
@@ -61,6 +64,7 @@ export function registerOrchestrationRoutes(app: FastifyInstance, deps: RouteDep
   });
   /** Can take a model's full answer; a reader who closes the dialog stops it. */
   app.post<{Params:{id:string};Body:Body}>('/api/sessions/:id/handoff/draft',async(request,reply)=>{
+    checkMemberLaunch(request);
     const body=request.body??{};
     const target=visibleLaunchTargetForClient(request.headers,parseTarget(body.target)),goal=optionalText(body.goal,'goal',20_000);
     const controller=new AbortController();

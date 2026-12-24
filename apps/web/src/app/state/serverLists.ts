@@ -1,4 +1,4 @@
-import { LINK_BUDGET, type ServerInfo, type Session, type TerminalInfo, type WorkflowEvent } from '@contracts';
+import { LINK_BUDGET, type LinkedTeamMember, type ServerInfo, type Session, type TerminalInfo, type WorkflowEvent } from '@contracts';
 import { api, isUnreachable, type Bootstrap, type ProjectRecord } from '@/lib/api';
 import { entryListCache, linkedListCache, type ListCache } from '@/lib/list-cache';
 import { forgetServer, locate, serverOfObject } from '@/lib/server-routing';
@@ -13,6 +13,8 @@ export interface ServerListsState extends ListsState {
   /** Each linked server's lists: read (`fresh`), being read, or not reachable (`offline`). */
   linkedStatus: Readonly<Record<string, ListsState['status']>>;
   linkedDiagrams: Readonly<Record<string, ListsState['diagrams']>>;
+  /** Display rosters keyed by the owning server id. An omitted server has provided no roster. */
+  linkedTeams: Readonly<Record<string, readonly LinkedTeamMember[]>>;
 }
 
 interface Linked { store: ListsStore; cache: ListCache; workOnly: (state: ListsState) => ListsState; unsubscribe: () => void; disconnect?: () => void }
@@ -39,7 +41,7 @@ export function createServerLists(deps: ListsDeps) {
   });
   let connected = false;
   const initialServers = entryListCache.load()?.bootstrap.servers ?? [];
-  const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {}, linkedDiagrams: {} });
+  const store = createStore<ServerListsState>({ ...entry.get(), servers: initialServers, linkedStatus: {}, linkedDiagrams: {}, linkedTeams: {} });
   const statuses = (): ServerListsState['linkedStatus'] => {
     const next = Object.fromEntries([...linked].map(([id, item]) => [id, item.store.get().status]));
     const held = store.get().linkedStatus;
@@ -52,12 +54,22 @@ export function createServerLists(deps: ListsDeps) {
   let lastMerged: Pick<ListsState, 'sessions' | 'projects' | 'terminals'> | undefined;
   const merge = () => {
     const base = entry.get();
-    const held = store.get().linkedDiagrams;
-    const known = [...linked].filter(([, item]) => item.store.get().diagrams);
-    const linkedDiagrams = known.length === Object.keys(held).length && known.every(([id, item]) => held[id] === item.store.get().diagrams)
-      ? held : Object.fromEntries(known.map(([id, item]) => [id, item.store.get().diagrams]));
-    const others = [...linked.values()].filter((item) => item.store.get().loaded).map((item) => item.workOnly(item.store.get()));
-    if (!others.length) { store.set({ ...base, linkedStatus: statuses(), linkedDiagrams }); return; }
+    const { linkedDiagrams: heldDiagrams, linkedTeams: heldTeams } = store.get();
+    const peers = [...linked].map(([id, item]) => ({ id, item, state: item.store.get() }));
+    const known = peers.filter(({ state }) => state.diagrams);
+    const linkedDiagrams = known.length === Object.keys(heldDiagrams).length && known.every(({ id, state }) => heldDiagrams[id] === state.diagrams)
+      ? heldDiagrams : Object.fromEntries(known.map(({ id, state }) => [id, state.diagrams]));
+    const teams = peers.flatMap(({ id, state }) => state.loaded && state.linkedTeamMembers ? [[id, state.linkedTeamMembers] as const] : []);
+    const linkedTeams = teams.length === Object.keys(heldTeams).length && teams.every(([id, members]) => heldTeams[id] === members)
+      ? heldTeams : Object.fromEntries(teams);
+    const others = peers.filter(({ state }) => state.loaded).map(({ item, state }) => item.workOnly(state));
+    const linkedStatus = statuses();
+    if (!others.length) {
+      lastInputs = [];
+      lastMerged = undefined;
+      store.set({ ...base, linkedStatus, linkedDiagrams, linkedTeams });
+      return;
+    }
     const inputs = [base.sessions, base.projects, base.terminals, ...others.flatMap((state) => [state.sessions, state.projects, state.terminals])];
     if (!lastMerged || inputs.length !== lastInputs.length || inputs.some((value, index) => value !== lastInputs[index])) {
       lastInputs = inputs;
@@ -68,7 +80,7 @@ export function createServerLists(deps: ListsDeps) {
         terminals: [base.terminals, ...others.map((state) => state.terminals)].flat(),
       };
     }
-    store.set({ ...base, ...lastMerged, linkedStatus: statuses(), linkedDiagrams });
+    store.set({ ...base, ...lastMerged, linkedStatus, linkedDiagrams, linkedTeams });
   };
 
   /** Records where a linked server's objects are, so requests about them reach it (`server-routing.ts`). */
@@ -94,6 +106,7 @@ export function createServerLists(deps: ListsDeps) {
       handlers: { selectSession: (session) => deps.handlers.selectSession(session), reload },
       server: serverId,
       cache,
+      retired: () => linked.get(serverId) !== held,
     });
     record(serverId, linkedStore.get());
     const stopStore = linkedStore.subscribe(() => { record(serverId, linkedStore.get()); merge(); });
@@ -116,7 +129,7 @@ export function createServerLists(deps: ListsDeps) {
     linked.set(serverId, held);
     if (connected) { void loadLinked(linkedStore); held.disconnect = linkedStore.connect(); }
   };
-  const close = (serverId: string, forget: boolean) => {
+  const close = (serverId: string) => {
     const held = linked.get(serverId);
     if (!held) return;
     held.disconnect?.();
@@ -126,7 +139,7 @@ export function createServerLists(deps: ListsDeps) {
     forgetServer(serverId);
     // A read still in flight, or a write already scheduled, must not bring the kept copy back.
     held.cache.retire();
-    if (forget) held.cache.clear();
+    held.cache.clear();
   };
   /** A linked server that cannot be reached keeps its last lists on screen, marked offline. */
   const loadLinked = (target: ListsStore) => target.load().catch((error: unknown) => {
@@ -143,15 +156,23 @@ export function createServerLists(deps: ListsDeps) {
     for (const item of store.get().servers) {
       if (!item.self && !listed.has(item.id)) invalidateModelUsage({ serverId: item.id }, { revalidate: false });
     }
-    for (const id of [...linked.keys()]) if (!wanted.has(id)) close(id, !listed.has(id));
+    for (const id of [...linked.keys()]) if (!wanted.has(id)) close(id);
     for (const id of wanted) if (!linked.has(id)) open(id);
     store.set({ servers });
     merge();
   };
   adopt(initialServers);
 
+  // A slower server list read must not put a closed link back after a newer read removed it.
+  let serverReads = 0, adoptedRead = 0;
+  const adoptRead = (servers: ServerInfo[], read: number) => {
+    if (read < adoptedRead) return;
+    adoptedRead = read;
+    adopt(servers);
+  };
   const refreshServers = () => {
-    void api.servers().then(({ servers }) => adopt(servers)).catch(() => { /* the next push or reconnect retries */ });
+    const read = ++serverReads;
+    void api.servers().then(({ servers }) => adoptRead(servers, read)).catch(() => { /* the next push or reconnect retries */ });
   };
 
   /** The store holding an object, found by the first of `ids` some server is known to hold; the entry's by default. */
@@ -167,6 +188,11 @@ export function createServerLists(deps: ListsDeps) {
 
   return {
     get: store.get,
+    /** A link removed and added again gets a new store, even if its server id is unchanged. */
+    captureServer(serverId?: string) {
+      const original = holder(serverId);
+      return () => original !== undefined && holder(serverId) === original;
+    },
     subscribe: store.subscribe,
     /** Writes the entry server's own fields; the merged lists follow from each server's store. */
     set: ((update) => entry.set(update as Parameters<ListsStore['set']>[0])) as Store<ServerListsState>['set'],
@@ -175,8 +201,9 @@ export function createServerLists(deps: ListsDeps) {
      * kept is not waited for; one read for the first time is, up to `LINK_BUDGET.firstListWaitMs`.
      */
     async load(): Promise<Bootstrap> {
+      const read = ++serverReads;
       const data = await entry.load();
-      adopt(data.servers ?? []);
+      adoptRead(data.servers ?? [], read);
       const first: Array<Promise<unknown>> = [];
       for (const item of linked.values()) {
         const loading = loadLinked(item.store);
@@ -205,7 +232,15 @@ export function createServerLists(deps: ListsDeps) {
     // A new worktree's project is on its origin's server.
     upsertProject(project: ProjectRecord, serverId?: string) { holder(serverId, project.id, project.worktree?.originProjectId)?.upsertProject(project); },
     replaceProject(project: ProjectRecord) { holder(undefined, project.id)?.replaceProject(project); },
-    upsertSession(session: Session, serverId?: string) { holder(serverId, session.id, session.projectId)?.upsertSession(session); },
+    upsertSession(session: Session, serverId?: string) {
+      const target = holder(serverId, session.id, session.projectId);
+      if (target === entry) {
+        const { projects, sessions } = entry.get();
+        // An answer arriving after unlink has lost its routing entry; accept only work owned here.
+        if (!projects.some((item) => item.id === session.projectId) && !sessions.some((item) => item.id === session.id)) return;
+      }
+      target?.upsertSession(session);
+    },
     upsertTerminal(terminal: TerminalInfo, serverId?: string) { holder(serverId, terminal.id, terminal.projectId)?.upsertTerminal(terminal); },
     removeTerminal(id: string) { holder(undefined, id)?.removeTerminal(id); },
     beginTerminalClose(id: string) { return holder(undefined, id)?.beginTerminalClose(id) ?? false; },
@@ -214,7 +249,7 @@ export function createServerLists(deps: ListsDeps) {
     adoptTerminal(found: TerminalInfo, sessionId: string) { holder(undefined, sessionId)?.adoptTerminal(found, sessionId); },
     removeSessions(ids: readonly string[]) { for (const target of every()) target.removeSessions(ids); },
     refreshCache() { for (const target of every()) target.refreshCache(); },
-    // The entry's own: personal info, team members, 收藏, tasks, plugins, devices, channels and approvals are not merged.
+    // These writes belong to the entry's personal info and full team records.
     setOwner: entry.setOwner,
     upsertTeamMember: entry.upsertTeamMember,
     removeTeamMember: entry.removeTeamMember,
@@ -256,22 +291,33 @@ export function createServerLists(deps: ListsDeps) {
 export type ServerLists = ReturnType<typeof createServerLists>;
 
 /**
- * A linked server's lists without its own system projects: its personal assistant and quick chats stay in its own
- * workbench (docs/SERVER-LINKS.md §3), and its projectless tasks would merge with the entry's. Kept per server and
- * rebuilt only when one of its lists changed, so the merged lists keep their references across status changes.
+ * Work objects and the dedicated assistant projects named by the linked roster. Kept per server so
+ * the merged work lists keep their references across connection and roster metadata updates.
  */
 function createWorkOnly(): (state: ListsState) => ListsState {
   let last: { from: unknown[]; kept: Pick<ListsState, 'projects' | 'sessions' | 'terminals'> } | undefined;
   return (state) => {
-    const from = [state.projects, state.sessions, state.terminals];
+    const from = [state.projects, state.sessions, state.terminals, state.linkedTeamMembers];
     if (!last || from.some((value, index) => value !== last!.from[index])) {
       const system = new Set(state.projects.filter((item) => item.system).map((item) => item.id));
+      const members = new Map(state.linkedTeamMembers?.filter((member) => member.scope.kind !== 'project').map((member) => [member.projectId, member.id]));
+      const assistant = new Map(state.projects.flatMap((item) => {
+        const memberId = item.system === 'assistant' ? members.get(item.id) : undefined;
+        return memberId && (!item.agentMemberId || item.agentMemberId === memberId) ? [[item.id, memberId] as const] : [];
+      }));
+      const previous = last?.kept;
+      const keep = <T,>(incoming: T[], held: T[] | undefined): T[] =>
+        held && incoming.length === held.length && incoming.every((item, index) => item === held[index]) ? held : incoming;
       last = {
         from,
         kept: system.size ? {
-          projects: state.projects.filter((item) => !system.has(item.id)),
-          sessions: state.sessions.filter((item) => !system.has(item.projectId)),
-          terminals: state.terminals.filter((item) => !system.has(item.projectId)),
+          projects: keep(state.projects.filter((item) => !system.has(item.id) || assistant.has(item.id)), previous?.projects),
+          sessions: keep(state.sessions.filter((item) => {
+            if (!system.has(item.projectId)) return true;
+            const memberId = assistant.get(item.projectId);
+            return memberId && (item.agentMemberId === memberId || (!item.agentMemberId && item.origin?.kind !== 'call'));
+          }), previous?.sessions),
+          terminals: keep(state.terminals.filter((item) => !system.has(item.projectId)), previous?.terminals),
         } : { projects: state.projects, sessions: state.sessions, terminals: state.terminals },
       };
     }

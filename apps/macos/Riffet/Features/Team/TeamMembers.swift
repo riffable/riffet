@@ -45,13 +45,64 @@ extension Workbench {
     }
 
     func member(of session: Session) -> AgentMember? {
-        guard let members = teamMembers else { return nil }
-        return memberOf(session: session, projects: list.projects, members: members)
+        memberOf(session: session, list: list)
     }
 
     /// The member's conversations as its row lists them: pinned first, then active, then recent.
     func listedSessions(of member: AgentMember) -> [Session] {
-        memberSessions(member: member, sessions: list.sessions)
+        memberSessions(member: member, list: list)
+    }
+
+    func members(on server: String) -> [AgentMember] {
+        server.isEmpty ? orderedTeamMembers : list.linkedTeamMembersOf(serverId: server) ?? []
+    }
+
+    // For presentation only. The entry's member settings and memory always use member(of:).
+    func displayedMember(of session: Session) -> AgentMember? {
+        let server = serverOf(session.id)
+        if server.isEmpty { return member(of: session) }
+        return members(on: server).first {
+            if let id = session.agentMemberId { return $0.id == id }
+            return $0.scope.kind != "project" && $0.projectId == session.projectId
+        }
+    }
+
+    func memberKey(_ member: AgentMember, server: String) -> String {
+        server.isEmpty ? member.id : "\(server):\(member.id)"
+    }
+
+    func openLinkedMember(_ member: AgentMember, on server: String, history: [Session] = [], project: String? = nil) {
+        let key = memberKey(member, server: server)
+        if let session = history.first(where: { $0.id == rememberedMemberSessions[key] }) ?? history.first {
+            open(session)
+            return
+        }
+        guard let target = list.linkedMemberProjectId(serverId: server, memberId: member.id, projectId: project),
+              serverOf(target) == server, isObjectServerAvailable(target), let api = host.api,
+              creatingLinkedMembers.insert(key).inserted else { return }
+        let requestKey = "\(baseURL.absoluteString)|\(key)|\(target)"
+        let id = linkedMemberRequests[requestKey] ?? UUID().uuidString.lowercased()
+        linkedMemberRequests[requestKey] = id
+        navigationIntent += 1
+        let intent = navigationIntent
+        let scope = sidebar.serverFilter
+        Task {
+            defer { creatingLinkedMembers.remove(key) }
+            do {
+                let session = try await listStore.createLinkedMemberSession(
+                    serverId: server, memberId: member.id, projectId: target, clientSessionId: id
+                )
+                linkedMemberRequests[requestKey] = nil
+                guard host.api === api, navigationIntent == intent, sidebar.serverFilter == scope,
+                      serverOf(target) == server else { return }
+                open(session)
+            } catch is CancellationError {
+                linkedMemberRequests[requestKey] = nil
+            } catch {
+                guard host.api === api, navigationIntent == intent, sidebar.serverFilter == scope, serverOf(target) == server else { return }
+                sessionMenuToast = OperationFailure(error, fallback: String(localized: "无法创建会话")).toast
+            }
+        }
     }
 
     // MARK: Landing
@@ -64,15 +115,18 @@ extension Workbench {
 
     /// Keeps [session] as the one its member's row opens next time.
     func rememberMemberSession(_ session: Session) {
-        guard let member = member(of: session), rememberedMemberSessions[member.id] != session.id else { return }
+        let server = serverOf(session.id)
+        guard let member = displayedMember(of: session) else { return }
+        let key = memberKey(member, server: server)
+        guard rememberedMemberSessions[key] != session.id else { return }
         var remembered = rememberedMemberSessions
-        remembered[member.id] = session.id
+        remembered[key] = session.id
         AppStateDefaults.set(remembered, forKey: memberSessionsKey)
     }
 
     /// What the member's row opens: the conversation last open here, else the first in sidebar order; nil without any.
     func landingSession(of member: AgentMember) -> Session? {
-        let owned = memberSessions(member: member, sessions: list.sessions)
+        let owned = listedSessions(of: member)
         if let id = rememberedMemberSessions[member.id], let session = owned.first(where: { $0.id == id }) { return session }
         return owned.first
     }
@@ -149,10 +203,11 @@ struct MemberAvatar: View {
     let workbench: Workbench
     let member: AgentMember
     var size: CGFloat = 16
+    var serverId = ""
     @Environment(\.palette) private var palette
-    @State private var image: NSImage?
+    @State private var image: (String, NSImage)?
 
-    private var url: String? { workbench.host.api?.memberAvatarUrl(member: member) }
+    private var url: String? { workbench.host.api?.forServer(serverId: serverId).memberAvatarUrl(member: member) }
 
     var body: some View {
         ZStack {
@@ -173,13 +228,14 @@ struct MemberAvatar: View {
             guard let url else { image = nil; return }
             let loaded = await ImageLoader.shared.image(for: .url(url), projectId: nil)
             guard !Task.isCancelled else { return }
-            image = loaded
+            image = loaded.map { (url, $0) }
         }
         .accessibilityHidden(true)
     }
 
     private var shown: NSImage? {
         guard let url else { return nil }
-        return image ?? ImageLoader.shared.cached(for: .url(url), projectId: nil)
+        if let image, image.0 == url { return image.1 }
+        return ImageLoader.shared.cached(for: .url(url), projectId: nil)
     }
 }

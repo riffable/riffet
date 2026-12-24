@@ -151,8 +151,9 @@ func applyShimmer(_ layer: CALayer?, on: Bool) {
         layer.mask = nil
         return
     }
-    guard layer.mask == nil else {
-        layer.mask?.frame = layer.bounds.insetBy(dx: -layer.bounds.width, dy: 0)
+    // AppKit can keep the mask but discard its animations when a row leaves the table.
+    if let mask = layer.mask, mask.animation(forKey: "shimmer") != nil {
+        mask.frame = layer.bounds.insetBy(dx: -layer.bounds.width, dy: 0)
         return
     }
     let mask = CAGradientLayer()
@@ -168,8 +169,8 @@ func applyShimmer(_ layer: CALayer?, on: Bool) {
     animation.duration = 1.6
     // motion-loop: in-progress text shimmer, skipped under Reduce Motion
     animation.repeatCount = .infinity
-    mask.add(animation, forKey: "shimmer")
     layer.mask = mask
+    mask.add(animation, forKey: "shimmer")
 }
 
 extension TextLayoutView: HoverTarget {
@@ -1701,13 +1702,16 @@ final class WorkingView: FragmentView, HoverTarget {
     func configure(_ spec: WorkingSpec?) {
         self.spec = spec
         isHidden = spec == nil
-        guard let spec else { return }
+        guard let spec else {
+            stopMotion()
+            return
+        }
         help = [spec.step, spec.speed?.description_].compactMap { $0 }.joined(separator: "\n")
         guard let style = host?.style else { return }
         if let background = spec.background {
             // Delegated work still runs after the turn: a static dot and an unshimmered label.
-            dot.layer?.removeAnimation(forKey: "pulse")
-            dot.configure(BoxSpec(fill: style.color(\.fg4), radius: 3.5))
+            stopMotion()
+            dot.configure(BoxSpec(fill: style.color(\.fg4), radius: 4))
             label.text = NSAttributedString(string: background, attributes: [.font: labelFont(style), .foregroundColor: style.color(\.fg3)])
             setAccessibilityElement(true)
             setAccessibilityRole(.button)
@@ -1716,24 +1720,42 @@ final class WorkingView: FragmentView, HoverTarget {
             needsDisplay = true
             return
         }
-        dot.configure(BoxSpec(fill: style.color(style.mark), radius: 3.5))
+        dot.configure(BoxSpec(fill: style.color(\.accent), radius: 4))
         let title = spec.stopping ? String(localized: "停止中") : spec.progressLabel ?? String(localized: "正在处理")
-        label.text = NSAttributedString(string: title, attributes: [.font: labelFont(style), .foregroundColor: style.color(\.fg2)])
+        let color = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? style.color(\.fg3) : style.color(\.fg)
+        label.text = NSAttributedString(string: title, attributes: [.font: labelFont(style), .foregroundColor: color])
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(title)
-        if dot.layer?.animation(forKey: "pulse") == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            let pulse = CABasicAnimation(keyPath: "opacity")
-            pulse.fromValue = 1
-            pulse.toValue = 0.35
-            pulse.duration = 0.9
-            pulse.autoreverses = true
-            // motion-loop: running dot, skipped under Reduce Motion
-            pulse.repeatCount = .infinity
-            dot.layer?.add(pulse, forKey: "pulse")
-        }
         needsLayout = true
         needsDisplay = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { stopMotion() } else { needsLayout = true }
+    }
+
+    private func stopMotion() {
+        dot.layer?.removeAnimation(forKey: "pulse")
+        applyShimmer(label.layer, on: false)
+    }
+
+    private func updateMotion() {
+        guard window != nil, let spec, spec.background == nil, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            stopMotion()
+            return
+        }
+        applyShimmer(label.layer, on: true)
+        guard let layer = dot.layer, layer.animation(forKey: "pulse") == nil else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 1
+        pulse.toValue = 0.35
+        pulse.duration = 0.7
+        pulse.autoreverses = true
+        // motion-loop: running dot, skipped under Reduce Motion
+        pulse.repeatCount = .infinity
+        layer.add(pulse, forKey: "pulse")
     }
 
     func tick() { needsDisplay = true }
@@ -1764,9 +1786,9 @@ final class WorkingView: FragmentView, HoverTarget {
 
     override func layout() {
         super.layout()
-        dot.frame = NSRect(x: 4.5, y: (bounds.height - 7) / 2, width: 7, height: 7)
+        dot.frame = NSRect(x: 4, y: (bounds.height - 8) / 2, width: 8, height: 8)
         label.frame = NSRect(x: 24, y: 0, width: labelWidth, height: bounds.height)
-        applyShimmer(label.layer, on: spec?.background == nil)
+        updateMotion()
     }
 
     override func draw(_ dirtyRect: NSRect) {

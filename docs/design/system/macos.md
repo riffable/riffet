@@ -185,6 +185,7 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
   - 内边距 4、行高 32（带副标题的行 44，服务器状态行按[新会话](surfaces.md)两行文字的行高取 36）、分组标题 28；
   - 圆角 `style.radii.menu`，行圆角按嵌套规则取；
   - 宽 176–360，阴影 `.pop`，子菜单延迟 0.2 秒。
+- 服务器菜单的范围选项、服务器名称和「管理互联…」共用同一文字起点。状态点与服务器名称行垂直居中，图标和状态点共用一列。
 - 菜单项的规则同 Web：命令以动词开头；选项用名词，当前项打勾；危险项放在最后，前面加分隔线，文字用 `danger`。
 - 表单里的选择用 `FormPicker`（§3.3），打开的列表与 `DrawnMenu` 同取值。
 
@@ -194,12 +195,14 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 
 ### 4.4 提示与通知
 
-- 会话底部严格拆为两层（[决定](../DECISIONS.md) 2026-12-20）：**常驻底座**（`ComposerView` 与 `ComposerDocks` 中的排队、稍后发送、目标、待办，以及 `WorkflowRunCard`、`RoomLiveTurnsStrip` 的收起态单行摘要）计入 `bottomInset`；**上方覆盖浮层**（`ComposerMenuView`、`SessionBlockageNotice`、配置/恢复错误行、协作卡展开详情或侧栏/弹层，以及 `BackToBottomView` 与离屏待确认胶囊）盖在内容上，**不计入 `bottomInset`**。`SessionBlockageNotice` 沿用 `NoticeBar` 的 `stackedActions` 模式，原因与操作文字左边对齐，操作用现有 `FlowLayout` 换行。
+- 会话底部严格拆为两层（[决定](../DECISIONS.md) 2026-12-20）：**常驻底座**（`ComposerView` 与 `ComposerDocks` 中的排队、稍后发送、目标、待办，以及 `WorkflowRunCard`、`RoomLiveTurnsStrip` 的收起态单行摘要）计入 `bottomInset`；**上方覆盖浮层**（`ComposerMenuView`、`SessionBlockageNotice`、模型列表重试提示、协作卡展开详情或侧栏/弹层，以及 `BackToBottomView` 与离屏待确认胶囊）盖在内容上，**不计入 `bottomInset`**。`SessionBlockageNotice` 沿用 `NoticeBar` 的 `stackedActions` 模式，原因与操作文字左边对齐，操作用现有 `FlowLayout` 换行。
 - 会话、连接与后端级告警（连接断开/冲突、`sessionError`、提供商缺失、`RequiredAction`、启动较慢、历史告警、原生运行通知）统一归口到消息区**顶部浮层**，不再堆在 `composerDock` 中改变 `bottomInset`。原生审批与提问卡片（`InteractionCardView`）放入转录消息流末尾，滚离视野时由底部的离屏悬浮胶囊召回。
 
 - 提示气泡统一用 `.tip`（`Theme/Tooltip.swift`），与 Web 的 `Tip` 同样子：`toast` 底、白字 12、最宽 288，在元素下方 6；停 0.6 秒出现，移到相邻元素时立即出现；按下、按键、滚动时消失，不取焦点。文字末尾括号里的快捷键画成小块。只有图标的按钮必须带 `.tip`，文字按钮不写。不用系统的 `.help`（`pnpm check:design` 拦截）。AppKit 视图用 `setTip(_:)` 代替 `toolTip`；会话正文的片段由列表的指针跟踪统一出气泡（`FragmentView.help`）。只有菜单项保留系统提示。
 - `Toast` 的浮层用 `PopoverSurface`，与菜单相同（[决定](../DECISIONS.md) 2026-11-13：提示条跟随主题）。成功和失败只体现在图标颜色上。停留时间与 Web 相同：成功 2.8 秒、信息 3.5 秒、错误 6.5 秒，悬停时暂停。
-- 会话操作失败且没有持久结果时，用会话顶部居中的 `.riffetToast`，可以关闭。悬停、切到后台或会话被覆盖时暂停计时。切换会话时移除旧提示。
+- 配置、恢复会话、工具或工作流操作失败且没有持久结果时，用当前会话或所在弹窗顶部的 `.riffetToast`。诊断信息脱敏后放在「查看详情」里。悬停、查看详情、切到后台或会话被覆盖时暂停计时。切换会话时清掉旧提示。
+- 顶部优先显示提供商缺失和需要操作的问题，然后是连接或启动失败、历史读取失败、运行通知。当前问题解决后显示仍需处理的下一项。输入框上方优先保留阻塞操作，模型列表暂时读不到时，有可用缓存就沿用缓存。
+- 离线保留草稿编辑。入口断线时在头像菜单的服务器子菜单中重试，侧栏收起或仅对端离线时用会话头部的重连按钮。发送、停止、上传和依赖服务器的选择器在连接恢复后可用。
 - 草稿的命令参数和附件校验提示用输入框上方的 `NoticeBar`，随修改清除。消息送达状态和恢复操作留在对应消息旁。
 - `Toast` 出现时向 VoiceOver 播报消息，行内反馈用 `FeedbackRegion` 保证最短可见时间。
 

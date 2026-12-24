@@ -11,6 +11,11 @@ export function isPublicSession(session: Pick<Session, 'origin'> | undefined): b
   return session?.origin?.kind === 'channel' && session.origin.channel?.audience === 'public';
 }
 
+/** A member conversation started by a linked server uses the guest launch and cannot inherit local workbench grants. */
+export function isLinkedMemberSession(session: Pick<Session, 'origin' | 'agentMemberId'>): boolean {
+  return session.origin?.kind === 'link' && Boolean(session.agentMemberId);
+}
+
 /**
  * Whether a conversation is an unarchived, owner-facing interactive session of a team member (excluding
  * background runs, agent calls, public chats, linked-server sessions, plugins, automations, schedules,

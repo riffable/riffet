@@ -942,21 +942,24 @@ internal class SessionComposer(
         if (run.sessionId == sessionId) outbox.access { reconcile(sessionId, setOf(run.commandId), target) }
     }
 
-    private suspend fun deliver(sessionId: String, entry: OutboxEntry, current: () -> Boolean): Run = when {
-        !current() || !matchesOwner(entry) -> error(L10n.uiText("composer.error.sessionMissing"))
-        entry.version !in 1..2 -> error(L10n.uiText("composer.error.sendRecordUnsupported"))
-        entry.version == 2 || entry.steerTarget != null || entry.sourceRunId != null -> {
-            val input = entry.steerInput()
-            entry.sourceRunId?.let { api.steerQueuedNativeRun(sessionId, it, NativeQueuedSteerInput(input.commandId, input.target)) }
-                ?: api.nativeSteer(sessionId, input)
+    private suspend fun deliver(sessionId: String, entry: OutboxEntry, current: () -> Boolean): Run {
+        check(current() && matchesOwner(entry)) { L10n.uiText("composer.error.sessionMissing") }
+        val targetApi = api.forServer(entry.targetServerId ?: owner(sessionId))
+        return when {
+            entry.version !in 1..2 -> error(L10n.uiText("composer.error.sendRecordUnsupported"))
+            entry.version == 2 || entry.steerTarget != null || entry.sourceRunId != null -> {
+                val input = entry.steerInput()
+                entry.sourceRunId?.let { targetApi.steerQueuedNativeRun(sessionId, it, NativeQueuedSteerInput(input.commandId, input.target)) }
+                    ?: targetApi.nativeSteer(sessionId, input)
+            }
+            entry.interrupt -> {
+                requireNotNull(entry.body.stop) { L10n.uiText("composer.error.stopTargetMissing") }
+                requireTargetedStop(sessionId)
+                check(current()) { L10n.uiText("composer.error.sessionMissing") }
+                targetApi.nativeInterruptAndSend(sessionId, entry.body)
+            }
+            else -> targetApi.nativeSend(sessionId, entry.body)
         }
-        entry.interrupt -> {
-            requireNotNull(entry.body.stop) { L10n.uiText("composer.error.stopTargetMissing") }
-            requireTargetedStop(sessionId)
-            check(current()) { L10n.uiText("composer.error.sessionMissing") }
-            api.nativeInterruptAndSend(sessionId, entry.body)
-        }
-        else -> api.nativeSend(sessionId, entry.body)
     }
 
     private suspend fun refreshSteerSources(epoch: Int, sessionId: String) {

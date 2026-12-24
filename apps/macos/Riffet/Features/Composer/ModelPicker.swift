@@ -186,7 +186,9 @@ struct ModelControls: View {
                     memberWorkbench: memberWorkbench,
                     startMember: { member in
                         open = false
-                        memberWorkbench?.openNewConversationPage(of: member)
+                        guard let wb = memberWorkbench else { return }
+                        if wb.homeServerId.isEmpty { wb.openNewConversationPage(of: member) }
+                        else { wb.openLinkedMember(member, on: wb.homeServerId, project: wb.homeTaskProjectId) }
                     },
                     activeAgentId: activeAgentId,
                     providers: providers,

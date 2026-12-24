@@ -19,6 +19,10 @@ import riffet.contracts.SessionState
 import riffet.contracts.WorkItemSummary
 import riffet.core.StoredSubagent
 import riffet.shared.MemberRowState
+import riffet.shared.memberRowState
+import riffet.shared.memberSessions
+import riffet.ui.home.ServerScopeKind
+import riffet.ui.home.inServerScope
 import riffet.ui.sessionlist.ProjectGroupSummary
 import riffet.ui.sessionlist.SessionListContent
 
@@ -57,6 +61,8 @@ data class SessionListState(
     val objectServers: Map<String, String> = emptyMap(),
     /** A local list action has been applied, so its result can be displayed mid-scroll. */
     val localListRevision: Long = 0L,
+    /** Each negotiated peer's team and its visible work objects, keyed by server id. */
+    private val linkedTeam: Map<String, LinkedTeamList> = emptyMap(),
 ) {
     /** O(1) lookup without bridging [objectServers] to a Swift Dictionary (ios-performance.md). */
     fun serverOf(objectId: String): String = objectServers[objectId].orEmpty()
@@ -65,7 +71,40 @@ data class SessionListState(
 
     /** O(1) lookup without bridging [linkedStatus] to a Swift Dictionary. */
     fun linkedStatusOf(serverId: String): LinkedServerStatus? = linkedStatus[serverId]
+
+    /** Null until a peer supplies its roster. An empty list is a supported peer with no members. */
+    fun linkedTeamMembersOf(serverId: String): List<AgentMember>? = linkedTeam[serverId]?.members
+
+    /** Uses the selected project when in scope, otherwise the member's current default project. */
+    fun linkedMemberProjectId(serverId: String, memberId: String, projectId: String?): String? {
+        val team = linkedTeam[serverId] ?: return null
+        val member = team.members.firstOrNull { it.id == memberId } ?: return null
+        return (team.projects.allowedLinkedMemberProject(member, projectId)
+            ?: team.projects.allowedLinkedMemberProject(member, member.projectId))?.id
+    }
+
+    fun linkedMemberSessions(serverId: String, memberId: String, relevantOnly: Boolean): List<Session> {
+        val team = linkedTeam[serverId] ?: return emptyList()
+        val member = team.members.firstOrNull { it.id == memberId } ?: return emptyList()
+        return memberSessions(member, linkedSessions(team, relevantOnly))
+    }
+
+    fun linkedMemberRowState(serverId: String, memberId: String, relevantOnly: Boolean): MemberRowState? {
+        val team = linkedTeam[serverId] ?: return null
+        val member = team.members.firstOrNull { it.id == memberId } ?: return null
+        return memberRowState(member, team.projects, linkedSessions(team, relevantOnly), team.members)
+    }
+
+    private fun linkedSessions(team: LinkedTeamList, relevantOnly: Boolean): List<Session> =
+        if (relevantOnly) team.sessions.filter { inServerScope(it, ServerScopeKind.RELEVANT, null, this) } else team.sessions
 }
+
+@ConsistentCopyVisibility
+data class LinkedTeamList internal constructor(
+    internal val members: List<AgentMember>,
+    internal val projects: List<Project>,
+    internal val sessions: List<Session>,
+)
 
 private val EMPTY_SESSION_LIST_CONTENT = SessionListContent(emptyList(), emptyList(), emptyList(), emptyList())
 

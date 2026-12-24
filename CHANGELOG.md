@@ -6,6 +6,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Mac, server menu labels line up with server names. The working indicator keeps moving when you scroll back to it.
+- On Mac, drafts stay editable offline. Hover over the server or Send to check the connection. Failed model, tool and workflow changes show one notice with technical details available on demand.
+- On Web and Mac, choose a server next to Search to see its team, projects and conversations. You can start a conversation with a member or continue an existing one. The default view includes local conversations and remote ones started here. Status dots align with server names in the menu.
 - Team members keep project memories separate. On Web you can trace sources, confirm inferences, correct or forget notes, and retry or undo background consolidation.
 - Group conversations now show who sent each message. Agents can distinguish participants and tag someone in their reply. Feishu bots mention the sender on failures and questions, with an option to do so on completion.
 - Agents can start calls, follow up and send guidance without fixed turn or message limits. Calls queue when the server is busy and free up capacity while waiting for your input.
@@ -32,6 +35,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Selecting one server keeps other servers’ sessions out of the sidebar and scopes search and new sessions to that server. Open tabs and drafts stay in place.
 - Feishu group replies now mention the sender in the footer by default. You can turn this off in the bot’s card settings. Agents can tag up to five participants in the body of a reply. If the sender is tagged there, the footer skips the duplicate.
 - Bot conversations now load the assigned member’s custom skills, including linked skills, across Claude Code, Codex, TRAE, Cursor and Antigravity. The tools menu follows the member selected for the conversation.
 - Feishu reply cards use the last measured Claude Code prompt when the live context meter reads zero. Missing usage no longer appears as 0%.

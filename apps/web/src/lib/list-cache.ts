@@ -1,5 +1,5 @@
 import { WEB_STORAGE_BUDGET, WORK_ITEM_STATUSES, type AgentMember, type WorkItemSummary } from '@contracts';
-import type { Bootstrap } from './api';
+import { readLinkedTeamMembers, type Bootstrap } from './api';
 import { writeLocalCache } from './cache-registry';
 import { isSessionDeleted } from './session-deletion';
 import { isActiveSession, sessionActivityAt } from './session-order';
@@ -34,7 +34,7 @@ export function parseCachedLists(raw: string): CachedLists | undefined {
   if (!raw) return undefined;
   try {
     const parsed = JSON.parse(raw) as { bootstrap?: Partial<Bootstrap>; savedAt?: unknown };
-    const { projects, sessions, terminals, settings, protocol, owner, workItemSummaries, teamMembers, serverId, servers } = parsed?.bootstrap ?? {};
+    const { projects, sessions, terminals, settings, protocol, owner, workItemSummaries, teamMembers, linkedTeamMembers, serverId, servers } = parsed?.bootstrap ?? {};
     if (!Array.isArray(projects) || !Array.isArray(sessions) || !Array.isArray(terminals)) return undefined;
     if (!settings || typeof settings !== 'object') return undefined;
     const validSummaries = Array.isArray(workItemSummaries)
@@ -45,6 +45,7 @@ export function parseCachedLists(raw: string): CachedLists | undefined {
       ? teamMembers.filter((item): item is AgentMember =>
         Boolean(item) && typeof item === 'object' && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.projectId === 'string' && Boolean(item.scope) && typeof item.scope === 'object')
       : undefined;
+    const validLinkedTeam = readLinkedTeamMembers(linkedTeamMembers);
     return {
       bootstrap: {
         projects, sessions, terminals, settings, csrfToken: '',
@@ -52,6 +53,7 @@ export function parseCachedLists(raw: string): CachedLists | undefined {
         ...(protocol && Array.isArray(protocol.features) ? { protocol } : {}),
         ...(validSummaries ? { workItemSummaries: validSummaries } : {}),
         ...(validTeamMembers ? { teamMembers: validTeamMembers } : {}),
+        ...(validLinkedTeam ? { linkedTeamMembers: validLinkedTeam } : {}),
         // The linked servers, so their cached lists are painted before the bootstrap answers.
         ...(typeof serverId === 'string' ? { serverId } : {}),
         ...(Array.isArray(servers) ? { servers: servers.filter((item) => Boolean(item) && typeof item.id === 'string' && typeof item.name === 'string') } : {}),

@@ -33,6 +33,8 @@ co-change:
 
 ## 外部行为
 
+- 已有成员会话可从有权访问的入口续发。启动参数由所属服务器决定，不读取入口同名成员的设置和后台任务。
+
 - `useConversationCommands.ts` 只在当前 Web 会话执行工作台操作。菜单、提交和定时发送共用 `../session/slashRouting.ts`，同名 Skill 和命令文件优先。无参查询由 `ConversationQueries.tsx` 复用会话读数和目录，保留同名原生命令入口。带参调用仍按驱动目录和透传策略处理。命令分发只读能力和目录声明，禁止按 Agent 名称分支（`pnpm check:layers`）。命令走队列，切换模式后发送任务用切换响应的配置版本。
 
 - `useNativeSendCommands.ts` 的发送结果只决定草稿交接。排队、待核对或失败都可能返回 true。`../session/slashRouting.ts` 决定结果位置，`useTerminalDrawer.ts` 按 commandId 收到对应回执才打开抽屉。

@@ -118,7 +118,7 @@ struct MemberSessionsSection: View {
 enum MemberSessionList {
     /// Same order as the member’s conversation picker.
     @MainActor static func ordered(member: AgentMember, workbench: Workbench) -> [Session] {
-        memberSessions(member: member, sessions: workbench.list.sessions)
+        memberSessions(member: member, list: workbench.list)
     }
 }
 
@@ -250,7 +250,7 @@ struct MemberFactRows: View {
 @MainActor func memberFootnote(_ member: AgentMember, workbench: Workbench) -> String? {
     let now = Date.now
     guard let created = ServerTime.date(member.createdAt).map({ relativeTimeAgo($0, now: now) }) else { return nil }
-    let latest = memberSessions(member: member, sessions: workbench.list.sessions).compactMap { ServerTime.date(SidebarModelKt.activityAt(session: $0)) }.max()
+    let latest = memberSessions(member: member, list: workbench.list).compactMap { ServerTime.date(SidebarModelKt.activityAt(session: $0)) }.max()
     guard let latest else { return String(localized: "\(created)创建", bundle: .riffet) }
     return String(localized: "\(created)创建 · \(relativeTimeAgo(latest, now: now))活动", bundle: .riffet)
 }

@@ -15,6 +15,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     var minLines: CGFloat = 1
     var features = ComposerFeatures()
     var sendEnabled = true
+    var serverUnavailableReason: String?
     /// The send button waits on its own result (a creation in flight): it shows a spinner.
     var busy = false
     /// Fullscreen editing, owned by the page so it can hide what the editor covers.
@@ -215,7 +216,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                                 .transition(.opacity)
                         }
                         ForEach(model.items) { item in
-                            AttachmentChip(item: item, projectId: features.projectId, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
+                            AttachmentChip(item: item, projectId: features.projectId, unavailableReason: serverUnavailableReason, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
                                 .transition(.opacity)
                         }
                     }
@@ -246,7 +247,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     fontSize: S(14),
                     resize: motion,
                     onSubmit: { interrupt in if sendEnabled && !model.schedulingLater { submit(interrupt: interrupt) } },
-                    onPasteFiles: { _ in model.paste(upload: upload) },
+                    onPasteFiles: { board in serverUnavailableReason == nil ? model.paste(upload: upload) : ComposerModel.holdsAttachment(board) },
                     onKey: handle,
                     onComposing: { composing = $0 },
                     onFocusChange: { focused = $0 },
@@ -366,12 +367,13 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             }
             .buttonStyle(IconButtonStyle(size: 28))
             .disabled(!sendEnabled || !model.canSend || model.schedulingLater)
-            .tip("稍后发送")
+            .tip(serverUnavailableReason ?? String(localized: "稍后发送"))
             .accessibilityLabel("稍后发送")
             .stylePopover(isPresented: $pickingLater, arrowEdge: .top) {
                 VStack(alignment: .trailing, spacing: Space.md) {
                     RiffetDateField(selection: $laterDate, minimum: .now, components: [.date, .hourAndMinute])
                     Button("安排") { pickingLater = false; sendLater(laterDate) }
+                        .disabled(!sendEnabled || !model.canSend || model.schedulingLater)
                         .buttonStyle(SolidButtonStyle(kind: .primary))
                 }
                 .padding(Space.md)
@@ -397,7 +399,8 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         }
         .buttonStyle(IconButtonStyle(size: 28))
         .background(MenuAnchorView(anchor: attachAnchor))
-        .tip("添加附件（也可以拖入或粘贴）")
+        .disabled(serverUnavailableReason != nil)
+        .tip(serverUnavailableReason ?? String(localized: "添加附件（也可以拖入或粘贴）"))
     }
 
     /// Types an @ at the caret (after a space when it would join a word), which opens the mention menu.
@@ -453,6 +456,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         // Each group in its own row: a modifier on a bare list of views would stack them vertically.
         return HStack(spacing: Space.xxs) {
             HStack(spacing: Space.xxs) { controls }
+                .disabled(serverUnavailableReason != nil)
                 .fixedSize(horizontal: !compact, vertical: false)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                     guard !compactBar, abs((controlsWidth ?? 0) - width) > 0.5 else { return }
@@ -463,6 +467,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 fullscreenButton(fullscreen).transition(.opacity)
             }
             HStack(spacing: Space.xxs) { trailing }
+                .disabled(serverUnavailableReason != nil)
                 .fixedSize(horizontal: !compact, vertical: false)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                     guard !compactBar, abs((trailingWidth ?? 0) - width) > 0.5 else { return }
@@ -531,6 +536,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     }
 
     private func submit(interrupt: Bool) {
+        guard serverUnavailableReason == nil else { return }
         if !interrupt, let scope, WorkbenchSlashCommands.handle(text: model.text, workbench: scope, composer: model, slash: features.slash, working: working, sendPrompt: { _ in onSend(false) }) { return }
         onSend(interrupt)
     }
@@ -555,6 +561,18 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         }
     }
 
+    private func actionTip(stopping: Bool, interrupting: Bool) -> String {
+        if let serverUnavailableReason { return serverUnavailableReason }
+        if stopping {
+            if interrupting { return String(localized: "停止中") }
+            return working || background == 0 ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)")
+        }
+        if working && onStop != nil {
+            return String(localized: "\(features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "排队发送")) (\(sendKey))；⇧⌘↩ 停止并发送")
+        }
+        return String(localized: "发送 (\(sendKey))")
+    }
+
     /// One button that turns between send and stop: the arrow and the square trade places, the
     /// circle stays (docs/design/macos-native.md 1.3).
     private var actionButton: some View {
@@ -576,12 +594,10 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             .animation(reduceMotion ? nil : Motion.fast, value: stopping)
         }
         .buttonStyle(ComposerActionButtonStyle())
-        .disabled(stopping
+        .disabled(serverUnavailableReason != nil || (stopping
             ? interrupting
-            : !sendEnabled || !model.canSend || model.schedulingLater || sendState?.sending == true || interrupting)
-        .tip(stopping
-            ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务 (⌘.)") : String(localized: "停止后台任务 (⌘.)"))
-            : working && onStop != nil ? String(localized: "\(features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "排队发送")) (\(sendKey))；⇧⌘↩ 停止并发送") : String(localized: "发送 (\(sendKey))"))
+            : !sendEnabled || !model.canSend || model.schedulingLater || sendState?.sending == true || interrupting))
+        .tip(actionTip(stopping: stopping, interrupting: interrupting))
         .accessibilityLabel(stopping
             ? (interrupting ? String(localized: "停止中") : working || background == 0 ? String(localized: "停止当前任务") : String(localized: "停止后台任务"))
             : working ? (features.steersWhileRunning ? String(localized: "补充到当前任务") : String(localized: "加入发送队列")) : String(localized: "发送消息"))
@@ -589,7 +605,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             if !stopping {
                 if let enqueue = features.enqueue { Button("加入队列", action: enqueue).disabled(!sendEnabled || !model.canSend) }
                 if let onStop {
-                    Button("停止当前任务", action: onStop).disabled(interrupting)
+                    Button("停止当前任务", action: onStop).disabled(interrupting || serverUnavailableReason != nil)
                     if working {
                         Button("停止并发送") { onSend(true) }.disabled(!sendEnabled || !model.canSend || sendState?.sending == true || interrupting)
                     }
@@ -686,10 +702,12 @@ struct DesktopContextChip: View {
 struct AttachmentChip: View {
     let item: ComposerModel.Item
     let projectId: String?
+    var unavailableReason: String?
     let retry: () -> Void
     let remove: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
+    @State private var failureDetail: String?
     @State private var loadedPreview: NSImage?
     @State private var imageAnchor = ImageViewer.Anchor()
     @State private var previewHidden = false
@@ -728,10 +746,16 @@ struct AttachmentChip: View {
                     case let .uploaded(attachment):
                         let byteCount = Int64(item.file.bytes.size) > 0 ? Int64(item.file.bytes.size) : attachment.size
                         Text(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file))
-                    case let .failed(message):
+                    case let .failed(failure):
                         HStack(spacing: Space.xs) {
-                            Text(message).foregroundStyle(palette.danger)
+                            if let detail = failure.detail {
+                                Button(failure.message) { failureDetail = detail }
+                                    .buttonStyle(.plain).foregroundStyle(palette.danger).tip("查看详情")
+                            } else {
+                                Text(failure.message).foregroundStyle(palette.danger)
+                            }
                             Button("重试", action: retry).buttonStyle(.plain).foregroundStyle(palette.accent).fixedSize()
+                                .disabled(unavailableReason != nil).tip(unavailableReason ?? "")
                         }
                     }
                 }
@@ -740,6 +764,7 @@ struct AttachmentChip: View {
                 .lineLimit(1)
             }
             .frame(maxWidth: 150, alignment: .leading)
+            .noticeSheet("错误详情", message: $failureDetail)
         }
         .padding(Space.xs)
         .padding(.trailing, Space.xs)

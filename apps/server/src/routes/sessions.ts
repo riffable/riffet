@@ -6,7 +6,7 @@ import type { ModelChatConfigPatch, Project, Session, SessionKind, SessionListDe
 import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { recordTerminalAppearance } from '../terminal/appearance.js';
-import { resolveNativeSessionInput } from '../native/session-input.js';
+import { assertLinkedMemberProject, linkedMemberCreationId, resolveNativeSessionInput } from '../native/session-input.js';
 import { backendIdOf, requestedNativeSessionId, startsWithBareTerminal, type IdentifiedSession, type RequestedNativeSession } from '../session-identity.js';
 import { revisionedList, sequence, tags } from './params.js';
 import type { RouteDeps, NativeMessageBody } from './deps.js';
@@ -23,6 +23,18 @@ import { guardWebSocket } from '../safe-boundary.js';
 
 /** `toolGroups` overrides the conversation's snapshot; a running CLI keeps the tools it was launched with until its next launch. */
 export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
+
+/** The inbound grant authorizes follow-ups. Origin describes how the session was created, not who can continue it. */
+export function guardLinkedMemberTurn(deps: RouteDeps, request: FastifyRequest, target: Session | string): boolean {
+  if(!linkOfRequest(request.raw))return false;
+  const session=typeof target==='string'?deps.store.getSession(target):target;
+  const project=deps.store.getProject(session.projectId);
+  if(!session.agentMemberId&&project.system!=='assistant'&&!project.agentMemberId)return false;
+  const member=deps.team?.()?.resolveFor(project,session);
+  if(!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
+  assertLinkedMemberProject(deps.store,member,project);
+  return true;
+}
 
 /** A durable creation receipt is the only authority for releasing a pending submission. */
 function creationRejection(error: unknown, store: RouteDeps['store'], clientSessionId: unknown): unknown {
@@ -46,6 +58,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
   // Only the first submission from a composer uses these preferences. Background jobs and calls create their own sessions.
   const attachComposerTask=(requested:unknown,session:Session,project:Project,text:string)=>{
     if(session.origin?.workflowEditorId||project.system==='quick-chat'||(project.system==='assistant'&&!session.agentMemberId))return session;
+    if(session.origin?.kind==='link'&&session.agentMemberId)return session;
     const named=requestedWorkItemId(requested);
     const preference=session.agentMemberId?'memberComposerSessions':'composerSessions';
     if(!named&&!settings.getSettings().workItems?.[preference])return session;
@@ -67,8 +80,18 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     });
   });
   app.post<{Body:{projectId?:string;projectless?:boolean;kind:SessionKind;title?:string;backendId?:string;backendProfileId?:string;model?:string;mode?:string;approval?:string;resumePicker?:boolean;clientSessionId?:string;workItemId?:string;agentMemberId?:string|null;chatConfig?:ModelChatConfigPatch;initialMessage?:NativeMessageBody;workflowEditorId?:string}&RequestedNativeSession}>('/api/sessions',async(request,reply)=>{
-    const create=async()=>{
     const body=request.body;
+    const linkedFrom=linkOfRequest(request.raw);
+    let linkedMember: string | undefined;
+    try { linkedMember=linkedMemberCreationId(body,request.headers); }
+    catch(error) { throw creationRejection(error,store,body?.clientSessionId); }
+    const checkMemberBinding=(input: { agentMemberId?: string; projectId: string })=>{
+      if(linkedMember===undefined)return;
+      const member=input.agentMemberId?deps.team?.()?.find(input.agentMemberId):undefined;
+      if(!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
+      assertLinkedMemberProject(store,member,store.getProject(input.projectId));
+    };
+    const create=async()=>{
     try {
     if (!body||body.kind!=='native') throw new AppError('INVALID_SESSION_KIND','Choose a native conversation');
     if(body.projectless!==undefined&&typeof body.projectless!=='boolean')throw new AppError('INVALID_SUBMISSION','projectless must be a boolean');
@@ -103,13 +126,15 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       const existing=store.findRunByCommand(clientSessionId,commandId);
       const message=await readNativeInput(body.initialMessage,{validateAttachments:!existing});
       contextReferences.requireFeature(request.headers,message);
-      if(existing&&!message.references?.length){const resolved=await resolveNativeSessionInput(deps,body,request.headers);reply.code(202);return store.createNativeSubmission(clientSessionId,resolved,commandId,message);}
+      if(existing&&!linkedMember&&!message.references?.length){const resolved=await resolveNativeSessionInput(deps,body,request.headers);reply.code(202);return store.createNativeSubmission(clientSessionId,resolved,commandId,message);}
       if(existing){
         const receipt=store.getSession(clientSessionId);
         requireSessionVisibleToClient(request.headers,receipt,id=>store.getProject(id));
+        if(linkedMember!==undefined&&(receipt.origin?.kind!=='link'||receipt.origin.serverId!==linkedFrom||receipt.agentMemberId!==linkedMember))
+          throw new AppError('SESSION_ID_CONFLICT','This creation ID belongs to another request',409);
         const fingerprint=submissionFingerprint(body);
         const identity=store.getSetting<string|undefined>(`session-reference-creation:${clientSessionId}`,undefined);
-        if(message.references?.length&&identity!==fingerprint)throw new AppError('SESSION_ID_CONFLICT','This creation ID belongs to another request',409);
+        if(identity!==fingerprint)throw new AppError('SESSION_ID_CONFLICT','This creation ID belongs to another request',409);
         const run=store.acceptNativeRun(clientSessionId,commandId,message,existing.native!.config);
         reply.code(202);return {session:receipt,run};
       }
@@ -118,13 +143,14 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       if(message.references?.length)await nativeBackends.assertSessionReferences(input);
       const prepared=await contextReferences.prepare(clientSessionId,message,request.headers);
       const result=contextReferences.commit(clientSessionId,prepared,snapshots=>{contextReferences.validateSources(clientSessionId,message,request.headers);
+        checkMemberBinding(input);
         const project=store.getProject(input.projectId);
         const teamService=deps.team?.();
         const member=input.agentMemberId?teamService?.find(input.agentMemberId):teamService?.resolveFor(project);
         if(project.system==='assistant'&&!member)throw new AppError('TEAM_MEMBER_NOT_FOUND','Team member does not exist',404);
         if(member&&teamService)teamService.assertCanStartConversation(member);
         const accepted=store.createNativeSubmission(clientSessionId,input,commandId,message,snapshots,{replaceInput:true});
-        if(message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
+        if(linkedMember||message.references?.length)store.setSetting(`session-reference-creation:${clientSessionId}`,submissionFingerprint(body));
         return {...accepted,session:attachComposerTask(body.workItemId,accepted.session,project,message.text)};});
       if(body.chatConfig!==undefined&&nativeBackends.isModelChat(result.session.backendId)&&deps.chat){
         deps.chat.updateConfig(result.session.id,body.chatConfig,result.session);
@@ -132,10 +158,22 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
       deps.bindWorkbench?.(request,result.session,result.run);
       reply.code(202);dispatch.kick(result.session.id);return {...result,run:store.getRun(result.run.id)};
     }
+    // A lost response must replay against the original request, even if the member's defaults changed.
+    const linkedFingerprint=linkedMember ? submissionFingerprint({operation:'idle',body,linkedFrom}) : undefined;
+    if(linkedFingerprint&&body.clientSessionId){
+      const receipt=store.findSession(body.clientSessionId);
+      if(receipt){
+        requireSessionVisibleToClient(request.headers,receipt,id=>store.getProject(id));
+        if(receipt.creationFingerprint!==linkedFingerprint||receipt.origin?.kind!=='link'||receipt.origin.serverId!==linkedFrom||receipt.agentMemberId!==linkedMember)
+          throw new AppError('SESSION_ID_CONFLICT','This creation ID belongs to another request',409);
+        return receipt;
+      }
+    }
     const input=await resolveNativeSessionInput(deps,body,request.headers);
+    checkMemberBinding(input);
     if(body.chatConfig!==undefined&&((isNativeBackendId(body.backendId)&&nativeBackends.isModelChat(body.backendId))||nativeBackends.isModelChat(input.backendId)))deps.chat?.validateConfigPatch(body.chatConfig);
     const created = body.clientSessionId && body.kind === 'native' && !body.chatConfig && !body.resumePicker && !input.nativeSessionId
-      ? store.createIdleNativeSession(requireString(body.clientSessionId,'clientSessionId',100),input,submissionFingerprint({operation:'idle',body,input})).session
+      ? store.createIdleNativeSession(requireString(body.clientSessionId,'clientSessionId',100),input,linkedFingerprint??submissionFingerprint({operation:'idle',body,input})).session
       : store.createSession({...input,kind:body.kind});
     if(body.chatConfig!==undefined&&nativeBackends.isModelChat(created.backendId)&&deps.chat){
       deps.chat.updateConfig(created.id,body.chatConfig,created);
@@ -147,7 +185,7 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
     if(pending?.initialMessage!==undefined){
       reply.code(202);
       try {
-        return await sessionCommands.submit(store,requireString(pending.clientSessionId,'clientSessionId',100),requireString(pending.initialMessage?.commandId,'commandId',100),{operation:'create',body:pending},create);
+        return await sessionCommands.submit(store,requireString(pending.clientSessionId,'clientSessionId',100),requireString(pending.initialMessage?.commandId,'commandId',100),{operation:'create',body:pending,...(linkedMember!==undefined?{linkedFrom}:{})},create);
       } catch(error) { throw creationRejection(error,store,pending.clientSessionId); }
     }
     return create();
@@ -257,9 +295,11 @@ export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): vo
   });
   app.post<{Params:{id:string};Body:{restartFingerprint?:string;restartAddress?:string}}>('/api/sessions/:id/start',async(request)=>{
     const id=request.params.id;
+    const linkedMember=guardLinkedMemberTurn(deps,request,id);
     const restartFingerprint=request.body?.restartFingerprint;
     const restartAddress=request.body?.restartAddress;
     if(restartFingerprint!==undefined||restartAddress!==undefined){
+      if(linkedMember)throw new AppError('LINK_FORBIDDEN','Linked member conversations use the server’s launch settings',403);
       if(typeof restartFingerprint!=='string'||!/^[a-f0-9]{64}$/.test(restartFingerprint)||typeof restartAddress!=='string'||!restartAddress||restartAddress.length>8192)throw new AppError('INVALID_SUBMISSION','Invalid backend launch binding');
     }
     const releaseSessionStart=dispatch.reserveSessionStart(id);
@@ -280,7 +320,7 @@ const LIST_CHANGE_DEBOUNCE_MS = 250;
 type ListEvent = 'changed' | 'notice' | 'inbox' | 'task' | 'integrations' | 'plugin-data' | 'owner' | 'devices' | 'channels' | 'plugin-approvals' | 'servers' | 'council' | 'team' | 'security' | 'workflows' | 'agent-calls';
 
 /** Both transports notify clients of the same revisions and changes. */
-function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagrams, owner, devices, channels, pluginApprovals, links, council, team, securityAudit, workflows, agentCalls }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
+function subscribeLists({ auth, store, settings, notices, questions, tasks, plugins, diagrams, owner, devices, channels, pluginApprovals, links, council, team, securityAudit, workflows, agentCalls }: RouteDeps, request: FastifyRequest, unwatch: () => void, write: (event: ListEvent, json: string) => void): () => void {
   const emit = (event: ListEvent, data: unknown) => write(event, JSON.stringify(data));
   // A connected client compares these revisions with its own and reads only what moved.
   const changed = (initial = false) => emit('changed', {
@@ -289,6 +329,23 @@ function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagr
     marks: store.marksRevision, workItems: store.workItemsRevision, favorites: store.favoritesRevision,
   });
   changed(true);
+  const linked=Boolean(request.headers['x-riffet-link']);
+  const teamService=team?.();
+  const teamSubscriptions: Array<() => void> = [];
+  if (!linked && teamService) {
+    teamSubscriptions.push(teamService.onChange(() => emit('team', { members: teamService.list() })));
+  } else if (linked && clientSupportsFeature(request.headers, 'linked-team-v1')) {
+    let last: string | undefined;
+    const emitLinkedTeam = () => {
+      const snapshot = JSON.stringify({ linkedTeamMembers: teamService?.linkedMembers(settings.getSettings().teamMemberOrder) ?? [] });
+      if (snapshot === last) return;
+      last = snapshot;
+      write('team', snapshot);
+    };
+    emitLinkedTeam();
+    teamSubscriptions.push(settings.onSaved(emitLinkedTeam));
+    if (teamService) teamSubscriptions.push(teamService.onChange(emitLinkedTeam));
+  }
   let pending: NodeJS.Timeout | undefined;
   // A paired app or browser holding its lists open is online, whether or not it takes device calls.
   const deviceId = auth.authenticate(request).deviceId;
@@ -327,8 +384,7 @@ function subscribeLists({ auth, store, notices, questions, tasks, plugins, diagr
     ...(request.headers['x-riffet-link'] ? [] : [council.onChange(() => emit('council', {}))]),
     // A new device or linked server, so an open workbench can say so (docs/TRANSPORT-SECURITY.md §7); never to a peer.
     ...(request.headers['x-riffet-link'] ? [] : [securityAudit.subscribe(event => { if (event.kind === 'device-paired' || event.kind === 'link-added') emit('security', event); })]),
-    // Team members are class C (entry-server local), so linked peers are not notified.
-    ...(request.headers['x-riffet-link'] ? [] : [team?.()?.onChange(() => emit('team', { members: team()?.list() ?? [] })) ?? (() => {})]),
+    ...teamSubscriptions,
     workflows?.()?.onWorkflowEvent(event => {
       try {
         const project = store.findProject(event.projectId);
@@ -382,6 +438,8 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   const {store,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,renameNative}=deps;
   const patch:Record<string,unknown>={};
   const session=store.getSession(id);
+  if(linkedFrom&&(session.agentMemberId||store.getProject(session.projectId).system==='assistant')&&(body.toolGroups!==undefined||body.extensionsOff!==undefined))
+    throw new AppError('LINK_FORBIDDEN','Linked member conversations use the server’s launch settings',403);
   if(body.archived!==undefined&&typeof body.archived!=='boolean')throw new AppError('INVALID_ARCHIVED','archived must be a boolean');
   if(body.pinned!==undefined&&typeof body.pinned!=='boolean')throw new AppError('INVALID_PINNED','pinned must be a boolean');
   if(body.listed!==undefined&&typeof body.listed!=='boolean')throw new AppError('INVALID_LISTED','listed must be a boolean');

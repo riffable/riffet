@@ -28,17 +28,16 @@ export interface MessageSearchState {
  * result that still has conversations pending asks again until it does not. That is what makes the
  * first search return immediately without lying about what it has not looked at yet.
  *
- * Without a conversation scope it searches the entry server and each of `linked` (docs/SERVER-LINKS.md §5);
- * each server's answer lands on its own, so a slow or unreachable one holds back no other. A scoped search
- * reaches the conversation's server through its id.
+ * The picker supplies the exact targets, with '' for the entry. Each answer arrives independently.
+ * An empty list (e.g. an offline peer) sends the query nowhere.
  */
-export function useMessageSearch(query: string, sessionId?: string, linked: readonly string[] = []): MessageSearchState {
+export function useMessageSearch(query: string, sessionId: string | undefined, serverIds: readonly string[]): MessageSearchState {
   const needle = query.trim();
-  const targets = sessionId ? '' : linked.join('\n');
+  const targets = serverIds.length ? serverIds.join('\n') : undefined;
   const [state, setState] = useState<{ query: string; sessionId?: string; targets: string; answers: Record<string, { hits: MessageSearchHit[]; pending: number }> }>({ query: '', targets: '', answers: {} });
 
   useEffect(() => {
-    if (!needle) { setState({ query: '', targets: '', answers: {} }); return; }
+    if (!needle || targets === undefined) { setState({ query: '', targets: '', answers: {} }); return; }
     let active = true;
     const controller = new AbortController();
     const timers = new Set<number>();
@@ -62,7 +61,7 @@ export function useMessageSearch(query: string, sessionId?: string, linked: read
         if (active) answer(server, undefined, 0);
       });
     };
-    const servers = ['', ...(targets ? targets.split('\n') : [])];
+    const servers = targets.split('\n');
     const start = window.setTimeout(() => { timers.delete(start); for (const server of servers) ask(server, 0); }, DEBOUNCE_MS);
     timers.add(start);
     return () => { active = false; controller.abort(); for (const timer of timers) window.clearTimeout(timer); };
@@ -78,6 +77,6 @@ export function useMessageSearch(query: string, sessionId?: string, linked: read
     hits,
     pending: current ? Object.values(state.answers).reduce((sum, item) => sum + item.pending, 0) : 0,
     // Searching until every server answered once.
-    stale: Boolean(needle) && answered < (targets ? targets.split('\n').length + 1 : 1),
+    stale: Boolean(needle) && answered < serverIds.length,
   };
 }

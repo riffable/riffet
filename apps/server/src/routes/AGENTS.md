@@ -6,7 +6,7 @@ verify:
 
 ## 职责
 
-HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做协议转换、参数校验和按客户端能力过滤，不放业务规则。
+HTTP 与 WebSocket 路由只做协议转换、参数校验和客户端能力过滤。业务规则归内核服务。
 
 ## 入口
 
@@ -31,6 +31,7 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 
 ## 外部行为
 
+- 互联续发沿用原会话的成员和授权。`origin` 仅记来源。
 - 重试「转为任务」沿用已有的 `workItemId`。
 - 文件历史设置只经 `/api/settings/file-history` 读写，沿用本机管理员权限。历史查看和手动保存仍按项目路由。
 
@@ -42,13 +43,13 @@ HTTP 与 WebSocket 接口：把请求翻译成对内核服务的调用。只做�
 - `GET /api/backends/:id/loaded-extensions` 带 `sessionId` 时核对会话可见性、Agent、项目和配置；响应含 `runtimeMcp` 用该会话实测清单（空数组有效），否则 `mcp` 只是项目启动清单。
 - 插件会话 `PATCH listed: false` 原样保留；其他来源仍按原规则清除显式列表标志。
 - `/api/terminals` 与 `/api/bootstrap` 终端字段共用 `terminal.listSnapshot()`：只列活跃终端、排除预热；已退出记录仍可按 id 读。
-- 外部输入是 Web、Mac、iOS、Android 的 HTTP/SSE/WS 请求，以及带 `?features=` 的 EventSource（不能设头）。
+- EventSource 无法设请求头，能力传 `?features=`。
 - `POST /api/sessions/:id/native/runtime-control` 遇 `discard-pending-config` 时在会话锁内校验配置 revision，恢复存下的原设置并返回会话记录；其他动作交驱动。
 - 契约来源 `packages/contracts/src/`：`pnpm gen:contracts` 生成 Schema 快照到 `packages/contracts/schema/released/<版本>.json`，`gen:contracts:check` 要求只增不破；破坏性变更需 `pnpm version:bump` 后重生成。
 - 服务端忽略未知输入字段，新增可选字段对旧客户端安全；删字段或改类型不是。
 - 调用列表 ETag 取自实际响应、含进行中最新进展；先校验调用方会话可见性再处理条件请求。
 - 终端 WS 的 `error.request` 指明所回应的客户端动作。仅主动操作失败提示错误（docs/design/system/patterns.md §5.1）。`initialClaim=1` 只延后首份快照，等待认领时仍接收退出通知。
-- 没有 HTTP 层录制；用 `apps/server/src/app.test.ts` 与本目录 `*.test.ts` 经 `app.inject` 验证。
+- HTTP 无录制，用 `../app.test.ts` 和本目录测试的 `app.inject` 验证。
 - 图片 OCR 的项目文件和会话媒体与原图共用读取函数；OCR 用 `POST` 携带来源、权限仍 `read`，断连取消识别；只有入口服务器接收未上传草稿图。
 - 文件读取、代码导航和单文件 Git 查询经 `WorkspaceService.worktreeFile` 识别当前服务器登记的后代 worktree，跨项目读取返回绝对路径；写入和 Git 修改仍用请求路径中的项目。
 

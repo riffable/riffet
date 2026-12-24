@@ -27,6 +27,8 @@ export function registerRoomRoutes(
   app.post<{ Params: { id: string }; Body: Partial<RoomSendRequest> }>('/api/sessions/:id/room/send', async (request, reply) => {
     const session = deps.store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers, session, id => deps.store.getProject(id));
+    if (request.headers['x-riffet-link'] && (session.agentMemberId || deps.store.getProject(session.projectId).system === 'assistant'))
+      throw new AppError('LINK_FORBIDDEN', 'Open a linked member conversation to send a message', 403);
     const body = request.body;
     if (!body || typeof body !== 'object') throw new AppError('INVALID_SUBMISSION', 'Request body is required');
     const commandId = requireString(body.commandId, 'commandId', 100);
@@ -34,6 +36,8 @@ export function registerRoomRoutes(
     const targets = agentMentionInputs(body.targets);
     if (!targets?.length) throw new AppError('INVALID_SUBMISSION', 'At least one target mention is required');
     const agents = agentMentionInputs(body.agents);
+    if (request.headers['x-riffet-link'] && [...targets, ...agents ?? []].some(target => target.memberId))
+      throw new AppError('LINK_FORBIDDEN', 'Open a linked member conversation to send a message', 403);
     const result = await deps.room.send(session.id, {
       commandId,
       text,

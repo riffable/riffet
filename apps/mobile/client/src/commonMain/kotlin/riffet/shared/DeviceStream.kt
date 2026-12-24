@@ -95,6 +95,7 @@ sealed interface ListsStreamEvent {
     data object Inbox : ListsStreamEvent
     /** Every team member, sent whole on any change (created, edited, pinned, archived, a new main conversation). */
     data class Team(val members: List<AgentMember>) : ListsStreamEvent
+    data class LinkedTeam(val members: List<riffet.contracts.LinkedTeamMember>) : ListsStreamEvent
     /** Linked servers changed (added, removed, went online/offline, or direction toggled). */
     data object Servers : ListsStreamEvent
     /** Workflow definitions, drafts, runs, or board messages changed (`event: workflows`). */
@@ -136,7 +137,9 @@ class ListsStreamSource(
                 "notice" -> decode(RiffetNotice.serializer(), event.data)?.let(ListsStreamEvent::Notice)
                 "inbox" -> ListsStreamEvent.Inbox
                 "changed" -> ListsStreamEvent.Changed(event.data.orEmpty())
-                "team" -> decode(AgentMemberList.serializer(), event.data)?.let { ListsStreamEvent.Team(it.members) }
+                "team" -> decode(AgentMemberList.serializer(), event.data)?.let {
+                    it.linkedTeamMembers?.let(ListsStreamEvent::LinkedTeam) ?: ListsStreamEvent.Team(it.members)
+                }
                 "servers" -> ListsStreamEvent.Servers
                 "workflows" -> decode(WorkflowEvent.serializer(), event.data)?.let(ListsStreamEvent::Workflows)
                 "agent-calls" -> agentCallsCallerSessionId(event.data)?.let(ListsStreamEvent::AgentCalls)

@@ -21,6 +21,12 @@ import { useStores } from './state/stores';
 import type { MessageFocus } from './session/focus-message';
 import type { UiState, UiStore } from './state/uiStore';
 
+type RecoveredCreation = NativeSessionCreateResult & { server: string; current: () => boolean };
+
+function creationServer(input: NativeSessionCreateInput): string {
+  return input.targetServerId ?? serverOfObject(input.projectId) ?? '';
+}
+
 function nativeCreatePayloadKey(input: NativeSessionCreateInput): string {
   const { commandId: _commandId, ...initialMessage } = input.initialMessage;
   return JSON.stringify({ projectId: input.projectId, projectless: input.projectless === true, backendId: input.backendId ?? LEGACY_DEFAULT_BACKEND_ID, backendProfileId: input.backendProfileId ?? 'default', title: input.title, model: input.model, mode: input.mode, approval: input.approval, toolGroups: input.toolGroups, extensionsOff: input.extensionsOff, agentMemberId: input.agentMemberId, workItemId: input.workItemId, chatConfig: input.chatConfig, initialMessage });
@@ -50,7 +56,7 @@ export function clearContext(ui: UiStore): void {
  * follows creation: replaying unconfirmed create requests, adopting the PTY, and keeping the
  * first-run seed available until the session view no longer needs it.
  */
-export function useSessionActions({ loaded, project, session, sessions, terminals, homeBackendId, homeProfileId, loadBootstrap }: {
+export function useSessionActions({ setPickedServerId, serverFilter, loaded, project, session, sessions, terminals, homeBackendId, homeProfileId, loadBootstrap }: {
   loaded: boolean;
   project: ProjectRecord | undefined;
   session: Session | undefined;
@@ -59,6 +65,8 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   nativeRunSeed: UiState['nativeRunSeed'];
   homeBackendId: NativeBackendId;
   homeProfileId: string | undefined;
+  setPickedServerId: (id: string) => void;
+  serverFilter: string;
   loadBootstrap: () => Promise<Bootstrap>;
 }) {
   const { t } = useLingui();
@@ -69,9 +77,14 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   const pendingCreation = useRef<NativeSessionCreateInput | undefined>(undefined);
   const [creationRestore, setCreationRestore] = useState<{ projectId?: string; agentMemberId?: string; draft: NonNullable<ComposerProps['restoreDraft']> }>();
   const [pendingCreations, setPendingCreations] = useState<NativeSessionCreateInput[]>([]);
-  const nativeCreateRecovery = useRef<Promise<NativeSessionCreateResult[]> | undefined>(undefined);
+  const nativeCreateRecovery = useRef<Promise<RecoveredCreation[]> | undefined>(undefined);
 
-  const newSession = useCallback(() => {
+  const startNewSession = useCallback((prepare?: (serverId?: string) => void) => {
+    const scope = serverFilter === 'local' ? '' : serverFilter === 'all' || serverFilter === 'relevant' ? undefined : serverFilter;
+    if (scope && (!lists.get().servers.some(item => item.id === scope && item.outbound && item.compatible && item.online) || lists.get().linkedStatus[scope] === 'offline')) {
+      toast.error(t`服务器未连接`);
+      return Promise.resolve(false);
+    }
     return nav.navigate(() => {
       const current = nav.get();
       const selected = lists.get().projects.find((item) => item.id === current.projectId);
@@ -82,14 +95,31 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
       const taskProjectId = projectlessTasks
         ? taskProjects.find((item) => item.id === current.taskProjectId)?.id ?? ''
         : taskProjects.sort((a, b) => (current.projectVisits[b.id] ?? 0) - (current.projectVisits[a.id] ?? 0))[0]?.id ?? '';
-      const projectId = selected?.system === 'task-workspace' ? ''
+      let projectId = selected?.system === 'task-workspace' ? ''
         : selected?.system === 'assistant' ? taskProjectId
         : selected?.system !== 'quick-chat' && projectlessTasks ? current.taskProjectId ?? '' : current.projectId;
+      if (scope !== undefined && ((serverOfObject(projectId) ?? '') !== scope || (!projectId && !projectlessTasks))) {
+        projectId = taskProjects.filter(item => (serverOfObject(item.id) ?? '') === scope)
+          .sort((a, b) => (current.projectVisits[b.id] ?? 0) - (current.projectVisits[a.id] ?? 0))[0]?.id ?? '';
+        if (!projectId && (scope || !projectlessTasks)) {
+          prepare?.(scope);
+          if (scope) {
+            clearContext(ui);
+            setPickedServerId(scope);
+            nav.set({ projectId: '', memberId: '', sessionId: '', ...NO_PAGE });
+          }
+          ui.set({ sessionDirectoryOpen: true, sessionDirectoryServer: scope, mobileSidebar: false });
+          return;
+        }
+      }
+      prepare?.(serverOfObject(projectId));
+      if (scope !== undefined) setPickedServerId('');
       if (projectId !== current.projectId) clearContext(ui);
       nav.set({ projectId, memberId: '', sessionId: '', ...NO_PAGE });
       ui.setMobileSidebar(false);
     });
-  }, [nav, ui, lists]);
+  }, [nav, ui, lists, serverFilter, setPickedServerId, t]);
+  const newSession = useCallback(() => startNewSession(), [startNewSession]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -98,17 +128,20 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     // idempotent recovery work, but let the second setup attach its own live UI handler.
     if (!nativeCreateRecovery.current) {
       nativeCreateRecovery.current = (async () => {
-        const results: NativeSessionCreateResult[] = [];
+        const results: RecoveredCreation[] = [];
         for (const body of listNativeCreateRequests()) {
           if (body.rejected || nativeOutboxFailure(body)) continue;
           try {
-            const found = (await apiFor(serverOfObject(body.projectId)).sessions()).find(item => item.id === body.clientSessionId);
-            if (!found) continue;
-            const run = (await api.runs(found.id, body.initialMessage.commandId)).find(item => item.sessionId === found.id && item.commandId === body.initialMessage.commandId);
-            if (!run) continue;
+            const server = creationServer(body);
+            const current = lists.captureServer(server);
+            if (!current() || (!body.targetServerId && body.projectId && !lists.get().projects.some(item => item.id === body.projectId))) continue;
+            const found = (await apiFor(server).sessions()).find(item => item.id === body.clientSessionId);
+            if (!found || !current()) continue;
+            const run = (await apiFor(server).runs(found.id, body.initialMessage.commandId)).find(item => item.sessionId === found.id && item.commandId === body.initialMessage.commandId);
+            if (!run || !current()) continue;
             if (!body.draftCleared && !acknowledgeRecoveredCreationDraft(body)) continue;
             removeNativeCreateRequest(body.clientSessionId);
-            results.push({ session: found, run });
+            results.push({ session: found, run, server, current });
           } catch { /* Keep this request visible for an explicit check. */ }
         }
         return results;
@@ -116,14 +149,16 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     }
     void nativeCreateRecovery.current.then(results => {
       if (!active) return;
+      nativeCreateRecovery.current = undefined;
       for (const result of results) {
-        upsertSession(result.session);
+        if (!result.current()) continue;
+        upsertSession(result.session, result.server);
         ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
       }
       setPendingCreations(listNativeCreateRequests());
     });
     return () => { active = false; };
-  }, [loaded, upsertSession, ui]);
+  }, [loaded, lists, upsertSession, ui]);
 
   useEffect(() => {
     const changed = (event: StorageEvent) => {
@@ -298,6 +333,8 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
   const createNative = async ({ projectId, projectless, title, prompt, attachments, context, mode, model, approval, toolGroups, extensionsOff, backendId, backendProfileId, workItemId, agentMemberId, chatConfig, follow = true, onAccepted, onStored }: { projectId?: string; projectless?: boolean; title?: string; prompt: string; attachments: Attachment[]; context: PromptContextReference[]; mode?: string; model?: string; approval?: string; toolGroups?: ToolGroupId[]; extensionsOff?: string[]; backendId?: NativeBackendId; backendProfileId?: string | null; workItemId?: string; agentMemberId?: string; chatConfig?: import('@contracts').ModelChatConfigPatch; follow?: boolean; onAccepted?: (session: Session) => void; onStored?: () => boolean }) => {
     const targetProjectId = projectless ? undefined : projectId ?? project?.id;
     if ((!targetProjectId && !projectless) || ui.get().creating) return false;
+    const server = serverOfObject(targetProjectId) ?? '';
+    const currentLink = lists.captureServer(server);
     const targetBackendId = backendId ?? homeBackendId;
     // An explicit null starts without a profile, which is how the quick-chat backend runs.
     const targetProfileId = backendProfileId === null ? undefined : backendProfileId ?? (backendId ? undefined : homeProfileId);
@@ -305,6 +342,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     try {
       const candidate: NativeSessionCreateInput = {
         clientSessionId: newId(),
+        targetServerId: server,
         ...(targetProjectId ? { projectId: targetProjectId } : { projectless: true }),
         ...(title ? { title } : {}),
         backendId: targetBackendId,
@@ -325,7 +363,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
         },
       };
       const prior = listNativeCreateRequests().filter(item => !item.rejected
-        && item.projectId === candidate.projectId && item.agentMemberId === candidate.agentMemberId && item.workItemId === candidate.workItemId);
+        && creationServer(item) === server && item.projectId === candidate.projectId && item.agentMemberId === candidate.agentMemberId && item.workItemId === candidate.workItemId);
       const matching = prior.find((item) => nativeCreatePayloadKey(item) === nativeCreatePayloadKey(candidate));
       if (matching && nativeOutboxFailure(matching)) return false;
       if (prior.length && !matching) {
@@ -338,7 +376,10 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
       const navigationRevision = nav.getNavigationRevision();
       const defaultsRevision = settingsStore.revision();
       try {
-        const result = await api.createNativeSession(body, follow ? await assistantCreationConnection(body) : undefined);
+        const connection = follow ? await assistantCreationConnection(body) : undefined;
+        if (!currentLink()) { setPendingCreations(listNativeCreateRequests()); return false; }
+        const result = await api.createNativeSession(body, connection);
+        if (!currentLink()) { setPendingCreations(listNativeCreateRequests()); return false; }
         acceptedCreation.current = body;
         if (result.project) lists.upsertProject(result.project);
         // Persist the full accepted selector, including effort, even when the first turn used a catalog default.
@@ -349,14 +390,14 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
           ?? (isAssistantProject(targetProject)
             ? lists.get().teamMembers.find((item) => !item.archivedAt && item.projectId === targetProjectId)?.id
             : undefined);
-        if (!matching && !isModelChatBackendId(targetBackendId) && body.model && ownerMemberId) {
+        if (!server && !matching && !isModelChatBackendId(targetBackendId) && body.model && ownerMemberId) {
           void api.updateTeamMember(ownerMemberId, {
             target: { backendId: targetBackendId, profileId: result.session.backendProfileId ?? targetProfileId ?? null, model: result.session.model ?? body.model },
           }).then((member) => lists.upsertTeamMember(member), () => undefined);
         }
         // A 任务's own model (and a linked server's own agent/provider) must not overwrite this server's composer defaults.
-        else if (!matching && !workItemId && !serverOfObject(targetProjectId) && !isModelChatBackendId(targetBackendId) && body.model && settingsStore.revision() === defaultsRevision) settingsStore.remember(targetBackendId, { model: result.session.model ?? body.model, profileId: result.session.backendProfileId ?? targetProfileId });
-        upsertSession(result.session);
+        else if (!matching && !workItemId && !server && !isModelChatBackendId(targetBackendId) && body.model && settingsStore.revision() === defaultsRevision) settingsStore.remember(targetBackendId, { model: result.session.model ?? body.model, profileId: result.session.backendProfileId ?? targetProfileId });
+        upsertSession(result.session, server);
         ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
         onAccepted?.(result.session);
         // The reader may have moved on while the request was in flight; only follow it if not.
@@ -399,18 +440,22 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     const navigationRevision = nav.getNavigationRevision();
     ui.set({ creating: true });
     try {
+      const server = creationServer(body);
+      const currentLink = lists.captureServer(server);
+      const originalProject = () => lists.get().projects.find(item => item.id === body.projectId && !item.archivedAt && (serverOfObject(item.id) ?? '') === server);
+      if (!currentLink() || (body.targetServerId === undefined && body.projectId && !originalProject())) throw new Error(t`服务器未连接`);
       if (retry === 'restore') {
+        if (body.projectId && !originalProject()) throw new Error(t`找不到项目`);
         if (!body.rejected) throw new Error(t`暂时无法确认是否已发送，请先检查状态`);
         const files = await Promise.all((body.initialMessage.attachments ?? []).map(async ({ id }) => {
-          try { return { attachment: await api.attachmentMetadata(id) }; }
+          try { return { attachment: await apiFor(server).attachmentMetadata(id, body.projectId) }; }
           catch (error) { return { missing: { key: `missing:${id}`, attachmentId: id, name: t`附件`, size: 0, image: false, error: error instanceof HttpError && error.status === 404 ? t`请重新选择文件` : t`无法读取附件` } }; }
         }));
-        if (navigationRevision !== nav.getNavigationRevision()) return;
+        if (navigationRevision !== nav.getNavigationRevision() || !currentLink()) return;
         void nav.navigate(() => {
-          const available = lists.get().projects.filter(item => !item.archivedAt);
-          const original = available.find(item => item.id === body.projectId);
-          const current = available.find(item => item.id === nav.get().projectId);
-          const projectId = original?.id ?? current?.id ?? '';
+          if (!currentLink() || (body.projectId && !originalProject())) return;
+          const projectId = body.projectId ?? '';
+          setPickedServerId(server);
           if (nav.get().projectId !== projectId) clearContext(ui);
           nav.set({ projectId, memberId: body.agentMemberId ?? '', sessionId: '', ...NO_PAGE });
           setCreationRestore({ projectId: projectId || undefined, agentMemberId: body.agentMemberId, draft: {
@@ -431,24 +476,27 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
       const blocked = nativeOutboxFailure(body);
       if (body.rejected || (retry && blocked)) return;
       let result: NativeSessionCreateResult | undefined;
-      if (retry) result = await api.createNativeSession(body, await assistantCreationConnection(body));
-      else {
-        const found = (await apiFor(serverOfObject(body.projectId)).sessions()).find(item => item.id === body.clientSessionId);
-        const run = found ? (await api.runs(found.id, body.initialMessage.commandId)).find(item => item.sessionId === found.id && item.commandId === body.initialMessage.commandId) : undefined;
+      if (retry) {
+        const connection = await assistantCreationConnection(body);
+        if (!currentLink()) return;
+        result = await api.createNativeSession(body, connection);
+      } else {
+        const found = (await apiFor(server).sessions()).find(item => item.id === body.clientSessionId);
+        const run = found && currentLink() ? (await apiFor(server).runs(found.id, body.initialMessage.commandId)).find(item => item.sessionId === found.id && item.commandId === body.initialMessage.commandId) : undefined;
         if (found && run) result = { session: found, run };
       }
-      if (!result) return;
+      if (!result || !currentLink()) return;
       if (blocked) {
         // This id has multiple saved payloads. A read can show the server's receipt, but it
         // cannot decide which copy of the input the browser should release.
-        upsertSession(result.session);
+        upsertSession(result.session, server);
         if (navigationRevision === nav.getNavigationRevision()) handlers.selectSession(result.session);
         return;
       }
       if (!body.draftCleared && !acknowledgeRecoveredCreationDraft(body)) throw new Error(t`草稿无法保存到浏览器，刷新后会丢失`);
       removeNativeCreateRequest(body.clientSessionId);
       if (result.project) lists.upsertProject(result.project);
-      upsertSession(result.session);
+      upsertSession(result.session, server);
       ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
       if (retry && navigationRevision === nav.getNavigationRevision()) handlers.selectSession(result.session);
     } catch (error) {
@@ -532,7 +580,7 @@ export function useSessionActions({ loaded, project, session, sessions, terminal
     } catch (error) { toast.error(errorMessage(error, t({ message: '操作失败', context: 'workbench-action-failed' }))); }
   };
 
-  return { creationRestore, pendingCreations, recoverCreation, newSession, selectProject, selectNoProject, acknowledgeCreation: (recover = false) => {
+  return { creationRestore, pendingCreations, recoverCreation, startNewSession, newSession, selectProject, selectNoProject, acknowledgeCreation: (recover = false) => {
     if (pendingCreation.current) {
       const pending = pendingCreation.current;
       if (recover && !acknowledgeRecoveredCreationDraft(pending)) return;

@@ -15,7 +15,7 @@ struct ConversationView: View {
     @State private var chatWidth: CGFloat = 0
     @State private var dropTargeted = false
     @State private var fullscreen = false
-    @State private var catalogError: String?
+    @State private var catalogError: OperationFailure?
     @State private var catalogLoading = false
     @State private var slash: NativeSlashCatalog?
     @State private var threshold: CompactThreshold?
@@ -47,7 +47,7 @@ struct ConversationView: View {
     /// The connection revision already moves when the stream becomes live (first connect, after a
     /// failure), so a switch, whose stream reconnects, keeps its catalog and `/` menu.
     private var catalogKey: String {
-        "\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(session.projectId)|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)"
+        "\(session.id)|\(session.agentID)|\(session.backendProfileId ?? "")|\(session.projectId)|\(workbench.backendRevision)|\(workbench.catalogs.connectionRevision)|\(serverAvailable)"
     }
 
     private var isCurrentSession: Bool {
@@ -64,6 +64,10 @@ struct ConversationView: View {
     /// A quick chat has no agent controls, terminal, project directory or context meter.
     private var quickChat: Bool { session.agentID == AgentDirectory.quickChat }
 
+    private var linkedMember: Bool {
+        workbench.isRemoteSession(session) && (session.agentMemberId != nil || workbench.isAssistantSession(session))
+    }
+
     private var supportsNewTopic: Bool {
         if session.origin?.kind == "assistant" || session.origin?.kind == "call" { return false }
         if workbench.project(session.projectId)?.isAssistant == true { return true }
@@ -72,8 +76,10 @@ struct ConversationView: View {
 
     /// The provider this conversation ran on is gone: readable and handable-off, never sendable.
     private var providerMissing: Bool { workbench.providerMissing(for: session) }
+    private var serverAvailable: Bool { workbench.isObjectServerAvailable(session.id) }
+
     private func sendEnabled(_ state: ConversationState) -> Bool {
-        !providerMissing && (!workbench.isRemoteSession(session) || workbench.isObjectServerAvailable(session.id)) && (catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live)
+        !providerMissing && serverAvailable && (catalog?.capabilities.requiresLiveTerminal?.boolValue != true || state.live)
     }
 
     private var defaultSendSteers: Bool {
@@ -108,9 +114,9 @@ struct ConversationView: View {
         let state = state
         @Bindable var workbench = workbench
         Group {
-            if workbench.showsTerminalPage, state.supportsTerminal {
+            if workbench.showsTerminalPage, serverAvailable, state.supportsTerminal {
                 terminalPage(state)
-            } else if workbench.showsTerminalPage, catalog == nil, catalogError == nil {
+            } else if workbench.showsTerminalPage, serverAvailable, catalog == nil, catalogError == nil {
                 // Whether this backend has a terminal page is not known until its catalog is: wait for
                 // it rather than showing the conversation and flipping to the terminal a moment later.
                 terminalConnecting(state)
@@ -152,12 +158,17 @@ struct ConversationView: View {
             if covered { composer.flushDraft() } else { autoOpen(state.autoOpenAttention, state: state) }
         }
         // Again once the connection is live: a load attempted before the server answered found nothing.
-        .task(id: "\(catalogKey)|\(workbench.serverOf(session.projectId))|\(workbench.isObjectServerAvailable(session.projectId))") {
-            if workbench.isRemoteSession(session), workbench.isObjectServerAvailable(session.projectId) {
+        .task(id: catalogKey) {
+            if serverAvailable, workbench.isRemoteSession(session) {
                 await workbench.loadAgents(for: session.projectId)
             }
         }
         .task(id: catalogKey) {
+            guard serverAvailable else {
+                catalogLoading = false
+                catalogError = nil
+                return
+            }
             await loadCatalog(reload: false)
         }
         .task(id: "\(session.id)|\(workbench.connected)") {
@@ -170,6 +181,7 @@ struct ConversationView: View {
             // A provider switch keeps the session id but changes its command policy.
             let cached = workbench.catalogs.cachedSlashCatalog(for: session)
             if cached !== slash { slash = cached }
+            guard serverAvailable else { return }
             let loaded = await workbench.catalogs.slashCatalog(for: session)
             guard request.isCurrent, isCurrentSession, loaded !== slash else { return }
             slash = loaded
@@ -290,7 +302,7 @@ struct ConversationView: View {
                                         // Session, connection, backend, and reading notices float over the top of the transcript
                                         // without resizing the viewport or shifting `bottomInset`.
                                         .overlay(alignment: .top) {
-                                            topFloatingNotices(state, shownBanner: shownBanner, missingBar: missingBar, notices: notices)
+                                            topFloatingNotices(state, layout: layout)
                                                 .frame(maxWidth: Column.width)
                                                 .padding(.horizontal, Column.gutter)
                                                 .padding(.top, Space.xs)
@@ -393,7 +405,7 @@ struct ConversationView: View {
             if abs(chatWidth - width) > 0.5 { chatWidth = width }
         }
         .overlay {
-            if dropTargeted {
+            if serverAvailable && dropTargeted {
                 RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
                     .strokeBorder(palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
                     .background(palette.accentSoft.opacity(0.4), in: RoundedRectangle(cornerRadius: Radius.floating, style: .continuous))
@@ -403,6 +415,7 @@ struct ConversationView: View {
             }
         }
         .onDrop(of: [.fileURL, .image], isTargeted: $dropTargeted) { providers in
+            guard serverAvailable else { return false }
             composer.accept(providers: providers, upload: { try await workbench.upload($0, projectId: session.projectId, quickChat: quickChat) })
             return true
         }
@@ -418,14 +431,18 @@ struct ConversationView: View {
 
     /// Top floating overlay over `TranscriptView`: consolidates all session, connection, backend,
     /// and reading notices without changing viewport height or `bottomInset`.
-    private func topFloatingNotices(_ state: ConversationState, shownBanner: Banner?, missingBar: Bool, notices: ReadingNotices) -> some View {
-        VStack(spacing: Space.xs) {
-            bannerBar(shownBanner, state: state)
-            providerMissingBar(missingBar)
-            requiredActionBar(state)
-            historyNoticeBar(notices)
-            if state.blockage == nil { nativeNoticeBars(notices) }
-            bookmarkNoticeBar(notices)
+    private func topFloatingNotices(_ state: ConversationState, layout: ChatLayout) -> some View {
+        let primary = layout.primary
+        return VStack(spacing: Space.xs) {
+            if serverAvailable {
+                // Keep the retiring region mounted for its minimum reading time when the issue clears.
+                if primary == nil || primary == .provider { providerMissingBar(layout.providerMissing) }
+                if primary == nil || primary == .attention { requiredActionBar(state) }
+                if primary == nil || primary == .session { bannerBar(layout.banner, state: state) }
+                if primary == nil || primary == .history { historyNoticeBar(layout.notices) }
+                if primary == nil || primary == .native { nativeNoticeBars(layout.notices) }
+            }
+            bookmarkNoticeBar(layout.notices)
         }
     }
 
@@ -477,17 +494,21 @@ struct ConversationView: View {
     }
 
     /// Floating overlay anchored directly above `measuredDock` (excluded from `bottomInset`).
-    /// Hosts expanded workflow/room details, blockage notice, and configuration/recovery/catalog errors.
+    /// Only the active blocker or the catalog issue occupies the feedback slot.
     private func floatingAboveDock(_ state: ConversationState, status: CatalogStatus?) -> some View {
         VStack(spacing: Space.sm) {
             if expandedDockPanel == .workflow, let activeRun = workflowSession.activeRun {
                 WorkflowRunDetailOverlay(
                     run: activeRun,
-                    busy: workflowSession.busyRunIds.contains(activeRun.id),
-                    error: workflowSession.error,
+                    busy: !serverAvailable || workflowSession.busyRunIds.contains(activeRun.id),
                     decisionNotes: Binding(get: { workflowSession.decisionNotes }, set: { workflowSession.decisionNotes = $0 }),
                     onAction: { action in
-                        Task { await workflowSession.perform(action, on: activeRun, api: workbench.host.api) }
+                        Task {
+                            guard serverAvailable, isCurrentSession else { return }
+                            if let failure = await workflowSession.perform(action, on: activeRun, api: workbench.host.api), isCurrentSession {
+                                workbench.actionToast = failure.toast
+                            }
+                        }
                     },
                     onOpenSession: { calleeId in
                         workbench.callSplit.openCall(calleeId: calleeId, in: workbench, canSplit: workbench.canOpenCallSplit)
@@ -502,7 +523,7 @@ struct ConversationView: View {
             if expandedDockPanel == .room, !roomSession.turns.isEmpty {
                 RoomLiveTurnsDetailOverlay(
                     turns: roomSession.turns,
-                    teamMembers: workbench.teamMembers ?? [],
+                    teamMembers: workbench.isRemoteSession(session) ? [] : workbench.teamMembers ?? [],
                     onOpenSeat: { seatId in
                         workbench.callSplit.openCall(calleeId: seatId, in: workbench, canSplit: workbench.canOpenCallSplit)
                     },
@@ -516,13 +537,8 @@ struct ConversationView: View {
                 .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.panel).allowsHitTesting(false))
                 .transition(ComposerMotion.insert)
             }
-            if expandedDockPanel != .workflow, let error = workflowSession.error, !error.isEmpty {
-                NoticeBar(tone: .danger, symbol: "exclamationmark.circle", text: error, floating: true) {}
-                    .transition(ComposerMotion.insert)
-            }
             blockageNotice(state)
-            configurationErrorBar
-            catalogStatusLine(status)
+            if showsCatalogFeedback(state) { catalogStatusLine(status) }
         }
         .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
     }
@@ -530,7 +546,6 @@ struct ConversationView: View {
     private func fullscreenDock(_ state: ConversationState, asideShown: Bool) -> some View {
         VStack(spacing: Space.sm) {
             blockageNotice(state)
-            configurationErrorBar
             ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: true, planInAside: asideShown)
             if session.terminalHold != nil {
                 if workbench.control?.blockage == nil {
@@ -551,19 +566,10 @@ struct ConversationView: View {
                     .id(interaction.id)
                     .transition(ComposerMotion.insert)
             }
-            configurationErrorBar
-            catalogStatusLine(status)
+            if showsCatalogFeedback(state) { catalogStatusLine(status) }
             ComposerDocks(workbench: workbench, composer: composer, sessionId: session.id, capabilities: catalog?.capabilities, slash: slash, supportsSteer: catalog?.capabilities.supportsSteer == true, supportsTargetedStop: catalog?.capabilities.supportsTargetedStop?.boolValue == true, recoveryOnly: false, planInAside: asideShown)
         }
         .modifier(AssemblyEntrance(workbench: workbench, sessionId: session.id))
-    }
-
-    private var configurationErrorBar: some View {
-        FeedbackRegion(value: workbench.configurationError ?? workbench.recoveryError?.text, active: feedbackActive) { error, live in
-            NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: error, floating: true) {}
-                .transition(ComposerMotion.insert)
-        }
-        .id("\(feedbackScope)|configuration")
     }
 
     private func providerMissingBar(_ missingBar: Bool) -> some View {
@@ -617,7 +623,7 @@ struct ConversationView: View {
         if session.archivedAt == nil, !messageOwnsBlockageCheck, let blockage = workbench.control?.blockage {
             FeedbackRegion(value: L10n.shared.blockageTitle(blockage: blockage), active: feedbackActive, identity: { _ in AnyHashable(blockage.id) }) { _, _ in
             SessionBlockageNotice(blockage: blockage, pending: workbench.blockageActionPending,
-                disabled: !(workbench.connection is RiffetConnectionStateLive),
+                disabled: !serverAvailable || !(workbench.connection is RiffetConnectionStateLive),
                 terminalBinding: workbench.control?.terminalBinding,
                 onAction: { action in Task { await workbench.runBlockageAction(action, blockage: blockage, for: session.id) } },
                 onOpenTerminal: state.supportsTerminal && session.terminalId == workbench.control?.terminalBinding?.terminalId ? {
@@ -636,25 +642,27 @@ struct ConversationView: View {
     private func composerView(_ state: ConversationState, fullscreen: Binding<Bool>?) -> some View {
         ComposerView(
             model: composer,
-            placeholder: workbench.isRemoteSession(session) && !workbench.isObjectServerAvailable(session.id) ? String(localized: "服务器未连接") : session.archivedAt != nil ? String(localized: "会话已归档") : quickChat ? String(localized: "发送消息…") : providerMissing ? String(localized: "提供商已移除，无法继续发送") : defaultSendSteers ? String(localized: "补充当前任务…") : workbench.working ? String(localized: "输入下一条消息…") : String(localized: "给 \(state.label) 发消息"),
+            placeholder: session.archivedAt != nil ? String(localized: "会话已归档") : quickChat ? String(localized: "发送消息…") : defaultSendSteers ? String(localized: "补充当前任务…") : workbench.working ? String(localized: "输入下一条消息…") : String(localized: "给 \(state.label) 发消息"),
             working: workbench.working,
             // Background tasks live in the toolbar; the composer still offers the global stop action.
             background: workbench.backgroundSubagents,
             sendState: workbench.sendState,
             features: features(state),
             sendEnabled: sendEnabled(state),
+            serverUnavailableReason: workbench.serverUnavailableReason(session.id),
             fullscreen: fullscreen,
             onSend: { interrupt in Task { await send(interrupt: interrupt, state: state) } },
             onStop: workbench.canStop || workbench.sendState.interrupting ? { Task { await workbench.interrupt(sessionID: session.id) } } : nil,
             upload: { file in try await workbench.upload(file, projectId: session.projectId, quickChat: quickChat) }
         ) {
-            if !quickChat {
+            if !quickChat && !linkedMember {
                 SessionControls(workbench: workbench, session: session, catalog: catalog)
             }
         } trailing: {
             SessionModelControls(workbench: workbench, session: session, catalog: catalog, quickChat: quickChat,
                 loading: catalogLoading && catalog?.models.isEmpty != false, refresh: { await loadCatalog(reload: true) },
                 threshold: thresholdAction)
+                .disabled(linkedMember)
         }
     }
 
@@ -662,6 +670,7 @@ struct ConversationView: View {
         ComposerFeatures(
             slash: slash,
             onSlashOpen: {
+                guard serverAvailable else { return }
                 let request = RequestContext { catalogKey }
                 Task {
                     let loaded = await workbench.catalogs.slashCatalog(for: session, refresh: true)
@@ -670,7 +679,7 @@ struct ConversationView: View {
                 }
             },
             unknownCommandHint: String(localized: "发送给 \(state.label)"),
-            searchFiles: quickChat || workbench.isAssistantSession(session) ? nil : { query in (try? await workbench.host.api?.find(projectId: session.projectId, query: query)) ?? [] },
+            searchFiles: !serverAvailable || quickChat || workbench.isAssistantSession(session) ? nil : { query in (try? await workbench.host.api?.find(projectId: session.projectId, query: query)) ?? [] },
             references: quickChat ? [] : workbench.references(for: session.projectId),
             addReference: quickChat ? nil : { workbench.addReference(path: $0) },
             removeReference: quickChat ? nil : { workbench.removeReference($0) },
@@ -697,7 +706,7 @@ struct ConversationView: View {
     }
 
     private func banner(_ state: ConversationState) -> Banner? {
-        if !state.archived, state.connectionNotice == .failed || state.connectionNotice == .conflict {
+        if !state.archived, !state.runOwnsConnectionFailure, state.connectionNotice == .failed || state.connectionNotice == .conflict {
             return .connection(conflict: state.connectionNotice == .conflict, detail: workbench.status?.connection?.message)
         }
         if !quickChat, !state.archived, !state.live, !state.starting, !state.sendOwnsLaunch, let error = session.error {
@@ -712,7 +721,7 @@ struct ConversationView: View {
             case let .connection(conflict, detail):
                 // The backend's reason is an untranslated diagnostic: the bar says what happened, the reason is one click away.
                 NoticeBar(tone: live ? .warning : .neutral, symbol: "wifi.exclamationmark", text: conflict ? String(localized: "另一个连接可能正在使用此会话，Riffet 暂时无法接入。已有历史仍可查看。") : String(localized: "Riffet 暂时无法连接此会话。已有历史仍可查看。"), floating: true, textLineLimit: 3) {
-                    if let detail { Button("查看详情") { nativeNoticeDetail = detail }.buttonStyle(ChipButtonStyle()) }
+                    if let detail { Button("查看详情") { nativeNoticeDetail = ErrorsKt.safeErrorDiagnostic(text: detail) }.buttonStyle(ChipButtonStyle()) }
                     if live {
                         Button {
                             guard self.banner(self.state) == held else { return }
@@ -724,13 +733,15 @@ struct ConversationView: View {
                 }
                 .transition(Self.topNoticeTransition)
             case let .sessionError(error):
-                // A reason in English is the CLI's or the server's diagnostic: the bar says what happened, the reason is in the details.
-                let written = error.range(of: "\\p{Han}", options: .regularExpression) != nil
-                NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: written ? error : String(localized: "\(state.label) 无法启动"), floating: true, textLineLimit: 3, onTextDetails: { nativeNoticeDetail = error }) {
+                let failure = OperationFailure(String(localized: "\(state.label) 无法启动"), diagnostic: error)
+                NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: failure.message, floating: true) {
+                    if let detail = failure.detail {
+                        Button("查看详情") { nativeNoticeDetail = detail }.buttonStyle(ChipButtonStyle())
+                    }
                     if live {
                         Button {
                             guard self.banner(self.state) == held else { return }
-                            Task { _ = await workbench.reopen(session) }
+                            Task { await workbench.reopen(session) }
                         } label: { Label("恢复会话", icon: "arrow.clockwise") }
                             .buttonStyle(ChipButtonStyle())
                             .disabled(workbench.reopening || (session.model != nil && catalog == nil))
@@ -775,7 +786,11 @@ struct ConversationView: View {
     /// History read warning floating at the top of the transcript so it never resizes the viewport.
     private func historyNoticeBar(_ notices: ReadingNotices) -> some View {
         FeedbackRegion(value: notices.history, active: feedbackActive, holding: nativeNoticeDetail != nil) { warning, live in
-            NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: warning, floating: true, textLineLimit: 3, onTextDetails: { nativeNoticeDetail = warning }) {
+            let failure = OperationFailure(String(localized: "历史同步失败"), diagnostic: warning)
+            NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: failure.message, floating: true) {
+                if let detail = failure.detail {
+                    Button("查看详情") { nativeNoticeDetail = detail }.buttonStyle(ChipButtonStyle())
+                }
                 if live {
                     Button {
                         guard self.state.historyWarning == warning else { return }
@@ -798,11 +813,20 @@ struct ConversationView: View {
     private func nativeNoticeBars(_ notices: ReadingNotices) -> some View {
         let value = notices.native.map { NativeNotice(text: $0, error: notices.nativeError) }
         return FeedbackRegion(value: value, active: feedbackActive, holding: nativeNoticeDetail != nil) { notice, live in
-            FloatingSessionNotice(text: notice.text, error: notice.error, live: live) { nativeNoticeDetail = notice.text }
-            .transition(Self.topNoticeTransition)
+            if notice.error {
+                let failure = OperationFailure(String(localized: "运行失败"), diagnostic: notice.text)
+                NoticeBar(tone: live ? .danger : .neutral, symbol: "exclamationmark.circle", text: failure.message, floating: true) {
+                    if let detail = failure.detail {
+                        Button("查看详情") { nativeNoticeDetail = detail }.buttonStyle(ChipButtonStyle())
+                    }
+                }
+            } else {
+                NoticeBar(tone: live ? .warning : .neutral, symbol: "exclamationmark.triangle", text: notice.text,
+                          floating: true, textLineLimit: 3, onTextDetails: { nativeNoticeDetail = ErrorsKt.safeErrorDiagnostic(text: notice.text) }) {}
+            }
         }
         .id("\(feedbackScope)|native-notice")
-
+        .transition(Self.topNoticeTransition)
     }
 
     /// The bookmark notice, floating over the top of the transcript so it takes no room from it.
@@ -818,30 +842,36 @@ struct ConversationView: View {
     }
 
     fileprivate enum CatalogStatus: Equatable {
-        case failed(String)
+        case failed(OperationFailure)
         case empty
     }
 
+    private func showsCatalogFeedback(_ state: ConversationState) -> Bool {
+        serverAvailable && !providerMissing && state.blockage == nil && state.requiredAction == nil && !state.archived
+    }
+
     private var catalogStatus: CatalogStatus? {
-        guard !providerMissing else { return nil }
         if let catalogError { return .failed(catalogError) }
-        if let catalog, catalog.capabilities.supportsModelSelection, catalog.models.isEmpty { return .empty }
+        if !catalogLoading, let catalog, catalog.capabilities.supportsModelSelection, catalog.models.isEmpty { return .empty }
         return nil
     }
 
     private func catalogStatusLine(_ status: CatalogStatus?) -> some View {
-        FeedbackRegion(value: status, active: feedbackActive) { held, live in
+        FeedbackRegion(value: status, active: feedbackActive, holding: nativeNoticeDetail != nil) { held, live in
             switch held {
             case let .failed(catalogError):
                 NoticeBar(
                     tone: live && catalog?.models.isEmpty != false ? .danger : .neutral,
                     symbol: "exclamationmark.circle",
-                    text: String(localized: "模型列表加载失败：\(catalogError)"),
+                    text: catalogError.message,
                     floating: true
                 ) {
+                    if let detail = catalogError.detail {
+                        Button("查看详情") { nativeNoticeDetail = detail }.buttonStyle(ChipButtonStyle())
+                    }
                     if live, !catalogLoading {
                         Button("重试") {
-                            guard catalogStatus == held else { return }
+                            guard showsCatalogFeedback(state), catalogStatus == held else { return }
                             Task { await loadCatalog(reload: true) }
                         }.buttonStyle(ChipButtonStyle())
                     }
@@ -856,7 +886,7 @@ struct ConversationView: View {
                 ) {
                     if live, !catalogLoading {
                         Button("重试") {
-                            guard catalogStatus == held else { return }
+                            guard showsCatalogFeedback(state), catalogStatus == held else { return }
                             Task { await loadCatalog(reload: true) }
                         }.buttonStyle(ChipButtonStyle())
                     }
@@ -889,16 +919,12 @@ struct ConversationView: View {
         } else {
             ContentUnavailableView {
                 Label("终端未在运行", icon: "terminal")
-            } description: {
-                if let error = workbench.recoveryError?.text {
-                    Text(error).foregroundStyle(palette.danger).textSelection(.enabled)
-                }
             } actions: {
                 Button {
-                    Task { _ = await workbench.reopen(session) }
+                    Task { await workbench.reopen(session) }
                 } label: { Label("重新打开", icon: "terminal") }
                 .buttonStyle(SolidButtonStyle(kind: .primary))
-                .disabled(workbench.reopening || state.archived)
+                .disabled(!serverAvailable || workbench.reopening || state.archived)
                 Button("返回对话") { workbench.showsTerminalPage = false }.buttonStyle(SolidButtonStyle(kind: .secondary))
             }
         }
@@ -940,7 +966,7 @@ struct ConversationView: View {
         if state.unknownAttention && state.supportsTerminal {
             return String(localized: "\(state.label) 正在等待操作。\(String(localized: "请打开终端继续。"))")
         }
-        return state.startupNotice
+        return state.historyWarning == nil && state.notice == nil && banner(state) == nil ? state.startupNotice : nil
     }
 
     /// An interaction the card cannot render opens the terminal after a moment, once per
@@ -964,7 +990,7 @@ struct ConversationView: View {
     // MARK: Actions
 
     private func loadCatalog(reload: Bool) async {
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, serverAvailable else { return }
         let request = RequestContext { catalogKey }
         // A catalog already on screen is refreshed quietly; only a missing one shows as loading.
         if catalogError != nil { catalogError = nil }
@@ -980,7 +1006,7 @@ struct ConversationView: View {
             return
         } catch {
             guard request.isCurrent, isCurrentSession else { return }
-            catalogError = error.riffetMessage
+            catalogError = .catalog(error)
         }
     }
 
@@ -997,7 +1023,7 @@ struct ConversationView: View {
             composer.flushDraft()
             workbench.pageModels.tasks.reload()
         } catch {
-            if isCurrentSession { workbench.actionToast = .error(String(localized: "无法安排稍后发送：\(error.riffetMessage)")) }
+            if isCurrentSession { workbench.actionToast = OperationFailure(error, fallback: String(localized: "无法安排稍后发送")).toast }
         }
     }
 
@@ -1078,6 +1104,7 @@ struct ConversationState {
     /// A send owns what its launch did: its row shows the failure, so the page does not say it again
     /// (`NativeSession.tsx`'s `sendOwnsLaunch`; one place per failure, DECISIONS 2026-11-12).
     let sendOwnsLaunch: Bool
+    let runOwnsConnectionFailure: Bool
 
     var live: Bool { status.live }
     var statusKnown: Bool { status.statusKnown }
@@ -1120,7 +1147,20 @@ struct ConversationState {
             requiresLiveTerminal: capabilities?.requiresLiveTerminal?.boolValue == true
         )
         self.status = status
-        let sendOwnsLaunch = workbench.control?.inbox.contains { $0.kind == "message" } == true
+        // Older servers also copy a failed run's diagnostic onto the session. When
+        // the provider identifies a turn, a different run cannot own that failure.
+        func runOwns(_ message: String?) -> Bool {
+            guard let message, !message.isEmpty else { return false }
+            let owner = native?.activeTurn?.ownerRunId ?? native?.activeTurnId
+            return workbench.runs.contains { run in
+                guard run.sessionId == session.id, let info = run.native,
+                      owner == nil || owner == run.id || owner == info.nativeTurnId,
+                      run.error == message || info.diagnostic?.message == message else { return false }
+                return run.isFailedRun()
+            }
+        }
+        runOwnsConnectionFailure = status.connectionNotice == .failed && runOwns(native?.connection?.message)
+        let sendOwnsLaunch = workbench.control?.inbox.contains { $0.kind == "message" } == true || runOwns(session.error)
         self.sendOwnsLaunch = sendOwnsLaunch
         var historyWarning: String?
         if native?.history?.state == "error" {
@@ -1135,7 +1175,7 @@ struct ConversationState {
         self.historyWarning = historyWarning
         // Only suppress a reason when the current page actually shows it in full elsewhere.
         let showsFailure = !status.archived && !status.live && !status.starting && !sendOwnsLaunch && status.connectionNotice != .failed && status.connectionNotice != .conflict
-        if blockage == nil, let notice = native?.notice, !notice.isEmpty,
+        if blockage == nil, let notice = native?.notice, !notice.isEmpty, !runOwns(notice),
            (!showsFailure || notice != session.error),
            (!showsConnection || notice != native?.connection?.message),
            notice != historyWarning {
@@ -1153,6 +1193,17 @@ private struct ChatLayout: Equatable {
     let attentionText: String?
     let catalogStatus: ConversationView.CatalogStatus?
     let notices: ConversationView.ReadingNotices
+
+    enum Source { case provider, attention, session, history, native }
+
+    var primary: Source? {
+        if providerMissing { return .provider }
+        if attentionText != nil { return .attention }
+        if banner != nil { return .session }
+        if notices.history != nil { return .history }
+        if notices.native != nil { return .native }
+        return nil
+    }
 }
 
 /// Animates every change in what sits under the transcript (cards, docks, errors, the composer's
@@ -1176,7 +1227,6 @@ private struct ChatMotion<Content: View>: View {
         let todos: Bool
         let uncertain: [String]
         let queued: [String]
-        let error: String?
         let attachments: [UUID]
         let references: [String]
         let status: String?
@@ -1190,7 +1240,6 @@ private struct ChatMotion<Content: View>: View {
             todos: !workbench.todos.isEmpty,
             uncertain: workbench.uncertain.map(\.id),
             queued: workbench.queued.map(\.id),
-            error: workbench.configurationError ?? workbench.recoveryError?.text,
             attachments: composer.items.map(\.id),
             references: workbench.references.map { $0.sessionId ?? $0.path },
             status: composer.notice,
@@ -1331,27 +1380,11 @@ struct NoticeBar<Actions: View>: View {
     }
 
     private var background: Color {
-        switch tone {
+        if floating { return .clear }
+        return switch tone {
         case .neutral: .clear
         case .warning: palette.warningSoft.opacity(0.5)
         case .danger: palette.dangerSoft.opacity(0.5)
-        }
-    }
-}
-
-private struct FloatingSessionNotice: View {
-    let text: String
-    let error: Bool
-    let live: Bool
-    let openDetails: () -> Void
-    @State private var truncated = false
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        NoticeBar(tone: live ? (error ? .danger : .warning) : .neutral,
-                  symbol: error ? "exclamationmark.circle" : "exclamationmark.triangle", text: text,
-                  floating: true, textLineLimit: 3, onTextTruncation: { truncated = $0 }) {
-            if truncated { Button("查看详情", action: openDetails).buttonStyle(ChipButtonStyle()) }
         }
     }
 }

@@ -17,7 +17,7 @@ struct CustomSidebar: View {
     @State private var taggingProject: Project?
     @State private var deletingProject: Project?
     @State private var projectError: String?
-    @State private var browsing: String?
+    private var browsing: Binding<String?> { Bindable(workbench.sidebar).browsingServer }
     @State private var addError: String?
     @State private var favorites = FolderFavoritesModel()
     @State private var moreAnchor = MenuAnchor()
@@ -41,7 +41,7 @@ struct CustomSidebar: View {
         .task(id: workbench.projects.map(\.id)) { await favorites.load(workbench.host.api) }
         .sidebarDialogs(
             workbench: workbench, renaming: $renaming, renameText: $renameText,
-            tagging: $taggingSession, browsing: $browsing, addError: $addError
+            tagging: $taggingSession, browsing: browsing, addError: $addError
         )
         .renameProjectSheet(workbench: workbench, project: renamingProject,
             presented: Binding(get: { renamingProject != nil }, set: { if !$0 { renamingProject = nil } }), text: $projectRenameText)
@@ -72,21 +72,26 @@ struct CustomSidebar: View {
 
     // MARK: Header
 
-    private func toggleButton() -> some View { SidebarToggleButton(workbench: workbench) }
-
-    /// The top row runs level with the traffic lights (`CustomChrome.titleRow`).
-    private func headerHeight(_ style: StyleSpec) -> CGFloat { CustomChrome.titleRow(style) }
-
-    /// The traffic lights and the sidebar's toggle, nothing between them: a mark beside the lights
-    /// read as a fourth button, and the new-conversation page already carries the brand.
     private func treeHeader(_ style: StyleSpec) -> some View {
-        HStack(spacing: Space.sm) {
+        HStack(spacing: 0) {
             Spacer(minLength: 0)
-            toggleButton()
+            if workbench.sidebar.hasLinkedServers {
+                ServerPicker(options: workbench.sidebar.scopeOptions, selected: workbench.sidebar.serverFilter, mode: .sidebar,
+                             manageLinks: WebHandoff.isAvailable(workbench) ? {
+                    WebHandoff.open(.settings(section: "links"), in: workbench)
+                } : nil) { workbench.sidebar.serverFilter = $0 }
+            }
+            Button { workbench.sidebar.searchRequested = .titles } label: {
+                Image(icon: "magnifyingglass")
+            }
+            .buttonStyle(IconButtonStyle())
+            .accessibilityLabel("搜索内容")
+            .tip("搜索内容 (⌘K)")
+            SidebarToggleButton(workbench: workbench)
         }
-        .padding(.leading, CustomChrome.trafficLights + Space.sm)
-        .padding(.trailing, Space.md)
-        .frame(height: headerHeight(style))
+        .padding(.leading, CustomChrome.trafficLights)
+        .padding(.trailing, Space.xs)
+        .frame(height: CustomChrome.titleRow(style))
     }
 
     // MARK: Actions
@@ -99,23 +104,19 @@ struct CustomSidebar: View {
     private func treeActions(_ style: StyleSpec) -> some View {
         let destinations = workbench.sidebarDestinations()
         return VStack(spacing: 0) {
-            CustomNavRow(symbol: "square.and.pencil", title: String(localized: "新会话"), style: style) { workbench.showHome() }
+            CustomNavRow(symbol: "square.and.pencil", title: String(localized: "新会话"), style: style) { workbench.newSessionToWrite(focus: false) }
                 .tip("新会话 (⌘N)")
-            CustomNavRow(symbol: "magnifyingglass", title: String(localized: "搜索内容"), trailing: "⌘K", style: style) {
-                workbench.sidebar.searchRequested = .titles
-            }
-            .tip("搜索内容 (⌘K)")
             ForEach(destinations.pinned, id: \.destinationId) { destination in
-                if case let .native(page) = destination {
+                if destination.externalPage(in: workbench) == nil, case let .native(page) = destination {
                     CustomNavRow(symbol: page.symbol, title: page.title, selected: shows(page), style: style) {
                         workbench.sidebar.pick("page:" + page.rawValue)
                     }
                     .tip(page.shortcutLabel.map { "\(page.title) (\($0))" } ?? page.title)
-                } else if let web = destination.webPage {
+                } else if let web = destination.externalPage(in: workbench) {
                     CustomNavRow(symbol: destination.symbol, title: destination.title, mark: AnyView(
                         Image(icon: "arrow.up.right.square").font(.riffet(size: S(style.text.label))).foregroundStyle(palette.fg4)
                     ), style: style) {
-                        WebHandoff.open(web, in: workbench)
+                        workbench.openSidebarPage(web)
                     }
                 }
             }
@@ -163,7 +164,7 @@ struct CustomSidebar: View {
     private var filterButton: some View {
         PageMenuButton(symbol: "line.3.horizontal.decrease", help: String(localized: "显示与筛选"), size: Space.xl) {
             SidebarFilterMenu.make(workbench: workbench) {
-                SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError)
+                SidebarProjects.add(workbench: workbench, browsing: browsing, error: $addError)
             }
         }
     }
@@ -177,7 +178,7 @@ struct CustomSidebar: View {
             renameProject: { project in projectRenameText = project.name; renamingProject = project },
             editProjectTags: { project in taggingProject = project },
             deleteProject: { project in deletingProject = project },
-            addProject: { SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError) },
+            addProject: { SidebarProjects.add(workbench: workbench, browsing: browsing, error: $addError) },
             reportProjectError: { err in projectError = err },
             toggleProjectCollapsed: { group in
                 if group.forceOpen {
@@ -199,8 +200,10 @@ struct CustomSidebar: View {
 
     private func topSection(_ style: StyleSpec, tree: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            TeamSidebarGroup(workbench: workbench, style: style) { session in
-                sessionRow(session, showProject: false, style: style, title: nil, quiet: true)
+            if workbench.sidebar.includesEntry || workbench.list.linkedTeamMembersOf(serverId: workbench.sidebar.serverFilter) != nil {
+                TeamSidebarGroup(workbench: workbench, style: style) { session in
+                    sessionRow(session, showProject: false, style: style, title: nil, quiet: true)
+                }
             }
             VStack(alignment: .leading, spacing: 0) {
                 CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {
@@ -240,22 +243,8 @@ struct CustomSidebar: View {
     }
 
     @ViewBuilder private func activeFilterChips(_ style: StyleSpec) -> some View {
-        if workbench.sidebar.hasActiveFilters {
+        if workbench.sidebar.hasListFilters {
             FlowLayout(spacing: Space.xs) {
-                if workbench.sidebar.serverFiltered {
-                    let filter = workbench.sidebar.serverFilter
-                    let symbol = filter == "all" ? "link" : filter == "local" ? "laptopcomputer" : "server.rack"
-                    let peer = workbench.sidebar.peerServers.first(where: { $0.id == filter })
-                    let peerOffline = peer.map { !$0.online || workbench.linkedStatus[$0.id] == .offline } ?? false
-                    let title: String = {
-                        if filter == "all" { return String(localized: "全部服务器") }
-                        if filter == "local" { return String(localized: "仅本机") }
-                        return peer?.name ?? filter
-                    }()
-                    filterChip(symbol: symbol, title: title, warning: peerOffline, clearHelp: String(localized: "恢复默认服务器范围"), style: style) {
-                        workbench.sidebar.serverFilter = "relevant"
-                    }
-                }
                 if workbench.sidebar.activeOnly {
                     filterChip(title: String(localized: "仅进行中"), clearHelp: String(localized: "取消仅进行中筛选"), style: style) {
                         workbench.sidebar.activeOnly = false
@@ -282,7 +271,7 @@ struct CustomSidebar: View {
         }
     }
 
-    private func filterChip(symbol: String? = nil, title: String, warning: Bool = false, clearHelp: String, style: StyleSpec, clear: @escaping () -> Void) -> some View {
+    private func filterChip(symbol: String? = nil, title: String, clearHelp: String, style: StyleSpec, clear: @escaping () -> Void) -> some View {
         HStack(spacing: Space.xs) {
             if let symbol {
                 Image(icon: symbol).font(.riffet(size: S(style.text.label - 2)))
@@ -297,10 +286,10 @@ struct CustomSidebar: View {
             .tip(clearHelp)
             .accessibilityLabel(clearHelp)
         }
-        .foregroundStyle(warning ? palette.warning : palette.accent)
+        .foregroundStyle(palette.accent)
         .padding(.horizontal, Space.sm)
         .frame(height: 22)
-        .background(warning ? palette.warning.opacity(0.14) : palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
     }
 
     /// The list header's inline-filter, filter-menu and (in project layout) add-project buttons.
@@ -314,7 +303,7 @@ struct CustomSidebar: View {
             .accessibilityLabel("筛选列表")
             filterButton
             if tree {
-                Button { SidebarProjects.add(workbench: workbench, browsing: $browsing, error: $addError) } label: { Image(icon: "folder.badge.plus") }
+                Button { SidebarProjects.add(workbench: workbench, browsing: browsing, error: $addError) } label: { Image(icon: "folder.badge.plus") }
                     .buttonStyle(IconButtonStyle(size: 24))
                     .tip("添加项目")
                     .accessibilityLabel("添加项目")

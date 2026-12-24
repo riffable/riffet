@@ -127,7 +127,7 @@ struct SearchDialog: View {
                 .onKeyPress(.upArrow) { guard !composing else { return .ignored }; move(-1, in: items); return .handled }
             if !workbench.sidebar.searchingCommands {
                 if !workbench.serverOptions.isEmpty {
-                    ServerPicker(options: workbench.serverOptions, selected: workbench.sidebar.searchServerId, includesAll: true) { id in
+                    ServerPicker(options: workbench.serverOptions, selected: workbench.sidebar.searchServerId, mode: .search) { id in
                         workbench.sidebar.searchServerId = id
                         focused = true
                     }

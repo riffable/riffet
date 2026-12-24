@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearNavigationVisits, createNavStore, NO_PAGE, STORAGE_KEYS } from './navStore';
 import { resolveMemberLandingSession } from '@/lib/project-family';
+import { forgetServer, locate } from '@/lib/server-routing';
 import type { PageHistoryEntry } from '@/lib/overlay-navigation';
 import type { AgentMember, Session } from '@contracts';
 import { pageAddressUrl, readPageAddress } from './page-url';
@@ -227,6 +228,26 @@ describe('automatic navigation receipt', () => {
     nav.forgetMemberSession('qa');
     expect(createNavStore().get().memberSessions).toEqual({});
   });
+
+  it('opens remote member conversations by session ID without adopting the local member identity', () => {
+    const remote = { id: 'remote-session', projectId: 'peer-project', agentMemberId: 'default' } as Session;
+    const local = { id: 'local-session', projectId: 'local-project', agentMemberId: 'default' } as Session;
+    locate([remote.id, remote.projectId], 'peer');
+    try {
+      const nav = createNavStore({ projects: [], sessions: [remote, local] });
+      nav.set({ sessionId: local.id });
+      expect(nav.get().memberId).toBe('default');
+      nav.rememberMemberSession('default', local.id);
+      nav.set({ sessionId: remote.id, memberId: 'default' });
+      expect(nav.get()).toMatchObject({ projectId: remote.projectId, sessionId: remote.id, memberId: '', visit: { route: { kind: 'session', sessionId: remote.id } } });
+      nav.rememberMemberSession('default', remote.id);
+      expect(nav.get().memberSessions).toEqual({ default: local.id });
+      nav.rememberMemberSession('default', remote.id, 'peer');
+      expect(nav.get().memberSessions).toEqual({ default: local.id, 'peer:default': remote.id });
+    } finally {
+      forgetServer('peer');
+    }
+  });
 });
 
 function browserHistory() {
@@ -365,7 +386,7 @@ describe('workbench visits', () => {
     expect(signedInAgain.getVisit().state.taskBoard).toBeUndefined();
   });
 
-  it('resolves the project and member after a linked session arrives without recording a visit', () => {
+  it('resolves the project after a linked session arrives without recording a visit', () => {
     const { browser } = browserHistory();
     browser.pathname = '/c/linked-session';
     const nav = createNavStore();
@@ -377,9 +398,14 @@ describe('workbench visits', () => {
     const writes = history.commitPageUrl.mock.calls.length;
 
     sessions = [{ id: 'linked-session', projectId: 'linked-project', agentMemberId: 'member' } as Session];
-    nav.reconcileSelection();
-    expect(nav.get()).toMatchObject({ projectId: 'linked-project', sessionId: 'linked-session', memberId: 'member' });
-    expect(nav.getVisit().id).toBe(visitId);
-    expect(history.commitPageUrl).toHaveBeenCalledTimes(writes);
+    locate(['linked-session', 'linked-project'], 'peer');
+    try {
+      nav.reconcileSelection();
+      expect(nav.get()).toMatchObject({ projectId: 'linked-project', sessionId: 'linked-session', memberId: '' });
+      expect(nav.getVisit().id).toBe(visitId);
+      expect(history.commitPageUrl).toHaveBeenCalledTimes(writes);
+    } finally {
+      forgetServer('peer');
+    }
   });
 });

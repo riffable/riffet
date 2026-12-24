@@ -15,11 +15,10 @@ func rowFill(_ palette: Palette, selected: Bool, hovering: Bool, appearsActive: 
 let iconColumn: CGFloat = 16
 let rowInset: CGFloat = Space.sm
 
-/// An icon and a title in the main actions: new conversation, search, pages, menus.
+/// An icon and a title in the main actions: new conversation, pages, menus.
 struct CustomNavRow: View {
     let symbol: String
     let title: String
-    var trailing: String?
     var selected = false
     var anchor: MenuAnchor?
     /// A status at the end of the row, such as the assistant's conversation running.
@@ -45,9 +44,6 @@ struct CustomNavRow: View {
                     .font(.riffet(size: S(style.text.sidebar), weight: activeSelection ? .medium : .regular))
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if let trailing {
-                    Text(trailing).font(.riffet(size: S(style.text.label))).foregroundStyle(palette.fg4)
-                }
                 if let mark { mark }
             }
             .foregroundStyle(activeSelection || hovering ? palette.fg : palette.fg2)

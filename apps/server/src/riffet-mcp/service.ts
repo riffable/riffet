@@ -1,5 +1,5 @@
 import { CHANGES_READ_TOOLS, workflowTools, WORKFLOW_TOOLS } from './workflow-tools.js';
-import { canSessionAskUser, isPrivateMemberInteractiveSession, isPublicSession } from '../session-audience.js';
+import { canSessionAskUser, isLinkedMemberSession, isPrivateMemberInteractiveSession, isPublicSession } from '../session-audience.js';
 import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
@@ -364,7 +364,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   private memberAllowsTool(member: AgentMember | undefined, toolName: string, session: Session): boolean {
     if (!member) return true;
     // A member someone called works for its caller (docs/AGENT-CALLS.md §3): it plans and supervises nothing.
-    const caps = isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false }
+    const caps = isLinkedMemberSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false, delegations: false }
+      : isPublicSession(session) ? { ...member.capabilities, workbenchAdmin: false, orchestrate: false }
       : (session.origin?.kind === 'call' || session.origin?.kind === 'room') ? { ...member.capabilities, orchestrate: false } : member.capabilities;
     if (toolName === 'member_memory') return isPrivateMemberInteractiveSession(session) || (session.origin?.kind === 'assistant' && session.origin.job === 'consolidate');
     if (toolName === 'run_report' || toolName === 'history_search') return true;
@@ -405,7 +406,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const member = assistant ? this.memberOf(session) : undefined;
     // A scheduled task opens conversations in its project. In a standing member's system project that is one nobody is shown.
     const project = this.deps.store.getProject(session.projectId);
-    const hideScheduleTask = assistant && project.system === 'assistant';
+    const linkedMember = isLinkedMemberSession(session);
+    const hideScheduleTask = linkedMember || (assistant && project.system === 'assistant');
     const allowManageMember = this.canManageMember(session);
     const allowAskUser = canSessionAskUser(session);
     const baseTools = TOOLS.filter(tool => {
@@ -422,7 +424,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const main = role === 'main' && !isPublicSession(session) && Boolean(member && member.capabilities.workbenchAdmin);
     // Expose agent_* tools to every non-call conversation: user-explicit @mentions are always authorized
     // at call time, while autonomous calls are enforced by AgentCallService against the member's `orchestrate`.
-    const allowAgents = Boolean(this.deps.agentCalls && session.origin?.kind !== 'call' && session.origin?.kind !== 'room');
+    const allowAgents = Boolean(this.deps.agentCalls && !linkedMember && session.origin?.kind !== 'call' && session.origin?.kind !== 'room');
     const allowRoomRead = Boolean(this.deps.room && session.origin?.kind !== 'call' && session.origin?.kind !== 'council' && session.origin?.kind !== 'assistant');
     // Every non-call interactive conversation (including team members) may message referenced sessions;
     // `orchestrate` adds the full-directory `session_list` on top without stripping regular messaging.
@@ -599,6 +601,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     const pluginCallTool = PLUGIN_CALL_TOOLS.find(item => item.name === raw.name);
     const deviceTool = DEVICE_TOOLS.find(item => item.name === raw.name) ?? windowTool ?? screenTool ?? pluginCallTool;
     const tool = TOOLS.find(item => item.name === raw.name);
+    if (raw.name === 'schedule_task' && isLinkedMemberSession(session)) return errorResult('TOOL_NOT_AVAILABLE', 'This conversation cannot schedule tasks on the member’s server');
     if (raw.name === 'schedule_task' && this.inAssistant(session)) return errorResult('TOOL_NOT_AVAILABLE', 'schedule_task is not available to the assistant; use schedule_wakeup');
     if (raw.name === 'agent_member' && !this.canManageMember(session)) return errorResult('TOOL_NOT_AVAILABLE', 'agent_member is only available in interactive conversations');
     const boardTool = typeof raw.name === 'string' ? this.deps.assistant?.()?.tools.get(raw.name) : undefined;
@@ -709,7 +712,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     }
     if (typeof raw.name === 'string' && AGENT_NAMES.has(raw.name)) {
       const calls = this.deps.agentCalls?.();
-      if (!calls || !calls.callsAllowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
+      if (!calls || isLinkedMemberSession(session) || !calls.callsAllowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
       try {
         switch (raw.name) {
           case 'agent_list': return textResult(await calls.agentList(session, args));

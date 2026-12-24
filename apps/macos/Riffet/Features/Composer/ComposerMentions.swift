@@ -417,6 +417,7 @@ enum WorkbenchSlashCommands {
 enum ComposerMentionResolver {
     static func supportsAgentMentions(workbench: Workbench?) -> Bool {
         guard let workbench, let session = workbench.selected, session.agentID != AgentDirectory.quickChat else { return false }
+        if workbench.isRemoteSession(session) && session.agentMemberId != nil { return false }
         let caps = workbench.catalogs.cached(for: session)?.capabilities
         return caps?.supportsRiffetTools == true || session.agentMemberId != nil
     }

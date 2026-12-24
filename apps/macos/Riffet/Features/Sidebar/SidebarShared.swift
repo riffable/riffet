@@ -210,7 +210,7 @@ extension View {
 enum SidebarProjects {
     /// Asks for a folder (this Mac's panel, or the server's browser sheet) and opens it as a project.
     static func add(workbench: Workbench, browsing: Binding<String?>, error: Binding<String?>) {
-        let target = workbench.sidebar.peerServers.first { $0.id == workbench.sidebar.serverFilter }?.id ?? ""
+        let target = workbench.sidebar.scopedServerId ?? ""
         guard target.isEmpty && workbench.local else { browsing.wrappedValue = target; return }
         // Leave the menu action before asking AppKit to attach a sheet.
         Task {
@@ -255,17 +255,6 @@ enum SidebarFilterMenu {
         add(String(localized: "只看未读"), on: workbench.sidebar.unreadOnly) { workbench.sidebar.unreadOnly.toggle() }
         add(String(localized: "仅进行中"), on: workbench.sidebar.activeOnly) { workbench.sidebar.activeOnly.toggle() }
         menu.addItem(MenuAction.item(String(localized: "全部标为已读")) { Task { await workbench.sidebar.markScopeSeen() } })
-        let peers = workbench.sidebar.peerServers
-        if !peers.isEmpty {
-            menu.addItem(.separator())
-            menu.addItem(.sectionHeader(title: String(localized: "服务器范围")))
-            add(String(localized: "本机与本机发起"), on: workbench.sidebar.serverFilter == "relevant") { workbench.sidebar.serverFilter = "relevant" }
-            add(String(localized: "全部服务器"), on: workbench.sidebar.serverFilter == "all") { workbench.sidebar.serverFilter = "all" }
-            add(String(localized: "仅本机"), on: workbench.sidebar.serverFilter == "local") { workbench.sidebar.serverFilter = "local" }
-            for peer in peers {
-                add(peer.name, on: workbench.sidebar.serverFilter == peer.id) { workbench.sidebar.serverFilter = peer.id }
-            }
-        }
         let tags = workbench.sidebar.availableTags
         if !tags.isEmpty {
             menu.addItem(.separator())
@@ -287,7 +276,7 @@ enum SidebarFilterMenu {
 @MainActor
 enum SidebarFooterSupport {
     /// The list is a saved copy or failed to load. A window without a server has no list to be unhealthy.
-    static func unhealthy(_ workbench: Workbench) -> Bool { workbench.connected && workbench.list.cachedAt != nil || workbench.list.error != nil }
+    static func unhealthy(_ workbench: Workbench) -> Bool { workbench.list.unreachable || (workbench.connected && workbench.list.cachedAt != nil) || workbench.list.error != nil }
 
     static func hostName(_ workbench: Workbench) -> String {
         workbench.local ? String(localized: "本机") : (workbench.baseURL.host() ?? String(localized: "远程"))
@@ -298,7 +287,7 @@ enum SidebarFooterSupport {
             let minutes = max(0, (Int64(workbench.minute.timeIntervalSince1970 * 1000) - cached.int64Value) / 60_000)
             return String(localized: "离线 · 显示 \(minutes) 分钟前保存的列表")
         }
-        return hostName(workbench)
+        return workbench.list.unreachable ? String(localized: "服务器未连接") : hostName(workbench)
     }
 
     static func settingsHelp(_ workbench: Workbench) -> String {
@@ -376,6 +365,9 @@ enum SidebarFooterSupport {
             let connection = NSMenu()
             connection.autoenablesItems = false
             connection.addItem(.sectionHeader(title: workbench.baseURL.absoluteString))
+            if unhealthy(workbench) {
+                connection.addItem(item(String(localized: "重试连接"), "arrow.clockwise") { workbench.store.retryConnection() })
+            }
             connection.addItem(item(String(localized: "复制地址"), "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(workbench.baseURL.absoluteString, forType: .string)

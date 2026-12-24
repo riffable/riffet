@@ -344,7 +344,6 @@ msgid "仅保存在这个浏览器"
 msgstr "Saved only in this browser"
 
 #: src/app/SessionSearchDialog.tsx
-#: src/app/Sidebar.tsx
 msgid "仅本机"
 msgstr "This machine only"
 
@@ -604,8 +603,8 @@ msgstr "All sessions"
 msgid "全部插件源"
 msgstr "All sources"
 
+#: src/app/ServerMenu.tsx
 #: src/app/SessionSearchDialog.tsx
-#: src/app/Sidebar.tsx
 msgid "全部服务器"
 msgstr "All servers"
 
@@ -1658,10 +1657,6 @@ msgstr "Restore project"
 msgid "恢复默认"
 msgstr "Reset to default"
 
-#: src/app/Sidebar.tsx
-msgid "恢复默认服务器范围"
-msgstr "Reset server scope"
-
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/plugins/TasksView.tsx
 msgid "成功"
@@ -1796,6 +1791,10 @@ msgstr "Extensions"
 #: src/app/App.tsx
 msgid "扫码配对"
 msgstr "Scan to pair"
+
+#: src/app/use-session-actions.ts
+msgid "找不到项目"
+msgstr "Project not found"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "技能与工具"
@@ -2398,6 +2397,10 @@ msgstr "Couldn't start this task"
 msgid "无法恢复默认"
 msgstr "Unable to restore defaults"
 
+#: src/app/openLinkedPage.ts
+msgid "无法打开互联服务器的网页"
+msgstr "Unable to open the linked server’s web page"
+
 #: src/plugins/CodeFile.tsx
 msgid "无法打开文件"
 msgstr "Couldn't open the file"
@@ -2693,6 +2696,11 @@ msgstr "Unread reply"
 msgid "服务器"
 msgstr "Server"
 
+#: src/app/team/linkedMember.ts
+#: src/app/use-session-actions.ts
+msgid "服务器未连接"
+msgstr "Server disconnected"
+
 #: src/app/plugins/PluginsPage.tsx
 msgid "服务器版本不兼容"
 msgstr "The server version is incompatible"
@@ -2705,7 +2713,7 @@ msgstr "Server offline"
 msgid "服务器离线，重连后可发送"
 msgstr "Server is offline. Reconnect to send."
 
-#: src/app/Sidebar.tsx
+#: src/app/ServerMenu.tsx
 msgid "服务器范围"
 msgstr "Server scope"
 
@@ -2765,9 +2773,9 @@ msgstr "Local install"
 msgid "本机"
 msgstr "This machine"
 
-#: src/app/Sidebar.tsx
-msgid "本机与本机发起"
-msgstr "This machine & remote from here"
+#: src/app/ServerMenu.tsx
+msgid "本机相关"
+msgstr "Local & started here"
 
 #: src/app/team/MemberConfigDialog.tsx
 msgid "机器人"
@@ -3334,7 +3342,7 @@ msgctxt "plugin-detail-tab"
 msgid "管理"
 msgstr "Management"
 
-#: src/app/ProjectHome.tsx
+#: src/app/ServerMenu.tsx
 msgid "管理互联…"
 msgstr "Manage linked servers…"
 

@@ -307,7 +307,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     : undefined), [extensionToggles, backendId, session.backendProfileId, session.projectId, session.agentMemberId, session.id, extensionsOffValue, changeExtensionsOff]);
   const extensionsOffered = useExtensionsOffered(archived ? undefined : extensionPick);
   // A called conversation cannot call further (docs/AGENT-CALLS.md §3).
-  const callsOffered = session.origin?.kind !== 'call' && session.origin?.kind !== 'room' && offersRiffetTools(backendCapabilities);
+  const callsOffered = !(remoteSession && session.agentMemberId) && session.origin?.kind !== 'call' && session.origin?.kind !== 'room' && offersRiffetTools(backendCapabilities);
   const serverId = serverOfObject(session.id) ?? serverOfObject(session.projectId);
   const { catalog: catalogStore, nav } = useStores();
   const projects = useLists((state) => state.projects);
@@ -338,7 +338,7 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   }, [callsOffered, serverId, catalogStore]);
   const teamMembers = useLists((state) => state.teamMembers);
   const agentMentions = useMemo<AgentMentionSource | undefined>(
-    () => callsOffered && catalogBackends ? { projectId: session.projectId, serverId, backends: catalogBackends, members: teamMembers, ...(session.agentMemberId ? { currentMemberId: session.agentMemberId } : {}) } : undefined,
+    () => callsOffered && catalogBackends ? { projectId: session.projectId, serverId, backends: catalogBackends, members: serverId ? [] : teamMembers, ...(session.agentMemberId ? { currentMemberId: session.agentMemberId } : {}) } : undefined,
     [callsOffered, session.projectId, serverId, catalogBackends, teamMembers, session.agentMemberId],
   );
   const toolsPicker = useMemo(() => (!archived && (phonesOffered || extensionsOffered || callsOffered || matchedRules.length > 0)

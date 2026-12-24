@@ -242,8 +242,12 @@ fun buildInboxSnapshot(
     val workItemsById = list.workItems.orEmpty().associateBy { it.id }
     val serverNamesById = list.servers.associate { it.id to it.name }
 
-    fun resolveMember(session: Session?): AgentMember? =
-        if (session != null && teamMembers.isNotEmpty()) memberOf(session, list.projects, teamMembers) else null
+    fun resolveMember(session: Session?, senderName: String? = null): AgentMember? {
+        if (teamMembers.isEmpty()) return null
+        if (session != null && (session.id in list.objectServers || session.projectId in list.objectServers)) return null
+        return session?.let { memberOf(it, list.projects, teamMembers) }
+            ?: senderName?.trim()?.lowercase()?.let { membersByName[it] }
+    }
 
     fun sessionEntry(session: Session): InboxSessionEntry {
         val member = resolveMember(session)
@@ -371,7 +375,7 @@ fun buildInboxSnapshot(
         shownWaiting.forEach { add(InboxEntry.WaitingSession(it)) }
         shownQuestions.forEach { q ->
             val session = sessionsById[q.sessionId]
-            val member = resolveMember(session) ?: q.senderName?.trim()?.lowercase()?.let { membersByName[it] }
+            val member = resolveMember(session, q.senderName)
             val source = member?.name
                 ?: q.senderName?.takeIf { it.isNotBlank() }
                 ?: session?.let { projectsById[it.projectId]?.name }
@@ -408,7 +412,7 @@ fun buildInboxSnapshot(
         shownFailed.forEach { add(InboxEntry.FailedSession(it)) }
         shownNotices.forEach { notice ->
             val session = if (notice.sessionId.isNotBlank()) sessionsById[notice.sessionId] else null
-            val member = resolveMember(session) ?: notice.senderName?.trim()?.lowercase()?.let { membersByName[it] }
+            val member = resolveMember(session, notice.senderName)
             add(
                 InboxEntry.Notice(
                     notice = notice,

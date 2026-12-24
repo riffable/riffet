@@ -193,6 +193,10 @@ internal val CONTRACT_MAX_FIXTURES: List<Pair<String, String>> = listOf(
     "DeviceAdbStatus#$.state=no-adb" to """{"state":"no-adb"}""",
     "DeviceAdbGrant" to """{"restrictedSettings":"allowed"}""",
     "DeviceAdbGrant#$.restrictedSettings=unsupported" to """{"restrictedSettings":"unsupported"}""",
+    "LinkedTeamMember" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"global","projectIds":["text"]},"avatar":{"kind":"emoji","value":"text"}}""",
+    "LinkedTeamMember#$.scope.kind=personal" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"personal","projectIds":["text"]},"avatar":{"kind":"emoji","value":"text"}}""",
+    "LinkedTeamMember#$.scope.kind=project" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"project","projectIds":["text"]},"avatar":{"kind":"emoji","value":"text"}}""",
+    "LinkedTeamMember#$.avatar=branch1" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"global","projectIds":["text"]},"avatar":{"kind":"image","url":"text"}}""",
 )
 
 internal val CONTRACT_MIN_FIXTURES: List<Pair<String, String>> = listOf(
@@ -227,6 +231,7 @@ internal val CONTRACT_MIN_FIXTURES: List<Pair<String, String>> = listOf(
     "RiffetDeviceAction" to """{"id":"text","sessionId":"text","deviceId":"text","createdAt":"text","kind":"act","steps":[],"ok":true}""",
     "DeviceAdbStatus" to """{"state":"ready"}""",
     "DeviceAdbGrant" to """{"restrictedSettings":"allowed"}""",
+    "LinkedTeamMember" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"global"}}""",
 )
 
 internal val CONTRACT_FUTURE_FIXTURES: List<Pair<String, String>> = listOf(
@@ -418,6 +423,10 @@ internal val CONTRACT_FUTURE_FIXTURES: List<Pair<String, String>> = listOf(
     "DeviceAdbStatus#$.state=no-adb" to """{"state":"no-adb","futureField":4}""",
     "DeviceAdbGrant" to """{"restrictedSettings":"allowed","futureField":4}""",
     "DeviceAdbGrant#$.restrictedSettings=unsupported" to """{"restrictedSettings":"unsupported","futureField":4}""",
+    "LinkedTeamMember" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"global","projectIds":["text"],"futureField":4},"avatar":{"kind":"emoji","value":"text","futureField":4},"futureField":4}""",
+    "LinkedTeamMember#$.scope.kind=personal" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"personal","projectIds":["text"],"futureField":4},"avatar":{"kind":"emoji","value":"text","futureField":4},"futureField":4}""",
+    "LinkedTeamMember#$.scope.kind=project" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"project","projectIds":["text"],"futureField":4},"avatar":{"kind":"emoji","value":"text","futureField":4},"futureField":4}""",
+    "LinkedTeamMember#$.avatar=branch1" to """{"id":"text","name":"text","projectId":"text","scope":{"kind":"global","projectIds":["text"],"futureField":4},"avatar":{"kind":"image","url":"text","futureField":4},"futureField":4}""",
     "ShareCapability#unknown-enum" to """{"available":true,"reason":"future-value","message":"text","username":"text","profile":"text","publisher":{"id":"text","label":"text","audience":"text"},"publishers":[{"id":"text","label":"text","audience":"text"}]}""",
     "SessionShare#unknown-enum" to """{"id":"text","sessionId":"text","title":"text","alias":"text","username":"text","profile":"text","publisher":"text","url":"text","previewId":"text","deploymentId":"text","capturedAt":"text","expiresAt":"text","publishedHash":"text","appearance":{"themeId":"text","mode":"future-value","themeRevision":"text","uiFont":"text","monoFont":"text","background":"text"},"author":true,"state":"future-value","operation":"future-value","error":"text","errorRef":{"code":"text","params":{"key":"text"}},"updatedAt":"text"}""",
     "ShareStatus#unknown-enum" to """{"capability":{"available":true,"reason":"future-value","message":"text","username":"text","profile":"text","publisher":{"id":"text","label":"text","audience":"text"},"publishers":[{"id":"text","label":"text","audience":"text"}]},"share":{"id":"text","sessionId":"text","title":"text","alias":"text","username":"text","profile":"text","publisher":"text","url":"text","previewId":"text","deploymentId":"text","capturedAt":"text","expiresAt":"text","publishedHash":"text","appearance":{"themeId":"text","mode":"future-value","themeRevision":"text","uiFont":"text","monoFont":"text","background":"text"},"author":true,"state":"future-value","operation":"future-value","error":"text","errorRef":{"code":"text","params":{"key":"text"}},"updatedAt":"text"},"blocker":{"code":"text","message":"text","messageRef":{"code":"text","params":{"key":"text"}}},"actions":{"preview":true,"publish":true,"remove":true,"reconcile":true,"retry":true}}""",
