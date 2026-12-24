@@ -43,6 +43,7 @@ verify:
 
 ## 排障
 
+- 勾选工具后下一轮仍看不到时，核对会话空闲和最后一个 Run 结束的顺序。`reclaim.ts#restartWhenRested` 在两处都触发检查，持锁确认没有进行中的工作后才停止旧进程。
 - 查消息/会话流转：`riffet logs --scope dispatch`（`trace.ts#DispatchTrace`，看 `event=run`/`phase`）；状态写不进查 `Store.applyRunEvent` 拒边或 `Store.annotateNativeRun` 拒状态补丁；卡 `queued/waiting` 查 `lane.ts#admission` 与 `native.diagnostic`。
 - 软停收 `onAccepted` 等至 13 s（共享 23 s、有绑定上限 30 s），超时由 `actor-interrupt-execution.ts#performInterrupt` 锁内复核写 `NATIVE_STOP_FORCED`；具名停止经 `execution-adapter.ts#stopTurn` 先写 Journal 再结算，写败保 `pending`、换租约结未确认。
 - `replaceTurn` 回退排队须同步清 `nextAttempt`；`agent_stop` 在锁内与 `beforeWrite` 双核身份；停止后仍「停止中」查 `dispatch.ts#NativeDispatcher.watchPhase`；睡眠/断网后误停查 `event loop blocked` 与 T7 换 ID。

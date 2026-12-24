@@ -15,6 +15,7 @@ import { CodexAppServer } from '../backends/shared/codex-app-server.js';
 import { TranscriptIngest } from '../sync/ingest.js';
 import { TERMINAL_BUDGET, type NativeStatus, type Session } from '../../../../packages/contracts/src/index.js';
 import { Store } from '../store.js';
+import { seedNativeRun } from '../store/testing.js';
 import type { ProcessRow, ProcessSnapshot } from '../process/index.js';
 import { agentMemory, agentMemoryBreakdown, type AgentProcessRoots } from './agent-processes.js';
 import { AgentReclaimer, type AgentReclaimDeps } from './reclaim.js';
@@ -598,7 +599,7 @@ describe('agentMemoryBreakdown & agentMemory', () => {
     }
   });
 
-  it('restartWhenRested stops headless app-servers and headless drivers without a terminal, deferring until idle', async () => {
+  it.each(['idle', 'turn end'] as const)('restartWhenRested waits for both idle and turn end on headless runtimes (%s first)', async first => {
     const store = new Store(':memory:');
     const project = store.createProject('/tmp/reclaim-headless-restart', 'Headless restart');
     const disposed: string[] = [];
@@ -614,10 +615,12 @@ describe('agentMemoryBreakdown & agentMemory', () => {
     });
 
     const busyAppServer = store.updateSession(
-      store.createSession({ projectId: project.id, kind: 'native', backendId: 'traex', nativeSessionId: 'thread-busy' }).id,
+      store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', nativeSessionId: 'thread-busy' }).id,
       { state: 'running' },
     );
     appServers.set(busyAppServer.id, { process: { address: 'unix:///tmp/busy.sock', pgid: 4002 }, starting: false, subscribed: true });
+    const run = store.acceptNativeRun(busyAppServer.id, 'send', { text: 'work', attachmentIds: [], context: [] }, { mode: 'agent' });
+    seedNativeRun(store, run.id, ['queued'], { delivery: 'observed', nativeTurnId: 'turn', nativeMessageId: 'input' }, { state: 'running' });
 
     const droidSession = store.createSession({ projectId: project.id, kind: 'native', backendId: 'droid', nativeSessionId: 'droid-session-1' });
     liveHeadless.add(droidSession.id);
@@ -660,9 +663,14 @@ describe('agentMemoryBreakdown & agentMemory', () => {
       });
       expect(disposed).not.toContain(busyAppServer.id);
 
-      // Once the running headless session finishes its turn, the deferred restart stops it.
-      store.updateSession(busyAppServer.id, { state: 'idle' });
-      await vi.waitFor(() => expect(disposed).toContain(busyAppServer.id));
+      // Codex can report idle before the dispatcher records the end of the turn.
+      const idle = () => store.updateSession(busyAppServer.id, { state: 'idle' });
+      const end = () => store.applyRunEvent(run.id, { type: 'ended', outcome: 'completed', at: Date.now() }, {}, { state: 'completed' });
+      if (first === 'idle') idle(); else end();
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(disposed).not.toContain(busyAppServer.id);
+      if (first === 'idle') end(); else idle();
+      await vi.waitFor(() => expect(disposed.filter(id => id === busyAppServer.id)).toHaveLength(1));
     } finally {
       await reclaimer.stop();
       store.close();

@@ -4,6 +4,7 @@ import { rename, writeFile } from 'node:fs/promises';
 import { AGENT_PROCESS_BUDGET, TERMINAL_BUDGET } from '../../../../packages/contracts/src/index.js';
 import type { AgentProcessReport, AgentProcessUsage, AgentRetention, AppSettings, MuxDaemonHealthReport, Session, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
+import { bucketOfRun } from '../store/run-lifecycle.js';
 import { snapshot, type ProcessSnapshot } from '../process/index.js';
 import type { TerminalService } from '../terminal/service.js';
 import { isWarmupTerminal } from '../terminal/service.js';
@@ -452,7 +453,8 @@ export class AgentReclaimer {
     let running = false;
     let queued = false;
     const trigger = () => {
-      if (!this.restarts.has(sessionId)) return;
+      // A deferred callback can outlive this request and a new one can reuse the same session id.
+      if (this.restarts.get(sessionId)?.trigger !== trigger) return;
       if (running) { queued = true; return; }
       running = true;
       void (async () => {
@@ -467,11 +469,15 @@ export class AgentReclaimer {
         }
       })();
     };
-    const off = this.deps.store.onSessionState((session) => {
+    // Either signal can arrive last. Recheck both under the session lock before stopping the CLI.
+    const offState = this.deps.store.onSessionState((session) => {
       if (session.id !== sessionId || !RESTING.has(session.state)) return;
       setImmediate(trigger);
     });
-    this.restarts.set(sessionId, { off, trigger });
+    const offRun = this.deps.store.onRunChanged(run => {
+      if (run.sessionId === sessionId && bucketOfRun(run) !== 'active') setImmediate(trigger);
+    });
+    this.restarts.set(sessionId, { off: () => { offState(); offRun(); }, trigger });
     trigger();
   }
 
