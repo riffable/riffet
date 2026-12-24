@@ -24,7 +24,12 @@ struct RiffetApp: App {
     @State private var localization = AppLocalization.shared
     @Environment(\.scenePhase) private var phase
     @AppStorage(ThemeStore.modeKey) private var appearance = "system"
-    init() { RiffetNotifications.shared.install() }
+    init() {
+        RiffetNotifications.shared.install()
+        #if RIFFET_FEILIAN
+        FeilianBootstrap.register()
+        #endif
+    }
     var body: some Scene {
         WindowGroup {
             Group {

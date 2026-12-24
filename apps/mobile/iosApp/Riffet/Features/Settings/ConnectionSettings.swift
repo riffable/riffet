@@ -31,6 +31,8 @@ struct ConnectionSettingsView: View {
 
     private var serverSections: some View {
         Group {
+            // Vendor-neutral network channels (e.g. private Feilian). Empty in default builds.
+            NetworkChannelsSection()
             PairedServersSection(model: model, onAdd: { pairingTarget = nil; pairing = true }) { server in
                 pairingTarget = server
                 pairing = true
