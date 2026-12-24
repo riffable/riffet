@@ -228,7 +228,9 @@ function seedConversation(store: Store, projectDir: string): string {
 }
 
 function isExpectedUnavailableBackend(url: string, status: number): boolean {
-  return status === 503 && /\/api\/backends\/[^/]+\/(?:catalog|slash|usage)\b/.test(url);
+  if (status === 503 && /\/api\/backends\/[^/]+\/(?:catalog|slash|usage)\b/.test(url)) return true;
+  // The smoke harness has no Claude CLI; live launch probes are an external dependency, not a UI failure.
+  return status === 502 && /\/api\/backends\/[^/]+\/loaded-extensions\b/.test(url);
 }
 
 export function attachErrorCollectors(page: Page): SurfaceErrors {
@@ -239,8 +241,9 @@ export function attachErrorCollectors(page: Page): SurfaceErrors {
   page.on('console', (message) => {
     if (message.type() !== 'error') return;
     const text = message.text();
-    // Chromium logs a generic console.error for the expected 503 from unconfigured external CLIs.
+    // Chromium logs a generic console.error for expected failures from unconfigured external CLIs.
     if (/status of 503 \(Service Unavailable\)/.test(text)) return;
+    if (/status of 502 \(Bad Gateway\)/.test(text)) return;
     errors.consoleErrors.push(text);
   });
   page.on('response', (response) => {
