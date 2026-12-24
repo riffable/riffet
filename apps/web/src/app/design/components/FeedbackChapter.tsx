@@ -18,13 +18,12 @@ const TONES = ['neutral', 'accent', 'warning', 'danger'] as const;
 
 /** The toast surface as ToastRow draws it (overlays.tsx:126), without the queue, timer or animation. */
 function ToastSurface({ tone, message, action }: { tone: 'success' | 'info' | 'error'; message: string; action?: string }) {
-  const { t } = useLingui();
   return (
     <div className="flex max-w-md items-start gap-2.5 rounded-menu bg-elevated py-2 pl-3 pr-2 text-sm text-fg shadow-pop">
       {tone === 'success' ? <IconCircleCheck className="mt-0.5 size-4 shrink-0 text-success" /> : tone === 'error' ? <IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" /> : <IconInfo className="mt-0.5 size-4 shrink-0 text-fg-3" />}
       <span className="min-w-0 flex-1">{message}</span>
       {action && <span className="-my-0.5 inline-flex h-6 shrink-0 items-center rounded-small bg-subtle px-2 text-sm font-medium text-fg">{action}</span>}
-      <span aria-label={t`关闭通知`} className="grid size-5 shrink-0 place-items-center rounded-piece text-fg-3"><IconX className="size-3.5" /></span>
+      <span aria-hidden="true" className="grid size-5 shrink-0 place-items-center rounded-piece text-fg-3"><IconX className="size-3.5" /></span>
     </div>
   );
 }

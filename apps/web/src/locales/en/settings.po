@@ -2203,10 +2203,6 @@ msgstr "Disable auto-update"
 msgid "关闭菜单"
 msgstr "Close menu"
 
-#: src/app/design/components/FeedbackChapter.tsx
-msgid "关闭通知"
-msgstr "Dismiss notification"
-
 #: src/app/settings/StorageSection.tsx
 msgid "其他"
 msgstr "Other"

@@ -222,7 +222,7 @@ export function Value({ children, className }: { children: ReactNode; className?
  */
 export function Matrix({ columns, rows }: { columns?: string[]; rows: Array<{ label: ReactNode; cells: ReactNode[] }> }) {
   return (
-    <div className="overflow-x-auto">
+    <div tabIndex={0} className="overflow-x-auto rounded-control outline-none focus-visible:ring-2 focus-visible:ring-focus">
       <table className={cn('w-full border-collapse', columns && 'min-w-[600px] table-fixed')}>
         {columns && (
           <thead>

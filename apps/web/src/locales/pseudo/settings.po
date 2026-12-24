@@ -2201,10 +2201,6 @@ msgstr ""
 msgid "关闭菜单"
 msgstr ""
 
-#: src/app/design/components/FeedbackChapter.tsx
-msgid "关闭通知"
-msgstr ""
-
 #: src/app/settings/StorageSection.tsx
 msgid "其他"
 msgstr ""

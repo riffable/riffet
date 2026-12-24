@@ -299,17 +299,19 @@ export function UnderlineTabs<T extends string>({ value, options, onChange, onCl
         return (
           <div
             key={option.value}
+            role="none"
             data-selected={selected}
             onMouseDown={(event) => { if (event.button === 1) event.preventDefault(); }}
             onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); close(option.value); } }}
             className={cn('group/tab relative flex min-w-20 max-w-48 shrink items-stretch', underline)}
           >
             {option.tooltip ? <Tip label={option.tooltip}>{tab}</Tip> : tab}
-            <span className="mr-1 grid w-5 shrink-0 place-items-center no-hover:mr-0 no-hover:w-auto">
+            <span role="none" className="mr-1 grid w-5 shrink-0 place-items-center no-hover:mr-0 no-hover:w-auto">
               <button
                 type="button"
                 data-roving-skip
                 tabIndex={-1}
+                aria-hidden="true"
                 aria-label={closeLabel?.(option)}
                 onClick={() => close(option.value)}
                 className="grid size-5 place-items-center rounded-small text-fg-4 outline-none hover:bg-active hover:text-fg focus-visible:ring-2 focus-visible:ring-focus group-hover/tab:text-fg-3 group-data-[selected=true]/tab:text-fg-3 no-hover:hidden no-hover:size-11 no-hover:group-data-[selected=true]/tab:grid [&_svg]:size-3"
