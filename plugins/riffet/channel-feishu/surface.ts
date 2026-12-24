@@ -165,7 +165,8 @@ interface SurfaceData {
   sentLength: number;
   cot?: CotRunState;
   done?: boolean;
-  mentioned?: boolean;
+  /** Older surfaces remember only that a notification was sent. */
+  mentioned?: true | string[];
 }
 
 const renderKey = (view: TurnView): string => {
@@ -192,12 +193,13 @@ class FeishuTurnSurface implements TurnSurface {
   private lastPatchAt = 0;
   private failures = 0;
   private done = false;
-  private mentioned = false;
+  private mentioned: true | string[];
   private finishing?: Promise<void>;
 
   constructor(
     private readonly deps: SurfaceDeps,
     private readonly chatId: string,
+    private readonly group: boolean,
     private readonly target: string | undefined,
     private readonly cot: CotRun | undefined,
     view: TurnView,
@@ -209,7 +211,7 @@ class FeishuTurnSurface implements TurnSurface {
     this.extra = [...(resumed?.extra ?? [])];
     this.sentLength = resumed?.sentLength ?? 0;
     this.done = resumed?.done ?? false;
-    this.mentioned = resumed?.mentioned ?? false;
+    this.mentioned = resumed?.mentioned ?? [];
   }
 
   private get budget(): PatchBudget { return this.deps.budget ?? sharedBudget; }
@@ -241,7 +243,7 @@ class FeishuTurnSurface implements TurnSurface {
       mode: this.mode, sentLength: this.sentLength,
       ...(this.cot && !this.done ? { cot: this.cot.state() } : {}),
       ...(this.done ? { done: true } : {}),
-      ...(this.mentioned ? { mentioned: true } : {}),
+      ...(this.mentioned === true || this.mentioned.length ? { mentioned: this.mentioned } : {}),
     };
     return { kind: 'feishu', data: data as unknown as Record<string, unknown> };
   }
@@ -353,7 +355,11 @@ class FeishuTurnSurface implements TurnSurface {
     const closing = this.closeCot(view, outcome, outcome === 'interrupted' ? turnStatusText(view) : view.error);
     await this.waitCotClose();
     try {
-      await this.renderFinal(view);
+      const previous = this.mentioned;
+      const ids = !this.group || previous === true ? [] : mentionIds(view.mentionUserIds, this.deps.botOpenId).filter(id => !previous.includes(id));
+      await this.renderFinal({ ...view, mentionUserIds: ids });
+      // The last card or its text fallback carries every outstanding mention. Record only after delivery.
+      if (ids.length && previous !== true) this.mentioned = [...previous, ...ids];
       this.done = true;
     } finally {
       await closing;
@@ -382,7 +388,7 @@ class FeishuTurnSurface implements TurnSurface {
     const status = turnStatusText(content === 'blocked' ? { ...view, error: undefined } : view);
     const summary = content === 'summary' ? oneLine(stripAnsi(view.answer), 1000) : '';
     const note = content !== 'summary' || !status ? '无法显示此内容' : '';
-    const mentions = this.mentioned ? [] : view.mentionUserIds ?? [];
+    const mentions = view.mentionUserIds ?? [];
     const text = [mentions.map(id => `<at user_id="${id}"></at>`).join(' '), status && oneLine(status, 300), summary || note].filter(Boolean).join('\n');
     // Keep the key across retries and host recovery. A later correction is a different message.
     const uuid = createHash('sha256').update(JSON.stringify([view.sessionId, view.runId, view.status, text])).digest('hex').slice(0, 40);
@@ -391,7 +397,6 @@ class FeishuTurnSurface implements TurnSurface {
     await this.withRateLimitRetry(() => target
       ? api.replyMessage(target, 'text', { text }, true, uuid)
       : api.sendMessage(this.chatId, 'text', { text }, uuid));
-    this.mentioned ||= mentions.length > 0;
   }
 
   /** One upload: retried only when rate limited, so a stalled uplink costs one timeout, not six. */
@@ -438,9 +443,7 @@ class FeishuTurnSurface implements TurnSurface {
     }
   }
 
-  private async renderFinal(rawView: TurnView): Promise<void> {
-    const ids = this.mentioned ? [] : mentionIds(rawView.mentionUserIds, this.deps.botOpenId);
-    const view = { ...rawView, mentionUserIds: ids };
+  private async renderFinal(view: TurnView): Promise<void> {
     // A provisional result keeps its partial answer on the original card, so a correction can replace it.
     const preview = view.status === 'interrupted' || (this.done && view.status !== 'completed');
     const files = view.status === 'completed' ? view.files ?? [] : [];
@@ -474,7 +477,6 @@ class FeishuTurnSurface implements TurnSurface {
       if (!moderated) await this.sendFiles(files);
       return;
     }
-    this.mentioned ||= ids.length > 0;
     this.sentLength = view.answer.length;
     if (moderated) return;
     // The first card is the original message; any unsent continuations follow it in the thread.
@@ -507,7 +509,7 @@ export async function openTurnSurface(deps: SurfaceDeps, address: ChannelAddress
   const showProcess = view.card.process && (isLiveTurn(view) || view.steps.length > 0);
   const cot = showProcess ? await CotRun.open(deps.api, { chatId: address.chatId, ...(target ? { originMessageId: target } : {}) }, view.runId, view.sessionId) : undefined;
   if (showProcess && !cot) deps.log.warn('feishu process message unavailable for this turn', { chatId: address.chatId });
-  const surface = new FeishuTurnSurface(deps, address.chatId, target, cot, view);
+  const surface = new FeishuTurnSurface(deps, address.chatId, address.chatType === 'group', target, cot, view);
   await surface.start();
   return surface;
 }
@@ -520,7 +522,7 @@ export async function resumeTurnSurface(deps: SurfaceDeps, address: ChannelAddre
     sessionId: data.sessionId, runId: data.runId, title: '', status: 'running', source: 'channel', steps: [], answer: '', footer: {},
     card: { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } },
   };
-  return new FeishuTurnSurface(deps, address.chatId, data.target, cot, view, data);
+  return new FeishuTurnSurface(deps, address.chatId, address.chatType === 'group', data.target, cot, view, data);
 }
 
 /** Ends what a surface that cannot be taken over left on the platform: its process message. */

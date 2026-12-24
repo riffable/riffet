@@ -7,7 +7,7 @@
  * in a header or button fails the whole card (200621), and no icon is better than a guess.
  */
 import type { AccessRequestView, CommandPanelView, InteractionView, ModelPickerView, PanelView, ProjectPickerView, TurnSubagent, TurnView } from '@riffet/plugin-api';
-import { renderMarkdown, type AnswerMedia, type CardElement, type TableMode } from './markdown.js';
+import { parse, renderMarkdown, type AnswerMedia, type CardElement, type TableMode } from './markdown.js';
 import { HERO, SUB, STRONG, buttonRow, callbackValue, card as kitCard, commandGroup, md, note, oneLine, plain, safe, select, selectBlock, simpleCard, surface, type Card, type CallbackValue } from './kit.js';
 import { escapeMentionMarkup, mentionIds } from './mentions.js';
 
@@ -114,15 +114,28 @@ function promptBlock(view: TurnView): CardElement[] {
   return [{ tag: 'markdown', content: `<font color='grey'>来自其他端</font>\n${quoted}` }];
 }
 
-/** A dedicated Markdown element keeps the official Feishu tags outside the answer renderer. */
-function mentionLine(userIds?: readonly string[]): CardElement[] {
-  const ids = mentionIds(userIds);
-  return ids.length ? [md(ids.map(id => `<at id=${id}></at>`).join(' '))] : [];
+const mentionTag = (id: string) => `<at id=${id}></at>`;
+const mentionText = (ids?: readonly string[]) => mentionIds(ids).map(mentionTag).join(' ');
+
+function addressOffset(text: string, prefix: string): number | undefined {
+  if (!text.includes(prefix)) return;
+  const last = parse(text).children.at(-1);
+  if (last?.type !== 'paragraph' || last.children[0]?.type !== 'text' || !last.children[0].value.startsWith(prefix)) return;
+  const offset = last.position?.start.offset;
+  return offset !== undefined && text.startsWith(prefix, offset) ? offset : undefined;
 }
 
-const greyText = (text: string, align?: 'right'): CardElement => ({
-  tag: 'markdown', content: `<font color='grey'>${text}</font>`, text_size: 'notation', ...(align ? { text_align: align } : {}),
-});
+/** Only promote a verified addressee in the last visible paragraph, after escaping and splitting. */
+function addressInAnswer(view: TurnView, last: CardElement | undefined): TurnView {
+  const user = view.addressedUser;
+  if (view.status !== 'completed' || !user?.name || !mentionIds(view.mentionUserIds).includes(user.id)) return view;
+  if (last?.tag !== 'markdown' || typeof last.content !== 'string') return view;
+  const prefix = `@${user.name} `;
+  const start = addressOffset(last.content, prefix);
+  if (start === undefined || addressOffset(view.answer, prefix) === undefined) return view;
+  last.content = last.content.slice(0, start) + mentionTag(user.id) + last.content.slice(start + prefix.length - 1);
+  return { ...view, mentionUserIds: view.mentionUserIds?.filter(id => id !== user.id) };
+}
 
 function formatContext(footer: TurnView['footer']): string | undefined {
   if (footer.context && footer.context.size > 0 && footer.context.used > 0) {
@@ -144,9 +157,10 @@ function footerElement(view: TurnView): CardElement | undefined {
   const { footer: shown } = view.card;
   const { footer } = view;
   const agent = footer.agent && !footer.model?.toLowerCase().startsWith(footer.agent.toLowerCase()) ? footer.agent : undefined;
-  const left = shown.model && (agent || footer.model)
+  const model = shown.model && (agent || footer.model)
     ? oneLine([agent, footer.model, ...(footer.modelMarks ?? [])].filter(Boolean).join(' · '), 120)
     : '';
+  const left = [mentionText(view.mentionUserIds), model && `<font color='grey'>${model}</font>`].filter(Boolean).join(' ');
   const right: string[] = [];
   if (shown.changes && footer.changes && (footer.changes.added || footer.changes.removed)) {
     right.push(`<font color='green'>+${footer.changes.added}</font> <font color='red'>−${footer.changes.removed}</font>`);
@@ -158,7 +172,7 @@ function footerElement(view: TurnView): CardElement | undefined {
   if (!left && !rightText) return undefined;
   const rightElement: CardElement = { tag: 'markdown', content: rightText, text_size: 'notation', text_align: 'right' };
   const columns: CardElement[] = [];
-  if (left) columns.push({ tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center', elements: [greyText(left)] });
+  if (left) columns.push({ tag: 'column', width: 'weighted', weight: 1, vertical_align: 'center', elements: [{ ...md(left), text_size: 'notation' }] });
   if (rightText) columns.push({ tag: 'column', width: left ? 'auto' : 'weighted', ...(left ? {} : { weight: 1 }), vertical_align: 'center', elements: [rightElement] });
   return { tag: 'column_set', flex_mode: 'none', background_style: 'default', horizontal_spacing: 'default', columns };
 }
@@ -303,9 +317,10 @@ function trailingElements(view: TurnView, hasContent: boolean, mode: AnswerMode)
 const headerOf = (view: TurnView) => view.card.header ? { title: oneLine(view.title, 60) || 'Riffet' } : undefined;
 
 export function turnCard(view: TurnView, mode: AnswerMode = 'native', answerOverride?: string): Card {
-  const mentions = isLiveTurn(view) ? [] : mentionLine(view.mentionUserIds);
-  const content = [...mentions, ...promptBlock(view), ...answerElements(answerOverride ?? view.answer, mode)];
-  return card([...content, ...trailingElements(view, content.length > 0, mode)], headerOf(view));
+  const answer = answerElements(answerOverride ?? view.answer, mode);
+  const content = [...promptBlock(view), ...answer];
+  const footerView = answerOverride === undefined ? addressInAnswer(view, answer.at(-1)) : view;
+  return card([...content, ...trailingElements(footerView, content.length > 0, mode)], headerOf(view));
 }
 
 const tableCount = (elements: CardElement[]): number => elements.filter(element => element.tag === 'table').length;
@@ -381,7 +396,7 @@ function splitTable(element: CardElement, maxBytes: number): CardElement[] {
  * last one the footer; the caller sends the first by editing the original message and the rest as replies.
  */
 export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: AnswerMedia): Card[] {
-  const lead = [...mentionLine(view.mentionUserIds), ...promptBlock(view)];
+  const lead = promptBlock(view);
   const trail = trailingElements(view, lead.length > 0 || view.answer.trim().length > 0, mode);
   const header = headerOf(view);
   const answer = answerElements(view.answer, mode, media).flatMap(element =>
@@ -399,7 +414,8 @@ export function finalCards(view: TurnView, mode: AnswerMode = 'native', media?: 
     groups[groups.length - 1]!.push(element);
     size += cost;
   }
-  groups[groups.length - 1]!.push(...trail);
+  const footerView = addressInAnswer(view, answer.at(-1));
+  groups[groups.length - 1]!.push(...(footerView === view ? trail : trailingElements(footerView, true, mode)));
   return groups.map((elements, index) => card(elements, index === 0 ? header : undefined));
 }
 
@@ -432,7 +448,8 @@ export function interactionCard(view: InteractionView, mentionUserIds?: readonly
 
   const hero: CardElement[] = [];
   if (interaction.message?.trim()) hero.push(...renderMarkdown(interaction.message.slice(0, 4000), { single: true }));
-  const mentions = mentionLine(mentionUserIds);
+  const tags = mentionText(mentionUserIds);
+  const mentions = tags ? [md(tags)] : [];
 
   const asksForAnswer = (interaction.kind === 'question' || interaction.kind === 'choice') && (interaction.options.length > 0 || interaction.allowOther);
   if (asksForAnswer) {

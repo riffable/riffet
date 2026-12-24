@@ -200,7 +200,7 @@ describe('channel core', () => {
     await expect(select(alice.requestRef, 'all')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await select(alice.requestRef, alice.mentions![0]!.ref);
     seedNativeRun(store, first!.id, ['observed'], { stage: 'completed' }, { state: 'completed' });
-    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_tagged']));
+    await vi.waitFor(() => expect(finished[0]?.mentionUserIds).toEqual(['ou_alice', 'ou_tagged']));
     seedNativeRun(store, second!.id, ['queued'], { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: '409' });
     await vi.waitFor(() => expect(finished[1]?.mentionUserIds).toEqual(['ou_bob']));
   });
@@ -450,9 +450,9 @@ describe('channel core', () => {
     const { channels, account, provider } = await boot();
     const connect = vi.spyOn(provider, 'connect');
     const id = account.id;
-    expect(channels.state().accounts[0]!.card).toEqual({ header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } });
-    const info = await channels.updateAccount(id, { card: { process: false, footer: { context: false } } });
-    expect(info.card).toEqual({ header: true, process: false, stopButton: true, footer: { model: true, changes: true, context: false, elapsed: true } });
+    expect(channels.state().accounts[0]!.card).toEqual({ mentionOnComplete: true, header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } });
+    const info = await channels.updateAccount(id, { card: { mentionOnComplete: false, process: false, footer: { context: false } } });
+    expect(info.card).toEqual({ mentionOnComplete: false, header: true, process: false, stopButton: true, footer: { model: true, changes: true, context: false, elapsed: true } });
     expect(connect).not.toHaveBeenCalled();
     await expect(channels.updateAccount(id, { card: { header: 'no' as unknown as boolean } })).rejects.toThrow();
   });

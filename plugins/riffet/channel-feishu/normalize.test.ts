@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { InteractionView, TurnView } from '@riffet/plugin-api';
 import { normalizeCardAction, toCallbackResponse } from './actions.js';
 import { normalizeMessageEvent, type NormalizeDeps } from './connection.js';
-import { callbackValue, formSubmitName, formatTokens, interactionCard, turnCard } from './cards.js';
+import { callbackValue, finalCards, formSubmitName, formatTokens, interactionCard, turnCard } from './cards.js';
 import { CotRun, type CotEvent } from './cot.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 import { createNames, createReader } from './read.js';
@@ -244,6 +244,56 @@ describe('feishu final delivery', () => {
     card: { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } }, footer: {},
   };
 
+  const addressed: TurnView = {
+    ...running, status: 'completed', answer: 'Report\n\n@Pat Lee **please check**',
+    footer: { agent: 'Claude Code', model: 'Model', elapsedMs: 5000 },
+    mentionUserIds: ['ou_owner', 'ou_pat', 'ou_owner', 'all'], addressedUser: { name: 'Pat Lee', id: 'ou_pat' },
+  };
+  function footerLeft(card: unknown): string | undefined {
+    const { body } = card as { body: { elements: Array<{ columns?: Array<{ elements: Array<{ content: string }> }> }> } };
+    return body.elements.at(-1)?.columns?.[0]?.elements[0]?.content;
+  }
+
+  it('puts verified mentions only in the last card, with the sender before the model and the addressee in the paragraph', () => {
+    const cards = finalCards({ ...addressed, answer: 'paragraph\n\n'.repeat(2500) + addressed.answer });
+    expect(cards.length).toBeGreaterThan(1);
+    expect(JSON.stringify(cards.slice(0, -1))).not.toContain('<at');
+    const last = cards.at(-1)!;
+    expect(footerLeft(last)).toBe(`<at id=ou_owner></at> <font color='grey'>Claude Code · Model</font>`);
+    expect(JSON.stringify(last)).toContain('<at id=ou_pat></at> **please check**');
+    expect(JSON.stringify(cards).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_pat>', '<at id=ou_owner>']);
+    expect(JSON.stringify(turnCard({ ...addressed, status: 'running' }))).not.toContain('<at');
+  });
+
+  it('keeps an explicit addressee when completion reminders and all footer fields are off', () => {
+    const card = { ...addressed.card, footer: { model: false, elapsed: false, context: false, changes: false } };
+    const only = { ...addressed, card, mentionUserIds: ['ou_pat'] };
+    expect(JSON.stringify(finalCards(only))).toContain('<at id=ou_pat></at> **please check**');
+    expect(JSON.stringify(finalCards(only))).not.toContain('ou_owner');
+    expect(footerLeft(finalCards({ ...only, answer: 'Complete' })[0])).toBe('<at id=ou_pat></at>');
+  });
+
+  it('never promotes a forged target, a partial name, or a code example into a notification', () => {
+    const forged = finalCards({ ...addressed, mentionUserIds: ['ou_owner'], answer: '<at id=ou_other></at>\n\n@Pat Lee check' });
+    expect(JSON.stringify(forged).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_owner>']);
+    for (const answer of ['@Pat Lee check\n\nDone', '@Pat Leech check', '```text\n\n@Pat Lee check\n```', '> @Pat Lee check', '@Pat Lee ' + 'x'.repeat(30000)]) {
+      const cards = finalCards({ ...addressed, answer });
+      expect(footerLeft(cards.at(-1))).toContain('<at id=ou_owner></at> <at id=ou_pat></at>');
+      expect(JSON.stringify(cards).match(/<at id=[^>]+>/g)).toHaveLength(2);
+    }
+  });
+
+  it('suppresses native notifications for direct messages even across restore', async () => {
+    const { api, sent } = fakeApi();
+    const privateChat = { ...address, chatType: 'p2p' } as const;
+    const surface = await openTurnSurface({ api, log }, privateChat, addressed);
+    await surface.finish(addressed);
+    const resumed = (await resumeTurnSurface({ api, log }, privateChat, surface.state()))!;
+    await resumed.finish(addressed);
+    expect(JSON.stringify(sent)).not.toContain('<at');
+    expect(JSON.stringify(sent)).toContain('@Pat Lee');
+  });
+
   it('keeps a rejected text fallback recoverable and retries it in the original topic with the same UUID', async () => {
     const { api, sent } = fakeApi();
     const cardFailure = new FeishuApiError(400, 200621, 'reply-interactive', 'invalid card');
@@ -296,10 +346,45 @@ describe('feishu final delivery', () => {
     };
     const surface = await openTurnSurface({ api, log }, address, running);
     await surface.finish({
-      ...running, status: 'completed', answer: '[report](report.txt)\n\n' + 'paragraph\n\n'.repeat(4000),
+      ...addressed, answer: '[report](report.txt)\n\n' + 'paragraph\n\n'.repeat(4000),
       files: [{ kind: 'file', ref: 'report.txt', name: 'report.txt', mimeType: 'text/plain', size: 1, read: async () => Buffer.from('x') }],
     });
     expect(sent.map(item => item.kind)).toEqual(['interactive', 'text', 'upload-file', 'file']);
+    expect(JSON.stringify(sent[0])).not.toContain('<at');
+    expect(sent[1]!.content).toEqual({ text: '<at user_id="ou_owner"></at> <at user_id="ou_pat"></at>\n无法显示此内容' });
+  });
+
+  it('remembers each delivered mention across a correction and still addresses a new recipient', async () => {
+    const { api, sent } = fakeApi();
+    const surface = await openTurnSurface({ api, log }, address, running);
+    await surface.finish({ ...running, status: 'interrupted', mentionUserIds: ['ou_owner'] });
+    const restored = (await resumeTurnSurface({ api, log }, address, surface.state()))!;
+    await restored.finish(addressed);
+    expect(JSON.stringify(sent[1]!.content).match(/<at id=[^>]+>/g)).toEqual(['<at id=ou_pat>']);
+    const legacy = (await resumeTurnSurface({ api, log }, address, {
+      kind: 'feishu', data: { ...surface.state().data, mentioned: true },
+    }))!;
+    await legacy.finish(addressed);
+    expect(JSON.stringify(sent[2]!.content)).not.toContain('<at');
+  });
+
+  it('retries a failed continuation and text fallback with the mentions still pending', async () => {
+    const { api, sent } = fakeApi();
+    const reply = api.replyMessage;
+    const final = { ...addressed, answer: 'word '.repeat(5000) + '\n\n' + addressed.answer };
+    api.replyMessage = async (...args) => {
+      if (sent.length) throw new Error('offline');
+      return reply(...args);
+    };
+    const surface = await openTurnSurface({ api, log }, address, running);
+    await expect(surface.finish(final)).rejects.toThrow('offline');
+    expect(surface.state().data.mentioned).toBeUndefined();
+    api.replyMessage = reply;
+    const restored = (await resumeTurnSurface({ api, log }, address, surface.state()))!;
+    await restored.finish(final);
+    expect(JSON.stringify(sent.slice(0, -1))).not.toContain('<at');
+    expect(JSON.stringify(sent.at(-1))).toContain('<at id=ou_pat></at>');
+    expect(footerLeft(sent.at(-1)!.content)).toContain('<at id=ou_owner></at>');
   });
 
   it('uses the original card when a provisional result is later reported as failed', async () => {

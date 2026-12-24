@@ -79,7 +79,7 @@ export interface ChannelCardOptions {
   process: boolean;
   /** 中断 while the turn runs. */
   stopButton: boolean;
-  /** Mention the sender of a successful group turn. Off by default. */
+  /** Mention the sender of a successful group turn. On by default where supported. */
   mentionOnComplete?: boolean;
   /** Footer, left: the model with its fast / effort marks. Right: line changes, context use, elapsed time. */
   footer: { model: boolean; changes: boolean; context: boolean; elapsed: boolean };

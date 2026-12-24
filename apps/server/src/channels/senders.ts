@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { CHANNEL_READ_BUDGET, type ChannelMessageContext, type NativeStatus, type Run } from '../../../../packages/contracts/src/index.js';
 import { lifecycleOf, executionOfLifecycle } from '../store/run-lifecycle.js';
-import type { ChannelAddress, ChannelConnection, InboundMessage } from './types.js';
+import type { ChannelAddress, ChannelConnection, ChannelMessage, InboundMessage } from './types.js';
 import type { StoredConversation } from './bindings.js';
 
 const label = (value?: string) => value?.replace(/\s+/g, ' ').trim().slice(0, 100) || undefined;
@@ -15,18 +15,38 @@ export function memberName(address: ChannelAddress, id: string, name?: string): 
   return (name !== id ? label(name) : undefined) ?? `成员 ${memberRef(address, id).slice(0, 6)}`;
 }
 
-/** A missing permission or a slow directory must not hold up the inbound queue. */
-async function lookup(read: () => Promise<string | undefined> | undefined): Promise<string | undefined> {
+/** Optional IM reads must not hold up admission or card delivery. */
+async function boundedRead<T>(read: () => Promise<T> | undefined): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
   try {
     const pending = read();
     if (!pending) return undefined;
-    return label(await Promise.race([
+    return await Promise.race([
       pending,
       new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), CHANNEL_READ_BUDGET.nameWaitMs); timer.unref?.(); }),
-    ]));
+    ]);
   } catch { return undefined; }
   finally { clearTimeout(timer); }
+}
+
+async function lookup(read: () => Promise<string | undefined> | undefined): Promise<string | undefined> {
+  return label(await boundedRead(read));
+}
+
+/** Both messages must still belong to this chat and thread. A later queued turn may own the current anchor. */
+export async function earlierParticipant(
+  connection: ChannelConnection | undefined, message: ChannelMessageContext, originId: string, earlierId: string,
+): Promise<ChannelMessage['sender'] | undefined> {
+  if (!connection?.readMessage || originId === earlierId) return;
+  const pair = await boundedRead(() => Promise.all([
+    connection.readMessage!(message.chatId, originId),
+    connection.readMessage!(message.chatId, earlierId),
+  ]));
+  if (!pair) return;
+  const [origin, earlier] = pair;
+  if (origin.id !== originId || earlier.id !== earlierId || origin.deleted || origin.sender.id !== message.senderId || !origin.threadId || origin.threadId !== earlier.threadId ||
+    earlier.sender.bot || earlier.sender.self || earlier.deleted || !(Date.parse(earlier.time) < Date.parse(origin.time))) return;
+  return earlier.sender;
 }
 
 export async function messageContext(

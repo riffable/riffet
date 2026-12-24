@@ -4,10 +4,10 @@ import { CHANNEL_READ_BUDGET, CHANNEL_SEND_BUDGET } from '../../../../packages/c
 import type { ChannelCardOptions } from '../../../../packages/contracts/src/channels.js';
 import { accountRules, chatKey, effectiveRules, type StoredSurface } from './bindings.js';
 import { streamedStops } from '../native/stop-receipt.js';
-import { currentMessageRun, groupMessage } from './senders.js';
+import { currentMessageRun, earlierParticipant, groupMessage } from './senders.js';
 import { followSession } from './follow.js';
 import { completedRun, inferredEnd, isTerminalRun, projectTurn } from './projector.js';
-import { answerFiles } from './answer-files.js';
+import { answerFiles, closingAddress } from './answer-files.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
 import {
@@ -45,19 +45,9 @@ export class ChannelTurnTracker {
       id = message.senderRef === target.ref ? message.senderId : message.initiatorRef === target.ref ? message.initiatorId
         : message.mentions?.find(person => person.ref === target.ref)?.id;
     } else {
-      // Resolve both messages in the original chat. A queued message may already have moved the session anchor.
-      const connection = this.state.connectionOf(message.account);
-      if (!connection?.readMessage || !tracker.anchor) return false;
-      try {
-        const [origin, earlier] = await Promise.all([
-          connection.readMessage(message.chatId, tracker.anchor.messageId),
-          connection.readMessage(message.chatId, target.message),
-        ]);
-        if (origin.deleted || origin.sender.id !== message.senderId || !origin.threadId || origin.threadId !== earlier.threadId ||
-          earlier.sender.bot || earlier.sender.self || earlier.deleted || !(Date.parse(earlier.time) < Date.parse(origin.time))) return false;
-        if (tracker.finishing || this.state.trackers.get(tracker.runId) !== tracker || this.current(sessionId)?.id !== tracker.runId) return false;
-        id = earlier.sender.id;
-      } catch { return false; }
+      if (!tracker.anchor) return false;
+      id = (await earlierParticipant(this.state.connectionOf(message.account), message, tracker.anchor.messageId, target.message))?.id;
+      if (tracker.finishing || this.state.trackers.get(tracker.runId) !== tracker || this.current(sessionId)?.id !== tracker.runId) return false;
     }
     if (!id) return false;
     tracker.mentionUserId = id;
@@ -187,12 +177,55 @@ export class ChannelTurnTracker {
     const message = final && tracker.source === 'channel' && groupMessage(run, tracker.address);
     if (message) {
       const targets = new Set<string>();
-      if (view.status === 'failed' || (view.status === 'completed' && view.card.mentionOnComplete)) targets.add(message.senderId);
+      const supportsMentions = this.state.runtimes.get(message.account)?.provider?.meta?.card?.mentionOnComplete;
+      if (view.status === 'failed' || (view.status === 'completed' && supportsMentions && view.card.mentionOnComplete)) targets.add(message.senderId);
       if (view.status === 'completed' && tracker.mentionUserId) targets.add(tracker.mentionUserId);
       if (targets.size) view.mentionUserIds = [...targets];
     }
     if (final) logOutboundRedaction('im', session.id, redactions);
     return view;
+  }
+
+  /** Explicit selections take priority. An unstructured confirmation can only address a verified
+   * bound participant who actually spoke earlier in the same thread. It never grants permission. */
+  private async addressParticipant(tracker: Tracker, view: TurnView, connection?: ChannelConnection): Promise<void> {
+    if (tracker.source !== 'channel' || tracker.address.chatType !== 'group' || !tracker.anchor ||
+        !this.state.runtimes.get(tracker.address.account)?.provider?.meta?.card?.mentionOnComplete) return;
+    const line = closingAddress(view.answer);
+    if (!line) return;
+    const { store } = this.state.deps;
+    const run = store.getRun(tracker.runId);
+    const message = groupMessage(run, tracker.address);
+    if (!message || tracker.mentionUserId === message.senderId) return;
+    const candidates = new Map<string, { name: string; previous?: string }>();
+    const remember = (id?: string, name?: string, previous?: string) => {
+      if (id && name && name !== id && !candidates.has(id) && line.startsWith(`@${name} `)) candidates.set(id, { name, previous });
+    };
+    remember(message.senderId, message.senderName);
+    const recent = store.listRecentNativeRuns(run.sessionId, CHANNEL_READ_BUDGET.pageMax);
+    const index = recent.findIndex(item => item.id === run.id);
+    if (index !== -1) {
+      for (const item of recent.slice(index + 1)) {
+        const earlier = groupMessage(item, tracker.address);
+        if (earlier) remember(earlier.senderId, earlier.senderName, item.commandId);
+      }
+    }
+    remember(message.initiatorId, message.initiatorName);
+    for (const person of message.mentions ?? []) remember(person.id, person.name);
+    if (candidates.size !== 1) return;
+    const [id, { name, previous }] = [...candidates][0]!;
+    if (id === message.senderId) return;
+    if (tracker.mentionUserId) {
+      if (tracker.mentionUserId !== id) return;
+    } else {
+      const question = line.slice(name.length + 2);
+      if (!previous || !/^(?:(?:请|麻烦)?(?:确认|授权|审批|批准|同意)|(?:please )?(?:confirm|approve)\b)/i.test(question) ||
+          !/[?？]$/.test(question) || !this.state.identities.isBound(message.account, id)) return;
+      const sender = await earlierParticipant(connection, message, tracker.anchor.messageId, previous);
+      if (sender?.id !== id || (sender.name && sender.name !== name) || !this.state.identities.isBound(message.account, id)) return;
+      view.mentionUserIds = [...(view.mentionUserIds ?? []), id];
+    }
+    view.addressedUser = { id, name };
   }
 
   private async answerFiles(sessionId: string, answer: string): Promise<TurnFile[]> {
@@ -280,7 +313,10 @@ export class ChannelTurnTracker {
         awaitingCorrection = inferredEnd(run);
       } catch { view = this.lostView(tracker); }
       if (view.status === 'completed' && view.answer) {
-        const files = await this.answerFiles(tracker.sessionId, view.answer).catch(() => []);
+        const [files] = await Promise.all([
+          this.answerFiles(tracker.sessionId, view.answer).catch(() => []),
+          this.addressParticipant(tracker, view, connection).catch(() => undefined),
+        ]);
         if (files.length) view = { ...view, files };
       }
       const surface = await this.ensureSurface(tracker, view);

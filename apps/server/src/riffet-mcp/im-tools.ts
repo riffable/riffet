@@ -32,7 +32,7 @@ export const IM_MESSAGE_TOOL: ToolDefinition = {
 
 export const IM_MENTION_TOOL: ToolDefinition = {
   name: 'im_mention',
-  description: 'Tag one participant on the successful final reply to this group request. Use only when the current sender asks to notify someone. Pass the current requestRef and either a participant ref (sender, initiator, or someone tagged in this request) or an earlier message ID from this same thread. Replaces an earlier selection. Sends no separate message.',
+  description: 'Tag one participant on the successful final reply to this group request. Use when the sender asks to notify someone or when asking a specific participant for confirmation. Writing @name alone does not notify them. A tag never grants approval. Pass the current requestRef and either a participant ref (sender, initiator, or someone tagged in this request) or an earlier message ID from this same thread. Replaces an earlier selection. Sends no separate message.',
   inputSchema: object({
     requestRef: { type: 'string', description: 'The current group message requestRef.' },
     ref: { type: 'string', description: 'One participant ref. Names and platform IDs are not accepted.' },

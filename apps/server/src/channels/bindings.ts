@@ -15,7 +15,7 @@ const SEEN_TTL_MS = 7 * 24 * 60 * 60_000;
 const SEEN_CAP = 2000;
 
 export type CardPatch = Partial<Omit<ChannelCardOptions, 'footer'>> & { footer?: Partial<ChannelCardOptions['footer']> };
-export const DEFAULT_CARD: ChannelCardOptions = { header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } };
+export const DEFAULT_CARD: ChannelCardOptions = { mentionOnComplete: true, header: true, process: true, stopButton: true, footer: { model: true, changes: true, context: true, elapsed: true } };
 
 /** The full options: defaults, then the stored values, then the patch; footer field by field. */
 export function mergeCard(...layers: Array<CardPatch | undefined>): ChannelCardOptions {

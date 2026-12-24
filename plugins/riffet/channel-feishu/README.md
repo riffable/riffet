@@ -14,7 +14,7 @@ Talk to Riffet conversations from Feishu or Lark. Message the bot in a private c
 
 ## Groups and conversations
 
-- Group messages show who wrote them. The bot tags the sender on failure or when asking a question. Enable “Mention the sender on completion” in the bot’s card settings for successful replies. Ask the Agent to tag a participant in its reply by mentioning them in your request.
+- Group messages show who wrote them. The bot tags the sender on failure or when asking a question. Successful replies mention the sender in the footer by default. Turn this off in the bot’s card settings. Ask the Agent to tag a participant in its reply by mentioning them in your request.
 - By default, @ the bot in every group message, including replies in a topic. Private chats and their topics need no @.
 - With **@ to start a topic**, messages in a topic already bound to the bot can omit the @ when they mention no one else. Replies without an @ require permission to read all group messages.
 - Each topic has its own conversation by default. The **One session per chat** setting makes the whole group share one conversation.

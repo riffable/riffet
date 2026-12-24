@@ -56,21 +56,26 @@ function fixture(meter?: { used: number; size: number }, lastPromptTokens = vi.f
     });
     const acknowledge = vi.fn<ChannelConnection['acknowledge']>().mockResolvedValue(undefined);
     const send = vi.fn<ChannelConnection['send']>().mockResolvedValue({ messageId: 'unexpected-notice' });
-    const connection = { openTurn, resumeTurn, acknowledge, send } as unknown as ChannelConnection;
+    const readMessage = vi.fn<NonNullable<ChannelConnection['readMessage']>>();
+    const earlier: Run[] = [];
+    const isBound = vi.fn((account: string, id: string) => account === address.account && id === 'ou_owner');
+    const answer = vi.fn(() => 'Original answer');
+    const connection = { openTurn, resumeTurn, acknowledge, send, readMessage } as unknown as ChannelConnection;
     const state = {
       deps: {
-        store: { getRun: () => current, getSession: () => session, getNativeContext: () => meter },
+        store: { getRun: () => current, getSession: () => session, getNativeContext: () => meter, listRecentNativeRuns: () => [current, ...earlier] },
         lastPromptTokens,
         ingest: { read: async () => undefined, follow: () => () => undefined },
         timeline: {
           ready: async () => undefined, subscribe: () => () => undefined,
           runTurn: (run: Run) => ({ runId: run.id, turn: 'original', startPos: 1 }),
-          page: () => ({ rows: [] }), turnText: () => ({ answer: 'Original answer' }),
+          page: () => ({ rows: [] }), turnText: () => ({ answer: answer() }),
         },
         nativeBackends: { watchControl: () => ({ status: () => ({ phase: 'idle' }), context: () => meter, close: () => undefined }) },
       },
       bindings,
-      runtimes: new Map<string, { resumed: boolean }>([[address.account, { resumed: true }]]),
+      identities: { isBound },
+      runtimes: new Map([[address.account, { resumed: true, provider: { capabilities: {}, meta: { card: { mentionOnComplete: true } } } }]]),
       trackers: new Map(),
       follows: new Map(),
       refs: new Map(),
@@ -83,7 +88,7 @@ function fixture(meter?: { used: number; size: number }, lastPromptTokens = vi.f
     } as unknown as ChannelSharedState;
     const tracker = new ChannelTurnTracker(state, new ChannelModelPicker(state, () => undefined));
     return {
-      openTurn, resumeTurn, finishing, finishResumed, acknowledge, send,
+      openTurn, resumeTurn, finishing, finishResumed, acknowledge, send, earlier, answer, readMessage, isBound,
       resume: () => tracker.resume(address.account, connection),
       follows: state.follows,
       change(run: Run) {
@@ -98,6 +103,45 @@ function fixture(meter?: { used: number; size: number }, lastPromptTokens = vi.f
 describe('ChannelTurnTracker terminal corrections', () => {
   beforeEach(() => vi.useFakeTimers({ now: new Date(running.updatedAt) }));
   afterEach(() => vi.useRealTimers());
+
+  it.each(['verified', 'other thread', 'duplicate name', 'unbound', 'quote', 'code', 'plain mention', 'read error', 'disabled'])(
+    'only promotes the unique bound author of an earlier message in this thread (%s)', async scenario => {
+      const { bindings, connect } = fixture();
+      if (scenario === 'disabled') bindings.setAccount({
+        id: address.account, kind: 'feishu', enabled: true, rules: { card: { mentionOnComplete: false } },
+      });
+      const live = connect(anchor);
+      const from = (run: Run, senderId: string, senderName: string): Run => ({
+        ...run, native: { ...run.native!, input: { ...run.native!.input,
+          channelMessage: { ...address, senderId, senderName, requestRef: 'current' },
+        } },
+      });
+      live.earlier.push(from({ ...running, id: 'past', commandId: 'before' }, 'ou_owner', 'Lee'));
+      if (scenario === 'duplicate name') live.earlier.push(from({ ...running, id: 'other', commandId: 'older' }, 'ou_other', 'Lee'));
+      if (scenario === 'unbound') live.isBound.mockReturnValue(false);
+      const question = '@Lee 确认按上面的方法更新文档吗？';
+      live.answer.mockReturnValue('Summary\n\n' + (scenario === 'quote' ? '> ' + question :
+        scenario === 'code' ? '```\n' + question + '\n```' : scenario === 'plain mention' ? '@Lee 提供了文档。' : question));
+      live.readMessage.mockImplementation(async (_chat, id) => {
+        if (scenario === 'read error') throw new Error('offline');
+        const prior = id === 'before';
+        return { id, threadId: prior && scenario === 'other thread' ? 'different' : 'here',
+          sender: { id: prior ? 'ou_owner' : 'ou_guest', name: prior ? 'Lee' : 'Guest' },
+          time: prior ? '2026-01-01T00:00:00Z' : '2026-01-02T00:00:00Z', markdown: '', attachments: [] };
+      });
+      live.change(from(running, 'ou_guest', 'Guest'));
+      live.change(from(nativeRun({ state: 'completed', delivery: 'observed', stage: 'completed', id: true, turn: true }), 'ou_guest', 'Guest'));
+      await vi.runAllTimersAsync();
+      const view = live.finishing.mock.calls[0]![0];
+      if (scenario === 'verified' || scenario === 'disabled') {
+        expect(view.mentionUserIds).toEqual(scenario === 'disabled' ? ['ou_owner'] : ['ou_guest', 'ou_owner']);
+        expect(view.addressedUser).toEqual({ id: 'ou_owner', name: 'Lee' });
+      } else {
+        expect(view.mentionUserIds).toEqual(['ou_guest']);
+        expect(view.addressedUser).toBeUndefined();
+      }
+    },
+  );
 
   it('uses a measured prompt for a zero meter without inventing a percentage for an empty window', async () => {
     const lookup = vi.fn<(run: Run) => number | undefined>().mockReturnValueOnce(150);

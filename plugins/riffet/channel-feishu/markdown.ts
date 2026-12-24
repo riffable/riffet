@@ -23,7 +23,7 @@ const MAX_TABLE_COLUMNS = 10;
 const MAX_TABLE_PAGE = 100;
 
 const parser = unified().use(remarkParse).use(remarkGfm);
-const parse = (source: string): Root => parser.parse(source);
+export const parse = (source: string): Root => parser.parse(source);
 /** Bold as a Chinese reader means it: CommonMark leaves `**负担。**后面` unclosed, the Web does not. */
 const readingParser = unified().use(remarkParse).use(remarkGfm).use(remarkCjkFriendly);
 
