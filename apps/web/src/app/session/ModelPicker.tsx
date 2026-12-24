@@ -5,7 +5,7 @@ import { useLingering, WAIT_GRACE_MS } from './sessionLayout';
 import { useSessionViewShows } from './sessionViewPrefs';
 import { ModelPickerView, type ModelPickerProps } from './ModelPickerView';
 
-export { modelUsageStatus, selectionTags, sourceTitle, type ModelProviderChoices, type ProviderHeading } from './ModelPickerView';
+export { modelUsageStatus, selectionTags, sourceTitle, type ModelPickerProps, type ModelProviderChoices, type ProviderHeading } from './ModelPickerView';
 
 /** The workbench supplies the catalog's diagnostics, usage subscription and session preferences. */
 export function ModelPicker(props: ModelPickerProps) {

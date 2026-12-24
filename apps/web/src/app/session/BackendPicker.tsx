@@ -1,17 +1,19 @@
 import { useLingui } from '@lingui/react/macro';
 import type { NativeBackendCatalogEntry, NativeBackendId } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
+import type { ModelPickerProps } from './ModelPicker';
 
 /**
  * The agent a new session will run. Which provider it draws models from is a property of the
  * model, not of the agent, so it is chosen in the model picker and only named there.
  */
-export function BackendPicker({ backends, backendId, disabled, onChange, onOpen, className, fullWidth }: {
+export function BackendPicker({ backends, backendId, memberChoices, disabled, onChange, onOpen, className, fullWidth }: {
   backends: NativeBackendCatalogEntry[];
   backendId: NativeBackendId;
+  memberChoices?: ModelPickerProps['alternateChoices'];
   disabled?: boolean;
   onChange: (backendId: NativeBackendId) => void;
   onOpen?: () => void;
@@ -47,6 +49,14 @@ export function BackendPicker({ backends, backendId, disabled, onChange, onOpen,
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {memberChoices && <>
+          {backends.length > 0 && <DropdownMenuSeparator />}
+          {memberChoices.options.map(item => (
+            <DropdownMenuItem key={item.id} onSelect={() => memberChoices.onChange(item.id)}>
+              {item.icon}<span className="truncate">{item.label}</span>
+            </DropdownMenuItem>
+          ))}
+        </>}
       </DropdownMenuContent>
     </DropdownMenu>
   );

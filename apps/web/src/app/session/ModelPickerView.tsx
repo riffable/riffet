@@ -362,7 +362,7 @@ export interface ModelPickerProps {
   selectionLabel?: string;
   /** Secondary source name when a model can be selected from several providers. */
   selectionDetail?: string;
-  /** A named group above the models, where picking an option closes the menu. */
+  /** Choices that close the menu. Listed below agents when present, otherwise above models. */
   alternateChoices?: {
     label: string;
     options: Array<Choice & { icon?: ReactNode }>;
@@ -450,6 +450,9 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
   const alternateOptions = alternateChoices?.options;
   const alternateLabel = alternateChoices?.label;
   const alternateValue = alternateChoices?.value;
+  const agentRows = useMemo(() => agentColumn && alternateOptions?.length
+    ? [...groups, ...alternateOptions.map(option => ({ agent: { ...option, section: 'members' } }))]
+    : groups, [agentColumn, groups, alternateOptions]);
   /*
    * Beside the providers the list is as tall as the longest provider's needs (or the provider
    * column's), so moving between providers never resizes it; a short provider leaves room only
@@ -459,17 +462,17 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
     if (!providerColumn || !providers) return 0;
     // Each column scrolls on its own; the list is as tall as the tallest of them needs.
     const rowsOf = (count: number) => 8 + count * 34 - 2;
-    const rules = groups.filter((group, index) => index > 0 && group.agent.section !== groups[index - 1]!.agent.section).length * 9;
-    const column = agentColumn ? Math.max(rowsOf(groups.length) + rules, ...groups.map((group) => {
+    const rules = agentRows.filter((row, index) => index > 0 && row.agent.section !== agentRows[index - 1]!.agent.section).length * 9;
+    const column = agentColumn ? Math.max(rowsOf(agentRows.length) + rules, ...groups.map((group) => {
       const own = runners.get(group.agent.id)!;
       if (!own.length) return providerTier ? rowsOf(group.providers.length) : 0;
       return Math.max(rowsOf(own.length), ...own.map((runner) => runnerTier ? rowsOf(runner.providers.length) : 0));
     })) : rowsOf(providers.length);
     // Another agent's list still on its way may be long; the height is held once the menu opens, so it is allowed for.
     const lists = providers.map((provider) => provider.models.length ? modelListHeight(provider.models, providerLabel) : agentColumn && !provider.issue ? MODEL_LIST_MAX : provider.issue ? 120 : 72);
-    const alternateHeight = alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
+    const alternateHeight = !agentColumn && alternateOptions?.length ? modelListHeight(alternateOptions, alternateLabel) : 0;
     return Math.min(MODEL_LIST_MAX, Math.max(column, Math.max(...lists) + alternateHeight));
-  }, [providerColumn, providers, providerLabel, agentColumn, groups, runners, providerTier, runnerTier, alternateOptions, alternateLabel]);
+  }, [providerColumn, providers, providerLabel, agentColumn, agentRows, groups, runners, providerTier, runnerTier, alternateOptions, alternateLabel]);
   // Catalog and quota reads start together on open; only quota polls while the list stays open.
   useEffect(() => {
     if (!open) return;
@@ -520,7 +523,11 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
   const sorted = useMemo(() => [...params].sort((a, b) => kindOrder[paramKind(a)] - kindOrder[paramKind(b)]), [params]);
   const filtered = useMemo((): PickerChoice[] => {
     const needle = query.trim().toLowerCase();
-    const alternatives = alternateOptions?.filter((option) => !needle || `${option.label} ${option.id} ${option.description ?? ''}`.toLowerCase().includes(needle))
+    // The agent column already shows the members. Also include them in search results.
+    const alternatives = alternateOptions?.filter((option) => {
+      if (agentColumn) return Boolean(needle) && option.label.toLowerCase().includes(needle);
+      return !needle || `${option.label} ${option.id} ${option.description ?? ''}`.toLowerCase().includes(needle);
+    })
       .map((option): PickerChoice => ({ ...option, alternate: true, group: alternateLabel })) ?? [];
     // Search all loaded providers, including those the current conversation can move to.
     let matchingModels = selectableModels ?? [];
@@ -531,7 +538,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
         : matchingModels.filter(matches);
     }
     return alternatives.length ? [...alternatives, ...matchingModels] : matchingModels;
-  }, [selectableModels, query, providerColumn, providers, alternateOptions, alternateLabel]);
+  }, [selectableModels, query, providerColumn, agentColumn, providers, alternateOptions, alternateLabel]);
   /** Runs of one provider, in list order, so each heading can name its group for a screen reader. */
   const sections = useMemo(() => {
     const runs: Array<{ group?: string; start: number; models: PickerChoice[] }> = [];
@@ -809,21 +816,29 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
   const providerList = !providerColumn ? null : agentColumn ? (
     <>
       <div ref={agentsRef} role="listbox" aria-label="Agents" className={cn(columnClass, 'w-44')}>
-        {groups.map((group, index) => (<Fragment key={group.agent.id}>
-          {index > 0 && group.agent.section !== groups[index - 1]!.agent.section && <div aria-hidden className="-mx-1 my-1 h-px shrink-0 bg-line" />}
-          <button
-            type="button"
-            role="option"
-            aria-selected={group.agent.id === activeAgentId}
-            data-preview={group.agent.id === previewGroup?.agent.id || undefined}
-            onClick={() => openOn(group.providers)}
-            className={rowClass(group.agent.id === previewGroup?.agent.id, group.providers.every(unusable))}
-          >
-            {group.agent.icon}
-            <span className="min-w-0 flex-1 truncate">{group.agent.label}</span>
-            {group.agent.id === activeAgentId && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
-          </button>
-        </Fragment>))}
+        {agentRows.map((row, index) => {
+          const { agent } = row;
+          const direct = !('providers' in row);
+          const selected = agent.id === (direct ? alternateValue : activeAgentId);
+          const shown = direct ? selected : agent.id === previewGroup?.agent.id;
+          return (
+            <Fragment key={`${agent.section ?? ''}:${agent.id}`}>
+              {index > 0 && agent.section !== agentRows[index - 1]!.agent.section && <div aria-hidden className="-mx-1 my-1 h-px shrink-0 bg-line" />}
+              <button
+                type="button"
+                role="option"
+                aria-selected={selected}
+                data-preview={shown || undefined}
+                onClick={() => direct ? choose({ ...agent, alternate: true }) : openOn(row.providers)}
+                className={cn(rowClass(shown, !direct && row.providers.every(unusable)), 'focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', direct && 'hover:bg-hover hover:text-fg')}
+              >
+                {agent.icon}
+                <span className="min-w-0 flex-1 truncate">{agent.label}</span>
+                {selected && <IconCheck className="size-3.5 shrink-0 text-fg-2" />}
+              </button>
+            </Fragment>
+          );
+        })}
       </div>
       {providerTier && previewRunners.length > 0 && (
         <div ref={runnersRef} role="listbox" aria-label="Agents" className={cn(columnClass, 'w-40')}>

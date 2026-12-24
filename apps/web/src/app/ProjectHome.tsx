@@ -46,6 +46,7 @@ import { useLists, useStores } from './state/stores';
 import { QuickChatHistory } from './QuickChatHistory';
 import type { SessionAction } from './Sidebar';
 import { QuickAction } from './QuickAction';
+import { sortTeamMembers } from './work-items/assistant';
 import { AssistantSetup } from './work-items/AssistantSetup';
 import { MemberAvatar } from './team/MemberAvatar';
 import { MemberSessionsList } from './team/MemberSessionsList';
@@ -92,6 +93,7 @@ export interface NewSessionComposerProps {
   project?: ProjectRecord;
   /** Standing team member whose home composer is open (docs/TEAM.md). */
   member?: AgentMember;
+  onNewMemberSession?: (member: AgentMember) => void;
   onOpenMemberConfig?: (tab?: MemberConfigTab) => void;
   referenceProjectId?: string;
   recentModel?: string;
@@ -173,7 +175,7 @@ interface Props extends NewSessionComposerProps {
 /**
  * The directory, agent, model and first message of a new conversation: the project page's hero.
  */
-export function NewSessionComposer({ project, member, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
+export function NewSessionComposer({ project, member, onNewMemberSession, referenceProjectId, recentModel, directories, serverId, serverOptions, onSelectServer, onOpenLinksSettings, onSelectProject, onSelectNoProject, onCreationPersisted, creationRestore, pendingCreations, onRecoverCreation, onChooseDirectory, onOpenDirectory, onCreateWorktree, isolating, pinnedProject, settings, backends, backendId, profileId, backend, profileCatalogs, onBackendChange, onProfileChange, catalog, catalogLoading, catalogError, onRetryCatalog, onAgentPickerOpen, onRefreshCatalog, busy, references, sessionReferences, referenceSessions, onOpenReferenceSession, onReferencesChange, onCreate, onError, onRememberModel, onRememberApproval, fullscreen, onFullscreenChange, modelChatConfig, modelChatDocs, onUpdateModelChatConfig, onOpenModelChatPanel, onActiveModelChange }: NewSessionComposerProps) {
   const { t } = useLingui();
   const quickChat = isModelChatBackendId(backendId);
   // A standing member or 助理 has its directory fixed by its scope, and keeps its own model selection.
@@ -240,6 +242,20 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
     || (callsOffered && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP || id === CODE_HOSTING_TOOL_GROUP)));
   const toolsOffered = callsOffered || (!quickChat && offersRiffetTools(capabilities) && (phones.length > 0 || pluginTools.available.length > 0 || linkedServerTools.offered));
   const teamMembers = useLists((state) => state.teamMembers);
+  // The same destination as the sidebar +. Each member owns its directory, draft and launch settings.
+  const memberChoices = useMemo(() => {
+    if (!onNewMemberSession || activeServerId || assistant || quickChat) return undefined;
+    const members = sortTeamMembers(teamMembers, settings.teamMemberOrder);
+    if (!members.length) return undefined;
+    return {
+      label: t`团队`,
+      options: members.map(item => ({ id: item.id, label: item.name, icon: <MemberAvatar member={item} size={16} /> })),
+      onChange: (id: string) => {
+        const target = members.find(item => item.id === id);
+        if (target) onNewMemberSession(target);
+      },
+    };
+  }, [activeServerId, assistant, quickChat, teamMembers, settings.teamMemberOrder, onNewMemberSession, t]);
   const agentMentions = useMemo<AgentMentionSource | undefined>(
     () => callsOffered ? { projectId: project?.id ?? '', serverId: activeServerId, backends, members: teamMembers, ...(member ? { currentMemberId: member.id } : {}) } : undefined,
     [callsOffered, project?.id, activeServerId, backends, teamMembers, member],
@@ -755,9 +771,10 @@ export function NewSessionComposer({ project, member, referenceProjectId, recent
         mobileSettingsPrefix={quickChat || !capabilities?.permissions.length ? undefined : <ApprovalSummary mode={approval} options={capabilities.permissions} />}
         mobileSettingsLabel={[!quickChat && label(backendId), models.find((item) => item.id === modelChoice)?.label].filter(Boolean).join(' · ')}
         // The model menu picks the agent too where it has a column for them; a phone keeps its own row.
-        startPickers={quickChat || agentChoices ? undefined : <BackendPicker backends={pickerBackends} backendId={backendId} onChange={onBackendChange} onOpen={onAgentPickerOpen} disabled={busy} fullWidth={mobile} />}
+        startPickers={quickChat || agentChoices ? undefined : <BackendPicker memberChoices={memberChoices} backends={pickerBackends} backendId={backendId} onChange={onBackendChange} onOpen={onAgentPickerOpen} disabled={busy} fullWidth={mobile} />}
         startPickersLabel={quickChat ? undefined : label(backendId)}
         models={models}
+        memberChoices={agentChoices ? memberChoices : undefined}
         providers={agentSources ?? providerChoices}
         // Named the way the rows are: by profile while the providers come grouped, else by the column's own ids.
         activeProviderId={providerChoices ? activeProfileId : agentSources ? activeSourceId : undefined}

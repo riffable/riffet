@@ -1,3 +1,4 @@
+import { MemberAvatar } from '../../team/MemberAvatar';
 import { QuickAction } from '../../QuickAction';
 import { useLingui } from '@lingui/react/macro';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -68,6 +69,8 @@ function ModelMenu({ agents, providers, models }: { agents: Array<[string, strin
           {agents.map(([id, label], index) => (
             <span key={id} className={ROW(index === 0)}><AgentLogo backend={id} size={14} /><span className="min-w-0 flex-1 truncate">{label}</span>{index === 0 && <IconCheck className="size-3.5 text-fg-2" />}</span>
           ))}
+          <div aria-hidden className="-mx-1 my-1 h-px shrink-0 bg-line" />
+          <span className={ROW(false)}><MemberAvatar name="QA" size={16} />QA</span>
         </div>
         <div className={cn(COLUMN, 'w-40')}>
           {providers.map((label, index) => <span key={label} className={ROW(index === 0)}><span className="min-w-0 flex-1 truncate">{label}</span>{index === 0 && <IconCheck className="size-3.5 text-fg-2" />}</span>)}

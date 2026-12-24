@@ -6,7 +6,7 @@ import type { UsageTarget } from '@/lib/usage-store';
 import type { AgentMentionSource } from './agentMentions';
 import type { PendingUpload } from './composerAttachmentIntake';
 import type { Choice, ContextUsage, SlashCommand } from './model';
-import type { ModelProviderChoices } from './ModelPicker';
+import type { ModelPickerProps, ModelProviderChoices } from './ModelPicker';
 
 export interface ComposerProps {
   projectId: string;
@@ -61,6 +61,7 @@ export interface ComposerProps {
   onModelChange?: (id: string) => void;
   /** Every provider the new session may draw models from; absent for an open session, whose provider is fixed. */
   providers?: ModelProviderChoices[];
+  memberChoices?: ModelPickerProps['alternateChoices'];
   activeProviderId?: string;
   /** A provider other than the active one was previewed in the model menu (see `ModelPicker`). */
   onPreviewModelProvider?: (id: string) => void;

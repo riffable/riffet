@@ -1025,6 +1025,7 @@ msgstr ""
 msgid "命令面板"
 msgstr ""
 
+#: src/app/ProjectHome.tsx
 #: src/app/Sidebar.tsx
 msgid "团队"
 msgstr ""

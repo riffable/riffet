@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- On Web, start a new conversation with a team member from the Agent menu on the new conversation page.
 - On Android, linked server labels no longer crowd conversation and approval titles. Pickers explain a shared restriction once, and conversation notices share a details view.
 - On Web, pin conversations under each team member, edit tags, turn a conversation into a task, or change its status. Task board settings now let you enable automatic tasks separately for standard and team member conversations you start. On Mac, these settings open on the Web.
 - On Web, set the automatic compaction threshold from the context meter or with `/autocompact 900k` in supported Claude Code sessions. Command output appears in the conversation.

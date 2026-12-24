@@ -936,6 +936,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         recentModel={recentModel}
         project={project}
         member={activeMember}
+        onNewMemberSession={openNewMemberSession}
         onOpenMemberConfig={activeMember ? (tab) => openMemberConfig(activeMember.id, tab) : undefined}
         referenceProjectId={quickChat ? taskProjectId ?? '' : project?.id ?? ''}
         sessions={sessions.filter((item) => project ? item.projectId === project.id : projects.some((target) => target.id === item.projectId && target.system === 'task-workspace'))}

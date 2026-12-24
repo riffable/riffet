@@ -207,6 +207,8 @@ Existing `Automation` ([ORCHESTRATION.md](ORCHESTRATION.md) §5) remains unchang
 
 ### 5.2 Member home (shared skeleton across both modes)
 
+On the entry server, the Web new conversation menu lists team members below the agents in sidebar order. Choosing a member opens their new conversation page with their own directory, draft and defaults. Sending the first message creates the conversation.
+
 Selecting a member opens its home view. The header displays the member's name, scope badge (omitted when projectless), and three standard trailing icons (member info, side panel, more actions):
 
 - **`continuous` mode**: Opens the active main conversation directly and supports `/new` for fresh topics, matching the existing Assistant page; project-bound members keep project path previews and the changes side panel, while projectless members hide code-specific controls per [ASSISTANT.md](ASSISTANT.md) §3.1.
