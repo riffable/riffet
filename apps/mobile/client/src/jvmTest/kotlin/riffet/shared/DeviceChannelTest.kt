@@ -123,7 +123,7 @@ class DeviceChannelTest {
                     normalStarted.values.forEach { it.await() }
                     frames.add("" to "") // End the SSE connection while all calls are waiting.
                     ended.values.forEach { it.await() }
-                    for (id in listOf("act", "launch")) assertEquals("DEVICE_RESULT_UNKNOWN", journal.outcome(id)?.code)
+                    for (id in listOf("act", "launch", "conditional")) assertEquals("DEVICE_RESULT_UNKNOWN", journal.outcome(id)?.code)
                     // New call id, same conversation and executor. Neither frames nor snapshots from
                     // the old connection are available to this new write.
                     assertEquals(1, keys.values.toSet().size)
@@ -139,5 +139,31 @@ class DeviceChannelTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun journalEvictsReadReceiptsBeforeLiveWritesAndDecodesFreshReplay() {
+        var persisted: String? = null
+        val preferences = object : AppPreferences {
+            override fun themeMode() = ThemeMode.SYSTEM
+            override fun setThemeMode(mode: ThemeMode) {}
+            override fun string(key: String): String? = persisted
+            override fun setString(key: String, value: String?) { persisted = value }
+        }
+        var clock = 10_000L
+        val journal = DeviceCallJournal(preferences, now = { clock }).forBinding("server-a")
+        val liveWrite = DeviceCallOutcome.success(buildJsonObject { put("step", "written") })
+        journal.record("write-1", liveWrite, keepUntil = clock + 60_000L)
+        // 120 read receipts (keepUntil = 0L) must not evict a live write receipt.
+        for (i in 1..120) {
+            clock += 10L
+            journal.record("read-$i", DeviceCallOutcome.success(buildJsonObject { put("n", i) }), keepUntil = 0L)
+        }
+        val replayed = journal.outcome("write-1")
+        assertEquals(liveWrite, replayed)
+        assertFalse(replayed === liveWrite)
+        // Reload from persisted JSON to verify lazy per-entry encoding round-trips cleanly.
+        val reloaded = DeviceCallJournal(preferences, now = { clock }).forBinding("server-a")
+        assertEquals(liveWrite, reloaded.outcome("write-1"))
     }
 }

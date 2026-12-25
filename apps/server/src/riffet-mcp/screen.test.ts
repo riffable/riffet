@@ -93,7 +93,7 @@ describe('screen tools (T1)', () => {
       const pay = await rpc('tools/call', { name: 'device_authorize', arguments: { app: 'com.tencent.mm', action: 'pay', summary: 'Pay 10', validMinutes: 5 } });
       expect(pay.isError).toBe(true);
       expect(pay.content[0].text).toMatch(/^INVALID_ARGUMENT: payments/);
-      expect(Object.keys(booted.store.getSetting('riffet-mcp:device-calls', {}))).toHaveLength(2);
+      expect(booted.store.db.prepare('SELECT id FROM device_calls').all()).toHaveLength(2);
     } finally { await booted.close(); }
   });
 
@@ -282,7 +282,7 @@ describe('screen tools (T1)', () => {
         expect(result.content[0].text, JSON.stringify(args).slice(0, 150)).toMatch(/^INVALID_ARGUMENT/);
       }
       expect(phone.calls).toEqual([]);
-      expect(booted.store.getSetting('riffet-mcp:device-calls', {})).toEqual({});
+      expect(booted.store.db.prepare('SELECT id FROM device_calls').all()).toEqual([]);
     } finally { await booted.close(); }
   });
 

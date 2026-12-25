@@ -9,7 +9,7 @@ import { DeviceAuditLog } from './audit.js';
 import { DEVICE_SAS_LABEL } from '../access/tls.js';
 import { verificationCode } from '../links/identity.js';
 
-/** One JSON map in the settings table: a handful of calls, written by one process. */
+/** Legacy settings key read once on boot to migrate existing calls into `device_calls`. */
 const CALLS = 'riffet-mcp:device-calls';
 /** Settled calls are kept this long, so a late or repeated answer still gets its receipt. */
 const SETTLED_RETENTION_MS = 24 * 60 * 60_000;
@@ -90,16 +90,25 @@ export class DeviceChannel {
 
   constructor(private readonly deps: DeviceChannelDeps) {
     this.audit = new DeviceAuditLog(deps.store);
-    const existing = this.read();
-    let prunedLegacy = false;
-    for (const call of Object.values(existing)) {
-      if (!isEphemeralCall(call.capability, call.args)) continue;
-      delete existing[call.callId];
-      prunedLegacy = true;
-    }
-    if (prunedLegacy) this.write(existing);
-    for (const call of Object.values(existing)) {
-      if (call.status !== 'pending') continue;
+    const store = this.deps.store;
+    store.transaction(() => {
+      store.db.exec(
+        'CREATE TABLE IF NOT EXISTS device_calls (id TEXT PRIMARY KEY, settled TEXT, data TEXT NOT NULL);' +
+        'CREATE INDEX IF NOT EXISTS device_calls_settled_idx ON device_calls(settled DESC);',
+      );
+      const legacy = store.getSetting<Record<string, StoredDeviceCall> | undefined>(CALLS, undefined);
+      if (legacy) {
+        const exists = store.db.prepare('SELECT 1 FROM device_calls WHERE id=?');
+        for (const [key, call] of Object.entries(legacy)) {
+          if (!key || call.callId !== key) throw Error('Invalid legacy device call record');
+          if (exists.get(key)) throw Error(`Conflicting device call during migration: ${key}`);
+          if (!isEphemeralCall(call.capability, call.args)) this.put(call);
+        }
+        store.deleteSetting(CALLS);
+      }
+      this.prune();
+    });
+    for (const call of this.readPending()) {
       const action = boundAction(call);
       if (action) this.boundCallInterrupted(call.callId, action);
       else this.arm(call);
@@ -115,7 +124,7 @@ export class DeviceChannel {
     const error = reason === 'unpaired'
       ? { code: 'DEVICE_UNREACHABLE', message: 'The device was unpaired' }
       : { code: 'DEVICE_NOT_ALLOWED', message: 'Device control was turned off. Check any effects before retrying.' };
-    for (const call of [...this.ephemeral.values(), ...Object.values(this.read())]) {
+    for (const call of [...this.ephemeral.values(), ...this.readPending()]) {
       if (call.deviceId !== deviceId || call.status !== 'pending') continue;
       if (reason === 'control-off' && call.capability === 'riffet.appearance') continue;
       this.settle(call.callId, { status: 'cancelled', error });
@@ -235,7 +244,7 @@ export class DeviceChannel {
     writers.add(writer);
     if (first) this.changed();
     const now = Date.now();
-    for (const call of Object.values(this.read()).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+    for (const call of this.readPending().sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       if (call.deviceId !== deviceId || call.status !== 'pending' || Date.parse(call.deadline) <= now) continue;
       if (!boundAction(call)) this.deliver(call, [writer]);
     }
@@ -278,20 +287,40 @@ export class DeviceChannel {
 
   // ---- Calls -------------------------------------------------------------------------------
 
-  private read(): Record<string, StoredDeviceCall> {
-    return Object.assign(Object.create(null) as Record<string, StoredDeviceCall>, this.deps.store.getSetting<Record<string, StoredDeviceCall>>(CALLS, {}));
+  private readPending(): StoredDeviceCall[] {
+    const rows = this.deps.store.db.prepare('SELECT data FROM device_calls WHERE settled IS NULL').all();
+    return rows.map(row => JSON.parse(String(row.data)) as StoredDeviceCall);
   }
 
-  private write(all: Record<string, StoredDeviceCall>): void {
-    const now = Date.now();
-    const settled = Object.values(all).filter(call => call.status !== 'pending').sort((a, b) => (b.settledAt ?? '').localeCompare(a.settledAt ?? ''));
-    for (const [index, call] of settled.entries()) {
-      if (index >= MAX_SETTLED || now - Date.parse(call.settledAt ?? call.createdAt) > SETTLED_RETENTION_MS) delete all[call.callId];
-    }
-    this.deps.store.setSetting(CALLS, { ...all });
+  private findCall(callId: string): StoredDeviceCall | undefined {
+    const cutoff = new Date(Date.now() - SETTLED_RETENTION_MS).toISOString();
+    const row = this.deps.store.db
+      .prepare('SELECT data FROM device_calls WHERE id=? AND (settled IS NULL OR settled >= ?)')
+      .get(callId, cutoff);
+    return row ? (JSON.parse(String(row.data)) as StoredDeviceCall) : undefined;
   }
 
-  get(callId: string): StoredDeviceCall | undefined { return this.ephemeral.get(callId) ?? this.read()[callId]; }
+  private put(call: StoredDeviceCall): void {
+    const settled = call.status === 'pending' ? null : (call.settledAt ?? call.createdAt);
+    this.deps.store.db
+      .prepare('INSERT INTO device_calls(id, settled, data) VALUES(?, ?, ?) ON CONFLICT(id) DO UPDATE SET settled=excluded.settled, data=excluded.data')
+      .run(call.callId, settled, JSON.stringify(call));
+  }
+
+  private prune(): void {
+    const db = this.deps.store.db;
+    db.prepare('DELETE FROM device_calls WHERE settled IS NOT NULL AND settled < ?')
+      .run(new Date(Date.now() - SETTLED_RETENTION_MS).toISOString());
+    db.prepare('DELETE FROM device_calls WHERE id IN (SELECT id FROM device_calls WHERE settled IS NOT NULL ORDER BY settled DESC, rowid ASC LIMIT -1 OFFSET ?)')
+      .run(MAX_SETTLED);
+  }
+
+  private write(call: StoredDeviceCall, prune = false): void {
+    if (prune) this.deps.store.transaction(() => { this.put(call); this.prune(); });
+    else this.put(call);
+  }
+
+  get(callId: string): StoredDeviceCall | undefined { return this.ephemeral.get(callId) ?? this.findCall(callId); }
 
   /**
    * Queues a call for a device and resolves once it is settled: answered, past its deadline, or
@@ -316,7 +345,7 @@ export class DeviceChannel {
       this.waiters.set(call.callId, listeners);
     });
     if (ephemeral) this.ephemeral.set(call.callId, call);
-    else this.write({ ...this.read(), [call.callId]: call });
+    else this.write(call);
     this.arm(call);
     if (bound && writer) this.boundWriters.set(call.callId, { deviceId: call.deviceId, writer, action: bound });
     if (input.signal) {
@@ -332,7 +361,7 @@ export class DeviceChannel {
     clearTimeout(this.timers.get(call.callId));
     const timer = setTimeout(() => {
       this.timers.delete(call.callId);
-      const current = this.ephemeral.get(call.callId) ?? this.read()[call.callId];
+      const current = this.ephemeral.get(call.callId) ?? this.findCall(call.callId);
       if (!current || current.status !== 'pending') return;
       const seconds = Math.round((Date.parse(current.deadline) - Date.parse(current.createdAt)) / 1000);
       this.settle(call.callId, current.deliveredAt
@@ -360,9 +389,9 @@ export class DeviceChannel {
       if (mem.status === 'pending' && !mem.deliveredAt) this.ephemeral.set(call.callId, { ...mem, deliveredAt: new Date().toISOString() });
       return;
     }
-    const all = this.read(), current = all[call.callId];
+    const current = this.findCall(call.callId);
     if (!current || current.status !== 'pending' || current.deliveredAt) return;
-    this.write({ ...all, [call.callId]: { ...current, deliveredAt: new Date().toISOString() } });
+    this.write({ ...current, deliveredAt: new Date().toISOString() });
   }
 
   /** Ends a pending call once; read and write are synchronous, so two endings cannot both apply. */
@@ -374,10 +403,10 @@ export class DeviceChannel {
       next = { ...mem, ...patch, settledAt: new Date().toISOString() };
       this.ephemeral.delete(callId);
     } else {
-      const all = this.read(), current = all[callId];
+      const current = this.findCall(callId);
       if (!current || current.status !== 'pending') return current;
       next = { ...current, ...patch, settledAt: new Date().toISOString() };
-      this.write({ ...all, [callId]: next });
+      this.write(next, true);
     }
     this.boundWriters.delete(callId);
     clearTimeout(this.timers.get(callId));
@@ -391,7 +420,7 @@ export class DeviceChannel {
 
   /** The device's own call, or 404 for anyone else's: a device cannot learn of another's calls. */
   private own(deviceId: string, callId: string): StoredDeviceCall {
-    const call = this.ephemeral.get(callId) ?? this.read()[callId];
+    const call = this.ephemeral.get(callId) ?? this.findCall(callId);
     if (!call || call.deviceId !== deviceId) throw new AppError('DEVICE_CALL_NOT_FOUND', 'No such call for this device', 404);
     return call;
   }
@@ -401,6 +430,15 @@ export class DeviceChannel {
     const call = this.own(deviceId, callId);
     if (call.receipt) return call.receipt;
     if (call.status !== 'pending') throw new AppError('DEVICE_CALL_CLOSED', `This call is already ${call.status}`, 409);
+    if (Date.parse(call.deadline) <= Date.now()) {
+      this.settle(callId, {
+        status: 'expired',
+        error: call.deliveredAt
+          ? { code: 'DEVICE_TIMEOUT', message: 'Answer arrived after deadline' }
+          : { code: 'DEVICE_UNREACHABLE', message: 'Call expired before delivery' },
+      });
+      throw new AppError('DEVICE_CALL_CLOSED', 'The device call expired', 409);
+    }
     const outcome = parseInput(DeviceCallOutcomeSchema, body, 'INVALID_DEVICE_RESULT');
     if (outcome.ok && outcome.result.fileIds !== undefined) {
       const ids = outcome.result.fileIds;
@@ -426,7 +464,7 @@ export class DeviceChannel {
     const call = open();
     const updated = { ...call, fileIds: [...call.fileIds ?? [], attachment.id] };
     if (this.ephemeral.has(callId)) this.ephemeral.set(callId, updated);
-    else this.write({ ...this.read(), [callId]: updated });
+    else this.write(updated);
     return { fileId: attachment.id, name: attachment.name, mimeType: attachment.mimeType, size: attachment.size };
   }
 }
