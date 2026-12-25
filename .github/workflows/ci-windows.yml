@@ -58,6 +58,10 @@ jobs:
       - name: Stage native DLLs
         run: ./apps/windows/scripts/build-native.ps1 -Configuration Release -Arch x64 -SkipKotlin -SkipProse
       - name: Build the app
-        run: dotnet build apps/windows/Riffet.sln -c Release -p:Platform=x64
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild not found' }
+          & $msbuild apps/windows/Riffet.sln /p:Configuration=Release /p:Platform=x64 /m
       - name: Run Windows tests
         run: dotnet test apps/windows/Riffet.Tests/Riffet.Tests.csproj -c Release
