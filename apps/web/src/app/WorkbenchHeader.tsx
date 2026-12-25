@@ -14,6 +14,7 @@ import { useSidebarViews } from './panels/useSidebarViews';
 import { START_TAB, terminalOfTab } from './panels/panelTabs';
 import { useDeletionLoading } from './SessionDeletion';
 import { canToggleCallListed } from './useSidebarSessions';
+import { useWorkspace } from './workspace/useWorkspace';
 
 /**
  * The panel toggles the header, the session info and the palette share. With [tab] (变更, 文件):
@@ -42,6 +43,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
   const { t } = useLingui();
   const { ui, handlers, lists, nav } = useStores();
   const desktop = !useMediaQuery(MOBILE_LAYOUT_QUERY);
+  const workspaceSplit = useWorkspace((state) => state.panes.length > 1);
   const navProjectId = useNav((state) => state.projectId);
   const session = useLists((state) => sessionId ? state.sessions.find((item) => item.id === sessionId) : undefined);
   const projectId = explicitProjectId ?? session?.projectId ?? navProjectId;
@@ -74,6 +76,7 @@ export function WorkbenchHeader({ sessionId, projectId: explicitProjectId, hideP
       center={center}
       project={quickChat ? undefined : project}
       originProject={quickChat ? undefined : originProject}
+      split={desktop && workspaceSplit}
       quickChat={quickChat}
       session={session}
       sidebarCollapsed={desktop && sidebarCollapsed}

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { NativeBackendCatalogEntry, NativeRunInput, Run, Session, SessionOrigin, TurnOutlineV3 } from '../../../../packages/contracts/src/index.js';
+import { AppError } from '../errors.js';
 import { Store } from '../store.js';
 import { seedNativeRun } from '../store/testing.js';
 import { composeGuestPrompt, composeMainUpdates, type RoomPublicEvent } from './prompt.js';
@@ -265,13 +266,31 @@ describe('RoomService', () => {
       },
     };
 
+    const interrupted: Array<{ sessionId: string; runId: string }> = [];
+    let onCancel: ((sessionId: string, runId: string) => void) | undefined;
+    let onInterruptRun: ((sessionId: string, runId: string) => Promise<void>) | undefined;
     const service = new RoomService({
       store,
       timeline,
       orchestration,
       agents: async () => catalog,
       capabilities: async id => catalog.find(item => item.backendId === id)?.capabilities,
-      cancel: (sessionId, runId) => { cancelled.push({ sessionId, runId }); },
+      cancel: (sessionId, runId) => {
+        cancelled.push({ sessionId, runId });
+        if (onCancel) {
+          onCancel(sessionId, runId);
+          return;
+        }
+        store.applyRunEvent(runId, { type: 'withdrawn' }, { delivery: 'cancelled', stage: 'cancelled' }, { state: 'cancelled' });
+      },
+      interruptRun: async (sessionId, runId) => {
+        interrupted.push({ sessionId, runId });
+        if (onInterruptRun) {
+          await onInterruptRun(sessionId, runId);
+          return;
+        }
+        store.applyRunEvent(runId, { type: 'stopped', at: Date.now() }, { delivery: 'cancelled', stage: 'interrupted' }, { state: 'interrupted' });
+      },
       label: id => catalog.find(item => item.backendId === id)?.label ?? id,
     });
 
@@ -286,7 +305,27 @@ describe('RoomService', () => {
       seedNativeRun(store, run.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed'], { delivery: 'observed' }, { state: 'completed' });
     };
 
-    return { store, project, mainSession, service, sentPrompts, cancelled, recordCompletedTurn };
+    const setPartialAnswer = (session: Session, run: Run, question: string, answer: string) => {
+      answers.set(`${session.id}:${run.id}`, {
+        turn: { turn: `turn:${run.id}`, turnId: run.id, startPos: 0, endPos: 1, status: 'running', at: run.createdAt, rows: 2, runId: run.id },
+        question,
+        answer,
+      });
+    };
+
+    return {
+      store,
+      project,
+      mainSession,
+      service,
+      sentPrompts,
+      cancelled,
+      interrupted,
+      setOnCancel: (fn: ((sessionId: string, runId: string) => void) | undefined) => { onCancel = fn; },
+      setOnInterruptRun: (fn: ((sessionId: string, runId: string) => Promise<void>) | undefined) => { onInterruptRun = fn; },
+      recordCompletedTurn,
+      setPartialAnswer,
+    };
   }
 
   it('opens a guest seat on leading mention, syncs answer back to main via renderForMain, and reuses the seat', async () => {
@@ -357,7 +396,7 @@ describe('RoomService', () => {
     expect(sentPrompts[1]!.text).toContain('锁已经加上了。');
 
     // Cancelling an active room turn cancels the seat run and marks turn cancelled.
-    const stopped = service.cancelTurn(mainSession.id, res2.turns[0]!.id);
+    const stopped = await service.cancelTurn(mainSession.id, res2.turns[0]!.id);
     expect(stopped.status).toBe('cancelled');
 
     // Forgetting the room cleans up participants and turns.
@@ -450,7 +489,7 @@ describe('RoomService', () => {
       team: () => ({ find: id => id === traexMember.id ? traexMember as never : undefined }),
       agents: async () => catalog,
       capabilities: async id => catalog.find(c => c.backendId === id)?.capabilities,
-      cancel: () => {}, label: id => id,
+      cancel: () => {}, interruptRun: async () => {}, label: id => id,
       orchestration: {
         async start(body, text, origin, ids) {
           approvals.push(body.approval);
@@ -507,7 +546,7 @@ describe('RoomService', () => {
       store, timeline,
       agents: async () => catalog,
       capabilities: async id => catalog.find(c => c.backendId === id)?.capabilities,
-      cancel: () => {}, label: id => id,
+      cancel: () => {}, interruptRun: async () => {}, label: id => id,
       orchestration: {
         async start(body, text, origin, ids) {
           approvals.push(body.approval);
@@ -526,6 +565,91 @@ describe('RoomService', () => {
     const t2 = await service.send(mainSession.id, { commandId: 'p2', text: '@Codex apply fix', targets: [{ backendId: 'codex', label: 'Codex' }] });
     expect(store.getRun(t2.turns[0]!.seatRunId).native?.config.approval).toBe('full-access');
     expect(approvals.at(-1)).toBe('full-access');
+    service.close();
+  });
+
+  it('interrupts a dispatched running guest turn instead of failing with RUN_ALREADY_DISPATCHED', async () => {
+    const { store, mainSession, service, cancelled, interrupted, setPartialAnswer } = setup();
+    const res = await service.send(mainSession.id, {
+      commandId: 'stop-running-1',
+      text: '@Codex 产出一篇长文档',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    const turn = res.turns[0]!;
+    const seatSession = store.getSession(turn.seatSessionId);
+    const seatRun = store.getRun(turn.seatRunId);
+    seedNativeRun(store, seatRun.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed'], { delivery: 'observed' }, { state: 'running' });
+    setPartialAnswer(seatSession, seatRun, turn.userPrompt, '已完成前半段草稿。');
+
+    const stopped = await service.cancelTurn(mainSession.id, turn.id);
+    expect(cancelled).toHaveLength(0);
+    expect(interrupted).toEqual([{ sessionId: turn.seatSessionId, runId: turn.seatRunId }]);
+    expect(stopped.status).toBe('cancelled');
+    expect(stopped.answerText).toBe('已完成前半段草稿。');
+    service.close();
+  });
+
+  it('falls back to interruptRun when queued cancel races with dispatch', async () => {
+    const { store, mainSession, service, cancelled, interrupted, setOnCancel } = setup();
+    const res = await service.send(mainSession.id, {
+      commandId: 'stop-race-1',
+      text: '@Codex 检查接口',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    const turn = res.turns[0]!;
+    setOnCancel((_sessionId, runId) => {
+      seedNativeRun(store, runId, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed'], { delivery: 'observed' }, { state: 'running' });
+      throw new AppError('RUN_ALREADY_DISPATCHED', 'The message may already be running; use Stop instead', 409);
+    });
+
+    const stopped = await service.cancelTurn(mainSession.id, turn.id);
+    expect(cancelled).toHaveLength(1);
+    expect(interrupted).toEqual([{ sessionId: turn.seatSessionId, runId: turn.seatRunId }]);
+    expect(stopped.status).toBe('cancelled');
+    service.close();
+  });
+
+  it('preserves completed result when stop races with natural completion and keeps turn running on unconfirmed stop', async () => {
+    const { store, mainSession, service, interrupted, setOnInterruptRun, recordCompletedTurn } = setup();
+    const res1 = await service.send(mainSession.id, {
+      commandId: 'stop-complete-race',
+      text: '@Codex 总结改动',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    const turn1 = res1.turns[0]!;
+    const seatSession = store.getSession(turn1.seatSessionId);
+    const seatRun1 = store.getRun(turn1.seatRunId);
+    seedNativeRun(store, seatRun1.id, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed'], { delivery: 'observed' }, { state: 'running' });
+    setOnInterruptRun(async () => {
+      recordCompletedTurn(seatSession, seatRun1, turn1.userPrompt, '已经全部总结完成。');
+      throw new AppError('NATIVE_STOP_TARGET_CHANGED', 'The original task changed; no stop was sent', 409);
+    });
+
+    const settled = await service.cancelTurn(mainSession.id, turn1.id);
+    expect(settled.status).toBe('completed');
+    expect(settled.answerText).toBe('已经全部总结完成。');
+
+    const res2 = await service.send(mainSession.id, {
+      commandId: 'stop-unconfirmed',
+      text: '@Codex 再查一次',
+      targets: [{ backendId: 'codex', label: 'Codex' }],
+    });
+    const turn2 = res2.turns[0]!;
+    seedNativeRun(store, turn2.seatRunId, ['queued', 'preparing', 'dispatching', 'input_sent', 'observed'], { delivery: 'observed' }, { state: 'running' });
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    setOnInterruptRun(async () => {
+      await gate;
+      throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The stop has not been confirmed', 409);
+    });
+
+    const first = service.cancelTurn(mainSession.id, turn2.id);
+    const second = service.cancelTurn(mainSession.id, turn2.id);
+    release();
+    await expect(first).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+    await expect(second).rejects.toMatchObject({ code: 'NATIVE_STOP_UNCONFIRMED' });
+    expect(interrupted.filter(item => item.runId === turn2.seatRunId)).toHaveLength(1);
+    expect(service.snapshot(mainSession.id).turns.find(item => item.id === turn2.id)?.status).toBe('running');
     service.close();
   });
 });

@@ -32,6 +32,7 @@ import { isPublicSession } from '../session-audience.js';
 import { titleFromMessage } from '../session-title.js';
 import type { Store } from '../store.js';
 import { composeGuestPrompt, composeMainUpdates, type RoomPublicEvent } from './prompt.js';
+import { stopSeatRun } from './stop.js';
 import { publicParticipant, RoomStore, type StoredRoomParticipant } from './store.js';
 
 export interface RoomTimelineReader {
@@ -81,6 +82,7 @@ export interface RoomServiceDeps {
   agents(): Promise<NativeBackendCatalogEntry[]>;
   capabilities(backendId: NativeBackendId, profileId: string): Promise<NativeBackendCapabilities | undefined>;
   cancel(sessionId: string, runId: string): void;
+  interruptRun(sessionId: string, runId: string): Promise<void>;
   label(backendId: NativeBackendId): string;
   log?: (message: string, fields?: Record<string, unknown>) => void;
 }
@@ -135,7 +137,8 @@ export class RoomService {
   private readonly roomStore: RoomStore;
   private readonly listeners = new Map<string, Set<(event: RoomStreamEvent) => void>>();
   private readonly watches = new Map<string, WatchState>();
-  private readonly settling = new Set<string>();
+  private readonly settling = new Map<string, Promise<RoomTurn | undefined>>();
+  private readonly cancelling = new Map<string, Promise<RoomTurn>>();
   /** Co-addressees recorded for a main run dispatched alongside guests in one multi-mention send. */
   private readonly mainCoAddressees = new Map<string, string[]>();
   private readonly offs: Array<() => void> = [];
@@ -489,19 +492,33 @@ export class RoomService {
     return { turns: createdTurns, ...(mainRun ? { mainRun } : {}) };
   }
 
-  cancelTurn(roomSessionId: string, turnId: string): RoomTurn {
+  async cancelTurn(roomSessionId: string, turnId: string): Promise<RoomTurn> {
     const turn = this.roomStore.getTurn(turnId);
     if (!turn || turn.roomSessionId !== roomSessionId) {
       throw new AppError('ROOM_TURN_NOT_FOUND', 'Room turn not found', 404);
     }
     if (turn.status !== 'running' && turn.status !== 'waiting') return turn;
-    this.deps.cancel(turn.seatSessionId, turn.seatRunId);
-    const updated = this.roomStore.updateTurn(turn.id, {
-      status: 'cancelled',
-      completedAt: new Date().toISOString(),
-    })!;
+    const inFlight = this.cancelling.get(turn.id);
+    if (inFlight) return inFlight;
+    const task = this.stopTurn(turn).finally(() => {
+      this.cancelling.delete(turn.id);
+    });
+    this.cancelling.set(turn.id, task);
+    return task;
+  }
+
+  private async stopTurn(turn: RoomTurn): Promise<RoomTurn> {
+    const latest = await stopSeatRun(turn.seatSessionId, turn.seatRunId, {
+      findRun: () => this.deps.store.listRuns(turn.seatSessionId).find(item => item.id === turn.seatRunId),
+      cancel: this.deps.cancel,
+      interruptRun: this.deps.interruptRun,
+    });
+    if (latest) return (await this.settleTurn(turn, latest)) ?? this.roomStore.getTurn(turn.id) ?? turn;
+    const current = this.roomStore.getTurn(turn.id);
+    if (current && current.status !== 'running' && current.status !== 'waiting') return current;
+    const updated = this.roomStore.updateTurn(turn.id, { status: 'cancelled', completedAt: new Date().toISOString() })!;
     this.unwatchTurn(turn.id);
-    this.emit(roomSessionId, { type: 'turn', turn: updated });
+    this.emit(turn.roomSessionId, { type: 'turn', turn: updated });
     return updated;
   }
 
@@ -872,39 +889,47 @@ export class RoomService {
     }, ROOM_BUDGET.draftBroadcastMs);
   }
 
-  private async settleTurn(turn: RoomTurn, run: Run): Promise<void> {
-    if (this.settling.has(turn.id)) return;
-    this.settling.add(turn.id);
-    try {
-      const completed = completedRun(run, 'room/service.settleTurn');
-      const readAnswer = async () => {
-        await this.deps.timeline.ready(turn.seatSessionId, 'main').catch(() => undefined);
-        return this.readSeatAnswer(turn.seatSessionId, turn.seatRunId);
-      };
-      const answer = completed
-        ? await settleTurnAnswer(readAnswer)
-        : await readAnswer();
+  private settleTurn(turn: RoomTurn, run: Run): Promise<RoomTurn | undefined> {
+    const existing = this.settling.get(turn.id);
+    if (existing) return existing;
+    const fresh = this.roomStore.getTurn(turn.id);
+    if (!fresh || (fresh.status !== 'running' && fresh.status !== 'waiting')) return Promise.resolve(fresh);
+    const task = (async () => {
+      try {
+        const completed = completedRun(run, 'room/service.settleTurn');
+        const readAnswer = async () => {
+          await this.deps.timeline.ready(turn.seatSessionId, 'main').catch(() => undefined);
+          return this.readSeatAnswer(turn.seatSessionId, turn.seatRunId);
+        };
+        const answer = completed
+          ? await settleTurnAnswer(readAnswer)
+          : await readAnswer();
 
-      const changedFiles = this.readTurnChangedFiles(turn.seatSessionId, run.createdAt);
-      const status: RoomTurnStatus = completed ? 'completed' : isCancelledRun(run, 'room/service.settleTurn.cancelled') ? 'cancelled' : 'failed';
-      const seat = this.deps.store.findSession(turn.seatSessionId);
-      const updated = this.roomStore.updateTurn(turn.id, {
-        status,
-        ...(answer ? { answerText: answer } : {}),
-        ...(changedFiles.length ? { changedFiles } : {}),
-        ...(status === 'failed' ? { error: run.error ?? `Turn ended ${run.state}` } : { error: null }),
-        ...(seat?.model ? { model: seat.model } : {}),
-        completedAt: new Date().toISOString(),
-      });
-      this.unwatchTurn(turn.id);
-      if (updated) {
-        this.emit(turn.roomSessionId, { type: 'turn', turn: updated });
+        const changedFiles = this.readTurnChangedFiles(turn.seatSessionId, run.createdAt);
+        const status: RoomTurnStatus = completed ? 'completed' : isCancelledRun(run, 'room/service.settleTurn.cancelled') ? 'cancelled' : 'failed';
+        const seat = this.deps.store.findSession(turn.seatSessionId);
+        const updated = this.roomStore.updateTurn(turn.id, {
+          status,
+          ...(answer ? { answerText: answer } : {}),
+          ...(changedFiles.length ? { changedFiles } : {}),
+          ...(status === 'failed' ? { error: run.error ?? `Turn ended ${run.state}` } : { error: null }),
+          ...(seat?.model ? { model: seat.model } : {}),
+          completedAt: new Date().toISOString(),
+        });
+        this.unwatchTurn(turn.id);
+        if (updated) {
+          this.emit(turn.roomSessionId, { type: 'turn', turn: updated });
+        }
+        return updated ?? this.roomStore.getTurn(turn.id);
+      } catch (error) {
+        this.deps.log?.('room turn settlement failed', { err: error, turnId: turn.id });
+        return this.roomStore.getTurn(turn.id);
+      } finally {
+        this.settling.delete(turn.id);
       }
-    } catch (error) {
-      this.deps.log?.('room turn settlement failed', { err: error, turnId: turn.id });
-    } finally {
-      this.settling.delete(turn.id);
-    }
+    })();
+    this.settling.set(turn.id, task);
+    return task;
   }
 
   private readSeatAnswer(seatSessionId: string, seatRunId: string): string {

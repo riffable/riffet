@@ -63,7 +63,7 @@ import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '..
 import { useServerAvailability } from '../state/serverAvailability';
 import { AgentCallsProvider } from '../session/agentCalls';
 import { mergeRoomTurnsIntoTimeline } from '../session/roomTimeline';
-import { RoomActionsContext, RoomParticipantStrip } from '../session/RoomTurnView';
+import { RoomActionsContext } from '../session/RoomTurnView';
 import { useSessionRoom } from '../session/useSessionRoom';
 import { ViewDots, useViewShortcuts } from '../session/ViewDots';
 import { useSessionViews, useViewPrefs, visibleViews } from '../session/viewPrefs';
@@ -387,11 +387,30 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const openRoomSeat = useCallback((seatSessionId: string) => {
     (onOpenCall ?? onOpenSession)?.(seatSessionId);
   }, [onOpenCall, onOpenSession]);
-  const cancelRoomTurn = useCallback((turnId: string) => {
-    void room.cancelTurn(turnId).catch((error) => {
+  const cancelRoomTurn = useCallback((turnId: string) =>
+    room.cancelTurn(turnId).catch((error) => {
       if (recipientAlive.current) onError(error instanceof Error ? error.message : t`无法停止回复`);
+    }), [room.cancelTurn, onError, t]);
+  const mentionRoomParticipant = useCallback((participant: (typeof room.participants)[number]) => {
+    const slot = participant.memberId ? '' : AGENT_PICKER_SLOT;
+    setRestoreDraft({
+      text: `${mentionText(participant.label)}${slot} `,
+      attachments: [],
+      context: [{
+        kind: 'agent',
+        backendId: participant.backendId,
+        ...(participant.backendProfileId ? { backendProfileId: participant.backendProfileId } : {}),
+        ...(participant.model ? { model: participant.model } : {}),
+        ...(participant.memberId ? { memberId: participant.memberId } : {}),
+        label: participant.label,
+      }],
+      inlinePrefix: true,
+      nonce: Date.now(),
     });
-  }, [room.cancelTurn, onError, t]);
+  }, []);
+  const addRoomParticipant = useCallback(() => {
+    setRestoreDraft({ text: '', attachments: [], openMention: true, nonce: Date.now() });
+  }, []);
   const roomActions = useMemo(() => ({ onOpenSeat: openRoomSeat, onCancelTurn: cancelRoomTurn }), [openRoomSeat, cancelRoomTurn]);
   const progressVisible = native.loaded && showWorking && !stoppingTurn && !compacting && !sendingTurn && !needsYou && !interaction && !native.status.requiredAction
     && !serverOffline && !connectionNotice && activeTurn?.phase === 'running';
@@ -644,6 +663,14 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
     runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun: setInspectedMemberRun,
     imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff,
+    ...(roomEnabled ? {
+      roomParticipants: room.participants,
+      roomTurns: room.turns,
+      onOpenRoomSeat: openRoomSeat,
+      onCancelRoomTurn: cancelRoomTurn,
+      onMentionRoomParticipant: archived || held || view !== 'chat' ? undefined : mentionRoomParticipant,
+      onAddRoomParticipant: archived || held || view !== 'chat' ? undefined : addRoomParticipant,
+    } : {}),
   });
   const submitDisabled = serverOffline || held || sendingInitial || starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission;
   const autoCompactDisabled = submitDisabled || Boolean(interaction) || !native.connected || Boolean(connectionState && connectionState !== 'connected');
@@ -840,30 +867,6 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
           inert={composerFullscreen || undefined}
           aria-hidden={composerFullscreen || undefined}
         >
-        {roomEnabled && room.participants.length > 0 && (
-          <RoomParticipantStrip
-            participants={room.participants}
-            turns={room.turns}
-            onOpenSeat={openRoomSeat}
-            onMention={participant => {
-              const slot = participant.memberId ? '' : AGENT_PICKER_SLOT;
-              setRestoreDraft({
-                text: `${mentionText(participant.label)}${slot} `,
-                attachments: [],
-                context: [{
-                  kind: 'agent',
-                  backendId: participant.backendId,
-                  ...(participant.backendProfileId ? { backendProfileId: participant.backendProfileId } : {}),
-                  ...(participant.model ? { model: participant.model } : {}),
-                  ...(participant.memberId ? { memberId: participant.memberId } : {}),
-                  label: participant.label,
-                }],
-                inlinePrefix: true,
-                nonce: Date.now(),
-              });
-            }}
-          />
-        )}
         <SessionMarksContext.Provider value={marks}>
         <ShareSessionContext.Provider value={shareSession}>
         <MessageCommandsContext.Provider value={messageCommands}>

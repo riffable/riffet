@@ -1,7 +1,7 @@
 import { useContext, useMemo, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconArrowRightLeft, IconBookmarkPlus, IconFileText, IconInfo, IconMessagesSquare, IconPlay, IconPuzzle, IconRotateCw, IconSleep, IconSquareArrowOutUpRight, IconSquareTerminal } from '@/components/icons';
-import type { AssistantRunSummary, NativeActivity, NativeBackendCapabilities, NativeRuntimeAction, NativeStatus, Session } from '@contracts';
+import type { AssistantRunSummary, NativeActivity, NativeBackendCapabilities, NativeRuntimeAction, NativeStatus, RoomParticipant, RoomTurn, Session } from '@contracts';
 import { DISCARD_PENDING_CONFIG_ACTION, isBuiltinBackendId } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Badge, Spinner, StatusPill } from '@/components/ui/controls';
@@ -15,6 +15,7 @@ import { ActivityContext, type ActivityControls } from '../session/Activities';
 import { FileAccessContext, type FileAccess } from '../session/fileAccess';
 import { ImageSourceContext, type ImageSource } from '../session/imageSource';
 import { SessionMarksSection } from '../session/marks';
+import { activeRoomGuestState, RoomHeaderParticipants, RoomWaitingAlert, SessionRoomParticipants } from '../session/RoomParticipants';
 import { ASSEMBLY_MS, useLingering, type SessionLayout } from '../session/sessionLayout';
 import type { SessionOutput } from '../session/sessionAsideModel';
 import { SessionWorkActions } from '../session/SessionWorkActions';
@@ -107,6 +108,12 @@ interface NativeHeaderInput {
   onOpenPath?: ((path: string, line?: number) => void) | undefined;
   onOpenOutputDiff?: ((output: SessionOutput) => void) | undefined;
   onOpenFollowDiff?: (() => void) | undefined;
+  roomParticipants?: readonly RoomParticipant[] | undefined;
+  roomTurns?: readonly RoomTurn[] | undefined;
+  onOpenRoomSeat?: ((seatSessionId: string) => void) | undefined;
+  onCancelRoomTurn?: ((turnId: string) => void | Promise<unknown>) | undefined;
+  onMentionRoomParticipant?: ((participant: RoomParticipant) => void) | undefined;
+  onAddRoomParticipant?: (() => void) | undefined;
 }
 
 /**
@@ -114,7 +121,7 @@ interface NativeHeaderInput {
  * the 会话信息 panel and the ⋯ menu. Kept in one memo so a streamed frame, which the header does not
  * read, does not re-render it.
  */
-export function useNativeSessionHeader({ renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working, silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction, recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal, approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, switchView, setDialog, view, changeView, switcher, placement, viewsKey, offered, subagentOpen, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun, imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff }: NativeHeaderInput) {
+export function useNativeSessionHeader({ renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working, silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction, recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal, approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending, runRuntimeAction, switchView, setDialog, view, changeView, switcher, placement, viewsKey, offered, subagentOpen, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, discussionAllowed, openDiscussion, onInspectMemberRun, imageSource, fileAccess, renderer, activityControls, backgroundActivities, subagentBriefs, onOpenSession, onOpenCall, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, roomParticipants = [], roomTurns = [], onOpenRoomSeat, onCancelRoomTurn, onMentionRoomParticipant, onAddRoomParticipant }: NativeHeaderInput) {
   const { t } = useLingui();
   const tabChrome = useContext(TabChromeContext);
   const blockage = native.control?.blockage;
@@ -188,8 +195,10 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
   // A phone switches views from its menu; a subagent's transcript has no views of its own.
   // It stands in for a side column the width left out; a subagent beside the conversation only borrows the column's place.
   const showHeaderOutputPill = layout.aside === 'none' && !subagentSplit && !assistant && !mobileViewport && Boolean(onOpenOutputDiff) && (liveOutputItems.length > 0 || editingPaths.length > 0);
+  const roomGuestState = useMemo(() => activeRoomGuestState(roomParticipants, roomTurns), [roomParticipants, roomTurns]);
+  const waitingRoomTurn = roomGuestState.waitingTurn;
   // A different alert is a new arrival; the same one re-rendering is not.
-  const alertsKey = `${showHeaderOutputPill ? 'outputs' : ''}|${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
+  const alertsKey = `${showHeaderOutputPill ? 'outputs' : ''}|${waitingRoomTurn ? `room-wait:${waitingRoomTurn.id}` : ''}|${tabbedAlert ? headerStatus : ''}|${runtimeProgressShown ? 'progress' : runtimeNotice ? `${runtimeNotice.tone}:${runtimeNotice.action?.id ?? ''}` : ''}`;
   const modelFallback = native.control?.modelFallback ?? native.status.modelFallback;
   const [terminalActions, setTerminalActions] = useState<HTMLDivElement | null>(null);
   const header = useMemo(() => renderHeader({
@@ -197,6 +206,16 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
     usage: native.context,
     modelFallback,
     approval: backendCapabilities?.permissions.find((mode) => mode.id === approval)?.label,
+    participants: !subagentSplit && roomGuestState.guests.length > 0 ? (
+      <RoomHeaderParticipants
+        participants={roomParticipants}
+        turns={roomTurns}
+        onOpenSeat={onOpenRoomSeat}
+        onCancelTurn={onCancelRoomTurn}
+        onMention={onMentionRoomParticipant}
+        onAddParticipant={onAddRoomParticipant}
+      />
+    ) : undefined,
     // Shown in the row only while the route is changing or failing; the route in force is in the ⋯ menu.
     alerts: (
       <>
@@ -209,12 +228,13 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
             onOpenFollowDiff={onOpenFollowDiff}
           />
         )}
+        {waitingRoomTurn && onOpenRoomSeat && <RoomWaitingAlert turn={waitingRoomTurn} onOpenSeat={onOpenRoomSeat} />}
         {tabbedAlert ? <>{runtimeAlert()}{statusSlot()}</> : runtimeAlert()}
         {view === 'terminal' && !mobileViewport && <div ref={setTerminalActions} className="flex min-w-0 items-center" />}
       </>
     ),
     alertsKey,
-    infoBadge: runningSubagents > 0 || (native.status.activity?.background ?? 0) > 0 || activeMemberRuns || hasActiveCalls || Boolean(infoNotice),
+    infoBadge: runningSubagents > 0 || (native.status.activity?.background ?? 0) > 0 || activeMemberRuns || hasActiveCalls || roomGuestState.activeCount > 0 || Boolean(infoNotice),
     info: (
       <ImageSourceContext.Provider value={imageSource}>
       {infoNotice && <section className="edge-t p-1.5"><p className="flex gap-2 px-2.5 py-1.5 text-xs text-fg-2"><IconInfo className="mt-px size-3.5 shrink-0 text-fg-3" /><span className="min-w-0 break-words">{infoNotice}</span></p></section>}
@@ -223,6 +243,15 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
         <SubagentStoreContext.Provider value={native.subagents}>
           <NativeJobStoreContext.Provider value={native.jobs}>
             <ActivityContext.Provider value={activityControls}>
+              {roomGuestState.guests.length > 0 && (
+                <SessionRoomParticipants
+                  participants={roomParticipants}
+                  turns={roomTurns}
+                  onOpenSeat={onOpenRoomSeat}
+                  onCancelTurn={onCancelRoomTurn}
+                  onMention={onMentionRoomParticipant}
+                />
+              )}
               {discussionAllowed && <SessionDiscussions parentId={session.id} onOpen={openDiscussion} />}
               {onOpenSession && <SessionCalls calls={calledSessions} callerId={callerId} onOpen={onOpenSession} onOpenCall={onOpenCall} />}
               {memberRuns.length > 0 && <SessionMemberRuns runs={memberRuns} onOpen={onOpenSession} onInspect={onInspectMemberRun} />}
@@ -270,6 +299,6 @@ export function useNativeSessionHeader({ renderHeader, session, native, backendC
         { id: 'automation', icon: <IconBookmarkPlus />, label: t`存为自动化…`, disabled: serverOffline, onSelect: () => setDialog('automation') },
       ]),
     ],
-  }), [assistant, working, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, onOpenCall, discussionAllowed, native.status.profilePending, session.configPending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, composerFullscreen, returnAction, native.context, modelFallback, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, t]);
+  }), [assistant, working, openDiscussion, runningSubagents, activeMemberRuns, memberRuns, calledSessions, callerId, hasActiveCalls, onOpenSession, onOpenCall, discussionAllowed, native.status.profilePending, session.configPending, restartingBackend, restartBackend, renderHeader, imageSource, fileAccess, renderer, native.subagents, native.jobs, activityControls, backgroundActivities, changeView, subagentOpen, subagentSplit, composerFullscreen, returnAction, native.context, modelFallback, approval, backendCapabilities?.permissions, native.status.activity?.background, infoNotice, subagentBriefs, onOpenPath, onOpenOutputDiff, onOpenFollowDiff, showHeaderOutputPill, session.projectId, headerStatus, tabbedAlert, connectingLong, connectionNotice, serverOffline, serverAvailability.label, serverAvailability.retry, supportsTerminal, view, archived, session.handedOffTo, runtimeControl, runtimeActionsEnabled, runRuntimeAction, runtimeProgressShown, runtimeActionPending, reopen, reopenDisabled, held, repairingNativeModel, pickerBlocked, native.retryConnection, drawer, terminalLive, live, starting, sendingInitial, native.statusKnown, mobileViewport, session.id, switcher, placement, viewsKey, offered, alertsKey, roomParticipants, roomTurns, roomGuestState, waitingRoomTurn, onOpenRoomSeat, onCancelRoomTurn, onMentionRoomParticipant, onAddRoomParticipant, t]);
   return { header, terminalActions };
 }

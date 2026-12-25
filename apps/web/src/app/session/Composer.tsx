@@ -296,6 +296,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     textareaRef,
     restoreDraft: props.restoreDraft,
     onRestoreDraftConsumed: props.onRestoreDraftConsumed,
+    onOpenMention: () => insertMention(),
     quote: props.quote,
     onQuoteConsumed: props.onQuoteConsumed,
     onDraftChange: props.onDraftChange,

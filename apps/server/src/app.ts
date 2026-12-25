@@ -929,6 +929,7 @@ export async function createApp(options: AppOptions = {}) {
     agents:async()=>(await nativeBackends.catalog.listBackends({installation:'cached',staleOk:true})).filter(entry=>entry.backendId!==chatAdapter.id),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
     cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
+    interruptRun:(sessionId,runId)=>dispatch.interruptRun(sessionId,runId),
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
     log:(message,fields)=>app.log.warn(fields,message),
   });

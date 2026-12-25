@@ -54,7 +54,7 @@ export function registerRoomRoutes(
   app.post<{ Params: { id: string; turnId: string } }>('/api/sessions/:id/room/turns/:turnId/cancel', async request => {
     const session = deps.store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers, session, id => deps.store.getProject(id));
-    return { turn: deps.room.cancelTurn(session.id, request.params.turnId) };
+    return { turn: await deps.room.cancelTurn(session.id, request.params.turnId) };
   });
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/room/stream', async (request, reply) => {

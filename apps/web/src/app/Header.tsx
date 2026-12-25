@@ -65,6 +65,8 @@ export interface HeaderSlots {
   modelFallback?: NativeModelFallback;
   /** The permission mode as the backend names it; the raw mode id when it has no name. */
   approval?: string;
+  /** Guest room participants shown right after the main Agent icon in single-pane desktop headers. */
+  participants?: ReactNode;
   /** Undefined falls back to Session.state; null explicitly reports no foreground status. */
   status?: ReactNode;
   /** Returns to the previous visit or parent session (`call` / `fork` / `handoff` / `assistant`). */
@@ -99,6 +101,8 @@ export interface HeaderProps extends HeaderSlots {
   onToggleArchive?: () => void;
   onDelete?: () => void;
   deleteDisabled?: boolean;
+  /** True when the workbench is split into multiple panes; suppresses optional header chrome. */
+  split?: boolean;
   /** A quick chat has no project, agent, directory, branch or permission chrome. */
   quickChat?: boolean;
 }
@@ -117,7 +121,7 @@ function ActionMenuItem({ action, onSelect }: { action: HeaderAction; onSelect: 
   );
 }
 
-export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onToggleListed, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, status, returnAction, menu = [] }: HeaderProps) {
+export function Header({ project, originProject, session, sidebarCollapsed, onExpandSidebar, onOpenMobileSidebar, panelTab, panelOffered = true, onTogglePanel, terminalOpen, onToggleTerminal, infoOpen, onInfoOpenChange, onRename, onEditTags, onTogglePin, onToggleListed, onOpenMemberConfig, onToggleArchive, onDelete, deleteDisabled, split = false, quickChat = false, center, info, alerts, alertsKey, infoBadge = false, views, usage, modelFallback, approval, participants, status, returnAction, menu = [] }: HeaderProps) {
   const { t } = useLingui();
   const panelPlacement = useContext(PanelPlacementContext);
   const infoHint = useShortcutHint('sessionInfo');
@@ -384,6 +388,7 @@ export function Header({ project, originProject, session, sidebarCollapsed, onEx
                 <AgentLogo backend={sessionBackend(session)} size={14} />
               </span>
             </Tip>}
+            {!quickChat && !split && participants}
             {/* Running is a spinner alone, its word in the tooltip; anything else keeps its label. */}
             {state && status === undefined && (state.tone === 'accent'
               ? <Tip label={state.label}><span className="flex shrink-0" role="status" aria-label={state.label}><Spinner className="size-3 text-fg-3" /></span></Tip>
