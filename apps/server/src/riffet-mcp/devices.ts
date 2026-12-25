@@ -50,9 +50,16 @@ export function deviceGroupIds(session: Pick<Session, 'toolGroups'>): string[] {
   return (session.toolGroups ?? []).filter(group => group.startsWith('device:')).map(group => group.slice('device:'.length));
 }
 
+const REALTIME_CANVAS_PLUGIN_ID = 'riffet.mobile.realtime-canvas';
+const REALTIME_CANVAS_EPHEMERAL_OPS = new Set(['summary', 'intent', 'status']);
+
 /** High-frequency live-stream plugin calls never persist to SQLite or replay after a restart. */
-function isEphemeralCall(capability: DeviceCapability, args: Record<string, unknown>): boolean {
-  return capability === 'plugin.call' && args.pluginId === 'riffet.mobile.virtual-screen';
+export function isEphemeralCall(capability: DeviceCapability, args: Record<string, unknown>): boolean {
+  if (capability !== 'plugin.call') return false;
+  if (args.pluginId === 'riffet.mobile.virtual-screen') return true;
+  return args.pluginId === REALTIME_CANVAS_PLUGIN_ID
+    && typeof args.op === 'string'
+    && REALTIME_CANVAS_EPHEMERAL_OPS.has(args.op);
 }
 
 const SCREEN_AGENT = 'riffet.mobile.screen-agent';

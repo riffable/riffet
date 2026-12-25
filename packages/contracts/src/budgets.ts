@@ -61,6 +61,36 @@ export const VIRTUAL_SCREEN_BUDGET = {
   wsMaxMessageBytes: 8 * MIB,
 } as const;
 
+/** Realtime canvas mode (`:plugins:realtime-canvas` & `riffet-mcp/realtime-canvas.ts`): L0 frame, touch and L1 intent ceilings. */
+export const REALTIME_CANVAS_BUDGET = {
+  /** Default RFR1 frame dimensions for on-device L0 perception. */
+  defaultFrameWidth: 480,
+  defaultFrameHeight: 270,
+  /** Maximum frame dimensions accepted on `device_realtime_start`. */
+  maxFrameWidth: 1_280,
+  maxFrameHeight: 720,
+  /** Maximum L0 frame / tick rate (Hz). */
+  maxFps: 60,
+  /** Default and ceiling multi-touch watchdog lease (ms). */
+  defaultLeaseMs: 500,
+  maxLeaseMs: 2_000,
+  /** Default and bounds for L0↔L1 heartbeat interval (ms). */
+  defaultHeartbeatMs: 2_000,
+  minHeartbeatMs: 500,
+  maxHeartbeatMs: 15_000,
+  /** Maximum concurrent multi-touch pointer slots. */
+  maxSlots: 10,
+  /** Maximum serialized byte size of one `L0StateSummary v1` JSON payload (never carries raw frames). */
+  maxSummaryBytes: 8 * KIB,
+  /** Maximum serialized byte size of one `L1TacticalIntent v1` JSON payload. */
+  maxIntentBytes: 4 * KIB,
+  /** Minimum and maximum TTL (ms) for an L1 tactical intent before safe fallback. */
+  minIntentTtlMs: 1_500,
+  maxIntentTtlMs: 15_000,
+  /** Maximum acceptable `currentSeq - basedOnSeq` lag before rejecting a stale intent. */
+  maxIntentSeqLag: 3,
+} as const;
+
 /** Web in-memory hot session runtime pool: keeps recent conversations warm across switches without starving HTTP/1.1 connection slots. */
 export const SESSION_RUNTIME_POOL = {
   maxEntries: 6,

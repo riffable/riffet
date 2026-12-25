@@ -26,6 +26,7 @@ import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.DeviceEventEnvelope
 import riffet.mobile.plugin.notifications.NotificationsPlugin
+import riffet.mobile.plugin.realtimecanvas.RealtimeCanvasPlugin
 import riffet.mobile.plugin.reflex.ReflexPlugin
 import riffet.mobile.plugin.screenagent.ScreenAgentPlugin
 import kotlinx.serialization.json.buildJsonObject
@@ -57,17 +58,27 @@ internal object MobilePluginManager {
         "stream_start", "stream_stop", "list_apps",
     )
 
+    // summary/intent/status run on a 1.5-3s cadence during active gameplay; skip full
+    // capabilities refresh storms while preserving refreshes for start/stop lifecycle transitions.
+    private val HIGH_FREQ_REALTIME_CANVAS_OPS = setOf(
+        RealtimeCanvasPlugin.OP_SUMMARY,
+        RealtimeCanvasPlugin.OP_INTENT,
+        RealtimeCanvasPlugin.OP_STATUS,
+    )
+
     private lateinit var appContext: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lifecycleLock = Mutex()
 
     val screenAgentPlugin = ScreenAgentPlugin()
+    val realtimeCanvasPlugin = RealtimeCanvasPlugin()
     val reflexPlugin = ReflexPlugin()
     val notificationsPlugin = NotificationsPlugin()
     val virtualScreenPlugin = VirtualScreenPlugin()
 
     private val plugins: List<MobilePlugin> = listOf(
         screenAgentPlugin,
+        realtimeCanvasPlugin,
         reflexPlugin,
         notificationsPlugin,
         virtualScreenPlugin,
@@ -146,6 +157,7 @@ internal object MobilePluginManager {
         if (!initialized || pluginId !in byId) return
         prefs().edit().putBoolean("enabled.$pluginId", enabled).apply()
         if (!enabled && pluginId == ScreenAgentPlugin.PLUGIN_ID) screenAgentPlugin.revoke()
+        if (!enabled && pluginId == RealtimeCanvasPlugin.PLUGIN_ID) realtimeCanvasPlugin.revoke()
         refreshStatuses()
         scope.launch {
             syncLocked()
@@ -175,7 +187,9 @@ internal object MobilePluginManager {
             }
             val shouldBeActive = runtimeReady && isEnabled(id)
             // A rapid off/on can revoke the activation before either lifecycle job runs.
-            if (shouldBeActive && (id !in active || plugin is ScreenAgentPlugin && !plugin.isActive)) {
+            val revokedLive = (plugin is ScreenAgentPlugin && !plugin.isActive) ||
+                (plugin is RealtimeCanvasPlugin && !plugin.isActive)
+            if (shouldBeActive && (id !in active || revokedLive)) {
                 runCatching {
                     val host = AndroidMobilePluginHost(
                         context = appContext,
@@ -316,8 +330,9 @@ internal object MobilePluginManager {
 
         return when (val result = plugin.onRemoteCall(ctx)) {
             is PluginCallResult.Ok -> {
-                val highFreqVirtualScreen = pluginId == VirtualScreenPlugin.PLUGIN_ID && op in HIGH_FREQ_VIRTUAL_SCREEN_OPS
-                if (!highFreqVirtualScreen) {
+                val highFreqOp = (pluginId == VirtualScreenPlugin.PLUGIN_ID && op in HIGH_FREQ_VIRTUAL_SCREEN_OPS) ||
+                    (pluginId == RealtimeCanvasPlugin.PLUGIN_ID && op in HIGH_FREQ_REALTIME_CANVAS_OPS)
+                if (!highFreqOp) {
                     refreshStatuses()
                     RiffetDevice.platform.refresh()
                 }

@@ -33,6 +33,7 @@ class ScreenArbiter {
         var activeOwner: String? = null
         var activePriority: LeasePriority? = null
         var allowObstacleClear: Boolean = false
+        var persistentLease: Boolean = false
         val interventions = mutableListOf<String>()
     }
 
@@ -135,9 +136,53 @@ class ScreenArbiter {
         return value
     }
 
+    /**
+     * Non-blocking acquisition of a persistent exclusive lease across multiple remote calls (e.g.
+     * `realtime-canvas` holding the main display mutually exclusively with audit mode).
+     * Returns `false` immediately if any exclusive controller or reflex slot currently holds [displayId].
+     */
+    suspend fun tryAcquireLease(
+        ownerId: String,
+        displayId: Int = 0,
+        priority: LeasePriority = LeasePriority.FOREGROUND_EXCLUSIVE,
+        allowObstacleClear: Boolean = false,
+    ): Boolean {
+        val d = display(displayId)
+        if (!d.exclusiveMutex.tryLock()) return false
+        d.stateMutex.withLock {
+            d.activeOwner = ownerId
+            d.activePriority = priority
+            d.allowObstacleClear = allowObstacleClear
+            d.persistentLease = true
+            d.interventions.clear()
+        }
+        return true
+    }
+
+    /** Releases a persistent lease previously acquired by [ownerId] via [tryAcquireLease]. */
+    suspend fun releaseLease(ownerId: String, displayId: Int = 0): Boolean {
+        val d = display(displayId)
+        val shouldUnlock = d.stateMutex.withLock {
+            if (!d.persistentLease || d.activeOwner != ownerId) return@withLock false
+            d.activeOwner = null
+            d.activePriority = null
+            d.allowObstacleClear = false
+            d.persistentLease = false
+            d.interventions.clear()
+            true
+        }
+        if (shouldUnlock) {
+            d.exclusiveMutex.unlock()
+        }
+        return shouldUnlock
+    }
+
     /** Snapshot of who currently owns [displayId], for diagnostics and tests. */
     suspend fun currentOwner(displayId: Int = 0): Pair<String?, LeasePriority?> {
         val d = display(displayId)
         return d.stateMutex.withLock { d.activeOwner to d.activePriority }
     }
+
+    /** Convenience owner-id snapshot for [displayId], or `null` when idle. */
+    suspend fun activeOwner(displayId: Int = 0): String? = currentOwner(displayId).first
 }
