@@ -21,7 +21,7 @@ Android 应用壳：进程与前台服务、通知、系统入口、无障碍与
 ## 不变量
 
 - 会话仓库与列表轮询归 `RiffetHost` 持有，页面销毁不关闭；前台服务（`src/main/kotlin/riffet/android/RiffetHost.kt#syncKeepAlive`）在三种情况下保留：有回合进行、Agent 可能调用这台设备、App 在前台且会话流打开；三者都不成立后再留 `STOP_GRACE_MILLIS`（15 秒）让回合结束的通知读完回复。
-- 设备能力只在授权且本人确认后执行；无障碍仅处理这类动作。`RiffetImeService` 仅作输入回退，无界面且拒密码框，仅认 `TypeToken`，临时切入必恢复原输入法。
+- 设备能力只在服务端授权且本人确认之后执行；无障碍服务只处理这类动作，不读取其他内容。
 - 不依赖 FCM 等公网推送中继，通知来自应用自己观察到的变化。
 - 用户可见文字走 `res`，中英文同步。
 - `RiffetActivity` 只有一个实例（`singleTask`）：导航和返回分发归进程（`RiffetHost`）持有，第二个实例会为同一页再注册一个返回目标，系统返回交给看不见的那个窗口。新的启动入口经 `onNewIntent` 进来。

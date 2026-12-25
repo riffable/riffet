@@ -6,12 +6,6 @@ import { AppError } from '../errors.js';
 import type { WorkspaceService } from '../workspace/index.js';
 import type { DeviceChannel, StoredDeviceCall } from './devices.js';
 import { SCREEN_TOOLS, stoppedLine } from './screen.js';
-import {
-  canonicalStepSignature,
-  fingerprintObservation,
-  guardKey,
-  type ScreenTaskGuard,
-} from './screen-task-guard.js';
 import { extractSomBoxes, overlaySomOnFile, type SomBox } from './som-overlay.js';
 import { DEFAULT_WAIT, errorResult, stringArg, type DeviceTool, type McpToolResult } from './tool-catalog.js';
 
@@ -21,24 +15,7 @@ import { DEFAULT_WAIT, errorResult, stringArg, type DeviceTool, type McpToolResu
  * the files the device sent back.
  */
 
-export interface DeviceCallDeps { auth: Auth; devices: DeviceChannel; workspace: WorkspaceService; screenGuard?: ScreenTaskGuard }
-
-const READ_ONLY_ACT_ACTIONS = new Set(['wait_stable', 'wait_for', 'wait_change']);
-
-function isMutatingScreenCall(name: string, args: Record<string, unknown>): boolean {
-  if (name === 'device_launch_app') return args.list !== true;
-  if (name !== 'device_act') return false;
-  const steps = Array.isArray(args.steps) ? args.steps as Array<Record<string, unknown>> : [];
-  if (!steps.length) return false;
-  return steps.some(step => typeof step?.action !== 'string' || !READ_ONLY_ACT_ACTIONS.has(step.action));
-}
-
-function stoppedStepCode(result: Record<string, unknown>): string | undefined {
-  if (typeof result.stoppedAt !== 'number') return undefined;
-  const steps = Array.isArray(result.steps) ? result.steps as Array<Record<string, unknown>> : [];
-  const failed = steps[result.stoppedAt] ?? steps.findLast(item => item?.ok === false);
-  return typeof failed?.code === 'string' && failed.code ? failed.code : undefined;
-}
+export interface DeviceCallDeps { auth: Auth; devices: DeviceChannel; workspace: WorkspaceService }
 
 /** The image block an agent sees of a photo; the full file stays at its path. */
 const PREVIEW_EDGE = 1024, PREVIEW_FALLBACK_BYTES = 1024 * 1024;
@@ -61,50 +38,12 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
   }
   const capability = tool.name === 'device_act' && typeof args.snapshotId === 'string' ? 'screen.act.conditional' : tool.capability;
   if (capability !== tool.capability && !(device.capabilities ?? []).includes(capability)) return errorResult('DEVICE_CAPABILITY_MISSING', `${device.name} does not offer ${capability} right now`);
-  const guard = deps.screenGuard;
-  const key = guard ? guardKey(session.id, deviceId) : undefined;
-  const isWrite = Boolean(guard && isMutatingScreenCall(tool.name, args));
-  const preFp = isWrite && key ? guard!.currentFingerprint(key) : undefined;
-  const stepSig = isWrite ? canonicalStepSignature(tool.name, args) : undefined;
-  if (isWrite && key && stepSig) {
-    const decision = guard!.beforeWrite(key, preFp, stepSig);
-    if (!decision.ok) return errorResult(decision.code, decision.message);
-  }
   const call = await deps.devices.call({ sessionId: session.id, deviceId, capability, args, timeoutMs: timeout * 1000, ...(signal ? { signal } : {}) });
   if (tool.audit) deps.devices.audit.record(tool.audit, call);
   const screen = SCREEN_TOOLS.includes(tool);
   // annotateRefs is server-only: screen.ts validates it but never forwards it to the device.
   const somRequested = tool.name === 'device_observe' && input.annotateRefs === true && input.includeScreenshot === true;
   const outcome = call.receipt?.outcome;
-  if (guard && key) {
-    if (tool.name === 'device_observe' && outcome?.ok) {
-      const snap = typeof outcome.result.snapshotId === 'string' ? outcome.result.snapshotId : undefined;
-      guard.recordObserve(key, snap, fingerprintObservation(outcome.result));
-    } else if (isWrite && stepSig) {
-      const errCode = !outcome ? call.error?.code : (!outcome.ok ? outcome.code : stoppedStepCode(outcome.result));
-      const isUnknown = errCode === 'DEVICE_RESULT_UNKNOWN' || errCode === 'DEVICE_TIMEOUT';
-      const hasPostObs = Boolean(
-        outcome?.ok &&
-        outcome.result.observation &&
-        typeof outcome.result.observation === 'object' &&
-        !Array.isArray(outcome.result.observation),
-      );
-      if (isUnknown) {
-        guard.recordWriteOutcome(key, preFp, stepSig, 'unknown');
-      } else if (!outcome || !outcome.ok) {
-        guard.recordWriteOutcome(key, preFp, stepSig, 'rejected');
-      } else if (typeof outcome.result.stoppedAt === 'number') {
-        guard.recordWriteOutcome(key, preFp, stepSig, outcome.result.stoppedAt > 0 ? 'applied' : 'rejected', hasPostObs);
-      } else {
-        guard.recordWriteOutcome(key, preFp, stepSig, 'applied', hasPostObs);
-      }
-      if (!isUnknown && hasPostObs && outcome?.ok) {
-        const obs = outcome.result.observation as Record<string, unknown>;
-        const snap = typeof obs.snapshotId === 'string' ? obs.snapshotId : (typeof outcome.result.snapshotId === 'string' ? outcome.result.snapshotId : undefined);
-        guard.recordObserve(key, snap, fingerprintObservation(obs));
-      }
-    }
-  }
   const som = somRequested && outcome?.ok ? { boxes: extractSomBoxes(outcome.result) } : undefined;
   const result = await deviceResult(deps.workspace, call, device.name, screen, tool.render, som);
   // A batch that stopped at a failing step answered, but did not do what was asked.
@@ -139,7 +78,7 @@ function compactWindow(win: unknown): unknown {
   return Buffer.byteLength(JSON.stringify(table)) < Buffer.byteLength(JSON.stringify(win)) ? table : win;
 }
 
-export function compactScreenPayload(result: Record<string, unknown>): Record<string, unknown> {
+function compactScreenPayload(result: Record<string, unknown>): Record<string, unknown> {
   let out = result;
   if (Array.isArray(result.windows)) {
     out = { ...out, windows: result.windows.map(compactWindow) };

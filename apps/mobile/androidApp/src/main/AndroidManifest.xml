@@ -537,22 +537,6 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service" />
         </service>
-        <!--
-          Minimal privacy-safe IME fallback for CJK/Unicode and custom-widget text entry: zero UI,
-          zero keylogging, rejects password fields, and only accepts ScreenActionGate.TypeToken.
-        -->
-        <service
-            android:name=".RiffetImeService"
-            android:exported="true"
-            android:label="@string/ime_name"
-            android:permission="android.permission.BIND_INPUT_METHOD">
-            <intent-filter>
-                <action android:name="android.view.InputMethod" />
-            </intent-filter>
-            <meta-data
-                android:name="android.view.im"
-                android:resource="@xml/riffet_ime" />
-        </service>
         <!-- Optional notification listener for `:plugins:notifications` (read, OTP extraction, background RemoteInput replies). -->
         <service
             android:name=".RiffetNotificationListenerService"

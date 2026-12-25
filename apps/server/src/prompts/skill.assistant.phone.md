@@ -25,10 +25,9 @@ Call `list_devices` to see devices available to this conversation, whether they 
 | Have the user take or pick a photo | `device_take_photo` (requires user action on the phone; waits 1–2 minutes) |
 | Open a web page or app link | `device_open_url` |
 | Set an alarm in the clock app | `device_set_alarm` (uses the phone's local time) |
-| Multi-step phone tasks (>2 steps) | `device_run_task` (delegates UI navigation to a bounded sub-loop and returns a compact summary; falls back to direct `device_observe`/`device_act` if unavailable) |
-| Direct screen inspection, taps, typing, apps (1–2 steps or fallback) | `device_observe`, `device_act`, `device_launch_app`, `device_list_apps` |
+| Inspect screen, tap, type, open apps | `device_observe`, `device_act`, `device_launch_app`, `device_list_apps` |
 
-Prefer `device_run_task` for multi-step phone flows (>2 steps) so intermediate UI trees stay out of the main conversation. If `device_run_task` returns `TOOL_NOT_AVAILABLE`, or for simple 1–2 step reads/actions, call `device_help` and use `device_observe` / `device_act` directly.
+Before controlling the screen, call `device_help` to get the rules for that device and follow them.
 
 ## Boundaries
 

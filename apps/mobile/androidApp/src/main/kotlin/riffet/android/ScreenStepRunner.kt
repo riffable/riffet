@@ -442,19 +442,9 @@ private suspend fun ScreenActionGate.type(
     }
     currentCoroutineContext().ensureActive()
     if (step.action == "type_when") progress?.inputRevision = service.screenRevision.value
-    val isPasswordField = node.isPassword || isPasswordInputType(node.inputType)
-    val targetPackage = node.packageName?.toString() ?: before.foreground
-    var written = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
-    if (!written && !isPasswordField) {
-        currentCoroutineContext().ensureActive()
-        written = RiffetImeControl.withAuthorizedIme(context) { it.commitAuthorizedText(mintTypeToken(targetPackage), text) }
-    }
-    if (!written && !step.conditional && !isPasswordField) {
-        currentCoroutineContext().ensureActive()
-        written = pasteWithRestore(context, node, text)
-    }
+    val set = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
     val submittedAt = if (step.conditional) SystemClock.uptimeMillis() else null
-    if (!written) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The field did not accept text"), false, null)
+    if (!set && (step.conditional || node.isPassword || !pasteWithRestore(context, node, text))) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The field did not accept text"), false, null)
     progress?.inputInFlight = true
     val matched = step.conditional && node.refresh() && !node.isPassword && !node.isShowingHintText &&
         node.text?.toString() == text
@@ -481,10 +471,8 @@ private suspend fun ScreenActionGate.type(
         if (gate.asked) backTo(service, refs, before.foreground)
         node.refresh()
         currentCoroutineContext().ensureActive()
-        val enter = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) ||
-            (!node.isPassword && !isPasswordInputType(node.inputType) &&
-                RiffetImeControl.withAuthorizedIme(context) { it.submitAuthorized(mintTypeToken(node.packageName?.toString() ?: before.foreground)) })
+        val enter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
         if (!enter) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "The field has no enter action here; tap the send button instead", category = category), false, null)
     }
     return settled(service, refs, step, before, submittedAt) {

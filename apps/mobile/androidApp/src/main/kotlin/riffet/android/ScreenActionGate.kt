@@ -32,7 +32,6 @@ import riffet.shared.ScreenRefs
 import riffet.shared.createAppPreferences
 import riffet.shared.screenObservationKey
 import java.time.Instant
-import java.util.concurrent.atomic.AtomicBoolean
 
 internal const val GATE_MAX_SESSIONS = 8
 internal const val GATE_MAX_STEPS = 20
@@ -50,7 +49,6 @@ internal const val GATE_READBACK_MILLIS = 150L
 internal const val GATE_RETURN_MILLIS = 3000L
 internal const val GATE_LAUNCH_MILLIS = 5000L
 internal const val GATE_TYPED_MEMORY_MILLIS = 10 * 60_000L
-internal const val GATE_TYPE_TOKEN_TTL_MILLIS = 5000L
 
 /**
  * ActionGate (docs/DEVICES.md §5): the only way a call reaches the screen. Every step goes guard →
@@ -72,53 +70,6 @@ internal class ScreenActionGate(private val rawContext: Context) {
 
     /** The last text typed and where: what a later tap on 发送 sends. */
     internal var lastTyped: Triple<String?, String, Long>? = null
-
-    /**
-     * Single-use, short-lived authorization token allowing [RiffetImeService] to commit text or
-     * submit an editor action. Minted only by [ScreenActionGate] while holding [lock] and when
-     * [DeviceStop] is inactive, and invalidated immediately on [DeviceStop.stop], expiry, or use.
-     */
-    internal class TypeToken internal constructor(
-        private val issuedAtMs: Long,
-        val targetPackage: String? = null,
-        private val ttlMs: Long = GATE_TYPE_TOKEN_TTL_MILLIS,
-        private val clockMs: () -> Long = { System.currentTimeMillis() },
-    ) {
-        private val revoked = AtomicBoolean(false)
-
-        fun matchesEditor(editorPackage: String?): Boolean =
-            targetPackage != null && editorPackage == targetPackage
-
-        fun isValid(): Boolean {
-            if (revoked.get()) return false
-            val now = clockMs()
-            if (DeviceStop.active(now)) return false
-            return now >= issuedAtMs && now - issuedAtMs <= ttlMs
-        }
-
-        fun revoke() {
-            revoked.set(true)
-        }
-
-        internal fun consume(): Boolean {
-            val now = clockMs()
-            if (DeviceStop.active(now) || now < issuedAtMs || now - issuedAtMs > ttlMs) return false
-            return revoked.compareAndSet(false, true)
-        }
-    }
-
-    internal fun mintTypeToken(
-        targetPackage: String?,
-        ttlMs: Long = GATE_TYPE_TOKEN_TTL_MILLIS,
-        clockMs: () -> Long = { System.currentTimeMillis() },
-    ): TypeToken {
-        check(lock.isLocked) { "TypeToken must be minted while holding ScreenActionGate.lock" }
-        val now = clockMs()
-        if (DeviceStop.active(now)) {
-            throw ConditionFailure(DeviceErrorCode.STOPPED, "The owner stopped control")
-        }
-        return TypeToken(issuedAtMs = now, targetPackage = targetPackage, ttlMs = ttlMs, clockMs = clockMs)
-    }
 
     fun capabilities(): List<String> = if (AccessibilityControl.reachable(context)) DeviceCapability.T1 else emptyList()
 
