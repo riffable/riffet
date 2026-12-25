@@ -399,12 +399,13 @@ describe('screen tools (T1)', () => {
         sent(data as Call);
       });
       expect(reconnectedCalls).toEqual([]);
+      const revokeAct = () => booted.mcp(phone.id).rpc('tools/call', { name: 'device_act', arguments: CONDITIONAL_BATCH });
       for (const [report, code] of [
         [{ ...CONDITIONAL, allowControl: false }, 'DEVICE_NOT_ALLOWED'],
         [ANDROID, 'DEVICE_CAPABILITY_MISSING'],
       ] as const) {
         const next = nextCall();
-        const running = act();
+        const running = revokeAct();
         await next;
         booted.devices.report(phone.id, report);
         expect((await running).content[0].text).toMatch(new RegExp(`^${code}`));

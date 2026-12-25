@@ -32,7 +32,7 @@ import { Auth, FILE_SITE_ROUTE, apiRoutePath, isApiRequest, proxiedRequest } fro
 import { AppError } from './errors.js';
 import { executionOfLifecycle, lifecycleOf } from './store/run-lifecycle.js';
 import { ACTIVE_SESSION_STATES } from './store/shared.js';
-import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, linkOrigin, runStateIs, startAppMaintenance } from './app-wiring.js';
+import { createActiveWorkbenchRunResolver, createControlCapabilityTracker, createCouncilService, createNativeInputReader, createPluginAgentHostFactory, createRequestAccessHelpers, createScreenTaskDecider, linkOrigin, runStateIs, startAppMaintenance } from './app-wiring.js';
 import { clearAuxiliaryAuthCache, completeForPlugin, pluginModelTargets, resolveAuxiliaryModel, streamForPlugin, type GatewayProfiles } from './auxiliary/models.js';
 import { AuxiliaryStats } from './stats/auxiliary.js';
 import { PlanFileWriter } from './native/plan-files.js';
@@ -239,6 +239,8 @@ export interface AppOptions { stateDir?:string; cliPath?:string; host?:string; t
   push?:{transport?:ApnsTransport;retryDelaysMs?:number[];timing?:PushTiming};
   /** Replaces the built-in IM providers (docs/design/channels.md); tests only. */
   channelProviders?:ChannelProvider[];
+  /** Replaces the auxiliary model callback behind `device_run_task`; tests only. */
+  screenTaskDecide?:import('./riffet-mcp/screen-task-runner.js').ScreenTaskDecider;
   /** Told as start-up enters each phase, so the served daemon can log where a slow start is. */
   onStartupPhase?:(phase:StartupPhase)=>void; }
 export async function createApp(options: AppOptions = {}) {
@@ -465,7 +467,8 @@ export async function createApp(options: AppOptions = {}) {
     if(info.allowControl!==true) mediaHub.teardownDevice(deviceId);
     return info;
   };
-  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,codeHosting:()=>codeHostingToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:member=>settings.getSettings().workItems?.[member?'memberComposerSessions':'composerSessions']===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
+  const screenTaskDecider=options.screenTaskDecide??createScreenTaskDecider({settings,gatewayProfiles:backendId=>nativeBackends.catalog.gatewayProfiles(backendId),record:recordAuxiliaryCall});
+  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,codeHosting:()=>codeHostingToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:member=>settings.getSettings().workItems?.[member?'memberComposerSessions':'composerSessions']===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery,get screenTaskDecide(){return options.screenTaskDecide??((settings.getSettings().auxiliaryModels?.default||settings.getSettings().auxiliaryModels?.chat)?screenTaskDecider:undefined);}});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral,muxLimits:resourcePolicy.mux,shellSettings:()=>settings.getSettings().terminal,
     behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},

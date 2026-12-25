@@ -20,7 +20,9 @@ import { workbenchAppearanceTools, type WorkbenchAppearance } from './workbench-
 import { deviceGroupIds, type DeviceChannel } from './devices.js';
 import type { NoticeLog } from './notices.js';
 import { isWindowDevice, WINDOW_TOOLS } from './window.js';
-import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHelp } from './screen.js';
+import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_RUN_TASK_TOOL, SCREEN_TOOLS, screenHelp, screenRunTaskTool } from './screen.js';
+import { ScreenTaskGuard } from './screen-task-guard.js';
+import { runScreenTask, type ScreenTaskDecider } from './screen-task-runner.js';
 import { isPluginCallDevice, PLUGIN_CALL_TOOLS } from './plugin-call.js';
 import { T2Bridge } from './t2-bridge.js';
 import { callT2Tool, T2_TOOL_NAMES, t2ToolDefinitions } from './t2-tools.js';
@@ -102,7 +104,9 @@ export interface RiffetMcpDeps {
   /** Whether a session runs the direct model-chat runner, which gets no Riffet MCP server. */
   isModelChat: (backendId: NativeBackendId | undefined) => boolean;
   /** Async remote-job completion delivery (SSE watchers, foreground leases). */
-  remoteDelivery?: RemoteJobDelivery }
+  remoteDelivery?: RemoteJobDelivery;
+  /** Lightweight auxiliary model callback powering `device_run_task`. */
+  screenTaskDecide?: ScreenTaskDecider }
 
 /** Read-only snapshot of every tool group Riffet MCP can expose, for inspection in Extensions. */
 export interface RiffetMcpCatalogSnapshot {
@@ -133,6 +137,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   private readonly drafts = new Map<string, string>();
   private catalog?: CapabilityCatalog;
   private t2?: T2Bridge;
+  private readonly screenGuard = new ScreenTaskGuard();
   constructor(private readonly deps: RiffetMcpDeps) {}
 
   /** One T2 bridge for this server, lazily built so sessions without Android phones pay nothing. */
@@ -143,7 +148,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
 
   registerCapabilities(catalog: CapabilityCatalog): void {
     const reserved = new Set([...CORE_NAMES, ...TASK_NAMES, ...TERMINAL_NAMES, ...this.deps.assistant?.()?.tools.keys() ?? [],
-      ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name,
+      ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name, SCREEN_RUN_TASK_TOOL.name,
       ...PLUGIN_CALL_TOOLS.map(tool => tool.name), ...T2_TOOL_NAMES]);
     for (const name of catalog.commands.keys()) {
       if (reserved.has(name)) throw new Error(`Duplicate Riffet tool: ${name}`);
@@ -189,7 +194,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       task: TASK_TOOLS,
       remote: REMOTE_CATALOG,
       device: [...DEVICE_TOOLS.map(deviceDef), deviceAppearanceTool],
-      screen: [...SCREEN_TOOLS.map(deviceDef), SCREEN_HELP_TOOL],
+      screen: [...SCREEN_TOOLS.map(deviceDef), SCREEN_HELP_TOOL, SCREEN_RUN_TASK_TOOL],
       window: WINDOW_TOOLS.map(deviceDef),
       pluginCall: PLUGIN_CALL_TOOLS.map(deviceDef),
       virtual: t2ToolDefinitions([], {}),
@@ -459,7 +464,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return [
       ...core, ...DEVICE_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)),
       ...(windows ? WINDOW_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
-      ...(screen ? [...SCREEN_TOOLS.map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL] : []),
+      ...(screen ? [...SCREEN_TOOLS.map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL, screenRunTaskTool(devices, names)] : []),
       ...(pluginCalls ? PLUGIN_CALL_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
       ...(virtual ? t2ToolDefinitions(devices, names) : []),
     ];
@@ -752,14 +757,15 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
     }
     // A group removed from the conversation stops working at once, even in a CLI launched with it.
-    const available = screenTool || raw.name === SCREEN_HELP_TOOL.name ? this.screenTools(session)
+    const available = screenTool || raw.name === SCREEN_HELP_TOOL.name || raw.name === SCREEN_RUN_TASK_TOOL.name ? this.screenTools(session)
       : windowTool ? this.windowTools(session)
       : pluginCallTool ? this.pluginCallTools(session)
       : deviceTool ? this.devicesOf(session).length > 0 : Boolean(tool);
     if (!available) return errorResult('TOOL_NOT_AVAILABLE', `${String(raw.name)} is not available in this conversation`);
     try {
       if (raw.name === SCREEN_HELP_TOOL.name) return { content: [{ type: 'text', text: screenHelp(args) }] };
-      return deviceTool ? await callDeviceTool(this.deps, session, this.devicesOf(session), deviceTool, args, signal) : await this.call(session, tool!.name, args);
+      if (raw.name === SCREEN_RUN_TASK_TOOL.name) return await runScreenTask({ ...this.deps, screenGuard: this.screenGuard }, session, this.devicesOf(session), args, signal);
+      return deviceTool ? await callDeviceTool({ ...this.deps, screenGuard: this.screenGuard }, session, this.devicesOf(session), deviceTool, args, signal) : await this.call(session, tool!.name, args);
     }
     catch (error) {
       if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);

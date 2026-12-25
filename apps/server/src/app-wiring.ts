@@ -11,6 +11,10 @@ import { secureTransport, trustedNetworks } from './access/transport.js';
 import type { AgentTeamService } from './assistant/team.js';
 import { isPrivateMemberInteractiveSession } from './session-audience.js';
 import type { Auth, AuthContext } from './auth.js';
+import { complete, GatewayHttpError, type CompletionMetrics } from './auxiliary/gateway.js';
+import { auxiliaryEndpoint, type GatewayProfiles } from './auxiliary/models.js';
+import type { AuxiliaryCallRecorder } from './auxiliary/telemetry.js';
+import { SCREEN_TASK_SYSTEM_PROMPT, type ScreenTaskDecider } from './riffet-mcp/screen-task-runner.js';
 import { isNativeBackendId, type NativeBackendRegistry } from './backends/registry.js';
 import type { NativeBackendService } from './backends/service.js';
 import { quickChatProject } from './chat/quick-chat.js';
@@ -596,5 +600,74 @@ export function startAppMaintenance(deps: {
     clearTimeout(maintenance);
     clearTimeout(journalSweep);
     clearInterval(journalSweepEvery);
+  };
+}
+
+const SCREEN_TASK_MAX_OUTPUT_TOKENS = 1_024;
+const SCREEN_TASK_TIMEOUT_MS = 30_000;
+
+/** Auxiliary-gateway decider for `device_run_task` (`RiffetMcpDeps.screenTaskDecide`). */
+export function createScreenTaskDecider(deps: {
+  settings: SettingsService;
+  gatewayProfiles: GatewayProfiles;
+  record?: AuxiliaryCallRecorder;
+}): ScreenTaskDecider {
+  return async (prompt, signal) => {
+    const ref = deps.settings.getSettings().auxiliaryModels?.default
+      ?? deps.settings.getSettings().auxiliaryModels?.chat;
+    if (!ref) {
+      throw new AppError('TOOL_NOT_AVAILABLE', 'No auxiliary model is configured for device_run_task; fall back to direct device_observe and device_act.', 409);
+    }
+    const started = Date.now();
+    let endpoint = await auxiliaryEndpoint(ref, deps.gatewayProfiles, signal);
+    let authMs = Math.max(0, Date.now() - started);
+    let metrics: CompletionMetrics | undefined;
+    const emit = (ok: boolean, durationMs: number, errorCode?: string) => {
+      if (!deps.record || signal?.aborted) return;
+      deps.record({
+        kind: 'plugin', preset: 'stream', source: 'live', detail: 'screen-task',
+        backendId: ref.backendId, profileId: ref.profileId, model: ref.model,
+        transport: (endpoint.executeComplete || endpoint.executeStreamChat) ? 'cli-process' : 'http',
+        protocol: endpoint.protocol,
+        ok: metrics?.ok ?? ok, authMs, ttftMs: metrics?.ttftMs ?? null, durationMs: metrics?.durationMs ?? durationMs,
+        inputTokens: metrics?.inputTokens ?? null, outputTokens: metrics?.outputTokens ?? null,
+        reasoningTokens: metrics?.reasoningTokens ?? null, reasoningChars: metrics?.reasoningChars ?? 0,
+        thinkingDetected: metrics?.thinkingDetected ?? false, streaming: metrics?.streaming ?? false,
+        ...(metrics?.errorCode || errorCode ? { errorCode: metrics?.errorCode ?? errorCode } : {}),
+      });
+    };
+    const callComplete = async () => await complete({
+      ...endpoint,
+      system: SCREEN_TASK_SYSTEM_PROMPT,
+      content: prompt,
+      maxOutputTokens: SCREEN_TASK_MAX_OUTPUT_TOKENS,
+      timeoutMs: SCREEN_TASK_TIMEOUT_MS,
+      onMetrics: m => { metrics = m; },
+      ...(signal ? { signal } : {}),
+    });
+    const runAt = Date.now();
+    try {
+      const text = await callComplete();
+      emit(true, Math.max(0, Date.now() - runAt));
+      return text;
+    } catch (error) {
+      if (!signal?.aborted && error instanceof GatewayHttpError && (error.status === 401 || error.status === 403)) {
+        const retryAuth = Date.now();
+        endpoint = await auxiliaryEndpoint(ref, deps.gatewayProfiles, signal, { bypassAuthCache: true });
+        authMs += Math.max(0, Date.now() - retryAuth);
+        metrics = undefined;
+        const retryAt = Date.now();
+        try {
+          const text = await callComplete();
+          emit(true, Math.max(0, Date.now() - retryAt));
+          return text;
+        } catch (retryError) {
+          emit(false, Math.max(0, Date.now() - retryAt), retryError instanceof GatewayHttpError ? `HTTP_${retryError.status}` : 'ERROR');
+          throw retryError;
+        }
+      }
+      emit(false, Math.max(0, Date.now() - runAt), error instanceof GatewayHttpError ? `HTTP_${error.status}` : 'ERROR');
+      throw error;
+    }
   };
 }

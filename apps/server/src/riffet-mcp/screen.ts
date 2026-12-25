@@ -323,6 +323,43 @@ export const SCREEN_HELP_TOOL = {
   inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: HELP_TOPICS, description: 'Omit for all.' } }, additionalProperties: false },
 };
 
+const RUN_TASK_PROPERTIES = {
+  goal: { type: 'string', minLength: 1, maxLength: 2000, description: 'What to accomplish on the phone, in clear self-contained terms.' },
+  entryApp: { type: 'string', maxLength: 255, description: 'Optional app package name or display name to launch first.' },
+  maxRounds: { type: 'integer', minimum: 1, maximum: 25, description: 'Maximum sub-loop decision rounds (default 12, max 25).' },
+  allowScreenshots: { type: 'boolean', description: 'Allow the sub-loop to capture screenshots when the UI tree is insufficient (default false).' },
+};
+
+export const SCREEN_RUN_TASK_TOOL = {
+  name: 'device_run_task',
+  description: 'Run a bounded multi-step UI task on an Android phone inside a dedicated sub-loop and return a compact structured summary without leaking intermediate screen trees into the main conversation. Every step still passes through the device gate and audit log. Falls back to TOOL_NOT_AVAILABLE when no auxiliary model is configured.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      ...RUN_TASK_PROPERTIES,
+      device: { type: 'string', description: 'Target paired device id (optional when only one device is granted).' },
+    },
+    required: ['goal'],
+    additionalProperties: false,
+  },
+};
+
+export function screenRunTaskTool(devices: string[], names: Record<string, string>) {
+  return {
+    name: SCREEN_RUN_TASK_TOOL.name,
+    description: SCREEN_RUN_TASK_TOOL.description,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...RUN_TASK_PROPERTIES,
+        device: { type: 'string', enum: devices, description: `Which device: ${devices.map(id => `${id} (${names[id]})`).join(', ')}.${devices.length === 1 ? ' May be omitted.' : ''}` },
+      },
+      required: ['goal', ...(devices.length > 1 ? ['device'] : [])],
+      additionalProperties: false,
+    },
+  };
+}
+
 export function screenHelp(input: Record<string, unknown>): string {
   const topic = oneOf(input.topic, 'topic', HELP_TOPICS);
   return topic ? screenRules(topic) : HELP_TOPICS.map(screenRules).join('\n\n');
