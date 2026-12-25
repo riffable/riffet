@@ -9,6 +9,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Workbench
 
 - On iPhone, Android and Mac, opening a long conversation for the first time shows the latest messages without scrolling through batches of older ones.
+- On Android and iPhone, messages from linked Riffet sessions show their sender and source, and tool and workflow rows stay stable as their status changes.
 - On iPhone, reopening a conversation keeps the latest messages in place as it syncs. When you scroll back, the message you're reading stays in view as earlier messages load.
 - On iPhone, reply prose and code use PingFang so Chinese and Latin text share one typeface, with looser line spacing and clearer emphasis.
 - On Mac, server menu labels line up with server names. The working indicator keeps moving when you scroll back to it.
