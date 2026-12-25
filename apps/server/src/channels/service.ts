@@ -5,6 +5,7 @@ import type {
   ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState,
 } from '../../../../packages/contracts/src/channels.js';
 import { AppError } from '../errors.js';
+import { resolvePromptLanguage } from '../locale.js';
 import { resolveNativeSessionInput } from '../native/session-input.js';
 import { taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
 import { ChannelAccessRequests } from './access.js';
@@ -410,8 +411,14 @@ export class ChannelService {
     if (command) { await this.command(command, m, chat, conversation?.sessionId, connection, routed?.route); return; }
     const effectiveText = routed ? routed.rest : m.text;
     if (!effectiveText.trim() && !m.attachments.length && !m.nested) return;
-    void connection.acknowledge(m.anchor, 'received').catch(() => undefined);
-    await this.submit(m, connection, routed);
+    const submitKey = addressKeys(m.address, flat)[0]!;
+    const busy = Boolean(this.submits.has(submitKey) || (conversation && (
+      this.deps.store.listActiveRuns(conversation.sessionId).length > 0
+      || this.turnTracker.hasActive(conversation.sessionId)
+    )));
+    const queuedAck = busy && Boolean(this.runtimes.get(m.account)?.provider?.capabilities.queuedAck);
+    void connection.acknowledge(m.anchor, queuedAck ? 'queued' : 'received').catch(() => undefined);
+    await this.submit(m, connection, routed, queuedAck);
   }
 
   private async command(command: ChannelCommand, m: InboundMessage, chat: ChannelChat, sessionId: string | undefined, connection: ChannelConnection, route?: ChannelRoute): Promise<void> {
@@ -531,10 +538,10 @@ export class ChannelService {
     return home && !home.archivedAt ? { kind: 'member', member, handler, projectId: home.id, workspace: false, private: true } : { problem: 'handler' };
   }
 
-  private submit(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }): Promise<void> {
+  private submit(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }, queuedAck = false): Promise<void> {
     const chat = this.bindings.chat(chatKey(m.account, m.address.chatId));
     const key = addressKeys(m.address, chat ? this.rulesOf(chat).sessions === 'chat' : false)[0]!;
-    const next = (this.submits.get(key) ?? Promise.resolve()).then(() => this.submitNow(m, connection, routed));
+    const next = (this.submits.get(key) ?? Promise.resolve()).then(() => this.submitNow(m, connection, routed, queuedAck));
     this.submits.set(key, next);
     void next.finally(() => { if (this.submits.get(key) === next) this.submits.delete(key); });
     return next;
@@ -560,7 +567,7 @@ export class ChannelService {
     );
   }
 
-  private async submitNow(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }): Promise<void> {
+  private async submitNow(m: InboundMessage, connection: ChannelConnection, routed?: { route: ChannelRoute; rest: string }, queuedAck = false): Promise<void> {
     const { store, dispatch, nativeBackends, sessionCommands, taskWorkspaces } = this.deps;
     const key = anchorKey(m.address, m.messageId);
     let created: string | undefined;
@@ -580,12 +587,15 @@ export class ChannelService {
         ? createHash('sha256').update(key).digest('hex').slice(0, 12) : undefined;
       const history: MentionHistory | undefined = request && (m.threadId || flat)
         ? { threadId: m.threadId, before: m.time ?? new Date().toISOString(), people: [] } : undefined;
+      const bodyText = routed ? routed.rest : m.text;
+      const ownerLocale = this.deps.settings.getSettings().assistant?.locale;
+      const lang = resolvePromptLanguage({ text: bodyText, ownerLocale, fallback: 'en' });
       const [channelMessage, material] = await Promise.all([
         messageContext(m, connection, session ? existing : undefined, {
           request, chatName: chat.name, senderName: m.address.chatType === 'p2p' ? this.bindings.identity(m.account, m.sender.id)?.name : undefined,
         }),
         gatherMaterial({
-          message: m, connection, previous, flat, slots: MAX_ATTACHMENTS - m.attachments.length,
+          message: m, text: bodyText, ownerLocale, connection, previous, flat, slots: MAX_ATTACHMENTS - m.attachments.length,
           participant: history && request ? (item, name) => historyRef(history, request, item, name) : undefined,
         }),
       ]);
@@ -597,9 +607,12 @@ export class ChannelService {
       const projectId = session?.projectId ?? (!('problem' in plan) ? plan.projectId : undefined);
       // The sender's own attachments must all arrive; a file read from the chat is left out if it fails.
       const attachmentIds = [...await this.upload(m.attachments, projectId), ...await this.upload(material.files, projectId, true)];
-      const bodyText = routed ? routed.rest : m.text;
-      const input = { text: promptOf(bodyText, material, m.attachments.length > 0) || 'Please check the attachments.', attachmentIds, context: [], channelMessage };
-      this.anchors.set(key, { anchor: m.anchor, history });
+      const effectiveLang = material.lang ?? lang;
+      const input = {
+        text: promptOf(bodyText, material, m.attachments.length > 0, effectiveLang) || (effectiveLang === 'zh' ? '请查看附件' : 'Please check the attachments.'),
+        attachmentIds, context: [], channelMessage,
+      };
+      this.anchors.set(key, { anchor: m.anchor, history, ...(queuedAck ? { queuedAck: true } : {}) });
       if (!session) {
         if ('problem' in plan) throw new AppError('INVALID_PROJECT', 'Choose a project');
         const sessionId = randomUUID();
@@ -625,6 +638,12 @@ export class ChannelService {
         // Switching via a route prefix also activates that route's session for subsequent unprefixed follow-ups.
         if (slot) this.bindings.bind(m.address, flat, session.id, anchor, slot);
         else this.bindings.setAnchor(session.id, m.address.chatId, anchor);
+        if (!queuedAck && this.runtimes.get(m.account)?.provider?.capabilities.queuedAck
+          && (store.listActiveRuns(session.id).length > 0 || this.turnTracker.hasActive(session.id))) {
+          queuedAck = true;
+          this.anchors.set(key, { anchor: m.anchor, history, queuedAck: true });
+          void connection.acknowledge(m.anchor, 'queued').catch(() => undefined);
+        }
         const found = store.findRunByCommand(session.id, m.messageId);
         const run = found ? store.acceptNativeRun(session.id, m.messageId, input, found.native!.config) : (() => {
           sessionCommands.admit(session!);

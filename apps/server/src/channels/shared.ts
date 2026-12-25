@@ -97,7 +97,16 @@ export interface Tracker {
   source: TurnView['source']; anchor?: ReplyAnchor;
   history?: MentionHistory;
   surface?: TurnSurface; opening?: Promise<TurnSurface | undefined>;
-  timer?: NodeJS.Timeout; finishing: boolean; persisted?: string; persistedAt?: number; persistedIds?: string; stopRef: string;
+  timer?: NodeJS.Timeout; finishing: boolean;
+  /** Resolves once `finalize()` has closed the surface and delivered final cards/files. */
+  finalizing?: Promise<void>;
+  /** True while a single `push()` is in flight (e.g. awaiting an earlier turn's finalization). */
+  pushing?: boolean;
+  /** Set when `schedule()` is requested while `push()` is already running. */
+  reschedule?: boolean;
+  /** True while the user's message holds a `'queued'` reaction that switches to `'received'` when the turn starts. */
+  queuedAck?: boolean;
+  persisted?: string; persistedAt?: number; persistedIds?: string; stopRef: string;
 }
 
 export interface Shown { ref: string; refs: string[]; interaction: NativeInteraction; sent: SentRef }
@@ -134,7 +143,7 @@ export interface ChannelSharedState {
   readonly trackers: Map<string, Tracker>;
   readonly follows: Map<string, SessionFollow>;
   readonly refs: Map<string, RefEntry>;
-  readonly anchors: Map<string, { anchor: ReplyAnchor; history?: MentionHistory }>;
+  readonly anchors: Map<string, { anchor: ReplyAnchor; history?: MentionHistory; queuedAck?: boolean }>;
   readonly registrations: Map<string, Registration>;
   readonly healthCache: Map<string, { at: number; value: ChannelHealth }>;
   readonly catalogs: Map<string, { at: number; value: Promise<NativeBackendCatalogEntry> }>;

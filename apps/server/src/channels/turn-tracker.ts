@@ -6,7 +6,7 @@ import { accountRules, chatKey, effectiveRules, type StoredSurface } from './bin
 import { streamedStops } from '../native/stop-receipt.js';
 import { anchorKey, currentMessageRun, groupMessage, historyRef, inlineMentions } from './senders.js';
 import { followSession } from './follow.js';
-import { completedRun, inferredEnd, isTerminalRun, projectTurn } from './projector.js';
+import { completedRun, inferredEnd, isQueuedRun, isTerminalRun, projectTurn, turnModelSelection } from './projector.js';
 import { answerFiles } from './answer-files.js';
 import { logOutboundRedaction, type OutboundRedaction } from '../settings/outbound-redaction.js';
 import type { ChannelModelPicker } from './model-picker.js';
@@ -31,6 +31,12 @@ export class ChannelTurnTracker {
   current(sessionId: string): Run | undefined {
     const { store, nativeBackends } = this.state.deps;
     return currentMessageRun(store.listActiveRuns(sessionId), nativeBackends.status(sessionId));
+  }
+
+  /** Whether any turn of `sessionId` is currently tracked (running, queued, or still finalizing its outbound cards). */
+  hasActive(sessionId: string): boolean {
+    for (const tracker of this.state.trackers.values()) if (tracker.sessionId === sessionId) return true;
+    return false;
   }
 
   /** Capture the owning turn before the asynchronous read, never the next queued sender. */
@@ -83,7 +89,12 @@ export class ChannelTurnTracker {
     if (!resumed && source === 'other-client' && runtime.provider?.capabilities.mirrorOtherClients === false) return undefined;
     const anchor = resumed ? resumed.anchor : own ?? this.state.threadAnchor(run.sessionId, address);
     const stopRef = this.state.addRef({ kind: 'stop', account: address.account, sessionId: run.sessionId, runId: run.id });
-    const tracker: Tracker = { runId: run.id, sessionId: run.sessionId, commandId: run.commandId, address, source, ...(anchor ? { anchor } : {}), ...(resumed ? { surface: resumed.surface } : {}), finishing: false, stopRef };
+    const tracker: Tracker = {
+      runId: run.id, sessionId: run.sessionId, commandId: run.commandId, address, source,
+      ...(anchor ? { anchor } : {}), ...(resumed ? { surface: resumed.surface } : {}),
+      ...(pending?.queuedAck ? { queuedAck: true } : {}),
+      finishing: false, stopRef,
+    };
     tracker.history = pending?.history;
     this.state.trackers.set(run.id, tracker);
     if (!isTerminalRun(run)) this.hold(tracker);
@@ -132,7 +143,9 @@ export class ChannelTurnTracker {
   }
 
   private schedule(tracker: Tracker): void {
-    if (tracker.finishing || tracker.timer) return;
+    if (tracker.finishing) return;
+    if (tracker.pushing) { tracker.reschedule = true; return; }
+    if (tracker.timer) return;
     tracker.timer = setTimeout(() => { tracker.timer = undefined; void this.push(tracker); }, PUSH_DELAY_MS);
     tracker.timer.unref?.();
   }
@@ -155,8 +168,9 @@ export class ChannelTurnTracker {
       subagentRows.set(row.key, { rows: page.rows, truncated: page.hasBefore });
     }
     const finalAnswer = final && turn && completedRun(run, 'channels/turn-tracker.finalAnswer') ? timeline.turnText(session.id, turn.turn)?.answer : undefined;
+    const modelSelection = turnModelSelection(session, run);
     const agentName = this.models.backendName(session);
-    const modelName = this.models.modelName(session);
+    const modelName = this.models.modelName(session, modelSelection);
     const models = this.models.modelEntry(session)?.models;
     const active = this.state.follows.get(session.id);
     const follow = active?.trackers.has(run.id) ? active : undefined;
@@ -216,25 +230,89 @@ export class ChannelTurnTracker {
     this.state.bindings.setSurface({ account: tracker.address.account, address: tracker.address, sessionId: tracker.sessionId, runId: tracker.runId, source: tracker.source, ...(tracker.anchor ? { anchor: tracker.anchor } : {}), state, ...(tracker.history ? { history: tracker.history } : {}), ...(correctionUntil ? { correctionUntil } : {}) });
   }
 
-  private async push(tracker: Tracker): Promise<void> {
-    if (tracker.finishing) return;
-    let view: TurnView;
-    try {
-      const run = this.state.deps.store.getRun(tracker.runId);
-      if (isTerminalRun(run)) return this.finalize(tracker);
-      view = this.viewOf(tracker, run);
-    } catch { return; }
-    const surface = await this.ensureSurface(tracker, view);
-    if (!surface || tracker.finishing) return;
-    surface.update(view);
-    this.persist(tracker, surface);
+  /** Whether a queued run is waiting behind an earlier turn of the same session, so its surface must stay closed. */
+  private waitingInQueue(tracker: Tracker, run: Run): boolean {
+    if (!isQueuedRun(run)) return false;
+    for (const prior of this.state.trackers.values()) {
+      if (prior === tracker) break;
+      if (prior.sessionId === tracker.sessionId) return true;
+    }
+    const active = this.state.deps.store.listActiveRuns?.(tracker.sessionId) ?? [];
+    if (active.some(other => other.id !== run.id)) return true;
+    const phase = this.state.deps.nativeBackends.status?.(tracker.sessionId)?.phase;
+    return phase === 'busy' || phase === 'attention';
   }
 
-  private async finalize(tracker: Tracker): Promise<void> {
-    if (tracker.finishing) return;
+  /**
+   * Serializes outbound surfaces within one session: a later turn waits for every earlier turn's
+   * `finalize()` (closing COT, uploading images, posting final/continuation cards and files) before
+   * opening its own surface or posting its final card.
+   */
+  private async waitPriorTurns(tracker: Tracker): Promise<void> {
+    while (true) {
+      const pending: Promise<void>[] = [];
+      for (const prior of this.state.trackers.values()) {
+        if (prior === tracker) break;
+        if (prior.sessionId !== tracker.sessionId) continue;
+        if (prior.finalizing) { pending.push(prior.finalizing); continue; }
+        try {
+          const priorRun = this.state.deps.store.getRun(prior.runId);
+          if (isTerminalRun(priorRun)) pending.push(this.finalize(prior));
+        } catch { pending.push(this.finalize(prior)); }
+      }
+      if (!pending.length) return;
+      await Promise.allSettled(pending);
+    }
+  }
+
+  private async push(tracker: Tracker): Promise<void> {
+    if (tracker.finishing || tracker.pushing) return;
+    tracker.pushing = true;
+    try {
+      let run: Run;
+      try { run = this.state.deps.store.getRun(tracker.runId); } catch { return; }
+      if (isTerminalRun(run)) { void this.finalize(tracker); return; }
+      if (!tracker.surface && !tracker.opening && this.waitingInQueue(tracker, run)) return;
+      await this.waitPriorTurns(tracker);
+      if (tracker.finishing) return;
+      try { run = this.state.deps.store.getRun(tracker.runId); } catch { return; }
+      if (isTerminalRun(run)) { void this.finalize(tracker); return; }
+      if (!tracker.surface && !tracker.opening && this.waitingInQueue(tracker, run)) return;
+      if (tracker.queuedAck && tracker.anchor && tracker.source === 'channel') {
+        const connection = this.state.connectionOf(tracker.address.account);
+        if (connection) {
+          tracker.queuedAck = false;
+          void connection.acknowledge(tracker.anchor, 'received').catch(() => undefined);
+        }
+      }
+      const view = this.viewOf(tracker, run);
+      const surface = await this.ensureSurface(tracker, view);
+      if (!surface || tracker.finishing) return;
+      surface.update(view);
+      this.persist(tracker, surface);
+    } finally {
+      tracker.pushing = false;
+      if (tracker.reschedule && !tracker.finishing) {
+        tracker.reschedule = false;
+        this.schedule(tracker);
+      }
+    }
+  }
+
+  private finalize(tracker: Tracker): Promise<void> {
+    if (tracker.finalizing) return tracker.finalizing;
+    if (tracker.finishing) return Promise.resolve();
     tracker.finishing = true;
     clearTimeout(tracker.timer);
     tracker.timer = undefined;
+    const work = this.runFinalize(tracker).finally(() => {
+      if (tracker.finalizing === work) tracker.finalizing = undefined;
+    });
+    tracker.finalizing = work;
+    return work;
+  }
+
+  private async runFinalize(tracker: Tracker): Promise<void> {
     let awaitingCorrection = false;
     const connection = this.state.connectionOf(tracker.address.account);
     try {
@@ -261,6 +339,7 @@ export class ChannelTurnTracker {
         const run = this.state.deps.store.getRun(tracker.runId);
         if (!isTerminalRun(run)) {
           tracker.finishing = false;
+          tracker.finalizing = undefined;
           this.schedule(tracker);
           return;
         }
@@ -271,6 +350,7 @@ export class ChannelTurnTracker {
         const files = await this.answerFiles(tracker.sessionId, view.answer).catch(() => []);
         if (files.length) view = { ...view, files };
       }
+      await this.waitPriorTurns(tracker);
       const surface = await this.ensureSurface(tracker, view);
       if (surface) {
         // Keep a recovery point even when the turn finished before the first streaming push.
@@ -283,6 +363,7 @@ export class ChannelTurnTracker {
         await connection.send(tracker.address, [view.answer, view.error].filter(Boolean).join('\n\n'), tracker.anchor);
         this.state.bindings.removeSurface(tracker.runId);
       }
+      tracker.queuedAck = false;
       if (tracker.anchor && tracker.source === 'channel') void connection?.acknowledge(tracker.anchor, view.status === 'completed' ? 'done' : 'failed').catch(() => undefined);
     } catch (error) {
       console.warn('[channels] could not finish the turn card', errorMessage(error));
@@ -304,6 +385,9 @@ export class ChannelTurnTracker {
   private release(tracker: Tracker): void {
     this.state.trackers.delete(tracker.runId);
     this.state.refs.delete(tracker.stopRef);
+    for (const next of this.state.trackers.values()) {
+      if (next.sessionId === tracker.sessionId) { this.schedule(next); break; }
+    }
     const follow = this.state.follows.get(tracker.sessionId);
     if (!follow) return;
     follow.trackers.delete(tracker.runId);
