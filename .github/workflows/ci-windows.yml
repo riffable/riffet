@@ -57,6 +57,8 @@ jobs:
         run: node scripts/build-prose.mjs --windows
       - name: Stage native DLLs
         run: ./apps/windows/scripts/build-native.ps1 -Configuration Release -Arch x64 -SkipKotlin -SkipProse
+      - name: Restore Windows packages
+        run: dotnet restore apps/windows/Riffet.sln
       - name: Build the app
         shell: pwsh
         run: |
