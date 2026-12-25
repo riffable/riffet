@@ -11,8 +11,8 @@ public sealed partial class OnboardingView : UserControl
     private AppModel? _model;
     private Action? _onCompleted;
 
-    private static Thickness PagePadding => new(Space.Xxl);
-    private static double PageWidth => InterfaceStyles.Riffet.SidebarWidth * 2;
+    public Thickness PagePadding => new(Space.Xxl);
+    public double PageWidth => InterfaceStyles.Riffet.SidebarWidth * 2;
 
     public OnboardingView()
     {

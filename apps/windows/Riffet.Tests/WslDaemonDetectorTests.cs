@@ -21,13 +21,13 @@ public sealed class WslDaemonDetectorTests
 
     [Fact]
     public void StateDirectoryUsesTheDistributionAndLinuxUser() =>
-        Assert.Equal(@"\\wsl.localhost\Ubuntu-24.04\home\alice\.local\share\riffet",
+        Assert.Equal(@"\\wsl.localhost\Ubuntu-24.04\home\user\.local\share\riffet",
             WslDaemonDetector.StateDirUncPath("Ubuntu-24.04", "alice"));
 
     [Theory]
     [InlineData(@"C:\work\my repo", "/mnt/c/work/my repo")]
     [InlineData(@"D:\", "/mnt/d")]
-    [InlineData(@"\\wsl.localhost\Ubuntu\home\alice", "/home/alice")]
+    [InlineData(@"\\wsl.localhost\Ubuntu\home\user", "/home/user")]
     [InlineData(@"\\wsl.localhost\Ubuntu", "/")]
     public void TranslatesPathsInBothDirections(string windows, string linux)
     {
@@ -37,5 +37,5 @@ public sealed class WslDaemonDetectorTests
 
     [Fact]
     public void RecognizesLegacyWslUncPrefix() =>
-        Assert.Equal("/home/alice", WslDaemonDetector.WindowsPathToWsl(@"\\wsl$\Ubuntu\home\alice", "Ubuntu"));
+        Assert.Equal("/home/user", WslDaemonDetector.WindowsPathToWsl(@"\\wsl$\Ubuntu\home\user", "Ubuntu"));
 }

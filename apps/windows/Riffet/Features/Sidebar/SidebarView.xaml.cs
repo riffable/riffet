@@ -27,7 +27,7 @@ public sealed partial class SidebarView : UserControl
     private bool _editingSession;
     private string? _serverId;
 
-    private static Thickness SidebarPadding => new(Space.Sm, 0, Space.Sm, Space.Sm);
+    public Thickness SidebarPadding => new(Space.Sm, 0, Space.Sm, Space.Sm);
 
     public SidebarView()
     {

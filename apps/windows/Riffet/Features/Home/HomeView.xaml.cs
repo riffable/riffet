@@ -19,10 +19,10 @@ public sealed partial class HomeView : UserControl
     private sealed record DirectoryEntry(string Name);
     private sealed record OpenedProject(string Id);
 
-    private static Thickness ColumnPadding => new(Space.Xxl);
-    private static Thickness CardPadding => new(Space.Xl);
-    private static CornerRadius CardRadius => new(InterfaceStyles.Riffet.CardRadius);
-    private static double PromptHeight => Space.Xxl * 3;
+    public Thickness ColumnPadding => new(Space.Xxl);
+    public Thickness CardPadding => new(Space.Xl);
+    public CornerRadius CardRadius => new(InterfaceStyles.Riffet.CardRadius);
+    public double PromptHeight => Space.Xxl * 3;
 
     public HomeView()
     {
