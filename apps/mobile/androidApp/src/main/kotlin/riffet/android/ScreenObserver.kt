@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -26,7 +28,35 @@ internal suspend fun ScreenActionGate.observe(
     call: DeviceCall,
     api: RiffetApi,
 ): DeviceCallOutcome {
-    val (snapshot, blocked) = read(service, refs)
+    var raw = AndroidScreen.read(service)
+    if (call.bool("includeScreenshot") != true) {
+        val overlay = raw.windows.singleOrNull { it.type == "overlay" }
+        val origin = raw.windows.singleOrNull { it.type == "app" && it.active }
+        val pkg = origin?.packageName
+        if (overlay != null && overlay.root == null && overlay.packageName == null && !overlay.active &&
+            origin != null && pkg != null && service.awaitWatchRemoval(overlay.id)
+        ) {
+            try {
+                currentCoroutineContext().ensureActive()
+                checkControl(service, pkg)
+                raw = AndroidScreen.read(service)
+                currentCoroutineContext().ensureActive()
+                checkControl(service, pkg)
+                val current = raw.windows.singleOrNull { it.type == "app" && it.active }
+                if (current?.id != origin.id || current.packageName != pkg) {
+                    throw ConditionFailure("SCREEN_CHANGED", "Observe again")
+                }
+            } catch (failure: ConditionFailure) {
+                refs.withheld()
+                return DeviceCallOutcome.failure(failure.code, failure.message)
+            }
+            if (BuildConfig.BUILD_TYPE == "benchmark") {
+                android.util.Log.i("ControlStep", "watchRead=${overlay.id} absent=${raw.windows.none { it.id == overlay.id }}")
+            }
+        }
+        currentCoroutineContext().ensureActive()
+    }
+    val (snapshot, blocked) = snapshot(raw, refs)
     snapshot.foreground?.let(::touch)
     if (blocked) {
         refs.withheld()

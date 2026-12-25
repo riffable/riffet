@@ -30,6 +30,8 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,6 +78,7 @@ class RiffetAccessibilityService : AccessibilityService() {
     }
 
     private fun clear() {
+        closingWatch.value = null
         if (_instance.compareAndSet(this, null)) {
             revision.value++
             AppLog.log(TAG, "disconnected")
@@ -88,7 +91,37 @@ class RiffetAccessibilityService : AccessibilityService() {
     private val revision = MutableStateFlow(0L)
     val screenRevision: StateFlow<Long> = revision.asStateFlow()
 
+    /** Window id and removal timestamp of our own 1 px touch-watch overlay while it detaches. */
+    private val closingWatch = MutableStateFlow<Pair<Int, Long>?>(null)
+
+    suspend fun awaitWatchRemoval(id: Int): Boolean {
+        val ticket = closingWatch.value ?: return false
+        if (id != ticket.first) return false
+        val start = SystemClock.uptimeMillis()
+        val remaining = riffet.contracts.DEVICE_BUDGET_SCREEN_RECHECK_MS.toLong() - (start - ticket.second)
+        if (remaining <= 0) return false
+        val changed = withTimeoutOrNull(remaining) {
+            closingWatch.first { it != ticket }
+            true
+        } ?: false
+        if (BuildConfig.BUILD_TYPE == "benchmark") {
+            android.util.Log.i("ControlStep", "watchWait=$id ageMs=${start - ticket.second} spentMs=${SystemClock.uptimeMillis() - start} changed=$changed")
+        }
+        return true
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
+            event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0
+        ) {
+            closingWatch.value?.takeIf { it.first == event.windowId }?.let {
+                closingWatch.value = null
+                if (BuildConfig.BUILD_TYPE == "benchmark") {
+                    android.util.Log.i("ControlStep", "watchGone=${it.first} elapsedMs=${SystemClock.uptimeMillis() - it.second}")
+                }
+            }
+        }
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED, AccessibilityEvent.TYPE_WINDOWS_CHANGED,
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED, AccessibilityEvent.TYPE_VIEW_FOCUSED,
@@ -301,7 +334,17 @@ class RiffetAccessibilityService : AccessibilityService() {
         }
         return {
             nodeClicks = null
-            main.post { if (added) runCatching { manager.removeView(view) }; added = false }
+            main.post {
+                if (added) {
+                    val id = runCatching { view.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
+                    closingWatch.value = if (id >= 0) id to SystemClock.uptimeMillis() else null
+                    if (BuildConfig.BUILD_TYPE == "benchmark") {
+                        android.util.Log.i("ControlStep", "watchRemove=$id")
+                    }
+                    runCatching { manager.removeView(view) }
+                }
+                added = false
+            }
         }
     }
 

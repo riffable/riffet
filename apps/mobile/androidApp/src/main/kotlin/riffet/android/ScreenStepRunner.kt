@@ -36,6 +36,7 @@ private class StepOutcome(val json: JsonObject, val ok: Boolean, val after: Scre
 private class Progress(var screen: ScreenSnapshot) {
     var submittedAt: Long? = null
     var inputInFlight = false
+    var inputRevision: Long? = null
     val results = mutableListOf<JsonObject>()
 }
 
@@ -75,6 +76,7 @@ internal suspend fun ScreenActionGate.act(
     // Conditional steps read under the revision check, including the very first match.
     val progress = Progress(origin ?: read(service, refs).first)
     var stoppedAt: Int? = null
+    var echo: Pair<Long, ScreenSnapshot>? = null
     val stopped = stoppable {
         for ((index, step) in steps.withIndex()) {
             val outcome = try {
@@ -96,6 +98,25 @@ internal suspend fun ScreenActionGate.act(
                 break
             }
         }
+        val input = steps.singleOrNull()
+        val submitted = progress.submittedAt
+        val revision = progress.inputRevision
+        if (stoppedAt == null && conditional && call.bool("observe") == true && origin != null &&
+            input?.action == "type_when" && submitted != null && revision != null
+        ) {
+            fun left() = GATE_EVENT_LAG_MILLIS - (SystemClock.uptimeMillis() - submitted)
+            val id = input.target?.id
+            if (id != null && input.text != null && (timeLeft(call) ?: Long.MAX_VALUE) > left()) {
+                echo = awaitInputEcho(service.screenRevision, revision, ::left, origin, id, input.text) {
+                    if (canObserve(service, origin.foreground)) {
+                        val (candidate, denied) = read(service, refs)
+                        candidate.takeUnless { denied }
+                    } else null
+                }
+            }
+            val rest = left()
+            if (echo == null && rest > 0 && (timeLeft(call) ?: Long.MAX_VALUE) > rest) delay(rest)
+        }
     }
     if (stopped) {
         stoppedAt = progress.results.size
@@ -104,8 +125,13 @@ internal suspend fun ScreenActionGate.act(
         progress.results += failed(steps.getOrNull(progress.results.size)?.action ?: "", DeviceErrorCode.STOPPED, message)
     }
     val observation = if (call.bool("observe") == true && !stopped) {
-        val (fresh, blocked) = if (conditional && stoppedAt == null &&
-            (steps.last().target == null || steps.last().action in setOf("wait_for", "wait_change"))) {
+        currentCoroutineContext().ensureActive()
+        val early = echo?.takeIf { it.first == service.screenRevision.value }?.second
+        val (fresh, blocked) = if (early != null) {
+            early to false
+        } else if (conditional && stoppedAt == null &&
+            (steps.last().target == null || steps.last().action in setOf("wait_for", "wait_change"))
+        ) {
             progress.screen to false
         } else read(service, refs)
         if (blocked || (conditional && (fresh.foreground != origin?.foreground || !canObserve(service, fresh.foreground)))) null
@@ -114,7 +140,11 @@ internal suspend fun ScreenActionGate.act(
                 (steps.size == 1 || (steps.size == 2 && steps.last().action == "wait_for"))
             val settled = steps.singleOrNull()?.action == "wait_stable" && progress.results.singleOrNull()?.bool("stable") != false
             val full = steps.last().reading != null || (stoppedAt == null && when {
-                singleTap && origin != null -> fresh.replacedAppContent(origin, steps.first().ref)
+                conditional && origin != null && steps.singleOrNull()?.action == "scroll" &&
+                    progress.results.singleOrNull()?.bool("ok") == true ->
+                    fresh.byRef.keys != origin.byRef.keys
+                singleTap && origin != null -> fresh.replacedAppContent(origin, steps.first().ref) ||
+                    (steps.size == 1 && fresh.focusedAfterLayout(origin, steps.first().ref))
                 settled && previous != null -> fresh.replacedAppContent(previous)
                 else -> false
             })
@@ -411,6 +441,7 @@ private suspend fun ScreenActionGate.type(
         node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
     }
     currentCoroutineContext().ensureActive()
+    if (step.action == "type_when") progress?.inputRevision = service.screenRevision.value
     val set = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
     val submittedAt = if (step.conditional) SystemClock.uptimeMillis() else null
     if (!set && (step.conditional || !pasteWithRestore(context, node, text))) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "The field did not accept text"), false, null)
@@ -555,9 +586,11 @@ internal suspend fun waitQuiet(quietMillis: Long, maxMillis: Long): Boolean {
     val end = SystemClock.uptimeMillis() + maxMillis
     while (true) {
         val now = SystemClock.uptimeMillis()
-        if (now - RiffetAccessibilityService.lastEventAt >= quietMillis) return true
+        val untilQuiet = quietMillis - (now - RiffetAccessibilityService.lastEventAt)
+        if (untilQuiet <= 0) return true
         if (now >= end) return false
-        delay(GATE_POLL_MILLIS)
+        // An intervening event can only push the quiet deadline later.
+        delay(minOf(untilQuiet, end - now).coerceAtLeast(1L))
     }
 }
 

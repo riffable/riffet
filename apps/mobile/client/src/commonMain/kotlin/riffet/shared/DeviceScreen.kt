@@ -61,6 +61,8 @@ data class ScreenNode(
     val actions: List<String> = emptyList(),
     val children: List<ScreenNode> = emptyList(),
     val handle: Any? = null,
+    val rowCount: Int? = null,
+    val rowIndex: Int? = null,
 )
 
 data class ScreenWindow(
@@ -123,6 +125,10 @@ data class ScreenElement(
         if (node.longClickable) put("longClickable", true)
         if (node.editable) put("editable", true)
         if (node.scrollable) put("scrollable", true)
+        if (!secret) {
+            node.rowCount?.let { put("rowCount", it) }
+            node.rowIndex?.let { put("rowIndex", it) }
+        }
         if (node.checkable) put("checked", node.checked)
         if (node.selected) put("selected", true)
         if (node.focused) put("focused", true)
@@ -232,7 +238,7 @@ class ScreenRefs(private val includeLineBreaks: Boolean = false) {
         val hint = (node.hint ?: visibleText?.takeIf { node.showingHint })
             ?.takeIf { node.editable || text == null }?.normalizedScreenText()
         val kept = text != null || desc != null || node.clickable || node.longClickable || node.editable || node.scrollable || node.checkable ||
-            (hint != null && node.editable) || node.actions.isNotEmpty()
+            (hint != null && node.editable) || node.actions.isNotEmpty() || node.rowCount != null || node.rowIndex != null
         var parent = clickableParent
         if (kept) {
             val key = "$path|${node.className}|${node.resourceId}"

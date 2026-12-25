@@ -90,6 +90,17 @@ internal object AndroidScreen {
             longClickable = info.isLongClickable,
             editable = info.isEditable,
             scrollable = info.isScrollable,
+            actions = if (info.isScrollable && !info.isPassword) {
+                info.actionList.mapNotNull { action ->
+                    when (action.id) {
+                        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> "ACTION_SCROLL_FORWARD"
+                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> "ACTION_SCROLL_BACKWARD"
+                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id -> "ACTION_SCROLL_DOWN"
+                        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id -> "ACTION_SCROLL_UP"
+                        else -> null
+                    }
+                }.distinct()
+            } else emptyList(),
             checkable = info.isCheckable,
             checked = info.isChecked,
             selected = info.isSelected,
@@ -99,6 +110,10 @@ internal object AndroidScreen {
             showingHint = info.isShowingHintText,
             children = children,
             handle = info,
+            rowCount = if (info.isPassword) null else
+                info.collectionInfo?.takeIf { it.columnCount == 1 && it.rowCount >= 0 }?.rowCount,
+            rowIndex = if (info.isPassword) null else
+                info.collectionItemInfo?.takeIf { it.columnIndex == 0 && it.columnSpan == 1 && it.rowSpan == 1 && it.rowIndex >= 0 }?.rowIndex,
         )
     }
 

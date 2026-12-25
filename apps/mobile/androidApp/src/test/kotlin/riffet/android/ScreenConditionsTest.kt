@@ -33,6 +33,75 @@ class ScreenConditionsTest {
     private fun screen(vararg windows: ScreenWindow) = refs.snapshot(ScreenRead(windows.toList(), 100, 100))
 
     @Test
+    fun inputEventRequiresSameFieldAndActualValue() = runTest {
+        val start = screen(window(root = field.copy(text = "1")))
+        val after = screen(window(root = field.copy(text = "3")))
+        val changes = MutableStateFlow(0L)
+        var reads = 0
+        suspend fun runOne(page: riffet.shared.ScreenSnapshot, race: Boolean = false) =
+            awaitInputEcho(changes, 0, { 120L }, start, "query", "3") {
+                reads++
+                if (race) changes.value++
+                page
+            }
+        assertNull(runOne(after))
+        assertEquals(0, reads)
+        changes.value++
+        assertEquals(after, runOne(after)?.second)
+        assertNull(runOne(start))
+        assertNull(runOne(screen(window(3, root = field.copy(text = "3")))))
+        assertNull(runOne(screen(window(root = field.copy(text = "3", focused = false)))))
+        assertNull(runOne(screen(window(root = field.copy(text = "3", password = true)))))
+        assertNull(runOne(after, race = true))
+        changes.value = 0
+        val before = reads
+        val job = launch { runOne(after) }
+        delay(5)
+        job.cancel()
+        changes.value++
+        job.join()
+        assertEquals(before, reads)
+    }
+
+    @Test
+    fun focusKeepsTheSameRefThroughKeyboardLayoutChanges() {
+        val ime = window(2, false).copy(type = "ime")
+        val input = field.copy(text = "0", clickable = true)
+        val label = ScreenNode(text = "Unit")
+        fun page(vararg row: ScreenNode) = screen(ime, window(root = ScreenNode(children = row.toList())))
+        val before = page(input.copy(focused = false), label)
+        val ref = before.elements.single { it.editable }.ref
+        assertTrue(page(input).focusedAfterLayout(before, ref))
+        assertFalse(page(input, label).focusedAfterLayout(before, ref))
+        assertFalse(page(label, input).focusedAfterLayout(before, ref))
+        assertFalse(page(input.copy(text = "1")).focusedAfterLayout(before, ref))
+        assertFalse(page(input, input).focusedAfterLayout(before, ref))
+        assertFalse(page(input.copy(password = true)).focusedAfterLayout(before, ref))
+    }
+
+    @Test
+    fun rowCountAndRowIndexAreExposedOnlyForNonSecretNodes() {
+        val list = ScreenNode(
+            scrollable = true,
+            rowCount = 42,
+            actions = listOf("ACTION_SCROLL_FORWARD", "ACTION_SCROLL_DOWN"),
+            children = listOf(
+                ScreenNode(text = "Visible row", rowIndex = 3),
+                ScreenNode(text = "secret", password = true, rowIndex = 4),
+            ),
+        )
+        val snap = screen(window(root = list))
+        val container = snap.elements.first { it.scrollable }.json()
+        assertEquals("42", container["rowCount"].toString())
+        assertEquals(2, container["actions"]!!.jsonArray.size)
+        val visible = snap.elements.first { it.text == "Visible row" }.json()
+        assertEquals("3", visible["rowIndex"].toString())
+        val secretNode = snap.elements.first { it.secret }.json()
+        assertNull(secretNode["rowCount"])
+        assertNull(secretNode["rowIndex"])
+    }
+
+    @Test
     fun lineBoundariesSurviveNormalizationAndInvalidateTheSameRef() {
         val button = ScreenNode(text = "  🌊 A\t\r\n B\nC ", clickable = true, resourceId = "row")
         val moved = button.copy(text = "🌊\nA B\nC")

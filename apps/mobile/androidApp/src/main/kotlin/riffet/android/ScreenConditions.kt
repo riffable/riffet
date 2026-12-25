@@ -181,6 +181,57 @@ internal fun ScreenRefs.launchSnapshot(read: ScreenRead, pkg: String): ScreenSna
     }
 }
 
+/** The IME may move the viewport. A delta cannot attach added nodes to a window. */
+internal fun ScreenSnapshot.focusedAfterLayout(previous: ScreenSnapshot, tapped: String?): Boolean {
+    if (!keyboard || !sameWindows(previous) || tapped == null) return false
+    val app = windows.singleOrNull { it.type == "app" } ?: return false
+    if (!app.active || app.truncated || windows.any { it.active && it.id != app.id }) return false
+    val old = previous.byRef[tapped] ?: return false
+    val field = byRef[tapped] ?: return false
+    if (field.windowId != app.id || !old.editable || old.node.focused || !field.editable ||
+        !field.node.focused || !field.node.enabled || old.resourceId == null || old.resourceId != field.resourceId ||
+        old.secret || field.secret || field.textTruncated || old.text != field.text) return false
+    if (elements.count { it.windowId == app.id && it.resourceId == field.resourceId } != 1) return false
+    return elements.any { it.windowId == app.id && it.ref !in previous.byRef } ||
+        previous.elements.any { it.windowId == app.id && it.ref !in byRef }
+}
+
+/** An accessibility event can wake us early after `type_when`, but never identifies the edited control. */
+internal suspend fun awaitInputEcho(
+    changes: StateFlow<Long>,
+    initial: Long,
+    remaining: () -> Long,
+    origin: ScreenSnapshot,
+    id: String,
+    text: String,
+    read: () -> ScreenSnapshot?,
+): Pair<Long, ScreenSnapshot>? {
+    val limit = remaining()
+    if (limit <= 0) return null
+    val version = withTimeoutOrNull(limit) { changes.first { it != initial } } ?: return null
+    currentCoroutineContext().ensureActive()
+    if (remaining() <= 0) return null
+    val fresh = read() ?: return null
+    currentCoroutineContext().ensureActive()
+    if (changes.value != version || fresh.foreground != origin.foreground || fresh.foreground == null) return null
+    fun input(page: ScreenSnapshot): ScreenElement? {
+        val window = page.windows.singleOrNull { it.type == "app" } ?: return null
+        if (page.windows.any { it.truncated || it.type !in setOf("app", "ime", "system") ||
+                it.active && it.type != "app" } || !window.active || window.packageName != page.foreground ||
+            page.elements.any { it.secret }) return null
+        val f = page.elements.singleOrNull { it.windowId == window.id && it.resourceId == id } ?: return null
+        return f.takeIf { it.editable && it.node.focused && it.node.enabled && !it.textTruncated &&
+            it.parentRef == null && (page !== fresh || !it.node.showingHint) }
+    }
+    val old = input(origin) ?: return null
+    val now = input(fresh) ?: return null
+    if (old.windowId != now.windowId || old.ref != now.ref || old.key != now.key ||
+        old.node.resourceId != now.node.resourceId || old.role != now.role ||
+        old.hint != now.hint || old.desc != now.desc || now.text != text || now.node.text != text ||
+        old.text == text) return null
+    return version to fresh
+}
+
 /** A diff cannot place newly added controls into their windows. Ignore persistent system bars. */
 internal fun ScreenSnapshot.replacedAppContent(previous: ScreenSnapshot, tapped: String? = null): Boolean {
     if (!sameWindows(previous)) return false
