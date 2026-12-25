@@ -525,7 +525,10 @@ describe('device channel',()=>{
       booted=await bootChannel(stateDir);
       expect(booted.store.getSetting('riffet-mcp:device-calls',undefined)).toBeUndefined();
       expect(booted.devices.get('legacy-c1')?.receipt?.callId).toBe('legacy-c1');
-      // Even if a timer has not fired yet, an answer arriving after deadline is refused with 409.
+      // Even if a timer has not fired yet, an answer or file upload arriving after deadline is refused with 409.
+      const lateFile=await booted.app.inject({method:'POST',url:'/api/devices/me/calls/legacy-expired/files',headers:booted.headers(phone.token),payload:{name:'late.jpg',mimeType:'image/jpeg',dataBase64:Buffer.from('x').toString('base64')}});
+      expect(lateFile.statusCode).toBe(409);
+      expect(lateFile.json().error.code).toBe('DEVICE_CALL_CLOSED');
       const past=await booted.app.inject({method:'POST',url:'/api/devices/me/calls/legacy-expired/result',headers:booted.headers(phone.token),payload:{ok:true,result:{text:'too late'}}});
       expect(past.statusCode).toBe(409);
       expect(past.json().error.code).toBe('DEVICE_CALL_CLOSED');

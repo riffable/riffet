@@ -425,20 +425,23 @@ export class DeviceChannel {
     return call;
   }
 
+  private rejectIfExpired(call: StoredDeviceCall): void {
+    if (Date.parse(call.deadline) > Date.now()) return;
+    this.settle(call.callId, {
+      status: 'expired',
+      error: call.deliveredAt
+        ? { code: 'DEVICE_TIMEOUT', message: 'Answer arrived after deadline' }
+        : { code: 'DEVICE_UNREACHABLE', message: 'Call expired before delivery' },
+    });
+    throw new AppError('DEVICE_CALL_CLOSED', 'The device call expired', 409);
+  }
+
   /** `POST /api/devices/me/calls/:callId/result`: the first answer wins; a repeat gets its receipt. */
   answer(deviceId: string, callId: string, body: unknown): DeviceCallReceipt {
     const call = this.own(deviceId, callId);
     if (call.receipt) return call.receipt;
     if (call.status !== 'pending') throw new AppError('DEVICE_CALL_CLOSED', `This call is already ${call.status}`, 409);
-    if (Date.parse(call.deadline) <= Date.now()) {
-      this.settle(callId, {
-        status: 'expired',
-        error: call.deliveredAt
-          ? { code: 'DEVICE_TIMEOUT', message: 'Answer arrived after deadline' }
-          : { code: 'DEVICE_UNREACHABLE', message: 'Call expired before delivery' },
-      });
-      throw new AppError('DEVICE_CALL_CLOSED', 'The device call expired', 409);
-    }
+    this.rejectIfExpired(call);
     const outcome = parseInput(DeviceCallOutcomeSchema, body, 'INVALID_DEVICE_RESULT');
     if (outcome.ok && outcome.result.fileIds !== undefined) {
       const ids = outcome.result.fileIds;
@@ -456,6 +459,7 @@ export class DeviceChannel {
     const open = () => {
       const call = this.own(deviceId, callId);
       if (call.status !== 'pending') throw new AppError('DEVICE_CALL_CLOSED', `This call is already ${call.status}`, 409);
+      this.rejectIfExpired(call);
       if ((call.fileIds ?? []).length >= MAX_FILES_PER_CALL) throw new AppError('TOO_MANY_DEVICE_FILES', `A call takes at most ${MAX_FILES_PER_CALL} files`, 409);
       return call;
     };

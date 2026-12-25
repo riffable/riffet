@@ -185,7 +185,7 @@ internal fun ScreenRefs.launchSnapshot(read: ScreenRead, pkg: String): ScreenSna
 internal fun ScreenSnapshot.focusedAfterLayout(previous: ScreenSnapshot, tapped: String?): Boolean {
     if (!keyboard || !sameWindows(previous) || tapped == null) return false
     val app = windows.singleOrNull { it.type == "app" } ?: return false
-    if (!app.active || app.truncated || windows.any { it.active && it.id != app.id }) return false
+    if (!app.active || app.truncated || windows.any { it.active && it.id != app.id && it.type != "ime" }) return false
     val old = previous.byRef[tapped] ?: return false
     val field = byRef[tapped] ?: return false
     if (field.windowId != app.id || !old.editable || old.node.focused || !field.editable ||
@@ -217,7 +217,7 @@ internal suspend fun awaitInputEcho(
     fun input(page: ScreenSnapshot): ScreenElement? {
         val window = page.windows.singleOrNull { it.type == "app" } ?: return null
         if (page.windows.any { it.truncated || it.type !in setOf("app", "ime", "system") ||
-                it.active && it.type != "app" } || !window.active || window.packageName != page.foreground ||
+                (it.active && it.type != "app" && it.type != "ime") } || !window.active || window.packageName != page.foreground ||
             page.elements.any { it.secret }) return null
         val f = page.elements.singleOrNull { it.windowId == window.id && it.resourceId == id } ?: return null
         return f.takeIf { it.editable && it.node.focused && it.node.enabled && !it.textTruncated &&

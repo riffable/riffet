@@ -48,6 +48,9 @@ class ScreenConditionsTest {
         assertEquals(0, reads)
         changes.value++
         assertEquals(after, runOne(after)?.second)
+        val activeIme = window(2, active = true).copy(type = "ime")
+        val afterWithActiveIme = screen(activeIme, window(root = field.copy(text = "3")))
+        assertEquals(afterWithActiveIme, runOne(afterWithActiveIme)?.second)
         assertNull(runOne(start))
         assertNull(runOne(screen(window(3, root = field.copy(text = "3")))))
         assertNull(runOne(screen(window(root = field.copy(text = "3", focused = false)))))
@@ -72,6 +75,10 @@ class ScreenConditionsTest {
         val before = page(input.copy(focused = false), label)
         val ref = before.elements.single { it.editable }.ref
         assertTrue(page(input).focusedAfterLayout(before, ref))
+        val activeIme = window(2, active = true).copy(type = "ime")
+        val beforeActiveIme = screen(activeIme, window(root = ScreenNode(children = listOf(input.copy(focused = false), label))))
+        val afterActiveIme = screen(activeIme, window(root = ScreenNode(children = listOf(input))))
+        assertTrue(afterActiveIme.focusedAfterLayout(beforeActiveIme, beforeActiveIme.elements.single { it.editable }.ref))
         assertFalse(page(input, label).focusedAfterLayout(before, ref))
         assertFalse(page(label, input).focusedAfterLayout(before, ref))
         assertFalse(page(input.copy(text = "1")).focusedAfterLayout(before, ref))
