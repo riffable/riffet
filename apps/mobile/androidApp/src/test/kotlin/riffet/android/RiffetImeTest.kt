@@ -194,4 +194,17 @@ class RiffetImeTest {
             DeviceStop.stop(now = -DeviceStop.HOLD_MILLIS)
         }
     }
+
+    @Test
+    fun typeTokenRequiresExactAuthorizedEditorPackage() {
+        val now = 300_000L
+        val bound = ScreenActionGate.TypeToken(issuedAtMs = now, targetPackage = "com.example.notes", clockMs = { now })
+        assertTrue(bound.matchesEditor("com.example.notes"))
+        assertFalse(bound.matchesEditor("com.example.other"))
+        assertFalse(bound.matchesEditor(null))
+
+        val unbound = ScreenActionGate.TypeToken(issuedAtMs = now, targetPackage = null, clockMs = { now })
+        assertFalse(unbound.matchesEditor("com.example.notes"))
+        assertFalse(unbound.matchesEditor(null))
+    }
 }

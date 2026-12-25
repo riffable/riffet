@@ -80,10 +80,14 @@ internal class ScreenActionGate(private val rawContext: Context) {
      */
     internal class TypeToken internal constructor(
         private val issuedAtMs: Long,
+        val targetPackage: String? = null,
         private val ttlMs: Long = GATE_TYPE_TOKEN_TTL_MILLIS,
         private val clockMs: () -> Long = { System.currentTimeMillis() },
     ) {
         private val revoked = AtomicBoolean(false)
+
+        fun matchesEditor(editorPackage: String?): Boolean =
+            targetPackage != null && editorPackage == targetPackage
 
         fun isValid(): Boolean {
             if (revoked.get()) return false
@@ -104,6 +108,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
     }
 
     internal fun mintTypeToken(
+        targetPackage: String?,
         ttlMs: Long = GATE_TYPE_TOKEN_TTL_MILLIS,
         clockMs: () -> Long = { System.currentTimeMillis() },
     ): TypeToken {
@@ -112,7 +117,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
         if (DeviceStop.active(now)) {
             throw ConditionFailure(DeviceErrorCode.STOPPED, "The owner stopped control")
         }
-        return TypeToken(issuedAtMs = now, ttlMs = ttlMs, clockMs = clockMs)
+        return TypeToken(issuedAtMs = now, targetPackage = targetPackage, ttlMs = ttlMs, clockMs = clockMs)
     }
 
     fun capabilities(): List<String> = if (AccessibilityControl.reachable(context)) DeviceCapability.T1 else emptyList()

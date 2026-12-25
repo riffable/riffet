@@ -442,12 +442,14 @@ private suspend fun ScreenActionGate.type(
     }
     currentCoroutineContext().ensureActive()
     if (step.action == "type_when") progress?.inputRevision = service.screenRevision.value
+    val isPasswordField = node.isPassword || isPasswordInputType(node.inputType)
+    val targetPackage = node.packageName?.toString() ?: before.foreground
     var written = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) })
-    if (!written && !node.isPassword && !isPasswordInputType(node.inputType)) {
+    if (!written && !isPasswordField) {
         currentCoroutineContext().ensureActive()
-        written = RiffetImeControl.withAuthorizedIme(context) { it.commitAuthorizedText(mintTypeToken(), text) }
+        written = RiffetImeControl.withAuthorizedIme(context) { it.commitAuthorizedText(mintTypeToken(targetPackage), text) }
     }
-    if (!written && !step.conditional) {
+    if (!written && !step.conditional && !isPasswordField) {
         currentCoroutineContext().ensureActive()
         written = pasteWithRestore(context, node, text)
     }
@@ -482,7 +484,7 @@ private suspend fun ScreenActionGate.type(
         val enter = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
             node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)) ||
             (!node.isPassword && !isPasswordInputType(node.inputType) &&
-                RiffetImeControl.withAuthorizedIme(context) { it.submitAuthorized(mintTypeToken()) })
+                RiffetImeControl.withAuthorizedIme(context) { it.submitAuthorized(mintTypeToken(node.packageName?.toString() ?: before.foreground)) })
         if (!enter) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "The field has no enter action here; tap the send button instead", category = category), false, null)
     }
     return settled(service, refs, step, before, submittedAt) {

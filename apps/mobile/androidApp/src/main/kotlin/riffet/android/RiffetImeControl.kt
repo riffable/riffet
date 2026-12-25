@@ -70,6 +70,8 @@ internal object RiffetImeControl {
         val switched = if (isImeDefaultInSetting(previous, self)) {
             false
         } else {
+            // Never switch away from an unreadable/blank default IME, or we could not restore it.
+            if (previous.isNullOrBlank()) return@withLock false
             if (!putDefaultIme(resolver, self)) return@withLock false
             true
         }
