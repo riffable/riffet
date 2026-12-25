@@ -23,7 +23,15 @@ import { DEFAULT_WAIT, errorResult, stringArg, type DeviceTool, type McpToolResu
 
 export interface DeviceCallDeps { auth: Auth; devices: DeviceChannel; workspace: WorkspaceService; screenGuard?: ScreenTaskGuard }
 
-const isScreenWriteTool = (name: string) => name === 'device_act' || name === 'device_launch_app';
+const READ_ONLY_ACT_ACTIONS = new Set(['wait_stable', 'wait_for', 'wait_change']);
+
+function isMutatingScreenCall(name: string, args: Record<string, unknown>): boolean {
+  if (name === 'device_launch_app') return args.list !== true;
+  if (name !== 'device_act') return false;
+  const steps = Array.isArray(args.steps) ? args.steps as Array<Record<string, unknown>> : [];
+  if (!steps.length) return false;
+  return steps.some(step => typeof step?.action !== 'string' || !READ_ONLY_ACT_ACTIONS.has(step.action));
+}
 
 function stoppedStepCode(result: Record<string, unknown>): string | undefined {
   if (typeof result.stoppedAt !== 'number') return undefined;
@@ -55,7 +63,7 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
   if (capability !== tool.capability && !(device.capabilities ?? []).includes(capability)) return errorResult('DEVICE_CAPABILITY_MISSING', `${device.name} does not offer ${capability} right now`);
   const guard = deps.screenGuard;
   const key = guard ? guardKey(session.id, deviceId) : undefined;
-  const isWrite = Boolean(guard && isScreenWriteTool(tool.name));
+  const isWrite = Boolean(guard && isMutatingScreenCall(tool.name, args));
   const preFp = isWrite && key ? guard!.currentFingerprint(key) : undefined;
   const stepSig = isWrite ? canonicalStepSignature(tool.name, args) : undefined;
   if (isWrite && key && stepSig) {
@@ -75,16 +83,22 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
     } else if (isWrite && stepSig) {
       const errCode = !outcome ? call.error?.code : (!outcome.ok ? outcome.code : stoppedStepCode(outcome.result));
       const isUnknown = errCode === 'DEVICE_RESULT_UNKNOWN' || errCode === 'DEVICE_TIMEOUT';
+      const hasPostObs = Boolean(
+        outcome?.ok &&
+        outcome.result.observation &&
+        typeof outcome.result.observation === 'object' &&
+        !Array.isArray(outcome.result.observation),
+      );
       if (isUnknown) {
         guard.recordWriteOutcome(key, preFp, stepSig, 'unknown');
       } else if (!outcome || !outcome.ok) {
         guard.recordWriteOutcome(key, preFp, stepSig, 'rejected');
       } else if (typeof outcome.result.stoppedAt === 'number') {
-        guard.recordWriteOutcome(key, preFp, stepSig, outcome.result.stoppedAt > 0 ? 'applied' : 'rejected');
+        guard.recordWriteOutcome(key, preFp, stepSig, outcome.result.stoppedAt > 0 ? 'applied' : 'rejected', hasPostObs);
       } else {
-        guard.recordWriteOutcome(key, preFp, stepSig, 'applied');
+        guard.recordWriteOutcome(key, preFp, stepSig, 'applied', hasPostObs);
       }
-      if (!isUnknown && outcome?.ok && outcome.result.observation && typeof outcome.result.observation === 'object' && !Array.isArray(outcome.result.observation)) {
+      if (!isUnknown && hasPostObs && outcome?.ok) {
         const obs = outcome.result.observation as Record<string, unknown>;
         const snap = typeof obs.snapshotId === 'string' ? obs.snapshotId : (typeof outcome.result.snapshotId === 'string' ? outcome.result.snapshotId : undefined);
         guard.recordObserve(key, snap, fingerprintObservation(obs));

@@ -197,6 +197,50 @@ describe('ScreenTaskGuard', () => {
     expect(guard.currentFingerprint('k4')).toBe('fp4');
   });
 
+  it('never evicts entries with requiresObserve set under cross-session LRU churn', () => {
+    const guard = new ScreenTaskGuard(2);
+    guard.recordObserve('k-unknown', 's1', 'fp1');
+    guard.recordWriteOutcome('k-unknown', 'fp1', { action: 'tap', ref: '@e1' }, 'unknown');
+    guard.recordObserve('k2', 's2', 'fp2');
+    guard.recordObserve('k3', 's3', 'fp3');
+    guard.recordObserve('k4', 's4', 'fp4');
+    // k-unknown must survive eviction so OBSERVE_REQUIRED_AFTER_UNKNOWN never fails open.
+    expect(guard.requiresObserve('k-unknown')).toBe(true);
+    expect(guard.beforeWrite('k-unknown', 'fp1', { action: 'back' })).toMatchObject({
+      ok: false,
+      code: 'OBSERVE_REQUIRED_AFTER_UNKNOWN',
+    });
+  });
+
+  it('allows repeated read-only wait_stable and unobserved scroll calls without false repeat blocking', async () => {
+    const booted = await boot();
+    try {
+      const phone = await booted.device(call => {
+        if (call.capability === 'screen.observe') {
+          return {
+            ok: true,
+            result: {
+              snapshotId: 'obs-scroll',
+              package: 'com.example.list',
+              windows: [{ id: 1, type: 'app', package: 'com.example.list', active: true, nodes: [{ ref: '@e1', scrollable: true }] }],
+            },
+          };
+        }
+        return { ok: true, result: { untrusted: true, package: 'com.example.list', steps: [{ action: 'ok', ok: true }] } };
+      });
+      const { rpc } = booted.mcp(phone.id);
+      expect((await rpc('tools/call', { name: 'device_observe', arguments: {} })).isError).toBeUndefined();
+      // Consecutive read-only wait_stable calls must never be blocked.
+      expect((await rpc('tools/call', { name: 'device_act', arguments: { steps: [{ action: 'wait_stable' }] } })).isError).toBeUndefined();
+      expect((await rpc('tools/call', { name: 'device_act', arguments: { steps: [{ action: 'wait_stable' }] } })).isError).toBeUndefined();
+      // Consecutive scroll calls without observe:true must not assume screen stayed unchanged.
+      expect((await rpc('tools/call', { name: 'device_act', arguments: { steps: [{ action: 'scroll', direction: 'down' }] } })).isError).toBeUndefined();
+      expect((await rpc('tools/call', { name: 'device_act', arguments: { steps: [{ action: 'scroll', direction: 'down' }] } })).isError).toBeUndefined();
+    } finally {
+      await booted.close();
+    }
+  });
+
   it('enforces repeat-write and post-unknown observe through device-calls.ts over MCP', async () => {
     const booted = await boot();
     try {

@@ -158,7 +158,8 @@ export class ScreenTaskGuard {
         message: 'Previous screen write ended with an unknown or timed-out outcome; call device_observe to obtain a fresh snapshotId before writing again.',
       };
     }
-    const fp = fingerprint || entry?.fingerprint || UNOBSERVED_FP;
+    const fp = fingerprint || entry?.fingerprint;
+    if (!fp) return { ok: true };
     const sig = canonicalStep(step);
     if (entry?.lastApplied && entry.lastApplied.fingerprint === fp && entry.lastApplied.step === sig) {
       return {
@@ -193,9 +194,10 @@ export class ScreenTaskGuard {
     fingerprint: string | undefined,
     step: string | Record<string, unknown>,
     outcome: WriteOutcome,
+    postWriteObserved = true,
   ): void {
     const entry = this.ensure(key);
-    const fp = fingerprint || entry.fingerprint || UNOBSERVED_FP;
+    const fp = fingerprint || entry.fingerprint;
     const sig = canonicalStep(step);
     if (outcome === 'unknown') {
       entry.requiresObserve = true;
@@ -204,7 +206,7 @@ export class ScreenTaskGuard {
       return;
     }
     if (outcome === 'applied') {
-      entry.lastApplied = { fingerprint: fp, step: sig };
+      entry.lastApplied = postWriteObserved && fp ? { fingerprint: fp, step: sig } : undefined;
     }
   }
 
@@ -226,9 +228,16 @@ export class ScreenTaskGuard {
     const created: GuardEntry = { requiresObserve: false };
     this.entries.set(key, created);
     while (this.entries.size > this.maxKeys) {
-      const oldest = this.entries.keys().next().value;
-      if (oldest === undefined) break;
-      this.entries.delete(oldest);
+      // Never evict an entry awaiting post-unknown observation; fail closed on unknown writes.
+      let victim: string | undefined;
+      for (const [k, entry] of this.entries) {
+        if (k !== key && !entry.requiresObserve) {
+          victim = k;
+          break;
+        }
+      }
+      if (victim === undefined) break;
+      this.entries.delete(victim);
     }
     return created;
   }
