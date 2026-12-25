@@ -256,7 +256,8 @@ class ScreenAgentPlugin : MobilePlugin {
             val outcome = executeStep(h, sessionId, step, before)
             report.results += outcome.json
             outcome.interventions.forEach { report.actInterventions += it }
-            if (outcome.afterTree != null) before = outcome.afterTree
+            // A failed capture cannot bind the next ref to a screen from before this step.
+            before = outcome.afterTree
             if (!outcome.ok) {
                 report.stoppedAt = index
                 break

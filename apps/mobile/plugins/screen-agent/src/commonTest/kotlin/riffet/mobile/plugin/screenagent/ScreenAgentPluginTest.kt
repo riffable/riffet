@@ -290,6 +290,21 @@ class ScreenAgentPluginTest {
     }
 
     @Test
+    fun `act cannot reuse a ref when the previous step lost the window`() = runTest {
+        val (plugin, host) = activated()
+        host.nodes.tree = clickableTree()
+        plugin.onRemoteCall(ctx("observe", args("{}")))
+        host.actuator.onPerform = { host.nodes.tree = null }
+
+        val result = plugin.onRemoteCall(
+            ctx("act", args("""{"steps":[{"action":"back"},{"action":"tap","ref":"@e1"}]}""")),
+        ).data()
+
+        assertEquals(1, host.actuator.ops.size)
+        assertEquals("REF_EXPIRED", result.stepAt(1)["code"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `act coordinate tap clamps and dispatches TapPoint`() = runTest {
         val (plugin, host) = activated()
         host.nodes.tree = clickableTree()

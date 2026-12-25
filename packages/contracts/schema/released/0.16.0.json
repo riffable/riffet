@@ -28255,7 +28255,8 @@
             "enum": [
               "android",
               "ios",
-              "mac"
+              "mac",
+              "windows"
             ],
             "open": true
           },
@@ -28480,7 +28481,8 @@
             "enum": [
               "android",
               "ios",
-              "mac"
+              "mac",
+              "windows"
             ],
             "open": true
           },

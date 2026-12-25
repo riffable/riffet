@@ -32,6 +32,10 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
   const timeout = input.timeoutSeconds ?? wait.initial;
   if (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout < 1 || timeout > wait.max) throw new AppError('INVALID_ARGUMENT', `timeoutSeconds must be a number from 1 to ${wait.max}`);
   const args = tool.args(input);
+  if (tool.name === 'device_launch_app' && args.observe === true &&
+      (device.platform !== 'android' || !device.capabilities?.includes('screen.observe'))) {
+    return errorResult('DEVICE_CAPABILITY_MISSING', 'Launch with observation requires Android with screen.observe');
+  }
   const capability = tool.name === 'device_act' && typeof args.snapshotId === 'string' ? 'screen.act.conditional' : tool.capability;
   if (capability !== tool.capability && !(device.capabilities ?? []).includes(capability)) return errorResult('DEVICE_CAPABILITY_MISSING', `${device.name} does not offer ${capability} right now`);
   const call = await deps.devices.call({ sessionId: session.id, deviceId, capability, args, timeoutMs: timeout * 1000, ...(signal ? { signal } : {}) });

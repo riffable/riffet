@@ -46,6 +46,8 @@ export const LANE_WINDOW = {
 export const DEVICE_BUDGET = {
   screenStepTimeoutMs: 10_000,
   screenTargetChars: 300,
+  /** Separate a changed reading from the independent observation after a guarded tap. */
+  screenRecheckMs: 120,
   photoMaxBytes: 12 * MIB,
 } as const;
 
@@ -341,6 +343,7 @@ export const STORAGE_SCAN_MS = { poll: 2_000, stale: 24 * 60 * 60_000, retry: 60
  */
 export const STEADY_FOOTPRINT_BYTES = {
   mac: 400 * MIB,
+  windows: 400 * MIB,
   web: 200 * MIB,
   ios: 200 * MIB,
   android: 250 * MIB,

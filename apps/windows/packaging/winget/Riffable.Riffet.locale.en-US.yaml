@@ -1,0 +1,13 @@
+# Replace @VERSION@ with the release version.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+
+PackageIdentifier: Riffable.Riffet
+PackageVersion: '@VERSION@'
+PackageLocale: en-US
+Publisher: Riffable
+PackageName: Riffet
+PackageUrl: https://github.com/riffable/riffet
+License: Apache-2.0
+ShortDescription: Native Windows workbench for Cursor, Codex, Claude Code and other agent CLIs.
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

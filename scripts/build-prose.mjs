@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Build and stage the `riffet-prose` Node-API addon, WebAssembly module, JNI libraries, and Apple XCFramework.
+// Build and stage riffet-prose for Node-API, WebAssembly, JNI, Windows, and Apple platforms.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, delimiter, dirname, join, resolve } from 'node:path';
@@ -103,14 +103,15 @@ function printHelp() {
     '  --source       alias for --force',
     '  --from-build   copy from RIFFET_PROSE_PREBUILT when set, otherwise build normally',
     '  --wasm-only    build only riffet_prose.wasm for Web (requires wasm32-unknown-unknown)',
-    '  --jni          also build host JNI cdylib (libriffet_prose.so/.dylib) into bin/prose',
+    '  --jni          build host JNI cdylib (.so, .dylib, or .dll) into bin/prose',
+    '  --windows      build the MSVC C-ABI riffet_prose.dll and its import library when emitted',
     '  --xcframework  (macOS) build RiffetProse.xcframework for macOS, iOS, and iOS Simulator',
     '  --android      build Android JNI libraries (arm64-v8a/armeabi-v7a/x86_64) via cargo-ndk',
     '  -h, --help     show this help',
     '',
     'Environment:',
     '  RIFFET_PROSE_BUILD=skip|source|force  skip or force source rebuild',
-    '  RIFFET_PROSE_ARCH=<arch>              target arch (cross-compile supported on macOS only)',
+    '  RIFFET_PROSE_ARCH=<arch>              target arch (x64 or arm64 for macOS and Windows)',
     '  RIFFET_PROSE_DIST=<dir>               output directory (default: bin/prose)',
     '  RIFFET_PROSE_PREBUILT=<dir>           prebuilt binary directory used with --from-build',
     '  NODE_INCLUDE_DIR=<dir>                directory containing node_api.h',
@@ -131,6 +132,7 @@ function main() {
   const fromBuild = args.has('--from-build');
   const wasmOnly = args.has('--wasm-only');
   const wantJni = args.has('--jni');
+  const wantWindows = args.has('--windows');
   const wantXcframework = args.has('--xcframework');
   const wantAndroid = args.has('--android');
   const envBuild = (process.env.RIFFET_PROSE_BUILD ?? '').trim().toLowerCase();
@@ -140,6 +142,7 @@ function main() {
   }
 
   const platform = process.platform;
+  const windowsJni = platform === 'win32' && wantJni;
   const requestedArch = process.env.RIFFET_PROSE_ARCH?.trim();
   const arch = requestedArch || process.arch;
   const musl = platform === 'linux' && !process.report.getReport().header.glibcVersionRuntime;
@@ -151,7 +154,7 @@ function main() {
   const wasmMetaPath = join(dest, 'riffet_prose.wasm.meta.json');
   const temp = `.${process.pid}.tmp`;
 
-  if (checkOnly && wantAndroid) {
+  if (checkOnly && wantAndroid && !wantWindows) {
     const sourceHash = computeProseSourceHash();
     const abis = existsSync(ANDROID_JNILIBS_DIR) ? readdirSync(ANDROID_JNILIBS_DIR)
       .filter(abi => existsSync(join(ANDROID_JNILIBS_DIR, abi, 'libriffet_prose.so'))) : [];
@@ -163,7 +166,7 @@ function main() {
     return;
   }
 
-  if (checkOnly) {
+  if (checkOnly && !wantWindows && !windowsJni) {
     const addonExists = existsSync(addon);
     const wasmExists = existsSync(wasmBinDest);
     const webWasmExists = existsSync(WEB_WASM_DEST);
@@ -192,7 +195,7 @@ function main() {
   }
 
   const prebuilt = process.env.RIFFET_PROSE_PREBUILT?.trim();
-  if (fromBuild && prebuilt) {
+  if (fromBuild && prebuilt && !wantWindows && !windowsJni) {
     mkdirSync(dest, { recursive: true });
     const srcAddon = join(prebuilt, basename(addon));
     if (!wasmOnly) {
@@ -235,12 +238,13 @@ function main() {
     throw new Error(`riffet-prose crate not found at ${CRATE_DIR}`);
   }
 
-  const runDefault = !wasmOnly && !wantXcframework && !wantAndroid;
-  if ((runDefault || wantJni) && !['darwin', 'linux'].includes(platform)) return;
-  if ((runDefault || wantJni) && platform === 'linux' && requestedArch && arch !== process.arch) {
+  const runDefault = !wasmOnly && !wantXcframework && !wantAndroid && !wantWindows && !windowsJni;
+  const needsUnixBuild = runDefault || (wantJni && !wantWindows && !windowsJni);
+  if (needsUnixBuild && !['darwin', 'linux'].includes(platform)) return;
+  if (needsUnixBuild && platform === 'linux' && requestedArch && arch !== process.arch) {
     throw new Error(`Cross-compiling riffet-prose on Linux is not supported (RIFFET_PROSE_ARCH=${arch}, host is ${process.arch}).`);
   }
-  if ((runDefault || wantJni) && platform === 'darwin' && arch !== 'x64' && arch !== 'arm64') {
+  if (needsUnixBuild && platform === 'darwin' && arch !== 'x64' && arch !== 'arm64') {
     throw new Error(`Unsupported macOS architecture for riffet-prose (RIFFET_PROSE_ARCH=${arch}; expected x64 or arm64).`);
   }
 
@@ -378,7 +382,58 @@ function main() {
     }, temp);
   };
 
+  const buildWindowsLibrary = () => {
+    const windowsArch = requestedArch || (platform === 'win32' ? process.arch : 'x64');
+    if (windowsArch !== 'x64' && windowsArch !== 'arm64') {
+      throw new Error(`Unsupported Windows architecture for riffet-prose: ${windowsArch} (expected x64 or arm64).`);
+    }
+    const target = `${windowsArch === 'arm64' ? 'aarch64' : 'x86_64'}-pc-windows-msvc`;
+    const libName = 'riffet_prose.dll';
+    const dll = join(dest, libName);
+    const dllMetaPath = `${dll}.meta.json`;
+    const features = windowsJni ? ['jni-bridge'] : [];
+    const meta = readMeta(dllMetaPath);
+    // The C-ABI and JNI builds share the staged filename across architectures.
+    const fresh = existsSync(dll) && meta?.sourceHash === sourceHash && meta.target === target
+      && JSON.stringify(meta.features) === JSON.stringify(features);
+    if (checkOnly) {
+      console.log(JSON.stringify({ target, fresh, dll, sourceHash, meta: meta ?? null }, null, 2));
+      if (!fresh) process.exitCode = 1;
+      return;
+    }
+    if (fresh && !force) return;
+
+    const { cargo: resolvedCargo } = ensureCargoEnv();
+    const featureArgs = windowsJni ? ['--features', 'jni-bridge'] : [];
+    run(resolvedCargo.bin, [
+      'build', ...lockArgs, '--release', '--lib', '--target', target, '--target-dir', targetDir, ...featureArgs,
+    ]);
+    const builtDll = join(targetDir, target, 'release', libName);
+    if (!existsSync(builtDll)) throw new Error(`Expected Windows DLL not found at ${builtDll}`);
+
+    // MSVC's import library is distinct from the Rust static library (riffet_prose.lib).
+    rmSync(dllMetaPath, { force: true });
+    if (existsSync(`${builtDll}.lib`)) {
+      atomicCopyFile(`${builtDll}.lib`, `${dll}.lib`, temp);
+    } else {
+      rmSync(`${dll}.lib`, { force: true });
+    }
+    atomicCopyFile(builtDll, dll, temp);
+    writeMetaAtomic(dllMetaPath, {
+      origin: 'source',
+      sourceHash,
+      platform: `win32-${windowsArch}`,
+      target,
+      features,
+      updatedAt: new Date().toISOString(),
+    }, temp);
+  };
+
   const buildHostJni = () => {
+    if (platform === 'win32') {
+      buildWindowsLibrary();
+      return;
+    }
     const libName = platform === 'darwin' ? 'libriffet_prose.dylib' : 'libriffet_prose.so';
     const jniDest = join(dest, libName);
     const jniMetaPath = join(dest, `${libName}.meta.json`);
@@ -511,6 +566,14 @@ function main() {
     }
   };
 
+  if (wantWindows) {
+    buildWindowsLibrary();
+    return;
+  }
+  if (checkOnly && windowsJni) {
+    buildHostJni();
+    return;
+  }
   if (runDefault) {
     buildNativeAddon();
     buildWasm({ required: false });

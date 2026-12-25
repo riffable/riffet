@@ -84,7 +84,7 @@ export interface ServiceMonitorSample {
 }
 export interface ServiceRouteStat { method: string; route: string; count: number; errors: number; avgMs: number; p95Ms: number; }
 /** Where a client's figures come from (docs/guide/performance.md §4). */
-export type ClientMetricsPlatform = 'mac' | 'web' | 'ios' | 'android';
+export type ClientMetricsPlatform = 'mac' | 'windows' | 'web' | 'ios' | 'android';
 /** One registered cache: its name in the client's cache registry, what it holds now, and its ceiling. */
 export interface ClientCacheSample { name: string; bytes?: number; limitBytes?: number; count?: number }
 /** A client's own figures at one moment. `footprintBytes` is the platform's footprint (§2); `hitches` counts main-thread stalls over 100 ms since the previous sample. */

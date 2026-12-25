@@ -1,0 +1,60 @@
+<UserControl
+    x:Class="Riffet.Features.Changes.ChangesPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tokens="using:Riffet.Theme.Generated"
+    xmlns:local="using:Riffet.Features.Changes">
+    <UserControl.Resources>
+        <DataTemplate x:Key="DiffAdded" x:DataType="local:DiffLine">
+            <Border Background="{ThemeResource RiffetDiffAddBrush}">
+                <TextBlock FontFamily="Cascadia Mono" Text="{x:Bind Text}" IsTextSelectionEnabled="True" />
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="DiffRemoved" x:DataType="local:DiffLine">
+            <Border Background="{ThemeResource RiffetDiffDelBrush}">
+                <TextBlock FontFamily="Cascadia Mono" Text="{x:Bind Text}" IsTextSelectionEnabled="True" />
+            </Border>
+        </DataTemplate>
+        <DataTemplate x:Key="DiffContext" x:DataType="local:DiffLine">
+            <TextBlock FontFamily="Cascadia Mono" Text="{x:Bind Text}" IsTextSelectionEnabled="True" />
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid Padding="8" RowSpacing="{x:Bind tokens:Space.Sm}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="2*" />
+            <RowDefinition Height="3*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+        <StackPanel Spacing="{x:Bind tokens:Space.Xs}">
+            <CommandBar x:Name="Actions" DefaultLabelPosition="Collapsed" OverflowButtonVisibility="Auto">
+                <AppBarButton Icon="Refresh" Label="刷新" Click="Refresh" />
+                <AppBarButton x:Name="StageButton" Icon="Add" Label="暂存" Click="Stage" />
+                <AppBarButton x:Name="UnstageButton" Icon="Remove" Label="取消暂存" Click="Unstage" />
+            </CommandBar>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" Visibility="Collapsed" />
+            <Button x:Name="WebButton" Content="在 Web 中打开" Click="OpenWeb" Visibility="Collapsed" />
+        </StackPanel>
+        <ListView x:Name="ChangesList" Grid.Row="1" SelectionMode="Single" SelectionChanged="SelectChange"
+                  AutomationProperties.Name="Git 变更" />
+        <ListView x:Name="Diff" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False"
+                  ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                  AutomationProperties.Name="统一差异">
+            <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                </Style>
+            </ListView.ItemContainerStyle>
+        </ListView>
+        <Grid x:Name="CommitBar" Grid.Row="3" ColumnSpacing="{x:Bind tokens:Space.Xs}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="Message" PlaceholderText="提交消息" AutomationProperties.Name="提交消息" TextChanged="MessageChanged" />
+            <Button x:Name="CommitButton" Grid.Column="1" Content="提交" Click="Commit" Style="{StaticResource RiffetPrimaryButtonStyle}" />
+        </Grid>
+    </Grid>
+</UserControl>

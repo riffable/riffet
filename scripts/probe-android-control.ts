@@ -388,6 +388,7 @@ async function waitForGoal(signal: AbortSignal) {
 
 // This readline interface runs in line mode. Ctrl+C is delivered to the process.
 let currentTask: AbortController | undefined;
+let paused: ReturnType<typeof import('./probe-android-autonomy.js').createAndroidTask> | undefined;
 function interrupt() {
   if (currentTask) currentTask.abort();
   else input.close();
@@ -398,7 +399,7 @@ try {
   await server.app.listen({ host: '127.0.0.1', port: 0 });
   const address = server.app.server.address();
   if (!address || typeof address === 'string') throw Error('Missing TCP port');
-  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | find <model> <goal> | find-warm <model> | draft <model> <goal> | journey <model> <goal> | inspect <package> <model> <goal> | task <model|local> <goal> | read <package> <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
+  console.log(`127.0.0.1:${address.port} — code | status | target [batch|split|condition|chain] [1..100] | form [success|timeout|ambiguous|expired] | calc [batch|split] | search [batch|split|condition|fast] | route start|pick Blue|Amber|Mint|auto|stale|unchanged|duplicate | find <model> <goal> | find-warm <model> | draft[-ask|-shadow] <model> <goal> | journey <model> <goal> | inspect <package> <model> <goal> | auto[-step|-live] <model> <rounds> <package,...> [--appearance-only <label> --] <goal> | auto-resume | auto-forget | task <model|local> <goal> | read <package> <model> <goal> | transfer local|cold|warm <2..9> [model] | vision[-plan|-live] <package> <model> <1..40> <goal> | quit`);
   for await (const line of input) {
     const [name, parameter, ...args] = line.trim().split(/\s+/);
     const mode = parameter ?? 'batch';
@@ -406,8 +407,12 @@ try {
     const previous = pendingRoute;
     pendingRoute = undefined;
     if (name === 'quit') break;
+    if (name === 'auto-forget') { paused = undefined; console.log('ready'); continue; }
+    if (name !== 'auto-resume' && name !== 'status') paused = undefined;
     const find = name === 'find' || name === 'find-warm' || name === 'journey';
-    if (name === 'draft' || name === 'inspect' || find || name === 'task' || name === 'read' || name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
+    const draft = name === 'draft' || name === 'draft-ask' || name === 'draft-shadow';
+    const auto = name === 'auto' || name === 'auto-step' || name === 'auto-live' || name === 'auto-resume';
+    if (auto || draft || name === 'inspect' || find || name === 'task' || name === 'read' || name === 'transfer' || name === 'vision' || name === 'vision-plan' || name === 'vision-live') {
       const controller = new AbortController();
       currentTask = controller;
       const stop = () => controller.abort();
@@ -415,16 +420,54 @@ try {
       const cwd = await mkdtemp(join(tmpdir(), 'riffet-vision-'));
       try {
         await connect();
-        if ((name === 'draft' || find || name === 'task' || name === 'transfer') && !phones()[0]?.capabilities.includes('screen.act.conditional')) {
+        if ((auto || draft || find || name === 'task' || name === 'transfer') && !phones()[0]?.capabilities.includes('screen.act.conditional')) {
           throw Error('This probe needs Android conditional actions');
         }
         const scope = {
           devices: createPluginDevicesHost(server), sessionId: binding!.sessionId, deviceId: binding!.id,
           cwd, signal: controller.signal,
         };
-        if (name === 'draft') {
+        if (auto) {
+          const { createAndroidTask } = await import('./probe-android-autonomy.js');
+          let task = paused;
+          if (name === 'auto-resume') {
+            if (parameter || !task?.canResume) throw Error('Expected auto-resume after a paused task');
+          } else {
+            const [budget, packages, ...words] = args;
+            let appearanceOnly: string | undefined;
+            if (words[0] === '--appearance-only') {
+              const end = words.indexOf('--');
+              if (end < 2) throw Error('Expected --appearance-only <label> -- <goal>');
+              appearanceOnly = words.slice(1, end).join(' ');
+              words.splice(0, end + 1);
+              if (!words.join(' ').includes(appearanceOnly)) throw Error('The goal must name the exact label');
+            }
+            if (!parameter || !packages || !words.length) throw Error('Expected auto <model> <rounds> <packages> <goal>');
+            task = createAndroidTask({
+              deviceId: scope.deviceId, request, model: parameter, rounds: Number(budget), packages: packages.split(','),
+              recheckOnDevice: process.argv.includes('--recheck-on-device'),
+              launcherPackage: process.argv.find(arg => arg.startsWith('--launcher='))?.slice('--launcher='.length),
+              observeOnLaunch: process.argv.includes('--observe-on-launch'),
+              appearanceOnly,
+              goal: words.join(' '), live: name !== 'auto', trace: event => console.log(JSON.stringify(event)),
+              review: name !== 'auto-step' ? undefined : async (proposal, signal) => {
+                const reply = (await input.question(JSON.stringify(proposal) + ' [go | goal <replacement> | stop] ', { signal })).trim();
+                if (reply.startsWith('goal ') && reply.slice(5).trim()) return { goal: reply.slice(5).trim() };
+                return reply === 'go' ? 'go' : 'stop';
+              },
+            });
+          }
+          paused = undefined;
+          const result = await task.run(cwd, controller.signal);
+          if (task.canResume) paused = task;
+          console.log(JSON.stringify({ ...result, canResume: task.canResume }));
+        } else if (draft) {
           const { runDraft } = await import('./probe-android-workflow.js');
-          console.log(JSON.stringify(await runDraft({ ...scope, request, model: mode, goal: args.join(' ') })));
+          console.log(JSON.stringify(await runDraft({
+            ...scope, request, model: mode, goal: args.join(' '),
+            mode: name === 'draft-shadow' ? 'shadow' : undefined,
+            clarify: name === 'draft-ask' ? (question, signal) => input.question(question + ' ', { signal }) : undefined,
+          })));
         } else if (find || name === 'inspect') {
           const { findAndroidValue } = await import('./probe-android-navigate.js');
           const [model, ...words] = name === 'inspect' ? args : [parameter, ...args];

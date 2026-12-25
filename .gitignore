@@ -100,3 +100,8 @@ apps/mobile/features/netcap-api/src/androidMain/jniLibs/
 /crates/riffet-changes/target/
 /crates/riffet-changes/dist/
 /bin/changes/
+
+# Windows WinUI 3 app build artifacts and staged native DLLs
+apps/windows/*/bin/
+apps/windows/*/obj/
+apps/windows/Riffet/NativeBins/

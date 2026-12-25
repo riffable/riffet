@@ -53,6 +53,7 @@ function entry(pkg: string, control: ScreenNode, children: ScreenNode[]) {
 }
 
 export function optionsFor(pkg: string, page: ObservedPage): Option[] {
+  if (page.truncated) return [];
   const result: Option[] = [];
   const rows = new Map<string, ScreenNode[]>();
   for (const node of page.nodes) {
@@ -63,9 +64,9 @@ export function optionsFor(pkg: string, page: ObservedPage): Option[] {
   }
   for (const control of page.nodes) {
     const ref = control.ref;
-    if (!ref || !control.clickable || control.editable || control.checked !== undefined) continue;
+    if (!ref || !control.clickable || control.editable || control.checked !== undefined || control.textTruncated) continue;
     const children = rows.get(ref) ?? [];
-    if (children.some(n => n.editable || n.secret || n.disabled)) continue;
+    if (children.some(n => n.editable || n.secret || n.disabled || n.textTruncated)) continue;
     const field = reading(ref, children);
     if (field) result.push(field);
     const label = entry(pkg, control, children);

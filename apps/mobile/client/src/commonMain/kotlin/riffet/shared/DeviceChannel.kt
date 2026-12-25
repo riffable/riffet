@@ -392,9 +392,13 @@ internal class DeviceDial(parent: Job?) : AbstractCoroutineContextElement(Key) {
 suspend fun screenObservationKey(sessionId: String): String =
     currentCoroutineContext()[DeviceDial]?.let { "${it.id}:$sessionId" } ?: sessionId
 
-/** Only these operations depend on the original screen observation or frame. */
+/** Keep in sync with server boundAction. A partial batch cannot safely start again on redial. */
+private fun DeviceCall.screenWrite(): Boolean =
+    capability == DeviceCapability.SCREEN_ACT ||
+        (capability == DeviceCapability.APP_LAUNCH && args["list"] != JsonPrimitive(true))
+
 private fun DeviceCall.boundToConnection(): Boolean =
-    capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
+    screenWrite() || capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
         (capability == DeviceCapability.PLUGIN_CALL &&
             args["pluginId"] == JsonPrimitive("riffet.mobile.screen-agent") &&
             (args["op"] == JsonPrimitive("watch_frame") || args["op"] == JsonPrimitive("act_if_unchanged")))
@@ -480,6 +484,12 @@ class DeviceGate(
                 val result = try {
                     if (remaining == null) executor.execute(call, api) else withTimeoutOrNull(remaining) { executor.execute(call, api) }
                 } catch (cancellation: CancellationException) {
+                    // Older servers may resend a cancelled ordinary write. Its first gesture may have landed.
+                    if (call.screenWrite()) {
+                        journal.record(call.callId, DeviceCallOutcome.failure(
+                            "DEVICE_RESULT_UNKNOWN", "Screen operation interrupted. Observe before taking another action.",
+                        ))
+                    }
                     throw cancellation
                 } catch (failure: Throwable) {
                     AppLog.log(TAG, "failed ${call(call.callId)} ${failure::class.simpleName}: ${failure.message}")

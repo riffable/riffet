@@ -1,0 +1,67 @@
+<UserControl
+    x:Class="Riffet.Features.Sidebar.SidebarView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tokens="using:Riffet.Theme.Generated">
+
+    <UserControl.Resources>
+        <Style x:Key="SidebarRowStyle" TargetType="Button" BasedOn="{StaticResource RiffetButtonBaseStyle}">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Padding="{x:Bind SidebarPadding}" RowSpacing="{x:Bind tokens:Space.Sm}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Button x:Name="NewSession" Content="新会话" Style="{StaticResource RiffetPrimaryButtonStyle}" HorizontalAlignment="Stretch" Click="OnNewSession" />
+
+        <Grid Grid.Row="1" ColumnSpacing="{x:Bind tokens:Space.Xs}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="Filter" PlaceholderText="筛选会话" AutomationProperties.Name="筛选会话"
+                     TextChanged="OnFilterChanged" />
+            <ToggleButton x:Name="SortMode" Grid.Column="1" Click="OnSortModeClick"
+                          AutomationProperties.Name="按项目分组" ToolTipService.ToolTip="按项目分组">
+                <FontIcon Glyph="&#xE8CB;" FontSize="{x:Bind tokens:FontSize.Sm}" />
+            </ToggleButton>
+        </Grid>
+
+        <ScrollViewer Grid.Row="2" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="{x:Bind tokens:Space.Sm}">
+                <InfoBar x:Name="SessionActionError" Severity="Error" />
+                <Expander Header="团队" IsExpanded="True" HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Stretch">
+                    <Button x:Name="CreateMember" Content="创建成员" Click="OnCreateMember" />
+                </Expander>
+                <StackPanel x:Name="SessionGroups" Spacing="{x:Bind tokens:Space.Xs}" />
+                <StackPanel x:Name="WebLinks" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <Grid Grid.Row="3" ColumnSpacing="{x:Bind tokens:Space.Xs}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Button x:Name="ServerButton" HorizontalAlignment="Stretch"
+                    Style="{StaticResource RiffetChipButtonStyle}" AutomationProperties.Name="切换服务器">
+                <TextBlock x:Name="ServerLabel" TextTrimming="CharacterEllipsis" />
+                <Button.Flyout>
+                    <MenuFlyout x:Name="ServerMenu" Opening="OnServerMenuOpening" Placement="Top" />
+                </Button.Flyout>
+            </Button>
+            <Button Grid.Column="1" Click="OnOpenSettings" Style="{StaticResource RiffetIconButtonStyle}"
+                    AutomationProperties.Name="设置" ToolTipService.ToolTip="设置">
+                <FontIcon Glyph="&#xE713;" FontSize="{x:Bind tokens:FontSize.Sm}" />
+            </Button>
+        </Grid>
+    </Grid>
+</UserControl>

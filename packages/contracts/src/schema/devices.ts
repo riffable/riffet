@@ -7,7 +7,7 @@ import { z } from 'zod/v4';
 import { ASSISTANT_QUERY_BUDGET, WORKBENCH_APPEARANCE_BUDGET } from '../budgets.js';
 import { DEVICE_CAPABILITIES } from '../devices.js';
 
-export const DevicePlatformSchema = z.enum(['android', 'ios', 'mac']).meta({ open: true });
+export const DevicePlatformSchema = z.enum(['android', 'ios', 'mac', 'windows']).meta({ open: true });
 export const DeviceCapabilitySchema = z.enum(DEVICE_CAPABILITIES).meta({ open: true });
 
 export const DeviceAppearanceRequestSchema = z.strictObject({

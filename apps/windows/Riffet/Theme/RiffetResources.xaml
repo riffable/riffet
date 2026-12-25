@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ResourceDictionary
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Riffet light defaults. ThemeManager updates these brushes from the generated palette. -->
+    <SolidColorBrush x:Key="RiffetBgBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="RiffetBgSidebarBrush" Color="#F7F8FA" />
+    <SolidColorBrush x:Key="RiffetSurfaceBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="RiffetBgElevatedBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="RiffetBgSubtleBrush" Color="#F5F6F8" />
+    <SolidColorBrush x:Key="RiffetBgMutedBrush" Color="#EEF0F3" />
+    <SolidColorBrush x:Key="RiffetBgHoverBrush" Color="#0E232D46" />
+    <SolidColorBrush x:Key="RiffetBgActiveBrush" Color="#17232D46" />
+    <SolidColorBrush x:Key="RiffetFgBrush" Color="#2A2C2E" />
+    <SolidColorBrush x:Key="RiffetFg2Brush" Color="#50555D" />
+    <SolidColorBrush x:Key="RiffetFg3Brush" Color="#60666E" />
+    <SolidColorBrush x:Key="RiffetFg4Brush" Color="#ADB2BA" />
+    <SolidColorBrush x:Key="RiffetLineBrush" Color="#140F172A" />
+    <SolidColorBrush x:Key="RiffetLineSoftBrush" Color="#0E0F172A" />
+    <SolidColorBrush x:Key="RiffetLineStrongBrush" Color="#210F172A" />
+    <SolidColorBrush x:Key="RiffetPrimaryBrush" Color="#36539D" />
+    <SolidColorBrush x:Key="RiffetPrimaryHoverBrush" Color="#27428A" />
+    <SolidColorBrush x:Key="RiffetPrimaryFgBrush" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="RiffetAccentBrush" Color="#4968B4" />
+    <SolidColorBrush x:Key="RiffetAccentSoftBrush" Color="#1A4968B4" />
+    <SolidColorBrush x:Key="RiffetSuccessBrush" Color="#1F9D55" />
+    <SolidColorBrush x:Key="RiffetSuccessSoftBrush" Color="#1A1F9D55" />
+    <SolidColorBrush x:Key="RiffetWarningBrush" Color="#C77F06" />
+    <SolidColorBrush x:Key="RiffetWarningSoftBrush" Color="#21F59E0B" />
+    <SolidColorBrush x:Key="RiffetDangerBrush" Color="#E0454B" />
+    <SolidColorBrush x:Key="RiffetDangerSoftBrush" Color="#14E0454B" />
+    <SolidColorBrush x:Key="RiffetDiffAddBrush" Color="#E6F4E7" />
+    <SolidColorBrush x:Key="RiffetDiffDelBrush" Color="#FCE6E2" />
+
+    <Style x:Key="RiffetButtonBaseStyle" TargetType="Button">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{ThemeResource RiffetFgBrush}" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="32" />
+        <Setter Property="FontFamily" Value="Segoe UI Variable, Microsoft YaHei UI" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="HorizontalContentAlignment" Value="Center" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="UseSystemFocusVisuals" Value="True" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Button">
+                    <Grid x:Name="ButtonRoot">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="InteractionLayer.Background" Value="{ThemeResource RiffetBgHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="InteractionLayer.Background" Value="{ThemeResource RiffetBgActiveBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="ButtonRoot.Opacity" Value="0.5" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Border Background="{TemplateBinding Background}" CornerRadius="{TemplateBinding CornerRadius}" />
+                        <Border x:Name="InteractionLayer" CornerRadius="{TemplateBinding CornerRadius}" />
+                        <ContentPresenter x:Name="ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
+                                          ContentTransitions="{TemplateBinding ContentTransitions}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                                          AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="RiffetIconButtonStyle" TargetType="Button" BasedOn="{StaticResource RiffetButtonBaseStyle}">
+        <Setter Property="Width" Value="28" />
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="{ThemeResource RiffetFg3Brush}" />
+    </Style>
+
+    <Style x:Key="RiffetChipButtonStyle" TargetType="Button" BasedOn="{StaticResource RiffetButtonBaseStyle}">
+        <Setter Property="Height" Value="26" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="Padding" Value="8,0" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Background" Value="{ThemeResource RiffetBgHoverBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource RiffetFg2Brush}" />
+    </Style>
+
+    <Style x:Key="RiffetPrimaryButtonStyle" TargetType="Button" BasedOn="{StaticResource RiffetButtonBaseStyle}">
+        <Setter Property="Background" Value="{ThemeResource RiffetPrimaryBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource RiffetPrimaryFgBrush}" />
+    </Style>
+
+    <Style x:Key="RiffetSubtleButtonStyle" TargetType="Button" BasedOn="{StaticResource RiffetButtonBaseStyle}">
+        <Setter Property="Background" Value="{ThemeResource RiffetBgHoverBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource RiffetFg2Brush}" />
+    </Style>
+
+    <Style x:Key="RiffetDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource RiffetButtonBaseStyle}">
+        <Setter Property="Background" Value="{ThemeResource RiffetDangerSoftBrush}" />
+        <Setter Property="Foreground" Value="{ThemeResource RiffetDangerBrush}" />
+    </Style>
+
+    <Style x:Key="RiffetCardBorderStyle" TargetType="Border">
+        <Setter Property="Background" Value="{ThemeResource RiffetSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource RiffetLineBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+
+    <ControlTemplate x:Key="RiffetCardTemplate" TargetType="ContentControl">
+        <Border Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                Padding="{TemplateBinding Padding}">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              ContentTemplateSelector="{TemplateBinding ContentTemplateSelector}"
+                              ContentTransitions="{TemplateBinding ContentTransitions}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </Border>
+    </ControlTemplate>
+</ResourceDictionary>

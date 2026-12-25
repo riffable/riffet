@@ -181,6 +181,31 @@ describe('screen tools (T1)', () => {
     } finally { await booted.close(); }
   });
 
+  it('passes an identity-bound reading intact and never retries the tap without the identity', async () => {
+    const booted = await boot();
+    try {
+      const batch = {
+        snapshotId: 's1', observe: true,
+        steps: [{ action: 'tap', ref: '@e1' }, { action: 'wait_change', identity: '@e3', target: { resourceId: 'count' } }],
+      };
+      const receipt = {
+        snapshotId: 's2', observation: { snapshotId: 's2', windows: [] },
+        steps: [{ action: 'tap', ok: true }, { action: 'wait_change', ok: true, verified: 'stable' }],
+      };
+      const phone = await booted.device(CONDITIONAL, () => receipt);
+      const old = await booted.device(CONDITIONAL, () => ({
+        stoppedAt: 0, steps: [{ action: 'tap', ok: false, code: 'INVALID_ARGUMENT' }],
+      }));
+      const { rpc } = booted.mcp(phone.id, old.id);
+      const act = (device: string) => rpc('tools/call', { name: 'device_act', arguments: { device, ...batch } });
+      expect((await act(phone.id)).structuredContent.result).toEqual(receipt);
+      expect((await act(old.id)).isError).toBe(true);
+      for (const device of [phone, old]) {
+        expect(device.calls).toEqual([expect.objectContaining({ capability: 'screen.act.conditional', args: batch })]);
+      }
+    } finally { await booted.close(); }
+  });
+
   it('rejects the whole conditional batch before creating a call when any step is invalid', async () => {
     const booted = await boot();
     try {
@@ -191,6 +216,7 @@ describe('screen tools (T1)', () => {
       const gesture = { ...tap, method: 'gesture' };
       const tapWhen = { ...wait, action: 'tap_when' };
       const waitChange = { action: 'wait_change', target: { resourceId: 'status' } };
+      const watched = { ...waitChange, identity: '@e3' };
       const guard = { resourceId: 'status', label: 'Ready' };
       const scroll = { action: 'scroll', ref: '@e7', direction: 'down' };
       const invalidBatches = [
@@ -203,6 +229,16 @@ describe('screen tools (T1)', () => {
         withSteps(gesture),
         { steps: [gesture] },
         { ...withSteps(waitChange), observe: false },
+        withSteps(watched),
+        withSteps(tapWhen, watched),
+        withSteps(tap, wait, watched),
+        withSteps(gesture, watched),
+        withSteps(tap, { ...watched, identity: tap.ref }),
+        withSteps(tap, { ...watched, identity: 'item' }),
+        withSteps(tap, { ...watched, identity: null }),
+        { ...withSteps(tap, watched), observe: false },
+        { steps: [tap, watched], observe: true },
+        { steps: [{ ...tap, identity: '@e3' }] },
         withSteps(waitChange, wait),
         withSteps({ ...waitChange, target: { resourceId: 'status', label: 'Ready' } }),
         withSteps({ ...waitChange, target: { resourceId: ' ' } }),
@@ -247,6 +283,87 @@ describe('screen tools (T1)', () => {
       }
       expect(phone.calls).toEqual([]);
       expect(booted.store.getSetting('riffet-mcp:device-calls', {})).toEqual({});
+    } finally { await booted.close(); }
+  });
+
+  it('requires observation permission before launching with a screen and cancels on revocation', async () => {
+    const booted = await boot();
+    try {
+      const bare = { ...ANDROID, capabilities: ['app.launch'] };
+      const restricted = await booted.device(bare, () => ({ foreground: true }));
+      const launch = { name: 'device_launch_app', arguments: { package: 'com.example.app', observe: true } };
+      const denied = await booted.mcp(restricted.id).rpc('tools/call', launch);
+      expect(denied.content[0].text).toMatch(/^DEVICE_CAPABILITY_MISSING/);
+      expect(restricted.calls).toHaveLength(0);
+      const observation = { package: 'com.example.app', snapshotId: 'fresh', windows: [] };
+      const phone = await booted.device(ANDROID, () => ({ foreground: true, observation }));
+      const reply = await booted.mcp(phone.id).rpc('tools/call', launch);
+      expect(reply.structuredContent.result.observation).toEqual(observation);
+      expect(phone.calls[0]?.args).toEqual(launch.arguments);
+
+      const { id } = await booted.device(ANDROID);
+      const disconnect = booted.devices.connect(id, () => {});
+      const input = { deviceId: id, sessionId: booted.mcp(id).session.id, capability: 'app.launch' as const, timeoutMs: 5000 };
+      const pending = booted.devices.call({ ...input, args: launch.arguments });
+      booted.devices.report(id, bare);
+      expect((await pending).error?.code).toBe('DEVICE_CAPABILITY_MISSING');
+      disconnect();
+    } finally { await booted.close(); }
+  });
+
+  it('does not replay a partially executed batch or a launch, but still replays a list request', async () => {
+    const booted = await boot();
+    try {
+      const { id } = await booted.device(ANDROID);
+      const { session } = booted.mcp(id);
+      const input = { sessionId: session.id, deviceId: id, timeoutMs: 5000 };
+      const calls: Call[] = [];
+      const connect = () => booted.devices.connect(id, (event, data) => {
+        if (event === 'call') calls.push(data as Call);
+      });
+      const disconnect = connect();
+      const batch = booted.devices.call({ ...input, capability: 'screen.act', args: {
+        steps: [{ action: 'tap', x: 100, y: 100 }, { action: 'back' }],
+      } });
+      const launch = booted.devices.call({ ...input, capability: 'app.launch', args: { package: 'com.example.app' } });
+      const list = booted.devices.call({ ...input, capability: 'app.launch', args: { list: true } });
+      expect(calls).toHaveLength(3);
+      disconnect();
+      const close = connect();
+      expect(calls.slice(3)).toEqual([calls[2]]);
+      for (const call of await Promise.all([batch, launch])) expect(call.error?.code).toBe('DEVICE_RESULT_UNKNOWN');
+      expect(() => booted.devices.answer(id, calls[0]!.callId, { ok: true, result: {} })).toThrow(/already cancelled/);
+      booted.devices.answer(id, calls[2]!.callId, { ok: true, result: {} });
+      expect((await list).status).toBe('answered');
+      close();
+    } finally { await booted.close(); }
+  });
+
+  it('turning control off cancels queued and in-flight calls while leaving the appearance switch independent', async () => {
+    const booted = await boot();
+    try {
+      const report = { ...ANDROID, capabilities: [...ANDROID.capabilities, 'riffet.appearance', 'plugin.call'] };
+      const { id } = await booted.device(report);
+      const { session } = booted.mcp(id);
+      const input = { sessionId: session.id, deviceId: id, timeoutMs: 5000 };
+      const queued = booted.devices.call({ ...input, capability: 'screen.observe', args: {} });
+      booted.devices.report(id, { ...report, allowControl: false });
+      booted.devices.report(id, report);
+      const calls: Call[] = [];
+      const close = booted.devices.connect(id, (event, data) => {
+        if (event === 'call') calls.push(data as Call);
+      });
+      expect(calls).toEqual([]);
+      const write = booted.devices.call({ ...input, capability: 'screen.act', args: { steps: [{ action: 'back' }] } });
+      const frame = booted.devices.call({ ...input, capability: 'plugin.call', args: { pluginId: 'riffet.mobile.virtual-screen' } });
+      const appearance = booted.devices.call({ ...input, capability: 'riffet.appearance', args: {} });
+      booted.devices.report(id, report);
+      expect(booted.devices.get(calls[0]!.callId)?.status).toBe('pending');
+      booted.devices.report(id, { ...report, allowControl: false });
+      for (const call of await Promise.all([queued, write, frame])) expect(call.error?.code).toBe('DEVICE_NOT_ALLOWED');
+      booted.devices.answer(id, calls[2]!.callId, { ok: true, result: {} });
+      expect((await appearance).status).toBe('answered');
+      close();
     } finally { await booted.close(); }
   });
 

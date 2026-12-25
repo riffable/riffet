@@ -13,6 +13,7 @@ import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -224,7 +225,12 @@ internal class AndroidNodeQueryPort(
         if (!permitted) return null
         val service = RiffetAccessibilityService.instance.value ?: return null
         if (!foregroundAllowed(service)) return null
+        // An IME event can be newer than the app window whose nodes we are reading.
+        val place = service.activePlaceNow() ?: return null
+        if (!safety.checkAction(place.packageName, place.activityName).allowed) return null
         val root = service.appWindowRoots().firstOrNull() ?: return null
+        fun activeApp() = root.window?.let { it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } == true
+        if (!activeApp() || root.windowId != place.windowId || root.packageName?.toString() != place.packageName) return null
         val (w, h) = AndroidScreen.size(service)
         val map = LinkedHashMap<String, UiNode>(256)
         val budget = intArrayOf(maxNodes.coerceIn(1, 4000))
@@ -246,11 +252,7 @@ internal class AndroidNodeQueryPort(
         }
 
         val rootId = visit(root, null, 0, 0)
-        val place = RiffetAccessibilityService.currentPlace.value ?: ForegroundPlace(
-            packageName = root.packageName?.toString().orEmpty(),
-            windowId = root.windowId,
-            updatedAtMs = SystemClock.uptimeMillis(),
-        )
+        if (!activeApp() || service.activePlaceNow() != place || !safety.checkAction(place.packageName, place.activityName).allowed) return null
         return UiTreeSnapshot(
             place = place,
             screenWidth = w,
@@ -672,25 +674,39 @@ internal class AndroidActuator(
 /** Pastes [text] via clipboard and restores the owner's previous clipboard contents afterwards. */
 internal suspend fun pasteWithRestore(context: Context, node: AccessibilityNodeInfo, text: String): Boolean {
     val cm = context.getSystemService(ClipboardManager::class.java) ?: return false
-    val saved = withContext(Dispatchers.Main) { runCatching { cm.primaryClip }.getOrNull() }
-    withContext(Dispatchers.Main) { cm.setPrimaryClip(ClipData.newPlainText("Riffet", text)) }
-    val length = node.text?.length ?: 0
-    node.performAction(
-        AccessibilityNodeInfo.ACTION_SET_SELECTION,
-        Bundle().apply {
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
-            putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
-        },
-    )
-    val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-    delay(180L)
-    withContext(Dispatchers.Main) {
-        runCatching {
-            if (saved != null) cm.setPrimaryClip(saved)
-            else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
+    return withContext(Dispatchers.Main) {
+        val saved = runCatching { cm.primaryClip }.getOrElse { return@withContext false }
+        // Since Android 10 a background read can return null even when the owner copied something.
+        if (saved == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return@withContext false
+        ensureActive()
+        cm.setPrimaryClip(ClipData.newPlainText("Riffet", text))
+        val stamp = runCatching { cm.primaryClipDescription?.timestamp }.getOrNull()
+        try {
+            ensureActive()
+            val length = node.text?.length ?: 0
+            node.performAction(
+                AccessibilityNodeInfo.ACTION_SET_SELECTION,
+                Bundle().apply {
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
+                    putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, length)
+                },
+            )
+            ensureActive()
+            val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
+            delay(180L)
+            pasted
+        } finally {
+            // Keep cleanup on Main even on disconnect. A later copy belongs to the owner.
+            runCatching {
+                val current = cm.primaryClipDescription
+                if (stamp != null && current?.timestamp == stamp && current.label?.toString() == "Riffet") {
+                    if (saved != null) cm.setPrimaryClip(saved)
+                    else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) cm.clearPrimaryClip()
+                    else cm.setPrimaryClip(ClipData.newPlainText("", ""))
+                }
+            }
         }
     }
-    return pasted
 }
 
 /** Host [NotificationPort] backed by optional [RiffetNotificationListenerService]. */

@@ -1,0 +1,53 @@
+<UserControl
+    x:Class="Riffet.Features.CommandPalette.CommandPaletteOverlay"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Riffet.Features.CommandPalette"
+    xmlns:tokens="using:Riffet.Theme.Generated"
+    TabFocusNavigation="Cycle">
+
+    <UserControl.Resources>
+        <Style x:Key="ResultContainerStyle" TargetType="ListViewItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid x:Name="Overlay" PreviewKeyDown="OnKeyDown">
+        <Border Background="{ThemeResource RiffetBgBrush}" Opacity="0.76" Tapped="OnBackdropTapped" />
+        <Border x:Name="Panel" HorizontalAlignment="Center" VerticalAlignment="Top"
+                MaxWidth="{x:Bind PanelWidth}" MaxHeight="820" Margin="{x:Bind PanelMargin}"
+                BorderThickness="1" BorderBrush="{ThemeResource RiffetLineBrush}"
+                CornerRadius="{x:Bind PanelRadius}" Background="{ThemeResource RiffetSurfaceBrush}"
+                Padding="{x:Bind PanelPadding}">
+            <Grid RowSpacing="{x:Bind tokens:Space.Sm}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBox x:Name="Search" TextChanged="OnSearchChanged"
+                         TextCompositionStarted="OnCompositionStarted" TextCompositionEnded="OnCompositionEnded" />
+                <ListView x:Name="Results" Grid.Row="1" IsItemClickEnabled="True" ItemClick="OnResultClick"
+                          ItemContainerStyle="{StaticResource ResultContainerStyle}"
+                          AutomationProperties.Name="搜索结果">
+                    <ListView.ItemTemplate>
+                        <DataTemplate x:DataType="local:PaletteEntry">
+                            <Grid ColumnSpacing="{x:Bind tokens:Space.Md}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{x:Bind Title}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Grid.Column="1" Text="{x:Bind Hint}" FontSize="{x:Bind tokens:FontSize.Xs}" />
+                                <FontIcon Grid.Column="2" Glyph="&#xE8A7;" Visibility="{x:Bind ExternalGlyph}"
+                                          FontSize="{x:Bind tokens:FontSize.Xs}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+                <TextBlock x:Name="NoResults" Grid.Row="1" Text="没有匹配的结果"
+                           Margin="{x:Bind PanelPadding}" Visibility="Collapsed" />
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

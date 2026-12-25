@@ -12,9 +12,11 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On Android and iPhone, messages from linked Riffet sessions show their sender and source, and tool and workflow rows stay stable as their status changes.
 - On iPhone, reopening a conversation keeps the latest messages in place as it syncs. When you scroll back, the message you're reading stays in view as earlier messages load.
 - On iPhone, reply prose and code use PingFang so Chinese and Latin text share one typeface, with looser line spacing and clearer emphasis.
+- On Android, when an Agent taps a field to focus it and then types in the same request, it stops if the field has been replaced or its contents have changed.
 - On Mac, server menu labels line up with server names. The working indicator keeps moving when you scroll back to it.
 - On Mac, drafts stay editable offline. Hover over the server or Send to check the connection. Failed model, tool and workflow changes show one notice with technical details available on demand.
 - On Web and Mac, choose a server next to Search to see its team, projects and conversations. You can start a conversation with a member or continue an existing one. The default view includes local conversations and remote ones started here. Status dots align with server names in the menu.
+- On Android, Agents can distinguish lines of text within a list row, even when its words look identical after spacing is normalized.
 - Team members keep project memories separate. On Web you can trace sources, confirm inferences, correct or forget notes, and retry or undo background consolidation.
 - Group conversations now show who sent each message. Agents can distinguish participants and tag someone in their reply. Feishu bots mention the sender on failures and questions, with an option to do so on completion.
 - Agents can start calls, follow up and send guidance without fixed turn or message limits. Calls queue when the server is busy and free up capacity while waiting for your input.
@@ -24,16 +26,20 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On Mac, start a team conversation from the Agent menu, reorder members, read background reports and open another conversation alongside the current one. Select text in images and set the auto-compaction threshold in supported Claude Code sessions.
 - On Mac, start workflows from a conversation, compare deliveries and check for conflicts before merging. Filter history by path, create a project from a version and preview undo by file, hunk or turn. Undo task submissions from the task details on Web.
 - On Mac, open task details and settings on the linked server that owns them. Reveal or copy saved provider and channel keys on demand.
-- On Mac, right-click a conversation to turn it into a task or change its status. Pin the task board to the sidebar, add or remove agent calls from the list, and reopen side chats from conversation info.
-- On Mac, check server availability and manage linked servers from the new conversation menu. Choose a server before selecting a project or opening a remote folder. Drafts and Agent choices follow the server. Filter search by server and open the sender’s conversation from an incoming message.
-- On Mac, click anywhere from your avatar up to the Settings button to open the personal menu. Active sidebar filters appear as chips, without a persistent highlight or dot on the filter button.
 - On Web, start a new conversation with a team member from the Agent menu on the new conversation page.
 - On iPhone, linked server names no longer crowd conversation titles. Approval details show the server, and you can open a summary of goals, to-dos and workflows without hiding queued messages.
+- On Mac, right-click a conversation to turn it into a task or change its status. Pin the task board to the sidebar, add or remove agent calls from the list, and reopen side chats from conversation info.
 - On Android, linked server labels no longer crowd conversation and approval titles. Pickers explain a shared restriction once, and conversation notices share a details view.
 - On Web, pin conversations under each team member, edit tags, turn a conversation into a task, or change its status. Task board settings now let you enable automatic tasks separately for standard and team member conversations you start. On Mac, these settings open on the Web.
+- On Mac, check server availability and manage linked servers from the new conversation menu. Choose a server before selecting a project or opening a remote folder. Drafts and Agent choices follow the server. Filter search by server and open the sender’s conversation from an incoming message.
+- On Android, Agents can open an app and read its first screen in one request.
 - On Web, set the automatic compaction threshold from the context meter or with `/autocompact 900k` in supported Claude Code sessions. Command output appears in the conversation.
+- On Android, Agents can look up a launchable app by its exact package name to check its version and installer when available.
+- On Mac, click anywhere from your avatar up to the Settings button to open the personal menu. Active sidebar filters appear as chips, without a persistent highlight or dot on the filter button.
 - On Android, an Agent can recheck a control or list before a single tap or scroll. If the target changes, the phone stops.
 - On Android, an Agent can check that a field is still empty before tapping a button.
+- On Android, Agents can read a replacement page in the tap result without requesting the screen again, even when a navigation bar stays in place.
+- On Android, an Agent can ask the phone to check an item before tapping and recheck its changed value in the same request.
 - On Android, Agents can wait for a specific value to change. They can also check a screen region for changes before tapping or dragging, even when the app exposes no control labels.
 - On Web, Mac, iOS, and Android, use × under a pending follow-up to cancel it. Web also removes the repeated follow-up label while a tool is running.
 - On iPhone, new sessions keep drafts by project, Team opens on the current member, and session search includes cached messages. Long-press a session to preview it, or jump back to pending approvals while reading. Settings groups servers, team and inbox together.
@@ -43,22 +49,25 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Terminal device-code detection no longer mistakes hyphenated paths, UUID fragments, verification-related filenames, or unrelated test URLs for an OAuth authorization page.
 - In the web sidebar, the icons for showing and hiding older sessions now line up with member avatars, and their labels line up with session titles.
-- Selecting one server keeps other servers’ sessions out of the sidebar and scopes search and new sessions to that server. Open tabs and drafts stay in place.
 - Feishu group replies now mention the sender in the footer by default. You can turn this off in the bot’s card settings. Agents can tag up to five participants in the body of a reply. If the sender is tagged there, the footer skips the duplicate.
 - Bot conversations now load the assigned member’s custom skills, including linked skills, across Claude Code, Codex, TRAE, Cursor and Antigravity. The tools menu follows the member selected for the conversation.
+- Selecting one server keeps other servers’ sessions out of the sidebar and scopes search and new sessions to that server. Open tabs and drafts stay in place.
 - Feishu reply cards use the last measured Claude Code prompt when the live context meter reads zero. Missing usage no longer appears as 0%.
 - Group messages now require an @mention by default, including replies in threads. Private chats still need no mention. Feishu cards show why a task failed and update when the result arrives late.
 - Web member exports now include only settings and duties by default. Review file counts and sizes before adding skills, packs, configuration or memories.
+- When a bot is restricted to linked accounts, it now tells other users they lack access in direct messages and when they @mention it in a group.
 - Fixed the Team heading jumping in the Mac sidebar. Command and mention menus now stay aligned with the input as results change.
 - Mac keeps usable models when a background refresh loses its connection. Linked server failures now show a localized explanation, and provider settings put model diagnostics in expandable details.
+- Linked machines and other tools selected during a turn now load once the Agent is idle and the turn has finished.
 - On Mac, HTML reports on linked servers show their relative images. The plugin page groups source management and Open in Web under More.
+- Android Agents can wait for the next screen to load after a tap when Android briefly lists a window without its contents.
 - On Mac, taking back a queued message preserves draft text and attachments. Sending waits for image preparation, unconfirmed session creation has a separate retry, and regular Save respects file conflicts.
 - Mac file downloads, canvas, terminals, and project tasks now use the project’s server. Mark All as Read respects the sidebar’s server filter.
-- On Mac, pasted images in conversations on linked servers now appear inline. Previewing and downloading attachments no longer returns a 404 for those files.
-- When a bot is restricted to linked accounts, it now tells other users they lack access in direct messages and when they @mention it in a group.
-- Linked machines and other tools selected during a turn now load once the Agent is idle and the turn has finished.
 - Queued slash commands no longer open the Web terminal before they run.
 - Sign in to the server hosting a conversation to add linked machines, even if you started it from another server. Requests forwarded over a link can no longer grant access to new machines.
+- On Mac, pasted images in conversations on linked servers now appear inline. Previewing and downloading attachments no longer returns a 404 for those files.
+- On Android, cancelling a paste now restores the previous clipboard when possible. If Android 10 or later hides the old contents, the Agent skips the paste.
+- Reconnecting a device no longer repeats a screen action or opens an app again when the previous result was lost.
 - Android screen control is less likely to stop when a menu closes just before the next screen appears.
 - Android now requires a fresh screen observation after reconnecting and stops a conditional send if the draft changed during confirmation.
 - On Android, tapping calculator keys in a batch could make the Agent stop as if you had touched the screen.

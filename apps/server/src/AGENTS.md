@@ -30,9 +30,11 @@ verify:
 - 群聊提问、停止和 @ 只认 `channels/senders.ts` 的本轮身份和引用。
 - 推测结束时 `channels/turn-tracker.ts` 保留原卡，待同一 `runId` 的结果确认后更正。
 - 通道上下文为零时，`stats/ledger.ts#lastPromptTokens` 按结束时间截断，后台续跑可能复用回合 ID 和回执。
+
 - 成员导出预览和打包共用 `assistant/member-package.ts#gatherMemberPackage`。清单计入文件数和解压大小，记忆经 `MemberMemoryService.exportFiles` 排除已忘掉的主题。
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
-- 条件屏幕批次和主屏插件的 `watch_frame`、`act_if_unchanged` 只发给选中的设备流。断线或服务重启后取消，重连时跳过这些调用。投递、启动恢复和重连共用 `riffet-mcp/devices.ts#boundAction` 判断。
+- 屏幕操作、预授权、启动应用和主屏插件的 `watch_frame`、`act_if_unchanged` 由 `riffet-mcp/devices.ts#boundAction` 绑定单一在线流，断线或重启后不补发。
+- `wait_change.identity` 仅用于 `tap(ref)` 后紧跟读数复查的两步批次。须带 `observe: true`，失败时不可去掉身份重发。
 - 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。
 
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
@@ -46,6 +48,7 @@ verify:
 
 ## 排障
 
+- 启动附带观察还需 `screen.observe`，无画面时只补读。安装页先核对来源和目标，见 `prompts/screen-help-flow.md`。
 - 默认 `riffet pair` 原样绘制 `/api/pairing/code` 的 `payload`，保留证书指纹和候选地址；仅显式 `--url` 或旧服务缺载荷时用 `pairing.ts#pairingPayload` 组码。v1 缺省 HTTP，读取时合并 `host`/`hosts` 去重。
 - 进程列表为空或恢复长期占锁：先 `riffet doctor --json` 看 riffet-process，再核对任务目录 exit/lifetime/cancel；任务宿主与主命令是不同实例，宿主退出或查询失败不能据此释放主命令锁；源码开发用 `pnpm build:process` 刷新原生模块和任务宿主。
 - WSL 下 Agent 命中 Windows npm 脚本：看 `doctor --json` 的 `environment.pathSource`；自动解析的 PATH 把默认挂载盘排在 Linux 目录后，显式 `RIFFET_PATH` 保留用户顺序。

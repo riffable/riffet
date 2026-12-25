@@ -13,6 +13,8 @@ import riffet.contracts.DEVICE_BUDGET_SCREEN_STEP_TIMEOUT_MS
 import riffet.contracts.DEVICE_BUDGET_SCREEN_TARGET_CHARS
 import riffet.contracts.DeviceErrorCode
 import riffet.shared.ScreenElement
+import riffet.shared.ScreenRead
+import riffet.shared.ScreenRefs
 import riffet.shared.ScreenSnapshot
 import riffet.shared.normalizedScreenText
 
@@ -30,8 +32,9 @@ internal data class ScreenStep(
     val timeoutMs: Int? = null,
     val target: ScreenTarget? = null,
     val conditional: Boolean = false,
-    val gestureFieldId: String? = null,
+    val gestureField: ScreenElement? = null,
     val guard: ScreenGuard? = null,
+    val reading: WatchedReading? = null,
 )
 
 private fun JsonObject.stringField(name: String, limit: Int): String? {
@@ -67,7 +70,7 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
         val change = action == "wait_change"
         require(input || action == "wait_for" || (tap && index < raw.lastIndex) || (change && index == raw.lastIndex))
         require(item.keys.all { it == "action" || it == "timeoutMs" || it == "target" ||
-            (input && it == "text") || ((tap || input) && it == "guard") })
+            (change && it == "identity") || (input && it == "text") || ((tap || input) && it == "guard") })
         if (change || "guard" in item) require(args["observe"] == JsonPrimitive(true))
         val timeout = item["timeoutMs"]?.let {
             require(it is JsonPrimitive && !it.isString)
@@ -80,6 +83,13 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
             require(target.keys == setOf("resourceId"))
             origin.observedControl(requireNotNull(id))
         } else null
+        val reading = item.stringField("identity", 8)?.let { ref ->
+            val first = (raw.first() as JsonObject)
+            require(index == 1 && first["action"] == JsonPrimitive("tap") && "method" !in first)
+            val button = requireNotNull(origin.byRef[first.stringField("ref", 8)])
+            WatchedReading(requireNotNull(origin.byRef[ref]), requireNotNull(baseline), button)
+                .also { it.check(origin, true) }
+        }
         val guard = item["guard"]?.let {
             require(it is JsonObject && it.keys == setOf("resourceId", "label"))
             val watched = origin.observedControl(requireNotNull(it.stringField("resourceId", DEVICE_BUDGET_SCREEN_TARGET_CHARS)))
@@ -96,12 +106,16 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
             require(value is JsonPrimitive && value.isString && value.content.length <= MAX_INPUT_CHARS)
             value.content
         } else null
-        ScreenStep(action, text = text, timeoutMs = timeout, conditional = true, guard = guard,
+        ScreenStep(action, text = text, timeoutMs = timeout, conditional = true, guard = guard, reading = reading,
             target = ScreenTarget(id, label, input || "focused" in target, input, tap, baseline))
     }
+    steps.last().reading?.let { return listOf(steps.first().copy(reading = it), steps.last()) }
     if ("method" !in (raw.first() as JsonObject)) return steps
     require(steps[1].action == "type_when")
-    return listOf(steps.first().copy(gestureFieldId = requireNotNull(steps[1].target?.id), guard = steps[1].guard)) + steps.drop(1)
+    val field = origin.observedControl(requireNotNull(steps[1].target?.id))
+    require(field.ref == steps.first().ref && field.editable)
+    return listOf(steps.first().copy(gestureField = field, guard = steps[1].guard),
+        steps[1].copy(gestureField = field)) + steps.drop(2)
 }
 
 internal class ConditionFailure(val code: String, override val message: String) : Exception(message)
@@ -127,11 +141,65 @@ internal class ScreenGuard(private val seen: ScreenElement) {
     fun check(screen: ScreenSnapshot): ScreenElement {
         val window = screen.checkedWindow(requireNotNull(seen.packageName))
         val current = screen.elements.singleOrNull { it.windowId == window && it.resourceId == seen.resourceId }
-        if (current == null || current.secret || current.key != seen.key || current.guardLabel() != seen.label) changed()
+        if (current == null || current.secret || current.key != seen.key || current.guardLabel() != seen.label ||
+            current.lineBreaks != seen.lineBreaks) changed()
         return current
     }
 
     fun changed(): Nothing = throw ConditionFailure("GUARD_CHANGED", "The decision context changed; reconsider the action using a fresh observation")
+}
+
+/** During launch the window list can briefly contain nothing except inactive system bars. */
+internal suspend fun awaitLaunchWindows(
+    changes: StateFlow<Long>,
+    remainingMs: () -> Long,
+    eventLagMs: Long,
+    settled: suspend () -> Boolean = { true },
+    read: suspend () -> ScreenRead?,
+): Pair<Long, ScreenRead>? {
+    while (remainingMs() > 0) {
+        currentCoroutineContext().ensureActive()
+        if (!settled() || remainingMs() <= 0) return null
+        // Only changes during or after this read invalidate it. Waiting itself can span revisions.
+        val revision = changes.value
+        val screen = read() ?: return null
+        val remaining = remainingMs()
+        if (remaining <= 0) return null
+        if (screen.windows.any { it.active || it.type != "system" }) return revision to screen
+        withTimeoutOrNull(minOf(remaining, eventLagMs)) { changes.first { it != revision } }
+    }
+    return null
+}
+
+/** Launch only discloses the requested app. Ignore inactive system bars, never a chooser or another app. */
+internal fun ScreenRefs.launchSnapshot(read: ScreenRead, pkg: String): ScreenSnapshot? {
+    val target = read.windows.singleOrNull { it.type != "system" || it.active } ?: return null
+    if (target.type != "app" || !target.active || target.packageName != pkg || target.truncated) return null
+    val snapshot = snapshot(read.copy(windows = listOf(target)))
+    return snapshot.takeIf {
+        !it.windows.single().truncated && it.elements.isNotEmpty() && it.elements.none { node -> node.secret }
+    }
+}
+
+/** A diff cannot place newly added controls into their windows. Ignore persistent system bars. */
+internal fun ScreenSnapshot.replacedAppContent(previous: ScreenSnapshot, tapped: String? = null): Boolean {
+    if (!sameWindows(previous)) return false
+    val window = windows.singleOrNull { it.type != "system" || it.active } ?: return false
+    if (window.type != "app" || !window.active || window.truncated) return false
+    if (tapped != null) {
+        if (tapped in byRef || previous.byRef[tapped]?.windowId != window.id) return false
+    } else if (previous.elements.none { it.windowId == window.id && it.ref !in byRef }) {
+        // A standalone wait has no tapped ref. Pure additions can keep their delta.
+        return false
+    }
+    // Navigation can leave a toolbar in place. This selects a response format, not an action outcome.
+    var added = 0
+    var retained = 0
+    for (element in elements) {
+        if (element.windowId != window.id) continue
+        if (element.ref in previous.byRef) retained++ else added++
+    }
+    return added > retained
 }
 
 internal fun ScreenSnapshot.checkedWindow(pkg: String): Int {
@@ -155,6 +223,23 @@ internal fun ScreenSnapshot.sendDraft(expected: ScreenElement? = null): ScreenEl
         throw ConditionFailure("SCREEN_CHANGED", "Cannot verify the exact message to send")
     }
     return field
+}
+
+/** A read-only transition gap. Inspect roots before privacy filtering and truncation are combined. */
+internal fun ScreenRead.awaitingAppRoot(): Boolean {
+    val visible = windows.filterNot { it.type == "system" && !it.active }
+    if (visible.isEmpty()) return true
+    val app = visible.singleOrNull() ?: return false
+    return app.type == "app" && app.active && app.packageName == null && app.root == null && !app.truncated
+}
+
+/** A single unreadable overlay permits one more preflight read, never a click through it. */
+internal fun ScreenRead.pendingOverlay(pkg: String): Boolean {
+    val visible = windows.filterNot { it.type == "system" && !it.active }
+    if (visible.size != 2) return false
+    val app = visible.singleOrNull { it.type == "app" } ?: return false
+    return app.active && app.packageName == pkg && app.root != null && !app.truncated &&
+        visible.any { it.type == "overlay" && !it.active && it.packageName == null && it.root == null && !it.truncated }
 }
 
 internal class ScreenTarget(
@@ -193,14 +278,21 @@ internal class ScreenTarget(
     suspend fun await(
         changes: StateFlow<Long>,
         remainingMs: () -> Long,
-        read: () -> ScreenSnapshot,
+        read: () -> ScreenSnapshot?,
         pkg: String,
+        finalReadLagMs: Long? = null,
     ): Pair<ScreenSnapshot, ScreenElement> {
         var previous: ScreenElement? = null
         while (remainingMs() > 0) {
             currentCoroutineContext().ensureActive()
             val revision = changes.value
             val screen = read()
+            if (screen == null) {
+                if (finalReadLagMs == null) throw ConditionFailure("SCREEN_CHANGED", "Missing app window")
+                previous = null
+                withTimeoutOrNull(minOf(finalReadLagMs, remainingMs())) { changes.first { it != revision } }
+                continue
+            }
             val node = resolve(screen, pkg)
             val remaining = remainingMs()
             if (remaining <= 0) break
@@ -233,6 +325,17 @@ internal fun checkedScrollArea(origin: ScreenSnapshot, current: ScreenSnapshot, 
     return now
 }
 
+// Compare both sides: a child may have gained or lost its only line break.
+internal fun ScreenSnapshot.sameLineBreaks(previous: ScreenSnapshot, ref: String): Boolean {
+    fun ScreenSnapshot.hasChangedChild(other: ScreenSnapshot) = elements.any {
+        it.parentRef == ref && it.lineBreaks.isNotEmpty() && other.byRef[it.ref]?.let { child ->
+            child.parentRef == ref && child.lineBreaks == it.lineBreaks && child.text == it.text
+        } != true
+    }
+    return byRef[ref]?.lineBreaks == previous.byRef[ref]?.lineBreaks &&
+        !hasChangedChild(previous) && !previous.hasChangedChild(this)
+}
+
 internal fun checkEntry(origin: ScreenSnapshot, current: ScreenSnapshot, step: ScreenStep) {
     val pkg = requireNotNull(origin.foreground)
     val previous = origin.byRef[step.ref]
@@ -240,13 +343,87 @@ internal fun checkEntry(origin: ScreenSnapshot, current: ScreenSnapshot, step: S
     if (node == null || previous == null || !node.clickable || !node.node.enabled || node.secret ||
         node.windowId != current.checkedWindow(pkg) || node.windowId != origin.checkedWindow(pkg) ||
         node.packageName != pkg || previous.label != node.label || previous.key != node.key ||
-        current.innerText(node) != origin.innerText(previous)) {
+        previous.node.checkable != node.node.checkable || (node.node.checkable && previous.node.checked != node.node.checked) ||
+        current.innerText(node) != origin.innerText(previous) || !current.sameLineBreaks(origin, node.ref)) {
         throw ConditionFailure("SCREEN_CHANGED", "The observed control changed; observe again")
     }
-    if (step.gestureFieldId != null && (!previous.editable || !node.editable || previous.secret ||
-            node.resourceId != step.gestureFieldId || previous.bounds != node.bounds ||
-            current.at(node.centerX, node.centerY)?.ref != node.ref ||
-            current.elements.count { it.windowId == node.windowId && it.resourceId == node.resourceId } != 1)) {
-        throw ConditionFailure("SCREEN_CHANGED", "The observed field is no longer a unique gesture target")
+    // A preference row can own a separate switch, even when its own label never changes.
+    fun changedChild(a: ScreenSnapshot, b: ScreenSnapshot) = a.elements.any { child ->
+        child.parentRef == node.ref && child.node.checkable && b.byRef[child.ref]?.let {
+            it.parentRef == node.ref && it.node.checkable && it.node.checked == child.node.checked && it.key == child.key
+        } != true
+    }
+    if (changedChild(origin, current) || changedChild(current, origin)) {
+        throw ConditionFailure("SCREEN_CHANGED", "The observed control changed; observe again")
+    }
+    step.gestureField?.let { field ->
+        field.checkInput(current, node)
+        if (field.bounds != node.bounds || current.at(node.centerX, node.centerY)?.ref != node.ref) {
+            throw ConditionFailure("SCREEN_CHANGED", "The observed field moved before the gesture")
+        }
+    }
+}
+
+// The keyboard can move an editor. Its path and resource id can also be reused by a new view.
+// Compare Android node identity as well as the original, unnormalized contents.
+internal fun ScreenElement.checkInput(screen: ScreenSnapshot, current: ScreenElement) {
+    val live = current.node
+    if (!editable || secret || !current.editable || current.secret || !live.enabled ||
+        current.windowId != windowId || current.packageName != packageName || current.ref != ref ||
+        screen.windows.any { it.id != windowId && (it.active || (it.type != "system" && it.type != "ime")) } ||
+        current.key != key || current.parentRef != parentRef || node.handle == null || node.handle != live.handle ||
+        screen.elements.count { it.windowId == windowId && it.resourceId == resourceId } != 1 ||
+        !sameInput(live.text, live.showingHint, live.hint, live.desc)) {
+        throw ConditionFailure("SCREEN_CHANGED", "The original input field changed")
+    }
+}
+
+internal fun ScreenElement.sameInput(text: String?, showingHint: Boolean, hint: String?, desc: String?): Boolean {
+    if (node.hint != hint || node.desc != desc || textTruncated) return false
+    fun empty(value: String?, placeholder: Boolean) =
+        value.isNullOrEmpty() || (placeholder && !hint.isNullOrBlank() && value == hint)
+    if (empty(node.text, node.showingHint)) return empty(text, showingHint)
+    return !node.showingHint && !showingHint && !node.text.isNullOrBlank() && node.text == text
+}
+
+/** Owned by exactly one tap and its terminal wait_change. No label-based retargeting. */
+internal class WatchedReading(
+    private val name: ScreenElement,
+    private val initial: ScreenElement,
+    private val button: ScreenElement,
+) {
+    private val identity = ScreenGuard(name)
+
+    private fun changed(): Nothing = throw ConditionFailure("SCREEN_CHANGED", "The observed item changed")
+
+    fun check(screen: ScreenSnapshot, beforeTap: Boolean): Pair<ScreenElement, ScreenElement> {
+        val window = screen.checkedWindow(name.packageName ?: changed())
+        if (screen.windows.any { it.id != window && (it.type != "system" || it.active) } ||
+            screen.elements.any { it.secret }) changed()
+        fun field(seen: ScreenElement): ScreenElement {
+            val current = screen.byRef[seen.ref] ?: changed()
+            if (current.windowId != window || current.packageName != name.packageName || current.key != seen.key ||
+                current.parentRef != seen.parentRef || current.editable || current.textTruncated || !current.node.enabled ||
+                current.label.isBlank() || current.fullLabel() != current.label || current.resourceId == null ||
+                screen.elements.count { it.windowId == window && it.resourceId == current.resourceId } != 1) changed()
+            return current
+        }
+        val owner = field(name)
+        identity.check(screen)
+        val value = field(initial)
+        val parent = owner.parentRef?.let { screen.byRef[it] } ?: changed()
+        if (owner.ref == value.ref || parent.ref != value.parentRef || !parent.clickable || !parent.node.enabled ||
+            screen.elements.count { it.windowId == window && it.label == owner.label } != 1) changed()
+        if (beforeTap) {
+            val tap = field(button)
+            if (!tap.clickable || tap.ref == owner.ref || tap.ref == value.ref || tap.label != button.label ||
+                (tap.parentRef != null && tap.parentRef != parent.ref) || value.label != initial.label) changed()
+        }
+        return owner to value
+    }
+
+    fun verify(first: ScreenSnapshot, last: ScreenSnapshot) {
+        val value = check(first, false).second.label
+        if (value == initial.label || check(last, false).second.label != value) changed()
     }
 }

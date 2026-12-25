@@ -23,7 +23,7 @@ it('closes the prepared session without sending a late question to the model or 
   expect(close).toHaveBeenCalledOnce();
 });
 
-it.each(['same', 'changed', 'foreign', 'unknown'])('only observes an explicitly selected unfamiliar app (%s)', async scenario => {
+it.each(['same', 'changed', 'foreign', 'unknown', 'replayed', 'partial', 'clipped'])('only observes an explicitly selected unfamiliar app (%s)', async scenario => {
   const decide = vi.fn(async (_path: string | null, prompt: string) => {
     expect(JSON.parse(prompt)).toEqual({ goal: '布局?' });
     return JSON.stringify({ intent: 'lookup', subject: '布局', label: scenario === 'unknown' ? null : 'Layout' });
@@ -33,17 +33,19 @@ it.each(['same', 'changed', 'foreign', 'unknown'])('only observes an explicitly 
   const request: ProbeDevice['request'] = async name => {
     expect(name).toBe('device_observe');
     const pkg = scenario === 'foreign' ? 'other' : 'unfamiliar';
-    const snapshotId = String(++reads);
+    reads++;
+    const snapshotId = scenario === 'replayed' ? '1' : String(reads);
     const bounds: [number, number, number, number] = [0, 0, 100, 100];
     const nodes = [
       { bounds, ref: '@e1', clickable: true },
       { bounds, ref: '@e2', in: '@e1', resourceId: 'title', text: 'Layout' },
-      { bounds, ref: '@e3', in: '@e1', resourceId: 'assignment', text: scenario === 'changed' && reads > 1 ? '4x5' : '5x6' },
+      { bounds, ref: '@e3', in: '@e1', resourceId: 'assignment', text: scenario === 'changed' && reads > 1 ? '4x5' : '5x6',
+        textTruncated: scenario === 'clipped' && reads > 1 },
       { bounds, ref: '@e4', clickable: true, desc: 'More options' },
       { bounds, ref: '@e5', scrollable: true },
     ];
     return { structuredContent: { device: { id: 'a' }, result: { package: pkg, snapshotId,
-      windows: [{ id: 2, title: 'private', active: true, type: 'app', package: pkg, nodes }],
+      windows: [{ id: 2, title: 'private', active: true, type: 'app', package: pkg, nodes, truncated: scenario === 'partial' && reads > 1 }],
     } } };
   };
   const result = await findAndroidValue({ deviceId: 'a', signal: new AbortController().signal,

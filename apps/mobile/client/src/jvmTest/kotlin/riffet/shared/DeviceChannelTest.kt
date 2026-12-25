@@ -26,21 +26,28 @@ import kotlin.time.Duration.Companion.seconds
 
 class DeviceChannelTest {
     @Test
-    fun disconnectCancelsConditionalCallsBeforeRedialWhileOtherCallsCanFinish() = runBlocking {
+    fun disconnectCancelsScreenWritesBeforeRedialWhileOtherCallsCanFinish() = runBlocking {
         val frames = LinkedBlockingQueue<Pair<String, String>>()
-        val bound = listOf("conditional", "watch_frame", "act_if_unchanged")
+        val bound = listOf("act", "launch", "conditional", "watch_frame", "act_if_unchanged")
         val started = bound.associateWith { CompletableDeferred<Unit>() }
         val ended = bound.associateWith { CompletableDeferred<Unit>() }
         val keys = mutableMapOf<String, String>()
         val reconnected = CompletableDeferred<String>()
-        val normalStarted = CompletableDeferred<Unit>()
+        val reads = listOf("status", "list")
+        val normalStarted = reads.associateWith { CompletableDeferred<Unit>() }
         val finishNormal = CompletableDeferred<Unit>()
-        val normalAnswered = CompletableDeferred<Unit>()
-        val conditionalAnswered = CompletableDeferred<Unit>()
+        val normalAnswered = reads.associate { "/api/devices/me/calls/$it/result" to CompletableDeferred<Unit>() }
+        val boundAnswered = CompletableDeferred<Unit>()
         fun call(id: String) = DeviceCall(
-            id, "s1", if (id == "conditional") DeviceCapability.SCREEN_ACT_CONDITIONAL else DeviceCapability.PLUGIN_CALL,
+            id, "s1", when (id) {
+                "act" -> DeviceCapability.SCREEN_ACT
+                "launch", "list" -> DeviceCapability.APP_LAUNCH
+                "conditional" -> DeviceCapability.SCREEN_ACT_CONDITIONAL
+                else -> DeviceCapability.PLUGIN_CALL
+            },
             args = buildJsonObject {
-                if (id != "conditional") {
+                if (id == "list") put("list", true)
+                if (id in listOf("status", "watch_frame", "act_if_unchanged", "cancelled", "new-write")) {
                     put("pluginId", "riffet.mobile.screen-agent")
                     put("op", if (id in listOf("cancelled", "new-write")) "act_if_unchanged" else id)
                 }
@@ -48,7 +55,7 @@ class DeviceChannelTest {
         )
         var cancelledRan = false
         val executor = object : DeviceExecutor {
-            override fun capabilities() = listOf(DeviceCapability.SCREEN_ACT_CONDITIONAL, DeviceCapability.PLUGIN_CALL)
+            override fun capabilities() = DeviceCapability.T1 + DeviceCapability.PLUGIN_CALL
             override suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome {
                 val key = screenObservationKey(call.sessionId)
                 if (call.callId == "new-write") {
@@ -65,7 +72,7 @@ class DeviceChannelTest {
                         ended.getValue(call.callId).complete(Unit)
                     }
                 }
-                normalStarted.complete(Unit)
+                normalStarted.getValue(call.callId).complete(Unit)
                 finishNormal.await()
                 return DeviceCallOutcome.success()
             }
@@ -74,12 +81,12 @@ class DeviceChannelTest {
             when (request.path) {
                 "/api/devices/me" -> FakeResponse.Json("""{"id":"device","name":"Riffet","createdAt":"now","online":true}""")
                 "/api/devices/me/stream" -> FakeResponse.SseStream("", frames)
-                "/api/devices/me/calls/status/result" -> {
-                    normalAnswered.complete(Unit)
+                in normalAnswered -> {
+                    normalAnswered.getValue(request.path).complete(Unit)
                     FakeResponse.Json("{}")
                 }
                 in bound.map { "/api/devices/me/calls/$it/result" } -> {
-                    conditionalAnswered.complete(Unit)
+                    boundAnswered.complete(Unit)
                     FakeResponse.Json("{}")
                 }
                 else -> FakeResponse.Json("{}", status = 404)
@@ -99,7 +106,8 @@ class DeviceChannelTest {
                 override fun held() = emptySet<String>()
             }
             withTimeout(5.seconds) {
-                val gate = DeviceGate(api, executor, DeviceCallJournal(preferences), this, allowed = { true })
+                val journal = DeviceCallJournal(preferences)
+                val gate = DeviceGate(api, executor, journal, this, allowed = { true })
                 val channel = DeviceChannel(api, executor, gate, leases, "android", "test",
                     allowed = { true }, installationId = { "test" })
                 val stream = launch { channel.run() }
@@ -108,13 +116,14 @@ class DeviceChannelTest {
                     gate.cancel("cancelled")
                     yield()
                     assertFalse(cancelledRan)
-                    for (id in bound + "status") {
+                    for (id in bound + reads) {
                         frames.add("call" to RiffetJson.instance.encodeToString(DeviceCall.serializer(), call(id)))
                     }
                     started.values.forEach { it.await() }
-                    normalStarted.await()
+                    normalStarted.values.forEach { it.await() }
                     frames.add("" to "") // End the SSE connection while all calls are waiting.
                     ended.values.forEach { it.await() }
+                    for (id in listOf("act", "launch")) assertEquals("DEVICE_RESULT_UNKNOWN", journal.outcome(id)?.code)
                     // New call id, same conversation and executor. Neither frames nor snapshots from
                     // the old connection are available to this new write.
                     assertEquals(1, keys.values.toSet().size)
@@ -123,8 +132,8 @@ class DeviceChannelTest {
                     assertNotEquals(keys.getValue("status"), reconnected.await())
                     next.job.cancel()
                     finishNormal.complete(Unit)
-                    normalAnswered.await()
-                    assertFalse(conditionalAnswered.isCompleted)
+                    normalAnswered.values.forEach { it.await() }
+                    assertFalse(boundAnswered.isCompleted)
                 } finally {
                     stream.cancelAndJoin()
                 }

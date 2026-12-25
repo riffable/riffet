@@ -1,5 +1,8 @@
 package riffet.shared
 
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -78,6 +81,57 @@ class DeviceSafetyTest {
         val diff = refs.observe(typed, since = sent["snapshotId"].toString().trim('"'))
         assertEquals(setOf("untrusted", "snapshotId", "package", "base", "diff"), diff.keys)
         assertNotEquals(sent["snapshotId"], diff["snapshotId"])
+    }
+
+    @Test
+    fun aChangeInWindowCompletenessRequiresAFullObservationEvenWithIdenticalNodes() {
+        val refs = ScreenRefs()
+        val page = read(node(text = "one visible row"))
+        for (partial in listOf(false, true, false)) {
+            val current = page.copy(windows = listOf(page.windows.single().copy(truncated = partial)))
+            val snapshot = refs.snapshot(current)
+            refs.sent?.let { assertEquals(ScreenEffect.SMALL_CHANGE, ScreenEffect.of(it, snapshot)) }
+            val result = refs.observe(snapshot, refs.sentId)
+            assertNull(result["diff"])
+            assertEquals(JsonPrimitive(partial), result.getValue("windows").jsonArray.single().jsonObject["truncated"])
+        }
+    }
+
+    @Test
+    fun anEmptyOverlayRemainsVisibleWithoutDisclosingItsMetadata() {
+        val refs = ScreenRefs()
+        val page = read(node(text = "one visible row"))
+        val overlay = ScreenWindow(2, "overlay", "other", title = "private", root = null)
+        val screen = refs.snapshot(page.copy(windows = listOf(overlay) + page.windows))
+        val layer = refs.observe(screen, null).getValue("windows").jsonArray.first().jsonObject
+        assertEquals(JsonPrimitive("overlay"), layer["type"])
+        assertTrue(layer.getValue("nodes").jsonArray.isEmpty())
+        assertNull(layer["package"])
+        assertNull(layer["title"])
+    }
+
+    @Test
+    fun textClippingIsObservableInDiffsButNeverDerivedFromHiddenText() {
+        val refs = ScreenRefs()
+        val prefix = "x".repeat(300)
+        val exact = node(text = "  $prefix  ", hint = prefix + "hidden")
+        val first = refs.snapshot(read(exact))
+        refs.observe(first, null)
+        assertNull(first.elements.single().json()["textTruncated"])
+        val clipped = refs.snapshot(read(exact.copy(text = prefix + "more")))
+        val delta = refs.observe(clipped, refs.sentId)
+        val changed = delta.getValue("diff").jsonObject.getValue("changed").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive(prefix), changed["text"])
+        assertEquals(JsonPrimitive(true), changed["textTruncated"])
+
+        for (node in listOf(ScreenNode(desc = prefix + "more"), ScreenNode(editable = true, hint = prefix + "more"))) {
+            assertEquals(JsonPrimitive(true), refs.snapshot(read(node)).elements.single().json()["textTruncated"])
+        }
+        val password = ScreenNode(editable = true, password = true, showingHint = true, text = prefix + "secret")
+        val secret = refs.snapshot(read(password)).elements.single().json()
+        assertNull(secret["text"])
+        assertNull(secret["hint"])
+        assertNull(secret["textTruncated"])
     }
 
     private fun node(

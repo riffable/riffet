@@ -1,0 +1,16 @@
+<UserControl
+    x:Class="Riffet.Features.Assistant.AssistantView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:conversation="using:Riffet.Features.Conversation"
+    xmlns:theme="using:Riffet.Theme.Controls">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <theme:NoticeBar x:Name="InboxNotice" ActionText="打开收件箱"
+                         Visibility="Collapsed" ActionInvoked="OnOpenInbox" />
+        <conversation:ConversationView x:Name="ConversationHost" Grid.Row="1" />
+    </Grid>
+</UserControl>

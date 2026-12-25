@@ -1,0 +1,17 @@
+# Replace @VERSION@ and @SHA256@ with the values printed by release.ps1.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+
+PackageIdentifier: Riffable.Riffet
+PackageVersion: '@VERSION@'
+InstallerType: exe
+Scope: user
+InstallerSwitches:
+  Silent: --silent
+  SilentWithProgress: --silent
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/riffable/riffet/releases/download/v@VERSION@/Riffet-win-Setup.exe
+    InstallerSha256: '@SHA256@'
+ManifestType: installer
+ManifestVersion: 1.9.0

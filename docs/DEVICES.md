@@ -139,7 +139,7 @@ Codex 的两条实测结论：
 
 | 事件 | data | 说明 |
 | --- | --- | --- |
-| `call` | `DeviceCall {callId, sessionId, capability, args, deadline, createdAt}` | 连上时先重放所有未完成、未过期的调用；同一 `callId` 可能重复到达，设备按 `callId` 去重 |
+| `call` | `DeviceCall {callId, sessionId, capability, args, deadline, createdAt}` | 连上时先重放允许重试且未完成、未过期的调用；同一 `callId` 可能重复到达，设备按 `callId` 去重 |
 | `cancel` | `{callId}` | 调用已超时或被撤销 |
 | `lease` | `DeviceLease {id, sessionId, at, reason}` | 预约：设备在 `at` 前约 60 秒拉起前台服务并连上；连上时重放未来的预约。`id` 即唤醒 id |
 | `lease-cancel` | `{id}` | 预约已取消或已触发 |
@@ -168,7 +168,7 @@ Codex 的两条实测结论：
 
 **预约的来源**：`schedule_wakeup` 所在会话的快照含 `device:<id>` 组时，为这些设备各下发一个预约，唤醒取消或触发后撤销。自动化的预约在 R5 处理。
 
-**设备侧开关**：「允许被调用」以设备本机为准，开启需本人验证；关闭时设备拒绝一切调用并上报 `allowControl: false`。服务端的 `allowControl` 只用于提前报错与界面显示，不替代设备侧判断。
+**设备侧开关**：「允许被调用」以设备本机为准，开启需本人验证；关闭时设备拒绝一切调用并上报 `allowControl: false`。服务端收到关闭报告后，取消这台设备尚未完成的控制调用，包括等待重连的请求。再次开启后只接受新请求。外观更改有独立开关。
 
 ### 实现（R2）
 
@@ -182,9 +182,9 @@ Codex 的两条实测结论：
 | `apps/server/src/riffet-mcp/service.ts` | `device_*` 工具与结果格式（含图片内容块） |
 | `packages/contracts/src/index.ts`、`schema/devices.ts` | `Device*` 类型与 zod 契约，`pnpm gen:contracts` 生成快照与夹具 |
 
-**调用队列**：存在设置表 `riffet-mcp:device-calls`，`{…DeviceCall, deviceId, status: pending | answered | expired | cancelled, deliveredAt?, fileIds?, receipt?, error?}`。先写入再下发；服务启动时为未结束的调用重新设截止定时器，重启后设备连上照样收到重放，结果没人等就只留记录。截止时写过 `deliveredAt` 的记 `DEVICE_TIMEOUT`，否则 `DEVICE_UNREACHABLE`，两者都给设备流发 `cancel`。Agent 的请求中断（shim 连接断开）时调用记为 `cancelled` 并发 `cancel`。撤销设备时它的待处理调用立即以 `DEVICE_UNREACHABLE` 结束。已结束的保留 24 小时、最多 500 条。
+**调用队列**：存在设置表 `riffet-mcp:device-calls`，`{…DeviceCall, deviceId, status: pending | answered | expired | cancelled, deliveredAt?, fileIds?, receipt?, error?}`。先写入再下发；服务启动时为可重放且未结束的调用重新设截止定时器，重启后设备连上照样收到重放，结果没人等就只留记录。截止时写过 `deliveredAt` 的记 `DEVICE_TIMEOUT`，否则 `DEVICE_UNREACHABLE`，两者都给设备流发 `cancel`。Agent 的请求中断（shim 连接断开）时调用记为 `cancelled` 并发 `cancel`。撤销设备时它的待处理调用立即以 `DEVICE_UNREACHABLE` 结束。已结束的保留 24 小时、最多 500 条。
 
-外观写入、`screen.act.conditional`、主屏插件的 `watch_frame` 和 `act_if_unchanged` 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
+外观写入、`screen.act`（含预授权）、`screen.act.conditional`、启动应用（`app.launch` 且 `list` 不为 `true`）、主屏插件的 `watch_frame` 和 `act_if_unchanged` 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
 
 **预约**：不另存，由待触发的唤醒推导：会话未归档、快照含 `device:<id>`、`dueAt` 在未来。调度器在唤醒创建与离开 `pending`（取消、触发、失败、错过）时通知 `DeviceChannel`，后者向快照里的设备发 `lease` / `lease-cancel`。会话中途改了工具组不补发撤销，设备到点连上即可。
 
@@ -232,10 +232,13 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 | --- | --- |
 | `{since?: snapshotId, includeScreenshot?: boolean}` | `{untrusted: true, snapshotId, package?, app?, keyboard?, secure?, blocked?, windows?: Window[], base?, diff?: {added: Node[], changed: Node[], removed: ref[]}, fileIds?}` |
 
-- `Window {id, type: 'app' \| 'ime' \| 'system' \| 'overlay' \| 'other', package?, title?, active?, nodes: Node[]}`，按层级从上到下。`package` / `app` 是前台 App 的包名与显示名。
-- `Node {ref: '@eN', role, text?, desc?, hint?, resourceId?, bounds: [l, t, r, b], in?, clickable?, longClickable?, editable?, scrollable?, checked?, selected?, focused?, disabled?, secret?}`。坐标是 0–999 网格（相对整块屏幕）；`role` 取类名末段小写（`button`、`edittext`、`textview`…）；`resourceId` 去掉 `包名:id/`；`in` 是最近的可点祖先的 ref（文字在可点容器里时）；只列有文字或可交互的节点，前序排列；布尔标志只在为真时出现（`checked` 在可勾选时总出现）。密码框 `secret: true` 且不给 `text`。
+- `Window {id, type: 'app' \| 'ime' \| 'system' \| 'overlay' \| 'other', package?, title?, active?, truncated?, nodes: Node[]}`，按层级从上到下。`package` / `app` 是前台 App 的包名与显示名。
+- `Node {ref: '@eN', role, text?, lineBreaks?, desc?, hint?, textTruncated?, resourceId?, bounds: [l, t, r, b], in?, clickable?, longClickable?, editable?, scrollable?, checked?, selected?, focused?, disabled?, secret?}`。坐标是 0–999 网格（相对整块屏幕）；`role` 取类名末段小写（`button`、`edittext`、`textview`…）；`resourceId` 去掉 `包名:id/`；`in` 是最近的可点祖先的 ref（文字在可点容器里时）；只列有文字或可交互的节点，前序排列；布尔标志只在为真时出现（`checked` 在可勾选时总出现）。密码框 `secret: true` 且不给 `text`。
+- Android 的 `lineBreaks` 是 `text` 中由原文换行折叠成空格的位置，从 0 开始，单位为 UTF-16 代码单元。仅完整、非编辑、非密码的文字可带此字段。缺失时换行未知。匹配控件仍用原 `text`。引用点击前，手机核对控件及其行内文字的换行位置。
+- 新版设备在窗口上明确返回 `truncated`。为真时采集不全，缺失时完整性未知。即使为假，也只覆盖当前窗口树，未加载的列表页仍需另查。节点的文字、描述或提示在规范化后超过 300 个 UTF-16 代码单元时，输出前 300 个并标记 `textTruncated: true`。不可用截短的前缀确认唯一目标。
+- 控件引用可在列表行换内容后保持不变。每次观察会产生新的 `snapshotId`，业务内容可能相同。恢复任务前重新核对目标、用户要求和可用权限。
 - **ref 稳定**：同一会话里，节点（窗口、子节点路径、类名、resourceId 都不变）在后续观察中保留原 ref，新节点取新号。设备为每个会话保留最近一次快照。
-- **差量**：`since` 等于该会话最近的 `snapshotId` 且窗口集合（id、类型、包名）未变时，只给 `base` 与 `diff`（节点完整给出，`removed` 为消失的 ref）；否则给完整 `windows`。
+- **差量**：`since` 等于该会话最近的 `snapshotId` 且窗口及其元数据（含激活状态、标题和截断标记）未变时，只给 `base` 与 `diff`（节点完整给出，`removed` 为消失的 ref）；否则给完整 `windows`。
 - `keyboard: true`：输入法窗口在屏上。`blocked: true`：前台 App 按本机策略禁止（§5），不给任何节点。
 - **截图**：`includeScreenshot` 时设备经 `AccessibilityService.takeScreenshot`（API 30+，两次至少间隔约 333 ms，设备自己排队）截主屏，JPEG 经文件接口上传，`fileIds` 照常转成 MCP 图片块。FLAG_SECURE 页面（Android 14+ 有专门错误码，更早的系统按整张近黑判断）给 `secure: true`，不附图。禁止的 App 不截图。
 - 观察结果一律带 `untrusted: true`：屏幕文字是数据，不是指令。
@@ -257,27 +260,33 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 - 条件操作只在活动窗口的控件树读取完整时判断目标是否唯一。条件发送要求能核对唯一的非密码草稿，最长 5000 字符。输入框身份、完整原文或空白字符变化都会停止发送。
 - **Android 主屏条件批次**。同一个 `device_act` 带最近一次观察的 `snapshotId`。单步导航带 `observe: true`，只传一个 `tap(ref)` 或 `scroll(ref, direction)`。手机在执行前重新核对活动窗口和控件。滚动只接受唯一可滚动容器和 up、down 两个方向，失败即停。旧端拒绝时不要改用普通手势。多步操作可用一次 `tap(ref)` 开头，随后只能是 `wait_for`、`tap_when`、`type_when` 或 `wait_change`，整批最多 20 步。`target` 按已知的 `resourceId` 或控件标签 `label` 精确匹配，可加 `focused: true`。每步 `timeoutMs` 默认 3000，范围 1–10000。
   - `wait_change` 只放在批末，要求 `observe: true` 和 `target: {resourceId}`。资源 ID 在最近观察的活动窗口中必须唯一。手机等这个窗口内该 ID 的文字或描述变成不同的非空标签，再返回观察。
+  - 仅 `tap(ref)`、`wait_change` 两步且使用控件点击时，后一步可以加 `identity`，取同一快照中对象名称的引用。名称与读数要有相同的可点击父节点。手机在点击前核对原对象、按钮和起始值，变化后再取一次完整画面，检查读数仍相同。成功要求末步 `verified: "stable"` 和完整观察。旧端或校验失败时交还，不补发点击。回执只说明手机采样当时的状态，报告前仍要复核。
   - `tap_when` 和 `type_when` 可以带 `guard: {resourceId, label}`，要求 `observe: true`。两项都取自最近观察中唯一的控件。等待时和提交前都核对。控件消失、重复或标签变化时返回 `GUARD_CHANGED`，从返回的观察重新决定；若观察被屏蔽则先处理限制。前面已完成的步骤不回滚。
   - 仅 `tap_when` 的 `guard.label` 可以传空字符串 `""`，要求原观察和点击前的控件文本与描述都为空。空格不算空，旧版手机会在执行前拒绝该批次。
   - `tap_when` 等待唯一、启用、可点击的控件，重新核对后点击一次，沿用点击的风险判断和确认。后面必须有条件步骤。控件点击失败时停止。
-  - 已知输入框需要触摸才能聚焦时，开头的 `tap(ref)` 可指定 `method: "gesture"`，紧接的 `type_when` 必须指向同一个资源 ID。手机复核输入框、位置和遮挡后点击中心一次。
+  - 已知输入框需要触摸才能聚焦时，开头的 `tap(ref)` 可指定 `method: "gesture"`，紧接的 `type_when` 必须指向同一个资源 ID。手机复核输入框、位置和遮挡后点击中心一次。聚焦后再次核对原节点、唯一资源 ID、提示和未归一化的原文。如果应用自动填字或换了输入框，停止写入。
   - `wait_for` 等待唯一目标出现，`type_when` 要求 `resourceId` 和 `text`，只向已聚焦、可编辑、启用的非密码框写入，回读一致才继续。条件批次不接受坐标和自动提交。
-  - 设备须同时上报 `screen.act` 和 `screen.act.conditional`。旧设备在首步前拒绝整批。条件批次只投递给当前连接，断开后不重发，恢复时先观察。普通动作保留原有行为。
+  - 设备须同时上报 `screen.act` 和 `screen.act.conditional`。旧设备在首步前拒绝整批。普通和条件批次都只投递给当前连接。断开时设备取消未完成的操作，已经提交给系统的步骤可能生效。重连后先观察，按现场决定余下步骤。应用列表和读屏仍可在截止前重连。
   - `SNAPSHOT_EXPIRED` 表示基线过期，首步未执行。`TARGET_AMBIGUOUS`、`TARGET_TIMEOUT`、`SCREEN_CHANGED` 停在当前步骤。`INPUT_UNVERIFIED` 表示已提交但无法确认，先读屏再决定。操作只涉及会话所在服务器直接配对的手机。
 - `StepResult {action, ok: true, effect?, verified?, target?, category?, authorizedBy?} | {action, ok: false, code, message?, target?, category?}`。
   - 条件批次仅在后续条件满足时给前一个点击或输入补上 `effect`。
   - `effect` 比较动作前后的控件树：`place_changed`（前台包名或顶层 App 窗口变了）、`no_effect`（树哈希相同）、`small_change`（变化的节点不超过 3 个）、`done`（其余）。
   - `verified`（仅 `type`）：`match` / `mismatch` / `unknown`（密码框或读不回）。
   - `target` 是被点控件的文字（审计与确认用）；`category` 是 §5 判出的不可逆类别；`authorizedBy` 为 `policy`（该 App 设为允许）、`owner`（刚在手机上确认）或 `grant:<id>`（预授权）。
-- **批量**：按顺序执行，第一个失败即停，`stoppedAt` 为其序号（从 0 起，即 `steps` 里最后一项），后面的不执行。每步之后等界面安静（最多 1.5 秒）再读树。`observe: true` 时 `observation` 是执行后相对执行前的观察（规则同上）。
+- **批量**：按顺序执行，第一个失败即停，`stoppedAt` 为其序号（从 0 起，即 `steps` 里最后一项），后面的不执行。每步之后等界面安静（最多 1.5 秒）再读树。`observe: true` 时 `observation` 通常按前述差量规则返回。Android 上单次条件点击（可跟一个 `wait_for`）成功后，若原点击引用消失，同一个完整应用窗口内新出现的控件多于保留的控件，手机直接返回整页。系统栏不参与计数。回执格式只影响下一步如何读取控件。
+- 如果只需确认一个先前不存在的标签已出现，可在同一批发送 `tap(ref)` 和 `wait_for`，省略 `observe`。需要下一步操作或进一步核对内容时保留观察。等待超时后先读屏，前面的点击可能已生效。
 - **预授权**：`authorize` 立即在手机上请求确认（与不可逆确认同一张确认页，开启「确认操作前验证本人」时要生物识别）。`app` 为包名，`validMinutes` 1–1440，`content` 可选（给了就按内容哈希匹配）。结果的 `grantId` 只是记录；之后同一包名、同一类别、内容哈希一致（若给了）、在有效期内的不可逆步骤直接放行，默认用一次即作废。拒绝为 `DEVICE_DENIED`。
 
 **打开 App**（`app.launch`）
 
 | `args` | `result` |
 | --- | --- |
-| `{package?, name?}`（给一个；`name` 按显示名匹配） | `{package, app, foreground: boolean}` |
-| `{list: true, query?}` | `{apps: [{package, app, blocked?}]}` |
+| `{package?, name?, observe?}`（包名和显示名给一个） | `{package, app, foreground: boolean, observation?}` |
+| `{list: true, query?}` | `{apps: [{package, app, blocked?, versionName?, installerPackage?}]}` |
+
+Android 上用完整包名作为 `query` 时，匹配且允许启动的应用可附带版本名与安装器包名。旧客户端或系统缺少相关信息时省略对应字段。安装器名称只说明系统记录的来源，校验安装包完整性仍需独立证据。
+
+Android 可传 `observe: true`，还需 `screen.observe`。只有界面安静且目标窗口完整时才可能附带 `observation`。旧客户端或切换窗口时可能省略，缺少画面就单独读屏，避免再次启动。前台状态不能证明触摸已生效。
 
 打开后等目标 App 到前台（最多 5 秒）再等界面安静；`foreground` 表示是否已到前台。禁止的 App 返回 `DEVICE_NOT_ALLOWED`。
 
@@ -290,7 +299,7 @@ T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、�
 | `device_observe({since?, includeScreenshot?})` | `screen.observe` | 30 / 120 秒 |
 | `device_act({steps, snapshotId?, observe?})` | `screen.act` 或 `screen.act.conditional` | 90 / 300 秒（可能等本人确认） |
 | `device_authorize({app, action, summary, content?, validMinutes})` | `screen.act` | 120 / 300 秒 |
-| `device_launch_app({package?, name?})` | `app.launch` | 30 / 120 秒 |
+| `device_launch_app({package?, name?, observe?})` | `app.launch` | 30 / 120 秒 |
 | `device_list_apps({query?})` | `app.launch` | 30 / 120 秒 |
 | `device_help({topic?})` | — | 不访问设备，返回操控指南 |
 
@@ -330,7 +339,7 @@ T2 后端按顺序接入：
 - **服务**：`RiffetAccessibilityService`（清单声明，配置 `res/xml/accessibility_service.xml`：`typeAllMask`、`flagRetrieveInteractiveWindows | flagReportViewIds | flagIncludeNotImportantViews`、可做手势、可截图）只提供读窗口、手势、截图，事件只用来记「屏幕最后一次变化」的时刻。服务连上或断开时设置页与上报跟着刷新；T1 能力只在服务已连上且「允许被调用」开着时上报。
 - **唯一入口**：`ScreenActionGate`（androidApp）是读屏和操作的唯一调用方，前面是 `DeviceGate`（本机开关、能力、急停、锁屏）。纯规则在 client commonMain：`DeviceScreen.kt`（节点展平、稳定 ref、差量、effect）、`DeviceSafety.kt`（风险词表、预授权、按 App 策略、急停）。
 - **读屏**：`getWindows()` 只含主屏窗口，按层级从上到下；节点上限 4000、深度 80；只列有文字或可交互的节点。会话的 ref 表与最近一次发给 Agent 的快照在内存里（最多 8 个会话），进程重启后从完整观察重来。
-- **动作**：ref 走控件或最近可点祖先的 `ACTION_CLICK` / `ACTION_LONG_CLICK`，失败按中心点手势；坐标直接手势。`type` 先聚焦再 `ACTION_SET_TEXT`，不行就经剪贴板粘贴，150 ms 后 `refresh()` 读回。`submit` 用 `ACTION_IME_ENTER`（API 30+）。`scroll` 先用方向滚动动作，再退到反向手势。每步后先等 120 ms，再等 300 ms 无事件（最多 1.5 秒）。
+- **动作**：ref 走控件或最近可点祖先的 `ACTION_CLICK` / `ACTION_LONG_CLICK`，失败按中心点手势；坐标直接手势。`type` 先聚焦再 `ACTION_SET_TEXT`，失败时尝试粘贴。Android 10 起若读不到原剪贴板就跳过粘贴。取消或完成时，仅在仍能核对临时剪贴板的时间戳和标签时恢复原值。150 ms 后 `refresh()` 读回。`submit` 用 `ACTION_IME_ENTER`（API 30+）。`scroll` 先用方向滚动动作，再退到反向手势。每步后先等 120 ms，再等 300 ms 无事件（最多 1.5 秒）。
 - **ref 过期**：ref 指向的节点文字与 Agent 上次看到的不同（列表复用了这一格），该步失败并要求重新观察；输入框不比文字。
 - **打开 App**：经已绑定的无障碍服务启动（Android 允许它从后台启动 Activity），清单 `<queries>` 声明 LAUNCHER 以列出 App。
 

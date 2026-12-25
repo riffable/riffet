@@ -35,7 +35,8 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 
 - 多文件撤销沿用预览服务器。只确认一次，缺回执查历史。
 - Ktor、握手和 Mac 共用 httpFailure。仅无错误码的网关故障提示连接失败。
-- 设备调用和取消按流顺序登记。断线取消条件批次、帧监测和条件手势。
+- 设备调用和取消按流顺序登记。读屏保留空遮罩的存在，不传其标题或包名。断线取消屏幕批次、操作预授权、启动应用、帧监测和条件手势。旧服务端重发已中断的普通操作时，返回结果未知。
+- 窗口完整性变更发全量。仅标记输出字段裁切。Android 差量含换行位置。
 - 成员编辑以打开时的快照为准，只提交改动的字段。切换模型时需要清除的旧配置用 JSON `null` 表示。
 - 压缩命令取自当前提供商的 `compactCommand`。同名技能优先，能力未加载时不按默认策略自动打开终端。
 - 退出前用 `AppLog.flush()` 写日志。仅导出时用 `AppLog.export()` 合并。
@@ -66,9 +67,9 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。
 
 - 切换网络或服务器后停在旧连接：看 `RiffetConnection` 的重连与 `TransportPins` 的主机比对。
-- 日志里反复出现 `Failed to connect to <名字>.local/[IPv6]`：mDNS 有时只给 IPv6，而服务端多半只监听 IPv4。`RiffetConnection.reach` 在只有 `.local` 名字能证明时，会再比一轮本网络发现的地址，把线路换到具体 IP；仍停在 `.local` 上时，看发现结果是否为空（iOS 传入的候选为空）。
-- 扫码配对成功、随后一直连不上，保存的源是 Mac 在别的网络上的旧地址：配对探测（`RiffetConnection.probe`）必须直连，不能经 `ServerRoutes`。旧配对给该源存过线路时，经线路的探测会替一个本网络不可达的地址应答，新凭据却不带线路。应用日志 `[pair]` 记有二维码里的地址和最终选中的地址。
-- 换网络后 `reach` 一直报 `no address answered`，`[reach] discovered` 里却有 Mac 的地址：Mac 在 mDNS 上通告所有网卡的地址（VPN、代理的虚拟网卡），本网络往往只能连通其中一个，所以发现结果要带上 `DiscoveredServer.hosts` 的每个地址，不能只取第一个。
+- `Failed to connect to <名字>.local/[IPv6]` 可能是 mDNS 只给 IPv6、服务端只监听 IPv4。仅能确认 `.local` 名时，`RiffetConnection.reach` 会比对本网络发现的地址，改用具体 IP。仍用 `.local` 时查 iOS 传入的候选是否为空。
+- 扫码后连不上 Mac 时，查 `[pair]` 的候选与选中地址。`RiffetConnection.probe` 必须直连，旧 `ServerRoutes` 可能替不可达地址应答，新凭据不带旧线路。
+- 换网后 `reach` 报 `no address answered` 但 `[reach] discovered` 有 Mac，查 `DiscoveredServer.hosts` 是否保留全部地址。mDNS 也通告 VPN、代理等虚拟网卡，首个地址可能不可达。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
 - 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。
 - 互联时 REST 超时，检查同一入口上的 SSE 连接数。Apple 和 Android 的 TransportPins 将每主机并发上限调至 64，避免列表、设备和会话占满默认连接。

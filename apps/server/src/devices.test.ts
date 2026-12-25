@@ -227,6 +227,23 @@ describe('device channel',()=>{
   }
   const until=async(check:()=>boolean,ms=3000)=>{const deadline=Date.now()+ms;while(!check()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,10));expect(check()).toBe(true);};
 
+  it('lists a Windows device with its reported window capture and appearance capabilities', async () => {
+    const booted = await bootChannel();
+    try {
+      const { device, token } = booted.auth.issueDevice('Windows PC');
+      const headers = booted.headers(token);
+      const report = { ...REPORT, platform: 'windows', capabilities: ['window.capture', 'riffet.appearance'] };
+      const reported = await booted.app.inject({ method: 'PUT', url: '/api/devices/me', headers, payload: report });
+      expect(reported.statusCode, reported.body).toBe(200);
+
+      const listed = await booted.app.inject({ method: 'GET', url: '/api/devices', headers });
+      expect(listed.json().devices).toMatchObject([{ id: device.id, ...report }]);
+    } finally {
+      await booted.close();
+      await rm(booted.dir, { recursive: true, force: true });
+    }
+  });
+
   it('lists native appearance in the main assistant before a device grant and checks the grant at each call', async () => {
     const booted = await bootChannel();
     const available = vi.spyOn(booted.nativeBackends, 'assertAvailable').mockImplementation(() => undefined);

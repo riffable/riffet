@@ -56,10 +56,11 @@ function isEphemeralCall(capability: DeviceCapability, args: Record<string, unkn
 }
 
 const SCREEN_AGENT = 'riffet.mobile.screen-agent';
-type BoundAction = 'riffet.appearance' | 'screen.act.conditional' | 'watch_frame' | 'act_if_unchanged';
+type BoundAction = 'riffet.appearance' | 'screen.act' | 'app.launch' | 'screen.act.conditional' | 'watch_frame' | 'act_if_unchanged';
 
 function boundAction({ capability, args }: DeviceCall): BoundAction | undefined {
-  if (capability === 'riffet.appearance' || capability === 'screen.act.conditional') return capability;
+  if (capability === 'riffet.appearance' || capability === 'screen.act' || capability === 'screen.act.conditional') return capability;
+  if (capability === 'app.launch' && args.list !== true) return capability;
   if (capability === 'plugin.call' && args.pluginId === SCREEN_AGENT &&
       (args.op === 'watch_frame' || args.op === 'act_if_unchanged')) return args.op;
   return undefined;
@@ -68,7 +69,7 @@ function boundAction({ capability, args }: DeviceCall): BoundAction | undefined 
 /**
  * The device channel (docs/DEVICES.md §3): who is connected, the persisted call queue and the
  * leases derived from pending wake-ups. A call is written to the settings table before it is sent,
- * so it outlives a restart until its deadline. Appearance changes, conditional steps and frame checks
+ * so it outlives a restart until its deadline. Appearance changes, screen writes and frame checks
  * stay with their original connection. The device's answer is accepted once per `callId`.
  */
 export class DeviceChannel {
@@ -105,14 +106,20 @@ export class DeviceChannel {
     }
     // Its streams are already closed; nobody can answer its calls any more.
     this.offRevoked = deps.auth.onDeviceRevoked(id => {
-      for (const call of [...this.ephemeral.values()]) {
-        if (call.deviceId === id && call.status === 'pending') this.settle(call.callId, { status: 'cancelled', error: { code: 'DEVICE_UNREACHABLE', message: 'The device was unpaired' } });
-      }
-      for (const call of Object.values(this.read())) {
-        if (call.deviceId === id && call.status === 'pending') this.settle(call.callId, { status: 'cancelled', error: { code: 'DEVICE_UNREACHABLE', message: 'The device was unpaired' } });
-      }
+      this.cancelPending(id, 'unpaired');
       this.changed();
     });
+  }
+
+  private cancelPending(deviceId: string, reason: 'unpaired' | 'control-off'): void {
+    const error = reason === 'unpaired'
+      ? { code: 'DEVICE_UNREACHABLE', message: 'The device was unpaired' }
+      : { code: 'DEVICE_NOT_ALLOWED', message: 'Device control was turned off. Check any effects before retrying.' };
+    for (const call of [...this.ephemeral.values(), ...Object.values(this.read())]) {
+      if (call.deviceId !== deviceId || call.status !== 'pending') continue;
+      if (reason === 'control-off' && call.capability === 'riffet.appearance') continue;
+      this.settle(call.callId, { status: 'cancelled', error });
+    }
   }
 
   /**
@@ -183,7 +190,7 @@ export class DeviceChannel {
    */
   report(deviceId: string, raw: unknown, features?: string[]): DeviceInfo {
     const body = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-    if (!(DEVICE_PLATFORMS as readonly unknown[]).includes(body.platform)) throw new AppError('INVALID_DEVICE_REPORT', 'platform must be android, ios or mac');
+    if (!(DEVICE_PLATFORMS as readonly unknown[]).includes(body.platform)) throw new AppError('INVALID_DEVICE_REPORT', 'platform must be android, ios, mac or windows');
     if (typeof body.appVersion !== 'string' || body.appVersion.length > 64 || /[\0\r\n]/.test(body.appVersion)) throw new AppError('INVALID_DEVICE_REPORT', 'appVersion must be a string of at most 64 characters');
     if (!Array.isArray(body.capabilities) || body.capabilities.length > 64) throw new AppError('INVALID_DEVICE_REPORT', 'capabilities must be a list');
     if (typeof body.allowControl !== 'boolean') throw new AppError('INVALID_DEVICE_REPORT', 'allowControl must be a boolean');
@@ -196,18 +203,21 @@ export class DeviceChannel {
     if (body.push !== undefined) report.push = body.push === null ? null : pushRegistration(body.push);
     if (body.mobilePlugins !== undefined) report.mobilePlugins = mobilePlugins(body.mobilePlugins);
     const info = this.info(this.deps.auth.reportDevice(deviceId, report, features));
+    if (!report.allowControl) this.cancelPending(deviceId, 'control-off');
     for (const [callId, target] of this.boundWriters) {
       if (target.deviceId !== deviceId) continue;
       const { action } = target;
       if (action === 'riffet.appearance') {
         if (!capabilities.includes(action)) this.boundCallInterrupted(callId, action);
-      } else if (!report.allowControl) {
-        this.settle(callId, { status: 'cancelled', error: { code: 'DEVICE_NOT_ALLOWED', message: 'Device control was turned off during the screen operation' } });
-      } else if (action === 'screen.act.conditional'
-        ? !capabilities.includes('screen.act') || !capabilities.includes(action)
-        : !capabilities.includes('plugin.call') || report.mobilePlugins?.some(plugin =>
-          plugin.id === SCREEN_AGENT && plugin.enabled && plugin.ops.includes(action)) === false) {
-        this.settle(callId, { status: 'cancelled', error: { code: 'DEVICE_CAPABILITY_MISSING', message: 'The device stopped offering conditional screen actions' } });
+        continue;
+      }
+      const missing = action === 'watch_frame' || action === 'act_if_unchanged'
+        ? !capabilities.includes('plugin.call') || report.mobilePlugins?.some(plugin =>
+          plugin.id === SCREEN_AGENT && plugin.enabled && plugin.ops.includes(action)) === false
+        : !capabilities.includes(action) || (action === 'screen.act.conditional' && !capabilities.includes('screen.act')) ||
+          (action === 'app.launch' && !capabilities.includes('screen.observe') && this.get(callId)?.args.observe === true);
+      if (missing) {
+        this.settle(callId, { status: 'cancelled', error: { code: 'DEVICE_CAPABILITY_MISSING', message: 'The device stopped offering this screen operation' } });
       }
     }
     this.changed();

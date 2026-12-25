@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <LangVersion>13.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <Version>0.16.0</Version>
+    <Company>Riffable</Company>
+    <Product>Riffet</Product>
+  </PropertyGroup>
+</Project>

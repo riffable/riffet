@@ -61,6 +61,7 @@ function objectAt(raw: unknown, at: string): Record<string, unknown> {
 function step(input: Record<string, unknown>, index: number): Record<string, unknown> {
   const at = `steps[${index}]`;
   if (Object.hasOwn(input, 'target')) throw invalid(`${at}.target requires a conditional step`);
+  if (Object.hasOwn(input, 'identity')) throw invalid(`${at}.identity requires wait_change after a tap`);
   if (Object.hasOwn(input, 'guard')) throw invalid(`${at}.guard requires tap_when or type_when`);
   if (Object.hasOwn(input, 'method')) throw invalid(`${at}.method requires an opening tap followed by type_when in a conditional batch`);
   const action = oneOf(input.action, `${at}.action`, STEP_ACTIONS);
@@ -126,9 +127,17 @@ function conditionalStep(input: Record<string, unknown>, index: number, batch: R
     throw invalid(`${at}.action wait_change must be the last step`);
   }
   const fields = ['action', 'target', 'timeoutMs'];
+  if (action === 'wait_change') fields.push('identity');
   if (action === 'tap_when' || action === 'type_when') fields.push('guard');
   if (action === 'type_when') fields.push('text');
   checkFields(input, at, fields);
+  if (Object.hasOwn(input, 'identity')) {
+    const identity = str(input.identity, `${at}.identity`, 8, REF);
+    const tap = batch[0]!;
+    if (index !== 1 || tap.action !== 'tap' || tap.ref === identity) {
+      throw invalid(`${at}.identity requires a single opening tap on a different ref`);
+    }
+  }
   const target = objectAt(input.target, `${at}.target`);
   checkFields(target, `${at}.target`, action === 'wait_change' ? ['resourceId'] : ['resourceId', 'label', 'focused']);
   const resourceId = str(target.resourceId, `${at}.target.resourceId`, DEVICE_BUDGET.screenTargetChars);
@@ -193,6 +202,12 @@ const CONDITIONAL_STEP_SCHEMAS = CONDITIONAL_ACTIONS.map(action => ({
       ...(action === 'type_when' || action === 'wait_change' ? { required: ['resourceId'] } : { anyOf: [{ required: ['resourceId'] }, { required: ['label'] }] }),
     },
     timeoutMs: { type: 'integer', minimum: 1, maximum: DEVICE_BUDGET.screenStepTimeoutMs },
+    ...(action === 'wait_change' ? {
+      identity: {
+        type: 'string', pattern: REF.source,
+        description: 'Stable item name ref from the same snapshot as the reading. Only for tap(ref) followed by wait_change with observe: true. Use a different ref than the tap. Require verified="stable" and a full observation before continuing. Do not repeat the tap on failure.',
+      },
+    } : {}),
     ...(action === 'tap_when' || action === 'type_when' ? {
       guard: {
         type: 'object', additionalProperties: false, required: ['resourceId', 'label'],
@@ -282,18 +297,20 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
   },
   {
     name: 'device_launch_app', capability: 'app.launch', wait: { initial: 30, max: 120 }, audit: 'launch',
-    description: 'Open an app on the phone by package or display name (give exactly one) and wait until it is in front. foreground: false comes with frontPackage / frontApp, what is in front instead (e.g. a dual-app chooser). Then wait_stable and observe.',
-    properties: { package: { type: 'string', description: 'e.g. com.tencent.mm' }, name: { type: 'string', description: 'Display name, e.g. 微信' } },
+    description: 'Open an app on the phone by package or display name (give exactly one) and wait until it is in front. foreground: false comes with frontPackage / frontApp, what is in front instead (e.g. a dual-app chooser). On Android, request observe to get the target window with the launch. If observation is missing, observe separately without launching again.',
+    properties: { package: { type: 'string', description: 'e.g. com.tencent.mm' }, name: { type: 'string', description: 'Display name, e.g. 微信' },
+      observe: { type: 'boolean', description: 'Android: include the target app observation when available. Requires screen.observe.' } },
     args: input => {
       const pkg = str(input.package, 'package', 255, PACKAGE), name = str(input.name, 'name', 200)?.trim();
       if (Boolean(pkg) === Boolean(name)) throw invalid('Give exactly one of package or name');
-      return pkg ? { package: pkg } : { name };
+      const target = pkg ? { package: pkg } : { name };
+      return bool(input.observe, 'observe') ? { ...target, observe: true } : target;
     },
   },
   {
     name: 'device_list_apps', capability: 'app.launch', wait: { initial: 30, max: 120 },
     description: 'List the apps that can be opened on the phone (package, display name, blocked), optionally filtered.',
-    properties: { query: { type: 'string', description: 'Part of a name or package.' } },
+    properties: { query: { type: 'string', description: 'Part of a name or package. On Android, an exact package match can include versionName and installerPackage.' } },
     args: input => { const query = str(input.query, 'query', 200)?.trim(); return { list: true, ...(query ? { query } : {}) }; },
   },
 ];

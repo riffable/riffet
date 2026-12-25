@@ -4,16 +4,17 @@ export const settings = 'com.android.settings';
 export const calculator = 'com.darkempire78.opencalculator';
 
 interface ScreenNode {
-  role?: string; desc?: string; editable?: boolean; scrollable?: boolean; checked?: boolean;
+  role?: string; desc?: string; hint?: string; focused?: boolean; selected?: boolean; editable?: boolean; scrollable?: boolean; checked?: boolean;
   ref?: string; in?: string;
-  resourceId?: string; text?: string; clickable?: boolean; disabled?: boolean; secret?: boolean;
+  resourceId?: string; text?: string; lineBreaks?: number[]; textTruncated?: boolean; clickable?: boolean; disabled?: boolean; secret?: boolean;
   bounds: [number, number, number, number];
 }
 interface Screen {
+  apps?: { package: string; app: string; blocked?: boolean; versionName?: string; installerPackage?: string }[];
   observation?: Screen; base?: string; diff?: unknown;
-  package?: string; snapshotId?: string; foreground?: boolean; stoppedAt?: number;
-  windows?: { id?: number; title?: string; type: string; package?: string; active?: boolean; nodes: ScreenNode[] }[];
-  steps?: { ok: boolean; verified?: string; stable?: boolean; code?: string }[];
+  keyboard?: boolean; secure?: boolean; blocked?: boolean; package?: string; snapshotId?: string; foreground?: boolean; stoppedAt?: number;
+  windows?: { id?: number; title?: string; type: string; package?: string; active?: boolean; truncated?: boolean; nodes: ScreenNode[] }[];
+  steps?: { action?: string; ok: boolean; effect?: string; verified?: string; stable?: boolean; code?: string }[];
 }
 
 export type NavigationStep = { action: 'tap'; ref: string } | { action: 'scroll'; ref: string; direction: 'up' | 'down' };
@@ -28,7 +29,7 @@ export interface ProbeDevice {
   deviceId: string;
   signal: AbortSignal;
   request: (name: string, args: object, signal: AbortSignal) => Promise<{
-    isError?: boolean; content?: { text?: string }[]; structuredContent?: { device?: { id: string }; result: Screen };
+    isError?: boolean; content?: { text?: string; type?: string; data?: string }[]; structuredContent?: { device?: { id: string }; result: Screen };
   }>;
 }
 
@@ -48,7 +49,8 @@ function activeWindow(screen: Screen, pkg: string) {
   // Filtering a sensitive child must not turn its parent into an apparently safe menu row.
   const blocked = new Set(window.nodes.filter(n => n.in && (n.disabled || n.secret)).map(n => n.in));
   const nodes = window.nodes.filter(n => !n.disabled && !n.secret && !blocked.has(n.ref));
-  return { id: window.id, title: window.title, nodes };
+  return { id: window.id, title: window.title, nodes,
+    ...(window.truncated === undefined ? {} : { truncated: window.truncated }) };
 }
 
 // OpenCalc displays the minus key as U+2212, but appends ASCII "-" to the expression.
@@ -144,7 +146,8 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
   }
 
   async function observeSettings() {
-    const { id, nodes: list } = activeWindow(await call('device_observe'), settings);
+    const { id, nodes: list, snapshotId, truncated } = await observe(settings);
+    if (truncated) throw new DeviceStop('INCOMPLETE_WINDOW', 'Cannot verify a unique setting');
     const fields: { label: string; value: string; title?: string; summary?: string; row?: string }[] = [];
     for (const title of list) {
       if (title.resourceId !== 'title' || !title.text) continue;
@@ -152,19 +155,19 @@ export function probeDevice({ deviceId, signal, request }: ProbeDevice) {
       const adjacent = list.filter(n => n.resourceId === 'summary' && n.in === title.in && n.bounds[0] === left &&
         n.bounds[1] >= bottom && n.bounds[1] - bottom < bottom - top);
       const summary = adjacent.length === 1 ? adjacent[0] : undefined;
-      if (summary?.text) fields.push({
+      if (summary?.text && !title.textTruncated && !summary.textTruncated) fields.push({
         label: title.text, value: summary.text, title: title.ref, summary: summary.ref, row: title.in,
       });
     }
     const field = (label: string) => one(fields.filter(f => f.label === label));
     return {
-      id, field, labels: fields.map(f => f.label),
+      id, snapshotId, field, labels: fields.map(f => f.label),
       async confirmedValue(label: string) {
         const seen = field(label);
         if (!seen.title || !seen.summary) throw new DeviceStop('MISSING_REFERENCE', 'Cannot bind setting');
         const fresh = await observeSettings();
         const actual = fresh.field(label);
-        if (fresh.id !== id || actual.title !== seen.title || actual.summary !== seen.summary ||
+        if (fresh.snapshotId === snapshotId || fresh.id !== id || actual.title !== seen.title || actual.summary !== seen.summary ||
             actual.row !== seen.row || actual.value !== seen.value) {
           throw new DeviceStop('SOURCE_CHANGED', 'The selected setting changed');
         }

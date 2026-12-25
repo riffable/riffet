@@ -1,0 +1,21 @@
+<UserControl
+    x:Class="Riffet.Features.Home.ServerConnectionView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tokens="using:Riffet.Theme.Generated">
+
+    <StackPanel x:Name="ConnectionForm" Spacing="{x:Bind tokens:Space.Sm}">
+        <Button x:Name="LocalServerButton" Visibility="Collapsed" Click="OnLocalServerClick" />
+        <Expander x:Name="RemoteServerForm" Header="连接远端服务器"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+            <StackPanel Spacing="{x:Bind tokens:Space.Sm}">
+                <TextBox x:Name="ServerAddress" Header="服务器地址或配对二维码内容"
+                         TextChanged="OnAddressChanged" />
+                <PasswordBox x:Name="PairingCode" Header="配对码" />
+                <Button Content="连接服务器" Style="{StaticResource RiffetPrimaryButtonStyle}" Click="OnPairClick" />
+            </StackPanel>
+        </Expander>
+        <ProgressRing x:Name="ConnectionProgress" Visibility="Collapsed" HorizontalAlignment="Left" />
+        <InfoBar x:Name="ConnectionError" Severity="Error" IsClosable="False" />
+    </StackPanel>
+</UserControl>

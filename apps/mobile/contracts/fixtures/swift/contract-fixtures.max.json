@@ -9108,6 +9108,40 @@
       }
     ]
   },
+  "DeviceReport#$.platform=windows": {
+    "platform": "windows",
+    "appVersion": "text",
+    "capabilities": [
+      "notify"
+    ],
+    "allowControl": true,
+    "installationId": "text",
+    "push": {
+      "token": "text",
+      "topic": "text",
+      "environment": "production",
+      "activityStartToken": "text",
+      "activityToken": "text"
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ]
+      }
+    ]
+  },
   "DeviceReport#$.capabilities[]=clipboard.read": {
     "platform": "android",
     "appVersion": "text",
@@ -9735,6 +9769,43 @@
     "id": "text",
     "name": "text",
     "platform": "mac",
+    "appVersion": "text",
+    "createdAt": "text",
+    "lastSeenAt": "text",
+    "online": true,
+    "capabilities": [
+      "notify"
+    ],
+    "allowControl": true,
+    "push": {
+      "route": "direct",
+      "reason": "no_key",
+      "detail": "text"
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ]
+      }
+    ],
+    "verificationCode": "text"
+  },
+  "DeviceInfo#$.platform=windows": {
+    "id": "text",
+    "name": "text",
+    "platform": "windows",
     "appVersion": "text",
     "createdAt": "text",
     "lastSeenAt": "text",

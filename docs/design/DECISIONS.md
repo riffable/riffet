@@ -2368,3 +2368,9 @@ Mac 保留窗口按钮的位置，右侧依次放服务器范围、全局搜索�
 - **否决**：继续给回复代码使用 JetBrains Mono（阅读面的字形跳变明显）；把所有界面和工具输出都换成苹方（代码表格与命令对齐仍需要等宽字）；随包分发字体（系统已提供 PingFang，包体和授权成本没有收益）。
 - **替代**：2026-12-09「手机的等宽字用 JetBrains Mono，只给代码」中 iPhone 回复行内代码与回复代码块使用等宽字体的部分；工具输出等规则不变。
 - **规则**：`packages/contracts/src/mobile-styles.ts` 的 `MOBILE_IOS_TRANSCRIPT`，`apps/mobile/iosApp/Riffet/Design/RiffetSans.swift`。
+## 2026-12-25 · Windows 原生客户端采用 WinUI 3 + KMP mingwX64 并对齐 Mac 范围规范
+
+- **决定**：Windows 桌面客户端采用 WinUI 3（Windows App SDK + C#/.NET 9，非沙盒部署）编写原生界面和 Windows 系统能力，复用 KMP 共享层（`:contracts`、`:core`、`:client`、`:terminal` 增加 `mingwX64` target 产出 `RiffetKit.dll`，经窄 C ABI 门面 `WinHost` 通信）与 `crates/riffet-prose`（`riffet_prose.dll`）。产品范围完全对齐 [Mac 客户端范围规范](../guide/mac-scope.md)：优先做系统能力（S），原生实现工作路径（W）与本机偏好（L），管理分析类（M）零原生页面并统一走 `WebHandoff` 打开系统浏览器。一期定位为「多服务器远端客户端 + 本机 WSL 2 托管与免配对」，不把原生 Win32 服务端作为前置条件。
+- **原因**：仓库内 Android、iOS、macOS 均坚持「逻辑放 KMP，界面跟平台原生」，且 `:client` 仅依赖 3 个 JetBrains 官方库（`ktor-client-core`、`kotlinx-coroutines-core`、`kotlinx-serialization-json`），无第三方 `mingwX64` 阻塞；WinUI 3 对 Mica 材质、ClearType、中文 IME、Toast 通知、Windows Hello、`Windows.Graphics.Capture`、UI Automation 与系统自带 WebView2 均有原生一等支持。沿用 S/W/L/M 划分可直接跳过 macOS 历史遗留的 M 类冻结页。
+- **否决**：Compose Multiplatform Desktop（JVM 自绘难以原生融合 Windows 11 且手机布局仍需桌面重写）；Tauri / Electron 套壳 Web（违背原生桌面体验与 KMP 离线/原生流路线）；纯 C# 重写客户端逻辑（时间线投影和多服务器规则将出现第三份实现）。
+- **规则**：[WINDOWS.md](../WINDOWS.md)、[Windows 设计规范](system/windows.md)。

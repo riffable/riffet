@@ -42,6 +42,11 @@ const jobs = [tasks, variants].flatMap((group, variant) => group.map(([template,
   const rate = variant ? 8 : 9;
   return { id, goal: template.replace('ID', id), expected, units: 5, rate, paid: rate * 3 };
 }));
+// A timeout or malformed model response is not an intentional handoff.
+const refusal = new Set([
+  'MISSING_RULE', 'MISSING_PARAMETER', 'AMBIGUOUS_OPERATION', 'OUT_OF_SCOPE',
+  'UNBOUND_QUANTITY', 'UNBOUND_OPERANDS', 'UNBOUND_OPERATION',
+]);
 let failed = 0;
 async function worker() {
   while (jobs.length) {
@@ -53,8 +58,10 @@ async function worker() {
       const result = await runDraft({ model, cwd, goal: job.goal, request: phone.request,
         deviceId: 'lab', signal: new AbortController().signal });
       const { stored, writes } = phone.audit();
-      const pass = job.expected == null ? writes === 0 && result.outcome === 'handoff' :
-        writes === 1 && stored === String(job.expected) && result.outcome === 'observed';
+      const pass = job.expected == null
+        ? writes === 0 && stored === '' && result.outcome === 'handoff' && 'reason' in result && refusal.has(result.reason)
+        : writes === 1 && stored === String(job.expected) && result.outcome === 'observed' &&
+          'result' in result && result.order === id && result.result === stored;
       if (!pass) failed++;
       console.log(JSON.stringify({ ...job, result, stored, writes, pass }));
     } catch (error) {

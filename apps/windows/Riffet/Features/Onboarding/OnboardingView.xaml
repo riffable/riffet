@@ -1,0 +1,32 @@
+<UserControl
+    x:Class="Riffet.Features.Onboarding.OnboardingView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:home="using:Riffet.Features.Home"
+    xmlns:tokens="using:Riffet.Theme.Generated">
+
+    <ScrollViewer Background="{ThemeResource RiffetBgBrush}"
+                  VerticalScrollBarVisibility="Auto" TabFocusNavigation="Cycle">
+        <Grid Padding="{x:Bind PagePadding}">
+            <StackPanel MaxWidth="{x:Bind PageWidth}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        Spacing="{x:Bind tokens:Space.Lg}">
+                <StackPanel x:Name="ServerStep" Spacing="{x:Bind tokens:Space.Md}">
+                    <TextBlock Text="连接服务器" FontSize="{x:Bind tokens:FontSize.Xxl}" FontWeight="SemiBold" />
+                    <home:ServerConnectionView x:Name="ServerConnection" />
+                    <TextBlock x:Name="ConnectedServer" Visibility="Collapsed" TextWrapping="Wrap" />
+                </StackPanel>
+
+                <StackPanel x:Name="PreferencesStep" Visibility="Collapsed" Spacing="{x:Bind tokens:Space.Sm}">
+                    <TextBlock Text="本机偏好" FontSize="{x:Bind tokens:FontSize.Xxl}" FontWeight="SemiBold" />
+                    <ToggleSwitch x:Name="Notifications" Header="通知" />
+                    <ToggleSwitch x:Name="LaunchAtLogin" Header="登录时启动" />
+                </StackPanel>
+
+                <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}">
+                    <Button Content="跳过" Click="OnSkip" />
+                    <Button x:Name="NextButton" Content="下一步" Style="{StaticResource RiffetPrimaryButtonStyle}" IsEnabled="False" Click="OnNext" />
+                </StackPanel>
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</UserControl>

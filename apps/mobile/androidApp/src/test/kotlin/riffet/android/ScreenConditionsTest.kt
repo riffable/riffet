@@ -25,12 +25,171 @@ class ScreenConditionsTest {
     private val pkg = "test.app"
     private val field = ScreenNode(resourceId = "$pkg:id/query", editable = true, focused = true)
     private val target = ScreenTarget(id = "query", label = null, focused = true, input = true)
-    private val refs = ScreenRefs()
+    private val refs = ScreenRefs(includeLineBreaks = true)
 
     private fun window(id: Int = 1, active: Boolean = true, root: ScreenNode = ScreenNode()) =
         ScreenWindow(id, "app", pkg, active = active, root = root)
 
     private fun screen(vararg windows: ScreenWindow) = refs.snapshot(ScreenRead(windows.toList(), 100, 100))
+
+    @Test
+    fun lineBoundariesSurviveNormalizationAndInvalidateTheSameRef() {
+        val button = ScreenNode(text = "  🌊 A\t\r\n B\nC ", clickable = true, resourceId = "row")
+        val moved = button.copy(text = "🌊\nA B\nC")
+        val first = screen(window(root = button))
+        val next = screen(window(root = moved))
+        val node = first.elements.single()
+        assertEquals("🌊 A B C", node.label)
+        assertEquals(node.label, next.elements.single().label)
+        assertEquals(listOf(4, 6), node.lineBreaks)
+        refs.observe(first, null)
+        val diff = refs.observe(next, refs.sentId).getValue("diff").jsonObject
+        val change = diff.getValue("changed").jsonArray.single().jsonObject
+        assertEquals("[2,6]", change.getValue("lineBreaks").toString())
+        val step = ScreenStep("tap", ref = node.ref, conditional = true)
+        assertFailsWith<ConditionFailure> { checkEntry(first, next, step) }
+        assertFailsWith<ConditionFailure> { ScreenGuard(node).check(next) }
+        val parent = ScreenNode(clickable = true)
+        fun row(child: ScreenNode) = screen(window(root = parent.copy(children = listOf(child.copy(clickable = false)))))
+        val origin = row(button)
+        val tap = step.copy(ref = origin.elements.first().ref)
+        assertFailsWith<ConditionFailure> { checkEntry(origin, row(moved), tap) }
+        for (hidden in listOf(button.copy(password = true), button.copy(editable = true),
+            button.copy(showingHint = true), button.copy(text = "a\nb" + "x".repeat(300)))) {
+            assertFalse("lineBreaks" in screen(window(root = hidden)).elements.single().json())
+        }
+    }
+
+    @Test
+    fun aConditionalTapChecksOnlyItsOwnSwitchAndRow() {
+        val toggle = ScreenNode(resourceId = "switch", text = "Option", clickable = true, checkable = true)
+        val before = screen(window(root = toggle))
+        val step = ScreenStep("tap", ref = before.elements.single().ref, conditional = true)
+        for (changed in listOf(toggle.copy(checked = true), toggle.copy(checkable = false))) {
+            assertFailsWith<ConditionFailure> { checkEntry(before, screen(window(root = changed)), step) }
+        }
+        fun list(first: Boolean, second: Boolean) = screen(window(root = ScreenNode(children =
+            listOf(first, second).map { checked ->
+                ScreenNode(clickable = true, text = "Option", children = listOf(toggle.copy(clickable = false, checked = checked)))
+            }
+        )))
+        val original = list(false, false)
+        val row = step.copy(ref = original.elements.first().ref)
+        checkEntry(original, list(false, true), row)
+        assertFailsWith<ConditionFailure> { checkEntry(original, list(true, false), row) }
+    }
+
+    @Test
+    fun sameWindowReplacementExcludesSystemBarsButRetainsPartialUpdates() {
+        val bar = window(id = 2, active = false, root = ScreenNode(text = "clock")).copy(type = "system")
+        val row = ScreenNode(resourceId = "row", text = "One", clickable = true)
+        val before = screen(bar, window(root = row))
+        val tapped = before.elements.single { it.clickable }.ref
+        val detail = window(root = field)
+        assertTrue(screen(bar, detail).replacedAppContent(before, tapped))
+        assertFalse(screen(bar, window(root = row.copy(text = "Two", children = listOf(field)))).replacedAppContent(before, tapped))
+        assertFalse(screen(bar, window()).replacedAppContent(before, tapped))
+        assertFalse(screen(bar, detail.copy(id = 3)).replacedAppContent(before, tapped))
+        val overlay = window(id = 4, active = false)
+        assertFalse(screen(overlay, detail).replacedAppContent(screen(overlay, window(root = row)), tapped))
+    }
+
+    @Test
+    fun navigationCanRetainControlsWhileLocalUpdatesKeepTheirDiff() {
+        val tab = ScreenNode(resourceId = "tab", clickable = true)
+        val nav = ScreenNode(resourceId = "nav", text = "Menu")
+        fun page(vararg items: ScreenNode) = screen(window(root = ScreenNode(children = listOf(nav, *items))))
+        val before = page(tab)
+        val target = before.elements.single { it.clickable }.ref
+        val result = ScreenNode(resourceId = "value", text = "1")
+        assertTrue(page(field, result).replacedAppContent(before, target))
+        assertFalse(page(result).replacedAppContent(before, target))
+        assertFalse(page(tab, result, field, field).replacedAppContent(before, target))
+        // A stable wait has no tapped ref. Distinguish navigation from pure expansion.
+        assertTrue(page(field, result).replacedAppContent(before))
+        assertFalse(page(result).replacedAppContent(before))
+        assertFalse(page(tab, result, field, field).replacedAppContent(before))
+    }
+
+    @Test
+    fun launchObservationIncludesOnlyOneCompleteTargetWindow() {
+        val app = window(root = ScreenNode(text = "Ready"))
+        val bar = app.copy(id = 2, type = "system", active = false, packageName = "system")
+        fun read(vararg windows: ScreenWindow) = refs.launchSnapshot(ScreenRead(windows.toList(), 100, 100), pkg)
+        assertEquals(listOf(pkg), read(bar, app)?.windows?.map { it.packageName })
+        assertNull(read(app.copy(packageName = "other")))
+        assertNull(read(app.copy(truncated = true)))
+        assertNull(read(app.copy(active = false)))
+        assertNull(read(app, bar.copy(active = true)))
+        assertNull(read(app, app.copy(id = 2, active = false)))
+        assertNull(read(app.copy(root = field.copy(password = true))))
+        assertNull(refs.sentId)
+    }
+
+    @Test
+    fun launchWaitsOnlyThroughMissingAppWindowsAndStopsOnRevocation() = runTest {
+        val changes = MutableStateFlow(0L)
+        val bar = window().copy(type = "system", active = false)
+        val empty = ScreenRead(listOf(bar), 100, 100)
+        val app = ScreenRead(listOf(window()), 100, 100)
+        val dialog = ScreenRead(listOf(bar.copy(active = true)), 100, 100)
+        launch { delay(15); changes.value++ }
+        val result = awaitLaunchWindows(changes, { 80 - testScheduler.currentTime }, 50) {
+            if (changes.value == 0L) empty else app
+        }
+        assertEquals(1L to app, result)
+        assertEquals(15L, testScheduler.currentTime)
+        assertEquals(1L to dialog, awaitLaunchWindows(changes, { 10L }, 5L) { dialog })
+        var reads = 0
+        assertNull(awaitLaunchWindows(changes, { 80 - testScheduler.currentTime }, 20) {
+            if (reads++ == 0) empty else null
+        })
+        assertEquals(2, reads)
+        reads = 0
+        assertNull(awaitLaunchWindows(changes, { 80 - testScheduler.currentTime }, 20) { reads++; empty })
+        assertEquals(3, reads)
+        assertEquals(80L, testScheduler.currentTime)
+        assertNull(awaitLaunchWindows(changes, { 90 - testScheduler.currentTime }, 20) { delay(15); app })
+        val ready = awaitLaunchWindows(changes, { 120 - testScheduler.currentTime }, 20,
+            settled = { changes.value++; delay(5); true },
+        ) { app }
+        assertEquals(changes.value to app, ready)
+        assertNull(awaitLaunchWindows(changes, { 105 - testScheduler.currentTime }, 20,
+            settled = { delay(10); true },
+        ) { error("must not read after deadline") })
+    }
+
+    @Test
+    fun onlyFinalReadCanWaitAcrossSystemBarsAndStillRejectsAnotherApp() = runTest {
+        val changes = MutableStateFlow(0L)
+        val bar = window().copy(type = "system", active = false)
+        val empty = window().copy(packageName = null, root = null)
+        fun gap(vararg windows: ScreenWindow) = ScreenRead(windows.toList(), 100, 100).awaitingAppRoot()
+        assertTrue(gap(bar))
+        assertTrue(gap(bar, empty))
+        assertFalse(gap(empty.copy(active = false)))
+        assertFalse(gap(empty.copy(packageName = "other")))
+        assertFalse(gap(empty.copy(root = field, truncated = true)))
+        assertFalse(gap(empty, window(2, active = false)))
+        assertFalse(gap(empty, bar.copy(type = "overlay")))
+        assertFalse(gap(empty, bar.copy(type = "ime")))
+        val ready = screen(window(root = field))
+        suspend fun wait(lag: Long?, read: () -> riffet.shared.ScreenSnapshot?) =
+            target.await(changes, { 100 - testScheduler.currentTime }, read, pkg, lag)
+        assertEquals("SCREEN_CHANGED", assertFailsWith<ConditionFailure> { wait(null) { null } }.code)
+        assertEquals("SCREEN_CHANGED", assertFailsWith<ConditionFailure> { wait(20) { screen(bar.copy(active = true)) } }.code)
+        assertEquals("SCREEN_CHANGED", assertFailsWith<ConditionFailure> {
+            wait(20) { screen(window().copy(packageName = "other")) }
+        }.code)
+        var reads = 0
+        assertEquals("SCREEN_CHANGED", assertFailsWith<ConditionFailure> {
+            wait(20) { if (reads++ == 0) null else screen(window().copy(packageName = "other")) }
+        }.code)
+        reads = 0
+        assertEquals(ready, wait(20) { if (reads++ == 0) null else ready }.first)
+        assertEquals("TARGET_TIMEOUT", assertFailsWith<ConditionFailure> { wait(20) { null } }.code)
+        assertEquals(100L, testScheduler.currentTime)
+    }
 
     private fun decode(origin: riffet.shared.ScreenSnapshot, steps: String): List<ScreenStep> {
         val args = Json.parseToJsonElement("""{"snapshotId":"id","steps":[$steps],"observe":true}""").jsonObject
@@ -219,15 +378,37 @@ class ScreenConditionsTest {
 
     @Test
     fun aGestureIsBoundToTheFollowingInputBeforeAnyTap() {
-        fun decode(tail: String): List<ScreenStep> {
+        val input = field.copy(clickable = true, right = 100, bottom = 60, handle = Any(), focused = false)
+        fun decode(tail: String, root: ScreenNode = input): List<ScreenStep> {
             val args = Json.parseToJsonElement(
                 """{"snapshotId":"id","steps":[{"action":"tap","ref":"@e1","method":"gesture"},$tail]}"""
             ).jsonObject
-            return conditionalSteps(args, args.getValue("steps").jsonArray, screen(window(root = field)))
+            return conditionalSteps(args, args.getValue("steps").jsonArray, screen(window(root = root)))
         }
         assertFailsWith<IllegalArgumentException> { decode("""{"action":"wait_for","target":{"label":"Next"}}""") }
-        val step = decode("""{"action":"type_when","target":{"resourceId":"query"},"text":"sample"}""").first()
-        val input = field.copy(clickable = true, right = 100, bottom = 60)
+        val type = """{"action":"type_when","target":{"resourceId":"query"},"text":"sample"}"""
+        assertFailsWith<IllegalArgumentException> { decode(type, input.copy(children = listOf(input))) }
+        val steps = decode(type)
+        val step = steps.first()
+        val original = requireNotNull(steps[1].gestureField)
+        val focused = input.copy(focused = true, bottom = 40)
+        fun recheck(node: ScreenNode) {
+            val current = screen(window(root = node))
+            original.checkInput(current, current.elements.first())
+        }
+        recheck(focused)
+        val overlay = screen(window(root = focused), ScreenWindow(2, "overlay", null, active = false, root = null))
+        assertFailsWith<ConditionFailure> { original.checkInput(overlay, overlay.elements.first()) }
+        val hint = original.copy(node = input.copy(hint = "Title", text = "Title", showingHint = true))
+        assertTrue(hint.sameInput(null, false, "Title", null))
+        assertFalse(hint.sameInput("Title", false, "Title", null))
+        val draft = original.copy(node = input.copy(text = "abc "))
+        assertTrue(draft.sameInput("abc ", false, null, null))
+        assertFalse(draft.sameInput("abc", false, null, null))
+        for (changed in listOf(focused.copy(text = "other"), focused.copy(text = " "), focused.copy(handle = Any()),
+            focused.copy(password = true), focused.copy(children = listOf(input)))) {
+            assertFailsWith<ConditionFailure> { recheck(changed) }
+        }
         val seen = screen(window(root = input))
         checkEntry(seen, seen, step)
         assertFailsWith<ConditionFailure> { checkEntry(seen, screen(window(root = input.copy(left = 10))), step) }
@@ -309,5 +490,38 @@ class ScreenConditionsTest {
         val failure = assertFailsWith<ConditionFailure> { target.resolve(passwordScreen, pkg) }
 
         assertEquals(DeviceErrorCode.HANDOFF_REQUIRED, failure.code)
+    }
+
+    @Test
+    fun observedTapBindsTheExactItemAndRejectsRollback() {
+        fun page(value: String, title: String = "A", duplicate: Boolean = false): riffet.shared.ScreenSnapshot {
+            val name = ScreenNode(resourceId = "$pkg:id/name", text = title)
+            val count = ScreenNode(resourceId = "$pkg:id/count", text = value)
+            val row = ScreenNode(clickable = true, children = listOf(name, count))
+            val button = ScreenNode(resourceId = "$pkg:id/inc", text = "+", clickable = true)
+            return screen(window(root = ScreenNode(children = listOf(row, button) + if (duplicate) listOf(name) else emptyList())))
+        }
+        val overlay = window(id = 2, active = false).copy(type = "overlay", root = null, packageName = null)
+        fun pending(layer: ScreenWindow) = ScreenRead(listOf(layer, window()), 100, 100).pendingOverlay(pkg)
+        assertTrue(pending(overlay))
+        assertFalse(pending(overlay.copy(active = true)))
+        assertFalse(pending(overlay.copy(packageName = "other")))
+        assertFalse(pending(overlay.copy(type = "ime")))
+        val origin = page("2")
+        val button = origin.elements.single { it.resourceId == "inc" }.ref
+        val name = origin.elements.single { it.resourceId == "name" }.ref
+        val wait = """{"action":"wait_change","identity":"$name","target":{"resourceId":"count"}}"""
+        val steps = decode(origin, """{"action":"tap","ref":"$button"},$wait""")
+        val reading = requireNotNull(steps.first().reading)
+        assertTrue(reading === steps.last().reading)
+        assertFailsWith<IllegalArgumentException> { decode(origin, wait) }
+        reading.check(origin, true)
+        val changed = page("3")
+        assertFailsWith<ConditionFailure> { reading.check(changed, true) }
+        assertFailsWith<ConditionFailure> { reading.check(page("2", title = "B"), true) }
+        assertFailsWith<ConditionFailure> { reading.check(page("2", duplicate = true), true) }
+        assertFailsWith<ConditionFailure> { reading.verify(changed, page("2")) }
+        assertFailsWith<ConditionFailure> { reading.verify(changed, page("4")) }
+        reading.verify(changed, page("3"))
     }
 }

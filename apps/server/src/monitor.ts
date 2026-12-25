@@ -321,7 +321,7 @@ const MAX_CLIENTS = 32;
 const MAX_CACHES = 32;
 /** A client may not report more often than this; a faster one is answered and dropped. */
 const MIN_INTERVAL_MS = 30_000;
-const PLATFORMS: readonly ClientMetricsPlatform[] = ['mac', 'web', 'ios', 'android'];
+const PLATFORMS: readonly ClientMetricsPlatform[] = ['mac', 'windows', 'web', 'ios', 'android'];
 
 interface Entry extends Omit<ClientMetrics, 'series'> { series: Omit<ClientMetricsSample, 'caches'>[]; seenAt: number }
 

@@ -71,7 +71,7 @@ export interface InboxNoticeList { notices: RiffetNotice[] }
  * The device channel (docs/DEVICES.md §3). A paired device reports what it can do, keeps its own
  * stream open to receive calls and leases, and answers each call over HTTP.
  */
-export const DEVICE_PLATFORMS = ['android', 'ios', 'mac'] as const;
+export const DEVICE_PLATFORMS = ['android', 'ios', 'mac', 'windows'] as const;
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
 /** T0 first, then T1. A device reports only those it can serve right now. */
 export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'screen.act.conditional', 'app.launch', 'riffet.appearance', 'window.capture', 'plugin.call'] as const;

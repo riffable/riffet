@@ -1,0 +1,29 @@
+<Window
+    x:Class="Riffet.Features.Settings.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tokens="using:Riffet.Theme.Generated"
+    Title="Riffet · 设置">
+    <NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
+                    PaneDisplayMode="Auto" OpenPaneLength="244" SelectionChanged="SelectSection"
+                    Background="{ThemeResource RiffetBgBrush}">
+        <NavigationView.MenuItems>
+            <NavigationViewItem Tag="general" Content="通用" Icon="Setting" />
+            <NavigationViewItem Tag="appearance" Content="外观与主题" />
+            <NavigationViewItem Tag="workbench" Content="排版与工作台" />
+            <NavigationViewItem Tag="shortcuts" Content="快捷键" />
+            <NavigationViewItem Tag="security" Content="通知与安全" />
+            <NavigationViewItem Tag="connections" Content="连接与服务" />
+            <NavigationViewItem Tag="editor" Content="文件与编辑器" />
+            <NavigationViewItem Tag="about" Content="更新与关于" />
+        </NavigationView.MenuItems>
+        <NavigationView.FooterMenuItems>
+            <NavigationViewItem Tag="server-management" Content="服务器管理（在 Web 中打开）">
+                <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A7;" /></NavigationViewItem.Icon>
+            </NavigationViewItem>
+        </NavigationView.FooterMenuItems>
+        <ScrollViewer x:Name="PageScroll" HorizontalScrollMode="Disabled">
+            <StackPanel x:Name="Page" Padding="24" Spacing="{x:Bind tokens:Space.Md}" />
+        </ScrollViewer>
+    </NavigationView>
+</Window>

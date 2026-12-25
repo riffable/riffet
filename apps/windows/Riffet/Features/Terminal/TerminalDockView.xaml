@@ -1,0 +1,25 @@
+<UserControl
+    x:Class="Riffet.Features.Terminal.TerminalDockView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tokens="using:Riffet.Theme.Generated">
+    <Grid Padding="8" RowSpacing="{x:Bind tokens:Space.Xs}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TabView x:Name="Tabs" IsAddTabButtonVisible="True" AddTabButtonClick="NewTab"
+                 CanDragTabs="False" CanReorderTabs="False" SelectionChanged="SelectTab"
+                 TabCloseRequested="CloseTab" AutomationProperties.Name="终端标签页">
+            <TabView.TabStripFooter>
+                <StackPanel Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Xs}">
+                    <Button x:Name="ClearButton" Content="清屏" Click="Clear" />
+                    <Button x:Name="FitButton" Content="适应窗口" Click="Fit" />
+                </StackPanel>
+            </TabView.TabStripFooter>
+        </TabView>
+        <TextBlock x:Name="Status" Grid.Row="1" TextWrapping="Wrap" Visibility="Collapsed" />
+        <Grid x:Name="Surfaces" Grid.Row="2" />
+    </Grid>
+</UserControl>

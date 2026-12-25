@@ -8,7 +8,8 @@ import type { DeviceTool } from './tool-catalog.js';
  */
 
 /** Whether a device gets the window tools: by platform, which does not change, so the tool list stays stable. */
-export const isWindowDevice = (device: PublicDevice) => device.platform === 'mac' || (device.capabilities ?? []).includes('window.capture');
+export const isWindowDevice = (device: PublicDevice) =>
+  device.platform === 'mac' || device.platform === 'windows' || (device.capabilities ?? []).includes('window.capture');
 
 const WINDOW_ID_MAX = 0xffff_ffff;
 

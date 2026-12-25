@@ -1,0 +1,8 @@
+# Replace @VERSION@ in all four manifests with the release version.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+
+PackageIdentifier: Riffable.Riffet
+PackageVersion: '@VERSION@'
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0

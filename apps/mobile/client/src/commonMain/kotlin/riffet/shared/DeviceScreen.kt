@@ -18,6 +18,15 @@ private val WHITESPACE_PATTERN = Regex("\\s+")
 fun CharSequence.normalizedScreenText(): String? =
     toString().replace(WHITESPACE_PATTERN, " ").trim().takeIf { it.isNotEmpty() }
 
+// Keep the positions in the existing normalized string, never a second copy of the raw label.
+private fun explicitBreaks(raw: String?): List<Int> {
+    if (raw == null || ('\n' !in raw && '\r' !in raw)) return emptyList()
+    val lines = WHITESPACE_PATTERN.replace(raw) { match ->
+        if ('\n' in match.value || '\r' in match.value) "\n" else " "
+    }.trim()
+    return lines.indices.filter { lines[it] == '\n' }
+}
+
 /*
  * The screen as the agent sees it (docs/DEVICES.md §3「协议（R3，T1）」): windows of nodes with
  * stable `@eN` refs, bounds on a 0–999 grid, and a diff against the last observation sent. Pure, so
@@ -85,6 +94,8 @@ data class ScreenElement(
     val centerY: Int,
     val parentRef: String?,
     val node: ScreenNode,
+    val textTruncated: Boolean = false,
+    private val includeLineBreaks: Boolean = false,
 ) {
     val clickable get() = node.clickable
     val editable get() = node.editable
@@ -94,12 +105,17 @@ data class ScreenElement(
     /** What it says: its text, else its description. */
     val label: String get() = (text ?: desc ?: "").trim()
 
+    val lineBreaks = if (!includeLineBreaks || text == null || textTruncated || editable || secret || node.showingHint) emptyList()
+        else explicitBreaks(node.text)
+
     fun json(): JsonObject = buildJsonObject {
+        if (lineBreaks.isNotEmpty()) put("lineBreaks", JsonArray(lineBreaks.map(::JsonPrimitive)))
         put("ref", ref)
         put("role", role)
         text?.let { put("text", it) }
         desc?.let { put("desc", it) }
         hint?.let { put("hint", it) }
+        if (textTruncated) put("textTruncated", true)
         resourceId?.let { put("resourceId", it) }
         put("bounds", JsonArray(bounds.map(::JsonPrimitive)))
         parentRef?.let { put("in", it) }
@@ -134,7 +150,8 @@ class ScreenSnapshot(
 
     val hash: Long by lazy {
         var h = FNV_OFFSET
-        for (w in windows) h = fnv(h, "${w.id}|${w.type}|${w.packageName}")
+        // A window can change without a node diff, e.g. a partial read becomes complete.
+        for (w in windows) h = fnv(h, "${w.id}|${w.type}|${w.packageName}|${w.active}|${w.truncated}|${w.title}")
         for (e in elements) h = fnv(h, e.json().toString())
         h
     }
@@ -151,8 +168,8 @@ class ScreenSnapshot(
     fun innerText(element: ScreenElement): String =
         elements.filter { it.parentRef == element.ref }.mapNotNull { it.label.takeIf(String::isNotEmpty) }.joinToString(" ")
 
-    fun sameWindows(other: ScreenSnapshot): Boolean =
-        windows.map { Triple(it.id, it.type, it.packageName) } == other.windows.map { Triple(it.id, it.type, it.packageName) }
+    // Node diffs cannot carry a change of window metadata, including read completeness.
+    fun sameWindows(other: ScreenSnapshot): Boolean = windows == other.windows
 }
 
 /** What one action did, read off the trees before and after it. */
@@ -180,7 +197,7 @@ object ScreenEffect {
  * observation it was sent, which a later `since` diffs against. Not thread-safe; the executor
  * serialises calls.
  */
-class ScreenRefs {
+class ScreenRefs(private val includeLineBreaks: Boolean = false) {
     private val refs = LinkedHashMap<String, String>()
     private var next = 1
 
@@ -209,9 +226,11 @@ class ScreenRefs {
     /** An incomplete window can still be observed, but cannot establish that a target is unique. */
     private fun walk(window: ScreenWindow, node: ScreenNode, path: String, clickableParent: String?, read: ScreenRead, out: MutableList<ScreenElement>, depth: Int): Boolean {
         if (out.size >= MAX_ELEMENTS || depth > MAX_DEPTH) return false
-        val text = node.text?.takeUnless { node.password || node.showingHint }?.clean()
-        val desc = node.desc?.clean()
-        val hint = (node.hint ?: node.text?.takeIf { node.showingHint })?.clean()
+        val visibleText = node.text?.takeUnless { node.password }
+        val text = visibleText?.takeUnless { node.showingHint }?.normalizedScreenText()
+        val desc = node.desc?.normalizedScreenText()
+        val hint = (node.hint ?: visibleText?.takeIf { node.showingHint })
+            ?.takeIf { node.editable || text == null }?.normalizedScreenText()
         val kept = text != null || desc != null || node.clickable || node.longClickable || node.editable || node.scrollable || node.checkable ||
             (hint != null && node.editable) || node.actions.isNotEmpty()
         var parent = clickableParent
@@ -224,7 +243,9 @@ class ScreenRefs {
             )
             out += ScreenElement(
                 ref = ref, key = key, windowId = window.id, packageName = window.packageName,
-                role = role(node.className), text = text, desc = desc, hint = hint?.takeIf { node.editable || text == null },
+                role = role(node.className), text = text?.take(TEXT_LIMIT), desc = desc?.take(TEXT_LIMIT), hint = hint?.take(TEXT_LIMIT),
+                includeLineBreaks = includeLineBreaks,
+                textTruncated = (text?.length ?: 0) > TEXT_LIMIT || (desc?.length ?: 0) > TEXT_LIMIT || (hint?.length ?: 0) > TEXT_LIMIT,
                 resourceId = node.resourceId?.substringAfter(":id/")?.takeIf { it.isNotBlank() },
                 bounds = bounds, centerX = (bounds[0] + bounds[2]) / 2, centerY = (bounds[1] + bounds[3]) / 2,
                 parentRef = clickableParent, node = node,
@@ -272,7 +293,6 @@ class ScreenRefs {
         const val MAX_ELEMENTS = 1500
         const val MAX_DEPTH = 80
         const val TEXT_LIMIT = 300
-        fun String.clean(): String? = normalizedScreenText()?.take(TEXT_LIMIT)
     }
 }
 
@@ -287,12 +307,17 @@ internal fun role(className: String?): String = className?.substringAfterLast('.
 internal fun windows(snapshot: ScreenSnapshot): JsonArray = buildJsonArray {
     for (w in snapshot.windows) {
         val nodes = snapshot.elements.filter { it.windowId == w.id }
-        if (nodes.isEmpty() && w.type != "app") continue
+        // A window can obscure the app before its tree is readable. Keep its presence, not its title.
+        val emptyLayer = nodes.isEmpty() && w.type != "app"
+        if (emptyLayer && w.type == "system" && !w.active) continue
         add(buildJsonObject {
             put("id", w.id)
             put("type", w.type)
-            w.packageName?.let { put("package", it) }
-            w.title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
+            put("truncated", w.truncated)
+            if (!emptyLayer) {
+                w.packageName?.let { put("package", it) }
+                w.title?.takeIf { it.isNotBlank() }?.let { put("title", it) }
+            }
             if (w.active) put("active", true)
             put("nodes", JsonArray(nodes.map { it.json() }))
         })

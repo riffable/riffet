@@ -40,5 +40,7 @@ KMP `:plugins:screen-agent`：把 R3 通用读屏/操控能力从 `androidApp` �
 
 ## 排障
 
+- 批次中某一步之后读不到活动应用窗口，下一步引用旧控件时返回 `REF_EXPIRED`，先重新观察。
+
 - 返回 `DEVICE_NOT_ALLOWED`：前台包在设备黑名单或被安全内核拒绝；返回 `DEVICE_HANDOFF_REQUIRED`：支付/内购面触发硬熔断，已交机主；返回 `REF_EXPIRED`：`@eN` 对应节点已消失或文字已变，需重新 `observe`；返回 `DEVICE_STOPPED`：机主急停生效。
 - `wait_visual` 一直 `timedOut`：先 `capture_frame` 建立基线，或核对 `rois` 与 `lumaCondition.threshold`；`matchedRoi` 是 `rois` 数组下标。

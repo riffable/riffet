@@ -49,7 +49,7 @@ export async function findAndroidValue(options: Find) {
     const fresh = await device.observe(pkg);
     timing.verifyMs = (timing.verifyMs ?? 0) + ms() - verifying;
     const actual = optionsFor(pkg, fresh).find(o => o.kind === 'read' && o.label === selected.label);
-    if (fresh.id !== page.id || fresh.title !== page.title || actual?.kind !== 'read' ||
+    if (fresh.snapshotId === page.snapshotId || fresh.id !== page.id || fresh.title !== page.title || actual?.kind !== 'read' ||
         actual.title !== selected.title || actual.row !== selected.row || actual.ref !== selected.ref ||
         actual.source !== selected.source || actual.value !== selected.value) {
       throw new DeviceStop('SOURCE_CHANGED', 'Reading changed during verification');

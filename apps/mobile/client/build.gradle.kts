@@ -49,6 +49,11 @@ kotlin {
             binaryOption("bundleId", "io.github.riffable.client")
         }
     }
+    mingwX64 {
+        binaries.sharedLib {
+            baseName = "RiffetKit"
+        }
+    }
 
     sourceSets {
         commonMain.dependencies {
@@ -71,6 +76,10 @@ kotlin {
         }
         appleMain.dependencies {
             implementation(libs.ktor.client.darwin)
+        }
+        mingwX64Main.dependencies {
+            api(project(":terminal"))
+            implementation(libs.ktor.client.winhttp)
         }
     }
 }

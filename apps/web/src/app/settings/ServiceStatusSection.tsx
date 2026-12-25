@@ -456,7 +456,7 @@ function MemoryShare({ processes }: { processes: ServiceProcess[] }) {
   );
 }
 
-const CLIENT_PLATFORM: Record<ClientMetrics['platform'], string> = { mac: 'Mac', web: 'Web', ios: 'iPhone', android: 'Android' };
+const CLIENT_PLATFORM: Record<ClientMetrics['platform'], string> = { mac: 'Mac', windows: 'Windows', web: 'Web', ios: 'iPhone', android: 'Android' };
 
 /** What each client reports about itself (docs/guide/performance.md §4), against its steady-footprint budget. */
 function ClientTable({ clients }: { clients: ClientMetrics[] }) {
