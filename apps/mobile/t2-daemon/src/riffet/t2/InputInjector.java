@@ -7,13 +7,27 @@ import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
- * Injects touch and key events directly to a target `displayId` via shell UID 2000's
- * `InputManagerGlobal` / `InputManager.injectInputEvent` without disturbing the main display.
+ * Injects single-touch, 10-slot concurrent multi-touch, and key events directly to a target
+ * {@code displayId} via shell UID 2000's {@code InputManagerGlobal} / {@code InputManager}.
+ *
+ * <p>Backed by per-display {@link MultiTouchStateMachine} instances, zero-GC pre-allocated
+ * {@link MotionEvent.PointerProperties} / {@link MotionEvent.PointerCoords} pools, and a 500 ms
+ * lease watchdog that gracefully lifts held pointers if a client stalls or dies.
  */
 final class InputInjector {
     private static final int INJECT_MODE_ASYNC = 0;
@@ -21,8 +35,12 @@ final class InputInjector {
     private final Object inputManager;
     private final Method injectMethod;
     private final Method setDisplayIdMethod;
-    /** Active gesture's DOWN time per display, so a drag's MOVE/UP share one MotionEvent timeline. */
-    private final Map<Integer, Long> pointerDownTime = new HashMap<>();
+    private final AndroidMotionSink motionSink;
+
+    /** Per-display 0..9 pointer slot state machines (main and virtual displays stay isolated). */
+    private final Map<Integer, MultiTouchStateMachine> machines = new HashMap<>();
+    private final Thread watchdogThread;
+    private volatile boolean running = true;
 
     InputInjector() throws Exception {
         Object mgr = null;
@@ -36,12 +54,192 @@ final class InputInjector {
         if (mgr == null) throw new IllegalStateException("InputManager instance unavailable");
         this.inputManager = mgr;
         this.injectMethod = mgr.getClass().getMethod("injectInputEvent", InputEvent.class, int.class);
-        this.setDisplayIdMethod = InputEvent.class.getMethod("setDisplayId", int.class);
+        Method setDisplay = null;
+        try {
+            setDisplay = InputEvent.class.getMethod("setDisplayId", int.class);
+        } catch (Throwable ignored) {
+            // Pre-API 29 or hidden method absent.
+        }
+        this.setDisplayIdMethod = setDisplay;
+        this.motionSink = new AndroidMotionSink();
+
+        this.watchdogThread = new Thread(this::watchdogLoop, "riffet-t2-mt-watchdog");
+        this.watchdogThread.setDaemon(true);
+        this.watchdogThread.start();
+    }
+
+    /** Zero-GC MotionEvent sink backed by pre-allocated 10-slot property/coord pools. */
+    private final class AndroidMotionSink implements MultiTouchStateMachine.EventSink {
+        private final Object poolLock = new Object();
+        private final MotionEvent.PointerProperties[] propPool =
+            new MotionEvent.PointerProperties[MultiTouchStateMachine.MAX_SLOTS];
+        private final MotionEvent.PointerCoords[] coordPool =
+            new MotionEvent.PointerCoords[MultiTouchStateMachine.MAX_SLOTS];
+        private final MotionEvent.PointerProperties[][] propSlices =
+            new MotionEvent.PointerProperties[MultiTouchStateMachine.MAX_SLOTS + 1][];
+        private final MotionEvent.PointerCoords[][] coordSlices =
+            new MotionEvent.PointerCoords[MultiTouchStateMachine.MAX_SLOTS + 1][];
+
+        AndroidMotionSink() {
+            for (int i = 0; i < MultiTouchStateMachine.MAX_SLOTS; i++) {
+                MotionEvent.PointerProperties p = new MotionEvent.PointerProperties();
+                p.id = i;
+                p.toolType = MotionEvent.TOOL_TYPE_FINGER;
+                propPool[i] = p;
+
+                MotionEvent.PointerCoords c = new MotionEvent.PointerCoords();
+                c.size = 0.08f;
+                c.touchMajor = 18.0f;
+                c.touchMinor = 18.0f;
+                coordPool[i] = c;
+            }
+            for (int k = 1; k <= MultiTouchStateMachine.MAX_SLOTS; k++) {
+                propSlices[k] = new MotionEvent.PointerProperties[k];
+                coordSlices[k] = new MotionEvent.PointerCoords[k];
+                for (int i = 0; i < k; i++) {
+                    propSlices[k][i] = propPool[i];
+                    coordSlices[k][i] = coordPool[i];
+                }
+            }
+        }
+
+        @Override
+        public boolean emit(
+            int displayId,
+            long downTime,
+            long eventTime,
+            int action,
+            int pointerCount,
+            int[] pointerIds,
+            float[] xs,
+            float[] ys,
+            float[] pressures
+        ) {
+            if (pointerCount < 1 || pointerCount > MultiTouchStateMachine.MAX_SLOTS) return false;
+            synchronized (poolLock) {
+                MotionEvent.PointerProperties[] props = propSlices[pointerCount];
+                MotionEvent.PointerCoords[] coords = coordSlices[pointerCount];
+                for (int i = 0; i < pointerCount; i++) {
+                    props[i].id = pointerIds[i];
+                    props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                    coords[i].x = xs[i];
+                    coords[i].y = ys[i];
+                    coords[i].pressure = pressures[i];
+                    coords[i].size = 0.08f;
+                    coords[i].touchMajor = 18.0f;
+                    coords[i].touchMinor = 18.0f;
+                }
+                MotionEvent ev = MotionEvent.obtain(
+                    downTime,
+                    eventTime,
+                    action,
+                    pointerCount,
+                    props,
+                    coords,
+                    0,
+                    0,
+                    1.0f,
+                    1.0f,
+                    0,
+                    0,
+                    InputDevice.SOURCE_TOUCHSCREEN,
+                    0
+                );
+                try {
+                    return inject(ev, displayId);
+                } finally {
+                    ev.recycle();
+                }
+            }
+        }
+
+        boolean emitSingle(int displayId, long downTime, long eventTime, int action, float x, float y) {
+            float pressure = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+                ? 0.0f : 1.0f;
+            synchronized (poolLock) {
+                MotionEvent.PointerProperties[] props = propSlices[1];
+                MotionEvent.PointerCoords[] coords = coordSlices[1];
+                props[0].id = 0;
+                props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
+                coords[0].x = x;
+                coords[0].y = y;
+                coords[0].pressure = pressure;
+                coords[0].size = 0.08f;
+                coords[0].touchMajor = 18.0f;
+                coords[0].touchMinor = 18.0f;
+                MotionEvent ev = MotionEvent.obtain(
+                    downTime,
+                    eventTime,
+                    action,
+                    1,
+                    props,
+                    coords,
+                    0,
+                    0,
+                    1.0f,
+                    1.0f,
+                    0,
+                    0,
+                    InputDevice.SOURCE_TOUCHSCREEN,
+                    0
+                );
+                try {
+                    return inject(ev, displayId);
+                } finally {
+                    ev.recycle();
+                }
+            }
+        }
+    }
+
+    private MultiTouchStateMachine machineFor(int displayId) {
+        int id = Math.max(0, displayId);
+        synchronized (machines) {
+            MultiTouchStateMachine m = machines.get(id);
+            if (m == null) {
+                m = new MultiTouchStateMachine(
+                    id, MultiTouchStateMachine.DEFAULT_LEASE_MS, SystemClock::uptimeMillis, motionSink
+                );
+                machines.put(id, m);
+            }
+            return m;
+        }
+    }
+
+    private List<MultiTouchStateMachine> snapshotMachines() {
+        synchronized (machines) {
+            return new ArrayList<>(machines.values());
+        }
+    }
+
+    private long computeWatchdogPollMs() {
+        long minLease = MultiTouchStateMachine.DEFAULT_LEASE_MS;
+        synchronized (machines) {
+            for (MultiTouchStateMachine m : machines.values()) {
+                long l = m.getLeaseMs();
+                if (l < minLease) minLease = l;
+            }
+        }
+        return Math.max(10L, Math.min(50L, minLease / 4L));
+    }
+
+    private void watchdogLoop() {
+        while (running) {
+            try {
+                Thread.sleep(computeWatchdogPollMs());
+            } catch (InterruptedException ignored) {
+                break;
+            }
+            if (!running) break;
+            mtCheckLease();
+        }
     }
 
     boolean inject(InputEvent event, int displayId) {
         try {
-            setDisplayIdMethod.invoke(event, displayId);
+            if (setDisplayIdMethod != null) {
+                setDisplayIdMethod.invoke(event, displayId);
+            }
             Object res = injectMethod.invoke(inputManager, event, INJECT_MODE_ASYNC);
             return Boolean.TRUE.equals(res);
         } catch (Throwable t) {
@@ -50,92 +248,214 @@ final class InputInjector {
     }
 
     boolean tap(int displayId, float x, float y, long holdMs) throws InterruptedException {
-        long downTime = SystemClock.uptimeMillis();
-        MotionEvent down = obtainTouch(downTime, downTime, MotionEvent.ACTION_DOWN, x, y);
-        boolean ok1 = inject(down, displayId);
-        down.recycle();
-        if (!ok1) return false;
-        if (holdMs > 0) Thread.sleep(Math.min(holdMs, 5000L));
-        long upTime = SystemClock.uptimeMillis();
-        MotionEvent up = obtainTouch(downTime, upTime, MotionEvent.ACTION_UP, x, y);
-        boolean ok2 = inject(up, displayId);
-        up.recycle();
-        return ok2;
+        MultiTouchStateMachine sm = machineFor(displayId);
+        long clampedHold = Math.max(0L, Math.min(holdMs, 5000L));
+        if (sm.getActiveCount() == 0) {
+            long downTime = SystemClock.uptimeMillis();
+            if (!motionSink.emitSingle(displayId, downTime, downTime, MotionEvent.ACTION_DOWN, x, y)) {
+                return false;
+            }
+            if (clampedHold > 0L) Thread.sleep(clampedHold);
+            long upTime = SystemClock.uptimeMillis();
+            return motionSink.emitSingle(displayId, downTime, upTime, MotionEvent.ACTION_UP, x, y);
+        }
+        int freeSlot = sm.findFreeHighSlot();
+        if (freeSlot < 0) return false;
+        if (!sm.down(freeSlot, x, y)) return false;
+        try {
+            sleepWithKeepalive(sm, clampedHold);
+        } finally {
+            sm.up(freeSlot, x, y);
+        }
+        return true;
     }
 
     /**
-     * Real-time pointer lane. All four phases are synchronized on this injector and share the
-     * DOWN timestamp recorded for the display, so a browser-driven drag is one continuous gesture
-     * with no per-event sleep. Coordinates are already in physical pixels.
+     * Legacy single-finger real-time pointer lane, mapped onto {@code slot 0} of the display's
+     * {@link MultiTouchStateMachine} for 100% backward compatibility.
      */
-    synchronized boolean pointerDown(int displayId, float x, float y) {
-        long downTime = SystemClock.uptimeMillis();
-        pointerDownTime.put(displayId, downTime);
-        MotionEvent down = obtainTouch(downTime, downTime, MotionEvent.ACTION_DOWN, x, y);
-        boolean ok = inject(down, displayId);
-        down.recycle();
-        return ok;
+    boolean pointerDown(int displayId, float x, float y) {
+        return machineFor(displayId).down(0, x, y);
     }
 
-    synchronized boolean pointerMove(int displayId, float x, float y) {
-        long downTime = currentDownTime(displayId);
-        long now = SystemClock.uptimeMillis();
-        MotionEvent move = obtainTouch(downTime, now, MotionEvent.ACTION_MOVE, x, y);
-        boolean ok = inject(move, displayId);
-        move.recycle();
-        return ok;
+    boolean pointerMove(int displayId, float x, float y) {
+        return machineFor(displayId).move(0, x, y);
     }
 
-    synchronized boolean pointerUp(int displayId, float x, float y) {
-        long downTime = currentDownTime(displayId);
-        long now = SystemClock.uptimeMillis();
-        MotionEvent up = obtainTouch(downTime, now, MotionEvent.ACTION_UP, x, y);
-        boolean ok = inject(up, displayId);
-        up.recycle();
-        pointerDownTime.remove(displayId);
-        return ok;
+    boolean pointerUp(int displayId, float x, float y) {
+        return machineFor(displayId).up(0, x, y);
     }
 
-    synchronized boolean pointerCancel(int displayId, float x, float y) {
-        long downTime = currentDownTime(displayId);
-        long now = SystemClock.uptimeMillis();
-        MotionEvent cancel = obtainTouch(downTime, now, MotionEvent.ACTION_CANCEL, x, y);
-        boolean ok = inject(cancel, displayId);
-        cancel.recycle();
-        pointerDownTime.remove(displayId);
-        return ok;
+    boolean pointerCancel(int displayId, float x, float y) {
+        return machineFor(displayId).releaseAll(true);
     }
 
-    private long currentDownTime(int displayId) {
-        Long t = pointerDownTime.get(displayId);
-        // A MOVE/UP without a preceding DOWN on this lane (reconnect / lost event) still gets a
-        // valid monotonic timeline rather than a zero downTime.
-        return t != null ? t : SystemClock.uptimeMillis();
+    // -------------------------------------------------------------------------
+    // 10-slot concurrent multi-touch API (mt_input lane)
+    // -------------------------------------------------------------------------
+
+    boolean mtDown(int displayId, int slot, float x, float y) {
+        return machineFor(displayId).down(slot, x, y);
+    }
+
+    boolean mtMove(int displayId, int slot, float x, float y) {
+        return machineFor(displayId).move(slot, x, y);
+    }
+
+    boolean mtUp(int displayId, int slot) {
+        return machineFor(displayId).up(slot);
+    }
+
+    boolean mtUp(int displayId, int slot, float x, float y) {
+        return machineFor(displayId).up(slot, x, y);
+    }
+
+    boolean mtBatch(int displayId, List<MultiTouchStateMachine.BatchOp> ops) {
+        return machineFor(displayId).batch(ops);
+    }
+
+    boolean mtReleaseAll(int displayId, boolean cancel) {
+        return machineFor(displayId).releaseAll(cancel);
+    }
+
+    void mtReleaseAllDisplays(boolean cancel) {
+        for (MultiTouchStateMachine sm : snapshotMachines()) {
+            sm.releaseAll(cancel);
+        }
+    }
+
+    void mtSetLeaseMs(int displayId, long leaseMs) {
+        machineFor(displayId).setLeaseMs(leaseMs);
+    }
+
+    long mtGetLeaseMs(int displayId) {
+        return machineFor(displayId).getLeaseMs();
+    }
+
+    boolean mtCheckLease() {
+        boolean anyReleased = false;
+        for (MultiTouchStateMachine sm : snapshotMachines()) {
+            if (sm.checkLeaseOnce()) {
+                anyReleased = true;
+            }
+        }
+        return anyReleased;
+    }
+
+    boolean mtCheckLease(int displayId) {
+        return machineFor(displayId).checkLeaseOnce();
+    }
+
+    Map<String, Object> mtStats(int displayId) {
+        return machineFor(displayId).statsMap();
+    }
+
+    String mtExecuteLine(int displayId, String line, int displayWidth, int displayHeight, int coordScale) {
+        return machineFor(displayId).executeLine(line, displayWidth, displayHeight, coordScale);
+    }
+
+    /**
+     * Serves one {@code mt_input} socket session: sends the JSON handshake, executes compact text
+     * or NDJSON multi-touch commands using live display geometry, and unconditionally releases all
+     * active pointers on {@code displayId} when the connection ends.
+     */
+    void serveMtSocket(
+        Socket s,
+        BufferedReader in,
+        String target,
+        int displayId,
+        long leaseMs,
+        int coordScale,
+        int initW,
+        int initH,
+        int initRot,
+        BooleanSupplier isRunning,
+        Supplier<int[]> liveSize
+    ) {
+        mtSetLeaseMs(displayId, leaseMs);
+        try (BufferedWriter out = new BufferedWriter(
+                 new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
+            Map<String, Object> ack = new LinkedHashMap<>();
+            ack.put("ok", true);
+            ack.put("role", "mt_input");
+            ack.put("target", target);
+            ack.put("displayId", displayId);
+            ack.put("width", initW);
+            ack.put("height", initH);
+            ack.put("displayWidth", initW);
+            ack.put("displayHeight", initH);
+            ack.put("rotation", initRot);
+            ack.put("leaseMs", mtGetLeaseMs(displayId));
+            ack.put("maxSlots", MultiTouchStateMachine.MAX_SLOTS);
+            ack.put("coordScale", coordScale);
+            out.write(MiniJson.stringify(ack));
+            out.write('\n');
+            out.flush();
+
+            String line;
+            while (isRunning.getAsBoolean() && (line = in.readLine()) != null) {
+                int[] dims = liveSize.get();
+                String reply = mtExecuteLine(displayId, line, dims[0], dims[1], coordScale);
+                if (reply != null) {
+                    out.write(reply);
+                    out.write('\n');
+                    out.flush();
+                    if ("BYE".equals(reply)) break;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Multi-touch peer disconnected.
+        } finally {
+            mtReleaseAll(displayId, false);
+        }
     }
 
     boolean drag(int displayId, float[] xs, float[] ys, long durationMs) throws InterruptedException {
         int n = Math.min(xs.length, ys.length);
         if (n < 2) return false;
-        long downTime = SystemClock.uptimeMillis();
-        MotionEvent down = obtainTouch(downTime, downTime, MotionEvent.ACTION_DOWN, xs[0], ys[0]);
-        boolean ok = inject(down, displayId);
-        down.recycle();
-        if (!ok) return false;
-
+        MultiTouchStateMachine sm = machineFor(displayId);
         int steps = Math.max(n - 1, 1);
         long stepDelay = Math.max(8L, Math.min(durationMs, 5000L) / steps);
-        for (int i = 1; i < n; i++) {
-            Thread.sleep(stepDelay);
-            long now = SystemClock.uptimeMillis();
-            MotionEvent move = obtainTouch(downTime, now, MotionEvent.ACTION_MOVE, xs[i], ys[i]);
-            inject(move, displayId);
-            move.recycle();
+
+        if (sm.getActiveCount() == 0) {
+            long downTime = SystemClock.uptimeMillis();
+            if (!motionSink.emitSingle(displayId, downTime, downTime, MotionEvent.ACTION_DOWN, xs[0], ys[0])) {
+                return false;
+            }
+            for (int i = 1; i < n; i++) {
+                Thread.sleep(stepDelay);
+                long now = SystemClock.uptimeMillis();
+                motionSink.emitSingle(displayId, downTime, now, MotionEvent.ACTION_MOVE, xs[i], ys[i]);
+            }
+            long upTime = SystemClock.uptimeMillis();
+            return motionSink.emitSingle(
+                displayId, downTime, upTime, MotionEvent.ACTION_UP, xs[n - 1], ys[n - 1]
+            );
         }
-        long upTime = SystemClock.uptimeMillis();
-        MotionEvent up = obtainTouch(downTime, upTime, MotionEvent.ACTION_UP, xs[n - 1], ys[n - 1]);
-        boolean okUp = inject(up, displayId);
-        up.recycle();
-        return okUp;
+
+        int freeSlot = sm.findFreeHighSlot();
+        if (freeSlot < 0) return false;
+        if (!sm.down(freeSlot, xs[0], ys[0])) return false;
+        try {
+            for (int i = 1; i < n; i++) {
+                sleepWithKeepalive(sm, stepDelay);
+                sm.move(freeSlot, xs[i], ys[i]);
+            }
+        } finally {
+            sm.up(freeSlot, xs[n - 1], ys[n - 1]);
+        }
+        return true;
+    }
+
+    private static void sleepWithKeepalive(MultiTouchStateMachine sm, long totalMs)
+        throws InterruptedException {
+        long remaining = totalMs;
+        while (remaining > 0L) {
+            long slice = Math.min(remaining, 80L);
+            Thread.sleep(slice);
+            sm.touchActivity();
+            remaining -= slice;
+        }
     }
 
     boolean key(int displayId, int keyCode) throws InterruptedException {
@@ -177,7 +497,7 @@ final class InputInjector {
         return true;
     }
 
-    /** True when the whole string is printable ASCII (0x20..0x7E) plus tabs/newlines? Keep strict. */
+    /** True when the whole string is printable ASCII (0x20..0x7E). */
     static boolean isAsciiPrintable(String text) {
         if (text == null || text.isEmpty()) return false;
         for (int i = 0; i < text.length(); i++) {
@@ -187,19 +507,9 @@ final class InputInjector {
         return true;
     }
 
-    private static MotionEvent obtainTouch(long downTime, long eventTime, int action, float x, float y) {
-        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[] { new MotionEvent.PointerProperties() };
-        props[0].id = 0;
-        props[0].toolType = MotionEvent.TOOL_TYPE_FINGER;
-        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[] { new MotionEvent.PointerCoords() };
-        coords[0].x = x;
-        coords[0].y = y;
-        coords[0].pressure = (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
-            ? 0.0f : 1.0f;
-        coords[0].size = 1.0f;
-        return MotionEvent.obtain(
-            downTime, eventTime, action, 1, props, coords,
-            0, 0, 1.0f, 1.0f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0
-        );
+    void close() {
+        running = false;
+        watchdogThread.interrupt();
+        mtReleaseAllDisplays(false);
     }
 }
