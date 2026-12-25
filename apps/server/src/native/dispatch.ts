@@ -15,7 +15,7 @@ import { admission, queueOf } from './lane.js';
 import { CallCapacity } from './call-capacity.js';
 import { SessionActor, type SessionActorHost, type SessionDispatchOptions } from './session-actor.js';
 import type { StopAccepted } from './actor-interrupt.js';
-import { pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
+import { needsStopJournal, pendingStopReplacement, recoverableStreamedStops, sessionsWithStreamedStops } from './stop-receipt.js';
 
 const now = () => Date.now();
 /** `delivery === 'observed' && state === 'running'`: its turn runs, or the turn a steer went into is still open. */
@@ -154,7 +154,8 @@ export class NativeDispatcher {
       if (this.closed) return;
       for (const id of sessionsWithStreamedStops(this.store)) {
         if (!this.store.findSession(id)) continue;
-        const receipt = recoverableStreamedStops(this.store, id).find(item => !item.result);
+        const receipt = recoverableStreamedStops(this.store, id).find(item => !item.result
+          || (item.result === 'stopped' || item.result === 'already_ended') && needsStopJournal(item.outcome));
         if (receipt) void this.actor(id).resumeStop(receipt).catch(() => undefined);
       }
       this.kick();

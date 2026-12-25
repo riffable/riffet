@@ -320,30 +320,41 @@ function settleConfirmedStop(deps: ActorControlDeps, targets: Map<string, Native
 }
 
 /** The receipt holds driver evidence even if the Journal cannot currently record it. */
-function settleBeforeJournalRecovery(deps: ActorControlDeps, targets: Map<string, NativeDeliveryState>, outcome: NativeInterruptOutcome): void {
-  if (!outcome.turnId || outcome.kind === 'input_retracted') return;
+function settleBeforeJournalRecovery(deps: ActorControlDeps, targets: Map<string, NativeDeliveryState>, outcome: NativeInterruptOutcome): Run | undefined {
+  if (!outcome.turnId || outcome.kind === 'input_retracted') return undefined;
+  let settled: Run | undefined;
   for (const id of targets.keys()) {
     const run = deps.store.getRun(id);
-    if (!run.native || steerRun(run, 'native/actor-interrupt-execution.settleBeforeJournalRecovery.steer') || run.native.nativeTurnId !== outcome.turnId
+    if (!run.native || run.native.nativeTurnId !== outcome.turnId
       || !runningStateRun(run, 'native/actor-interrupt-execution.settleBeforeJournalRecovery.running')) continue;
+    const isSteer = steerRun(run, 'native/actor-interrupt-execution.settleBeforeJournalRecovery.steer');
     if (outcome.kind === 'already_ended' && outcome.status === 'completed') {
-      deps.store.applyRunEvent(id, { type: 'ended', outcome: 'completed', at: now() }, { stage: 'completed' }, { state: 'completed' });
+      if (isSteer) continue;
+      settled ??= deps.store.applyRunEvent(id, { type: 'ended', outcome: 'completed', at: now() }, { stage: 'completed' }, { state: 'completed' }) ?? deps.store.getRun(id);
     } else if (outcome.kind === 'already_ended' && outcome.status === 'failed') {
-      deps.store.applyRunEvent(id, { type: 'ended', outcome: 'failed', at: now(), ...(outcome.error ? { error: outcome.error } : {}) }, { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: outcome.error });
+      if (isSteer) continue;
+      settled ??= deps.store.applyRunEvent(id, { type: 'ended', outcome: 'failed', at: now(), ...(outcome.error ? { error: outcome.error } : {}) }, { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: outcome.error }) ?? deps.store.getRun(id);
     } else if (outcome.kind === 'interrupted' || outcome.status === 'cancelled') {
-      settleInterrupted(deps, new Map([[id, targets.get(id)!]]), {});
+      const done = settleInterrupted(deps, new Map([[id, targets.get(id)!]]), {});
+      if (!isSteer) settled ??= done ?? deps.store.getRun(id);
     }
   }
+  return settled;
 }
 
-export function withinStopStage<T>(work: Promise<T>, budgetMs: number): Promise<T> {
+export function withinStopStage<T>(work: Promise<T>, budgetMs: number, onTimeout: () => AppError = runStopUnconfirmed): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([work, new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(runStopUnconfirmed()), budgetMs);
+    timer = setTimeout(() => reject(onTimeout()), budgetMs);
   })]).finally(() => clearTimeout(timer));
 }
 
-export async function performInterrupt(deps: ActorControlDeps, sessionId: string, submit: (() => Run) | undefined, targets: Map<string, NativeDeliveryState>, promotedRunId?: string, stop?: NativeStopRequest, runId?: string, onConfirmed?: (outcome: NativeInterruptOutcome) => void, requireRunEvidence = false, onAttempt?: () => void): Promise<Run | undefined> {
+export async function performInterrupt(
+  deps: ActorControlDeps, sessionId: string, submit: (() => Run) | undefined, targets: Map<string, NativeDeliveryState>,
+  promotedRunId?: string, stop?: NativeStopRequest, runId?: string, onConfirmed?: (outcome: NativeInterruptOutcome) => void,
+  requireRunEvidence = false, onAttempt?: () => void,
+  onJournalPending?: (settled: Run | undefined, write: Promise<void>) => void,
+): Promise<Run | undefined> {
   const session = deps.store.getSession(sessionId);
   if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations can be interrupted', 409);
   const plainStreamedStop = Boolean(deps.native.terminateRuntime && requireRunEvidence && !submit && stop);
@@ -437,7 +448,13 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
   const runtimeElapsed = () => deps.clock?.elapsedSince(runtimeStartedAt) ?? now() - runtimeStartedAt;
   let stopAccepted = false;
   const bounded = mayRelease || plainStreamedStop;
-  const saveJournal = (write: Promise<void>) => bounded && !submit ? withinStopStage(write, SERVER_BUDGET.nativeStopJournalMs) : write;
+  const JOURNAL_TIMEOUT = Symbol('journalTimeout');
+  const journalTimeout = () => Object.assign(
+    new AppError('NATIVE_STOP_UNCONFIRMED', 'The stop was confirmed, but recording its Journal end timed out', 409),
+    { [JOURNAL_TIMEOUT]: true },
+  );
+  const isJournalTimeout = (error: unknown): boolean => typeof error === 'object' && error !== null && JOURNAL_TIMEOUT in error;
+  const saveJournal = (write: Promise<void>) => bounded && !submit ? withinStopStage(write, SERVER_BUDGET.nativeStopJournalMs, journalTimeout) : write;
   const currentEnd = () => fallbackTurnId && deps.native.turnEndEvents?.(sessionId, [fallbackTurnId]).find(event =>
     ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type) && event.nativeTurnId === fallbackTurnId
     && turnOutcomeScope(deps.store, sessionId, event)?.nativeSessionId === target.nativeSessionId);
@@ -477,7 +494,8 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
         if (steerRun(input, 'native/actor-interrupt-execution.release.steer') && input.native?.nativeSessionId === session.nativeSessionId) targets.set(id, delivery);
       }
       await withinStopStage(deps.native.terminateRuntime!(session),
-        Math.max(0, Math.min(SERVER_BUDGET.nativeStopShutdownMs, SERVER_BUDGET.nativeStopRuntimeMs - runtimeElapsed())));
+        Math.max(0, Math.min(SERVER_BUDGET.nativeStopShutdownMs, SERVER_BUDGET.nativeStopRuntimeMs - runtimeElapsed())),
+        () => new AppError('NATIVE_STOP_UNCONFIRMED', 'The CLI shutdown did not finish in time', 409));
     }
     const settled = deps.store.transaction(() => {
       const settled = settleInterrupted(deps, targets, {}, { message: detail, code: method === 'forced' ? 'NATIVE_STOP_FORCED' : 'SESSION_IN_TERMINAL' });
@@ -543,7 +561,7 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
       const check = () => {
         const elapsed = deps.clock?.elapsedSince(startedAt) ?? now() - startedAt;
         const remaining = (stopAccepted ? SERVER_BUDGET.nativeSoftStopAcceptedMs : SERVER_BUDGET.nativeSoftStopMs) - elapsed;
-        if (remaining <= 0) reject(runStopUnconfirmed());
+        if (remaining <= 0) reject(new AppError('NATIVE_STOP_UNCONFIRMED', 'The CLI did not confirm the stop in time', 409));
         else timeout = setTimeout(check, remaining);
       };
       timeout = setTimeout(check, SERVER_BUDGET.nativeSoftStopMs);
@@ -559,24 +577,42 @@ export async function performInterrupt(deps: ActorControlDeps, sessionId: string
     const confirmed = outcome;
     onConfirmed?.(confirmed);
     const turnIds = confirmed.turnId ? [confirmed.turnId] : [];
-    try { await saveJournal(recordConfirmedStop(deps, sessionId, turnIds, confirmed)); }
+    const journalWrite = recordConfirmedStop(deps, sessionId, turnIds, confirmed);
+    try { await saveJournal(journalWrite); }
     catch (error) {
-      if (bounded && !submit) settleBeforeJournalRecovery(deps, targets, confirmed);
+      if (bounded && !submit) {
+        const settled = settleBeforeJournalRecovery(deps, targets, confirmed);
+        if (onJournalPending && isJournalTimeout(error)) {
+          onJournalPending(settled, journalWrite);
+          return settled;
+        }
+      }
       throw error;
     }
     interrupted = settleConfirmedStop(deps, targets, confirmed, turnIds);
   } else {
+    let confirmed: NativeInterruptOutcome | undefined;
     if (requireRunEvidence && fallbackTurnId) {
       const old = foreground.find(run => run.native?.nativeTurnId === fallbackTurnId);
       const settled = old && deps.store.getRun(old.id);
-      if (settled?.state === 'completed' || settled?.state === 'failed') {
-        onConfirmed?.({ kind: 'already_ended', turnId: fallbackTurnId, status: settled.state });
-      } else {
-        // Protocol drivers such as Codex return only after the named interrupt resolves.
-        onConfirmed?.({ kind: 'interrupted', turnId: fallbackTurnId });
-      }
+      confirmed = settled?.state === 'completed' || settled?.state === 'failed'
+        ? { kind: 'already_ended', turnId: fallbackTurnId, status: settled.state }
+        : { kind: 'interrupted', turnId: fallbackTurnId };
+      // Protocol drivers such as Codex return only after the named interrupt resolves.
+      onConfirmed?.(confirmed);
     }
-    await saveJournal(deps.adapter.endInterruptedTurns(sessionId, targets, stop, activeTurnId));
+    const journalWrite = deps.adapter.endInterruptedTurns(sessionId, targets, stop, activeTurnId);
+    try { await saveJournal(journalWrite); }
+    catch (error) {
+      if (bounded && !submit && confirmed) {
+        const settled = settleBeforeJournalRecovery(deps, targets, confirmed);
+        if (onJournalPending && isJournalTimeout(error)) {
+          onJournalPending(settled, journalWrite);
+          return settled;
+        }
+      }
+      throw error;
+    }
     interrupted = settleInterrupted(deps, targets, deps.traits(session.backendId));
   }
   if (submit) return accepted ? deps.store.getRun(accepted.id) : acceptFollowUp(deps.store, submit, promotedRunId);

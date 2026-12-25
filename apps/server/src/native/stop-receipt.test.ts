@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WORKBENCH_APPEARANCE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { Store } from '../store.js';
 import {
-  deleteStopReceipt, listStopReceipts, readStopReceipt, saveStopReceipt,
+  deleteStopReceipt, listStopReceipts, readStopReceipt, recoverableStreamedStops, saveStopReceipt,
   sessionsWithStreamedStops, streamedStops, type StopReceipt,
 } from './stop-receipt.js';
 
@@ -96,6 +96,13 @@ describe('stop_receipts persistence and migration', () => {
 
       deleteStopReceipt(store, session.id, { requestId: 'pending-1' });
       expect(sessionsWithStreamedStops(store)).toEqual([]);
+
+      saveStopReceipt(store, session.id, makeReceipt('journal-pending', {
+        state: 'pending', result: 'stopped', outcome: { kind: 'interrupted', turnId: 'turn-1' },
+      }));
+      expect(sessionsWithStreamedStops(store)).toEqual([session.id]);
+      expect(recoverableStreamedStops(store, session.id).map(r => r.request.requestId)).toEqual(['journal-pending']);
+      expect(streamedStops(store, session.id)).toContainEqual({ requestId: 'journal-pending', state: 'stopped' });
 
       store.deleteSessions(session.id, [session.id]);
       const remaining = (store.db.prepare('SELECT COUNT(*) AS n FROM stop_receipts WHERE session_id=?').get(session.id) as { n: number }).n;

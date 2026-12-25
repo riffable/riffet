@@ -26,7 +26,7 @@ import {
   assertInputReleaseAction, buildAttentionBlockage, buildConfigBlockage, buildInputReleaseBlockage, buildStopBlockage, endRuntimeForRelease,
   type ActorBlockageDeps,
 } from './actor-blockage.js';
-import { pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
+import { needsStopJournal, pendingStopReplacement, pendingStopWrite, readStopReceipt, recoverableStreamedStops, type StopReceipt } from './stop-receipt.js';
 import { lifecycleOf, steerTargetOf } from '../store/run-lifecycle.js';
 import { endedBeforeStop, hasReleasedUnheardTurn, steerRun } from '../store/runs.js';
 import type { RunEvent } from '../store/run-machine.js';
@@ -237,6 +237,13 @@ export class SessionActor {
         return () => { this.checkRunStop = undefined; unsubscribe(); };
       },
       notifyStopChanged: () => this.host.phaseChanged?.(sessionId),
+      scheduleStopRecovery: request => {
+        queueMicrotask(() => {
+          if (this.interruptionTask || this.host.closed) return;
+          const pending = readStopReceipt(this.store, sessionId, request);
+          if (pending?.state === 'pending') void this.resumeStop(pending).catch(() => undefined);
+        });
+      },
     };
     this.blockageDeps = {
       sessionId,
@@ -870,10 +877,11 @@ export class SessionActor {
     if (message.type === 'events' && message.events.some(event => ['user_message_chunk', 'run_completed', 'run_failed', 'run_cancelled'].includes(event.type))) {
       this.lastReleaseProbe = undefined;
       if (!this.interruptionTask) {
-        const stopped = recoverableStreamedStops(this.store, sessionId).find(receipt => receipt.result === 'unconfirmed'
+        const stopped = recoverableStreamedStops(this.store, sessionId).find(receipt =>
+          (receipt.result === 'unconfirmed' || needsStopJournal(receipt.outcome))
           && receipt.request.turnId && message.events.some(event => isTurnOutcome(event) && event.nativeTurnId === receipt.request.turnId));
         if (stopped) queueMicrotask(() => {
-          if (!this.interruptionTask && this.attached() && !this.host.closed) void this.resumeStop(stopped).catch(() => undefined);
+          if (!this.interruptionTask && !this.host.closed) void this.resumeStop(stopped).catch(() => undefined);
         });
       }
     } else if (message.type === 'status') {

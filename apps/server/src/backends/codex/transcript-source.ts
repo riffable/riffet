@@ -52,10 +52,20 @@ const COMMIT_EVENTS = 200;
 const SLICE_MS = 20;
 /** A finished subagent is looked at again this often, in case a follow-up woke it. */
 const CHILD_IDLE_MS = 30_000;
-/** While the live feed holds, the thread is read as a backstop this often. */
+/** Finished subagents probed per background pull; due and running children are never capped. */
+const IDLE_CHILDREN_PER_PULL = 4;
+/** While the live feed holds, the thread is probed as a backstop this often. */
 const BACKSTOP_MS = 10_000;
 /** Streamed text wakes the reader at most this often. */
 const DRAFT_WAKE_MS = 100;
+
+interface PreparedChildren {
+  generation: string;
+  identity: string | undefined;
+  childrenDone: boolean;
+  owners: Map<string, Child['owner']>;
+  retired: Array<{ owner: Child['owner']; toolCallId: string }>;
+}
 
 export class CodexTranscriptSource implements TranscriptSource {
   /** The thread everything below is about; another one forgets it all. */
@@ -72,8 +82,14 @@ export class CodexTranscriptSource implements TranscriptSource {
   private feeds = 0;
   /** The main lane's writer of the read in progress. */
   private main: LaneWriter | undefined;
-  /** The thread has to be read: on the first pull, at a turn's end, when the feed lost something, and as a backstop. */
+  /** The thread has to be read: on the first pull, at a turn's end, or when the feed lost something. */
   private repairDue = true;
+  /** Routine backstop probe: checks only the latest turn header while the live feed holds. */
+  private backstopDue = false;
+  /** Off-queue child lane read in progress; aborted if the main lane rebinds or rebuilds. */
+  private childRead?: { generation: string; identity: string | undefined; abort: AbortController };
+  /** Child reads completed by `preparePull`, ready for `pull` to sync owner cursors. */
+  private prepared?: PreparedChildren;
 
   constructor(private readonly options: CodexTranscriptOptions) {
     this.children = new CodexChildren({ main: () => this.main, thread: () => this.thread });
@@ -96,8 +112,79 @@ export class CodexTranscriptSource implements TranscriptSource {
     return (this.options.earlierThreads?.() ?? []).filter(id => id !== current);
   }
 
+  cancelBackground(): void {
+    this.childRead?.abort.abort();
+    this.prepared = undefined;
+  }
+
+  /** Advance the serving main lane without importing history or reading subagent lanes. */
+  async pullMainTail(w: LaneWriter, signal?: AbortSignal): Promise<void> {
+    if (this.childRead && (this.childRead.generation !== w.generation || this.childRead.identity !== this.identity())) {
+      this.childRead.abort.abort();
+    }
+    this.main = w;
+    const threadId = this.follow();
+    if (!threadId || signal?.aborted) return;
+    const reader = await this.options.reader();
+    if (!reader || signal?.aborted || this.follow() !== threadId) return;
+    this.seedQuestions(reader, threadId);
+    if (this.behind(w, threadId)) {
+      if (w.cursor === null && !w.scratch) {
+        const first = this.earlier()[0];
+        if (first) await this.firstChainRead(w, reader, first, threadId);
+        return;
+      }
+      if (w.scratch) {
+        const window = decode(w.scratch.cursor);
+        this.children.restoreAgents(w.scratch, window, 0);
+        if (window?.phase === 'ready' && await this.shouldRefresh(w.scratch, reader, threadId)) {
+          await this.refresh(w.scratch, reader, threadId, 0, true);
+        }
+        if (w.scratch) this.flushLive(w.scratch, threadId);
+      }
+      return;
+    }
+    const state = decode(w.cursor);
+    this.children.restoreAgents(w, state, 0);
+    if (!state && !w.scratch) { await this.firstRead(w, reader, threadId); return; }
+    const serving = w.scratch ?? w;
+    if (serving !== w) this.children.restoreAgents(serving, decode(serving.cursor), 0);
+    if (decode(serving.cursor)?.phase !== 'ready') return;
+    if (await this.shouldRefresh(serving, reader, threadId)) {
+      await this.refresh(serving, reader, threadId, 0, serving !== w);
+    }
+    if (serving === w || w.scratch === serving) this.flushLive(serving, threadId);
+  }
+
+  /** Advance subagent child lanes off the main writer queue so 80+ children never block stop or live flush. */
+  async preparePull(w: LaneWriter, signal: AbortSignal): Promise<void> {
+    const generation = w.generation;
+    const identity = this.identity();
+    const threadId = this.follow();
+    this.prepared = undefined;
+    if (!threadId || signal.aborted) return;
+    const abort = new AbortController();
+    const read = { generation, identity, abort };
+    this.childRead = read;
+    try {
+      const reader = await this.options.reader();
+      if (!reader || signal.aborted || abort.signal.aborted
+        || w.generation !== generation || this.identity() !== identity || this.follow() !== threadId) return;
+      const readSignal = AbortSignal.any([signal, abort.signal]);
+      const result = await this.readChildrenWork(reader, readSignal);
+      if (!abort.signal.aborted && w.generation === generation && this.identity() === identity) {
+        this.prepared = { generation, identity, ...result };
+      }
+    } finally {
+      if (this.childRead === read) this.childRead = undefined;
+    }
+  }
+
   async pull(w: LaneWriter, signal: AbortSignal): Promise<{ caughtUp: boolean }> {
     this.main = w;
+    const prepared = this.prepared;
+    this.prepared = undefined;
+    const usable = prepared !== undefined && prepared.generation === w.generation && prepared.identity === this.identity();
     const threadId = this.follow();
     if (!threadId && !this.earlier().length) return { caughtUp: true };
     const reader = await this.options.reader();
@@ -106,6 +193,11 @@ export class CodexTranscriptSource implements TranscriptSource {
     const current = this.follow();
     if (current) this.seedQuestions(reader, current);
     const main = await this.readChain(w, reader, current, signal);
+    if (usable) {
+      this.applyChildrenOwners(prepared.owners, prepared.retired);
+      const due = this.children.values().some(child => child.due);
+      return { caughtUp: main && prepared.childrenDone && !due && !signal.aborted };
+    }
     const children = await this.readChildren(reader, signal);
     return { caughtUp: main && children && !signal.aborted };
   }
@@ -128,8 +220,8 @@ export class CodexTranscriptSource implements TranscriptSource {
       },
     });
     if (stop) this.feeds += 1;
-    // The feed can miss a notification (a reconnect, a TUI turn on another socket); a read now and then catches it.
-    const backstop = setInterval(() => { this.repairDue = true; wake(); }, BACKSTOP_MS);
+    // The feed can miss a notification (a reconnect, a TUI turn on another socket); a header probe catches it.
+    const backstop = setInterval(() => { this.backstopDue = true; wake(); }, BACKSTOP_MS);
     backstop.unref();
     return () => {
       clearInterval(backstop);
@@ -156,6 +248,35 @@ export class CodexTranscriptSource implements TranscriptSource {
     this.flushLive(serving, threadId);
   }
 
+  /** Fast-path external turn end (D2): drain only the serving main lane, never subagent history, then settle atomically. */
+  async settleTurnEnd(w: LaneWriter, end: { turnId: string; status: TurnEndStatus; at: string; error?: string }): Promise<boolean> {
+    this.main = w;
+    const threadId = this.follow();
+    if (!threadId) return false;
+    const serving = w.scratch ?? w;
+    if (serving.turnEndStatus(end.turnId) !== undefined) return true;
+    const state = decode(serving.cursor);
+    if (state?.phase !== 'ready') return false;
+    this.flushLive(serving, threadId);
+    const reader = await this.options.reader().catch(() => undefined);
+    if (reader && this.follow() === threadId) {
+      this.seedQuestions(reader, threadId);
+      await this.refresh(serving, reader, threadId, 0, serving !== w).catch(() => undefined);
+      this.flushLive(serving, threadId);
+    }
+    if (serving.turnEndStatus(end.turnId) !== undefined) return true;
+    this.intake.dropDrafts(end.turnId);
+    const current = decode(serving.cursor) ?? state;
+    const next: LaneState = { ...current };
+    if (next.open === end.turnId) delete next.open;
+    serving.transaction(() => {
+      serving.turnEnded(end.turnId, end.status, end.at, end.error);
+      serving.commit({ events: [], cursor: encode(threadId, next) });
+    });
+    this.ended.add(`${threadId}:${end.turnId}`);
+    return true;
+  }
+
   // ---- reading ---------------------------------------------------------------------------------
 
   /** The thread now followed; whatever was known about another one goes. */
@@ -169,6 +290,8 @@ export class CodexTranscriptSource implements TranscriptSource {
       this.ended.clear();
       this.intake.reset();
       this.repairDue = true;
+      this.backstopDue = false;
+      this.cancelBackground();
     }
     return threadId;
   }
@@ -195,7 +318,7 @@ export class CodexTranscriptSource implements TranscriptSource {
       if (w.scratch) {
         const window = decode(w.scratch.cursor);
         this.children.restoreAgents(w.scratch, window, 0);
-        if (current && this.repairNow() && window?.phase === 'ready') {
+        if (current && window?.phase === 'ready' && await this.shouldRefresh(w.scratch, reader, current)) {
           if (!await this.refresh(w.scratch, reader, current, 0, true)) return false;
         }
         if (current && w.scratch) this.flushLive(w.scratch, current);
@@ -261,7 +384,7 @@ export class CodexTranscriptSource implements TranscriptSource {
     if (scratch) {
       const window = decode(scratch.cursor);
       this.children.restoreAgents(scratch, window, 0);
-      if (this.repairNow() && window?.phase === 'ready') {
+      if (window?.phase === 'ready' && await this.shouldRefresh(scratch, reader, threadId)) {
         if (!await this.refresh(scratch, reader, threadId, 0, true)) return false;
       }
       if (w.scratch === scratch) this.flushLive(scratch, threadId);
@@ -269,16 +392,47 @@ export class CodexTranscriptSource implements TranscriptSource {
     if (!state || state.phase === 'importing') return await this.importSteps(w, reader, threadId, state, 0, signal);
     // Reconcile the boundary before consuming its live ops. A formerly poisoned cursor must not
     // discard those ops, or replay its old cancellation when the user receipt is recovered.
-    const caughtUp = this.repairNow() ? await this.refresh(w, reader, threadId, 0) : true;
+    const caughtUp = await this.shouldRefresh(w, reader, threadId) ? await this.refresh(w, reader, threadId, 0) : true;
     this.flushLive(w, threadId);
     return caughtUp;
   }
 
-  /** Reads are skipped only while the live feed carries the thread and nothing says it missed anything. */
-  private repairNow(): boolean {
-    const due = this.repairDue || this.feeds === 0;
-    this.repairDue = false;
-    return due;
+  /** Reads are skipped while the live feed holds and neither an authoritative repair nor header drift asks for one. */
+  private async shouldRefresh(w: LaneWriter, reader: CodexThreadReader, threadId: string): Promise<boolean> {
+    if (this.repairDue || this.feeds === 0) {
+      this.repairDue = false;
+      this.backstopDue = false;
+      return true;
+    }
+    if (!this.backstopDue) return false;
+    this.backstopDue = false;
+    const state = decode(w.cursor);
+    if (state?.phase !== 'ready') return true;
+    const head = await this.readHeaders(reader, threadId, 1);
+    const newest = asArray<RpcTurn>(head?.data)[0];
+    if (!newest) return false;
+    const newestStatus = turnStatus(newest.status);
+    const live = threadId === this.thread ? this.intake.turnState(newest.id) : undefined;
+    const running = live === 'inProgress' || live === undefined && Boolean(reader.isTurnRunning?.(threadId, newest));
+    if (running && (!isFinalTurnStatus(newest.status) || newestStatus === 'interrupted')) {
+      return false;
+    }
+    const recordedEnd = w.turnEndStatus(newest.id);
+    const settledMatch = recordedEnd === newestStatus || (recordedEnd === 'cancelled' && newestStatus === 'interrupted');
+    if (newest.id === state.settled && isFinalTurnStatus(newest.status) && !state.open && settledMatch) {
+      return false;
+    }
+    if (!isFinalTurnStatus(newest.status) && newest.id === state.open) {
+      return false;
+    }
+    return true;
+  }
+
+  /** Header-only descending page for cheap boundary and backstop checks. */
+  private async readHeaders(reader: CodexThreadReader, threadId: string, limit: number): Promise<CodexTurnPage | undefined> {
+    const request = { threadId, limit, sortDirection: 'desc' as const };
+    return await reader.turnsPage({ ...request, itemsView: 'notLoaded' })
+      .catch(() => reader.turnsPage({ ...request, itemsView: 'summary' }));
   }
 
   /** A lane never read: the newest turns, and when the thread has more, they serve from a scratch window while the rest is imported. */
@@ -312,6 +466,23 @@ export class CodexTranscriptSource implements TranscriptSource {
    */
   private async refresh(w: LaneWriter, reader: CodexThreadReader, threadId: string, depth: number, window = false): Promise<boolean> {
     let state = decode(w.cursor) ?? { phase: 'ready' as const };
+    const settledEnd = state.settled ? w.turnEndStatus(state.settled) : undefined;
+    if (state.settled && settledEnd !== undefined && settledEnd !== 'interrupted') {
+      // Probe two headers first so an idle thread fetches zero full turns and a single active
+      // turn fetches only itself instead of re-downloading ROUTINE_TURNS large settled turns.
+      const probe = await this.readHeaders(reader, threadId, 2);
+      if (!probe) return true;
+      const headers = asArray<RpcTurn>(probe.data);
+      if (headers[0]?.id === state.settled && !state.open) return true;
+      if (headers.length >= 2 && headers[1]?.id === state.settled) {
+        const single = await this.readPage(reader, { threadId, limit: 1, sortDirection: 'desc' });
+        if (!single) return true;
+        const newest = asArray<RpcTurn>(single.data)[0];
+        if (newest && newest.id === headers[0]!.id) {
+          return Boolean(await this.writeTurns(w, threadId, [newest], state, depth));
+        }
+      }
+    }
     const collected: RpcTurn[] = [];
     let found = false, complete = false;
     for (let cursor: string | undefined, limit = ROUTINE_TURNS; ;) {
@@ -479,7 +650,7 @@ export class CodexTranscriptSource implements TranscriptSource {
       await new Promise(resolve => setImmediate(resolve));
       since = performance.now();
     };
-    const lastPersisted = w.cursor === null ? -1 : this.lastPersistedTurnIndex(w, threadId, turns, depth, spans);
+    const lastPersisted = w.cursor === null || turns.length <= 1 ? -1 : await this.lastPersistedTurnIndex(w, threadId, turns, depth, pause, spans);
     for (const [turnIndex, turn] of turns.entries()) {
       const outcome = await this.writeTurn(w, threadId, turn, turnIndex < lastPersisted, state, depth, pause, spans);
       if (outcome === 'rebuilt') return undefined;
@@ -491,10 +662,10 @@ export class CodexTranscriptSource implements TranscriptSource {
     return state;
   }
 
-  /** Highest index in `turns` that already has a persisted row or turn end in `w`, or `-1`. */
-  private lastPersistedTurnIndex(w: LaneWriter, threadId: string, turns: readonly RpcTurn[], depth: number, spans?: ItemSpans): number {
+  /** Highest index (> 0) in `turns` that already has a persisted row or turn end in `w`, or `-1`. */
+  private async lastPersistedTurnIndex(w: LaneWriter, threadId: string, turns: readonly RpcTurn[], depth: number, pause: () => Promise<void>, spans?: ItemSpans): Promise<number> {
     const main = depth === 0;
-    for (let index = turns.length - 1; index >= 0; index -= 1) {
+    for (let index = turns.length - 1; index > 0; index -= 1) {
       const turn = turns[index]!;
       if (w.turnEndStatus(turn.id) !== undefined) return index;
       const items = asArray<RpcItem>(turn.items);
@@ -506,6 +677,7 @@ export class CodexTranscriptSource implements TranscriptSource {
         for (const ev of this.project(item, turn, threadId, cmd, run, at, main, spans?.(item))) {
           if (w.eventOrder ? w.eventOrder(ev.nativeId) !== undefined : Boolean(w.event(ev.nativeId))) return index;
         }
+        await pause();
       }
     }
     return -1;
@@ -638,21 +810,48 @@ export class CodexTranscriptSource implements TranscriptSource {
 
 
   private async readChildren(reader: CodexThreadReader, signal: AbortSignal): Promise<boolean> {
+    const { childrenDone, owners, retired } = await this.readChildrenWork(reader, signal);
+    this.applyChildrenOwners(owners, retired);
+    return childrenDone;
+  }
+
+  /**
+   * Advances child lanes into their own writers without mutating owner cursors, so `preparePull`
+   * can run it outside `entry.tail`. Finished idle children are probed at most `IDLE_CHILDREN_PER_PULL`
+   * per pass (oldest first) to avoid 80+ sequential RPC bursts; running and due children are never capped.
+   */
+  private async readChildrenWork(reader: CodexThreadReader, signal: AbortSignal): Promise<{
+    childrenDone: boolean;
+    owners: Map<string, Child['owner']>;
+    retired: Array<{ owner: Child['owner']; toolCallId: string }>;
+  }> {
     let caughtUp = true;
     const owners = new Map<string, Child['owner']>();
+    const retired: Array<{ owner: Child['owner']; toolCallId: string }> = [];
     const read = new Set<Child>();
+    let idleProbes = 0;
     // A child read can spawn grandchildren: they are read in the same pull, a level per pass.
     for (let pass = 0; pass <= CHILD_DEPTH; pass += 1) {
       const pending = this.children.values().filter(child => !read.has(child));
       if (!pending.length) break;
+      pending.sort((a, b) => a.readAt - b.readAt);
       for (const child of pending) {
+        if (signal.aborted) break;
         read.add(child);
-        caughtUp = await this.readChild(child, reader, signal) && caughtUp;
-        // A previous retirement may have kept the duplicate until this read copied its contents.
-        if (!child.toolCallId.startsWith('subagent-activity:')) this.children.writerOf(child.owner)?.retireSubagent(`subagent-activity:${child.toolCallId}`, child.toolCallId);
+        const result = await this.readChild(child, reader, signal, idleProbes < IDLE_CHILDREN_PER_PULL);
+        if (result === 'skipped') continue;
+        if (result === 'idle-probed') idleProbes += 1;
+        else caughtUp = result && caughtUp;
+        if (!child.toolCallId.startsWith('subagent-activity:')) retired.push({ owner: child.owner, toolCallId: child.toolCallId });
         owners.set(`${child.owner.lane}:${child.owner.scratch}`, child.owner);
       }
     }
+    return { childrenDone: caughtUp && !signal.aborted, owners, retired };
+  }
+
+  private applyChildrenOwners(owners: Map<string, Child['owner']>, retired: Array<{ owner: Child['owner']; toolCallId: string }>): void {
+    // A previous retirement may have kept the duplicate until this read copied its contents.
+    for (const item of retired) this.children.writerOf(item.owner)?.retireSubagent(`subagent-activity:${item.toolCallId}`, item.toolCallId);
     // Which subagents still run is part of where the spawning lane's next read starts.
     for (const where of owners.values()) {
       const owner = this.children.writerOf(where);
@@ -663,21 +862,22 @@ export class CodexTranscriptSource implements TranscriptSource {
       const next = encode(threadId, { ...state, agents: this.children.agentsOf(owner) });
       if (next !== owner.cursor) owner.commit({ events: [], cursor: next });
     }
-    return caughtUp && !signal.aborted;
   }
 
   /** A running child on every pull; a finished one when its parent names it again, or now and then. */
-  private async readChild(child: Child, reader: CodexThreadReader, signal: AbortSignal): Promise<boolean> {
+  private async readChild(child: Child, reader: CodexThreadReader, signal: AbortSignal, allowIdleProbe: boolean): Promise<boolean | 'skipped' | 'idle-probed'> {
     if (signal.aborted) return false;
     const state = decode(child.writer.cursor);
     this.children.restoreAgents(child.writer, state, child.depth);
     const running = !state || state.phase === 'importing' || Boolean(state.open);
-    if (!child.due && !running && Date.now() - child.readAt < CHILD_IDLE_MS) return true;
+    const idleProbe = !child.due && !running;
+    if (idleProbe && (!allowIdleProbe || Date.now() - child.readAt < CHILD_IDLE_MS)) return 'skipped';
     child.due = false;
     child.readAt = Date.now();
-    return !state || state.phase === 'importing'
+    const ok = !state || state.phase === 'importing'
       ? await this.importSteps(child.writer, reader, child.threadId, state, child.depth, signal)
       : await this.refresh(child.writer, reader, child.threadId, child.depth);
+    return idleProbe && ok ? 'idle-probed' : ok;
   }
 
 

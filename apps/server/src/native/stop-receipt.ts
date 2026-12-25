@@ -144,12 +144,14 @@ export function pendingStopReplacement(store: Store, sessionId: string): boolean
 }
 
 export function recoverableStreamedStops(store: Store, sessionId: string): StopReceipt[] {
-  const rows = store.db.prepare("SELECT json FROM stop_receipts WHERE session_id=? AND streamed=1 AND state='pending' AND (result IS NULL OR result='unconfirmed') ORDER BY updated_at ASC")
+  const rows = store.db.prepare("SELECT json FROM stop_receipts WHERE session_id=? AND streamed=1 AND state='pending' ORDER BY updated_at ASC")
     .all(sessionId) as Array<{ json: string }>;
   const results: StopReceipt[] = [];
   for (const row of rows) {
     const receipt = JSON.parse(row.json) as StopReceipt;
-    if (!receipt.result || receipt.result === 'unconfirmed' && (receipt.attempted || needsStopJournal(receipt.outcome))) {
+    if (!receipt.result
+      || receipt.result === 'unconfirmed' && (receipt.attempted || needsStopJournal(receipt.outcome))
+      || (receipt.result === 'stopped' || receipt.result === 'already_ended') && needsStopJournal(receipt.outcome)) {
       results.push(receipt);
     }
   }
@@ -158,7 +160,7 @@ export function recoverableStreamedStops(store: Store, sessionId: string): StopR
 
 /** Startup only. Receipts for sessions with no unfinished Run can also need reconciliation. */
 export function sessionsWithStreamedStops(store: Store): string[] {
-  const rows = store.db.prepare("SELECT DISTINCT session_id FROM stop_receipts WHERE streamed=1 AND state='pending' AND result IS NULL")
+  const rows = store.db.prepare("SELECT DISTINCT session_id FROM stop_receipts WHERE streamed=1 AND state='pending' AND (result IS NULL OR result IN ('stopped', 'already_ended'))")
     .all() as Array<{ session_id: string }>;
   return rows.map(row => row.session_id);
 }

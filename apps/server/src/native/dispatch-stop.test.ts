@@ -835,4 +835,67 @@ describe('Targeted stop lifecycle and durable recovery', () => {
       await until(() => native.writes.some(write => write.text === 'send the next one'), 'queued run dispatched');
     } finally { await send.close(); store.close(); }
   });
+
+  it('confirms a plain streamed stop immediately when the driver stops but Journal end lags, then completes in background', async () => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const session = store.updateSession(createSession().id, { backendId: 'codex', nativeSessionId: 'chat' });
+    const run = accept(session.id, 'root', 'long task');
+    seedDeliveredRun(store, session, run.id, 'observed');
+    seedNativeRun(store, run.id, ['observed'], { nativeSessionId: 'chat', nativeTurnId: 'turn-1' });
+    const steer = accept(session.id, 'steer-1', 'nudge');
+    seedDeliveredRun(store, session, steer.id, 'observed');
+    seedNativeRun(store, steer.id, ['observed'], { intent: 'steer', ownerRunId: run.id, nativeSessionId: 'chat', nativeTurnId: 'turn-1' });
+    const stop = { requestId: 'stop-slow-journal', nativeSessionId: 'chat', turnId: 'turn-1' };
+    const endId = turnMetaId('turn-1', 'ended');
+    const journalGate = deferred();
+    const writeEnd = () => store.journal.append(session.id, [{
+      kind: 'meta.turn_ended', nativeId: endId, turnId: 'turn-1', payload: { turnId: 'turn-1', status: 'interrupted' }, at: new Date().toISOString(),
+    }]);
+    let endCalls = 0;
+    const backend = Object.assign(new FakeNative(store), {
+      terminateRuntime: vi.fn(async () => undefined),
+      endTurn: vi.fn(async () => {
+        endCalls += 1;
+        if (endCalls === 1) {
+          await journalGate.promise;
+        }
+        writeEnd();
+      }),
+      turnEndEvents: () => {
+        const end = store.journal.entity(session.id, endId);
+        if (!end) return [];
+        return [{ ...makeEvent(session.id, end.seq, 'run_cancelled', ''), nativeTurnId: 'turn-1', data: { nativeSessionId: 'chat' } }];
+      },
+    });
+    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn-1' } };
+    backend.interruptOperation = async () => { backend.setStatus(session.id, { phase: 'idle' }); };
+    const send = new NativeDispatcher(store, backend as never, makeRuntime(), workspace as never);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const admitted = vi.fn();
+      const pending = send.interrupt(session.id, stop, admitted);
+      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(SERVER_BUDGET.nativeStopJournalMs + 50);
+      await expect(pending).resolves.toMatchObject({ id: run.id, state: 'interrupted' });
+      expect(admitted).toHaveBeenCalledOnce();
+      expect(streamedStops(store, session.id)).toMatchObject([{ requestId: stop.requestId, state: 'stopped', runId: run.id }]);
+      expect(store.getRun(run.id).state).toBe('interrupted');
+      expect(store.getRun(steer.id).state).toBe('interrupted');
+      expect(readStopReceipt(store, session.id, stop)).toMatchObject({ state: 'pending', result: 'stopped', outcome: { kind: 'interrupted', turnId: 'turn-1' } });
+      expect(pendingStopWrite(store, session.id)).toBe(true);
+      expect(backend.terminateRuntime).not.toHaveBeenCalled();
+
+      // Once the slow Journal write finishes in the background, recovery finalizes the receipt.
+      vi.useRealTimers();
+      journalGate.resolve();
+      await until(() => readStopReceipt(store, session.id, stop)?.state === 'completed', 'background journal recovery to complete the stop receipt');
+      expect(pendingStopWrite(store, session.id)).toBe(false);
+      expect(store.journal.entity(session.id, endId)).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+      journalGate.resolve();
+      await send.close();
+      store.close();
+    }
+  });
 });

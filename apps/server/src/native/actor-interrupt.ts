@@ -85,6 +85,7 @@ export interface ActorControlDeps {
   readonly clock?: Pick<import('@riffet/plugin-api/kit').AwakeClock, 'elapsedSince'>;
   watchRunStopProgress(check: () => void): () => void;
   notifyStopChanged(): void;
+  scheduleStopRecovery?(request: Pick<NativeStopRequest, 'requestId'>): void;
 }
 
 export async function beginRunInterrupt(deps: ActorControlDeps, sessionId: string, runId: string): Promise<void> {
@@ -450,7 +451,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
     let expired = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const waiting = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => { expired = true; reject(runStopUnconfirmed()); }, SERVER_BUDGET.nativeStopLockMs);
+      timer = setTimeout(() => { expired = true; reject(new AppError('NATIVE_STOP_UNCONFIRMED', 'The session was busy and could not start stopping in time', 409)); }, SERVER_BUDGET.nativeStopLockMs);
       timer.unref?.();
     });
     return Promise.race([waiting, deps.runtime.withSession(sessionId, async () => {
@@ -459,6 +460,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
       return operation();
     })]).finally(() => clearTimeout(timer));
   };
+  let pendingJournalWrite: { request: Pick<NativeStopRequest, 'requestId'>; write: Promise<void> } | undefined;
   // Runs under the session lock.
   const attempt = async (): Promise<Run | undefined> => {
     if (runStop) {
@@ -493,9 +495,21 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
       const saved = readStopReceipt(deps.store, sessionId, boundStop)!;
       if (!saved.attempted) saveStopReceipt(deps.store, sessionId, { ...saved, attempted: true });
     });
+    let journalPending = false;
+    const onJournalPending = accepted?.streamed && !submit && boundStop
+      ? (settled: Run | undefined, write: Promise<void>) => {
+        const saved = readStopReceipt(deps.store, sessionId, boundStop)!;
+        saveStopReceipt(deps.store, sessionId, {
+          ...saved, state: 'pending', result: completedResult(saved.outcome),
+          ...(settled ? { runId: settled.id } : {}),
+        });
+        journalPending = true;
+        pendingJournalWrite = { request: boundStop, write };
+      }
+      : undefined;
     let run: Run | undefined;
     try { run = await performInterrupt(deps, sessionId, submit, targets, promotedRunId, stop, targetRunId,
-      onConfirmed || undefined, Boolean(runStop || accepted?.streamed), onAttempt || undefined); }
+      onConfirmed || undefined, Boolean(runStop || accepted?.streamed), onAttempt || undefined, onJournalPending); }
     catch (error) {
       if (!stop) throw error;
       if (!readStopReceipt(deps.store, sessionId, stop)?.outcome
@@ -511,7 +525,7 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
       } });
       throw new AppError('NATIVE_STOP_UNCONFIRMED', 'The stop has not been confirmed; check the original task status', 409);
     }
-    if (stop) completeStopReceipt(deps.store, sessionId, stop, run);
+    if (stop && !journalPending) completeStopReceipt(deps.store, sessionId, stop, run);
     return run;
   };
   // On a backend whose stop is repeatable, a plain stop that already ran and went unconfirmed is tried again when
@@ -558,6 +572,10 @@ export function beginInterrupt(deps: ActorControlDeps, sessionId: string, {
     if (deps.getInterruptionTask()?.task === task) deps.setInterruptionTask(undefined);
     deps.step();
     if (accepted?.streamed) deps.notifyStopChanged();
+    if (pendingJournalWrite) {
+      const { request: pendingRequest, write } = pendingJournalWrite;
+      void write.then(() => deps.scheduleStopRecovery?.(pendingRequest), () => undefined);
+    }
     // Evidence held back while the stop ran (a request the CLI went on with, T7) is read against where the CLI stands now.
     try { deps.observe(sessionId, { type: 'status', status: deps.native.status(sessionId) }); } catch { /* no status to read */ }
   });
