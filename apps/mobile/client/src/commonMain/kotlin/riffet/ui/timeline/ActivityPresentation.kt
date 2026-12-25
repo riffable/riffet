@@ -116,10 +116,23 @@ fun activityView(activity: NativeActivity, stopping: Boolean = false, nowMillis:
 
         // MODEL_FALLBACK has no row of its own here yet: it reads as it did while it still decoded to UNKNOWN.
         NativeActivityKind.LOCAL_COMMAND, NativeActivityKind.MODEL_FALLBACK, NativeActivityKind.UNKNOWN -> {
-            val name = activity.command?.name?.takeIf { it.isNotBlank() }
-            val line = activity.title.takeIf { it.isNotBlank() }
-                ?: activity.detail?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-            view(if (name != null) "/$name" else L10n.uiText("activity.kind.local"), line, emptyList())
+            val name = activity.command?.name?.trim()?.removePrefix("/")?.takeIf { it.isNotBlank() }
+            val args = activity.command?.args?.trim()?.takeIf { it.isNotBlank() }
+            val label = when {
+                name != null && args != null -> "/$name $args"
+                name != null -> "/$name"
+                else -> L10n.uiText("activity.kind.local")
+            }
+            val bare = name?.let { "/$it" }
+            val detailLine = activity.detail?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
+            val title = activity.title.trim().takeIf { it.isNotBlank() }
+            val duplicatesLabel: (String) -> Boolean = { it == label || it == bare || (name != null && it == name) }
+            val line = if (name != null) {
+                detailLine?.takeUnless(duplicatesLabel) ?: title?.takeUnless(duplicatesLabel)
+            } else {
+                title?.takeUnless(duplicatesLabel) ?: detailLine?.takeUnless(duplicatesLabel)
+            }
+            view(label, line, emptyList())
         }
     }
 }

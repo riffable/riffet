@@ -1,6 +1,7 @@
 package riffet.ui.timeline
 
 import riffet.contracts.NativeActivity
+import riffet.contracts.NativeActivityCommand
 import riffet.contracts.NativeActivityCompaction
 import riffet.contracts.NativeActivityKind
 import riffet.contracts.NativeActivityStatus
@@ -48,6 +49,42 @@ class ActivityPresentationTest {
         val stopping = activityView(task, stopping = true)
         assertFalse(stopping.canStop)
         assertTrue(stopping.summary.contains("停止中"))
+    }
+
+    @Test
+    fun `a local command shows its detail once and never repeats its own name`() {
+        val withOutput = NativeActivity(
+            id = "cmd-1",
+            kind = NativeActivityKind.LOCAL_COMMAND,
+            status = NativeActivityStatus.COMPLETED,
+            title = "/autocompact",
+            detail = "Autocompact threshold set to 800k tokens\nextra line",
+            command = NativeActivityCommand(name = "autocompact", args = "800k"),
+        )
+        assertEquals("/autocompact 800k · Autocompact threshold set to 800k tokens", activityView(withOutput).summary)
+
+        val bareCommand = NativeActivity(
+            id = "cmd-2",
+            kind = NativeActivityKind.LOCAL_COMMAND,
+            status = NativeActivityStatus.COMPLETED,
+            title = "/autocompact",
+            command = NativeActivityCommand(name = "autocompact"),
+        )
+        assertEquals("/autocompact", activityView(bareCommand).summary)
+
+        val leadingSlash = bareCommand.copy(command = NativeActivityCommand(name = "/autocompact"))
+        assertEquals("/autocompact", activityView(leadingSlash).summary)
+
+        val duplicateDetail = bareCommand.copy(detail = "/autocompact")
+        assertEquals("/autocompact", activityView(duplicateDetail).summary)
+
+        val namelessDefaultTitle = NativeActivity(
+            id = "cmd-3",
+            kind = NativeActivityKind.LOCAL_COMMAND,
+            status = NativeActivityStatus.COMPLETED,
+            title = "本地命令",
+        )
+        assertEquals("本地命令", activityView(namelessDefaultTitle).summary)
     }
 }
 

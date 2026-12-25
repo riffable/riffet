@@ -136,10 +136,30 @@ private enum class SearchMode(val id: String) {
     CONTENT("content"),
 }
 
-private sealed interface FilesPage {
+internal sealed interface FilesPage {
     data class Directory(val path: String) : FilesPage
     data class Preview(val path: String, val line: Int?, val visualization: Boolean = false) : FilesPage
     data class Edit(val preview: FilePreview) : FilesPage
+}
+
+internal fun initialFilesStack(
+    savedDirectory: String,
+    initialPreviewPath: String?,
+    initialPreviewLine: Int?,
+    initialVisualization: Boolean,
+): riffet.ui.page.PageStack<FilesPage> {
+    if (initialPreviewPath != null) {
+        return riffet.ui.page.PageStack<FilesPage>(
+            FilesPage.Preview(initialPreviewPath, initialPreviewLine, initialVisualization),
+        )
+    }
+    return riffet.ui.page.PageStack<FilesPage>(FilesPage.Directory("")).apply {
+        var path = ""
+        savedDirectory.split('/').filter { it.isNotEmpty() }.forEach { part ->
+            path = if (path.isEmpty()) part else "$path/$part"
+            push(FilesPage.Directory(path))
+        }
+    }
 }
 
 @Composable
@@ -166,19 +186,12 @@ private fun FilesBrowser(
     initialPreviewPath: String?, initialPreviewLine: Int?, initialVisualization: Boolean,
 ) {
     val pages = remember {
-        riffet.ui.page.PageStack<FilesPage>(FilesPage.Directory("")).apply {
-            var path = ""
-            project.directory().split('/').filter { it.isNotEmpty() }.forEach { part ->
-                path = if (path.isEmpty()) part else "$path/$part"
-                push(FilesPage.Directory(path))
-            }
-            if (initialPreviewPath != null) push(FilesPage.Preview(initialPreviewPath, initialPreviewLine, initialVisualization))
-        }
+        initialFilesStack(project.directory(), initialPreviewPath, initialPreviewLine, initialVisualization)
     }
     val focus = LocalFocusManager.current
     val close: () -> Unit = { focus.clearFocus(); onBack() }
     // One list for every page of the stack, so a star set two folders down shows on the way back.
-    val favorites = rememberFolderFavorites(project.api, project.id)
+    val favorites = rememberFolderFavorites(project.api, project.id, enabled = initialPreviewPath == null)
     // The file as last saved or reloaded by an editing page, for the preview beneath it.
     var edited by remember { mutableStateOf<FilePreview?>(null) }
     riffet.ui.page.PageHost(pages, modifier) { page, back ->
@@ -190,7 +203,7 @@ private fun FilesBrowser(
                 },
                 onFile = { path, line -> pages.push(FilesPage.Preview(path, line)) },
             )
-            is FilesPage.Preview -> FilePreviewPage(project, page, back, close, edited) { pages.push(FilesPage.Edit(it)) }
+            is FilesPage.Preview -> FilePreviewPage(project, page, goBack, close, edited) { pages.push(FilesPage.Edit(it)) }
             is FilesPage.Edit -> FileEditPage(project, page.preview, back) { edited = it }
         }
     }
