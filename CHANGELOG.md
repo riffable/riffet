@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- Plugin index and package downloads now try the next resolved IP when one address fails during connection or TLS, avoiding timeouts on dual-stack networks with a broken IPv6 path.
 
 ## 0.17.0 - 2026-12-24
 
