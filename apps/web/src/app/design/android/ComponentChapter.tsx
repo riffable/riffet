@@ -1,4 +1,6 @@
 import { useLingui } from '@lingui/react/macro';
+import { IconPlay, IconVolume2 } from '@/components/icons';
+import { Slider } from '@/components/ui/slider';
 import { Spinner } from '@/components/ui/controls';
 import { PairTable, type ComponentPair } from '../platform';
 import { Chapter, Frame, Plate } from '../specimen';
@@ -69,6 +71,19 @@ export function ComponentChapter() {
         <Frame className="grid grid-cols-2 items-center gap-6 p-6">
           <Spinner className="size-6 justify-self-center text-fg-3" />
           <div aria-hidden className="aspect-video rounded-2xl bg-linear-to-br from-accent/[0.12] via-fg/[0.045] to-accent/[0.055]" />
+        </Frame>
+      </Plate>
+      <Plate number={3} title="AndroidPreviewMedia">
+        <Frame className="mx-auto max-w-sm bg-black px-3 text-white">
+          <div aria-hidden className="px-3 [--primary:white]">
+            <Slider aria-label="0:04 / 0:10" disabled value={4} max={10} onValueChange={() => {}} className="h-12 [&>span:first-child]:bg-white/30" />
+          </div>
+          <div aria-hidden className="flex h-12 items-center text-xs tabular-nums">
+            <IconPlay className="mx-4 size-4" />
+            <span className="flex-1 text-white/80">0:04 / 0:10</span>
+            <span className="w-12 text-center">1×</span>
+            <IconVolume2 className="mx-4 size-4" />
+          </div>
         </Frame>
       </Plate>
     </Chapter>

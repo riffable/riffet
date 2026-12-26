@@ -155,6 +155,8 @@ riffet 的字阶见 §10。
 
 ### 4.4 反馈
 
+- 视频预览（`AndroidPreviewMedia`）在黑底上用白色控件。进度条两端各留半个 `controlHeight`，下排为播放、时间、倍速和静音。两行各高 `controlHeight`（至少 48 dp），图标用 `buttonIconSize`。进度条可点按或横拖，拖动时显示目标时间，松手跳转。倍速用 §4.3 的选择面板，当前档右侧打勾，选中即生效并收起。
+
 - **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，整个应用一个队列，由外壳托管（`ui/page/RiffetSnackbar.kt`）。带操作的停留更久；页面用 `bottomBar()` 报告底部栏高度，Snackbar 不压在底栏上。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
 - **进行中**：`RiffetProgressIndicator`（`ui/design/Progress.kt`）。material3 与 riffet 都是弧形进度：不定进度是四分之三的开口弧，按 `ANDROID_INDICATOR_STEP_MS` 步进转动，不用 Material 每帧伸缩的不定进度圈（[流畅度规范](../../guide/android-performance.md) §2.9）；确定进度画数据比例。
 - 主会话和子 Agent 在消息区居中显示一个小转圈，随页面入场。只延后消息行，正文、空状态或错误就绪时原位替换。此时顶栏省去同步转圈，离线图标和重试入口照常显示。翻页和重连保留已有消息。

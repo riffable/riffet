@@ -4,6 +4,7 @@ import riffet.ui.preview.PlatformHtmlPreview
 import riffet.ui.preview.PreviewDocument
 import riffet.ui.preview.PlatformSitePreview
 import riffet.ui.preview.htmlPreviewDocument
+import riffet.ui.preview.isVideoPreview
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import androidx.compose.foundation.background
@@ -66,11 +67,13 @@ internal fun HtmlFilePreview(
     val designMetrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val pageBg = LocalRiffetSurfaces.current.page
+    // The video player has its own black canvas. Changing the app palette must not restart playback.
+    val documentColors = if (media && isVideoPreview(path)) null else colors
     val scheme = if (colors.bg.luminance() < 0.5f) "dark" else "light"
-    var html by remember(api, projectId, path, colors, interactive, generated, media, version) { mutableStateOf<PreviewDocument?>(null) }
-    var failure by remember(api, projectId, path, colors, interactive, generated, media, version) { mutableStateOf<String?>(null) }
+    var html by remember(api, projectId, path, documentColors, interactive, generated, media, version) { mutableStateOf<PreviewDocument?>(null) }
+    var failure by remember(api, projectId, path, documentColors, interactive, generated, media, version) { mutableStateOf<String?>(null) }
     var retry by remember { mutableStateOf(0) }
-    LaunchedEffect(api, projectId, path, colors, interactive, generated, media, version, retry) {
+    LaunchedEffect(api, projectId, path, documentColors, interactive, generated, media, version, retry) {
         html = null
         failure = null
         try {

@@ -52,7 +52,7 @@ Android 的 Compose Material 3 界面与平台适配。
 - 同地址同码重试复用完整 `PairingPayload`。
 
 - `AppUpdates` 按进程管理更新，独立于配对和服务器。仅 `ApkInstaller` 校验 APK，授权往返沿用 `InstallDownloadActivity`。
-- WebView 会对 206 媒体响应再跳一次偏移。
+- WebView 会对 206 媒体响应再跳一次偏移。视频用本地页面指定封面，避免系统播放图标铺满画面。控制栏的横拖交给播放器，避免页面返回手势打断跳转。
 - 外链预填用临时草稿，离开即恢复。主转录投影跟随 InstalledWorkbench，速率单独订阅。下载按入口和对端匹配，来源未知时仅留文件操作。
 
 - 同步、缓存和 API 用 `:client`，终端用 `:terminal`，数据结构用 `:contracts`。通知、前台服务和设备能力走 Android 宿主接口。
