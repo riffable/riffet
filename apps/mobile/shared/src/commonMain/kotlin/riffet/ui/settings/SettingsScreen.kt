@@ -411,9 +411,7 @@ internal fun SettingsScreen(
             is SettingsPageRoute.NetworkChannel -> {
                 val channel = riffet.netcap.NetworkChannels.find(route.channelId)
                 if (channel != null) {
-                    SettingsPage(channel.title, back) {
-                        channel.Content(onBack = back)
-                    }
+                    NetworkChannelPage(channel, back)
                 } else {
                     LaunchedEffect(route.channelId) { back() }
                 }

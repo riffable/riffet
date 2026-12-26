@@ -49,6 +49,10 @@ interface NetworkChannel {
     /** Called once on host startup (Android passes Application Context). Must not auto-connect. */
     fun initialize(context: Any)
 
+    /** Optional actions in the management page's top bar. */
+    @Composable
+    fun Actions() {}
+
     /** Renders the channel's management screen inside Riffet's Settings PageHost. */
     @Composable
     fun Content(onBack: () -> Unit)

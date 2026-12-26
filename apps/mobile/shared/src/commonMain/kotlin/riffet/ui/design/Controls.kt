@@ -100,7 +100,7 @@ import riffet.ui.theme.LocalRiffetTypography
  * owns the toggle (a settings row toggled from anywhere on it).
  */
 @Composable
-internal fun RiffetSwitch(
+fun RiffetSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -639,7 +639,7 @@ internal fun RiffetIconButton(
 }
 
 @Composable
-internal fun RiffetTextButton(
+fun RiffetTextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,

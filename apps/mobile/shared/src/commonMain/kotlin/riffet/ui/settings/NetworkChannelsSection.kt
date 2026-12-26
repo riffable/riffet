@@ -44,14 +44,18 @@ internal fun NetworkChannelsPage(
 ) {
     val channels = NetworkChannels.all
     if (channels.size == 1) {
-        val only = channels[0]
-        SettingsPage(only.title, onBack) {
-            only.Content(onBack = onBack)
-        }
+        NetworkChannelPage(channels[0], onBack)
         return
     }
     SettingsPage(stringResource(Res.string.settings_network_capability), onBack) {
         NetworkChannelsSection(onOpenChannel)
+    }
+}
+
+@Composable
+fun NetworkChannelPage(channel: NetworkChannel, onBack: () -> Unit) {
+    SettingsPage(channel.title, onBack, actions = { channel.Actions() }) {
+        channel.Content(onBack)
     }
 }
 

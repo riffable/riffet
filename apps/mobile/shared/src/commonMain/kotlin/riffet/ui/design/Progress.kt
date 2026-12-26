@@ -31,7 +31,7 @@ import riffet.contracts.ANDROID_INDICATOR_STEP_MS
 
 /** Compact neutral indicator shared by pages, previews, and the transcript (riffet-style.md §4). */
 @Composable
-internal fun Spinner(size: Dp = 14.dp) {
+fun Spinner(size: Dp = 14.dp) {
     RiffetProgressIndicator(
         modifier = Modifier.size(size),
         color = LocalRiffetColors.current.fg3,

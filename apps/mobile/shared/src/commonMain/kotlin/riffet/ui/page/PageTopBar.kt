@@ -324,7 +324,7 @@ internal fun ScrollablePage(
 
 /** The ⋯ at the end of a top bar, for the page's low-frequency tools (refresh, diagnostics, import). */
 @Composable
-internal fun PageMoreAction(items: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
+fun PageMoreAction(items: @Composable ColumnScope.(close: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         PageBarAction(RiffetIcons.Ellipsis, stringResource(Res.string.app_more), { open = true })
