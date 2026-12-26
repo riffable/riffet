@@ -235,10 +235,6 @@ msgstr ""
 msgid "全词匹配"
 msgstr ""
 
-#: src/app/terminal/TerminalSearchBar.tsx
-msgid "共 {serverCount} 个"
-msgstr ""
-
 #: src/app/terminal/ConversationQueries.tsx
 msgid "关闭"
 msgstr ""
@@ -377,6 +373,10 @@ msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
 msgid "回到实时"
+msgstr ""
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "回看记录不可用"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx

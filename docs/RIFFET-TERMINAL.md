@@ -92,6 +92,8 @@
 | `terminal_run` | 向 Shell 发送命令或中断（`interrupt: true`）；强制校验 `agentWritable === true`（未显式授权返回 `TERMINAL_NOT_WRITABLE`）、`!passwordInput`（物理拒绝 `PASSWORD_INPUT_ACTIVE`）与 `TerminalLock` 单写锁；可选 `waitSeconds` 等待本条命令块完成并返回退出码与去折行尾输出 |
 | `terminal_act` | 在已授权写入的交互式 TUI 终端中按步执行受守卫的 `keys` / `paste` / `wait_quiet` / `wait_text`（经 `actKeys`/`actPaste` 强制校验 `agentWritable`、`!passwordInput`、`expectSurfaceEpoch`、`requireBracketedPaste` 与 `TerminalWriteReceipt`），遇首个失败或密码态立即停止并可选返回脱敏语义快照 |
 
+按画面做决定时，把 `terminal_read` 的 `screen` 或 `surface` 结果中的 `expected` 原样传给 `terminal_act`。首个写入步骤在交互锁内核对终端、控制权、画面和输出版本。变化时整批停止，默认返回最新画面。后续步骤使用各自写入前的读数。旧调用可省略该字段，仅保护本次调用内的写入。
+
 #### 2.7 Web 终端体验升级（零工具条、严守设计规范）
 - 传输与渲染修复：Web WS 默认传 `streamMode=sync_paced`；修复 `apps/web/src/app/terminal/smooth-scroll.ts` 半行静止底边空隙；非贴底状态下 resize reseed 按距底偏移锚定并恢复可见回看区。
 - 服务端全量搜索与 OSC 52 三态：`TerminalSearchBar.tsx` 同步查询 `GET /api/terminals/:id/search` 展示服务端全量 10,000 行命中计数并配合本地 xterm 高亮跳转；`TerminalView.tsx` 消费 WS `commandBlock` 与 `clipboard`，按本地偏好 `terminalOsc52Policy`（`ask` / `allow` / `deny`，默认 `ask`，在 `TerminalSettingsSection.tsx` 可配）执行剪贴板写入。

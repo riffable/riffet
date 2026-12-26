@@ -142,12 +142,17 @@ pnpm perf:web preview $D          # 5273 端口，代理到 4417
 pnpm perf:web run                         # 全部场景
 pnpm perf:web run longTranscript palette  # 指定场景；pnpm perf:web list 列出全部
 pnpm perf:web run composer --mobile --cpu 4 --profile
+pnpm perf:web run streamingLong --turns 1000 --check
 pnpm perf:web run settings --section 服务管理 --alloc
 pnpm perf:web run runningAnimations --profile --seconds 10
 pnpm perf:web run switchReload
 pnpm perf:web run terminalActivity --seconds 10
 pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持续收到新的回合
 ```
+
+`--check` 可用于 `streaming`、`streamingLong`、`composer` 和 `palette`，省略场景名时检查这四项。流式场景要求收到新回合且长动画帧为零；输入场景要求 Event Timing 可用、每步都收到按键，最慢输入不超过 100 ms。缺少采集证据或超出预算时退出码为 1。
+
+命令面板和搜索按浏览器所在平台发送快捷键，逐步核对焦点与输入值。耗时低于采集下限的按键只计入事件次数。检查粘贴时会把测试文本写进浏览器剪贴板。
 
 每一步输出一行：
 

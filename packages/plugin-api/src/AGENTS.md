@@ -40,6 +40,8 @@ co-change:
 
 ## 外部行为
 
+- `actKeys` 和 `actPaste` 按调用方传入的 `expectOutputRevision` 核对输出版本并交由宿主写入时再次核对。普通输出可能只改变该版本，画面 epoch 保持不变。
+
 - 成员自定义技能用 `kit/skill-files.ts#memberSkillDirectories` 获取，菜单用 `scanSkillDirectories` 读取同一批目录。群聊传入 `publicStateRoot` 隔离私人资料。
 
 - 只有声明式页面的插件也能用 `view` 激活。模型源 `status` 和 `usageKey` 只读本地状态，隔离进程经独立 RPC 调用。
@@ -55,6 +57,8 @@ co-change:
 - 发布态类型与面向插件仓库 Agent 的说明由 `scripts/gen-plugin-api-released.ts` 同源生成。
 
 ## 排障
+
+- `kit/surface-trace.ts#replaySurfaceTrace` 的 `matched` 为假且差异为空时，检查目标帧和读屏断言。动作与结果标签只作说明。
 
 - `pnpm gen:plugin-api:check` 失败：确认是否为预期公开面变化，若是则运行 `pnpm gen:plugin-api` 并审查 `packages/plugin-api/released/` 差异。
 - `pnpm check:plugins` 失败：核对插件边界或清单引用是否引用了未导出符号。

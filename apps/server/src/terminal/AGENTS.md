@@ -31,6 +31,7 @@ Riffet 终端单宿主管理：通过自研静态单二进制宿主 `riffet-mux`
 - 所有外部命令走 `apps/server/src/exec.ts` 的 worker，不在主线程 `execFile`。
 - 终端的 CLI 启动失败时，在 `ack_destroy` 销毁保留的退出宿主前读它最后的行，用驱动的 `TerminalBehaviour` 判断，已显示就绪的不算失败启动（`stream.ts#finishExit`）。
 - `subscribe` 必须使用 `mux-client.ts` 的同步线序回调 `onWireResolve`：在 `RES_BYTES(seq = N)` 帧边界处先排空 `<= N` 输出再发送快照解除 `seeding`，不能等异步 `Promise.then`，否则紧随其后的 `EVT_OUTPUT(seq = N + 1)` 会在 `seeding` 仍为 `true` 时被静默丢弃。
+- 宿主支持 `preserve_output_on_seed` 时，加入或积压的查看者单独接收快照，其他查看者继续收增量。旧宿主会丢弃合并中的输出，`sync_paced` 仍须一起恢复。共享连接发生 `output_lagged` 时所有查看者都要恢复。
 - 无 viewer 暂停字节推流（`muxSubscribed === false`）且无 `watchSurface` 订阅时，`SurfaceFrameCache` 必须跳过基于 Node 冻结计数的缓存命中并直接采用宿主返回的权威 `outputRevision` / `quietMs`，同时 `attach` 事件回调必须带 `!runtime` 守卫防止握手期间早到事件污染状态。
 - 创建终端前必须清理外层继承的 `TMUX`、`TMUX_PANE` 与宿主终端外观变量（`COLORFGBG`、`TERM_PROGRAM`、`TERM_PROGRAM_VERSION`、`TERM_SESSION_ID`）；`protocol <= 4` viewer 的 `QueryStripper` 只在写入快照前 `reset()`，喂入快照后不得立即清空状态，以保留快照末尾可能跨界的半截查询序列。
 - `crates/riffet-mux` 的所有 `libghostty-vt` FFI 分配接口类型签名强制要求 `&'static GhosttyAllocator`（经 `crates/riffet-mux/src/allocator.rs` 转发至 Rust 全局分配器），严禁传 `null` 回落至 Zig `SmpAllocator`；`scripts/build-libghostty-vt.sh` 对本机与交叉编译产物均强制拦截 `libghostty-vt.a` 导出任意 libc 分配器/VM 符号。

@@ -15,7 +15,7 @@ import {
 import { readSurfaceRecording, replaySurfaceFrame } from '../apps/server/src/backends/claude/fixtures/surface-recording.js';
 import { muxExecutable } from '../apps/server/src/terminal/mux-bin.js';
 import { buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from '../apps/server/src/terminal/mux-surface.js';
-import { exportSurfaceFailureTrace } from '../scripts/cli-compat/drift.js';
+import { captureMockFailure, exportSurfaceFailureTrace, scenarioFailureCapture } from '../scripts/cli-compat/drift.js';
 import {
   captureTerminalFailureTrace,
   replayTraceWithMux,
@@ -182,6 +182,21 @@ describe('S3 recording lossless SGR capture', () => {
 });
 
 describe('Redacted surface trace capture and replay', () => {
+  it('reserves the first failed batch before teardown and never guesses between multiple sessions', async () => {
+    const sessions = new Set(['failure', 'concurrent', 'healthy']);
+    const reads: string[] = [];
+    const record = async (id: string) => {
+      reads.push(id);
+      return { status: 'matched' as const, file: id + '.cast' };
+    };
+    await expect(scenarioFailureCapture(sessions, record)()).resolves.toEqual({ status: 'no-frame' });
+    const capture = scenarioFailureCapture(sessions, record);
+    await Promise.all([capture('failure'), capture('concurrent')]);
+    sessions.clear();
+    await expect(capture()).resolves.toMatchObject({ file: 'failure.cast' });
+    expect(reads).toEqual(['failure']);
+  });
+
   it('writes 0600 traces (0700 dir), strips secrets and raw pastes, enforces byte budgets, and parses cleanly', () => {
     const root = mkdtempSync(join(tmpdir(), 'riffet-trace-redact-'));
     try {
@@ -361,6 +376,14 @@ describe('Redacted surface trace capture and replay', () => {
 
         // captureTerminalFailureTrace + exportSurfaceFailureTrace round-trip a live styled frame.
         const built = buildMuxSurfaceFrame('live-term', 1, makeStyledMuxPayload(), () => 42)!;
+        const meta = { outDir: root, backendId: 'test.cli', scenario: 'failed-turn', redactTerms: ['status'] };
+        const blocked = await captureMockFailure({
+          surfaceFrame: async () => ({ ...built.frame, passwordInput: true }),
+        }, 'live-term', TEST_PROFILE, meta);
+        expect(blocked).toEqual({ status: 'password' });
+        const failure = await captureMockFailure({ surfaceFrame: async () => built.frame }, 'live-term', TEST_PROFILE, meta);
+        expect(failure.status).toBe('matched');
+        expect(readFileSync(join(root, failure.file!), 'utf8')).not.toContain('status');
         const captured = await captureTerminalFailureTrace(
           { surfaceFrame: async () => built.frame },
           'live-term',

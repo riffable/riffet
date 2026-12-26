@@ -225,11 +225,12 @@ describe('sync v3 SessionRuntimePool', () => {
       const h1 = await load('s1', 'x'.repeat(400));
       h1.release();
       const h2 = await load('s2', 'x'.repeat(400));
-      // Both ~680 bytes each = ~1360 > maxBytes (1200): releasing h2 evicts LRU inactive s1.
-      h2.release();
+      // The new window exceeds the budget while h2 is still leased.
+      await vi.advanceTimersByTimeAsync(0);
       expect(pool.size).toBe(1);
       expect(h1.sync.main.connection).toBe('closed');
       expect(h2.sync.main.connection).not.toBe('closed');
+      h2.release();
 
       // maxEntries=2: acquiring s3 and s4 (small rows) evicts s2 once s4 enters.
       const h3 = await load('s3', 'a');

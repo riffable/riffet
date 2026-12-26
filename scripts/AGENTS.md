@@ -30,6 +30,7 @@ verify:
 - `check:modules`、`check:layers`、`check:docs`（`check-doc-paths.mjs`）及各 `gen:*:check` 在 CI 与 `pnpm verify` 中运行，退出码非 0 即拦截合入。
 - `aif report` 将周报写到仓库外的 `~/.local/share/riffet/aif/`，不向公开仓库写入本地趋势数据。
 - `cli-compat/` 与 `probe-*-e2e.ts` 驱动本机真实 Agent CLI，CI 中的默认检查不依赖外部凭据。
+- `cli-compat/` 升级版本要跑全套场景。同版可以补测单项。模拟模型失败时 `--export-drift` 在清理前采集脱敏终端末帧，见[兼容规则](../docs/guide/cli-compat.md)。
 
 ## 排障
 

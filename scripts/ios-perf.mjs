@@ -40,9 +40,10 @@
 //
 // RIFFET_SIMULATOR_ID picks the simulator (default: the booted one).
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { timeProfile } from './ios-time-profile.mjs';
 import { appendTools, seed } from './perf-seed.mjs';
 
 const bundle = 'io.github.riffable.iphone';
@@ -210,48 +211,9 @@ async function stream(dir, calls, everyMs) {
 }
 
 function trace(seconds, filter) {
-  const xctrace = (...args) => execFileSync('xcrun', ['xctrace', ...args], { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] });
-  const target = process.env.RIFFET_DEVICE_ID
-    ?? /== Devices ==\n[^\n]*\n.*?\(([0-9A-F-]{20,})\)/s.exec(xctrace('list', 'devices'))?.[1];
-  if (!target) throw new Error('no device: connect and unlock the iPhone, or set RIFFET_DEVICE_ID');
-  const dir = mkdtempSync(join(tmpdir(), 'riffet-trace-'));
-  let input = join(dir, 'main.trace');
-  let xml;
-  try {
-    xctrace('record', '--template', 'Time Profiler', '--device', target, '--attach', 'Riffet', '--time-limit', `${seconds}s`, '--output', input);
-    const dsym = option('--dsym');
-    if (dsym) {
-      xctrace('symbolicate', '--input', input, '--output', join(dir, 'symbolicated.trace'), '--dsym', dsym);
-      input = join(dir, 'symbolicated.trace');
-    }
-    // `xctrace export` crashes now and then on the same recording; a second try usually reads it.
-    for (let attempt = 1; !xml; attempt++) {
-      try {
-        xml = xctrace('export', '--input', input, '--xpath', '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]');
-      } catch (error) {
-        if (attempt === 3) throw error;
-      }
-    }
-  } catch (error) {
-    console.error(`trace failed (${error.signal ?? error.status}); if the export keeps crashing, pass --dsym <the installed build's Riffet.app.dSYM>`);
-    process.exit(1);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-  // Rows name a thread and a backtrace, each written once with an id and referred to afterwards.
-  const threads = new Map(), frames = new Map(), stacks = new Map();
-  const samples = [];
-  for (const row of xml.split('<row>').slice(1)) {
-    const time = Number(/<sample-time[^>]*>(\d+)</.exec(row)?.[1]);
-    const thread = /<thread id="(\d+)" fmt="([^"]*)"/.exec(row);
-    if (thread) threads.set(thread[1], thread[2]);
-    const threadName = thread?.[2] ?? threads.get(/<thread ref="(\d+)"/.exec(row)?.[1]);
-    for (const [, id, name] of row.matchAll(/<frame id="(\d+)" name="([^"]*)"/g)) frames.set(id, name);
-    const stack = /<backtrace id="(\d+)"[^>]*>(.*?)<\/backtrace>/s.exec(row);
-    if (stack) stacks.set(stack[1], [...stack[2].matchAll(/<frame (?:id|ref)="(\d+)"/g)].map((m) => m[1]));
-    const ids = stack ? stacks.get(stack[1]) : stacks.get(/<backtrace ref="(\d+)"/.exec(row)?.[1]);
-    if (threadName?.startsWith('Main Thread') && ids) samples.push({ time, names: [...new Set(ids.map((id) => frames.get(id) ?? '?'))] });
-  }
+  const { mainSamples: samples, validTrace, traceSummary } =
+    timeProfile({ device: process.env.RIFFET_DEVICE_ID, seconds, dsym: option('--dsym') });
+  if (!validTrace) throw new Error(traceSummary);
   const totals = new Map();
   for (const { names } of samples) for (const name of names) totals.set(name, (totals.get(name) ?? 0) + 1);
   console.log(`main thread busy ${samples.length} ms of ${seconds} s (1 sample = 1 ms); app frames by inclusive time:`);

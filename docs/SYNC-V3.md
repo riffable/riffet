@@ -218,6 +218,8 @@ export interface TranscriptSource {
 | U8–U10 Mac / iPhone / Android | 各自 app 目录 | U7 | 升级提示、大纲跳转、截断内容展开取 blob |
 | U11 探针与基准 | `scripts/probe-sync-v3.ts`、`scripts/bench-sync-v3.ts` | U3 | 作为其他单元的验收工具 |
 
+`node --import tsx scripts/bench-sync-v3.ts` 分开测量已追平的重连和离线期间新增 100 条工具记录后的重连。后一组每次重启服务，核对 generation、连续序号和每行来源，以收齐最后一行的时间为准。两组都只测本机 HTTP，不含屏幕绘制。
+
 发布顺序：手机版本先提审并挂起；发布 Mac 与服务端（含 Web）；随即放出手机版本。
 
 ## 风险

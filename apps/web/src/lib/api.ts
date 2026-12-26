@@ -445,10 +445,10 @@ export const api = {
   patchTerminal: (id: string, input: TerminalPatchInput) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}`, json('PATCH', input)),
   searchTerminal: (id: string, q: string, maxMatches?: number, signal?: AbortSignal) =>
     request<TerminalSearchResult>(`/api/terminals/${encodeURIComponent(id)}/search${queryString({ q, maxMatches })}`, { signal }),
-  readTerminalScrollback: (id: string, options: TerminalScrollbackOptions = {}) =>
+  readTerminalScrollback: (id: string, options: TerminalScrollbackOptions = {}, signal?: AbortSignal) =>
     request<TerminalScrollbackResult>(`/api/terminals/${encodeURIComponent(id)}/scrollback${queryString({
       ...options, unwrap: options.unwrap?.toString(), trim: options.trim?.toString(),
-    })}`),
+    })}`, { signal }),
   listTerminalCommands: (id: string, limit?: number) =>
     request<{ blocks: TerminalCommandBlock[] }>(`/api/terminals/${encodeURIComponent(id)}/commands${queryString({ limit })}`),
   getTerminalProcesses: (id: string, signal: AbortSignal = timeout()) =>

@@ -281,7 +281,9 @@ export function replaySurfaceFrames(
 function compareDecision(
   recorded: SurfaceDecisionRecord,
   actual: SurfaceReading | undefined,
-): SurfaceDecisionMismatch[] {
+): SurfaceDecisionMismatch[] | undefined {
+  if (!actual) return undefined;
+  let compared = false;
   const mismatches: SurfaceDecisionMismatch[] = [];
   const check = (
     field: SurfaceDecisionMismatch['field'],
@@ -289,20 +291,22 @@ function compareDecision(
     actualValue: unknown,
   ) => {
     if (expected === undefined) return;
+    compared = true;
     const normalizedExpected = expected === null ? undefined : expected;
     if (actualValue !== normalizedExpected) {
       mismatches.push({ field, expected, actual: actualValue });
     }
   };
-  check('keyboard', recorded.keyboard, actual?.keyboard);
-  check('foreground', recorded.foreground, actual?.foreground);
-  check('background', recorded.background, actual?.background);
-  check('draft', recorded.draft, actual?.draft);
-  check('reason', recorded.reason, actual?.reason);
-  check('overlayTag', recorded.overlayTag, actual?.overlayTag);
-  check('overlayDisposition', recorded.overlayDisposition, actual?.overlayDisposition);
-  check('escalationReady', recorded.escalationReady, actual?.escalationReady);
-  return mismatches;
+  check('keyboard', recorded.keyboard, actual.keyboard);
+  check('foreground', recorded.foreground, actual.foreground);
+  check('background', recorded.background, actual.background);
+  check('draft', recorded.draft, actual.draft);
+  check('reason', recorded.reason, actual.reason);
+  check('overlayTag', recorded.overlayTag, actual.overlayTag);
+  check('overlayDisposition', recorded.overlayDisposition, actual.overlayDisposition);
+  check('escalationReady', recorded.escalationReady, actual.escalationReady);
+  // action and outcome are driver annotations, not assertions on a replayed reading.
+  return compared ? mismatches : undefined;
 }
 
 /**
@@ -334,8 +338,8 @@ export function replaySurfaceTrace(
       ts: event[0],
       recorded,
       ...(entry !== undefined ? { frameId: entry.frameId, actual: entry.reading } : {}),
-      matched: mismatches.length === 0,
-      mismatches,
+      matched: mismatches?.length === 0,
+      mismatches: mismatches ?? [],
     });
   }
 
@@ -345,6 +349,6 @@ export function replaySurfaceTrace(
     frames,
     entries,
     decisions,
-    allMatched: decisions.every(decision => decision.matched),
+    allMatched: decisions.length > 0 && decisions.every(decision => decision.matched),
   };
 }

@@ -343,7 +343,7 @@ export class WorkflowDeliveries {
       this.originSession(source.sessionId, source.workspaceId);
       return source;
     };
-    const verify = (sources: DeliveryGrant[], record = true) => {
+    const verify = (sources: DeliveryGrant[], record: boolean) => {
       signal?.throwIfAborted();
       const latest = this.execution.get(run.id);
       checkParticipant(latest);
@@ -381,7 +381,7 @@ export class WorkflowDeliveries {
     if (name === 'changes_conflicts') {
       const sources = [get(args.leftId), get(args.rightId)] as const;
       const conflict = await this.conflicts(...sources, toolPath(args.path, true)!);
-      verify([...sources], conflict.status !== 'unknown');
+      verify([...sources], false);
       return conflict;
     }
     const source = get(args.versionId);
@@ -394,7 +394,11 @@ export class WorkflowDeliveries {
     const result = path
       ? await this.read(source.workspaceId, source.delivery, { ...compare, path }, base?.workspaceId)
       : await this.read(source.workspaceId, source.delivery, { ...compare, ...pageOf(args) }, base?.workspaceId);
-    verify(base ? [source, base] : [source]);
+    // An empty comparison says nothing about which changes either version contains.
+    const evidence = 'files' in result
+      ? result.files.length > 0 || (!base && source.delivery.files === 0 && result.total === 0)
+      : result.before !== null || result.after !== null;
+    verify(base ? [source, base] : [source], evidence);
     return result;
   }
 

@@ -24,6 +24,8 @@ verify:
 
 ## 外部行为
 
+- `terminal_act` 带读屏的 `expected` 时，首笔写入前核对终端、控制权和画面版本。
+
 - 插件按原声明分组，webMainViews 只供跳转。
 - 成员记忆由 `assistant/member-memory.ts` 校验来源和版本。只有有效的 `run_report` 才推进整理进度，入队和会话结束都保留未确认内容。
 
@@ -44,8 +46,8 @@ verify:
 - 改提供商连接时，`settings/index.ts#saveNativeBackendProfile` 用合并后的地址和 Key 校验适配器，等候期间同一档案变更返回 409，其他档案变更保留；读标准目录时仍由宿主直接访问显式配置的网关。
 - 账号页由 `app.ts` 显式绑定内置插件与驱动：只有对应插件在本次激活期间持只读入口，写操作仅注入管理员请求的按钮回调，关闭插件撤销未提交操作；插件摘要不决定跳转目的地，宿主按提供商读数生成路径。
 - 权限通知只在同时有明确单次允许和拒绝动作时给快捷按钮；带授权详情或只有中性选项时打开会话看原文（`push/service.ts#interactionCategory`）。
-- 本模块不直接解析外部输入：Agent CLI 归 `backends/`，终端宿主（`riffet-mux`/`tmux`）归 `terminal/`，HTTP/WS 契约归 `routes/`。
-- 持久状态在数据目录（默认 `~/.local/share/riffet`）的 SQLite 文件，打开方式在 `sqlite-storage.ts`。
+- 外部输入在各自模块解析。CLI 归 `backends/`，宿主归 `terminal/`，HTTP/WS 归 `routes/`。
+- `sqlite-storage.ts` 打开数据目录（默认 `~/.local/share/riffet`）的 SQLite 文件。
 
 ## 排障
 

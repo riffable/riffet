@@ -244,6 +244,22 @@ describe('terminal tools', () => {
     });
   });
 
+  it('checks the observed shell before writing and passes its revision to the host', async () => {
+    const h = fixture(shell('shell', { agentWritable: true }));
+    const frame = surface([], { outputRevision: 9 });
+    h.host.surfaceFrame.mockResolvedValue(frame);
+    const observed = await h.call('terminal_read', { mode: 'surface' });
+    const steps = [{ action: 'keys', keys: ['Enter'] }];
+    const expected = { terminalId: 'shell', epoch: 0, surfaceEpoch: 42, outputRevision: 9 };
+    h.control.surfaceFrame.mockResolvedValueOnce({ ...frame, outputRevision: 10 });
+    await expect(h.call('terminal_act', { expected, steps })).resolves.toMatchObject({ ok: false, stoppedAt: 0 });
+    expect(h.control.keys).not.toHaveBeenCalled();
+    expect(observed).toMatchObject({ expected });
+    h.control.surfaceFrame.mockResolvedValue(frame);
+    await h.call('terminal_act', { expected, steps });
+    expect(h.control.keys).toHaveBeenCalledWith(['Enter'], { expectSurfaceEpoch: 42, expectOutputRevision: 9 });
+  });
+
   it('validates terminal_act writability and arguments before running guarded keys, paste, and wait steps', async () => {
     const h = fixture();
     await expect(h.call('terminal_act', { steps: [{ action: 'keys', keys: ['Down'] }] }))

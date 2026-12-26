@@ -101,7 +101,7 @@ fn main() {
         percentile_us(&mut cold_us, 0.99) / 1000.0,
     );
 
-    // 2. Streaming O(tail) 64-byte incremental append on 50KB document
+    // 2. Streaming a growing tail on 50KB document
     let mut stream = StreamDoc::new(DEFAULT_PARSE_FLAGS);
     let mut growing = doc50k.clone();
     growing.push_str("\n\nFinal streaming paragraph: ");
@@ -124,7 +124,7 @@ fn main() {
         last_total = d.blocks.len();
     }
     println!(
-        "[2] 50KB Streaming 64B Tail Append (settled {}/{} blocks): parse P50={:.3}ms P99={:.3}ms | +full-wire P50={:.3}ms P99={:.3}ms",
+        "[2] 50KB Growing Tail Append (settled {}/{} blocks): parse P50={:.3}ms P99={:.3}ms | +full-wire P50={:.3}ms P99={:.3}ms",
         last_settled,
         last_total,
         percentile_us(&mut tail_parse_us, 0.50) / 1000.0,
@@ -133,7 +133,7 @@ fn main() {
         percentile_us(&mut tail_total_us, 0.99) / 1000.0,
     );
 
-    // 3. 1,000-turn transcript replay (~1.2 KB average per turn)
+    // 3. 1,000 independent parses of a single sample
     let turn_sample = &doc50k[..1400.min(doc50k.len())];
     let mut turn_us = Vec::with_capacity(1000);
     let t_all = Instant::now();
@@ -144,7 +144,7 @@ fn main() {
         turn_us.push(t0.elapsed().as_micros());
     }
     println!(
-        "[3] 1,000-Turn Replay ({} bytes/turn): total={:.1}ms, per-turn P50={:.3}ms P99={:.3}ms",
+        "[3] 1,000 Independent Parses ({} bytes/sample): total={:.1}ms, per-sample P50={:.3}ms P99={:.3}ms",
         turn_sample.len(),
         t_all.elapsed().as_secs_f64() * 1000.0,
         percentile_us(&mut turn_us, 0.50) / 1000.0,

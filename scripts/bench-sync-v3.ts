@@ -6,6 +6,7 @@
  * - a cold open: the lane was never folded, so `hello` waits for the fold of the open turn;
  * - a warm open: the lane is folded and held;
  * - a resume of a client that holds the lane (`delta`);
+ * - a restart after another 100 entries were added to the journal while the client was away;
  * - an open after a restart: the rows are stored, only the open turn is folded again.
  *
  * The journal is written straight into a temporary state directory; no CLI runs and nothing outside it is read.
@@ -51,7 +52,7 @@ async function boot(directory = stateDir) {
 }
 
 /** Opens the stream and times `hello` and the end of what it was sent first. */
-async function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, query = '') {
+async function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, query = '', missed = 0) {
   const started = performance.now();
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     httpGet({ host: '127.0.0.1', port: app.port, path: `/api/v3/sessions/${sessionId}/sync${query}`,
@@ -60,6 +61,9 @@ async function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, qu
   try {
     assert.equal(response.statusCode, 200, 'sync HTTP status');
     assert.equal(response.headers['content-encoding'], 'gzip', 'sync encoding');
+    const params = new URLSearchParams(query.slice(1));
+    const after = Number(params.get('after'));
+    let held = after;
     let frames = 0, rows = 0, raw = 0, wire = 0, buffer = '';
     let hello: Extract<SyncFrame, { type: 'hello' }> | undefined;
     let helloMs = 0, sawLastRow = false;
@@ -78,6 +82,11 @@ async function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, qu
         const frame: SyncFrame = JSON.parse(data.slice(6));
         if (frame.type === 'error') throw new Error(`${frame.code}: ${frame.message}`);
         if (frame.type === 'hello') {
+          if (query) {
+            assert.equal(frame.mode, 'delta', 'resume must use deltas');
+            assert.equal(frame.generation, params.get('generation'));
+            assert.equal(frame.headSeq, after + missed, 'resume head');
+          }
           hello = frame;
           helloMs = performance.now() - started;
         }
@@ -87,8 +96,18 @@ async function open(app: Awaited<ReturnType<typeof boot>>, sessionId: string, qu
           sawLastRow ||= frame.rows.some(row => row.event.sourceIds.includes(lastNativeId));
           if (!frame.final) continue;
           assert(sawLastRow, `snapshot missing final sample ${lastNativeId}`);
+        } else if (frame.type === 'rows' && missed) {
+          assert.equal(frame.generation, hello.generation);
+          assert.equal(frame.from, held + 1, 'gap on resume');
+          for (const row of frame.upserts) {
+            assert.equal(row.seq, ++held);
+            assert(row.event.sourceIds.includes('missed-' + ++rows), 'out-of-order resume');
+          }
+          assert.equal(held, frame.to);
+          if (held < hello.headSeq) continue;
+          assert.equal(rows, missed);
         } else if (frame.type === 'hello' && frame.mode === 'delta') {
-          assert.equal(String(frame.headSeq), new URLSearchParams(query.slice(1)).get('after'), 'resume cursor');
+          if (missed) continue;
         } else continue;
         return { hello: helloMs, done: performance.now() - started, frames, rows, rawKB: raw / 1024, wireKB: wire / 1024,
           generation: hello.generation, headSeq: hello.headSeq, mode: hello.mode };
@@ -167,10 +186,29 @@ try {
   // Resume also folds the open turn. Measure a fresh restart for the snapshot client.
   app = await boot();
   const reopened = await open(app, sessionId);
+  await app.app.close();
+
+  const missed = 100;
+  const offline = new Store(storageLayoutForStateDir(stateDir).control);
+  try {
+    const writer = JournalLaneWriter.open(offline.journal, sessionId);
+    writer.commit({ cursor: 'offline', events: Array.from({ length: missed }, (_, i) => ({
+      sequence: 0, sessionId, type: 'tool_call', nativeId: 'missed-' + (i + 1), nativeTurnId: 'turn-open',
+      createdAt: new Date(Date.UTC(2026, 9, 1) + (ENTRIES + i + 2) * 1000).toISOString(),
+      data: { toolCallId: 'missed-' + (i + 1), title: 'Read file ' + i, kind: 'read', status: 'completed' },
+    })) });
+  } finally { offline.close(); }
+  const catchups = [];
+  for (let run = 0; run < RUNS; run++) {
+    app = await boot();
+    catchups.push(await open(app, sessionId, `?generation=${generation}&after=${headSeq}`, missed));
+    await app.app.close();
+  }
   report('cold open (lane never folded)', [cold]);
   report('warm open', warm);
   report('resume, client current', resumed);
-  report('resume after a restart', [restarted]);
+  report('resume after a restart, client current', [restarted]);
+  report(`resume after a restart, missed ${missed} entries`, catchups);
   report('open after a restart (open turn folded again)', [reopened]);
 } finally {
   await app?.app.close();

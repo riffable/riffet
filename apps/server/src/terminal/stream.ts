@@ -14,7 +14,7 @@ import type { Store } from '../store.js';
 import { deriveSessionState, sessionStatePatch } from '../backends/service.js';
 import { redactSensitiveText } from '../settings/config-documents.js';
 import { stripTerminalSequences } from '../../../../packages/plugin-api/src/kit/terminal-text.js';
-import { deliver, emitViewers, flushMuxOutput, sendSnapshot } from './stream-output.js';
+import { deliver, emitViewers, flushMuxOutput, sendSnapshot, splitCompleteUtf8 } from './stream-output.js';
 import {
   normalizeMuxCommandBlock,
   normalizeMuxProgress,
@@ -244,7 +244,9 @@ export class TerminalStream {
     const canSeed = (viewer: Viewer) => !viewer.closed && viewer.waitingFor !== 'claim' && !(resizePending && viewer.waitingFor === 'resize');
     const targets = [...viewers].filter(canSeed);
     if (!runtime || !targets.length || this.deps.isShuttingDown()) return;
-    if (runtime.muxStreamMode === 'sync_paced') {
+    // Older hosts discard buffered output on subscribe. Their paced viewers must
+    // still move to the same snapshot together until that host exits.
+    if (!runtime.mux.supportsPreserveOutput && runtime.muxStreamMode === 'sync_paced') {
       const targetSet = new Set(targets);
       for (const active of this.deps.listeners.get(id) ?? []) {
         if (canSeed(active) && !targetSet.has(active)) {
@@ -294,27 +296,18 @@ export class TerminalStream {
       runtime.muxPaceMs = paceMs;
       setContinuousCoverage(runtime, true);
       this.flushOutput(id, runtime);
-      const rawSeedBytes = res.seed ?? Buffer.alloc(0);
+      // The VT continuation may end mid-codepoint. Complete it once in the
+      // shared stream, never both in a binary seed and the next output frame.
+      const { complete: rawSeedBytes, carry } = splitCompleteUtf8(res.seed ?? Buffer.alloc(0));
       const liveTargets = targets.filter(current);
       const freshStream = !wasSubscribed || runtime.muxLastSeq === undefined || runtime.muxLastSeq < res.seq;
-      const activeListeners = [...(this.deps.listeners.get(id) ?? [])].filter(viewer => !viewer.closed);
-      const coversAllActive = activeListeners.every(viewer => liveTargets.includes(viewer));
-      if (freshStream || coversAllActive) {
-        runtime.muxUtf8Carry = undefined;
-      }
-      const needsTextSeed = liveTargets.some(viewer => !(viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot));
-      let seedText = '';
-      if (needsTextSeed) {
-        const seedDecoder = new TextDecoder('utf-8');
-        seedText = rawSeedBytes.length ? seedDecoder.decode(rawSeedBytes, { stream: true }) : '';
-        if (freshStream) {
-          runtime.muxDecoder = seedDecoder;
-        }
-      } else if (freshStream) {
+      if (freshStream) {
+        runtime.muxUtf8Carry = carry;
         runtime.muxDecoder = undefined;
       }
+      const needsTextSeed = liveTargets.some(viewer => !(viewer.protocol >= TERMINAL_BINARY_PROTOCOL && !viewer.stripper && viewer.sendBinarySnapshot));
       const seed: TerminalSeed = {
-        data: seedText,
+        data: needsTextSeed ? new TextDecoder().decode(rawSeedBytes) : '',
         cols: res.cols,
         rows: res.rows,
         ...(res.cwd ? { cwd: res.cwd } : {}),

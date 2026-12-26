@@ -267,6 +267,30 @@ pub unsafe extern "C" fn riffet_prose_wasm_stream_update(
     })
 }
 
+/// The optional Web delta export appends three little-endian counts to an
+/// ordinary RPRS suffix. The original export always returns a complete document.
+#[no_mangle]
+pub unsafe extern "C" fn riffet_prose_wasm_stream_delta(
+    handle: u32,
+    ptr: *const u8,
+    len: usize,
+    is_streaming: u32,
+) -> usize {
+    catch_unwind(|| {
+        let text = slice_str(ptr, len);
+        let (prefix, doc) = stream::stream_frame(handle as u64, &text, is_streaming != 0, true);
+        let mut bytes = wire::encode_document(&doc);
+        bytes.extend_from_slice(&(prefix.blocks as u32).to_le_bytes());
+        bytes.extend_from_slice(&(prefix.headings as u32).to_le_bytes());
+        bytes.extend_from_slice(&prefix.visible_u16.to_le_bytes());
+        store_wasm_buf(bytes)
+    })
+    .unwrap_or_else(|_| {
+        clear_wasm_buf();
+        0
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn riffet_prose_wasm_stream_new(flags: u32) -> u32 {
     catch_unwind(|| stream::stream_new(flags) as u32).unwrap_or(0)

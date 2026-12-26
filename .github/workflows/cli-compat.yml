@@ -88,9 +88,10 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: tmux
+      - name: Native terminal host and process library
         run: |
-          if [ "$RUNNER_OS" = Linux ]; then sudo apt-get update && sudo apt-get install -y tmux; else brew install tmux; fi
+          pnpm build:process
+          pnpm build:mux -- --require
       - name: Candidate
         id: candidate
         env:

@@ -142,7 +142,8 @@ pnpm perf:android:profiles                                                # 真�
 - `seed` 写的是 Claude Code 的转录文件，服务端以 `CLAUDE_CONFIG_DIR=<目录>/claude RIFFET_ENV_KEEP=CLAUDE_CONFIG_DIR` 启动，`--no-auth`，不碰正式服务。不调用任何 Agent。往某个转录文件追加行，服务端会实时读到，可以模拟进行中的会话。
 - 数据用真实规模：会话列表上千条（`--sessions`），至少两个会话在运行。
 - 每个场景量两遍：没有无障碍服务，和开着一个无障碍服务（如系统的「无障碍菜单」，用户手机上常见的是 GKD 这类自动化工具）。开着时 Compose 每次变化都重算语义树，输入时约占主线程四分之一。
-- `startup` 只记录 `am start -W` 返回成功且为 COLD 的 TotalTime，任一轮无效时整组失败。中位数取中间值，偶数个取中间两值的平均，p95 取从小到大第 ⌈0.95 × 样本数⌉ 个值。启动前固定配对、缓存和编译状态，另测可操作时间。
+- `startup` 只记录 `am start -W` 返回成功且为 COLD 的 TotalTime，任一轮无效时整组失败。冷启动逐轮核对 400 ms 预算。另按每次启动前的日志标记匹配同一 Activity 的 Fully drawn 耗时，缺少记录时留空。
+- 中位数取中间值，偶数个取中间两值的平均，p95 取从小到大第 ⌈0.95 × 样本数⌉ 个值。启动前固定配对、缓存和编译状态，另测可操作时间。
 - `resume` 每轮要求 `am start -W` 成功、LaunchState 为 HOT、TotalTime 为正整数，且包进程 PID 与开始时相同。任一轮无效时整组失败。JSON 的 `hotResumeMs` 是逐轮系统耗时，统计口径同 `startup`。检查草稿、阅读位置和最新消息时，另录屏幕与流的进度。
 - `frames` 读 `dumpsys gfxinfo` 最后 120 帧，报整帧和主线程两列。交互场景没有帧时重测。用 `frames report 场景 --stdin --json` 回放原始 framestats。无完整帧时退出码为 2。存在未完成帧或缺少有效截止时间时超时率为 null，单列有效帧分母。带 [HWUI SkippedFrame 位](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/libs/hwui/FrameInfo.h#81) 的记录计入 `incomplete`，其中的 `skipped` 单列。它们可能保留以前的完成时间。其他非零标记照常统计。长场景拆开量，或在 Android 12 及以上另行采集 [Perfetto FrameTimeline](android/measurement.md#2-用一条真实路径校准)。
 - `profile` 用 simpleperf 的 `cpu-clock`（模拟器没有硬件计数器），按包含时间列出 App 的帧。看到某个函数占比高，再用 `simpleperf report --symbols '<名字>' -g callee` 看调用方。

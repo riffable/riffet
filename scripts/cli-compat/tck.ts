@@ -54,7 +54,7 @@ import {
   type ProbeServer,
 } from '../probe-sync-e2e-lib.js';
 import type { BackendCompatSpec } from './backends/adapters.js';
-import { collectObservedRawVocabulary, type VocabularySnapshot } from './drift.js';
+import { captureMockFailure, collectObservedRawVocabulary, scenarioFailureCapture, type ScenarioTrace, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
 import { currentTurnToolResults, dshPromptText, grokAuxiliaryKind, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
 import {
@@ -109,7 +109,7 @@ export interface TckScenarioRequirements {
   prevBin?: boolean;
   /** Scenario only runs when `--live` is enabled. */
   liveOnly?: boolean;
-  /** Scenario needs persistent (non-tmp) stateDir so tmux survives `app.close()`. */
+  /** Scenario needs persistent (non-tmp) stateDir so riffet-mux survives `app.close()`. */
   persistentStateDir?: boolean;
 }
 
@@ -171,6 +171,7 @@ export interface TckContext {
   readonly bin?: string;
   readonly prevBin?: string;
   readonly trackedSessions: Set<string>;
+  captureFailure?: ReturnType<typeof scenarioFailureCapture>;
   readonly trackedRuns: Set<string>;
   readonly liveStreams: Map<string, LaneStream>;
   /** Boots a fresh in-process Riffet server over the same `sandbox.stateDir` (for restart scenarios). */
@@ -219,6 +220,7 @@ export interface ScenarioExecutionResult {
   verdict: ScenarioVerdict;
   durationMs: number;
   checks: Check[];
+  trace?: ScenarioTrace;
 }
 
 export interface TckSuiteOptions {
@@ -229,6 +231,7 @@ export interface TckSuiteOptions {
   model?: string;
   live?: boolean;
   keep?: boolean;
+  exportDriftDir?: string;
   timeoutSeconds?: number;
   /** Cursor only: whether the mock server asks the CLI to run backend-driven hooks (`server`) or never does (`none`, a gateway). */
   cursorHooks?: 'server' | 'none';
@@ -603,7 +606,7 @@ function observeTerminalInteraction(terminal: TerminalService, matches: Terminal
   };
 }
 
-const longPasteSurfaces = {
+const tckSurfaces = {
   claude: CLAUDE_SURFACE_PROFILE,
   cursor: CURSOR_SURFACE_PROFILE,
   antigravity: ANTIGRAVITY_SURFACE_PROFILE,
@@ -776,7 +779,7 @@ function pasteDraftDetail(frame: Awaited<ReturnType<TerminalService['surfaceFram
 
 async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly PasteCase[], uploadId?: string): Promise<Check[]> {
   const { store, terminal, nativeBackends } = ctx.server.services;
-  const profile = longPasteSurfaces[ctx.spec.id as keyof typeof longPasteSurfaces];
+  const profile = tckSurfaces[ctx.spec.id as keyof typeof tckSurfaces];
   const { cols, rows } = size;
   const checks: Check[] = [];
   const { session } = await ctx.createSession({ title: `TCK paste ${cols}x${rows} ${cases[0]!.shape}`,
@@ -927,12 +930,14 @@ async function pasteChecks(ctx: TckContext, size: PasteSize, cases: readonly Pas
         ...comparePaste(expectedPaste(ctx.spec, text, Boolean(observation.beforeEnter?.chip)), first && auditedPaste(ctx, ctx.spec.id === 'dsh' ? dshPromptText(first, image) : first.lastUserText, image ? uploadId : undefined)) });
       if (image) checks.push({ name: `${prefix} mock image payload`, ok: requests.some(req => req.hasImage), detail: { requests: requests.length } });
       checks.push({ name: `${prefix} composer empty`, ok: profile ? isEmptyPasteDraft(draft) : terminalId ? Boolean(grokDraft && idleGrokScreen(grokDraft)) : true, detail: draft ?? grokDraft });
+      if (ctx.captureFailure && checks.some(check => !check.ok)) await ctx.captureFailure(session.id);
       if (run?.native?.delivery === 'uncertain' || (run && !TERMINAL_RUN_STATES.has(run.state))) {
         remaining = cases.slice(cases.findIndex(item => item.shape === shape) + 1);
         break;
       }
     }
   } catch (error) {
+    await ctx.captureFailure?.(session.id);
     if (setup) throw error;
     for (const { shape } of cases) checks.push({ name: `${shape}/${cols}x${rows} setup`, ok: false,
       detail: { code: isRecord(error) ? error.code : undefined } });
@@ -1319,7 +1324,7 @@ export const TCK_SCENARIOS: readonly TckScenarioDefinition[] = [
     title: 'Paste across wrap and fold boundaries at 80/101 columns and 24/40 rows',
     requires: { mockLlm: true, mockLlmOnly: true },
     async run(ctx) {
-      if (!Object.hasOwn(longPasteSurfaces, ctx.spec.id)) {
+      if (!Object.hasOwn(tckSurfaces, ctx.spec.id)) {
         return { ok: true, status: 'not-applicable', note: 'No structured composer boundary profile for this backend', checks: [] };
       }
       const batches = [80, 101].flatMap(cols => [24, 40].map(rows => {
@@ -4293,6 +4298,16 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
         prevBin: options.prevBin,
       });
 
+      const outDir = options.exportDriftDir;
+      if (outDir && !live && Object.hasOwn(tckSurfaces, spec.id)) {
+        ctx.captureFailure = scenarioFailureCapture(ctx.trackedSessions, async id => {
+          const { store, terminal } = ctx.server.services;
+          const session = store.getSession(id);
+          if (!session.terminalId || session.archivedAt) return { status: 'no-frame' };
+          return captureMockFailure(terminal, session.terminalId, tckSurfaces[spec.id as keyof typeof tckSurfaces],
+            { outDir, backendId: spec.id, version: cliVersion, scenario: scenario.id, redactTerms: [sandbox.root] });
+        });
+      }
       let output: ScenarioRunOutput;
       try {
         output = await scenario.run(ctx);
@@ -4335,6 +4350,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
         durationMs: Date.now() - t0,
         checks: allChecks,
       };
+      if (verdict.status === 'fail' && ctx.captureFailure) entry.trace = await ctx.captureFailure();
       results.push(entry);
       options.onScenarioDone?.(entry);
     }

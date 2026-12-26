@@ -24,6 +24,7 @@ export interface SessionRuntimePoolOptions {
 interface PoolEntry {
   readonly sessionId: string;
   readonly sync: SessionSync;
+  readonly unsubscribe: () => void;
   refCount: number;
   idleTimer: ReturnType<typeof setTimeout> | undefined;
 }
@@ -75,8 +76,7 @@ export class SessionRuntimePool {
   acquire(sessionId: string): PooledSessionHandle {
     let entry = this.entries.get(sessionId);
     if (entry && entry.sync.main.connection === 'closed') {
-      this.clearIdleTimer(entry);
-      this.entries.delete(sessionId);
+      this.drop(sessionId);
       entry = undefined;
     }
 
@@ -96,7 +96,17 @@ export class SessionRuntimePool {
         cache: this.options.cache,
         visibility: this.options.visibility,
       });
-      entry = { sessionId, sync, refCount: 1, idleTimer: undefined };
+      let bytes = sync.windowBytes;
+      const unsubscribe = sync.store.subscribe(() => {
+        const previousBytes = bytes;
+        bytes = sync.windowBytes;
+        if (bytes <= previousBytes || this.totalBytes <= this.maxBytes) return;
+        // A growing idle runtime can itself be evicted. Let its frame handler finish first.
+        queueMicrotask(() => {
+          if (this.entries.get(sessionId)?.sync === sync) this.enforceCapacity();
+        });
+      });
+      entry = { sessionId, sync, unsubscribe, refCount: 1, idleTimer: undefined };
       this.entries.set(sessionId, entry);
       warm = false;
       this.enforceLiveStreamCap();
@@ -138,6 +148,7 @@ export class SessionRuntimePool {
     if (!entry) return;
     this.clearIdleTimer(entry);
     this.entries.delete(sessionId);
+    entry.unsubscribe();
     entry.sync.close();
   }
 
@@ -145,19 +156,13 @@ export class SessionRuntimePool {
   trimInactive(): void {
     for (const [sessionId, entry] of [...this.entries]) {
       if (entry.refCount > 0) continue;
-      this.clearIdleTimer(entry);
-      this.entries.delete(sessionId);
-      entry.sync.close();
+      this.drop(sessionId);
     }
   }
 
   /** Closes and removes every runtime in the pool (e.g. on sign-out). */
   clear(): void {
-    for (const entry of this.entries.values()) {
-      this.clearIdleTimer(entry);
-      entry.sync.close();
-    }
-    this.entries.clear();
+    for (const sessionId of this.entries.keys()) this.drop(sessionId);
   }
 
   private touch(entry: PoolEntry): void {
@@ -190,10 +195,8 @@ export class SessionRuntimePool {
     for (const [sessionId, entry] of [...this.entries]) {
       if (this.entries.size <= this.maxEntries && bytes <= this.maxBytes) break;
       if (entry.refCount > 0) continue;
-      this.clearIdleTimer(entry);
       bytes -= entry.sync.windowBytes;
-      this.entries.delete(sessionId);
-      entry.sync.close();
+      this.drop(sessionId);
     }
   }
 }

@@ -37,7 +37,7 @@ const flag = (name, fallback) => {
   const value = argv[at + 1];
   return value === undefined || value.startsWith('--') ? true : value;
 };
-const booleanFlags = new Set(['--mobile', '--profile', '--alloc', '--minify', '--trace']);
+const booleanFlags = new Set(['--mobile', '--profile', '--alloc', '--minify', '--trace', '--check']);
 const positional = argv.filter((value, index) => !value.startsWith('--') && !(index > 0 && argv[index - 1].startsWith('--') && !booleanFlags.has(argv[index - 1])));
 const [command, ...names] = positional;
 
@@ -81,7 +81,15 @@ async function connect(cdp) {
 const PROBE = `(() => {
   if (window !== top || window.__perf) return;
   const perf = window.__perf = { loaf: [], events: [], shifts: 0, shiftSources: [], frames: [], recording: true };
-  const observe = (type, options, each) => { try { new PerformanceObserver(list => list.getEntries().forEach(each)).observe({ type, ...options }); } catch {} };
+  const observers = new Map();
+  const observe = (type, options, each) => {
+    try {
+      if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
+      const observer = new PerformanceObserver(list => list.getEntries().forEach(each));
+      observer.observe({ type, ...options });
+      observers.set(type, { observer, each });
+    } catch {}
+  };
   observe('long-animation-frame', { buffered: true }, entry => perf.recording && perf.loaf.push({
     duration: entry.duration, blocking: entry.blockingDuration, render: entry.renderStart ? entry.startTime + entry.duration - entry.renderStart : 0,
     style: entry.styleAndLayoutStart ? entry.startTime + entry.duration - entry.styleAndLayoutStart : 0,
@@ -96,12 +104,16 @@ const PROBE = `(() => {
   let last = 0;
   let raf = 0;
   const tick = now => { if (last) perf.frames.push(now - last); last = now; raf = requestAnimationFrame(tick); };
+  const keydowns = () => performance.eventCounts?.get('keydown') ?? 0;
+  let initialKeys = 0;
   perf.start = (countFrames = true) => {
+    initialKeys = keydowns();
+    for (const { observer } of observers.values()) observer.takeRecords();
     perf.loaf = []; perf.events = []; perf.shifts = 0; perf.shiftSources = []; perf.frames = []; perf.recording = true;
     cancelAnimationFrame(raf); last = 0;
     if (countFrames) raf = requestAnimationFrame(tick);
   };
-  perf.stop = () => { cancelAnimationFrame(raf); perf.recording = false; return { loaf: perf.loaf, events: perf.events, shifts: perf.shifts, shiftSources: perf.shiftSources.sort((a, b) => b.value - a.value).slice(0, 3), frames: perf.frames, elements: document.getElementsByTagName('*').length }; };
+  perf.stop = () => { cancelAnimationFrame(raf); for (const { observer, each } of observers.values()) observer.takeRecords().forEach(each); perf.recording = false; return { keydowns: keydowns() - initialKeys, observed: [...observers.keys()], loaf: perf.loaf, events: perf.events, shifts: perf.shifts, shiftSources: perf.shiftSources.sort((a, b) => b.value - a.value).slice(0, 3), frames: perf.frames, elements: document.getElementsByTagName('*').length }; };
   perf.start();
 })()`;
 
@@ -126,8 +138,8 @@ async function browser({ cdp, url, mobile, cpu }) {
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
   }
   await send('Emulation.setCPUThrottlingRate', { rate: Number(cpu ?? 1) });
-  const evaluate = async (expression, { awaitPromise = true } = {}) => {
-    const result = await send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
+  const evaluate = async (expression, { awaitPromise = true, userGesture = false } = {}) => {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise, userGesture, returnByValue: true });
     if (result.exceptionDetails) throw new Error(`${expression.slice(0, 120)}: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`);
     return result.result.value;
   };
@@ -316,7 +328,27 @@ function printMemory({ before, after, storage }) {
 
 const quantile = (values, q) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0; };
 
-async function measure(page, label, action, { profile, alloc, trace, settle = 600, fresh = false, countFrames = true } = {}) {
+const CHECK_METRICS = new Map([
+  ['streaming', 'long-animation-frame'], ['streamingLong', 'long-animation-frame'],
+  ['composer', 'event'], ['palette', 'event'],
+]);
+
+function checkMeasurement(metric, result) {
+  if (!result.observed.includes(metric)) throw new Error(`no ${metric} observer`);
+  if (metric === 'long-animation-frame') {
+    if (!result.frames.length) throw new Error('no animation frame samples');
+    if (result.loaf.length) throw new Error(`${result.loaf.length} long animation frames (budget: 0)`);
+  } else {
+    // Fast key events below Event Timing's reporting threshold still increment eventCounts.
+    if (!(result.keydowns > 0) || result.events.some(event => !Number.isFinite(event.duration))) {
+      throw new Error('no valid keyboard timing');
+    }
+    const worst = Math.max(0, ...result.events.map(event => event.duration));
+    if (worst > 100) throw new Error(`slowest input ${worst} ms (budget: 100 ms)`);
+  }
+}
+
+async function measure(page, label, action, { profile, alloc, trace, check, settle = 600, fresh = false, countFrames = true } = {}) {
   // A navigation measures from the new document's start, which records on its own.
   if (!fresh) await page.evaluate(`window.__perf.start(${countFrames})`);
   const traceRun = trace ? await startTrace(page) : undefined;
@@ -376,6 +408,13 @@ async function measure(page, label, action, { profile, alloc, trace, settle = 60
   if (result.shifts > 0.1) for (const shift of result.shiftSources) console.log(`    shift ${shift.value.toFixed(3)}: ${shift.sources.map(s => `${s.node} dy ${s.dy} dh ${s.dh}`).join(' | ')}`);
   if (allocations) console.log(allocators(allocations).map(row => `    ${row}`).join('\n'));
   if (cpu) console.log(hottest(cpu).map(row => `    ${row}`).join('\n'));
+  if (check) {
+    try { checkMeasurement(check, result); }
+    catch (error) {
+      console.error(`    FAIL ${label}: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
   return { label, elapsed, frames, loaf, events: result.events };
 }
 
@@ -509,7 +548,18 @@ const SCENARIOS = {
     await page.key('Escape');
     await measure(page, 'type / slash', async () => { await page.evaluate(`(() => { const t = document.querySelector('textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`); await page.type('/', 0); await page.sleep(200); await page.type('mod', 60); }, opts);
     await page.key('Escape');
-    await measure(page, 'paste 200 KB text', () => page.evaluate(`(() => { const t = document.querySelector('textarea'); t.focus(); const data = new DataTransfer(); data.setData('text/plain', 'log line 0123456789 abcdefghij\\n'.repeat(6500)); t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`), opts);
+    if (opts.check) {
+      // Event Timing needs trusted input. Dispatch a real paste command with the same payload.
+      await page.evaluate(`document.querySelector('textarea').focus(); navigator.clipboard.writeText('log line 0123456789 abcdefghij\\n'.repeat(6500))`, { userGesture: true });
+      await measure(page, 'paste 200 KB text', async () => {
+        const before = await page.evaluate("document.querySelector('textarea').value.length");
+        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, commands: ['Paste'] });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV' });
+        await page.waitFor(`document.querySelector('textarea').value.length > ${before}`);
+      }, opts);
+    } else {
+      await measure(page, 'paste 200 KB text', () => page.evaluate(`(() => { const t = document.querySelector('textarea'); t.focus(); const data = new DataTransfer(); data.setData('text/plain', 'log line 0123456789 abcdefghij\\n'.repeat(6500)); t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`), opts);
+    }
   },
   async switching(page, opts) {
     await page.goto('/');
@@ -570,13 +620,30 @@ const SCENARIOS = {
   async palette(page, opts) {
     await page.goto('/');
     await page.sleep(1500);
-    await measure(page, 'open command palette', () => page.key('p', 'KeyP', 4 | 8), opts);
-    await measure(page, 'palette type query', () => page.type('Fix flaky', 40), opts);
-    await measure(page, 'palette arrow to the end', async () => { await page.key('Backspace'); for (let i = 0; i < 9; i++) await page.key('Backspace'); await page.key('ArrowUp'); await page.key('ArrowUp'); }, opts);
+    const apple = await page.evaluate('/Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)');
+    const mod = apple ? 4 : 2;
+    const verifyInput = async (list, value) => {
+      if (!opts.check) return;
+      await page.waitFor(`document.activeElement?.getAttribute('aria-controls') === ${JSON.stringify(list)} && document.activeElement.value === ${JSON.stringify(value)}`);
+    };
+    const query = 'Fix flaky';
+    await measure(page, 'open command palette', () => page.key('p', 'KeyP', mod | 8), opts);
+    await verifyInput('command-palette-list', '');
+    await measure(page, 'palette type query', () => page.type(query, 40), opts);
+    await verifyInput('command-palette-list', query);
+    await measure(page, 'palette arrow to the end', async () => {
+      // Backspace on an already empty command query switches to session search.
+      for (let i = 0; i < query.length; i++) await page.key('Backspace');
+      await page.key('ArrowUp');
+      await page.key('ArrowUp');
+    }, opts);
+    await verifyInput('command-palette-list', '');
     await page.key('Escape');
     await page.sleep(400);
-    await measure(page, 'open search (⌘K)', () => page.key('k', 'KeyK', 4), opts);
+    await measure(page, 'open search', () => page.key('k', 'KeyK', mod), opts);
+    await verifyInput('session-search-results', '');
     await measure(page, 'search type title', () => page.type('Fix', 60), opts);
+    await verifyInput('session-search-results', 'Fix');
     await page.key('Escape');
   },
   async settings(page, opts) {
@@ -602,7 +669,7 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '进行中');
     await page.goto(`/c/${id}`);
     await page.sleep(2000);
-    await measure(page, 'session receiving 16 turns', () => appendTurns(live, 16, 400), { ...opts, settle: 2500 });
+    await measure(page, 'session receiving 16 turns', () => streamForMeasurement(page, live, 16, opts.check), { ...opts, settle: 2500 });
   },
   async streamingLong(page, opts) {
     // A long session receiving turns: tops the 「进行中」 transcript up to --turns, then streams --stream more.
@@ -616,7 +683,7 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '进行中');
     await page.goto(`/c/${id}`);
     await page.sleep(6000);
-    await measure(page, `${have()} turns receiving ${streamed}`, () => appendTurns(live, streamed, 400), { ...opts, settle: 2500 });
+    await measure(page, `${have()} turns receiving ${streamed}`, () => streamForMeasurement(page, live, streamed, opts.check), { ...opts, settle: 2500 });
   },
   async offline(page, opts) {
     const id = await sessionByTitle(page, '转录渲染（超长）');
@@ -781,6 +848,17 @@ async function withJumps(page, label, action, opts) {
   console.log(`    visible jumps of the reading row: ${sizes.length}${sizes.length ? ` (${sizes.slice(0, 12).join(', ')} px)` : ''}`);
 }
 
+async function streamForMeasurement(page, live, turns, check) {
+  if (!check) return appendTurns(live, turns, 400);
+  if (!Number.isSafeInteger(turns) || turns < 1) throw new Error('expected a positive number of streamed turns');
+  const rowKeys = await page.evaluate(`[...document.querySelectorAll('main [data-row-key]')].map(row => row.dataset.rowKey)`);
+  if (!rowKeys.length) throw new Error('transcript has no rendered rows before streaming');
+  await appendTurns(live, turns, 400);
+  const prompt = JSON.stringify(`第 ${turns} 轮：检查一下性能并给出修改。`);
+  await page.waitFor(`[...document.querySelectorAll('main [data-row-key]')].some(row =>
+    !${JSON.stringify(rowKeys)}.includes(row.dataset.rowKey) && row.textContent.includes(${prompt}))`);
+}
+
 async function markTranscript(page) {
   await page.evaluate(`(() => {
     const candidates = [...document.querySelectorAll('main *')].filter(e => e.scrollHeight > e.clientHeight + 400 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
@@ -839,16 +917,18 @@ if (command === 'build' || command === 'preview') {
   console.log(Object.keys(SCENARIOS).join('\n'));
 } else if (command === 'run') {
   const opts = { profile: !!flag('profile', false), alloc: !!flag('alloc', false), trace: !!flag('trace', false) };
+  const check = argv.includes('--check');
+  if (check && names.some(name => !CHECK_METRICS.has(name))) throw new Error('--check supports only streaming, streamingLong, composer, and palette');
   const page = await browser({ cdp: flag('cdp', 'http://127.0.0.1:9577'), url: flag('url', 'http://127.0.0.1:5273'), mobile: !!flag('mobile', false), cpu: flag('cpu', 1) });
   try {
     await page.goto('/');
     await page.sleep(1000);
     // Terminal activity needs an external producer. A run of the built-in scenarios has none.
-    const selected = names.length ? names : Object.keys(SCENARIOS).filter(name => name !== 'terminalActivity');
+    const selected = names.length ? names : check ? [...CHECK_METRICS.keys()] : Object.keys(SCENARIOS).filter(name => name !== 'terminalActivity');
     for (const name of selected) {
       try {
         if (!Object.hasOwn(SCENARIOS, name)) throw new Error('unknown scenario');
-        await SCENARIOS[name](page, opts);
+        await SCENARIOS[name](page, { ...opts, check: check ? CHECK_METRICS.get(name) : undefined });
       } catch (error) {
         console.error(`${name}: ${error.message}`);
         process.exitCode = 1;
@@ -858,6 +938,6 @@ if (command === 'build' || command === 'preview') {
     page.close();
   }
 } else {
-  console.error('usage: web-perf.mjs seed <dir> | build <dir> | preview <dir> | stream <dir> | run [scenario ...] [--mobile] [--cpu N] [--profile] [--alloc] [--trace] | list');
+  console.error('usage: web-perf.mjs seed <dir> | build <dir> | preview <dir> | stream <dir> | run [scenario ...] [--mobile] [--cpu N] [--profile] [--alloc] [--trace] [--check] | list');
   process.exit(2);
 }

@@ -235,10 +235,6 @@ msgstr "先用 /plan off 退出计划模式，再用 /{name} resume 开始执行
 msgid "全词匹配"
 msgstr "全词匹配"
 
-#: src/app/terminal/TerminalSearchBar.tsx
-msgid "共 {serverCount} 个"
-msgstr "共 {serverCount} 个"
-
 #: src/app/terminal/ConversationQueries.tsx
 msgid "关闭"
 msgstr "关闭"
@@ -378,6 +374,10 @@ msgstr "命令目录未完整加载"
 #: src/app/terminal/TerminalView.tsx
 msgid "回到实时"
 msgstr "回到实时"
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "回看记录不可用"
+msgstr "回看记录不可用"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "回车"

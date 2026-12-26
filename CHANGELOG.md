@@ -27,6 +27,11 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- In long streaming Web replies, the renderer reuses paragraphs that have already settled when new text arrives.
+- An Agent review that controls a workflow branch or a retry can only pass after the reviewer has read each complete, current worktree delivery.
+- Agents can tie a terminal action to the screen they read. If the selection or terminal changes before the first write, the action stops.
+- On new terminals, a slow viewer can catch up without resetting other viewers. Web search can show matching lines outside the local scrollback.
+- Web conversations now release idle sessions when incoming messages push cached history over its memory budget.
 - Android and iPhone can now open responsive plugin pages that use workbench controls, including model pickers and progress indicators.
 - On phones, plugins open their main view first, with settings under the puzzle icon at the top right. Android shows selected team members and iPhone keeps edits when saving fails. Web opens the selected bot, Mac offers download cancellation, and device rule totals distinguish missing readings from zero.
 - On Android, hold-to-talk centers the waveform, keeps the timer on the right and shows the latest words during long recordings. If the recognizer restarts, you can keep the text or retry without restarting the app.

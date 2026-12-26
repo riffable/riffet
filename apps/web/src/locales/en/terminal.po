@@ -235,10 +235,6 @@ msgstr "Exit Plan mode with /plan off, then run /{name} resume to start."
 msgid "全词匹配"
 msgstr "Whole word"
 
-#: src/app/terminal/TerminalSearchBar.tsx
-msgid "共 {serverCount} 个"
-msgstr "{serverCount} total"
-
 #: src/app/terminal/ConversationQueries.tsx
 msgid "关闭"
 msgstr "Close"
@@ -378,6 +374,10 @@ msgstr "Some commands could not be loaded"
 #: src/app/terminal/TerminalView.tsx
 msgid "回到实时"
 msgstr "Back to live"
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "回看记录不可用"
+msgstr "Scrollback unavailable"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "回车"

@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { SurfaceTraceEvent, SurfaceTraceHeader } from '@riffet/plugin-api/kit';
+import { basename, join, resolve } from 'node:path';
+import { replaySurfaceFrames, replaySurfaceTrace, type SurfaceTraceEvent, type SurfaceTraceHeader, type TuiSurfaceProfile } from '@riffet/plugin-api/kit';
 import { compareVersions, parseVersion } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { REPO_ROOT } from './manifest.js';
 import {
   captureTerminalFailureTrace,
+  replayTraceWithMux,
   writeRedactedSurfaceTrace,
   type CapturedFailureTrace,
   type FailureTraceTerminal,
@@ -638,4 +639,51 @@ export async function exportSurfaceFailureTrace(
     ...(options.redactTerms ? { redactTerms: options.redactTerms } : {}),
   });
   return { ...written, header, frameCaptured: false };
+}
+
+export interface ScenarioTrace {
+  file?: string;
+  status: 'no-frame' | 'password' | 'capture-error' | 'truncated' | 'replay-error' | 'matched' | 'mismatch';
+}
+
+type FailureTraceMeta = Pick<ExportSurfaceFailureTraceOptions, 'outDir' | 'backendId' | 'version' | 'scenario' | 'redactTerms'>;
+
+/** A scenario owns one recording. Reserve it before awaiting I/O, including across parallel paste batches. */
+export function scenarioFailureCapture(
+  trackedSessions: ReadonlySet<string>,
+  captureSession: (id: string) => Promise<ScenarioTrace>,
+) {
+  let first: Promise<ScenarioTrace> | undefined;
+  async function capture(sessionId?: string): Promise<ScenarioTrace> {
+    if (!sessionId && trackedSessions.size === 1) sessionId = trackedSessions.values().next().value;
+    if (!sessionId || !trackedSessions.has(sessionId)) return { status: 'no-frame' };
+    return captureSession(sessionId);
+  }
+  // Capture errors must not replace the failure being diagnosed.
+  return (sessionId?: string) => first ??= capture(sessionId).catch((): ScenarioTrace => ({ status: 'capture-error' }));
+}
+
+/** Capture and check the very same frame before the mock scenario's sandbox is torn down. */
+export async function captureMockFailure(
+  terminal: FailureTraceTerminal,
+  terminalId: string,
+  profile: TuiSurfaceProfile,
+  meta: FailureTraceMeta,
+): Promise<ScenarioTrace> {
+  const frame = await terminal.surfaceFrame(terminalId, { fresh: true });
+  if (!frame) return { status: 'no-frame' };
+  if (frame.passwordInput) return { status: 'password' };
+  const { keyboard, foreground, background, draft, reason } = replaySurfaceFrames([frame], profile)[0]!.reading;
+  const saved = await exportSurfaceFailureTrace({
+    ...meta, terminalId, terminal: { surfaceFrame: async () => frame },
+    decisions: [{ action: 'failure-snapshot', keyboard, foreground, background, draft, reason: reason ?? null }],
+  });
+  const file = basename(saved.filePath);
+  if (saved.truncated) return { file, status: 'truncated' };
+  try {
+    const replay = replaySurfaceTrace(readFileSync(saved.filePath, 'utf8'), replayTraceWithMux(saved.filePath), profile);
+    return { file, status: replay.allMatched ? 'matched' : 'mismatch' };
+  } catch {
+    return { file, status: 'replay-error' };
+  }
 }

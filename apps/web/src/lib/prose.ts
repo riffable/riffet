@@ -14,6 +14,7 @@ import {
   decodeHighlightLines,
   decodeMathScene,
   decodeProseDocument,
+  decodeProseStreamDelta,
   syntaxRoleName,
   type CalloutTone,
   type DisplayBlock,
@@ -102,6 +103,7 @@ interface ProseWasmExports {
   riffet_prose_wasm_parse(ptr: number, len: number, flags: number): number;
   riffet_prose_wasm_stream_new(flags: number): number;
   riffet_prose_wasm_stream_update(handle: number, ptr: number, len: number, isStreaming: number): number;
+  riffet_prose_wasm_stream_delta?(handle: number, ptr: number, len: number, isStreaming: number): number;
   riffet_prose_wasm_stream_free(handle: number): void;
   riffet_prose_wasm_highlight(langPtr: number, langLen: number, codePtr: number, codeLen: number): number;
   riffet_prose_wasm_math_layout(texPtr: number, texLen: number, displayMode: number): number;
@@ -291,15 +293,18 @@ export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): Pros
   let previousDoc: ProseDocument | null = null;
   return {
     update(text: string, streaming: boolean): ProseDocument | null {
-      const current = wasmInstance;
-      if (disposed || !current) return null;
+      if (disposed) return null;
+      const current = wasm;
       try {
-        const bytes = withUtf8(current, text, (ptr, len) => {
-          const n = current.riffet_prose_wasm_stream_update(handle, ptr, len, streaming ? 1 : 0);
-          return copyResult(current, n);
-        });
-        if (!bytes || bytes.byteLength === 0) return null;
-        const doc = decodeProseDocument(bytes, previousDoc);
+        const previous = previousDoc;
+        // If the call or decode fails, only a full frame can re-establish the base.
+        previousDoc = null;
+        const delta = previous && current.riffet_prose_wasm_stream_delta;
+        const update = delta || current.riffet_prose_wasm_stream_update;
+        const bytes = withUtf8(current, text, (ptr, len) =>
+          copyResult(current, update(handle, ptr, len, streaming ? 1 : 0)));
+        if (!bytes) return null;
+        const doc = delta && previous ? decodeProseStreamDelta(bytes, previous) : decodeProseDocument(bytes, previous);
         previousDoc = doc;
         return doc;
       } catch {
@@ -310,13 +315,10 @@ export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): Pros
       if (disposed) return;
       disposed = true;
       previousDoc = null;
-      const current = wasmInstance;
-      if (current) {
-        try {
-          current.riffet_prose_wasm_stream_free(handle);
-        } catch {
-          // Ignore teardown errors.
-        }
+      try {
+        wasm.riffet_prose_wasm_stream_free(handle);
+      } catch {
+        // Ignore teardown errors.
       }
     },
   };

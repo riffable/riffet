@@ -13,7 +13,7 @@ import type { NativeSessionRequest } from '../native/session-input.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import { WorkflowBoard } from './collaboration.js';
-import { needsVerdict, stepPrompt, verdictOf } from './context.js';
+import { conditionError, needsVerdict, reviewBlocker, stepPrompt, verdictOf } from './context.js';
 import { WorkflowEngine } from './engine.js';
 import { WorkflowDeliveries, upstreamDeliveries, type WorkflowDeliveryGit } from './deliveries.js';
 import { current, dependencies, writing } from './plan.js';
@@ -268,6 +268,8 @@ export class WorkflowService {
       const { verdict, summary } = parseInput(reportSchema, args, 'INVALID_INPUT');
       const attempt = [...current(run).values()].find(a => a.sessionId === session.id && a.status === 'running');
       if (!attempt) throw new AppError('AGENT_NOT_ALLOWED', 'No active workflow attempt', 403);
+      const blocked = verdict === 'pass' && reviewBlocker(run, parent, attempt);
+      if (blocked) throw new AppError('INVALID_INPUT', blocked);
       const next = this.engine.report(run.id, attempt.id, verdict, summary);
       this.changed(next);
       return { recorded: true, verdict };
@@ -415,8 +417,11 @@ export class WorkflowService {
     const guard = () => {
       if (this.closed) throw invalid('The service is closing');
       const latest = this.engine.get(run.id);
-      const active = current(latest).get(step.id);
+      const attempts = current(latest);
+      const active = attempts.get(step.id);
       if (latest.status !== 'running' || active?.id !== a.id || active.status !== 'running') throw invalid('This attempt is no longer active');
+      const blocked = step.when && conditionError(latest, attempts.get(step.when.stepId));
+      if (blocked) throw invalid(blocked);
       if (writing(step) && store.listActiveRuns().some(r => r.sessionId !== a.sessionId && r.commandId.startsWith('workflow-')
         && store.getSession(r.sessionId).projectId === run.projectId && !this.isCurrentConsult(r))) {
         throw invalid('A previous workflow writer is still active in this project');
@@ -481,7 +486,8 @@ export class WorkflowService {
     if (!latestAttempt || latestAttempt.status !== 'running') return;
     const output = rawOutput.trim() ? rawOutput : (latestAttempt.reportedSummary ?? rawOutput);
     const verdict = latestAttempt.reportedVerdict ?? verdictOf(rawOutput);
-    const missing = status === 'completed' && (!output.trim() || (needsVerdict(run, step) && !verdict));
+    const reviewError = status === 'completed' && verdict === 'pass' ? reviewBlocker(latestRun, step, latestAttempt) : undefined;
+    const missing = status === 'completed' && (!output.trim() || (needsVerdict(latestRun, step) && !verdict));
     this.clearTimeoutTimer(a.id);
     let delivery: WorkflowAttempt['delivery'];
     let deliveryError: string | undefined;
@@ -496,8 +502,8 @@ export class WorkflowService {
       if (this.closed) return;
     }
     const settled = this.engine.settle(run.id, a.id, {
-      status: missing ? 'failed' : status, output, tokens: this.tokens(native.id), verdict,
-      error: missing ? 'Missing required workflow answer or verdict' : native.error,
+      status: missing || reviewError ? 'failed' : status, output, tokens: this.tokens(native.id), verdict: reviewError ? undefined : verdict,
+      error: reviewError ?? (missing ? 'Missing required workflow answer or verdict' : native.error),
       delivery, deliveryError,
     });
     this.changed(settled);

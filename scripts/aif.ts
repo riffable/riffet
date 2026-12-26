@@ -534,7 +534,7 @@ function verify(args: string[]) {
   for (const module of new Set(files.map((file) => moduleOf(modules, file)).filter((m): m is Module => !!m))) module.verify.forEach(add);
   for (const check of GLOBAL_CHECKS) if (files.some((file) => check.when.test(file))) add(check.run);
   for (const check of generatorChecks()) if (files.some((file) => check.watch.some((watch) => touches(file, watch)))) add(check.run);
-  for (const backend of deliveryBackends(files)) add(`pnpm -s cli:compat run ${backend} --installed-only --scenario ${DELIVERY_SCENARIOS}`);
+  for (const backend of deliveryBackends(files)) add(`pnpm run cli:compat run ${backend} --installed-only --scenario ${DELIVERY_SCENARIOS}`);
   const related = files.filter((file) => /\.(ts|tsx|mts)$/.test(file) && existsSync(join(root, file)) && !/^(apps\/(macos|mobile))\//.test(file));
   if (related.length) add(`npx vitest related --run --passWithNoTests ${related.map(shellQuote).join(' ')}`);
   const hits = coChangeHits(modules, files);

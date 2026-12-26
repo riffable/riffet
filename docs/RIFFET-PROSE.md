@@ -21,7 +21,7 @@ Riffet 四端（Web、macOS、iOS、Android）坚持「KMP 共享业务逻辑 + 
 | 层级 | 位置 | 职责 |
 |---|---|---|
 | **输入与协议边界** | Sync v3 / `TimelineRow` | 线协议继续传输紧凑原始 Markdown 字符串，**零协议破坏**，天然支持离线缓存、多服务器兼容与旧服务端回退 |
-| **Rust 核心底座** | `crates/riffet-prose/` | 8 步统一预处理、Streaming Syntax Repair、O(tail) 增量流式会话、扁平 `DisplayBlock[]`、双向 `PlainTextMap`、表格阻尼列宽、45+ 语言 14 角色高亮、词级 LCS Diff、离线矢量数学排版、12,000 字 4 级边界截断、跨块选区导出 |
+| **Rust 核心底座** | `crates/riffet-prose/` | 8 步统一预处理、Streaming Syntax Repair、增量流式会话、扁平 `DisplayBlock[]`、双向 `PlainTextMap`、表格阻尼列宽、45+ 语言 14 角色高亮、词级 LCS Diff、离线矢量数学排版、12,000 字 4 级边界截断、跨块选区导出 |
 | **二进制线协议** | `wire.rs` ↔ `wire.ts` / `ProseWireReader.swift` / `ProseWireReader.kt` | 一次 FFI/WASM/JNI 调用返回单块连续 Little-Endian 缓冲区（`RPRS`/`RPHL`/`RPMT`），零 JSON 解析开销、零细粒度对象桥接风暴 |
 | **服务端与渠道** | `apps/server/src/prose/`、`timeline/find.ts`、`marks.ts`、`previews/parse-document.ts`、`channel-feishu/markdown.ts` | 统一检索与 Marks 权威可见文本骨架、文档预览与飞书卡片富块降级、`riffet doctor` 新鲜度与 `buildHash` 校验 |
 | **四端薄原生 UI** | Web `ProseRenderer.tsx`/`ProseRichBlocks.tsx`、Apple `ProseRichViews.swift`/`ProseRichBlocks.swift`/`MathSceneView.swift`/`DocumentSelectionCoordinator.swift`、Android `ProseRichCompose.kt`/`ProseRichBlocks.kt` | 纯原生渲染、平台无障碍语义、动态主题色消费、视口切片、跨块选区与流式选区冻结 |
@@ -54,8 +54,12 @@ Riffet 四端（Web、macOS、iOS、Android）坚持「KMP 共享业务逻辑 + 
 - **词级 Diff（`src/diff.rs`）**：对统一 Diff 的相邻删除/新增行对执行有界 LCS 词级对比，产出 UTF-16 `word_spans` 驱动 `--diff-add-strong` / `--diff-del-strong`。
 - **离线矢量数学（`src/math_layout.rs`）**：纯 Rust 零外部依赖 LaTeX → 矢量 `MathScene`（`em` 坐标、`ascent`/`descent` 基线、`glyphs`/`rules`/`paths`），覆盖 334 项数学符号、26 种重音装饰、分数/二项式、高次根号、大型算子上下限、伸缩定界符与常见矩阵/`cases`/`aligned` 环境；遇到未知宏或冷门环境（如 `\tikz`）时置 `supported = false`，由原生端优雅回退至 Tier-2 `/math` 路由。
 
-### 3.4 O(tail) 增量流式会话（`src/stream.rs`）
-`StreamDoc` 在无全局引用/脚注定义变更且新文本扩展已定稿前缀时，仅对增量尾部执行定义哈希、边界探测与语法解析，复用全部已定稿前缀块（在 `RPRS` 头中写入 `settled_prefix_blocks`），句柄池上限由 `PROSE_BUDGET.streamHandlesMax = 64` 约束。
+### 3.4 增量流式会话（`src/stream.rs`）
+新文本沿用已定稿的源码前缀且没有全局引用或脚注定义时，`StreamDoc` 只重解析尾部。输入仍传全文，Rust 要核对前缀。返回完整文档时也会复制和编码定稿块。句柄池最多保留 64 个会话。
+
+Web 的 `createProseStreamWasm` 持有句柄和上次成功解码的文档，释放时一起清除。首帧、解码失败后的下一帧和旧版 WASM 使用完整导出。新 WASM 复用原解析流程，省略同一句柄上一帧已返回的定稿块、标题和可见正文。刚定稿的块会更新标记和摘要，仍传一次。
+
+`riffet_prose_wasm_stream_delta` 返回 RPRS v1 后缀及末尾三个小端 u32，依次为省略的块数、标题数和正文 UTF-16 长度。后缀沿用全局坐标，`settled_prefix_blocks` 计入省略的块。遇到前缀改写或新增全局定义时发完整内容，末尾三个数均为零。其他端继续使用完整 RPRS v1。
 
 ---
 
@@ -81,14 +85,20 @@ Riffet 四端（Web、macOS、iOS、Android）坚持「KMP 共享业务逻辑 + 
 | `riffet_prose.wasm` 体积 | **~560 KB** raw / **~228 KB** gzip | 低于 250 KB gzip 门禁（含 45+ 语言高亮与离线数学） |
 | `riffet-prose-linux-x64.node` 体积 | **1.1 MB** | 零外部运行时依赖，保留 `catch_unwind` 防护 |
 | `libriffet_prose.so`（Linux / Android `arm64-v8a` JNI） | **1.1 MB** / **1,007 KB** | 16 KB 页对齐，低于 3.5 MB 含离线数学门禁 |
-| 1,000 轮转录回放（1,400 B/轮） | 总计 **149.3 ms**，单轮 P50 **0.146 ms** / P99 **0.162 ms** | 含高亮、数学、Diff 与二进制编码 |
+| 同一份 1,400 B 样本独立解析 1,000 次 | 总计 **149.3 ms**，单轮 P50 **0.146 ms** / P99 **0.162 ms** | 含高亮、数学、Diff 与二进制编码 |
 | 50 KB 混合长文档冷解析 + 编码（297 块） | P50 **5.63 ms** / P99 **5.96 ms** | 含全量 14 角色高亮、词级 Diff 与数学布局 |
-| 50 KB 流式 64 B 尾部增量追加（复用 297/298 块） | Parse P50 **0.404 ms**（+全量线编码 0.793 ms） | 仅扫描并解析增量尾部 |
+| 50 KB 流式累积追加（复用 297/298 块） | Parse P50 **0.404 ms**（+全量线编码 0.793 ms） | 只重解析尾部，另有前缀校验、复制与编码开销 |
 | 14 角色语法高亮吞吐（115.8 KB / 3,601 行 Rust） | **2.55 ms**（**43.2 MB/s**） | 严格 UTF-8 字符边界与字节长度守恒 |
 | 离线矢量数学布局（12 类典型公式 × 20 轮） | **12/12** `supported`，P50 **0.006 ms** / P99 **0.017 ms** | 较离屏 WebView 截图快 2–3 个数量级 |
 | 病态输入与 O(N²) 防护 | 7 类 10k 嵌套 **0.16–2.82 ms**；`15k \[` **22 ms**；`20k *a` **3.5 ms** | 全部严格线性时间 |
 | 5,000 组确定性随机模糊测试 | **0 panic**（111.5 ms） | 覆盖全部语法与流式边界 |
 | Android R8 Benchmark 真机冷启动（Android 16 `arm64-v8a`） | **194 / 172 / 199 ms**（中位数 **194 ms**） | 低于 400 ms 预算，真机确认 `prose.native loaded` |
+
+### Web 流式返回量
+
+运行 `pnpm build:prose --wasm-only` 后执行 `node --import tsx crates/riffet-prose/examples/bench_stream.mjs`。两份句柄逐帧比较完整文档与增量重组结果，覆盖重复标题、中文、表情、代码块、全局引用、前缀改写和最终帧。
+
+每个前缀段落 62 个 ASCII 字符加两个换行。定稿块已返回一次后，在 `here` 后再追加 64 字节。前缀为 32、128、512、2,048 段时，完整导出依次返回 4,840、18,376、72,520、289,096 字节。增量导出均为 279 字节（含末尾 12 字节）。这是 WASM 返回量，未测绘制耗时。Web 仍需拼接数组和正文。
 
 ---
 
