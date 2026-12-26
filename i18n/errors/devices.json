@@ -2,6 +2,7 @@
   "DEVICE_CONTROL_DISABLED": { "zh": "这台设备未开启控制，请在该设备的 Riffet App 中允许控制", "en": "Control is off on this device; allow control in the Riffet app on it" },
   "DEVICE_REQUIRED": { "zh": "绑定了多台 Android 设备，请指定要控制的设备", "en": "Multiple Android devices are bound; specify which device to control" },
   "DEVICES_UNAVAILABLE": { "zh": "这台服务器不向插件开放配对设备调用", "en": "This server does not offer paired-device calls to plugins" },
+  "SUMMARY_BUDGET_EXCEEDED": { "zh": "设备返回的实时状态摘要超出大小上限或包含原始画面数据", "en": "The device's realtime state summary exceeded the size limit or included raw frame data" },
   "T2_ADB_UNAVAILABLE": { "zh": "无法通过 ADB 连接手机，请确认已连接、开启 USB 调试并允许授权", "en": "The phone isn't reachable over ADB; connect it, enable USB debugging, and allow the prompt" },
   "T2_AUTH_TIMEOUT": { "zh": "设备控制守护程序认证超时，请重新打开手机画面", "en": "The device-control daemon did not finish authentication in time; reopen the phone screen" },
   "T2_CAPTURE_EMPTY": { "zh": "虚拟屏没有返回画面，请重试", "en": "The virtual display returned no frame; try again" },
