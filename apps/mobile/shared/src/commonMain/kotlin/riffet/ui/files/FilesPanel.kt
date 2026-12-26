@@ -676,7 +676,7 @@ private fun PreviewBody(
     if (!renderHtml && preview.image == null && !preview.binary) TextPreview(preview, requestedLine, insets)
     else Box(Modifier.fillMaxSize().padding(insets)) {
         when {
-            renderHtml && preview.render == null && !visualization ->
+            renderHtml && htmlDocumentUsesSitePreview(preview.path, visualization) ->
                 HtmlSitePreview(api, projectId, preview.path, preview.hash, onSitePage, Modifier.fillMaxSize())
             renderHtml && preview.render?.kind == "pdf" && nativePdfSupported && !pdfFailed ->
                 PlatformPdfPreview(api, projectId, preview.path, preview.hash, Modifier.fillMaxSize()) { pdfFailed = true }

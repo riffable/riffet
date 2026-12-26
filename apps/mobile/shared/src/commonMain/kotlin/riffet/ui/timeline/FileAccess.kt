@@ -41,12 +41,24 @@ internal fun markdownLinkDestination(value: String): String = value.trim().remov
 private val schemePattern = Regex("^[a-z][a-z0-9+.-]*:", RegexOption.IGNORE_CASE)
 
 /**
+ * Codex prefixes absolute file references (links *and* images) with `sandbox:`. Returns the
+ * single-slash absolute path, or null for host-like `sandbox://` URLs and app routes so the
+ * caller's usual scheme/route guards classify them as web/text instead of local files.
+ */
+internal fun sandboxLocalPath(value: String): String? {
+    if (!value.startsWith("sandbox:/", ignoreCase = true)) return null
+    val path = value.substring("sandbox:".length)
+    if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/api/")) return null
+    return path
+}
+
+/**
  * Markdown image targets that name a local file: absolute or relative paths and `file://` URLs.
  * Remote, data and app URLs stay as written. Markdown percent-encodes destinations, so the path is
  * decoded back to what is on disk.
  */
 internal fun localImagePath(src: String): String? {
-    val value = markdownLinkDestination(src)
+    val value = markdownLinkDestination(src).let { sandboxLocalPath(it) ?: it }
     if (value.isEmpty() || value.startsWith("//") || value.startsWith("/api/") || value.startsWith("#") || value.startsWith("?")) return null
     if (value.startsWith("file://", ignoreCase = true)) {
         val rest = value.substring("file://".length)
@@ -128,9 +140,7 @@ internal sealed interface MarkdownLinkTarget {
 internal fun markdownLinkTarget(href: String): MarkdownLinkTarget {
     val destination = markdownLinkDestination(href)
     val value = if (destination.startsWith("sandbox:", ignoreCase = true)) {
-        val path = destination.substring("sandbox:".length)
-        if (!path.startsWith("/") || path.startsWith("//") || path.startsWith("/api/")) return MarkdownLinkTarget.Text
-        path
+        sandboxLocalPath(destination) ?: return MarkdownLinkTarget.Text
     } else destination
     if (value.isEmpty() || value.startsWith("mention:", ignoreCase = true)) return MarkdownLinkTarget.Text
     if (schemePattern.containsMatchIn(value) && !value.startsWith("file://", ignoreCase = true)) return MarkdownLinkTarget.Web

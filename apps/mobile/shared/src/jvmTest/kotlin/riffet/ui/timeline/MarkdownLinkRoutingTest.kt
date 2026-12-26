@@ -38,6 +38,19 @@ class MarkdownLinkRoutingTest {
     }
 
     @Test
+    fun `sandbox prefixed images resolve as local project files`() {
+        val path = "/mnt/data/riffet-windows-concept/work.png"
+        assertEquals(path, localImagePath("sandbox:$path"))
+        assertEquals(path, localImagePath("<sandbox:$path>"))
+        assertEquals(path, localImagePath("SANDBOX:$path"))
+        assertNull(localImagePath("sandbox://host/work.png"))
+        assertNull(localImagePath("sandbox:/api/projects/x/file/image"))
+        // Plain and file:// targets keep working.
+        assertEquals(path, localImagePath(path))
+        assertEquals(path, localImagePath("file://$path"))
+    }
+
+    @Test
     fun `safe break tags in paragraph and table cell render as newlines`() {
         val md = "A<br>B<br/>C\n\n| Col |\n| --- |\n| 1. a<br>2. b |"
         val root = MarkdownParser(TranscriptMarkdownFlavour()).buildMarkdownTreeFromString(md)

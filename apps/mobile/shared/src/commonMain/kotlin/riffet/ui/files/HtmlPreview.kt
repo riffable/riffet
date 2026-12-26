@@ -42,6 +42,15 @@ import riffet.ui.preview.previewColorHex
 internal fun isHtmlPreviewPath(path: String): Boolean =
     path.substringAfterLast('.').lowercase() in setOf("html", "htm")
 
+/**
+ * Complete HTML documents open through the authenticated site preview (the same route web uses),
+ * which streams the file and its folder and keeps the page's own scripts. Explicit visualization
+ * artifacts ([visualization] = true, opened from a `riffet-visualize:` reference) stay on the
+ * sandboxed rendered-preview pipeline with its smaller size budget.
+ */
+internal fun htmlDocumentUsesSitePreview(path: String, visualization: Boolean): Boolean =
+    !visualization && isHtmlPreviewPath(path)
+
 /** The existing authenticated transport fetches the page; no credential reaches the WebView. */
 @Composable
 internal fun HtmlFilePreview(

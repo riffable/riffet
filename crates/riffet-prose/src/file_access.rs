@@ -154,10 +154,23 @@ pub(crate) fn is_unicode_mark(c: char) -> bool {
     )
 }
 
+/// Codex prefixes absolute file references (links *and* images) with `sandbox:`.
+/// Returns the path only when it is a single-slash absolute path; host-like
+/// `sandbox://` URLs and app routes stay unparsed and fail the usual guards.
+fn strip_sandbox_prefix(value: &str) -> Option<&str> {
+    if starts_with_ignore_ascii_case(value, "sandbox:/") {
+        let rest = &value["sandbox:".len()..];
+        if rest.starts_with('/') && !rest.starts_with("//") {
+            return Some(rest);
+        }
+    }
+    None
+}
+
 /// Resolves Markdown image targets that name a local file (relative/absolute paths or `file://` URLs).
 /// Remote, `data:`, protocol-relative, app `/api/`, fragment, and query targets return `None`.
 pub fn local_image_path(src: &str) -> Option<String> {
-    let value = src.trim();
+    let value = strip_sandbox_prefix(src.trim()).unwrap_or_else(|| src.trim());
     if value.is_empty()
         || value.starts_with("//")
         || value.starts_with("/api/")
@@ -369,9 +382,13 @@ pub fn markdown_link_target(href: &str, label: Option<&str>) -> (LinkKind, Optio
     if let Some(vis) = decode_visualization_href(value) {
         return (LinkKind::Artifact, Some(vis.path), 0);
     }
-    if starts_with_ignore_ascii_case(value, "sandbox:/") {
-        let stripped = &value["sandbox:".len()..];
-        let (kind, path, line) = classify_file_or_web(stripped, label, false);
+    // Every `sandbox:` reference is Codex's file scheme: never forward a host-like `sandbox://`
+    // URL or an app route to the browser as a web link.
+    if starts_with_ignore_ascii_case(value, "sandbox:") {
+        let (kind, path, line) = match strip_sandbox_prefix(value) {
+            Some(stripped) => classify_file_or_web(stripped, label, false),
+            None => (LinkKind::Text, None, 0),
+        };
         return if kind == LinkKind::File {
             (LinkKind::File, path, line)
         } else {
@@ -488,4 +505,37 @@ pub fn decode_visualization_href(href: &str) -> Option<VisualizationRef> {
     }
     let value: serde_json::Value = serde_json::from_str(&json).ok()?;
     normalize_visualization_value(&value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sandbox_prefixed_images_resolve_to_local_paths() {
+        assert_eq!(
+            local_image_path("sandbox:/mnt/data/design/work.png"),
+            Some("/mnt/data/design/work.png".to_string())
+        );
+        assert_eq!(
+            local_image_path("SANDBOX:/mnt/data/design/work.png"),
+            Some("/mnt/data/design/work.png".to_string())
+        );
+        // Host-like schemes and app routes must not become local files.
+        assert_eq!(local_image_path("sandbox://host/work.png"), None);
+        assert_eq!(local_image_path("sandbox:/api/projects/x/file"), None);
+    }
+
+    #[test]
+    fn sandbox_prefixed_links_keep_file_or_text_classification() {
+        let (kind, path, line) =
+            markdown_link_target("sandbox:/mnt/data/design/page.html", Some("设计稿"));
+        assert_eq!(kind, LinkKind::File);
+        assert_eq!(path.as_deref(), Some("/mnt/data/design/page.html"));
+        assert_eq!(line, 0);
+
+        let (kind, path, _) = markdown_link_target("sandbox://host/page.html", None);
+        assert_eq!(kind, LinkKind::Text);
+        assert!(path.is_none());
+    }
 }

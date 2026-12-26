@@ -124,3 +124,13 @@ class HtmlPreviewTest {
         assertEquals(null, sitePagePath("a/index.html", "http://h/other/tok/x.html"))
     }
 }
+
+class HtmlSiteRoutingTest {
+    @Test
+    fun completeHtmlDocumentsUseSitePreviewButExplicitArtifactsStayRendered() {
+        assertTrue(htmlDocumentUsesSitePreview("/mnt/data/design/page.html", visualization = false))
+        assertTrue(htmlDocumentUsesSitePreview("/workspace/index.htm", visualization = false))
+        assertFalse(htmlDocumentUsesSitePreview("/mnt/data/design/page.html", visualization = true))
+        assertFalse(htmlDocumentUsesSitePreview("/workspace/readme.md", visualization = false))
+    }
+}
