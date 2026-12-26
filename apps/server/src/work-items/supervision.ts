@@ -186,7 +186,7 @@ function clip(text: string, limit: number): string { return text.length > limit 
 
 function verificationNote(item: WorkItem): string {
   const check = item.verification;
-  if (!check || check.submittedAt !== item.submission?.at) return '(not verified)';
+  if (!check || check.submittedAt !== item.submission?.at || check.submissionId !== item.submission?.id) return '(not verified)';
   if (check.state === 'failed') return '(verification did not finish)';
   if (check.state === 'running') return '(verification in progress)';
   return `${check.verdict ?? 'unclear'}.\n${clip(check.text ?? '', 3_000)}`;

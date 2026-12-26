@@ -24,8 +24,8 @@ verify:
 
 ## 外部行为
 
-- `terminal_act` 带读屏的 `expected` 时，首笔写入前核对终端、控制权和画面版本。
-
+- `terminal_act` 带 `expected` 时，首笔写入前核对终端、控制权和画面版本。
+- 看板核验漏读版本时记为无法判断。
 - 插件按原声明分组，webMainViews 只供跳转。
 - 成员记忆由 `assistant/member-memory.ts` 校验来源和版本。只有有效的 `run_report` 才推进整理进度，入队和会话结束都保留未确认内容。
 

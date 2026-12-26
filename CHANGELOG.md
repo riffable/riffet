@@ -28,6 +28,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- Task verification now reports an unclear verdict when the reviewer misses a pinned file version or the delivery is incomplete. Mentioning a passing test alone no longer marks a task as verified.
 - In long streaming Web replies, the renderer reuses paragraphs that have already settled when new text arrives.
 - An Agent review that controls a workflow branch or a retry can only pass after the reviewer has read each complete, current worktree delivery.
 - Agents can tie a terminal action to the screen they read. If the selection or terminal changes before the first write, the action stops.

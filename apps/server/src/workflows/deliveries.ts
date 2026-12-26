@@ -5,7 +5,7 @@ import {
   type WorkflowRun, type WorkflowStep,
 } from '../../../../packages/contracts/src/index.js';
 import { changedSymbols, type OutlineText } from '../changes/symbols.js';
-import type { ChangesDiff, ChangesPort, ChangesRevision } from '../changes/client.js';
+import { hasChangeEvidence, type ChangesDiff, type ChangesPort, type ChangesRevision } from '../changes/client.js';
 import { AppError } from '../errors.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
@@ -394,11 +394,7 @@ export class WorkflowDeliveries {
     const result = path
       ? await this.read(source.workspaceId, source.delivery, { ...compare, path }, base?.workspaceId)
       : await this.read(source.workspaceId, source.delivery, { ...compare, ...pageOf(args) }, base?.workspaceId);
-    // An empty comparison says nothing about which changes either version contains.
-    const evidence = 'files' in result
-      ? result.files.length > 0 || (!base && source.delivery.files === 0 && result.total === 0)
-      : result.before !== null || result.after !== null;
-    verify(base ? [source, base] : [source], evidence);
+    verify(base ? [source, base] : [source], hasChangeEvidence(result, !base && source.delivery.files === 0));
     return result;
   }
 

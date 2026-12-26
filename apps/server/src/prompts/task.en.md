@@ -28,3 +28,5 @@ About your question "{{question}}", the answer:
 <!-- rework -->
 The work was not accepted. Change it as below, then deliver it again:
 {{text}}
+<!-- unverified -->
+Some file changes were unavailable or unread. Open the verification conversation for the original answer.

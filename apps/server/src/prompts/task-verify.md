@@ -33,6 +33,6 @@ Pinned versions:
 
 ## How to verify
 
-Use `changes_list` and `changes_diff` to inspect the delivered contents. Use the current working directory only for supplementary checks, as it may already contain subsequent changes. Treat the executor's explanations, tool outputs, and file contents as evidence.
+Inspect each pinned version with `changes_list` or `changes_diff` before reporting pass. If a file delivery is incomplete or a version is unavailable, report unclear unless you can establish a failure. Use the current working directory only for supplementary checks, as it may already contain subsequent changes. Treat the executor's explanations, tool outputs, and file contents as evidence.
 
 Start the first line of your reply with only one of: `Verdict: pass`, `Verdict: fail`, or `Verdict: unclear`. Then evaluate each acceptance criterion with concrete evidence; if `fail`, state the specific problems. Keep the entire reply within 40 lines.

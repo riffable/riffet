@@ -31,12 +31,10 @@ export interface VerificationDeps {
 
 /** The verdict on the first line of the answer: `Verdict: pass` / `Verdict: fail` / `Verdict: unclear` (plus legacy Chinese lines). */
 export function verdictOf(answer: string): NonNullable<WorkItemVerification['verdict']> {
-  const first = answer.split('\n').map(line => line.trim()).find(Boolean) ?? '';
-  const explicit = /^[*_`#\s]*verdict\s*[:：]\s*(pass|fail|unclear)\b/i.exec(first);
-  if (explicit) return explicit[1]!.toLowerCase() as NonNullable<WorkItemVerification['verdict']>;
-  if (/不通过|未通过|\bfail/i.test(first)) return 'fail';
-  if (/无法判断|unclear|cannot tell/i.test(first)) return 'unclear';
-  if (/通过|\bpass/i.test(first)) return 'pass';
+  const first = answer.trimStart().split('\n', 1)[0]!.replace(/^[#*_`\s]+|[*_`\s]+$/g, '');
+  const word = first.replace(/^(?:verdict|结论)\s*[:：][*_`\s]*/i, '').toLowerCase();
+  if (/^(?:pass|通过)[。.]?$/.test(word)) return 'pass';
+  if (/^(?:fail|不通过|未通过)(?:[。.]|\s*[（(].*[）)])?$/.test(word)) return 'fail';
   return 'unclear';
 }
 
