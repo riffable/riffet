@@ -67,7 +67,7 @@ Android 的 Compose Material 3 界面与平台适配。
 
 - `checkProseJni` 报旧库时运行 `pnpm build:prose --android`。
 
-- 回前台状态滞后查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止只暂停高频投影，保留快照和滚动位置。分屏可见时继续收集，一次性事件不停。
+- 回前台查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止时暂停高频投影，保留快照和滚动位置。子会话离页才释放订阅。分屏可见时继续收集，一次性事件不停。
 
 - `RiffetNavigation.requested` 配对前预留，恢复后只领取一次。切服、审批、配对、进入其他会话或撤销凭据使旧跳转失效。旧收藏写入可结束，回调不跳转或报错。配对有效时离线可看缓存。
 

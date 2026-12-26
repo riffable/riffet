@@ -164,7 +164,7 @@ class SessionStore(
         probe ?: { api.answers() },
         // An answer after a failure: the open stream and the list catch up now, not after their backoff. Dispatched,
         // so a stream reporting itself live has recorded that before the wake looks at it.
-        onRecovered = { scope.launch { wake() } },
+        onRecovered = { scope.launch { if (!paused) wake() } },
     )
 
     private val _unlinkedSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -405,6 +405,7 @@ class SessionStore(
             signedOut = { signedOut() },
             unauthenticated = _unauthenticated,
             liveMetrics = _liveMetrics,
+            paused = { paused },
             activityStamp = { id -> lists.list.value.sessions.firstOrNull { it.id == id }?.activityStamp() },
             deleted = { id -> lists.removeLocally(listOf(id)) },
             conversationChanged = { find.close() },
@@ -1087,13 +1088,12 @@ class SessionStore(
     fun wake(networkChanged: Boolean) {
         log("wake connection=${core.value.connection} networkChanged=$networkChanged paused=$paused")
         if (_unauthenticated.value) return
-        val wasPaused = paused
+        val redial = paused || networkChanged
         paused = false
-        when (core.value.connection) {
-            is RiffetConnectionState.Failed -> retry()
-            RiffetConnectionState.Reconnecting, RiffetConnectionState.Live -> if (networkChanged) retry() else sync.wake()
-            RiffetConnectionState.Connecting -> if (wasPaused || networkChanged) retry() else sync.wake()
-            RiffetConnectionState.Idle -> Unit
+        val state = core.value.connection
+        if (state != RiffetConnectionState.Idle) {
+            if (redial || state is RiffetConnectionState.Failed) retry()
+            sync.wake(redial)
         }
         // Back in front after a while, or currently showing a load error: catch up the lists too.
         if (lists.list.value.error != null || platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()

@@ -16,8 +16,10 @@ import riffet.contracts.Run
 import riffet.contracts.ServerInfo
 import riffet.contracts.Session
 import riffet.contracts.SessionState
+import riffet.contracts.TurnOutlineV3
 import riffet.contracts.WorkItemSummary
 import riffet.core.StoredSubagent
+import riffet.core.TimelineItem
 import riffet.shared.MemberRowState
 import riffet.shared.memberRowState
 import riffet.shared.memberSessions
@@ -194,6 +196,26 @@ class QueuedDraft(
     val text: String,
     val attachments: List<Attachment>,
     val context: List<riffet.shared.PromptContextReference> = emptyList(),
+)
+
+/** The open conversation's turns as hello and `outline` frames report them, oldest first. */
+data class SyncOutlineState(val turnCount: Long, val turns: List<TurnOutlineV3>, val sessionId: String? = null)
+
+/** A subagent's lane as its page draws it; see [SessionStore.lane]. */
+data class LaneView(
+    val toolCallId: String,
+    val items: List<TimelineItem> = emptyList(),
+    /** The lane's first snapshot (or delta) has arrived; an empty lane can be real. */
+    val loaded: Boolean = false,
+    val hasBefore: Boolean = false,
+    val hasAfter: Boolean = false,
+    val loading: Boolean = false,
+    val loadingOlder: Boolean = false,
+    val loadingNewer: Boolean = false,
+    val error: String? = null,
+    val transcriptRevision: Long = 0,
+    val olderError: String? = null,
+    val newerError: String? = null,
 )
 
 /** The open session's dialog and effective wait, from the same stream snapshot. */

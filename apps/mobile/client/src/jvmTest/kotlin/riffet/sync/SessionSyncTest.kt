@@ -287,6 +287,70 @@ class SessionSyncTest {
     }
 
     @Test
+    fun lateRecoveryCannotReopenThePausedStore(): Unit = runBlocking {
+        val client = HttpClient(MockEngine { awaitCancellation() }) { installRiffetClient() }
+        val owner = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + owner)
+        val store = SessionStore(RiffetApi(client, "http://localhost"), scope, InMemoryOutboxStore(),
+            background = owner, probe = { awaitCancellation() })
+        try {
+            // A list response enqueues recovery just before the app goes to sleep.
+            store.reachability.failed("list")
+            store.reachability.reached()
+            store.pause()
+            owner.scheduler.runCurrent()
+            assertFalse(store.list.value.loading)
+            store.wake()
+            owner.scheduler.runCurrent()
+            assertTrue(store.list.value.loading)
+        } finally {
+            scope.cancel()
+            owner.scheduler.runCurrent()
+            client.close()
+        }
+    }
+
+    @Test
+    fun aVisibleChildResumesAlongsideItsParentAfterSleepAndNetworkSwitch(): Unit = runBlocking {
+        val server = serve { request ->
+            val g = if (request.query["lane"] == "sub:child") "c" else "m"
+            val after = request.query["after"]?.toLongOrNull()
+            when {
+                !request.path.endsWith("/sync") -> json("{}", 404)
+                after == null -> sseOpen(hello(g), snapshot(g, 1, row(g + 1, 1, 1)))
+                else -> sseOpen(hello(g, mode = "delta", headSeq = after + 1),
+                    rows(g, after + 1, after + 1, row(g + (after + 1), after + 1, after + 1)))
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        val visible = launch(start = CoroutineStart.UNDISPATCHED) { store.lane("child").collect {} }
+        try {
+            withTimeout(5_000) {
+                store.timeline.first { it.isNotEmpty() }
+                store.lane("child").first { it.loaded }
+            }
+            store.pause()
+            assertEquals("m1", store.timeline.value.single().key)
+            assertEquals("c1", store.lane("child").first().items.single().key)
+            store.wake()
+            withTimeout(3_000) {
+                store.timeline.first { it.size == 2 }
+                store.lane("child").first { it.items.size == 2 }
+            }
+            store.wake(networkChanged = true)
+            withTimeout(3_000) {
+                store.timeline.first { it.size == 3 }
+                store.lane("child").first { it.items.size == 3 }
+            }
+            val dials = server.dials().filter { it.query["lane"] == "sub:child" }
+            assertEquals(listOf(null, "1", "2"), dials.map { it.query["after"] })
+        } finally {
+            visible.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun aRedialPublishesTheLastAppliedRowEvenWhenTheServerHasNothingLeftToSend(): Unit = runBlocking {
         val server = serve { request ->
             when {

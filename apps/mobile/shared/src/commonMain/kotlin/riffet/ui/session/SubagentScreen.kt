@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,11 +94,12 @@ internal fun SubagentScreen(
     val interaction by store.interaction.collectAsState()
     val openSession by store.openSession.collectAsState()
     var retryNonce by remember(target.toolCallId) { mutableIntStateOf(0) }
-    // The child's projection and grouping run off the main thread, as on iOS (`subagentPresentation`).
-    // Keying on session/epoch ensures the child lane attaches cleanly if the parent session was still
-    // opening, and bumping retryNonce re-dials a failed child stream from scratch.
-    val stream = remember(store, target.toolCallId, openSession.sessionId, openSession.epoch, retryNonce) {
-        subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown)
+    // Keep the child window through a stopped Activity. Navigation and retry release the old lane.
+    val stream = key(store, target.toolCallId, openSession.sessionId, openSession.epoch, retryNonce) {
+        val visit = rememberCoroutineScope()
+        remember(visit) {
+            subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown, visitScope = visit)
+        }
     }
     val feed = rememberPreparedTimeline(stream, target.toolCallId, project?.cwd) { it.grouping }
     val listState = key(target.toolCallId) { rememberLazyListState() }

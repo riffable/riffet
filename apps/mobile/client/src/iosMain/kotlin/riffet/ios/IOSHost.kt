@@ -444,7 +444,7 @@ class IOSHost {
         _store.value?.reachability?.network(available = true)
         if (!foreground) return
         AppLog.log("app", "network restored")
-        _store.value?.wake()
+        _store.value?.wake(networkChanged = true)
         feed?.kick()
         appearance.kick()
         poke()

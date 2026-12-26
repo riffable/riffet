@@ -64,26 +64,6 @@ import riffet.shared.syncStream
 import riffet.shared.syncTimeline
 import riffet.ui.composer.OutboxEntry
 
-/** The open conversation's turns as hello and `outline` frames report them, oldest first. */
-data class SyncOutlineState(val turnCount: Long, val turns: List<TurnOutlineV3>, val sessionId: String? = null)
-
-/** A subagent's lane as its page draws it; see [SessionStore.lane]. */
-data class LaneView(
-    val toolCallId: String,
-    val items: List<TimelineItem> = emptyList(),
-    /** The lane's first snapshot (or delta) has arrived; an empty lane can be real. */
-    val loaded: Boolean = false,
-    val hasBefore: Boolean = false,
-    val hasAfter: Boolean = false,
-    val loading: Boolean = false,
-    val loadingOlder: Boolean = false,
-    val loadingNewer: Boolean = false,
-    val error: String? = null,
-    val transcriptRevision: Long = 0,
-    val olderError: String? = null,
-    val newerError: String? = null,
-)
-
 /** What [SessionSync] needs of the store around it. */
 internal class SyncHooks(
     val pendingEntries: suspend (List<Run>) -> List<OutboxEntry>,
@@ -92,6 +72,7 @@ internal class SyncHooks(
     val signedOut: () -> Unit,
     val unauthenticated: StateFlow<Boolean>,
     val liveMetrics: MutableStateFlow<Map<String, RunMetrics>>,
+    val paused: () -> Boolean,
     /** The session's activity stamp in the list, stored with its rows so prefetch can skip it. */
     val activityStamp: (String) -> String?,
     /** The server answered that the conversation is deleted (410 `SESSION_DELETED`). */
@@ -192,13 +173,8 @@ internal class SessionSync(
         val before = core.value
         val held = main
         val redial = before.sessionId == sessionId && held?.sessionId == sessionId
-        stopStream()
-        cancelPagingJobs()
-        outlineJob?.cancel()
-        outlineJob = null
-        outlineUpdates = null
+        stopMain(redial)
         if (!redial) {
-            cancelExpansions()
             val heldSynced = before.cachedAt == null
             held?.let { previous -> scope.launch { write(previous, heldSynced) } }
             main = MainLane(sessionId, window)
@@ -236,6 +212,7 @@ internal class SessionSync(
             }
         }
         log("sync open $sessionId token=$token redial=$redial")
+        if (hooks.paused()) return
         if (!redial) OpenTrace.begin()
         // A cold link can arrive inside Main.immediate's event loop. Dispatch its disk
         // read before composing the window. Register from inside so synchronous re-entry
@@ -263,8 +240,13 @@ internal class SessionSync(
 
     /** Stops the stream and keeps the window, e.g. while the app is in the background. */
     fun pause() {
+        stopMain()
+        withCurrentChildren { pauseLocked() }
+    }
+
+    private fun stopMain(redial: Boolean = false) {
         stopStream()
-        cancelExpansions()
+        if (!redial) cancelExpansions()
         cancelPagingJobs()
         outlineJob?.cancel()
         outlineJob = null
@@ -273,13 +255,13 @@ internal class SessionSync(
 
     /** The pairing screen can cover a still-collected child. Keep its last view, stop its work. */
     fun signedOut() {
-        pause()
+        stopMain()
         releaseLanes(includeCurrent = true)
     }
 
     /** [SessionStore.clear]: no stream, lane or write of this conversation outlives it. */
     fun clear() {
-        pause()
+        stopMain()
         saveJob?.cancel()
         saveJob = null
         main = null
@@ -311,10 +293,20 @@ internal class SessionSync(
         }
     }
 
-    /** Skip only the current transport backoff. A dial already on the wire keeps its queue. */
-    fun wake() {
-        currentDial?.wake()
-        scope.launch { lanesLock.withLock { lanes.values.forEach { it.currentDial?.wake() } } }
+    /** A normal wake only skips backoff. After a pause or handoff the parent
+     * has already reopened; each observed child must resume its own cursor. */
+    fun wake(redial: Boolean) {
+        if (!redial) currentDial?.wake()
+        withCurrentChildren { if (redial) restart() else currentDial?.wake() }
+    }
+
+    private fun withCurrentChildren(action: ChildLane.() -> Unit) {
+        val owner = main ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lanesLock.withLock {
+                if (main === owner) lanes.values.forEach { if (it.owner === owner) it.action() }
+            }
+        }
     }
 
     private fun stopStream() {
@@ -845,7 +837,7 @@ internal class SessionSync(
      * fresh stream snapshot only if the stream isn't live or HTTP cannot answer).
      */
     fun jumpToLatest() {
-        if (hooks.unauthenticated.value) return
+        if (hooks.unauthenticated.value || hooks.paused()) return
         val lane = main ?: return
         val held = core.value
         if (held.sessionId != lane.sessionId) return
@@ -916,7 +908,7 @@ internal class SessionSync(
     }
 
     private fun pageEdge(mode: PageMode) {
-        if (hooks.unauthenticated.value) return
+        if (hooks.unauthenticated.value || hooks.paused()) return
         val lane = main ?: return
         val held = core.value
         val before = mode == PageMode.BEFORE
@@ -1026,7 +1018,7 @@ internal class SessionSync(
     }
 
     private fun replaceWindow(at: Long) {
-        if (hooks.unauthenticated.value) return
+        if (hooks.unauthenticated.value || hooks.paused()) return
         val lane = main ?: return
         val held = core.value
         if (held.sessionId != lane.sessionId) return
@@ -1287,9 +1279,9 @@ internal class SessionSync(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val request = coroutineContext[Job]
             val child = lanesLock.withLock {
-                if (hooks.unauthenticated.value || main !== owner) return@launch
+                if (hooks.unauthenticated.value || hooks.paused() || main !== owner) return@launch
                 val lane = lanes[toolCallId]?.takeIf { it.owner === owner } ?: return@launch
-                lane.cancelPagingLocked(clearErrors = true)
+                lane.cancelPagingLocked()
                 lane.jumpJob = request
                 lane
             }
@@ -1372,7 +1364,7 @@ internal class SessionSync(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val request = coroutineContext[Job]
             val child = lanesLock.withLock {
-                if (hooks.unauthenticated.value || main !== owner) return@launch
+                if (hooks.unauthenticated.value || hooks.paused() || main !== owner) return@launch
                 val lane = lanes[toolCallId]?.takeIf { it.owner === owner } ?: return@launch
                 if (lane.jumpJob?.isActive == true) return@launch
                 val viewNow = lane.view.value
@@ -1401,7 +1393,7 @@ internal class SessionSync(
                     PageTarget(generation, pos, child.rows.windowEpoch)
                 } ?: return@launch
                 val accepted = lanesLock.withLock {
-                    if (hooks.unauthenticated.value || main !== owner || lanes[toolCallId] !== child) return@withLock false
+                    if (hooks.unauthenticated.value || hooks.paused() || main !== owner || lanes[toolCallId] !== child) return@withLock false
                     if (child.jumpJob?.isActive == true) return@withLock false
                     if (before && (child.beforeJob?.isActive == true || child.view.value.olderError != null)) return@withLock false
                     if (!before && (child.afterJob?.isActive == true || child.view.value.newerError != null)) return@withLock false
@@ -1539,27 +1531,28 @@ internal class SessionSync(
         private var items = HashMap<String, CachedItem>()
 
         /** Must be called under [lanesLock]. */
-        fun cancelPagingLocked(clearErrors: Boolean = false) {
+        fun cancelPagingLocked() {
             beforeJob?.cancel()
             beforeJob = null
             afterJob?.cancel()
             afterJob = null
             jumpJob?.cancel()
             jumpJob = null
-            setLoading(older = false, newer = false)
-            if (clearErrors) {
-                view.update { it.copy(olderError = null, newerError = null) }
-                if (historyLane === this) _laneError.value = null
-            }
+            view.update { it.copy(loading = false, loadingOlder = false, loadingNewer = false, olderError = null, newerError = null) }
+            if (historyLane === this) _laneError.value = null
             recomputeLoadingLaneLocked()
         }
 
         /** Must be called under [lanesLock]. */
-        fun restart() {
+        fun pauseLocked() {
             job?.cancel()
             job = null
             currentDial = null
-            cancelPagingLocked(clearErrors = true)
+            cancelPagingLocked()
+        }
+
+        fun restart() {
+            pauseLocked()
             start()
         }
 
@@ -1572,12 +1565,17 @@ internal class SessionSync(
         }
 
         fun start() {
+            if (hooks.paused() || hooks.unauthenticated.value) return
+            view.update { if (it.error == null) it else it.copy(error = null) }
             job = scope.launch {
                 try {
                     redialOnOverflow {
                         val cursor = lock.withLock { rows.applied }
                         val dial = SyncDial(this, api.syncStream(sessionId, lane, window, cursor), background)
-                        lanesLock.withLock { currentDial = dial }
+                        lanesLock.withLock {
+                            currentCoroutineContext().ensureActive()
+                            currentDial = dial
+                        }
                         try {
                             dial.consume { frame ->
                                 val resetPaging = lock.withLock {
@@ -1601,7 +1599,7 @@ internal class SessionSync(
                                     }
                                 }
                                 if (resetPaging) {
-                                    lanesLock.withLock { cancelPagingLocked(clearErrors = true) }
+                                    lanesLock.withLock { if (currentDial === dial) cancelPagingLocked() }
                                 }
                             }
                         } finally {
@@ -1614,6 +1612,7 @@ internal class SessionSync(
                     throw cancellation
                 } catch (error: Throwable) {
                     lanesLock.withLock {
+                        currentCoroutineContext().ensureActive()
                         if (main !== owner || lanes[toolCallId] !== this@ChildLane) return@launch
                         view.update { it.copy(error = syncFailureText(error)) }
                     }
@@ -1624,9 +1623,7 @@ internal class SessionSync(
 
         /** Must be called under [lanesLock]. */
         fun stopLocked() {
-            job?.cancel()
-            job = null
-            cancelPagingLocked(clearErrors = true)
+            pauseLocked()
             if (historyLane === this) {
                 historyLane = null
                 _laneError.value = null
