@@ -408,7 +408,7 @@ T1 的设备侧规则，全部在手机上判定，不信任 Agent 的任何参�
 
 - **流程**：`DeviceGate`（截止、去重、本机开关、能力、急停、锁屏）→ `ScreenActionGate` 每步：按 App 策略 → 风险判定 → 授权（策略 / 预授权 / 本人确认 / 交接）→ 执行 → 读回与 effect → 结果里带 `target`、`category`、`authorizedBy`，服务端据此写审计。
 - **锁屏**：`KeyguardManager.isKeyguardLocked` 或屏幕未亮时返回 `DEVICE_LOCKED`，并发「请先解锁」通知（每分钟最多一次）。
-- **风险判定**（`RiskClassifier`，词表取自 Mika 的 `IrreversibleDetector`）：点按看控件自身文字、其内文字、resourceId 单词；弹窗里的「确定 / 确认 / OK」看同一窗口的其他文字。类别 `send`、`pay`、`delete`、`order`、`submit`；中英文词表，「待付款」「付款成功」「支付宝」这类状态和选项不算。输入框按回车（`submit: true`）除搜索框外都算 `send`。长按与滑动不判（滑动删除留待后续）。
+- **风险判定**（`RiskClassifier`，词表取自 Mika 的 `IrreversibleDetector`）：点按看控件自身文字、其内文字、resourceId 单词；弹窗里的「确定 / 确认 / OK」看同一窗口的其他文字。类别 `send`、`pay`、`delete`、`order`、`submit`；中英文词表，「待付款」「付款成功」「支付宝」这类状态和选项不算。输入框按回车（`submit: true`）除搜索、筛选与网址/地址栏外都算 `send`（显式高危标识或文案优先）。长按与滑动不判（滑动删除留待后续）。
 - **授权**：`pay` 一律 `DEVICE_HANDOFF_REQUIRED` 并发通知（点开即回到该 App），App 设为允许也一样；`order` 每次都要本人确认，不可预授权、不随 App 允许放行；其余类别在 App 设为允许时直接放行（`policy`），否则先找预授权（`grant:<id>`），没有就请本人确认（`owner`）。
 - **本人确认**：直接拉起 `DeviceActionActivity` 的确认页（无障碍服务已绑定，允许后台启动），同时发高优先级通知。页面显示 App、类别、读到的按钮文字，发送时显示输入框里的内容（优先刚输入的那段）；预授权另显示 Agent 的说明与有效期。开启「确认操作前验证本人」时允许前要生物识别。拒绝、划掉通知为 `DEVICE_DENIED`。确认页关闭后等原 App 回到前台，再按 ref 重新找到目标并核对文字，才执行。
 - **预授权**（`DeviceGrants`）：存本机，`{包名, 类别, 内容哈希?, 到期}`，匹配一次即删；内容按去首尾空白后的 64 位 FNV-1a 比较。

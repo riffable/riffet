@@ -450,6 +450,16 @@ class ScreenConditionsTest {
             assertFailsWith<ConditionFailure> { checkedScrollArea(origin, changed, step) }
             assertFailsWith<ConditionFailure> { checkedScrollArea(changed, origin, step) }
         }
+        // Distinct sibling scrollable containers (e.g. horizontal tab bar + vertical feed) are allowed when the ref is unique.
+        val tabs = ScreenNode(resourceId = "$pkg:id/category_strip", scrollable = true, left = 0, top = 0, right = 100, bottom = 20)
+        val feed = ScreenNode(resourceId = "$pkg:id/feed_list", scrollable = true, left = 0, top = 20, right = 100, bottom = 100)
+        val multiOrigin = screen(window(root = ScreenNode(children = listOf(tabs, feed))))
+        val feedRef = multiOrigin.elements.single { it.resourceId == "feed_list" }.ref
+        val multiStep = decode(multiOrigin, """{"action":"scroll","ref":"$feedRef","direction":"down"}""").single()
+        val multiFresh = screen(window(root = ScreenNode(children = listOf(tabs, feed))))
+        assertEquals(feedRef, checkedScrollArea(multiOrigin, multiFresh, multiStep).ref)
+        val movedFeed = screen(window(root = ScreenNode(children = listOf(tabs, feed.copy(top = 30)))))
+        assertFailsWith<ConditionFailure> { checkedScrollArea(multiOrigin, movedFeed, multiStep) }
     }
 
     @Test

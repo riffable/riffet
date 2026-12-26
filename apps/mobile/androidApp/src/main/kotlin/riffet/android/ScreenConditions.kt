@@ -360,16 +360,21 @@ internal fun checkedScrollArea(origin: ScreenSnapshot, current: ScreenSnapshot, 
     val pkg = origin.foreground ?: throw ConditionFailure("SCREEN_CHANGED", "Missing foreground app")
     fun area(screen: ScreenSnapshot): ScreenElement {
         val window = screen.checkedWindow(pkg)
-        val node = screen.elements.singleOrNull { it.windowId == window && it.scrollable }
-        if (node == null || node.ref != step.ref || node.packageName != pkg || node.secret || node.editable ||
-            !node.node.enabled || node.node.checkable) {
-            throw ConditionFailure("SCREEN_CHANGED", "Expected one available scroll container")
+        val node = step.ref?.let(screen.byRef::get)
+        if (node == null || node.windowId != window || !node.scrollable || node.packageName != pkg ||
+            node.secret || node.editable || !node.node.enabled || node.node.checkable) {
+            throw ConditionFailure("SCREEN_CHANGED", "Expected an available scroll container")
+        }
+        if (screen.elements.count { it.windowId == window && it.scrollable && it.key == node.key } != 1 ||
+            (node.resourceId != null && screen.elements.count { it.windowId == window && it.scrollable && it.resourceId == node.resourceId } != 1)) {
+            throw ConditionFailure("SCREEN_CHANGED", "The scroll container is ambiguous")
         }
         return node
     }
     val seen = area(origin)
     val now = area(current)
     if (now.key != seen.key || now.windowId != seen.windowId || now.bounds != seen.bounds ||
+        now.node.className != seen.node.className || now.node.resourceId != seen.node.resourceId ||
         now.node.text != seen.node.text || now.node.desc != seen.node.desc) {
         throw ConditionFailure("SCREEN_CHANGED", "The observed scroll container changed")
     }

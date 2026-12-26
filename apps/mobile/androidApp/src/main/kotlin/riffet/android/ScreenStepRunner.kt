@@ -139,15 +139,18 @@ internal suspend fun ScreenActionGate.act(
             val singleTap = steps.first().action == "tap" && steps.first().ref != null &&
                 (steps.size == 1 || (steps.size == 2 && steps.last().action == "wait_for"))
             val settled = steps.singleOrNull()?.action == "wait_stable" && progress.results.singleOrNull()?.bool("stable") != false
-            val full = steps.last().reading != null || (stoppedAt == null && when {
-                conditional && origin != null && steps.singleOrNull()?.action == "scroll" &&
-                    progress.results.singleOrNull()?.bool("ok") == true ->
-                    fresh.byRef.keys != origin.byRef.keys
-                singleTap && origin != null -> fresh.replacedAppContent(origin, steps.first().ref) ||
-                    (steps.size == 1 && fresh.focusedAfterLayout(origin, steps.first().ref))
-                settled && previous != null -> fresh.replacedAppContent(previous)
-                else -> false
-            })
+            val failedCode = stoppedAt?.let { progress.results.getOrNull(it)?.string("code") }
+            val full = steps.last().reading != null ||
+                (failedCode in setOf("SCREEN_CHANGED", "GUARD_CHANGED") && previous != null && fresh.replacedAppContent(previous)) ||
+                (stoppedAt == null && when {
+                    conditional && origin != null && steps.singleOrNull()?.action == "scroll" &&
+                        progress.results.singleOrNull()?.bool("ok") == true ->
+                        fresh.byRef.keys != origin.byRef.keys
+                    singleTap && origin != null -> fresh.replacedAppContent(origin, steps.first().ref) ||
+                        (steps.size == 1 && fresh.focusedAfterLayout(origin, steps.first().ref))
+                    settled && previous != null -> fresh.replacedAppContent(previous)
+                    else -> false
+                })
             refs.observe(fresh, if (full) null else since) { fresh.foreground?.let(::appLabel)?.let { put("app", it) } }
         }
     } else {
@@ -404,27 +407,57 @@ private fun RiffetAccessibilityService.canTouchField(handle: AccessibilityNodeIn
     return false
 }
 
+private fun canAcceptText(node: AccessibilityNodeInfo): Boolean =
+    node.isEditable || node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_SET_TEXT }
+
+private fun findFocusedInput(service: RiffetAccessibilityService, pkg: String?): AccessibilityNodeInfo? {
+    if (pkg == null) return null
+    val focused = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull() ?: return null
+    if (!focused.refresh() || !focused.isVisibleToUser || !focused.isEnabled || focused.isPassword ||
+        focused.packageName?.toString() != pkg || focused.window?.isActive != true || !canAcceptText(focused)
+    ) {
+        return null
+    }
+    return focused
+}
+
 private suspend fun ScreenActionGate.type(
     service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int,
     step: ScreenStep, before: ScreenSnapshot, deadline: Long? = null, progress: Progress? = null,
 ): StepOutcome {
     val text = step.text ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "text is required"), false, null)
-    val field = if (step.ref != null) {
-        target(refs, step, before).getOrElse { return StepOutcome(failed("type", DeviceErrorCode.FAILED, it.message), false, null) }
+    val field: ScreenElement?
+    val node: AccessibilityNodeInfo
+    if (step.ref != null) {
+        field = target(refs, step, before).getOrElse { return StepOutcome(failed("type", DeviceErrorCode.FAILED, it.message), false, null) }
+            ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "No field has the input focus; give its ref"), false, null)
+        val live = field.node.handle as? AccessibilityNodeInfo
+            ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "${field.ref} is not a text field"), false, null)
+        if (!field.editable && (deadline != null || !live.refresh() || !canAcceptText(live))) {
+            return StepOutcome(failed("type", DeviceErrorCode.FAILED, "${field.ref} is not a text field"), false, null)
+        }
+        node = live
     } else {
-        before.elements.firstOrNull { it.editable && it.node.focused }
-    } ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "No field has the input focus; give its ref"), false, null)
-    if (!field.editable) return StepOutcome(failed("type", DeviceErrorCode.FAILED, "${field.ref} is not a text field"), false, null)
-    val node = field.node.handle as AccessibilityNodeInfo
+        val snapField = before.elements.firstOrNull { it.editable && it.node.focused }
+        if (snapField != null) {
+            field = snapField
+            node = snapField.node.handle as AccessibilityNodeInfo
+        } else {
+            field = null
+            node = (if (deadline == null) findFocusedInput(service, before.foreground) else null)
+                ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "No field has the input focus; give its ref"), false, null)
+        }
+    }
     if (deadline != null) {
+        val checked = requireNotNull(field)
         if (step.gestureField != null) {
             step.guard?.checkLive(before)
             checkControl(service, requireNotNull(step.gestureField.packageName))
         }
         if (!node.refresh() || !node.isVisibleToUser || node.window?.isActive != true ||
             !node.isFocused || !node.isEditable || node.isPassword || !node.isEnabled ||
-            node.packageName?.toString() != before.foreground || node.windowId != field.windowId ||
-            node.viewIdResourceName?.substringAfter(":id/") != field.resourceId ||
+            node.packageName?.toString() != before.foreground || node.windowId != checked.windowId ||
+            node.viewIdResourceName?.substringAfter(":id/") != checked.resourceId ||
             !requireNotNull(step.target).matchesLabel(node.text, node.contentDescription, node.isShowingHintText)) {
             throw ConditionFailure("SCREEN_CHANGED", "The input field changed")
         }
@@ -464,8 +497,17 @@ private suspend fun ScreenActionGate.type(
     var authorizedBy: String? = null
     var category: RiskCategory? = null
     if (step.submit) {
-        category = RiskClassifier.ofSubmit(field)
-        val gate = authorize(call, index, "type", before.foreground, category, field.hint ?: field.label.ifEmpty { null }, text)
+        category = if (field != null) RiskClassifier.ofSubmit(field) else RiskClassifier.ofSubmitMeta(
+            hint = node.hintText?.toString(),
+            resourceId = node.viewIdResourceName,
+            className = node.className?.toString(),
+            desc = node.contentDescription?.toString(),
+            submitNav = !node.isPassword && AndroidScreen.isUriInput(node.inputType),
+        )
+        val targetLabel = field?.let { it.hint ?: it.label.ifEmpty { null } }
+            ?: node.hintText?.toString()?.takeIf { it.isNotBlank() }
+            ?: node.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+        val gate = authorize(call, index, "type", before.foreground, category, targetLabel, text)
         if (gate.failure != null) return StepOutcome(gate.failure, false, null)
         authorizedBy = gate.authorizedBy
         if (gate.asked) backTo(service, refs, before.foreground)

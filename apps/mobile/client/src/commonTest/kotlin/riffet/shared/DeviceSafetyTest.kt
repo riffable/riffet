@@ -43,7 +43,19 @@ class DeviceSafetyTest {
         assertEquals(RiskCategory.DELETE, RiskClassifier.ofTap(ok, dialog))
         val search = refs.snapshot(read(node(children = listOf(node(className = "android.widget.EditText", editable = true, hint = "搜索")))))
         assertNull(RiskClassifier.ofSubmit(search.elements.first()))
+        // Browser URL/address bars and URI input fields are navigation, even after the hint disappears.
+        val urlBarById = refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, resourceId = "com.sec.android.app.sbrowser:id/location_bar_edit_text", text = "www.baidu.com")))))
+        assertNull(RiskClassifier.ofSubmit(urlBarById.elements.first()))
+        val urlBarByUri = refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, text = "https://example.com", submitNav = true)))))
+        assertNull(RiskClassifier.ofSubmit(urlBarByUri.elements.first()))
+        val queryField = refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, resourceId = "app:id/filterInput")))))
+        assertNull(RiskClassifier.ofSubmit(queryField.elements.first()))
+        // Plain chat/message inputs and explicit high-risk fields remain gated even if URI/search words appear.
         assertEquals(RiskCategory.SEND, RiskClassifier.ofSubmit(refs.snapshot(read(node(children = listOf(node(className = "android.widget.EditText", editable = true))))).elements.first()))
+        assertEquals(RiskCategory.SEND, RiskClassifier.ofSubmit(refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, resourceId = "com.tencent.mm:id/chat_input", hint = "输入消息"))))).elements.first()))
+        assertEquals(RiskCategory.SEND, RiskClassifier.ofSubmit(refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, resourceId = "app:id/send_url_input", submitNav = true))))).elements.first()))
+        assertEquals(RiskCategory.SEND, RiskClassifier.ofSubmit(refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, hint = "发送网址", submitNav = true))))).elements.first()))
+        assertEquals(RiskCategory.SEND, RiskClassifier.ofSubmit(refs.snapshot(read(node(children = listOf(ScreenNode(className = "android.widget.EditText", editable = true, resourceId = "app:id/customer_support_query"))))).elements.first()))
     }
 
     @Test

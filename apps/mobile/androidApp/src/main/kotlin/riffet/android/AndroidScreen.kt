@@ -2,6 +2,7 @@ package riffet.android
 
 import android.graphics.Rect
 import android.os.Build
+import android.text.InputType
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -114,8 +115,13 @@ internal object AndroidScreen {
                 info.collectionInfo?.takeIf { it.columnCount == 1 && it.rowCount >= 0 }?.rowCount,
             rowIndex = if (info.isPassword) null else
                 info.collectionItemInfo?.takeIf { it.columnIndex == 0 && it.columnSpan == 1 && it.rowSpan == 1 && it.rowIndex >= 0 }?.rowIndex,
+            submitNav = info.isEditable && !info.isPassword && isUriInput(info.inputType),
         )
     }
+
+    internal fun isUriInput(inputType: Int): Boolean =
+        (inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT &&
+            (inputType and InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_URI
 
     @Suppress("DEPRECATION")
     fun size(service: RiffetAccessibilityService): Pair<Int, Int> {

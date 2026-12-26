@@ -63,6 +63,8 @@ data class ScreenNode(
     val handle: Any? = null,
     val rowCount: Int? = null,
     val rowIndex: Int? = null,
+    /** Platform input semantics marking navigation-only submit fields (e.g. Android URI/URL bars). */
+    val submitNav: Boolean = false,
 )
 
 data class ScreenWindow(
