@@ -90,7 +90,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 ## 4. 组件
 
-Web 和手机的隔离视图需要表单、列表或页签时，在视图的 `requires` 里声明 `ui.controls`。宿主在 iframe 或 WebView 内先加载同一份源码构建的组件和样式，入口经 `window.riffetUI` 取用。手机全页沿用桌面入口，声明 `layout: responsive`。窄屏优先单列，宽表格在自身区域滚动，主要操作不依赖悬停。旧客户端按能力过滤该视图。只用基础样式的视图保持原样。
+Web 和手机的隔离视图需要表单、列表或页签时，在视图的 `requires` 里声明 `ui.controls`。宿主在 iframe 或 WebView 内先加载同一份源码构建的组件和样式，入口经 `window.riffetUI` 取用。手机全页沿用桌面入口，声明 `layout: responsive`。窄屏优先单列，宽表格在自身区域滚动，主要操作不依赖悬停。分段控件的触控尺寸由宿主统一处理，插件不要给所有按钮设置最小高度。图标和头像在文字换行时保持固定比例。旧客户端按能力过滤该视图。只用基础样式的视图保持原样。
 
 - 组件按下表选用。分组用 `SettingsGroup`，设置项用 `SettingsRow`，进入子页用 `SettingsLinkRow`。多选用 `Checkbox`，视图切换用 `UnderlineTabs`。短选项用 `Segmented`，长列表用 `Select`。
 - 用 `createElement` 和 `createRoot` 在隔离页内渲染，切换同一页的选项时更新原有树，保留焦点。移除根节点前调用 `unmount()`。布局用 §3 的变量，不依赖工作台里碰巧生成的工具类。
