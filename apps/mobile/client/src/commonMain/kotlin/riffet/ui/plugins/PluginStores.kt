@@ -305,6 +305,16 @@ class PluginServer(val serverId: String, internal val api: RiffetApi, parentScop
 
     fun belongsTo(api: RiffetApi): Boolean = this.api === api
 
+    /** The phone directory only manages the server it is paired with. */
+    fun phoneEntry(plugin: PluginDescriptor, allowManagement: Boolean, mail: Boolean, web: Boolean): PhonePluginEntry =
+        phonePluginEntry(entryWebBase, plugin, allowManagement, mail, web)
+
+    internal val entryWebBase = if (serverId.isEmpty() && api.targetServerId == null) riffet.shared.webBase(api.baseUrl)?.trimEnd('/') else null
+    val agentSettingsUrl: String? get() = entryWebBase?.plus("/settings/providers")
+
+    @Throws(Exception::class)
+    suspend fun botAccounts(plugin: PluginDescriptor): PluginBots = readPluginBots(plugin)
+
     val plugins = PluginDirectoryStore(api, scope)
     val agents = AgentRosterStore(api, plugins, scope)
     val approvals = PluginApprovalStore(api, scope)
@@ -317,7 +327,7 @@ class PluginServer(val serverId: String, internal val api: RiffetApi, parentScop
 
     /** The plugin page state of [pluginId] on this server; one per open page, released with its [scope] (Compose: a `remember`ed scope the caller cancels). */
     fun pageController(pluginId: String, root: String? = null, kinds: List<String> = emptyList(), scope: CoroutineScope = this.scope): PluginPageController =
-        PluginPageController(api, scope, pluginId, root, kinds)
+        PluginPageController(api, scope, pluginId, root, kinds, directory = plugins)
 
     /**
      * [pageController] for a host with no [CoroutineScope] of its own to pass in (SKIE does not export the
@@ -326,7 +336,7 @@ class PluginServer(val serverId: String, internal val api: RiffetApi, parentScop
      */
     fun pageController(pluginId: String, root: String?, kinds: List<String>): PluginPageController {
         val child = CoroutineScope(SupervisorJob(scope.coroutineContext[Job]) + Dispatchers.Main.immediate)
-        return PluginPageController(api, child, pluginId, root, kinds, ownedScope = child)
+        return PluginPageController(api, child, pluginId, root, kinds, ownedScope = child, directory = plugins)
     }
 
     /** Isolated L3 web-view bridge for hosts without a [CoroutineScope] (iOS `WKWebView`), released by [PluginBridgeSession.close]. */

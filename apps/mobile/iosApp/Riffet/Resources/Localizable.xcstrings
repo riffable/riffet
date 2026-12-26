@@ -1,6 +1,13 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "在网页中打开" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open in browser" } } } },
+    "命令需在电脑上使用" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Use commands on desktop" } } } },
+    "无法读取机器人" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t load bots" } } } },
+    "全部机器人" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "All bots" } } } },
+    "添加机器人" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add bot" } } } },
+    "连接中" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Connecting" } } } },
+    "连接失败" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Connection failed" } } } },
     "全部状态" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "All statuses" } } } },
     "工作环境" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Workspace" } } } },
     "无法搜索本机消息" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn’t search messages on this device" } } } },

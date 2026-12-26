@@ -401,7 +401,6 @@
     <string name="wf_verdict_fail">不通过</string>
     <string name="wf_verdict_unclear">待确认</string>
     <string name="mail_title">邮箱</string>
-    <string name="mail_settings">插件设置</string>
     <string name="mail_compose">写邮件</string>
     <string name="mail_refresh">刷新</string>
     <string name="mail_search_placeholder">搜索邮件</string>
@@ -416,7 +415,6 @@
     <string name="mail_filter_unread">未读</string>
     <string name="mail_no_subject">(无主题)</string>
     <string name="mail_no_account_title">未连接邮箱账号</string>
-    <string name="mail_no_account_body">在插件设置中完成账号连接后即可收发邮件。</string>
     <string name="mail_open_settings">前往设置</string>
     <string name="mail_login_required">邮箱需要重新授权</string>
     <string name="mail_unavailable">邮箱暂时不可用</string>

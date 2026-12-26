@@ -111,6 +111,10 @@ export interface PluginDescriptor {
    * its plugin capabilities, whose `declared` may lack views and menus it cannot draw; group by this, not by `declared`.
    */
   group?: PluginGroup;
+  /** Web main destinations omitted from the client's executable views. The host owns the URL. */
+  webMainViews?: { id: string; title: LocalizedText }[];
+  /** All menu commands of this plugin were filtered out for this client. */
+  webMenuOnly?: true;
   requires?: PluginRequirement[];
   /** A package that was not loaded (invalid, or its id is taken): listed with its reason, without controls. */
   rejected?: true;

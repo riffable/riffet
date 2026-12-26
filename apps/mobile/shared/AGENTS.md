@@ -25,12 +25,12 @@ Android 的 Compose Material 3 界面与平台适配。
 ## 不变量
 
 - 设计组件和主题只接收状态、值和回调。设备外观绑定、配对身份、资源请求与跨端加载在 `ui/app`，`ui/theme` 负责解析、选择和显示。
-- 界面是 `:client` 状态的只读投影；排序、重试、命令 ID 与时间线投影不在这里重算。
-- 页面按类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 控件。执行 `pnpm check:compose` 和 `pnpm check:perf`。
+- 界面只读 `:client` 的排序、重试、命令 ID 与时间线投影。
+- 页面按类型组织，复用 `src/commonMain/kotlin/riffet/ui/design` 控件。
 - 底栏用 `RiffetRetainedTabPager` 非对称常驻。`LocalPageVisibility` 和 `collectAsStateWhileShown()` 隔离切 Tab 重组。
 - 非主流程视觉增强与重型次级子树（实时毛玻璃 `LIVE_MATERIAL`、后台预热 `BACKGROUND_WARMUP`、未水合页签首次滑入 `DEFERRED_CONTENT`）走 `src/commonMain/kotlin/riffet/ui/design/DeferredCapability.kt#TempoCapabilities` / `TempoDeferred` 门控；材质修饰符隔离在 `RiffetMaterialBackdrop` 等独立叶子内，禁止挂在 `SubcomposeLayout` 或整屏根作用域上。
 - `LiveBrandMark` 环境态单周期归零 0Hz，仅显式 `LiveBrandStyle.Run` 循环；静置页面不得持续 120Hz 绘制或 `Buffer Stuffing`。
-- 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步，`pnpm check:mobile-strings` 校验。
+- 用户可见文字走 `composeResources` 与各源集的 `res`，中英文同步。
 - 图标与主题表由脚本生成。
 
 ## 外部行为
@@ -39,6 +39,8 @@ Android 的 Compose Material 3 界面与平台适配。
 - 仅预览加 `maxEdge`。原图沿用对端和快照参数，行回收不关窗。`AndroidImageFiles` 按配对和地址隔离，核对 `transportUrl`，切服、撤权或移除会话时清理。
 
 - 听写失败撤掉浮层，录音栏报错，返回保留文字。
+
+- 插件邮箱按提供商过滤缓存和账号。
 - 筛选单台服务器时，当前会话也要匹配。
 - 模型菜单按提供商显示金额和比例，补充余额单列。实时倍率优先于目录倍率。
 - 终端宽度取显示帧列数，断线仍可横滑。
@@ -64,7 +66,7 @@ Android 的 Compose Material 3 界面与平台适配。
 
 - 回前台状态滞后查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止只暂停高频投影，保留快照和滚动位置。分屏可见时继续收集，一次性事件不停。
 
-- 快速开两个链接后跳回旧会话，先查 `RiffetNavigation.requested`。系统入口在配对前预留请求，恢复后只领取一次；切服、开审批、配对或进入其他会话都会使它失效。收藏目录写入可结束，但旧回调不能再跳转或报错；凭据已撤销的链接直接失效，配对仍有效时离线可看本地缓存。
+- `RiffetNavigation.requested` 配对前预留，恢复后只领取一次。切服、审批、配对、进入其他会话或撤销凭据使旧跳转失效。旧收藏写入可结束，回调不跳转或报错。配对有效时离线可看缓存。
 
 - 转录贴底后向上预热，首屏末篇超预算仍整篇解析。
 - 默认 Lucide 首屏后才读图标目录。排查离线自定义图标时对照当前服务器、包 id 和资源哈希。
@@ -80,8 +82,8 @@ Android 的 Compose Material 3 界面与平台适配。
 - 首页就绪后停顿、切 Tab 重组或静置 120Hz / `Buffer Stuffing`：核对 `RiffetRetainedTabPager` 按 `ANDROID_TAB_WARM_INTERVAL_MS` 调 `tabPager.mountNextNearest()` 预热（覆盖/失焦/横滑/键盘/侧栏时暂停，未露出页签分帧排版，露出即全量并保留滚动），以及 `TempoLoad.tabSwitching`、`LocalPageVisibility` / `collectAsStateWhileShown()` 和 `LiveBrandMark` 归零。
 
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。
-- 子树被意外重建或行高在稳定后变化：按 `apps/mobile/AGENTS.md` 的排查方法打开 `RiffetLifecycle` 日志。
-- 快速连滑底栏 tab 后，手势按上一个 tab 处理（如在「设置」左滑弹出「团队」的详情面板）：`navigation.tab` 要等页面停稳才更新，按 tab 决定手势的条件改读 `tabSwipe.heading`。
+- 子树重建或行高跳变查 `RiffetLifecycle`。
+- 连滑手势读 `tabSwipe.heading`，`navigation.tab` 在停稳后才更新。
 - 切换语言后部分标题仍是旧语言：查两个语言目录和 `AppLanguageEnvironment`。直接调 `L10n.uiText` 的组件可能没读 Compose `LocalConfiguration`，切语言也要重组；页面和草稿沿用原实例。
 - 扫码无请求时查 `ImageReader-<宽>x<高>`。CameraX 默认 640×480，复杂配对码每模块不足 3 像素时 zxing 解不出。查 [QrScanner.android.kt](src/androidMain/kotlin/riffet/shared/QrScanner.android.kt) 的 `ANALYSIS_RESOLUTION`。
-- 设计取值与 Web 不一致：先跑 `pnpm gen:theme:check`、`pnpm gen:icons:check`，再查是否绕过 `DesignMetrics`。
+- 主题、图标检查通过后仍有差异，查 `DesignMetrics`。

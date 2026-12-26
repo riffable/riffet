@@ -86,6 +86,7 @@ val t2DexAssets = tasks.register<T2DexAssets>("generateT2DexAssets") {
 }
 
 android {
+    sourceSets["main"].assets.srcDir(rootProject.file("plugin-ui"))
     namespace = "riffet.android"
     compileSdk = libs.versions.androidCompileSdk.get().toInt()
 

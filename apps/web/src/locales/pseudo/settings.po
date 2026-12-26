@@ -8402,6 +8402,10 @@ msgstr ""
 msgid "生成与检查"
 msgstr ""
 
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "生成二维码"
+msgstr ""
+
 #: src/app/design/android/PlatformChapter.tsx
 msgid "生成到 Android"
 msgstr ""

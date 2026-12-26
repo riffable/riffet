@@ -8406,6 +8406,10 @@ msgstr "Generate AGENTS.md"
 msgid "生成与检查"
 msgstr "Generators and checks"
 
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "生成二维码"
+msgstr "Generate QR code"
+
 #: src/app/design/android/PlatformChapter.tsx
 msgid "生成到 Android"
 msgstr "Generated for Android"

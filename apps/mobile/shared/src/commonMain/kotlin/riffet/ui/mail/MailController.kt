@@ -104,13 +104,21 @@ internal class MailController(
     private var listGen = 0
     private var detailGen = 0
 
+    // A disabled or removed provider has no accounts here. Only the combined mailbox can show all providers.
+    private fun scopedAccounts(providers: List<MailProviderInfo>, accounts: List<MailAccount>): List<MailAccount> {
+        if (pluginId == null) return accounts
+        val ids = providers.filter { it.pluginId == pluginId }.mapTo(mutableSetOf()) { it.id }
+        return accounts.filter { it.providerId in ids }
+    }
+
     private fun hydrateInitialState(): MailUiState {
         val prefs = preferences ?: return MailUiState()
         val snap = MailCache.loadSnapshot(prefs, cacheScope) ?: return MailUiState()
-        if (snap.accounts.isEmpty()) return MailUiState()
-        val account = snap.accounts.firstOrNull { it.id == snap.activeAccountId }
-            ?: snap.accounts.firstOrNull { it.status == "ready" }
-            ?: snap.accounts.firstOrNull()
+        val accounts = scopedAccounts(snap.providers, snap.accounts)
+        if (accounts.isEmpty()) return MailUiState()
+        val account = accounts.firstOrNull { it.id == snap.activeAccountId }
+            ?: accounts.firstOrNull { it.status == "ready" }
+            ?: accounts.firstOrNull()
         val folders = account?.id?.let { snap.foldersByAccount[it] }.orEmpty()
         val labels = account?.id?.let { snap.labelsByAccount[it] }.orEmpty()
         val defaultFolderId = folders.firstOrNull { it.system == "inbox" }?.id
@@ -124,7 +132,7 @@ internal class MailController(
         return MailUiState(
             loadingState = false,
             providers = snap.providers,
-            accounts = snap.accounts,
+            accounts = accounts,
             activeAccountId = account?.id,
             folders = folders,
             labels = labels,
@@ -187,21 +195,20 @@ internal class MailController(
             try {
                 val res = api.mailState()
                 if (gen != stateGen) return@launch
-                val matchingProviderIds = pluginId?.let { id ->
-                    res.providers.filter { it.pluginId == id }.map { it.id }.toSet()
-                }.orEmpty()
-                val scopedAccounts = if (matchingProviderIds.isNotEmpty()) {
-                    res.accounts.filter { it.providerId in matchingProviderIds }
-                } else {
-                    res.accounts
-                }
+                val scopedAccounts = scopedAccounts(res.providers, res.accounts)
                 val previousId = _state.value.activeAccountId
                 val nextAccount = scopedAccounts.firstOrNull { it.id == previousId }
                     ?: scopedAccounts.firstOrNull { it.status == "ready" }
                     ?: scopedAccounts.firstOrNull()
-                val accountChanged = previousId != nextAccount?.id
+                val accountChanged = previousId != nextAccount?.id || _state.value.activeAccount?.status != nextAccount?.status
+                if (accountChanged) {
+                    metaJob?.cancel()
+                    listJob?.cancel()
+                    detailJob?.cancel()
+                }
                 _state.update {
-                    it.copy(
+                    val base = if (accountChanged) MailUiState() else it
+                    base.copy(
                         loadingState = false,
                         stateError = null,
                         providers = res.providers,
@@ -219,17 +226,11 @@ internal class MailController(
                         )
                     }
                 }
-                if (nextAccount != null) {
-                    if (nextAccount.status == "ready") {
-                        if (accountChanged) {
-                            hydrateAccountMeta(nextAccount.id)
-                            loadAccountMeta(nextAccount.id, resetBucket = true)
-                            val hadCached = applyCachedList(_state.value)
-                            loadList(append = false, silent = hadCached)
-                        }
-                    } else {
-                        _state.update { it.copy(folders = emptyList(), labels = emptyList(), messages = emptyList(), drafts = emptyList(), loadingList = false, refreshingList = false) }
-                    }
+                if (accountChanged && nextAccount?.status == "ready") {
+                    hydrateAccountMeta(nextAccount.id)
+                    loadAccountMeta(nextAccount.id, resetBucket = true)
+                    val hadCached = applyCachedList(_state.value)
+                    loadList(append = false, silent = hadCached)
                 }
             } catch (e: CancellationException) {
                 throw e

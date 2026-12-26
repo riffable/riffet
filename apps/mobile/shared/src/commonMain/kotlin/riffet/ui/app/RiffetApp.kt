@@ -78,7 +78,6 @@ import riffet.ui.onboarding.SetupActions
 import riffet.ui.pairing.PairingScreen
 import riffet.ui.platform.RiffetImageAuth
 import riffet.ui.plugins.PluginPageControllers
-import riffet.ui.plugins.mainPage
 import riffet.ui.session.SubagentScreen
 import riffet.ui.settings.AgentRecoverySettings
 import riffet.ui.settings.ExtensionsPage
@@ -252,6 +251,7 @@ fun RiffetApp(
           val usagePageScope = rememberCoroutineScope()
           CompositionLocalProvider(
               riffet.ui.agents.LocalPluginHub provides hub,
+              riffet.ui.plugins.LocalPluginLists provides store?.list,
               riffet.ui.pickers.LocalOpenUsageDetails provides { details, onChanged ->
                   if (api != null) navigation.pages.push(RiffetPage.PluginUsage(details, owner = api, onChanged = onChanged))
               },
@@ -558,18 +558,15 @@ fun RiffetApp(
                                         onBack = back,
                                         agent = "claude",
                                     )
-                                    RiffetPage.Plugins -> if (api != null) riffet.ui.plugins.PluginsPage(
+                                    RiffetPage.Plugins -> if (api != null && owner != null) riffet.ui.plugins.PluginsPage(
                                         api = api,
+                                        owner = owner,
                                         onBack = back,
                                         onOpenSession = { id ->
                                             navigation.pluginsOpen = false
                                             navigation.request(id)
                                         },
                                         sessionTitle = { id -> store.list.value.sessions.firstOrNull { it.id == id }?.shownTitle },
-                                        onOpenAgents = {
-                                            navigation.pluginsOpen = false
-                                            navigation.tab = HomeTab.SETTINGS
-                                        },
                                     )
                                     RiffetPage.Downloads -> DownloadsScreen(
                                         api = api,
@@ -726,12 +723,11 @@ private fun PluginUsagePage(
             links = riffet.ui.plugins.PluginPageLinks(
                 openSubpage = { child, depth -> open(child, depth) },
                 openDetail = { open(null, 0, main = false) },
-                openMain = { plugin?.mainPage?.let { open(it.renderer?.root, 0, main = true) } },
-                mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
+                openMain = { plugin?.phonePageView?.let { open(it.renderer?.root, 0, main = true) } },
+                mainRoot = plugin?.phonePageView?.renderer?.root.takeIf { !route.main },
                 editValue = { at, key -> open(at, route.depth, key = key) },
                 openSession = { navigation.request(it) },
                 sessionTitle = { null },
-                openAgents = { navigation.pages.popToRoot(); navigation.tab = HomeTab.SETTINGS },
                 api = route.owner,
             ),
         )

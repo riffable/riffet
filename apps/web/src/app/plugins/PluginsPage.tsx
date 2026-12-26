@@ -26,7 +26,7 @@ import { PLUGIN_SOURCE_BUILTIN, PLUGIN_WEB_API_VERSION } from '@contracts';
 import { useSettingsPages } from '@/plugins/registry';
 import type { ViewEntry } from '@/plugins/catalog';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
-import type { PluginDetailTab, PluginSubpage } from '../state/navStore';
+import type { PluginDetailTab, PluginSubpage, SettingsDetail } from '../state/navStore';
 import { useNav, useStores } from '../state/stores';
 import { ExecutableNote, ModelSourceNote, PluginGrantDialog, capabilityLabel } from './PluginGrantDialog';
 import { PluginVersionsDialog } from './PluginVersionsDialog';
@@ -79,7 +79,7 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
   onOpenModels(): void;
   onOpenProviderSettings(target: { kind: 'edit'; backendId: NativeBackendId; profileId: string } | { kind: 'add'; backendId?: NativeBackendId; modelSource: string }): void;
   onOpenFeature(view: ViewDeclaration): void;
-  onOpenSettings(section: SettingsSection): void;
+  onOpenSettings(section: SettingsSection, detail?: SettingsDetail): void;
   onOpenMail?: () => void;
   onOpenCode?: () => void;
   onOpenTask(task: Task): void;
@@ -346,12 +346,14 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
     { title: t({ message: '分享', context: 'plugin-feature' }), names: declarations?.sharePublisher ? [localizedText(declarations.sharePublisher.title, [i18n.locale]) ?? selected!.name] : selected?.contributes.sharePublisher ? [selected.contributes.sharePublisher.label] : [] },
   ].filter(group => group.names.length > 0);
   const hasModelsOrAgents = Boolean((declarations?.modelSources?.length ?? selected?.contributes.modelSources?.length) || declarations?.agentBackends?.length);
-  const hasFeatureActions = Boolean(declarations?.views?.some(view => !view.locations.includes('settings')) || declarations?.commands?.length || hasModelsOrAgents || declarations?.appearance || pluginActions.some(action => action.kind !== 'device-flow'));
+  // Menu commands need a message or a selection, which a plugin's overview cannot provide.
+  const commands = declarations?.commands?.filter(command => !command.menus?.length);
+  const hasFeatureActions = Boolean(declarations?.views?.some(view => !view.locations.includes('settings')) || commands?.length || hasModelsOrAgents || declarations?.appearance || pluginActions.some(action => action.kind !== 'device-flow'));
   const displayReadme = readmeText ? userReadme(readmeText) : undefined;
   const overview = selected && <div className="flex min-w-0 flex-col gap-5">
     {hasFeatureActions && <div className="flex flex-wrap gap-2">
       {declarations?.views?.filter(view => !view.locations.includes('settings')).map(view => <Button key={view.id} size="sm" variant="secondary" disabled={missing || !selected.enabled || Boolean(selected.stopping) || !availableViewIds.includes(view.id) || view.instances === 'per-session' && !sessionId || view.instances === 'per-project' && !projectId} onClick={() => onOpenFeature(view)}>{localizedText(view.title, [i18n.locale])}<IconSquareArrowOutUpRight /></Button>)}
-      {declarations?.commands?.map(command => <Button key={command.id} size="sm" variant="secondary" disabled={missing || !commandActions.some(action => action.id === 'plugin:' + command.id) || working} onClick={() => commandActions.find(action => action.id === 'plugin:' + command.id)?.run()}>{localizedText(command.title, [i18n.locale])}{command.keybinding && <Tip label={rejectedKeybindings.has(command.id) ? t`快捷键未生效` : ''}><span className={cn('flex items-center gap-0.5', rejectedKeybindings.has(command.id) && 'opacity-50 line-through')}>{keybindingCaps(command.keybinding, isApplePlatform).map(cap => <Kbd key={cap}>{cap}</Kbd>)}</span></Tip>}</Button>)}
+      {commands?.map(command => <Button key={command.id} size="sm" variant="secondary" disabled={missing || !commandActions.some(action => action.id === 'plugin:' + command.id) || working} onClick={() => commandActions.find(action => action.id === 'plugin:' + command.id)?.run()}>{localizedText(command.title, [i18n.locale])}{command.keybinding && <Tip label={rejectedKeybindings.has(command.id) ? t`快捷键未生效` : ''}><span className={cn('flex items-center gap-0.5', rejectedKeybindings.has(command.id) && 'opacity-50 line-through')}>{keybindingCaps(command.keybinding, isApplePlatform).map(cap => <Kbd key={cap}>{cap}</Kbd>)}</span></Tip>}</Button>)}
       {hasModelsOrAgents ? <Button size="sm" variant="secondary" disabled={missing} onClick={onOpenModels}><Trans>模型与 Agent</Trans><IconSquareArrowOutUpRight /></Button> : null}
       {declarations?.appearance && <Button size="sm" variant="secondary" disabled={missing} onClick={onOpenAppearance}><Trans>选择外观</Trans><IconSquareArrowOutUpRight /></Button>}
       {pluginActions.filter(action => action.kind !== 'device-flow').map(action => <Button key={action.id} size="sm" variant="secondary" disabled={missing || working || !selected.enabled || Boolean(selected.stopping) || !selected.actions.some(value => value.id === action.id)} onClick={() => setFlow({ pluginId: selected.id, action })}>{action.label}</Button>)}
@@ -438,7 +440,9 @@ export function PluginsPage({ selectedId, selectedViewId, initialTab, projectId,
         {!onPluginSubpage && hasTasksBlock(selected) && <PluginTasksBlock plugin={selected} onOpenTask={onOpenTask} />}
         {!onPluginSubpage && hasSharesBlock(selected) && <PluginSharesBlock plugin={selected} />}
         {!onPluginSubpage && hasChannelsBlock(selected) && (
-          <PluginChannelsBlock plugin={selected} disabled={working || missing} onOpenChannels={() => onOpenSettings('channels')} onAddBot={() => onOpenSettings('channels')} />
+          <PluginChannelsBlock plugin={selected} disabled={working || missing}
+            onOpenChannels={accountId => onOpenSettings('channels', accountId ? { kind: 'channel', accountId } : undefined)}
+            onAddBot={providerKind => onOpenSettings('channels', { kind: 'add-channel', providerKind })} />
         )}
         {!onPluginSubpage && hasMailBlock(selected) && (
           <PluginMailBlock plugin={selected} disabled={working || missing} onOpenMail={onOpenMail} />

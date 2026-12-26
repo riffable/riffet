@@ -9,7 +9,7 @@ verify:
 
 ## 职责
 
-Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、统计和宿主适配。会话同步归 `mobile.sync`，时间线投影归 `mobile.timeline.core`。
+原生端共用网络、配对、缓存与宿主适配。会话同步归 `mobile.sync`，时间线归 `mobile.timeline.core`。
 
 ## 入口
 
@@ -35,6 +35,7 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 ## 外部行为
 
 - Windows 按服务器和会话发送，拒收保留草稿。设备授权按配对隔离。
+- 插件入口用 phoneEntry，普通字段带版本保存。
 - 听写收到首帧录音才连接。取消时还原原文，失败时保留最后一次预览。识别插件在 `ready` 后停用可以手动重试，重发录音只用最终结果替换草稿。
 - 多文件撤销沿用预览服务器。只确认一次，缺回执查历史。
 - Ktor、握手和 Mac 共用 httpFailure。仅无错误码的网关故障提示连接失败。
@@ -65,7 +66,7 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 ## 排障
 
 - `parseCallJsonPrefix` 和 `safeErrorDiagnostic` 逐字符扫描引号和转义，避免长文本正则递归。
-- 插件查询用 `queryPluginJson` 避免跨语言字典转换。市场与已装分类都用 `placement`。
+- 查询用 `queryPluginJson`，分类用 `placement`。
 - `RiffetConnection.pair(payload)` 用独立客户端核对二维码的 `fp`，多地址复用 `firstProven`。只向选中的地址兑换一次，凭据写入成功后才更新共享的 `TransportPins`。
 
 - `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。
@@ -75,5 +76,5 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 扫码后连不上 Mac 时，查 `[pair]` 的候选与选中地址。`RiffetConnection.probe` 必须直连，旧 `ServerRoutes` 可能替不可达地址应答，新凭据不带旧线路。
 - 换网后 `reach` 报 `no address answered` 但 `[reach] discovered` 有 Mac，查 `DiscoveredServer.hosts` 是否保留全部地址。mDNS 也通告 VPN、代理等虚拟网卡，首个地址可能不可达。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
-- 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。
+- 新协议字段可缺省，跑 `pnpm gen:contracts:check`。
 - 互联时 REST 超时，检查同一入口上的 SSE 连接数。Apple 和 Android 的 TransportPins 将每主机并发上限调至 64，避免列表、设备和会话占满默认连接。

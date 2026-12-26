@@ -75,6 +75,7 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.PageBackHandler
 import riffet.ui.page.PageBarAction
+import riffet.ui.plugins.PluginSettingsAction
 import riffet.ui.page.PageBarProgress
 import riffet.ui.page.PageHost
 import riffet.ui.page.PageMoreAction
@@ -90,6 +91,7 @@ import riffet.ui.sessionlist.relativeTimeLabel
 import riffet.ui.settings.SettingsGroup
 import riffet.ui.settings.extensions.CenteredSpinner
 import riffet.ui.theme.EmphasisWeight
+import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.theme.collectAsStateWhileShown
@@ -129,7 +131,7 @@ import riffet_mobile.shared.generated.resources.mail_has_attachments
 import riffet_mobile.shared.generated.resources.mail_html_view
 import riffet_mobile.shared.generated.resources.mail_load_more
 import riffet_mobile.shared.generated.resources.mail_login_required
-import riffet_mobile.shared.generated.resources.mail_no_account_body
+import riffet_mobile.shared.generated.resources.plugin_mail_server
 import riffet_mobile.shared.generated.resources.mail_no_account_title
 import riffet_mobile.shared.generated.resources.mail_no_subject
 import riffet_mobile.shared.generated.resources.mail_open_external
@@ -151,7 +153,6 @@ import riffet_mobile.shared.generated.resources.mail_send
 import riffet_mobile.shared.generated.resources.mail_send_confirm_message
 import riffet_mobile.shared.generated.resources.mail_send_confirm_title
 import riffet_mobile.shared.generated.resources.mail_sent
-import riffet_mobile.shared.generated.resources.mail_settings
 import riffet_mobile.shared.generated.resources.mail_subject
 import riffet_mobile.shared.generated.resources.mail_text_view
 import riffet_mobile.shared.generated.resources.mail_title
@@ -189,7 +190,9 @@ internal fun MailScreen(
     val snackbar = LocalRiffetSnackbar.current
     val failed = stringResource(Res.string.app_operation_failed)
 
-    LaunchedEffect(controller) { controller.loadInitial() }
+    // Returning from the plugin's settings may have changed or authorized the account.
+    val active = LocalPageActive.current
+    LaunchedEffect(controller, active) { if (active) controller.loadInitial() }
     LaunchedEffect(state.notice) {
         val message = state.notice ?: return@LaunchedEffect
         snackbar?.show(message.ifBlank { failed })
@@ -215,6 +218,7 @@ internal fun MailScreen(
                 controller = controller,
                 onBack = onBack,
                 onOpenSettings = onOpenSettings,
+                canAuthorize = plugin?.actions?.any { it.kind == "device-flow" } == true,
                 onOpenMessage = { summary ->
                     controller.openDetail(summary)
                     stack.push(MailRoute.Thread(summary))
@@ -258,6 +262,7 @@ private fun MailListView(
     controller: MailController,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
+    canAuthorize: Boolean,
     onOpenMessage: (MailMessageSummary) -> Unit,
     onOpenDraft: (MailDraft) -> Unit,
     onCompose: () -> Unit,
@@ -265,6 +270,8 @@ private fun MailListView(
     val metrics = LocalInterfaceStyle.current.metrics
     val failed = stringResource(Res.string.app_operation_failed)
     val account = state.activeAccount
+    val recovery = if (canAuthorize) onOpenSettings else controller::loadInitial
+    val recoveryLabel = stringResource(if (canAuthorize) Res.string.mail_open_settings else Res.string.settings_retry)
     val isReady = account?.status == "ready"
     val now = remember(state.messages, state.drafts) { platformNowMillis() }
     val focusManager = LocalFocusManager.current
@@ -310,8 +317,8 @@ private fun MailListView(
                         if (isReady) RiffetMenuItem(stringResource(Res.string.mail_compose), { close(); onCompose() }, icon = RiffetIcons.FilePenLine)
                         RiffetMenuItem(stringResource(Res.string.mail_refresh), { close(); controller.refresh() }, icon = RiffetIcons.Refresh,
                             enabled = !state.loadingState && !state.loadingList && !state.refreshingList)
-                        RiffetMenuItem(stringResource(Res.string.mail_settings), { close(); onOpenSettings() }, icon = RiffetIcons.Settings)
                     }
+                    PluginSettingsAction(onOpenSettings)
                 },
             )
         },
@@ -330,12 +337,12 @@ private fun MailListView(
                 state.accounts.isEmpty() -> EmptyState(
                     icon = RiffetIcons.Inbox,
                     title = stringResource(Res.string.mail_no_account_title),
-                    message = stringResource(Res.string.mail_no_account_body),
+                    message = if (canAuthorize) null else stringResource(Res.string.plugin_mail_server),
                     actions = {
                         RiffetButton(
-                            text = stringResource(Res.string.mail_open_settings),
+                            text = recoveryLabel,
                             primary = true,
-                            onClick = onOpenSettings,
+                            onClick = recovery,
                         )
                     },
                 )
@@ -351,11 +358,14 @@ private fun MailListView(
                         Box(Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset, vertical = metrics.controlInset)) {
                             Notice(
                                 message = account.statusMessage?.takeIf { it.isNotBlank() }
-                                    ?: if (account.status == "login_required") stringResource(Res.string.mail_login_required)
-                                    else stringResource(Res.string.mail_unavailable),
+                                    ?: when {
+                                        !canAuthorize -> stringResource(Res.string.plugin_mail_server)
+                                        account.status == "login_required" -> stringResource(Res.string.mail_login_required)
+                                        else -> stringResource(Res.string.mail_unavailable)
+                                    },
                                 kind = NoticeKind.WARNING,
-                                action = stringResource(Res.string.mail_open_settings),
-                                onAction = onOpenSettings,
+                                action = recoveryLabel,
+                                onAction = recovery,
                             )
                         }
                     } else {

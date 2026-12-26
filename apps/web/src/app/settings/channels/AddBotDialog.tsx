@@ -38,7 +38,8 @@ function initialStep(mode: AddBotMode, state: ChannelsState | undefined): Step {
 }
 
 /** Pick a platform if multiple exist, scan the QR or fill credentials, then watch the new bot come up. Mounted afresh for each opening. */
-export function AddBotDialog({ open, onOpenChange, mode, state, onChanged }: {
+export function AddBotDialog({ open, onOpenChange, mode, state, onChanged, routeManaged }: {
+  routeManaged?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   mode: AddBotMode;
@@ -58,11 +59,11 @@ export function AddBotDialog({ open, onOpenChange, mode, state, onChanged }: {
       : platform
         ? <Trans>添加 {platform} 机器人</Trans>
         : <Trans>添加机器人</Trans>;
-  return <Dialog open={open} onOpenChange={onOpenChange}>
+  return <Dialog routeManaged={routeManaged} open={open} onOpenChange={onOpenChange}>
     <DialogContent aria-describedby={undefined}>
       <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
       {step.kind === 'pick' && <PickPlatformStep providers={state?.providers ?? []} onPick={(chosen) => setStep(chosen.register ? { kind: 'scan', providerKind: chosen.id } : { kind: 'manual', providerKind: chosen.id })} onClose={() => onOpenChange(false)} />}
-      {step.kind === 'scan' && provider && <ScanStep open={open} provider={provider} account={mode.kind === 'reauthorize' ? mode.account : undefined} canType={mode.kind === 'add' && provider.fields.length > 0} onClose={() => onOpenChange(false)} onType={() => setStep({ kind: 'manual', providerKind: provider.id })} onDone={(accountId) => { onChanged(); setStep({ kind: 'progress', providerKind: provider.id, accountId, manual: false }); }} />}
+      {step.kind === 'scan' && provider && <ScanStep manualStart={routeManaged} open={open} provider={provider} account={mode.kind === 'reauthorize' ? mode.account : undefined} canType={mode.kind === 'add' && provider.fields.length > 0} onClose={() => onOpenChange(false)} onType={() => setStep({ kind: 'manual', providerKind: provider.id })} onDone={(accountId) => { onChanged(); setStep({ kind: 'progress', providerKind: provider.id, accountId, manual: false }); }} />}
       {step.kind === 'manual' && provider && <ManualStep provider={provider} account={editingAccount} expandAdvanced={step.expandAdvanced} onClose={() => onOpenChange(false)} onSaved={(account) => { onChanged(); if (mode.kind === 'replace') onOpenChange(false); else setStep({ kind: 'progress', providerKind: provider.id, accountId: account.id, manual: true }); }} />}
       {step.kind === 'progress' && <ProgressStep provider={provider} accountId={step.accountId} manual={step.manual} state={state} onChanged={onChanged} onEdit={(account) => setStep({ kind: 'manual', providerKind: account.kind, account, expandAdvanced: true })} onClose={() => onOpenChange(false)} />}
     </DialogContent>
@@ -90,7 +91,8 @@ function PickPlatformStep({ providers, onPick, onClose }: { providers: ChannelPr
   </>;
 }
 
-function ScanStep({ open, provider, account, canType, onClose, onType, onDone }: {
+function ScanStep({ open, provider, account, canType, onClose, onType, onDone, manualStart }: {
+  manualStart?: boolean;
   open: boolean;
   provider: ChannelProviderInfo;
   account?: ChannelAccountInfo;
@@ -103,12 +105,13 @@ function ScanStep({ open, provider, account, canType, onClose, onType, onDone }:
   const [registration, setRegistration] = useState<ChannelRegistration>();
   const [expired, setExpired] = useState(false);
   const [error, setError] = useState('');
-  const [attempt, setAttempt] = useState(0);
+  // A shared URL may open the form, but only a user gesture may request a registration.
+  const [attempt, setAttempt] = useState(manualStart ? 0 : 1);
   const externalId = account?.identity?.value || account?.appId || undefined;
   const platform = providerName(provider, i18n.locale, provider.id);
   // One registration per attempt; leaving (close, manual form, done) cancels it unless it finished.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !attempt) return;
     let stopped = false;
     let finished = false;
     let id: string | undefined;
@@ -145,7 +148,7 @@ function ScanStep({ open, provider, account, canType, onClose, onType, onDone }:
   return <>
     <DialogBody className="flex flex-col items-center gap-3 pb-5">
       {error && <Notice tone="danger" className="w-full">{error}</Notice>}
-      {registration ? <>
+      {!attempt ? <Button variant="primary" onClick={() => setAttempt(1)}><Trans>生成二维码</Trans></Button> : registration ? <>
         <img alt={t`二维码`} src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(registration.qr)}`} className={`size-52 rounded-xl bg-white p-3 transition-opacity ${expired ? 'opacity-30' : ''}`} />
         <span className="text-sm text-fg"><Trans>用 {platform} 扫码</Trans></span>
         <Button asChild variant="link" size="sm"><a href={registration.url} target="_blank" rel="noreferrer"><Trans>在浏览器中打开</Trans><IconExternalLink /></a></Button>

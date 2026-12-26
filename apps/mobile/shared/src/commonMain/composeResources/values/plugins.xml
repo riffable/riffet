@@ -27,4 +27,11 @@
     <string name="plugin_group_bots">机器人</string>
     <string name="plugin_group_appearance">外观</string>
     <string name="plugin_group_background">后台</string>
+    <string name="plugin_open_web">在网页中打开</string>
+    <string name="plugin_page_empty">当前没有可显示的内容</string>
+    <string name="plugin_secret_clear_title">清除「%1$s」？</string>
+    <string name="plugin_mail_server">请在服务器上检查邮箱客户端的安装和授权。</string>
+    <string name="plugin_menu_desktop">命令需在电脑上使用</string>
+    <string name="plugin_guide">插件说明</string>
+    <string name="plugin_check_again">重新检测</string>
 </resources>

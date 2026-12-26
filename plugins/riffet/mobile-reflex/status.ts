@@ -32,7 +32,7 @@ export interface DeviceReflexStatus {
   online: boolean;
   allowControl: boolean;
   rules: RuleSummary[];
-  counts: { total: number; enabled: number; pendingApproval: number; active: number };
+  counts?: { total: number; enabled: number; pendingApproval: number; active: number };
   stats?: ReflexStatsSummary;
   observedAtMs: number;
   /** Set when a live probe could not complete; the page shows the code instead of stale numbers. */
@@ -84,7 +84,7 @@ export function clearStatusCache(): void {
   cache.clear();
 }
 
-export function summarizeRules(rules: RuleSummary[]): DeviceReflexStatus['counts'] {
+export function summarizeRules(rules: RuleSummary[]): NonNullable<DeviceReflexStatus['counts']> {
   let enabled = 0;
   let pendingApproval = 0;
   let active = 0;
@@ -111,7 +111,7 @@ function statusFromObservation(
     online,
     allowControl: extra?.allowControl ?? true,
     rules,
-    counts: summarizeRules(rules),
+    ...(obs.rules ? { counts: summarizeRules(rules) } : {}),
     ...(obs.stats ? { stats: obs.stats } : {}),
     observedAtMs: obs.at || now,
     ...(extra?.errorCode ? { errorCode: extra.errorCode, errorMessage: extra.errorMessage } : {}),
@@ -139,6 +139,7 @@ export function extractRules(result: Record<string, unknown>): RuleSummary[] | u
 }
 
 export function extractStats(result: Record<string, unknown>): ReflexStatsSummary | undefined {
+  if (![result.hits, result.totalHits].some(Number.isFinite)) return undefined;
   const num = (key: string): number => (typeof result[key] === 'number' && Number.isFinite(result[key]) ? result[key] as number : 0);
   const perRuleRaw = result.perRule;
   const perRule: ReflexStatsSummary['perRule'] = {};
@@ -187,31 +188,18 @@ export async function collectDeviceStatuses(host: PluginHost, options: { signal?
   const androidDevices = devices.filter(device => device.platform === 'android');
 
   await Promise.all(androidDevices.map(async device => {
-    const base = { sessionId: sessionId!, signal: options.signal ?? new AbortController().signal, timeoutSeconds: 8 };
+    const base = { sessionId: sessionId!, deviceId: device.id, signal: options.signal ?? new AbortController().signal, timeoutSeconds: 8 };
     const [rulesCall, statsCall] = await Promise.all([
       invokeReflex(host, 'rules.list', {}, base),
       invokeReflex(host, 'stats', {}, base),
     ]);
-    if (!rulesCall.ok) {
-      statuses.set(device.id, {
-        deviceId: device.id,
-        name: device.name,
-        online: device.online,
-        allowControl: device.allowControl === true,
-        rules: [],
-        counts: { total: 0, enabled: 0, pendingApproval: 0, active: 0 },
-        observedAtMs: now,
-        errorCode: rulesCall.code ?? 'DEVICE_ERROR',
-        errorMessage: rulesCall.message,
-      });
-      return;
-    }
-    const rules = extractRules(rulesCall.result ?? {}) ?? [];
+    const rules = rulesCall.ok ? extractRules(rulesCall.result ?? {}) : undefined;
     const stats = statsCall.ok ? extractStats(statsCall.result ?? {}) : undefined;
-    observeRules(device.id, rulesCall.result ?? {}, now);
+    if (rules) observeRules(device.id, rulesCall.result ?? {}, now);
     if (stats) observeStats(device.id, statsCall.result ?? {}, now);
     statuses.set(device.id, statusFromObservation(device.id, device.name, device.online, { at: now, rules, stats }, now, {
       allowControl: device.allowControl === true,
+      ...(!rules ? { errorCode: rulesCall.code ?? 'DEVICE_ERROR', errorMessage: rulesCall.message } : {}),
     }));
   }));
 

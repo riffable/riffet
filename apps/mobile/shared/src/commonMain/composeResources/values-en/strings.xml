@@ -401,7 +401,6 @@
     <string name="wf_verdict_fail">Fail</string>
     <string name="wf_verdict_unclear">Unclear</string>
     <string name="mail_title">Mail</string>
-    <string name="mail_settings">Plugin settings</string>
     <string name="mail_compose">Compose</string>
     <string name="mail_refresh">Refresh</string>
     <string name="mail_search_placeholder">Search mail</string>
@@ -416,7 +415,6 @@
     <string name="mail_filter_unread">Unread</string>
     <string name="mail_no_subject">(No subject)</string>
     <string name="mail_no_account_title">No mail account connected</string>
-    <string name="mail_no_account_body">Connect an account in plugin settings to read and send mail.</string>
     <string name="mail_open_settings">Open settings</string>
     <string name="mail_login_required">Mail authorization required</string>
     <string name="mail_unavailable">Mail is currently unavailable</string>

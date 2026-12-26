@@ -22,9 +22,7 @@ import riffet.shared.RiffetApi
 import riffet.shared.ViewDeclaration
 import riffet.theme.RiffetColors
 import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.icons.RiffetIcons
 import riffet.ui.page.LocalRiffetSnackbar
-import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.settings.PageBanner
@@ -33,7 +31,6 @@ import riffet.ui.settings.extensions.CenteredSpinner
 import riffet.ui.theme.LocalRiffetColors
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.app_operation_failed
-import riffet_mobile.shared.generated.resources.plugin_manage
 import riffet_mobile.shared.generated.resources.settings_retry
 import kotlin.math.roundToInt
 
@@ -61,22 +58,8 @@ internal expect fun PlatformPluginWebView(
     modifier: Modifier,
 )
 
-/**
- * A plugin's responsive full-screen web code view (`main` location, `web` client, `layout == "responsive"`,
- * no declarative renderer, valid `webEntry`). The client-side `layout` check also protects against older servers.
- */
 internal val PluginDescriptor.mainWebView: ViewDeclaration?
-    get() {
-        if (!pluginWebViewSupported) return null
-        if (webEntry == null || compatibility?.web?.ok == false) return null
-        return declared?.views?.firstOrNull { view ->
-            view.renderer == null && view.layout == "responsive" && "main" in view.locations && "web" in view.clients
-        }
-    }
-
-/** Full-screen view a plugin opens from the plugin list: L3 responsive web view when available, else L2 `main` page. */
-internal val PluginDescriptor.mainFullView: ViewDeclaration?
-    get() = mainWebView ?: mainPage
+    get() = if (pluginWebViewSupported) phoneWebView else null
 
 /**
  * Hosts a plugin's isolated L3 `main` web view inside Riffet's native page chrome: solid top bar with back
@@ -116,7 +99,7 @@ internal fun PluginWebScreen(
                 title = title,
                 onBack = onBack,
                 actions = {
-                    PageBarAction(RiffetIcons.Puzzle, stringResource(Res.string.plugin_manage), onOpenDetail)
+                    PluginSettingsAction(onOpenDetail)
                 },
             )
         },

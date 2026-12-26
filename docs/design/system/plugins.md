@@ -9,8 +9,8 @@
 | | 声明式描述 | 应用内模块 | 隔离视图 |
 |---|---|---|---|
 | 谁绘制 | 宿主组件，按插件给出的结构 | 插件的 React 组件，用 `UiKit` | 插件自带的页面，在 iframe 或 `WKWebView` 里 |
-| 平台 | Web、Mac、手机 | Web | Web、Mac |
-| 样式来源 | 宿主组件 | `UiKit` 与应用相同的 Tailwind 类 | 颜色角色变量、`--riffet-*`、元素规则，Web 可声明 `ui.controls` |
+| 平台 | Web、Mac、手机 | Web | Web、Mac、手机（响应式主视图） |
+| 样式来源 | 宿主组件 | `UiKit` 与应用相同的 Tailwind 类 | 颜色角色变量、`--riffet-*`、元素规则，Web 和手机可声明 `ui.controls` |
 | 可用位置 | `settings`、`sidebar`、`session-view`；插件页还可作 `main` | 全部 | `session-view`、`sidebar`、`file`、单实例 `main` |
 | 谁能用 | 所有插件 | 内置插件（画布、Cursor 设置页） | 本地开发包与独立安装包 |
 
@@ -20,7 +20,7 @@
 2. 需要宿主没有的交互（画布、时间线、拖拽），且是内置插件：应用内模块，只用 `UiKit` 和宿主服务。
 3. 需要宿主没有的交互，且是第三方包：隔离视图。它拿不到主应用的 DOM 和凭据，所有能力经消息桥，见 PLUGIN_ARCHITECTURE「自定义视图」。
 
-用了 2、3 的插件，必须在插件页留一行汇总（如待处理的数量、上次同步的时间），让画不了代码视图的客户端也能回答「能不能用、有没有要处理的事」。要在手机上日常使用的工作页，用第 1 种的 `main` 视图。手机目前不画应用内模块和隔离视图。哪个客户端能画什么，以客户端声明的能力集为准，不按 `clients` 名单判断，见[插件多端适配](../plugin-clients.md)。
+用了 2、3 的插件，必须在插件页留一行汇总（如待处理的数量、上次同步的时间），让画不了代码视图的客户端也能回答「能不能用、有没有要处理的事」。要在手机上日常使用的工作页，用第 1 种的 `main` 视图。手机只加载声明响应式布局且满足桥接能力的隔离主视图。哪个客户端能画什么，以客户端声明的能力集为准，不按 `clients` 名单判断，见[插件多端适配](../plugin-clients.md)。
 
 Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺动态加载 SwiftUI 代码。
 
@@ -90,7 +90,7 @@ Mac 对没有原生渲染器的仅 Web 视图显示「不可用」，不承诺�
 
 ## 4. 组件
 
-Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里声明 `ui.controls`。宿主在 iframe 内先加载同源代码构建的组件和样式，入口经 `window.riffetUI` 取用。旧客户端按能力过滤该视图。只用基础样式的视图保持原样。
+Web 和手机的隔离视图需要表单、列表或页签时，在视图的 `requires` 里声明 `ui.controls`。宿主在 iframe 或 WebView 内先加载同一份源码构建的组件和样式，入口经 `window.riffetUI` 取用。手机全页沿用桌面入口，声明 `layout: responsive`。窄屏优先单列，宽表格在自身区域滚动，主要操作不依赖悬停。旧客户端按能力过滤该视图。只用基础样式的视图保持原样。
 
 - 组件按下表选用。分组用 `SettingsGroup`，设置项用 `SettingsRow`，进入子页用 `SettingsLinkRow`。多选用 `Checkbox`，视图切换用 `UnderlineTabs`。短选项用 `Segmented`，长列表用 `Select`。
 - 用 `createElement` 和 `createRoot` 在隔离页内渲染，切换同一页的选项时更新原有树，保留焦点。移除根节点前调用 `unmount()`。布局用 §3 的变量，不依赖工作台里碰巧生成的工具类。
@@ -136,7 +136,7 @@ Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里�
 
 ### 4.1 现状
 
-- 手机没有应用内模块与隔离视图的渲染器：手机上插件界面只有声明式页面。
+- 手机上的隔离视图限单实例响应式主视图。其他位置的网页代码由 Web 或 Mac 承载。
 
 ## 5. 图标
 
@@ -154,7 +154,7 @@ Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里�
 2. **用在哪里**：插件在为哪些对象工作，例如提供商、Agent 配置、项目、任务、分享。
 3. **有没有要处理的事**：额度快用完、凭据快过期、任务失败、占用的空间太多。
 
-除此之外，插件页还放插件自己的设置和操作。三端都用原生控件绘制，插件不写界面代码；在手机上，插件页是插件唯一的界面（§4.1），所以要用它把事情做完。
+除此之外，插件页还放插件自己的设置和操作。三端都用原生控件绘制，插件不写界面代码；在手机上，配置放在详情中，日常工作优先进入主视图。
 
 ### 6.1 三层
 
@@ -254,7 +254,7 @@ Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里�
 
 ### 6.5 子页、视图与任务
 
-- **子页**放一类对象的完整列表，或者一个对象的详情；主页只放摘要，再加一个 `link` 进入子页。打开子页时，读取请求带上 `path`，子页的标题取 `PluginPage.title`。返回按钮由宿主画在页签内容的顶部，最多嵌套两层。切换页签后再回来，仍停在原来的子页；关闭插件详情后，下次回到主页。插件页作为 `main` 视图打开时，状态行只画在主页顶部，子页只有返回和标题。一组超过 12 行时，宿主加筛选框，在本地按名称、值和标签过滤。一页的条目数有上限，取自 `budgets.ts`。
+- **子页**放一类对象的完整列表，或者一个对象的详情；主页只放摘要，再加一个 `link` 进入子页。打开子页时，读取请求带上 `path`，子页的标题取 `PluginPage.title`。返回按钮由宿主画在页签内容的顶部，按 PLUGIN_PAGE_BUDGET.subpageDepth 最多嵌套三层。切换页签后再回来，仍停在原来的子页；关闭插件详情后，下次回到主页。插件页作为 `main` 视图打开时，状态行只画在主页顶部，子页只有返回和标题。一组超过 12 行时，宿主加筛选框，在本地按名称、值和标签过滤。一页的条目数有上限，取自 `budgets.ts`。
 - **全屏页**：插件可选的能力，给需要经常回来处理的插件：有待处理的队列，有一列要逐个设置的对象，或者内容需要宽度。只有设置和状态的插件只用详情。全屏页声明 `renderer: { kind: 'page', root }` 的 `main` 视图，从 `root` 这个路径开始画，子页从它往下数；详情从顶层读。两处按用途分，不放同一份内容：
 
   | | 详情（顶层） | 全屏页（`root`） |
@@ -319,13 +319,13 @@ Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里�
 
 ### 6.9 现状
 
-- Web 已画 §6.3 的 `agentBackends`、`taskProviders`、`sharePublisher`、`imChannels` 区块（2026-11-20，`app/plugins/Plugin*Block.tsx`）；Mac 与手机尚未跟进。「最近任务」只列最近 `summaryRows` 条，没有「全部 n 个」；其余三组的「全部 n 个」在组内切换，没有按 §6.5 做成子页；`agentBackends` 每个配置单独读一次目录来取登录状态；`imChannels` 空状态的按钮只打开「设置 › 机器人」，不直接开始添加。
+- Web 已画 §6.3 的 `agentBackends`、`taskProviders`、`sharePublisher`、`imChannels` 区块（2026-11-20，`app/plugins/Plugin*Block.tsx`）；手机已有 Agent 与机器人，Mac 沿用原生详情与 Web 跳转。「最近任务」只列最近 `summaryRows` 条，没有「全部 n 个」；其余三组的「全部 n 个」在组内切换，没有按 §6.5 做成子页；`agentBackends` 每个配置单独读一次目录来取登录状态。
 - `status()` 拿不到客户端语言，`PluginStatus.message` 只能是一种语言：Android 构建和 TRAE 排队加速的状态只带 `state`，原因写在插件页里。
 - Android 构建的插件页（[riffet-plugins / android/page.ts](https://github.com/riffable/riffet-plugins/blob/main/plugins/android/page.ts)）只有缺失的工具和设备，没有 §6.8 的「产物」：插件页读不到项目目录（`PluginHost` 没有列出项目、读写项目目录的接口）。
-- Web 已实现（2026-12-02）：§6.4 的 `link`（`page`、`url`）、`row` 的 `tone`、`badges` 与 `ref`、`agent` 的 `placeholder`、插件自己保存的值（`set`），§6.5 的插件自定义子页与超过 12 行的筛选，以及 `renderer: { kind: 'page', root }` 的 `main` 视图、详情里的「打开」行和指向 `root` 的 `link`（2026-12-03）。还没有实现：`link` 的 `view`；`ref` 只支持 `session`；`row` 的 `time`、`copy`；区块附加项；`flow` 按钮；`meter` 的 `time`。子页停留在 `PluginPageView` 的组件状态里，切换页签后回到主页。Mac 画 `link` 的页面与 HTTPS 链接，支持子页。Android 与 iPhone（2026-12-08）画 `link` 的 `page` 与 `url`、两层子页、`meter`、`agent`（含模型，不含成员）、`row` 的 `tone`、`badges` 与 `ref: session`，以及 `renderer: page` 的 `main` 视图；没有超过 12 行的筛选。
+- Web 已实现（2026-12-02）：§6.4 的 `link`（`page`、`url`）、`row` 的 `tone`、`badges` 与 `ref`、`agent` 的 `placeholder`、插件自己保存的值（`set`），§6.5 的插件自定义子页与超过 12 行的筛选，以及 `renderer: { kind: 'page', root }` 的 `main` 视图、详情里的「打开」行和指向 `root` 的 `link`（2026-12-03）。还没有实现：`link` 的 `view`；`ref` 只支持 `session`；`row` 的 `time`、`copy`；区块附加项；`flow` 按钮；`meter` 的 `time`。子页停留在 `PluginPageView` 的组件状态里，切换页签后回到主页。Mac 画 `link` 的页面与 HTTPS 链接，支持子页。Android 与 iPhone（2026-12-08）画 `link` 的 `page` 与 `url`、三级子页、`meter`、`agent`（含成员和模型）、`row` 的 `tone`、`badges` 与 `ref: session`，以及 `renderer: page` 的 `main` 视图；没有超过 12 行的筛选。
 - Web 已实现 §6.2 状态行、§6.3.1 的 `modelSources` 提供商与额度区块（含展开额度条、模型子页、超过 5 行的全部提供商子页和筛选，以及直达「设置 › 模型提供商」编辑/添加），并与提供商编辑、模型菜单共用额度缓存；网关适配器的 `settings` 按 §6.8 呈现为带回退说明的「默认连接」组。Mac 与手机尚未跟进。
 - `meter` 与按客户端能力降级已实现（2026-11-17）：客户端在读取和修改页面时带 `?kinds=meter`（`PLUGIN_PAGE_KINDS_PARAM`），没带的客户端收到一行 `row`，数值是「n%」或带 `value`。Web（`app/plugins/PluginPageView.tsx`）画 `meter`；Mac（`Features/Plugins/PluginPageForm.swift`）画六种基础条目、`meter` 和 `link`；手机在能力集（`PluginCapabilities`）里声明 `page.meter`、`page.agent`、`page.link`，画这三种条目。
-- 手机的插件页（Android `ui/plugins/`，iPhone `Features/Plugins/`）的 §6.3 扩展点区块只画了 `agentBackends`；登录流程里的二维码不画，只给验证码和链接。
+- 手机已有 Agent、机器人和设备授权。Android 支持原生邮箱。模型源、任务、分享和代码托管等对象的原生摘要尚未齐全。
 - 内置插件的视图图标有的只写了 `sfSymbol`（工作室），手机上画成名称首字母；应按 §5 补一份 `svg`。
 - 浏览器的插件页（`plugins/riffet/browser/page.ts`）用目录名代替项目名，「使用中」写在 `detail` 里，没有数据时用一行 `row` 占位。应分别改成 `ref: project`、`badges` 和区块的 `empty`。
 - `PluginStatus`（`packages/contracts/src/plugin-management.ts`）还没有 `time`。`NativeBackendUsage` 没有字段说明「读取成功但没有额度」的原因。`PLUGIN_PAGE_BUDGET` 已在 `budgets.ts` 定义扩展点摘要行数与子页筛选阈值，插件自定义页的条目上限尚未加入。
@@ -415,6 +415,15 @@ Web 隔离视图需要表单、列表或页签时，在视图的 `requires` 里�
 
 - 已安装和浏览共用位置页签与紧凑卡片，范围沿用工作台的分段控件和筛选菜单。启停只改变目标卡片的开关，保留其他卡片的状态和滚动位置。
 - 介绍和市场详情用应用的 Markdown 排版，表格、列表与代码块沿用会话样式。说明里的链接只打开 HTTP 和 HTTPS 地址。
+
+### 13.2 手机
+
+从抽屉和设置打开插件中心时，点同一个插件都先进入可用的详情页。目录只给能打开内容的行画箭头，去浏览器用外跳图标。安装、版本、启停和诊断仍由 Web 管理。停用项在抽屉中只读，设置中可去网页管理。
+
+- 优先打开响应式主视图、声明式主视图或原生工作页。右上角的拼图图标打开插件设置，返回时保留原来的详情。未登录或未连接时在详情中处理。没有可用详情时才直接打开设置或宿主对象。
+- 机器人按声明的平台筛选账号。添加时带平台，编辑时带账号。外部链接只打开表单，申请注册由用户发起。
+- 头像按来源插件筛选，个人资料入口仍显示全部。依赖消息菜单的命令标明使用位置。
+- 插件有自定义页时只画该页提供的可编辑项。只有普通字段时复用文本与密钥控件，保存依据读到的配置版本。保留草稿直到写入成功，密钥清除前确认。
 
 ### 账号插件
 

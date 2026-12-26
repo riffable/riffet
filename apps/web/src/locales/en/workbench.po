@@ -883,6 +883,7 @@ msgid "删除这个会话？"
 msgstr "Delete this session?"
 
 #: src/app/DirectoryPicker.tsx
+#: src/app/plugins/PluginPageView.tsx
 #: src/main.tsx
 msgid "刷新"
 msgstr "Refresh"
@@ -2685,6 +2686,10 @@ msgstr "Pause all external plugins?"
 msgid "暂无会话"
 msgstr "No sessions"
 
+#: src/app/plugins/PluginPageView.tsx
+msgid "暂无内容"
+msgstr "No content yet"
+
 #: src/app/ProjectHome.tsx
 msgid "暂时无法确认是否已发送"
 msgstr "Can't confirm whether it was sent yet"
@@ -4076,6 +4081,7 @@ msgstr "Reload"
 #: src/app/plugins/PluginMailBlock.tsx
 #: src/app/plugins/PluginMarket.tsx
 #: src/app/plugins/PluginModelSourceProviders.tsx
+#: src/app/plugins/PluginPageView.tsx
 #: src/app/plugins/PluginSharesBlock.tsx
 #: src/app/plugins/PluginTasksBlock.tsx
 #: src/app/Sidebar.tsx

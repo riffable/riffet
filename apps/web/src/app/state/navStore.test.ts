@@ -118,6 +118,21 @@ describe('automatic navigation receipt', () => {
     expect(nav.getNavigationRevision()).toBeGreaterThan(started);
   });
 
+  it.each([
+    ['?account=bot-1', { kind: 'channel', accountId: 'bot-1' }],
+    ['?add=acme.bot%2Fchat', { kind: 'add-channel', providerKind: 'acme.bot/chat' }],
+  ] as const)('restores the bot target from a shared settings link %s', (search, detail) => {
+    const pathname = '/settings/channels';
+    vi.stubGlobal('window', { location: { pathname, search, hash: '' } });
+    const nav = createNavStore();
+    expect(nav.get()).toMatchObject({ settingsSection: 'channels', settingsDetail: detail });
+    expect(pageAddressUrl(readPageAddress({ pathname, search }))).toBe(pathname + search);
+    nav.setSettingsSection('providers');
+    expect(nav.get().settingsDetail).toBeUndefined();
+    nav.openSettings('channels', detail);
+    expect(nav.get().settingsDetail).toEqual(detail);
+  });
+
   it('opens settings from /settings/<section>, keeps underlying page on close, and respects leave guards', async () => {
     vi.stubGlobal('window', { location: { pathname: '/settings/providers', search: '', hash: '' } });
     const nav = createNavStore();

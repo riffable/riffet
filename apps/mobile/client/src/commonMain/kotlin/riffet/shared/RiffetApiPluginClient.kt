@@ -263,3 +263,18 @@ private suspend fun readBoundedBytes(response: HttpResponse, maxBytes: Long): By
     }
     return out.copyOf(size)
 }
+
+/** Read only the fields used by the plugin's bot section. */
+@Serializable
+internal data class PluginChannels(val providers: List<NamedPluginContribution>, val accounts: List<PluginBotAccount>)
+
+@Serializable
+internal data class PluginBotAccount(
+    val id: String,
+    val kind: String,
+    val botName: String? = null,
+    val appId: String = "",
+    val status: PluginStatus,
+)
+
+internal suspend fun RiffetApi.pluginChannels(): PluginChannels = get("/api/channels").decode()

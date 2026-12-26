@@ -87,7 +87,11 @@ struct PluginPageForm: View {
                 Section { Text(text).font(RiffetFont.label).foregroundStyle(model.error == nil ? palette.fg3 : palette.danger).textSelection(.enabled) }
             }
             if model.path == path, let page = model.page {
-                ForEach(page.sections, id: \.id) { section in
+                let sections = page.sections.filter { !$0.items.isEmpty }
+                if sections.isEmpty, model.error == nil, model.message == nil {
+                    Section { SettingsEmptyState(title: String(localized: "暂无内容"), message: "") }
+                }
+                ForEach(sections, id: \.id) { section in
                     Section {
                         ForEach(Array(section.items.enumerated()), id: \.offset) { _, item in
                             PluginPageRow(item: item, heading: section.title, locked: disabled || model.busy, set: set, press: press, open: subpages.count < Int(PluginPageControllerKt.PLUGIN_PAGE_MAX_DEPTH) ? { subpages.append($0) } : nil)
@@ -208,7 +212,10 @@ private struct PluginPageRow: View {
             let figure = item.value ?? shown.formatted(.number.precision(.fractionLength(0))) + "%"
             let tone = !quota ? palette.fg2 : shown <= 0 ? palette.danger : shown < 20 ? palette.warning : palette.fg2
             SettingsRow(item.label, detail: item.detail) {
-                Text(verbatim: figure).monospacedDigit().foregroundStyle(tone)
+                HStack(spacing: Space.md) {
+                    Text(verbatim: figure).monospacedDigit().foregroundStyle(tone)
+                    ForEach(Array(item.buttons.enumerated()), id: \.offset) { _, button in pageButton(button) }
+                }
             }
             ProgressBar(value: shown / 100, label: Text(verbatim: item.label))
         case "link":

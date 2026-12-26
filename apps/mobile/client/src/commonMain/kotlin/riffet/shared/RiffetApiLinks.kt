@@ -46,7 +46,7 @@ suspend fun RiffetApi.linkedServerWebAddress(serverId: String, entryIsLocal: Boo
     return link.localWebUrl.takeIf { entryIsLocal }?.let(::webBase) ?: link.webUrl?.let(::webBase)
 }
 
-private fun webBase(value: String): String? {
+internal fun webBase(value: String): String? {
     if (value.any { it.isWhitespace() || it.isISOControl() || it in "\\?#" }) return null
     val scheme = value.substringBefore("://", "").lowercase()
     if (scheme != "http" && scheme != "https") return null

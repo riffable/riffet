@@ -12,6 +12,7 @@ const PAGES = ['inbox', 'tasks', 'collaborations', 'automations', 'council', 'ma
 export type AddressPage = (typeof PAGES)[number];
 
 export type SettingsDetail =
+  | { kind: 'add-channel'; providerKind: string }
   | { kind: 'channel'; accountId: string; card?: boolean; chat?: string }
   | { kind: 'provider'; backendId: string; profileId: string };
 export type PluginSubpage =
@@ -90,7 +91,9 @@ export function readPageAddress(location: Pick<Location, 'pathname' | 'search'>)
     if (head === 'settings' && id) {
       address.settingsSection = id;
       const accountId = search.get('account');
+      const providerKind = search.get('add');
       if (id === 'channels' && accountId) address.settingsDetail = { kind: 'channel', accountId, ...(search.has('card') ? { card: true } : {}), ...(search.get('chat') ? { chat: search.get('chat')! } : {}) };
+      else if (id === 'channels' && providerKind) address.settingsDetail = { kind: 'add-channel', providerKind };
       if (id === 'providers' && backendId && profileId) address.settingsDetail = { kind: 'provider', backendId, profileId };
     }
     const pluginId = head === 'plugins' ? search.get('id') : undefined;
@@ -131,6 +134,7 @@ export function pageAddressUrl(address: PageAddress): string {
   }
   if (page === 'settings') {
     const path = settingsSection ? `/settings/${encodeURIComponent(settingsSection)}` : '/settings';
+    if (settingsDetail?.kind === 'add-channel') return `${path}?${new URLSearchParams({ add: settingsDetail.providerKind })}`;
     if (settingsDetail?.kind === 'channel') return `${path}?${new URLSearchParams({ account: settingsDetail.accountId, ...(settingsDetail.card ? { card: '1' } : {}), ...(settingsDetail.chat ? { chat: settingsDetail.chat } : {}) })}`;
     if (settingsDetail?.kind === 'provider') return `${path}?${new URLSearchParams({ backend: settingsDetail.backendId, profile: settingsDetail.profileId })}`;
     return path;

@@ -374,6 +374,9 @@ data class PluginDescriptor(
     val declared: PluginDeclarations? = null,
     /** The plugin list's group (`PluginGroup.wire`), when the server sends it from the unfiltered declarations; see [placement]. */
     val group: String? = null,
+    /** Navigation metadata only, never passed to the in-app view renderer. */
+    val webMainViews: List<NamedPluginContribution>? = null,
+    val webMenuOnly: Boolean = false,
     /** Per entry, whether the package's `hostApi` ranges match this host; a client skips an entry whose `ok` is false. */
     val compatibility: PluginCompatibility? = null,
     /** A development or installed package's web entry, a script served at `/api/integrations/<id>/files/<path>`; [WebEntry.integrity] is `sha256-<hex>`. */
@@ -382,7 +385,17 @@ data class PluginDescriptor(
     val capabilities: List<String>? = null,
     /** With `process.exec`: the commands the package runs on this machine, outside the sandbox. */
     val executables: List<String>? = null,
-)
+) {
+    val phoneWebView: ViewDeclaration?
+        get() = if (webEntry == null || compatibility?.web?.ok == false) null else declared?.views?.firstOrNull {
+            it.renderer == null && it.layout == "responsive" && "main" in it.locations && "web" in it.clients
+        }
+    val phonePageView: ViewDeclaration?
+        get() = declared?.views?.firstOrNull { "main" in it.locations && it.renderer?.kind == "page" }
+    val hasBots: Boolean get() = !declared?.imChannels.isNullOrEmpty()
+    val hasPluginPage: Boolean get() = enabled && (declared?.page != null || hasPlainSettings || declared == null && group == null)
+    internal val hasPlainSettings: Boolean get() = declared?.page == null && settings.any { it.kind == "text" || it.kind == "secret" }
+}
 
 @Serializable
 data class WebEntry(val path: String, val integrity: String? = null)
@@ -418,9 +431,9 @@ data class PluginDeclarations(
     val codeHostingProviders: List<CodeHostingProviderDeclaration>? = null,
     /** Model uses the plugin asks the user to choose in Settings; see [ModelUseDeclaration]. */
     val modelUses: List<ModelUseDeclaration>? = null,
+    val imChannels: List<NamedPluginContribution>? = null,
     // Kinds this client does not draw, kept raw so [pluginGroupOf] places the plugin as the server does.
     val speechRecognizer: JsonElement? = null,
-    val imChannels: JsonElement? = null,
     val avatarStyles: JsonElement? = null,
     val diagrams: JsonElement? = null,
     val queries: JsonElement? = null,
@@ -457,7 +470,7 @@ data class PluginPageResponse(
 @Serializable
 data class PluginPage(val sections: List<PluginPageSection> = emptyList(), val refreshMs: Int? = null, val title: String? = null) {
     fun offers(button: PluginPageButton): Boolean = !button.disabled && sections.any { section ->
-        section.items.any { item -> button in item.buttons || item.options.any { !it.disabled && it.button == button } }
+        section.items.any { item -> button in item.buttons || item.options.any { it.button == button } }
     }
 }
 
@@ -566,7 +579,9 @@ data class ViewDeclaration(
     val requires: List<String> = emptyList(),
     /** Present on `file`-location views to declare the lowercase file extensions they handle. */
     val files: ViewFiles? = null,
-)
+) {
+    val usesControls: Boolean get() = "ui.controls" in requires
+}
 
 /**
  * `kind` is `tasks`, `list`, `form`, `detail` or `page`. [provider] is a task provider of the same plugin
@@ -655,6 +670,7 @@ data class PluginField(
     val kind: String = "text",
     val value: String? = null,
     val set: Boolean? = null,
+    val secretHint: String? = null,
 )
 
 /** [kind] is `run` or `device-flow`. */

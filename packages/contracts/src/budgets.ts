@@ -1168,6 +1168,8 @@ export const PLUGIN_PAGE_BUDGET = {
   textChars: 4_096,
   /** Extension-point rows shown inline before linking to a full-list subpage. */
   summaryRows: 5,
+  /** List → object → object-specific settings, below the root page. */
+  subpageDepth: 3,
   /** Row count above which a subpage adds a local filter input. */
   filterThreshold: 12,
   /** Characters of a subpage path (`PluginPageContext.path`). */

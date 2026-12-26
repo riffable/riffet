@@ -33,6 +33,7 @@ verify:
 - `reflex_propose_rule` 与 `reflex_import_gkd` 的产物在端侧固定为未审批、禁用，仅机主在 Riffet App 内可启用；本插件不提供审批入口。
 - `reflex_import_gkd_url` 先在服务端完成 SSRF 校验与限量抓取，再把原始文本交给端侧 `rules.import_gkd`；抓取失败返回 `INVALID_URL` / `UNSAFE_URL` / `DNS_FAILED` / `FETCH_TIMEOUT` / `FETCH_TOO_LARGE` / `BAD_STATUS`。
 - 详情页每 10s 自动刷新一次，刷新按钮强制重探；页面只读，所有审批/启用仍只能在手机本机完成。
+- 主会话绑定多台设备时，读取规则和统计都要传当前设备的 `deviceId`，缺少时宿主返回 `DEVICE_REQUIRED`。两项分别汇总，部分设备读取失败时标明读到的设备数，缺失的读数留空或显示「—」。
 - `reflex_snapshot` 的图片为 ≤1024px JPEG 预览，完整节点树以精简 JSON 返回并在超量时标注截断。
 
 ## 排障

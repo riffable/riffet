@@ -24,6 +24,7 @@ verify:
 
 ## 外部行为
 
+- 插件按原声明分组，webMainViews 只供跳转。
 - 成员记忆由 `assistant/member-memory.ts` 校验来源和版本。只有有效的 `run_report` 才推进整理进度，入队和会话结束都保留未确认内容。
 
 - 群话题默认逐条 @，私聊免 @。先判断触发，再登记和处理命令。
@@ -35,7 +36,7 @@ verify:
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
 - 屏幕操作、预授权、启动应用和主屏插件的 `watch_frame`、`act_if_unchanged` 由 `riffet-mcp/devices.ts#boundAction` 绑定单一在线流，断线或重启后不补发。
 - `wait_change.identity` 仅用于 `tap(ref)` 后紧跟读数复查的两步批次。须带 `observe: true`，失败时不可去掉身份重发。
-- 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。
+- 各来源独立读登录状态，未激活只给静态信息。
 
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
 - 插件错误参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限；隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。

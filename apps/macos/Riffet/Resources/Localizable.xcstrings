@@ -10284,6 +10284,16 @@
         }
       }
     },
+    "回答的更多菜单": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More menu on an answer"
+          }
+        }
+      }
+    },
     "回退": {
       "localizations": {
         "en": {

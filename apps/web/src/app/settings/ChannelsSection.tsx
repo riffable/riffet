@@ -65,6 +65,8 @@ export function ChannelsSection() {
     </EmptyState>
     : <div className="flex justify-center p-5"><Spinner /></div>;
 
+  const add = routeDetail?.kind === 'add-channel' ? routeDetail : undefined;
+  const provider = providerOf(state, add?.providerKind);
   const detail = channel ? state.accounts.find((account) => account.id === channel.accountId) : undefined;
   const detailChat = channel?.chat ? state.chats.find((chat) => chat.key === channel.chat && chat.account === detail?.id) : undefined;
   const detailProvider = providerOf(state, detail?.kind);
@@ -101,8 +103,8 @@ export function ChannelsSection() {
         ? <CardSettings account={detail} capabilities={detailProvider?.card} busy={busy} run={run} onBack={back} />
         : detailChat
         ? <ChatRules account={detail} chat={detailChat} busy={busy} run={run} onBack={back} />
-        : <BotDetail account={detail} state={state} busy={busy} run={run} onBack={back} onOpenCard={() => openChannel(detail.id, { card: true })} onOpenChat={(key) => openChannel(detail.id, { chat: key })} onDialog={openDialog} />
-      : channel
+        : <BotDetail key={detail.id} account={detail} state={state} busy={busy} run={run} onBack={back} onOpenCard={() => openChannel(detail.id, { card: true })} onOpenChat={(key) => openChannel(detail.id, { chat: key })} onDialog={openDialog} />
+      : channel || (add && !provider)
         ? <EmptyState icon={<IconBot />} title={t`机器人不可用`}><Button size="sm" variant="secondary" onClick={back}><Trans>返回</Trans></Button></EmptyState>
         : state.accounts.length === 0
         ? canAdd
@@ -125,6 +127,8 @@ export function ChannelsSection() {
             </button>;
           })}
         </SettingsGroup>}
-    {dialog && <AddBotDialog key={dialog.key} open={dialog.open} mode={dialog.mode} state={state} onChanged={reload} onOpenChange={(open) => setDialog((current) => current && { ...current, open })} />}
+    {add && provider && <AddBotDialog key={provider.id} routeManaged open mode={{ kind: 'add', providerKind: provider.id }}
+      state={state} onChanged={reload} onOpenChange={open => { if (!open) back(); }} />}
+    {!add && dialog && <AddBotDialog key={dialog.key} open={dialog.open} mode={dialog.mode} state={state} onChanged={reload} onOpenChange={(open) => setDialog((current) => current && { ...current, open })} />}
   </div>;
 }

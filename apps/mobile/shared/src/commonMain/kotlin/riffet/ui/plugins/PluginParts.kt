@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
@@ -44,12 +45,16 @@ import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.icons.AgentMarks
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarAction
 import riffet.ui.platform.LocalImageScope
 import riffet.ui.platform.rememberRiffetImageLoader
 import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.plugin_manage
+import riffet_mobile.shared.generated.resources.app_operation_failed
 import riffet_mobile.shared.generated.resources.plugin_status_attention
 import riffet_mobile.shared.generated.resources.plugin_status_setup
 import riffet_mobile.shared.generated.resources.plugin_status_unavailable
@@ -59,6 +64,20 @@ import riffet_mobile.shared.generated.resources.plugin_status_unavailable
  * words, and the full page its `main` view opens. Install, upgrade, enable and diagnostics stay on Web.
  */
 
+@Composable
+internal fun pluginUrlOpener(): (String) -> Unit {
+    val uri = LocalUriHandler.current
+    val snackbar = LocalRiffetSnackbar.current
+    val failed = stringResource(Res.string.app_operation_failed)
+    return { url -> runCatching { uri.openUri(url) }.onFailure { snackbar?.show(failed) } }
+}
+
+/** Shared rightmost action on a plugin's Web, declarative or native workspace. */
+@Composable
+internal fun PluginSettingsAction(onClick: () -> Unit) {
+    PageBarAction(RiffetIcons.Puzzle, stringResource(Res.string.plugin_manage), onClick)
+}
+
 /** The plugin's name in the reader's language. */
 internal val PluginDescriptor.shownTitle: String
     get() = localizedPluginText(title, L10n.locale)?.takeIf { it.isNotBlank() } ?: name.ifBlank { id }
@@ -66,10 +85,6 @@ internal val PluginDescriptor.shownTitle: String
 /** The plugin's one line about itself in the reader's language; null when it has none. */
 internal val PluginDescriptor.shownDescription: String?
     get() = localizedPluginText(description, L10n.locale)?.trim()?.takeIf { it.isNotEmpty() }
-
-/** The `main` view drawn as a plugin page (`renderer: { kind: 'page' }`), the plugin's full page on a phone (§4.2). */
-internal val PluginDescriptor.mainPage: ViewDeclaration?
-    get() = declared?.views?.firstOrNull { view -> view.renderer?.kind == "page" && "main" in view.locations }
 
 /** A view's name in the reader's language. */
 internal val ViewDeclaration.shownTitle: String
@@ -151,8 +166,11 @@ internal fun PluginMark(plugin: PluginDescriptor?, size: Dp, tint: Color = Local
         }
     }
     val sizePx = with(density) { size.roundToPx().coerceAtLeast(1) }
-    val packageRequest = remember(context, imageScope, serverId, plugin?.id, plugin?.version, packageSvg, sizePx) {
-        val bytes = packageSvg ?: return@remember null
+    val packageRequest = remember(context, imageScope, serverId, plugin?.id, plugin?.version, packageSvg, sizePx, tint) {
+        val original = packageSvg ?: return@remember null
+        // SVG in a standalone image has no inherited foreground. Keep explicit brand colours.
+        val svg = original.decodeToString()
+        val bytes = if ("currentColor" in svg) svg.replace("currentColor", tint.toCssColor()).encodeToByteArray() else original
         val target = plugin ?: return@remember null
         ImageRequest.Builder(context)
             .data(bytes)

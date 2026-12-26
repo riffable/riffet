@@ -54,6 +54,7 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 - 菜单栏面板从 `InboxSnapshot` 选择可操作项，分组和空态只看实际显示的内容。待验收按会话展开，留在完整收件箱；不要连带改动 Dock 角标或通知。
 
 - 插件面板激活后一直加载，检查 `PluginViewActivation` 的任务标识。目录刷新只改了状态说明或配置时，激活仍可完成，但不能覆盖新目录。
+- 插件介绍里缺少工作室入口时，检查 `Features/Plugins/PluginsPage.swift` 是否读取 `webMainViews`。服务端会从 Mac 的 `declared.views` 过滤掉仅在 Web 提供的主视图。回答菜单中的命令需要消息上下文，只在回答上执行。
 - 开关插件时整页变暗，检查卡片是否误用了全页 `busy`。启停进度由 `PluginManagementStore.switching` 按插件记录。介绍页加载 README 不依赖可选的功能入口。
 - 插件更新后应留在原列表。排查授权与详情切换时，检查当前源、已选版本和连接。详情正文随父窗口压缩，避免用上一个授权窗的高度固定正文。
 - 悬停时崩溃，系统日志里 `TipPanel` 反复更新约束，先查 `Theme/Tooltip.swift#TipCenter`。提示窗口由 `show` 测量并设置大小，手动定尺寸的浮层统一用 `NSPanel.installManuallySizedContent` 让 SwiftUI 跟随容器，直接作为窗口根视图会触发重复调整。

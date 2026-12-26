@@ -17,6 +17,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -29,8 +31,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,11 +63,14 @@ import riffet.ui.agents.AgentGlyph
 import riffet.ui.agents.LocalAgentRoster
 import riffet.ui.agents.rememberAgentRosterState
 import riffet.ui.theme.LocalPageActive
+import riffet.ui.theme.collectAsStateWhileShown
+import riffet.ui.state.SessionListState
+import kotlinx.coroutines.flow.StateFlow
 import riffet.ui.page.LocalRiffetSnackbar
-import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageBarProgress
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.ConfirmDialog
+import riffet.ui.design.EmptyState
 import riffet.ui.design.GroupField
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
@@ -95,6 +101,9 @@ import riffet_mobile.shared.generated.resources.*
  * has is drawn; subpages are pushed pages, at most two below where the page started. Values are set one at a time and
  * the page is redrawn from the server's answer. A secret is written or cleared, never shown.
  */
+
+/** The workbench owns this feed. Only member-enabled items observe the current server's roster. */
+internal val LocalPluginLists = compositionLocalOf<StateFlow<SessionListState>?> { null }
 
 /** The extra item kinds the phone draws (`PLUGIN_PAGE_EXTRA_KINDS`). */
 internal val PLUGIN_PAGE_KINDS = listOf("meter", "agent", "link")
@@ -136,12 +145,13 @@ internal class PluginPageLinks(
     val openMail: (() -> Unit)? = null,
     /** Whether [openMain] can open an isolated L3 web code view in addition to L2 `renderer: page`. */
     val supportsWebMain: Boolean = false,
+    /** Back already opens this workspace. Do not duplicate it in the settings group. */
+    val fromMain: Boolean = false,
     /** Where the plugin's full page starts; a link to it from the detail opens the full page (plugins.md §6.5). */
     val mainRoot: String? = null,
     val editValue: (path: String?, key: String) -> Unit,
     val openSession: (String) -> Unit,
     val sessionTitle: (String) -> String?,
-    val openAgents: () -> Unit,
     /** The server the page belongs to, for the `agent` item's providers and models. */
     val api: riffet.shared.RiffetApi? = null,
 )
@@ -166,7 +176,7 @@ internal fun PluginPageScreen(
     val controller = remember(controllers, pluginId, path, main) { controllers.of(pluginId, path, main) }
     val state by remember(controller) { controller?.state ?: kotlinx.coroutines.flow.MutableStateFlow(PluginPageState(pluginId)) }.collectAsState()
     // A plugin that builds no page of its own shows only the host's layer; one read from an older server is tried.
-    val drawsPage = plugin == null || main || path != null || plugin.declared?.let { it.page != null } ?: true
+    val drawsPage = plugin == null || plugin.enabled && (main || path != null || plugin.hasPluginPage)
     LaunchedEffect(controller, drawsPage) { if (drawsPage && controller != null && controller.state.value.page == null) controller.load() }
     val active = LocalPageActive.current
     LaunchedEffect(controller, active, drawsPage) { if (drawsPage) controller?.setVisible(active) }
@@ -189,22 +199,26 @@ internal fun PluginPageScreen(
     }
     val title = when {
         depth > 0 -> state.page?.title ?: plugin?.shownTitle.orEmpty()
-        main -> plugin?.mainPage?.shownTitle ?: plugin?.shownTitle.orEmpty()
+        main -> plugin?.phonePageView?.shownTitle ?: plugin?.shownTitle.orEmpty()
         else -> plugin?.shownTitle ?: pluginId
     }
     SettingsPage(
         title, onBack,
         refreshing = false,
-        onRefresh = { if (drawsPage) controller?.refresh() },
+        onRefresh = if (drawsPage && state.page != null) ({ controller?.refresh() }) else null,
         actions = {
             if (state.busy) PageBarProgress()
-            else if (main && depth == 0) PageBarAction(RiffetIcons.Puzzle, stringResource(Res.string.plugin_manage), links.openDetail)
+            else if (main && depth == 0) PluginSettingsAction(links.openDetail)
         },
     ) {
-        if (depth == 0 && plugin != null) PluginHostLayer(plugin, controller, showBlocks = !main, links = links, enabled = !state.busy)
+        val hasHost = if (depth == 0 && plugin != null) {
+            PluginHostLayer(plugin, controller, showBlocks = !main, links = links, enabled = !state.busy)
+        } else false
         val page = state.page
         when {
-            plugin != null && !plugin.enabled || !drawsPage -> Unit
+            !drawsPage || page != null && page.sections.none { section -> section.items.any { it.kind in DRAWN_KINDS } } -> {
+                if (!hasHost) EmptyState(stringResource(Res.string.plugin_page_empty), icon = RiffetIcons.Puzzle, fill = false)
+            }
             page == null && state.loading -> CenteredSpinner()
             page == null -> PageBanner((state.error ?: "").ifEmpty { failed }, SettingsNoticeKind.ERROR, stringResource(Res.string.settings_retry)) { controller?.load() }
             controller != null -> PluginSections(page, controller, path, depth, links, enabled = !state.busy)
@@ -215,12 +229,13 @@ internal fun PluginPageScreen(
 
 /**
  * The host's layer (plugins.md §6.1–6.3): the plugin's status, what it is missing, its sign-in, the way to its full
- * page, and a block for each extension point the phone can describe (its Agents).
+ * page, and a block for each extension point the phone can describe.
  */
 @Composable
-private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageController?, showBlocks: Boolean, links: PluginPageLinks, enabled: Boolean) {
+private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageController?, showBlocks: Boolean, links: PluginPageLinks, enabled: Boolean): Boolean {
     val metrics = LocalInterfaceStyle.current.metrics
-    val directory = riffet.ui.agents.rememberPluginServer()?.plugins
+    val server = riffet.ui.agents.rememberPluginServer()
+    val directory = server?.plugins
     val others by remember(directory) { directory?.state ?: kotlinx.coroutines.flow.MutableStateFlow(PluginDirectoryState()) }.collectAsState()
     // The full page carries the plugin's own content; its status shows there only when out of the ordinary.
     val statusText = when {
@@ -232,9 +247,14 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
     val missing = plugin.requires.orEmpty().filter { need -> !need.optional && others.loaded && others.plugins.none { it.id == need.id && it.enabled } }
         .map { need -> others.plugins.firstOrNull { it.id == need.id }?.shownTitle ?: need.id }
     val signIns = if (plugin.enabled && showBlocks) plugin.actions.filter { it.kind == "device-flow" } else emptyList()
-    val main = (if (links.supportsWebMain) plugin.mainFullView else plugin.mainPage).takeIf { showBlocks && plugin.enabled }
-    val openMail = links.openMail.takeIf { showBlocks && plugin.enabled }
-    if (statusText != null || missing.isNotEmpty() || signIns.isNotEmpty() || main != null || openMail != null) SettingsGroup("") {
+    val main = (plugin.mainWebView?.takeIf { links.supportsWebMain } ?: plugin.phonePageView).takeIf { showBlocks && plugin.enabled && !links.fromMain }
+    val mailSetup = showBlocks && plugin.enabled && links.openMail != null && plugin.statusException && signIns.isEmpty()
+    val openMail = links.openMail.takeIf { showBlocks && plugin.enabled && !plugin.statusException && !links.fromMain }
+    val webUrl = if (showBlocks) server?.phoneEntry(plugin, allowManagement = true, mail = true, web = pluginWebViewSupported)?.url else null
+    val openExternal = pluginUrlOpener()
+    val webMenu = showBlocks && plugin.enabled && plugin.webMenuOnly
+    val hasGeneral = statusText != null || missing.isNotEmpty() || signIns.isNotEmpty() || main != null || openMail != null || webUrl != null
+    if (hasGeneral) SettingsGroup("") {
         if (statusText != null) GroupRow(
             title = statusText, titleLines = 3,
             leading = { StatusDot(tone, metrics.controlInset * 2 / 3) },
@@ -245,12 +265,27 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
         signIns.forEach { action ->
             SettingsActionRow(action.label, onClick = { controller?.runAction(action.id) }, enabled = enabled && controller != null)
         }
+        if (mailSetup) SettingsActionRow(
+            stringResource(Res.string.plugin_check_again), enabled = enabled, busy = others.loading,
+            onClick = { directory?.refresh(); controller?.refresh() },
+        )
         if (openMail != null) GroupRow(title = stringResource(Res.string.mail_open_mailbox), chevron = true, onClick = openMail)
         if (main != null) GroupRow(title = stringResource(Res.string.plugin_open_view, main.shownTitle), chevron = true, onClick = links.openMain)
+        if (webUrl != null) {
+            GroupRow(
+                title = stringResource(if (mailSetup) Res.string.plugin_guide else Res.string.plugin_open_web),
+                chevron = true, chevronIcon = RiffetIcons.ExternalLink,
+                onClick = { openExternal(webUrl) },
+            )
+        }
     }
+    if (mailSetup) SettingsFootnote(stringResource(Res.string.plugin_mail_server))
+    if (webMenu) SettingsFootnote(stringResource(Res.string.plugin_menu_desktop))
     val agents = plugin.declared?.agentBackends.orEmpty()
-    if (showBlocks && agents.isNotEmpty()) {
+    val showAgents = showBlocks && plugin.enabled && agents.isNotEmpty()
+    if (showAgents) {
         val roster = rememberAgentRosterState().roster
+        val url = server?.agentSettingsUrl
         val signedOut = stringResource(Res.string.settings_signed_out)
         val unavailable = stringResource(Res.string.plugin_status_unavailable)
         SettingsGroup("Agent") {
@@ -265,12 +300,16 @@ private fun PluginHostLayer(plugin: PluginDescriptor, controller: PluginPageCont
                         entry.needsLogin -> signedOut
                         else -> null
                     },
-                    chevron = true,
-                    onClick = links.openAgents,
+                    chevron = url != null, chevronIcon = RiffetIcons.ExternalLink,
+                    onClickLabel = stringResource(Res.string.plugin_open_web),
+                    onClick = url?.let { { openExternal(it) } },
                 )
             }
         }
     }
+    val showBots = showBlocks && plugin.enabled && plugin.hasBots
+    if (showBots) PluginBots(plugin)
+    return hasGeneral || showAgents || showBots || mailSetup || webMenu
 }
 
 /** The plugin's own sections, in its order: a title, the items on one card, the footer under it. */
@@ -281,8 +320,9 @@ private fun PluginSections(page: PluginPage, controller: PluginPageController, p
     page.sections.forEach { section ->
         val items = section.items.filter { it.kind in DRAWN_KINDS }
         if (items.isEmpty()) return@forEach
-        // A choice whose label repeats the section's title does not say it twice (plugins.md §6.4).
-        SettingsGroup(section.title.orEmpty()) {
+        val only = items.singleOrNull()
+        val heading = section.title?.takeUnless { only?.kind == "choice" && only.label == it && only.options.none { opt -> opt.button != null } }
+        SettingsGroup(heading.orEmpty()) {
             items.forEach { item -> PluginItem(item, section.title, controller, path, depth, links, enabled, press) }
         }
         section.footer?.takeIf { it.isNotBlank() }?.let { SettingsFootnote(it) }
@@ -317,20 +357,35 @@ private fun PluginItem(
 ) {
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
-    val uri = LocalUriHandler.current
     val notSet = stringResource(Res.string.session_not_set)
     when (item.kind) {
         "toggle" -> SettingsSwitchRow(item.label, item.detail, item.on, enabled = enabled && item.key != null) { on -> item.key?.let { controller.setToggle(it, on) } }
         "choice" -> {
-            val selected = item.options.firstOrNull { it.value == item.value }
-            SettingsChoiceRow(
-                title = item.label,
-                options = item.options.filter { !it.disabled || it.value == item.value }.map { it.value to it.label },
-                value = item.value.orEmpty(),
-                subtitle = selected?.detail,
-                enabled = enabled && item.key != null,
-            ) { next -> item.key?.let { controller.setText(it, next) } }
-            selected?.button?.let { button -> ButtonRow(button, enabled, press) }
+            val key = item.key
+            if (item.options.any { it.button != null }) {
+                if (sectionTitle != item.label) GroupRow(title = item.label)
+                item.options.forEach { option ->
+                    val selected = option.value == item.value
+                    val icon = option.icon?.takeIf { it.kind == "agent" }
+                    GroupRow(
+                        title = option.label, subtitle = option.detail,
+                        role = Role.RadioButton, modifier = Modifier.semantics { this.selected = selected },
+                        leading = if (icon != null) ({ AgentGlyph(icon.id, metrics.iconSize) }) else null,
+                        trailing = if (selected) ({ Icon(RiffetIcons.Check, null, tint = colors.accent, modifier = Modifier.size(metrics.smallIconSize)) }) else null,
+                        enabled = enabled && key != null && !option.disabled,
+                        onClick = { if (!selected && key != null) controller.setText(key, option.value) },
+                    )
+                    option.button?.let { ButtonRow(it, enabled, press) }
+                }
+            } else {
+                SettingsChoiceRow(
+                    title = item.label,
+                    options = item.options.filter { !it.disabled || it.value == item.value }.map { it.value to it.label },
+                    value = item.value.orEmpty(),
+                    subtitle = item.options.firstOrNull { it.value == item.value }?.detail,
+                    enabled = enabled && key != null,
+                ) { next -> key?.let { controller.setText(it, next) } }
+            }
         }
         "text" -> {
             val value = when {
@@ -364,6 +419,7 @@ private fun PluginItem(
             item.buttons.forEach { ButtonRow(it, enabled, press) }
         }
         "link" -> {
+            val openExternal = pluginUrlOpener()
             val url = item.url?.takeIf { it.startsWith("https://") }
             val subpage = item.page?.takeIf { url == null && depth < riffet.ui.plugins.PLUGIN_PAGE_MAX_DEPTH }
             GroupRow(
@@ -374,7 +430,7 @@ private fun PluginItem(
                 chevron = subpage != null,
                 enabled = url != null || subpage != null,
                 onClick = {
-                    if (url != null) runCatching { uri.openUri(url) }
+                    if (url != null) openExternal(url)
                     else if (subpage != null && links.mainRoot != null && subpage == links.mainRoot) links.openMain()
                     else if (subpage != null) links.openSubpage(subpage, depth + 1)
                 },
@@ -467,10 +523,7 @@ private fun MeterRow(item: PluginPageItem) {
 }
 
 /**
- * The host-drawn Agent choice (plugins.md §6.4 `agent`, Web's `AgentItem`): the Agent, then, once one is chosen, its
- * provider and model in the app's model picker, grouped by provider when it has several. Saved as
- * `{"backendId", "profileId"?, "model"?}`; the Agent's 默认 entry clears the value. `includeMembers` is not offered on
- * the phone: a saved member shows as the value and can be replaced with an Agent.
+ * Choose an Agent and its model, or a team member. Changing the member uses that member's own defaults.
  */
 @Composable
 private fun AgentItemRow(item: PluginPageItem, controller: PluginPageController, enabled: Boolean, api: riffet.shared.RiffetApi?) {
@@ -479,7 +532,8 @@ private fun AgentItemRow(item: PluginPageItem, controller: PluginPageController,
     val saved = remember(item.value) {
         item.value?.let { raw -> runCatching { RiffetJson.instance.parseToJsonElement(raw).jsonObject }.getOrNull() }
     }
-    val current = saved?.get("backendId")?.jsonPrimitive?.contentOrNull
+    val memberId = saved?.get("memberId")?.jsonPrimitive?.contentOrNull?.takeIf { item.includeMembers }
+    val current = saved?.get("backendId")?.jsonPrimitive?.contentOrNull?.takeIf { memberId == null }
     val profileId = saved?.get("profileId")?.jsonPrimitive?.contentOrNull
     val model = saved?.get("model")?.jsonPrimitive?.contentOrNull
     val key = item.key
@@ -494,14 +548,36 @@ private fun AgentItemRow(item: PluginPageItem, controller: PluginPageController,
         }
         controller.set(key, JsonPrimitive(RiffetJson.instance.encodeToString(JsonObject.serializer(), value)))
     }
-    val options = listOf("" to placeholder) + roster.entries.filter { it.id != "chat" && (it.available || it.id == current) }.map { it.id to it.label }
+    val lists = LocalPluginLists.current
+    val members = if (item.includeMembers && lists != null) {
+        val state = lists.collectAsStateWhileShown()
+        val serverId = api?.targetServerId.orEmpty()
+        val team by remember(state, serverId) {
+            derivedStateOf { if (serverId.isEmpty()) state.value.teamMembers else state.value.linkedTeamMembersOf(serverId) }
+        }
+        team.orEmpty()
+    } else emptyList()
+    val memberLabel = stringResource(Res.string.team_members)
+    val options = buildList {
+        add("" to placeholder)
+        for (entry in roster.entries) {
+            if (entry.id != "chat" && (entry.available || entry.id == current)) add("agent/" + entry.id to entry.label)
+        }
+        for (member in members) add("member/" + member.id to "$memberLabel · " + member.name)
+        if (memberId != null && members.none { it.id == memberId }) add("member/$memberId" to "$memberLabel · $memberId")
+    }
     SettingsChoiceRow(
         title = item.label,
         options = options,
-        value = current.orEmpty(),
+        value = memberId?.let { "member/$it" } ?: current?.let { "agent/$it" }.orEmpty(),
         subtitle = item.detail,
         enabled = enabled && key != null,
-    ) { next -> if (next != current.orEmpty()) save(next.ifEmpty { null }, null, null) }
+    ) { next ->
+        if (next.startsWith("member/") && key != null) {
+            val value = buildJsonObject { put("memberId", JsonPrimitive(next.removePrefix("member/"))) }
+            controller.setText(key, value.toString())
+        } else save(next.removePrefix("agent/").ifEmpty { null }, null, null)
+    }
     if (current == null || api == null) return
     // The chosen Agent's providers and each one's models, read when the picker opens (and once for the saved model's name).
     var profiles by remember(api, current) { mutableStateOf<List<riffet.contracts.NativeBackendProfileSettings>>(emptyList()) }
@@ -575,6 +651,7 @@ internal fun PluginValueEditPage(controllers: PluginPageControllers, pluginId: S
     val initial = remember(item?.kind, key) { if (list) item?.values.orEmpty().joinToString("\n") else if (item?.secret == true) "" else item?.value.orEmpty() }
     var draft by remember(key) { mutableStateOf(initial) }
     var sent by remember { mutableStateOf(false) }
+    var clearing by remember(key) { mutableStateOf(false) }
     // The answer to what was sent: gone back on success, kept here with the reason on failure.
     LaunchedEffect(sent, state.busy, state.error) {
         if (sent && !state.busy) {
@@ -603,11 +680,20 @@ internal fun PluginValueEditPage(controllers: PluginPageControllers, pluginId: S
             )
         }
         if (item?.secret == true && item.set) SettingsGroup("") {
-            SettingsActionRow(stringResource(Res.string.plugin_secret_clear), danger = true, enabled = !state.busy, onClick = {
-                val c = controller ?: return@SettingsActionRow
-                sent = true
-                c.setText(key, null)
-            })
+            val clear = stringResource(Res.string.plugin_secret_clear)
+            SettingsActionRow(clear, danger = true, enabled = !state.busy, onClick = { clearing = true })
+            if (clearing) ConfirmDialog(
+                title = stringResource(Res.string.plugin_secret_clear_title, item.label),
+                confirmLabel = clear,
+                danger = true,
+                enabled = !state.busy,
+                onDismiss = { clearing = false },
+                onConfirm = {
+                    clearing = false
+                    sent = true
+                    controller?.setText(key, null)
+                },
+            )
         }
     }
 }
@@ -622,7 +708,7 @@ private fun PluginFlowDialog(flow: PluginFlowState, plugin: PluginDescriptor?, c
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
-    val uri = LocalUriHandler.current
+    val openExternal = pluginUrlOpener()
     val clipboard = LocalClipboardManager.current
     val snackbar = LocalRiffetSnackbar.current
     val copied = stringResource(Res.string.plugin_copied)
@@ -666,7 +752,7 @@ private fun PluginFlowDialog(flow: PluginFlowState, plugin: PluginDescriptor?, c
         confirmButton = {
             when (flow.phase) {
                 PluginFlowPhase.SHOW_CODE -> flow.verificationUri?.let { address ->
-                    RiffetTextButton(onClick = { runCatching { uri.openUri(address) } }) { Text(stringResource(Res.string.plugin_flow_open)) }
+                    RiffetTextButton(onClick = { openExternal(address) }) { Text(stringResource(Res.string.plugin_flow_open)) }
                 }
                 PluginFlowPhase.HINT -> flow.command?.let { command ->
                     RiffetTextButton(onClick = { clipboard.setText(AnnotatedString(command)); snackbar?.show(copied) }) { Text(stringResource(Res.string.timeline_copy)) }
