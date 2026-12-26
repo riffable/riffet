@@ -45,6 +45,7 @@ internal const val GATE_SETTLE_QUIET_MILLIS = 300L
 internal const val GATE_SETTLE_MAX_MILLIS = 1500L
 internal const val GATE_EVENT_LAG_MILLIS = 120L
 internal const val GATE_POLL_MILLIS = 50L
+internal const val GATE_FOCUS_WAIT_MILLIS = 450L
 internal const val GATE_READBACK_MILLIS = 150L
 internal const val GATE_RETURN_MILLIS = 3000L
 internal const val GATE_LAUNCH_MILLIS = 5000L

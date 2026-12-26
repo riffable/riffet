@@ -577,3 +577,53 @@ describe('shell parser false-positive regressions (corpus audit)', () => {
     expect(row('cat < /etc/hosts')).toMatchObject({ verb: 'Read', primary: '/etc/hosts' });
   });
 });
+
+describe('Riffet phone/device MCP tools', () => {
+  it('formats screen observations and distinguishes screenshots from tree reads', () => {
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_observe', rawInput: {} }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'read', verb: 'Read', prefix: 'phone', primary: 'screen', mergeKey: 'mcp:device_observe:tree' });
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_observe', rawInput: { since: 'snap-1' } }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'read', verb: 'Read', prefix: 'phone', primary: 'screen diff', mergeKey: 'mcp:device_observe:tree' });
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_observe', rawInput: { includeScreenshot: true, annotateRefs: true } }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'image', verb: 'Image', prefix: 'phone', primary: 'screenshot', secondary: 'annotated', mergeKey: 'mcp:device_observe:shot' });
+  });
+
+  it('summarizes device_act steps without echoing input text and merges repeated single-step actions', () => {
+    const scroll = describeToolRow(
+      { toolName: 'mcp__riffet__device_act', rawInput: { steps: [{ action: 'scroll', direction: 'down', ref: '@e4' }] } },
+      'Tool',
+      ROOT,
+    );
+    expect(scroll).toMatchObject({ icon: 'execute', verb: 'Run', prefix: 'phone', primary: 'scroll down', mergeKey: 'mcp:device_act:scroll down' });
+
+    const batch = describeToolRow(
+      {
+        toolName: 'mcp__riffet__device_act',
+        rawInput: {
+          steps: [
+            { action: 'tap', ref: '@e1' },
+            { action: 'type_when', target: { resourceId: 'q' }, text: 'secret text' },
+            { action: 'wait_for', target: { label: 'OK' } },
+            { action: 'tap_when', target: { label: 'OK' } },
+          ],
+        },
+      },
+      'Tool',
+      ROOT,
+    );
+    expect(batch).toMatchObject({ icon: 'execute', verb: 'Run', prefix: 'phone', primary: 'tap · type · wait', extraCommands: 1 });
+    expect(batch.primary).not.toContain('secret');
+    expect(batch.mergeKey).toBeUndefined();
+  });
+
+  it('formats app launch, app listing, authorization, and help calls', () => {
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_launch_app', rawInput: { package: 'com.android.settings', observe: true } }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'execute', verb: 'Run', prefix: 'phone', primary: 'com.android.settings', secondary: 'open · observe' });
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_list_apps', rawInput: { query: 'map' } }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'search', verb: 'List', prefix: 'phone', primary: 'map', mergeKey: 'mcp:device_list_apps:map' });
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_authorize', rawInput: { app: 'com.tencent.mm', action: 'send', summary: 'Send reply' } }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'question', verb: 'Ask', prefix: 'phone', primary: 'Send reply', secondary: 'com.tencent.mm' });
+    expect(describeToolRow({ toolName: 'mcp__riffet__device_help', rawInput: { topic: 'steps' } }, 'Tool', ROOT))
+      .toMatchObject({ icon: 'read', verb: 'Read', prefix: 'phone', primary: 'help · steps', mergeKey: 'mcp:device_help:steps' });
+  });
+});

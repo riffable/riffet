@@ -579,6 +579,28 @@ class ScreenConditionsTest {
     }
 
     @Test
+    fun awaitFocusedInputWakesOnRevisionAndStopsAtBudget() = runTest {
+        val changes = MutableStateFlow(0L)
+        assertEquals("immediate", awaitFocusedInput(changes, { 100L }, 50L) { "immediate" })
+
+        var ready = false
+        launch {
+            delay(20)
+            ready = true
+            changes.value++
+        }
+        val woke = awaitFocusedInput(changes, { 200 - testScheduler.currentTime }, 50L) {
+            if (ready) "webview-input" else null
+        }
+        assertEquals("webview-input", woke)
+        assertEquals(20L, testScheduler.currentTime)
+
+        val missed = awaitFocusedInput(changes, { 100 - testScheduler.currentTime }, 30L) { null }
+        assertNull(missed)
+        assertEquals(100L, testScheduler.currentTime)
+    }
+
+    @Test
     fun observedTapBindsTheExactItemAndRejectsRollback() {
         fun page(value: String, title: String = "A", duplicate: Boolean = false): riffet.shared.ScreenSnapshot {
             val name = ScreenNode(resourceId = "$pkg:id/name", text = title)

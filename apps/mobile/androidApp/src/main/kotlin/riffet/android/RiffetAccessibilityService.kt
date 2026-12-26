@@ -299,42 +299,55 @@ class RiffetAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Calls [onTouch] once when someone touches the screen while a control call runs (docs/DEVICES.md
-     * §5): a 1 px overlay told of every touch outside itself. Ignore injected gestures and touches
-     * while the owner answers a confirmation ([ownerTurn]). Returns the stop.
+     * Calls [onTouch] once when someone taps the status-bar stop capsule or touches anywhere else
+     * on the screen while a control call runs (docs/DEVICES.md §5). Ignores injected gestures and
+     * touches while the owner answers a confirmation ([ownerTurn]). Returns the stop cleanup.
      */
     fun watchTouches(onTouch: () -> Unit): () -> Unit {
         val manager = getSystemService(WindowManager::class.java)
-        val view = View(this)
+        val (view, params) = ScreenControlCapsule.create(this)
         var added = false
         var fired = false
         val clicks = NodeClicks()
         nodeClicks = clicks
         view.setOnTouchListener { _, event ->
-            if (nodeClicks === clicks && event.actionMasked == MotionEvent.ACTION_OUTSIDE && ownerTurns.get() == 0 && !fired) {
-                val touchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
-                val synthesized = clicks.isOwnTouch(event.deviceId, touchscreen, ownTouches.get() > 0, event.eventTime)
-                if (BuildConfig.BUILD_TYPE == "benchmark") {
-                    android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} deliveredMs=${SystemClock.uptimeMillis()} virtual=${event.deviceId == 0 && touchscreen} synthesized=$synthesized")
-                }
-                if (!synthesized) {
-                    fired = true
-                    onTouch()
+            if (nodeClicks === clicks && ownerTurns.get() == 0 && !fired) {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        val touchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
+                        val synthesized = clicks.isOwnTouch(event.deviceId, touchscreen, ownTouches.get() > 0, event.eventTime)
+                        if (!synthesized) {
+                            fired = true
+                            onTouch()
+                            return@setOnTouchListener true
+                        }
+                    }
+                    MotionEvent.ACTION_OUTSIDE -> {
+                        val touchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
+                        val synthesized = clicks.isOwnTouch(event.deviceId, touchscreen, ownTouches.get() > 0, event.eventTime)
+                        if (BuildConfig.BUILD_TYPE == "benchmark") {
+                            android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} deliveredMs=${SystemClock.uptimeMillis()} virtual=${event.deviceId == 0 && touchscreen} synthesized=$synthesized")
+                        }
+                        if (!synthesized) {
+                            fired = true
+                            onTouch()
+                        }
+                    }
                 }
             }
             false
         }
-        val params = WindowManager.LayoutParams(
-            1, 1, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSPARENT,
-        ).apply { gravity = Gravity.TOP or Gravity.START }
         main.post {
             added = runCatching { manager.addView(view, params) }.onFailure { AppLog.log(TAG, "touch watch unavailable") }.isSuccess
+            if (added) {
+                activeCapsule = view
+                if (ownerTurns.get() > 0) view.visibility = View.GONE
+            }
         }
         return {
             nodeClicks = null
             main.post {
+                if (activeCapsule === view) activeCapsule = null
                 if (added) {
                     val id = runCatching { view.createAccessibilityNodeInfo().windowId }.getOrDefault(-1)
                     closingWatch.value = if (id >= 0) id to SystemClock.uptimeMillis() else null
@@ -432,16 +445,25 @@ class RiffetAccessibilityService : AccessibilityService() {
         /** Gestures of ours in flight or just ended. */
         private val ownTouches = AtomicInteger()
 
+        /** Active status-bar stop capsule view, hidden while [ownerTurn] shows a confirm sheet. */
+        @Volatile
+        private var activeCapsule: View? = null
+
         /** Confirmations the owner is answering: their touches there are not a takeover. */
         private val ownerTurns = AtomicInteger()
 
         /** Runs [block] while the owner's touches are expected, such as a confirmation sheet. */
         suspend fun <T> ownerTurn(block: suspend () -> T): T {
             ownerTurns.incrementAndGet()
+            main.post { activeCapsule?.visibility = View.GONE }
             try {
                 return block()
             } finally {
-                main.postDelayed({ ownerTurns.decrementAndGet() }, OWNER_TURN_GRACE_MILLIS)
+                main.postDelayed({
+                    if (ownerTurns.decrementAndGet() == 0) {
+                        activeCapsule?.visibility = View.VISIBLE
+                    }
+                }, OWNER_TURN_GRACE_MILLIS)
             }
         }
 

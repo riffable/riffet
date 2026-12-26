@@ -196,6 +196,25 @@ internal fun ScreenSnapshot.focusedAfterLayout(previous: ScreenSnapshot, tapped:
         previous.elements.any { it.windowId == app.id && it.ref !in byRef }
 }
 
+/** Non-conditional `type` without a ref can follow a WebView tap whose input focus arrives asynchronously. */
+internal suspend fun <T> awaitFocusedInput(
+    changes: StateFlow<Long>,
+    remainingMs: () -> Long,
+    pollMs: Long,
+    probe: () -> T?,
+): T? {
+    probe()?.let { return it }
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val remaining = remainingMs()
+        if (remaining <= 0) return null
+        val revision = changes.value
+        withTimeoutOrNull(minOf(remaining, pollMs)) { changes.first { it != revision } }
+        currentCoroutineContext().ensureActive()
+        probe()?.let { return it }
+    }
+}
+
 /** An accessibility event can wake us early after `type_when`, but never identifies the edited control. */
 internal suspend fun awaitInputEcho(
     changes: StateFlow<Long>,

@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -401,6 +402,9 @@ private fun RiffetAccessibilityService.canTouchField(handle: AccessibilityNodeIn
     // A gesture goes to whichever window covers the point, even if that window has no nodes.
     for (window in windows.sortedByDescending { it.layer }) {
         if (window.id == field.windowId) return window.isActive
+        if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
+            runCatching { window.root?.packageName?.toString() }.getOrNull() == packageName
+        ) continue
         val cover = Rect().also(window::getBoundsInScreen)
         if (cover.contains(bounds.centerX(), bounds.centerY())) return false
     }
@@ -444,8 +448,15 @@ private suspend fun ScreenActionGate.type(
             node = snapField.node.handle as AccessibilityNodeInfo
         } else {
             field = null
-            node = (if (deadline == null) findFocusedInput(service, before.foreground) else null)
-                ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "No field has the input focus; give its ref"), false, null)
+            node = if (deadline == null) {
+                val waitBudget = minOf(GATE_FOCUS_WAIT_MILLIS, (timeLeft(call) ?: GATE_FOCUS_WAIT_MILLIS).coerceAtLeast(0L))
+                val waitEnd = SystemClock.uptimeMillis() + waitBudget
+                awaitFocusedInput(service.screenRevision, { waitEnd - SystemClock.uptimeMillis() }, GATE_POLL_MILLIS) {
+                    findFocusedInput(service, before.foreground)
+                }
+            } else {
+                null
+            } ?: return StepOutcome(failed("type", DeviceErrorCode.FAILED, "No field has the input focus; give its ref"), false, null)
         }
     }
     if (deadline != null) {
