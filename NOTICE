@@ -6,6 +6,9 @@ upstream notice next to the code.
 
 - DeepSeek Harness (https://github.com/deepseek-ai/deepseek-harness), MIT License:
   portions of the DSH native bridge in apps/server/src/backends/dsh (see its NOTICE).
+- Telephoto 0.19.0 (https://github.com/saket/telephoto), Copyright 2025 Saket Narayan,
+  Apache License 2.0 (apps/macos/Riffet/Resources/Licenses/Apache-2.0.txt): zoom and
+  subsampling for the Android image viewer.
 - Termux terminal-emulator (https://github.com/termux/termux-app), Apache License 2.0,
   derived from Jack Palevich's Android Terminal Emulator: the VT engine and its tests,
   ported to Kotlin in apps/mobile/terminal (see its NOTICE). Its character width tables

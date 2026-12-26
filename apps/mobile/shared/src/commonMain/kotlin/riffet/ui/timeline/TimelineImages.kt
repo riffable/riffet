@@ -9,7 +9,11 @@ import riffet.ui.platform.rememberRiffetPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.PaddingValues
+import riffet.ui.design.RiffetTextButton
+import riffet.ui.design.RiffetIconButton
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -18,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,18 +67,24 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import io.ktor.http.encodedPath
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.encodeURLPathPart
 import riffet.ui.icons.RiffetIcons
 import riffet_mobile.shared.generated.resources.*
 import org.jetbrains.compose.resources.stringResource
 
-private data class ImageViewerRequest(
+internal class ImageViewerRequest(
     val url: String?,
     val label: String,
     val detail: String?,
     val onDownload: (() -> Unit)? = null,
     val bitmap: ImageBitmap? = null,
+    val preview: coil3.Image? = null,
+    val dimensions: String? = null,
+    val bytes: Long? = null,
+    val showActions: Boolean = false,
+    val attachmentId: String? = null,
 )
 
 private val LocalOpenImageViewer = compositionLocalOf<(ImageViewerRequest) -> Unit> {
@@ -98,14 +107,10 @@ internal fun ImageViewerHost(owner: Any?, content: @Composable () -> Unit) {
     val open: (ImageViewerRequest) -> Unit = remember(owner, scope) { { request = it } }
     CompositionLocalProvider(LocalOpenImageViewer provides open, content = content)
     request?.let { image ->
-        FullScreenImageViewer(
-            url = image.url,
-            bitmap = image.bitmap,
-            label = image.label,
-            detail = image.detail,
-            onDownload = image.onDownload,
-            onDismiss = { request = null },
-        )
+        val dismiss = { request = null }
+        Dialog(onDismissRequest = dismiss, properties = viewerDialogProperties()) {
+            androidx.compose.runtime.key(image) { ImageViewerPage(image, dismiss) }
+        }
     }
 }
 
@@ -126,18 +131,22 @@ internal class TranscriptImageTransformer : com.mikepenz.markdown.model.ImageTra
             localPath == null -> ImageSource.Web(link)
             else -> return null
         }
-        val url = (rememberImageUrl(source) as? ResolvedUrl.Ready)?.url
+        val image = rememberImageUrl(source) as? ResolvedUrl.Ready
         // Decoded at the box it is drawn in, never past the phone display edge.
         val density = LocalDensity.current
         val painter = rememberRiffetPainter(
-            url,
+            image?.preview,
             with(density) { MARKDOWN_IMAGE_WIDTH.roundToPx() },
             with(density) { MARKDOWN_IMAGE_HEIGHT.roundToPx() },
         )
+        val label = localPath ?: stringResource(Res.string.timeline_image)
+        val state by painter.state.collectAsState()
+        val download = if (path != null && files?.canDownload == true) ({ files.download(path) }) else null
         return com.mikepenz.markdown.model.ImageData(
             painter,
-            modifier = Modifier.size(width = MARKDOWN_IMAGE_WIDTH, height = MARKDOWN_IMAGE_HEIGHT),
-            contentDescription = link,
+            modifier = Modifier.size(width = MARKDOWN_IMAGE_WIDTH, height = MARKDOWN_IMAGE_HEIGHT)
+                .imageActions(state, painter, source, image?.url, label, onDownload = download),
+            contentDescription = label,
             contentScale = ContentScale.Fit,
         )
     }
@@ -165,7 +174,7 @@ internal sealed interface ImageSource {
 private sealed interface ResolvedUrl {
     data object Loading : ResolvedUrl
     data object Unavailable : ResolvedUrl
-    data class Ready(val url: String) : ResolvedUrl
+    data class Ready(val url: String, val preview: String = url) : ResolvedUrl
 }
 
 @Composable
@@ -190,16 +199,66 @@ private fun rememberImageUrl(source: ImageSource): ResolvedUrl {
 
 private fun resolveImageUrl(source: ImageSource, server: String?): ResolvedUrl {
     val base = server?.trimEnd('/')
-    return when {
-        base.isNullOrBlank() -> ResolvedUrl.Unavailable
+    val url = when {
+        base.isNullOrBlank() -> return ResolvedUrl.Unavailable
         // `encodeURLPathPart` is the same percent-encoding `RiffetApi` uses; an id can hold `/`.
-        source is ImageSource.Remote -> ResolvedUrl.Ready("$base${RiffetImageAuth.resolvePath("/api/attachments/${source.id.orEmpty().encodeURLPathPart()}")}")
-        source is ImageSource.ProjectFile -> ResolvedUrl.Ready(
-            "$base${RiffetImageAuth.resolvePath("/api/projects/${source.projectId.encodeURLPathPart()}/file/image")}?path=${source.path.encodeURLParameter()}",
-        )
-        source is ImageSource.ServerPath && source.path.startsWith("/api/") -> ResolvedUrl.Ready("$base${RiffetImageAuth.resolvePath(source.path)}")
-        else -> ResolvedUrl.Unavailable
+        source is ImageSource.Remote -> "$base${RiffetImageAuth.resolvePath("/api/attachments/${source.id.orEmpty().encodeURLPathPart()}")}"
+        source is ImageSource.ProjectFile ->
+            "$base${RiffetImageAuth.resolvePath("/api/projects/${source.projectId.encodeURLPathPart()}/file/image")}?path=${source.path.encodeURLParameter()}"
+        source is ImageSource.ServerPath && source.path.startsWith("/api/") -> "$base${RiffetImageAuth.resolvePath(source.path)}"
+        else -> return ResolvedUrl.Unavailable
     }
+    // Links supplied by Markdown may contain malformed URL escapes. Keep failures local to the image.
+    return try {
+        ResolvedUrl.Ready(
+            url = if (source is ImageSource.ServerPath) imageUrlWithEdge(url, null) else url,
+            preview = imageUrlWithEdge(url, riffet.contracts.IMAGE_DISPLAY_EDGE_PX_PHONE),
+        )
+    } catch (_: IllegalArgumentException) {
+        ResolvedUrl.Unavailable
+    }
+}
+
+/** Only these Riffet endpoints accept maxEdge. Signed web URLs and inline images stay intact. */
+private val resizableImage = Regex("""/api/(?:servers/[^/]+/)?(?:projects/[^/]+/file/image|sessions/[^/]+/media|attachments/[^/]+)""")
+
+internal fun imageUrlWithEdge(url: String, edge: Int?): String {
+    val builder = io.ktor.http.URLBuilder(url)
+    if (!resizableImage.matches(builder.encodedPath) || "render" in builder.parameters) return url
+    if (edge == null) {
+        if ("maxEdge" !in builder.parameters) return url
+        builder.parameters.remove("maxEdge")
+    } else builder.parameters["maxEdge"] = edge.toString()
+    return builder.buildString()
+}
+
+@Composable
+private fun Modifier.imageActions(
+    state: AsyncImagePainter.State,
+    painter: AsyncImagePainter,
+    source: ImageSource,
+    url: String?,
+    label: String,
+    detail: String? = null,
+    onDownload: (() -> Unit)? = null,
+    dimensions: String? = null,
+    bytes: Long? = null,
+): Modifier {
+    val open = LocalOpenImageViewer.current
+    val preview = (state as? AsyncImagePainter.State.Success)?.result?.image
+    fun show(actions: Boolean) {
+        if (url == null) return
+        open(ImageViewerRequest(
+            url, label, detail, onDownload, preview = preview,
+            dimensions = dimensions, bytes = bytes, showActions = actions, attachmentId = (source as? ImageSource.Remote)?.id,
+        ))
+    }
+    return combinedClickable(
+        enabled = url != null && state !is AsyncImagePainter.State.Empty,
+        role = Role.Button,
+        onLongClick = if (preview != null) ({ show(true) }) else null,
+        onClick = { if (state is AsyncImagePainter.State.Error) painter.restart() else show(false) },
+    )
 }
 
 /**
@@ -218,13 +277,17 @@ internal fun AttachmentImage(
     label: String,
     detail: String?,
     modifier: Modifier = Modifier,
+    onDownload: (() -> Unit)? = null,
+    dimensions: String? = null,
+    bytes: Long? = null,
 ) {
     riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
     val density = LocalDensity.current
 
     val resolved = rememberImageUrl(source)
-    val url: String? = (resolved as? ResolvedUrl.Ready)?.url
+    val image = resolved as? ResolvedUrl.Ready
+    val url = image?.url
     // Still resolving the base URL, versus genuinely having none: the two must not look the same.
     val resolving = resolved is ResolvedUrl.Loading
 
@@ -232,22 +295,15 @@ internal fun AttachmentImage(
     // could still round it down.
     val widthPx = with(density) { box.width.roundToPx() }.coerceAtLeast(1)
     val heightPx = with(density) { box.height.roundToPx() }.coerceAtLeast(1)
-    val painter = rememberRiffetPainter(url, widthPx, heightPx, crop = true)
+    val painter = rememberRiffetPainter(image?.preview, widthPx, heightPx, crop = true)
     val state by painter.state.collectAsState()
-    val openViewer = LocalOpenImageViewer.current
 
-    val succeeded = state is AsyncImagePainter.State.Success
-    val failed = state is AsyncImagePainter.State.Error
     Box(
         modifier = modifier
             .size(box.width, box.height)
             .clip(RoundedCornerShape(LocalInterfaceStyle.current.rowRadius))
             .background(colors.bgMuted)
-            .clickable(enabled = succeeded || failed, role = Role.Button) {
-                if (succeeded && url != null) openViewer(ImageViewerRequest(url, label, detail))
-                // A failure can be transient; a tap retries rather than doing nothing.
-                else if (failed) painter.restart()
-            },
+            .imageActions(state, painter, source, url, label, detail, onDownload, dimensions, bytes),
         contentAlignment = box.alignment,
     ) {
         when {
@@ -295,14 +351,16 @@ internal fun FlexibleImage(
     modifier: Modifier = Modifier,
     detail: String? = null,
     initialAspectRatio: Float? = null,
+    dimensions: String? = null,
+    bytes: Long? = null,
     onDownload: (() -> Unit)? = null,
 ) {
     riffet.ui.page.TraceLifecycle("image")
     val metrics = LocalInterfaceStyle.current.metrics
     val surfaces = LocalRiffetSurfaces.current
     val resolved = rememberImageUrl(source)
-    val url = (resolved as? ResolvedUrl.Ready)?.url
-    val openViewer = LocalOpenImageViewer.current
+    val image = resolved as? ResolvedUrl.Ready
+    val url = image?.url
     val shape = RoundedCornerShape(metrics.groupRadius)
     val density = LocalDensity.current
 
@@ -311,10 +369,9 @@ internal fun FlexibleImage(
         val maxFrameHeight = minOf(maxHeight, 300.dp)
         val decodeWidth = with(density) { maxFrameWidth.roundToPx() }.coerceAtLeast(1)
         val decodeHeight = with(density) { maxFrameHeight.roundToPx() }.coerceAtLeast(1)
-        val painter = rememberRiffetPainter(url, decodeWidth, decodeHeight)
+        val painter = rememberRiffetPainter(image?.preview, decodeWidth, decodeHeight)
         val state by painter.state.collectAsState()
         val succeeded = state is AsyncImagePainter.State.Success
-        val failed = state is AsyncImagePainter.State.Error
         val intrinsic = (state as? AsyncImagePainter.State.Success)?.painter?.intrinsicSize
         val decodedAspect = if (intrinsic != null && intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
             intrinsic.width / intrinsic.height
@@ -338,10 +395,7 @@ internal fun FlexibleImage(
                 .size(width = frameWidth, height = frameHeight)
                 .clip(shape)
                 .then(if (succeeded) Modifier else Modifier.background(surfaces.card))
-                .clickable(enabled = succeeded || failed, role = Role.Button) {
-                    if (succeeded && url != null) openViewer(ImageViewerRequest(url, label, detail, onDownload))
-                    else if (failed) painter.restart()
-                },
+                .imageActions(state, painter, source, url, label, detail, onDownload, dimensions, bytes),
             contentAlignment = Alignment.Center,
         ) {
             when {
@@ -357,36 +411,8 @@ internal fun FlexibleImage(
     }
 }
 
-/**
- * The viewer's own window: [ImageViewerPage], drawn across the whole screen.
- *
- * Going edge to edge is the point of this wrapper ([viewerDialogProperties], because Android and the
- * skiko targets spell it differently). The page is black and full-bleed on purpose — a photo framed
- * by two strips of the app's own background, with a toolbar over its first row of pixels, was the
- * shape this replaced. With the window's insets off, [ImageViewerInfoBar] is what keeps the buttons
- * clear of the gesture bar.
- *
- * Ported from `apps/web/src/app/session/ImageViewer.tsx`, adapted to touch: pinch to zoom, drag to
- * pan while zoomed, tap the image to dismiss. Project files keep the web's download action; it sits
- * in the info bar with the close action instead of in a toolbar over the image.
- */
 @Composable
-private fun FullScreenImageViewer(
-    url: String?,
-    bitmap: ImageBitmap?,
-    label: String,
-    detail: String? = null,
-    onDismiss: () -> Unit,
-    onDownload: (() -> Unit)? = null,
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        // Edge to edge; each platform names that differently, so the platform seam answers.
-        properties = viewerDialogProperties(),
-    ) {
-        ImageViewerPage(url = url, bitmap = bitmap, label = label, detail = detail, onDismiss = onDismiss, onDownload = onDownload)
-    }
-}
+internal expect fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> Unit)
 
 internal const val IMAGE_VIEWER_MIN_SCALE = 1f
 internal const val IMAGE_VIEWER_MAX_SCALE = 6f
@@ -433,8 +459,7 @@ internal fun doubleTapZoom(
 }
 
 /**
- * Shared zoomable image canvas used by both [ImageViewerPage] (full-screen lightbox) and
- * [ZoomableProjectImage] (file preview panel).
+ * Zoomable project preview and fallback canvas for targets without Android region decoding.
  *
  * Supports pinch-to-zoom (1x–6x), bounded drag-to-pan while zoomed, and double-tap to toggle
  * zoom around the tapped point. Single-finger panning is only claimed when zoomed (`canPan = { scale > 1f }`),
@@ -448,7 +473,8 @@ internal fun ZoomableImage(
     detail: String? = null,
     modifier: Modifier = Modifier,
     indicatorColor: Color = Color.White,
-    onTap: ((succeeded: Boolean, zoomed: Boolean) -> Unit)? = null,
+    onOpen: ((preview: coil3.Image?, actions: Boolean) -> Unit)? = null,
+    onDismiss: (() -> Unit)? = null,
 ) {
     var scale by remember(url, bitmap) { mutableStateOf(IMAGE_VIEWER_MIN_SCALE) }
     var offset by remember(url, bitmap) { mutableStateOf(Offset.Zero) }
@@ -484,7 +510,9 @@ internal fun ZoomableImage(
         val currentSucceeded by rememberUpdatedState(succeeded)
         val currentFailed by rememberUpdatedState(failed)
         val currentRemote by rememberUpdatedState(remote)
-        val currentOnTap by rememberUpdatedState(onTap)
+        val currentOpen by rememberUpdatedState(onOpen)
+        val currentPreview by rememberUpdatedState((state as? AsyncImagePainter.State.Success)?.result?.image)
+        val currentDismiss by rememberUpdatedState(onDismiss)
 
         val transformState = rememberTransformableState { zoomChange, panChange, _ ->
             if (!currentSucceeded) return@rememberTransformableState
@@ -515,10 +543,13 @@ internal fun ZoomableImage(
                         onTap = {
                             if (currentFailed) {
                                 currentRemote?.restart()
-                            } else {
-                                currentOnTap?.invoke(currentSucceeded, scale > 1.01f)
+                            } else if (currentDismiss != null) {
+                                currentDismiss?.invoke()
+                            } else if (scale <= 1.01f) {
+                                currentOpen?.invoke(currentPreview, false)
                             }
                         },
+                        onLongPress = if (onOpen == null) null else { _ -> currentOpen?.invoke(currentPreview, true) },
                         onDoubleTap = { tap ->
                             if (!currentSucceeded) return@detectTapGestures
                             val (nextScale, nextOffset) = doubleTapZoom(
@@ -578,8 +609,7 @@ internal fun ZoomableImage(
 /**
  * Full-viewport zoomable preview for a project image file inside `FilesPanel`.
  *
- * Uses the exact same [ZoomableImage] engine as [ImageViewerPage]; pinch or double-tap zooms
- * directly in place, and a single tap at 1x opens the edge-to-edge full-screen lightbox.
+ * Pinch or double-tap zooms in place. A single tap at 1x opens the full-screen viewer.
  */
 @Composable
 internal fun ZoomableProjectImage(
@@ -590,7 +620,8 @@ internal fun ZoomableProjectImage(
     modifier: Modifier = Modifier,
 ) {
     val resolved = rememberImageUrl(source)
-    val url = (resolved as? ResolvedUrl.Ready)?.url
+    val image = resolved as? ResolvedUrl.Ready
+    val url = image?.url
     val openViewer = LocalOpenImageViewer.current
     val indicatorColor = riffet.ui.theme.LocalRiffetColors.current.fg3
     when {
@@ -605,70 +636,33 @@ internal fun ZoomableProjectImage(
             UnavailableBox(label = label)
         }
         else -> ZoomableImage(
-            url = url,
+            url = image.preview,
             label = label,
             detail = detail,
             modifier = modifier,
             indicatorColor = indicatorColor,
-            onTap = { succeeded, zoomed ->
-                if (succeeded && !zoomed) {
-                    openViewer(ImageViewerRequest(url, label, detail, onDownload))
-                }
+            onOpen = { preview, actions ->
+                openViewer(ImageViewerRequest(url, label, detail, onDownload, preview = preview, showActions = actions))
             },
         )
     }
 }
 
-/**
- * The page itself, with no window around it, so a snapshot probe can render it off-device.
- *
- * The image owns the whole frame and is never cropped ([ContentScale.Fit]). The only chrome is one
- * row of actions at the bottom — the top of the screen is image, all the way up. The name and path
- * are read out to accessibility only: an attachment's name is "image.png" or a temporary path. Tapping the image still dismisses, which is the whole-page gesture the
- * viewer has always had; the bar's own buttons consume their taps, so aiming at 下载 or 关闭 cannot
- * dismiss the page instead.
- */
 @Composable
-internal fun ImageViewerPage(
-    url: String?,
-    bitmap: ImageBitmap? = null,
-    label: String,
-    detail: String? = null,
-    onDismiss: () -> Unit,
-    onDownload: (() -> Unit)? = null,
-) {
+internal fun BasicImageViewer(image: ImageViewerRequest, onDismiss: () -> Unit) {
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        ZoomableImage(
-            url = url,
-            bitmap = bitmap,
-            label = label,
-            detail = detail,
-            modifier = Modifier.fillMaxSize(),
-            indicatorColor = Color.White,
-            onTap = { _, _ -> onDismiss() },
-        )
-
-        ImageViewerInfoBar(
-            onDownload = onDownload,
-            onDismiss = onDismiss,
-            modifier = Modifier.align(Alignment.BottomCenter),
-        )
+        ZoomableImage(image.url, image.bitmap, image.label, image.detail, Modifier.fillMaxSize(), onDismiss = onDismiss)
+        ImageViewerInfoBar(onDismiss, Modifier.align(Alignment.BottomCenter)) {
+            image.onDownload?.let { ViewerAction(stringResource(Res.string.timeline_download), it, RiffetIcons.Download) }
+        }
     }
 }
 
-/**
- * The viewer's only chrome: the two things that can be done with the image, centred at the bottom.
- *
- * A gradient rather than an opaque bar, so the image keeps the full height of the screen. The bottom
- * system inset is this bar's own business because the window draws under the gesture bar
- * ([viewerDialogProperties]); [WindowInsets.safeDrawing] is the portable way to ask for it and is
- * zero on a platform that has no such bar.
- */
 @Composable
-private fun ImageViewerInfoBar(
-    onDownload: (() -> Unit)?,
+internal fun ImageViewerInfoBar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = modifier
@@ -685,32 +679,30 @@ private fun ImageViewerInfoBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
     ) {
-        if (onDownload != null) {
-            ViewerAction(stringResource(Res.string.timeline_download), RiffetIcons.Download, primary = true, onClick = onDownload)
-        }
-        ViewerAction(stringResource(Res.string.timeline_close), RiffetIcons.Close, primary = false, onClick = onDismiss)
+        actions()
+        ViewerAction(stringResource(Res.string.timeline_close), onDismiss, RiffetIcons.Close)
     }
 }
 
-/** A pill in the info bar: filled white for the action that saves a copy, glass for closing. */
 @Composable
-private fun ViewerAction(text: String, icon: ImageVector, primary: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .clip(CircleShape)
-            .background(if (primary) Color.White else Color.White.copy(alpha = 0.14f))
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            icon,
-            contentDescription = null,
-            tint = if (primary) Color.Black else Color.White,
-            modifier = Modifier.size(15.dp),
-        )
-        Text(text, style = TimelineTheme.type.label, color = if (primary) Color.Black else Color.White, maxLines = 1)
+internal fun ViewerAction(text: String, onClick: () -> Unit, icon: ImageVector? = null, enabled: Boolean = true) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    // Only the content needs contrast over bright photos. The button owns the larger touch target.
+    val backdrop = Modifier.background(Color.Black.copy(alpha = 0.65f), CircleShape)
+    if (icon == null) {
+        RiffetTextButton(onClick, enabled = enabled, contentPadding = PaddingValues()) {
+            Text(
+                text, modifier = backdrop.padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 2),
+                style = TimelineTheme.type.caption, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    } else {
+        RiffetIconButton(onClick, enabled = enabled) {
+            Icon(
+                icon, contentDescription = text, tint = if (enabled) Color.White else Color.White.copy(alpha = 0.5f),
+                modifier = backdrop.padding(metrics.controlInset / 2).size(metrics.iconSize),
+            )
+        }
     }
 }
 
@@ -763,3 +755,6 @@ private fun StatusBox(label: String, message: String, detail: String? = null) {
         )
     }
 }
+
+internal fun imageDimensions(width: Long?, height: Long?): String? =
+    if (width != null && height != null && width > 0 && height > 0) "$width × $height" else null

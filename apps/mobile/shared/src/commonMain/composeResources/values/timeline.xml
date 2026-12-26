@@ -37,6 +37,10 @@
     <string name="timeline_attachment">附件</string>
     <string name="timeline_interactive_preview">交互预览 · %1$s</string>
     <string name="timeline_open_interactive_preview">打开交互预览</string>
+    <string name="timeline_image_original">查看原图</string>
+    <string name="timeline_image_info">图片信息</string>
+    <string name="timeline_image_copy_info">复制图片信息</string>
+    <string name="timeline_image_save_failed">保存失败</string>
     <string name="timeline_image_load_failed">图片加载失败</string>
     <string name="timeline_attachment_unavailable">附件不可用</string>
     <string name="timeline_preview_failed">无法预览</string>

@@ -163,6 +163,13 @@ private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
             source = imageSource,
             label = name,
             detail = mimeType ?: attachment.type.orEmpty(),
+            dimensions = imageDimensions(metadata?.width ?: attachment.width, metadata?.height ?: attachment.height),
+            bytes = metadata?.size,
+            onDownload = when {
+                download != null && id != null -> ({ download(id, name) })
+                imageSource is ImageSource.ProjectFile && files?.canDownload == true -> ({ files.download(imageSource.path) })
+                else -> null
+            },
         )
     } else {
         fileChip()

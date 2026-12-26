@@ -55,9 +55,15 @@ expect suspend fun createDownloadSink(name: String, mimeType: String?): Download
 
 /** Saves bytes that are already in memory, e.g. an exported log, the way a download is saved. */
 suspend fun saveDownload(name: String, mimeType: String?, bytes: ByteArray): SavedDownload {
-    val sink = createDownloadSink(name, mimeType)
+    return writeDownload(name, mimeType) { it.write(bytes, 0, bytes.size) }
+}
+
+internal suspend fun writeDownload(name: String, mimeType: String?, write: suspend (DownloadWriter) -> Unit): SavedDownload {
+    val sink = withContext(NonCancellable) { createDownloadSink(name, mimeType) }
     try {
-        sink.write(bytes, 0, bytes.size)
+        currentCoroutineContext().ensureActive()
+        write(sink)
+        currentCoroutineContext().ensureActive()
         return sink.commit()
     } catch (failure: Throwable) {
         sink.discardQuietly()

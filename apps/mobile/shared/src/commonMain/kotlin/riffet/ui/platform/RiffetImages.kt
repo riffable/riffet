@@ -24,6 +24,12 @@ import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.plugin
 import io.ktor.client.request.get
+import io.ktor.client.request.prepareGet
+import io.ktor.http.contentLength
+import riffet.shared.DownloadWriter
+import riffet.shared.copyBody
+import riffet.shared.DownloadProgressGate
+import riffet.contracts.IMAGE_CACHE_PHONE_DISK_BYTES
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
@@ -240,4 +246,29 @@ internal fun rememberRiffetPainter(
         imageLoader = rememberRiffetImageLoader(),
         contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
     )
+}
+
+/** Stream the original using the same auth and redirect checks as Coil. Never buffer a large reply. */
+internal suspend fun fetchOriginalImage(
+    url: String,
+    output: DownloadWriter,
+    progress: (Long, Long?) -> Unit,
+): String? {
+    require(url.startsWith("https://", true) || url.startsWith("http://", true))
+    return imageHttpClient.prepareGet(url).execute { response ->
+        check(response.status.value == 200)
+        val length = response.contentLength()
+        check(length == null || length in 1..IMAGE_CACHE_PHONE_DISK_BYTES)
+        val gate = DownloadProgressGate()
+        var written = 0L
+        response.copyBody(DownloadWriter { bytes, offset, count ->
+            written += count
+            check(written <= IMAGE_CACHE_PHONE_DISK_BYTES)
+            output.write(bytes, offset, count)
+        }) { received, total ->
+            if (received == 0L || gate.accepts(received, total)) progress(received, total)
+        }
+        check(written > 0 && (length == null || written == length))
+        response.headers[HttpHeaders.ContentType]?.substringBefore(';')?.trim()?.lowercase()
+    }
 }

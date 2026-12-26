@@ -46,7 +46,7 @@ import riffet.ui.pickers.toolsSummary
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
-import kotlinx.coroutines.delay
+import riffet.ui.design.rememberSlowLoading
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -1302,11 +1302,7 @@ fun SessionScreen(
                                 // Counted from when the page is on screen: a tab kept composed behind another would have
                                 // used up the wait and show the skeleton on the switch's first frame.
                                 val onScreen = riffet.ui.theme.LocalPageActive.current || riffet.ui.theme.LocalPageInView.current
-                                var slow by remember { mutableStateOf(false) }
-                                LaunchedEffect(onScreen) {
-                                    slow = false
-                                    if (onScreen) { delay(SLOW_TRANSCRIPT_MILLIS); slow = true }
-                                }
+                                val slow = rememberSlowLoading(onScreen)
                                 AnimatedVisibility(visible = slow, enter = fadeIn(riffet.ui.theme.LocalRiffetMotion.current.effects())) {
                                     TranscriptSkeleton(
                                         modifier = Modifier.fillMaxWidth().widthIn(max = readingWidth),
@@ -1502,9 +1498,6 @@ fun SessionScreen(
         onDismissWorkflowSheet = { workflowSheetOpen = false },
     )
 }
-
-/** How long a transcript may take to load before the page shows that it is loading. */
-private const val SLOW_TRANSCRIPT_MILLIS = 400L
 
 /**
  * The last frame's transcript projection, which the next frame is diffed against.

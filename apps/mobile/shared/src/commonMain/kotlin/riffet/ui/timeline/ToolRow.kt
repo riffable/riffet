@@ -616,6 +616,8 @@ private fun ToolImage(content: JsonObject, root: String?, sessionId: String, max
             maxHeight = maxHeight,
             detail = image.mimeType,
             initialAspectRatio = knownAspect,
+            dimensions = imageDimensions(image.width?.toLong(), image.height?.toLong()),
+            bytes = image.bytes,
             onDownload = if (snapshotPath == null && path != null && files?.canDownload == true) ({ files.download(path) }) else null,
         )
         return

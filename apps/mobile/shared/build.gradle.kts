@@ -96,6 +96,7 @@ kotlin {
             implementation(libs.ktor.client.cio)
         }
         androidMain.dependencies {
+            implementation(libs.telephoto.image)
             implementation(libs.androidx.appcompat)
             implementation(libs.androidx.webkit)
             implementation(libs.androidx.core.ktx)
