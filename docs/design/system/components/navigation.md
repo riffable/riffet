@@ -47,7 +47,7 @@
 
 ## 列表行
 
-标准行是 `ListRow`（`components/ui/list-row.tsx`）：高 32（触屏 `no-hover:min-h-11`，44）、横向内边距 10、间距 8、圆角 `control`、悬停 `bg-hover`、选中 `bg-active` 且文字 `fg`、禁用按 foundations §9。依次是前置图标（`leading`，16，`fg-3`）、标题（`children`，单行截断）、`meta`（`text-xs tabular-nums fg-3`）、`trailing`（不可交互的装饰，如箭头）、`actions`（可交互的尾部操作）。
+标准行是 `ListRow`（`components/ui/list-row.tsx`）：高 32（触屏 `touch-target:min-h-11`，44）、横向内边距 10、间距 8、圆角 `control`、悬停 `bg-hover`、选中 `bg-active` 且文字 `fg`、禁用按 foundations §9。依次是前置图标（`leading`，16，`fg-3`）、标题（`children`，单行截断）、`meta`（`text-xs tabular-nums fg-3`）、`trailing`（不可交互的装饰，如箭头）、`actions`（可交互的尾部操作）。
 
 - 选中状态由调用方传对应的 ARIA：`aria-current="page"`（导航）、`aria-pressed`（开关）、`aria-selected`（列表框）。
 - 带 `actions` 的行渲染成 `role="button"` 的 `div`（按钮里不能嵌按钮），Enter 与空格由行自己响应，落在内部控件上的按键不触发。不带 `actions` 的行是 `<button>`。

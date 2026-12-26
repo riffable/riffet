@@ -106,7 +106,7 @@
 
 ### 状态
 
-关：轨道 `fg/16%`；开：轨道 `primary`、滑钮 `primary-fg`；禁用不透明度 50%；聚焦 `ring-2 ring-focus`；`no-hover` 下命中区放大到 44 见方。
+关：轨道 `fg/16%`；开：轨道 `primary`、滑钮 `primary-fg`；禁用不透明度 50%；聚焦 `ring-2 ring-focus`；触屏上命中区为 44 × 44，含支持悬停的设备。
 
 ### 键盘与无障碍
 
@@ -246,7 +246,7 @@ API Key、Token、App Secret 等保存在服务器上的凭据。`Input` 加右�
 
 ### 变体与尺寸
 
-16 见方，圆角 `rounded-xs`；`no-hover` 下命中区放大到 44。选中与半选为 `primary` 实心加 `primary-fg` 的勾或横线（主题色，与 `Switch` 一致）。
+16 见方，圆角 `rounded-xs`；触屏上命中区为 44 × 44，含支持悬停的设备。选中与半选为 `primary` 实心加 `primary-fg` 的勾或横线（主题色，与 `Switch` 一致）。
 
 ### 状态
 

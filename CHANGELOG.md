@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
+- Checkboxes and list rows now keep their larger tap areas on phones that also support hover.
 - On touchscreens, segmented controls in the workbench and plugin pages look more compact and keep the same tap area.
 - On Windows, open a conversation in its own window, send and save attachments, answer requests, edit files, review Git history and use the terminal. Pairing again requires you to re-enable device control.
 - On Windows, switch between conversation tabs without losing drafts, change the model and approval mode, and stop a running turn. Rejected messages stay in the input field.
