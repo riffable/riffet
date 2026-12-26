@@ -194,6 +194,118 @@ private fun presentUrl(rawUrl: String): Pair<String, String?> {
     return rawUrl.replace(URL_SCHEME_RE, "").take(48) to null
 }
 
+private fun summarizeDeviceStep(step: JsonObject): String? {
+    val action = str(step["action"]) ?: return null
+    return when (action) {
+        "scroll", "swipe" -> str(step["direction"])?.let { "$action $it" } ?: action
+        "wait_stable", "wait_for", "wait_change" -> "wait"
+        "tap_when" -> "tap"
+        "type_when" -> "type"
+        else -> action
+    }
+}
+
+private fun presentDeviceTool(tool: String, input: JsonObject?): ToolRowPresentation? = when (tool) {
+    "device_observe" -> {
+        val shot = input?.get("includeScreenshot")?.toString() == "true"
+        val annotated = shot && input?.get("annotateRefs")?.toString() == "true"
+        val since = !str(input?.get("since")).isNullOrEmpty()
+        ToolRowPresentation(
+            icon = if (shot) "image" else "read",
+            verb = if (shot) "Image" else "Read",
+            prefix = "phone",
+            primary = if (shot) "screenshot" else if (since) "screen diff" else "screen",
+            primaryKind = "prose",
+            secondary = if (annotated) "annotated" else null,
+            mergeKey = if (shot) "mcp:device_observe:shot" else "mcp:device_observe:tree",
+        )
+    }
+    "device_act" -> {
+        val labels = records(input?.get("steps")).mapNotNull(::summarizeDeviceStep)
+        val shown = labels.take(3)
+        val primary = if (shown.isNotEmpty()) shown.joinToString(" · ").take(56) else "act"
+        ToolRowPresentation(
+            icon = "execute",
+            verb = "Run",
+            prefix = "phone",
+            primary = primary,
+            primaryKind = "code",
+            extraCommands = if (labels.size > 3) labels.size - 3 else null,
+            mergeKey = if (labels.size == 1) "mcp:device_act:${labels[0]}" else null,
+        )
+    }
+    "device_launch_app" -> {
+        val target = str(input?.get("name")) ?: str(input?.get("package")) ?: "app"
+        val observe = input?.get("observe")?.toString() == "true"
+        ToolRowPresentation(
+            icon = "execute",
+            verb = "Run",
+            prefix = "phone",
+            primary = target.take(56),
+            primaryKind = "code",
+            secondary = if (observe) "open · observe" else "open",
+        )
+    }
+    "device_list_apps" -> {
+        val query = str(input?.get("query"))
+        ToolRowPresentation(
+            icon = "search",
+            verb = "List",
+            prefix = "phone",
+            primary = (query ?: "apps").take(56),
+            primaryKind = "code",
+            mergeKey = "mcp:device_list_apps:${query.orEmpty()}",
+        )
+    }
+    "device_authorize" -> {
+        val primary = (str(input?.get("summary")) ?: str(input?.get("action")) ?: "authorize").take(56)
+        ToolRowPresentation(
+            icon = "question",
+            verb = "Ask",
+            prefix = "phone",
+            primary = primary,
+            primaryKind = "prose",
+            secondary = str(input?.get("app"))?.take(40),
+        )
+    }
+    "device_help" -> {
+        val topic = str(input?.get("topic"))
+        ToolRowPresentation(
+            icon = "read",
+            verb = "Read",
+            prefix = "phone",
+            primary = if (topic != null) "help · $topic" else "help",
+            primaryKind = "prose",
+            mergeKey = "mcp:device_help:${topic.orEmpty()}",
+        )
+    }
+    "device_notify" -> {
+        val title = str(input?.get("title")) ?: str(input?.get("body")) ?: "notify"
+        ToolRowPresentation(icon = "message", verb = "Send", prefix = "phone", primary = title.take(56), primaryKind = "prose")
+    }
+    "device_open_url" -> {
+        val url = str(input?.get("url"))
+        val (primary, secondary) = if (url != null) presentUrl(url) else "open url" to null
+        ToolRowPresentation(icon = "fetch", verb = "Fetch", prefix = "phone", primary = primary, primaryKind = "code", secondary = secondary)
+    }
+    "device_clipboard_read" -> ToolRowPresentation(
+        icon = "read", verb = "Read", prefix = "phone", primary = "clipboard", primaryKind = "prose", mergeKey = "mcp:device_clipboard_read",
+    )
+    "device_clipboard_write" -> ToolRowPresentation(
+        icon = "edit", verb = "Write", prefix = "phone", primary = "clipboard", primaryKind = "prose",
+    )
+    "device_take_photo" -> ToolRowPresentation(
+        icon = "image", verb = "Image", prefix = "phone", primary = "photo", primaryKind = "prose",
+    )
+    "device_location" -> ToolRowPresentation(
+        icon = "read", verb = "Read", prefix = "phone", primary = "location", primaryKind = "prose", mergeKey = "mcp:device_location",
+    )
+    "device_set_alarm" -> ToolRowPresentation(
+        icon = "execute", verb = "Run", prefix = "phone", primary = (str(input?.get("label")) ?: "alarm").take(56), primaryKind = "prose",
+    )
+    else -> null
+}
+
 private fun parseMcpTool(rawName: String, input: JsonObject?, allowDotHeuristic: Boolean): ToolRowPresentation? {
     var server: String? = null
     var tool: String? = null
@@ -292,6 +404,9 @@ private fun parseMcpTool(rawName: String, input: JsonObject?, allowDotHeuristic:
                 )
             }
         }
+    }
+    if (server.contains("riffet", ignoreCase = true) && tool.startsWith("device_")) {
+        presentDeviceTool(tool, input)?.let { return it }
     }
     var label = "$server · $tool"
     val underscore = tool.indexOf('_')

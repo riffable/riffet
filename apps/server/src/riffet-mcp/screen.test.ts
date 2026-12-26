@@ -93,7 +93,7 @@ describe('screen tools (T1)', () => {
       const pay = await rpc('tools/call', { name: 'device_authorize', arguments: { app: 'com.tencent.mm', action: 'pay', summary: 'Pay 10', validMinutes: 5 } });
       expect(pay.isError).toBe(true);
       expect(pay.content[0].text).toMatch(/^INVALID_ARGUMENT: payments/);
-      expect(Object.keys(booted.store.getSetting('riffet-mcp:device-calls', {}))).toHaveLength(2);
+      expect(booted.store.db.prepare('SELECT id FROM device_calls').all()).toHaveLength(2);
     } finally { await booted.close(); }
   });
 
@@ -282,7 +282,7 @@ describe('screen tools (T1)', () => {
         expect(result.content[0].text, JSON.stringify(args).slice(0, 150)).toMatch(/^INVALID_ARGUMENT/);
       }
       expect(phone.calls).toEqual([]);
-      expect(booted.store.getSetting('riffet-mcp:device-calls', {})).toEqual({});
+      expect(booted.store.db.prepare('SELECT id FROM device_calls').all()).toEqual([]);
     } finally { await booted.close(); }
   });
 
@@ -428,6 +428,37 @@ describe('screen tools (T1)', () => {
       const ios = await names({ platform: 'ios', appVersion: '1.0', capabilities: ['notify'], allowControl: true });
       expect(ios).toContain('device_notify');
       expect(ios.filter(name => ['device_observe', 'device_act', 'device_authorize', 'device_help'].includes(name))).toEqual([]);
+    } finally { await booted.close(); }
+  });
+
+  it('compacts multi-node screen windows into columns/rows for text output while keeping raw structuredContent', async () => {
+    const booted = await boot();
+    try {
+      const nodes = Array.from({ length: 6 }, (_, i) => ({
+        ref: `@e${i + 1}`,
+        role: 'textview',
+        text: `Item ${i + 1}`,
+        resourceId: `row_${i + 1}`,
+        bounds: [0, i * 100, 999, (i + 1) * 100],
+        clickable: true,
+        rowIndex: i,
+      }));
+      const phone = await booted.device(ANDROID, () => ({
+        untrusted: true,
+        snapshotId: 'snap-compact',
+        package: 'com.example.catalog',
+        windows: [{ id: 1, type: 'app', package: 'com.example.catalog', active: true, truncated: false, nodes }],
+      }));
+      const reply = await booted.mcp(phone.id).rpc('tools/call', { name: 'device_observe', arguments: {} });
+      expect(reply.isError).toBeUndefined();
+      // Programmatic callers still get raw `nodes` in structuredContent.
+      expect(reply.structuredContent.result.windows[0].nodes).toEqual(nodes);
+      // LLM text output uses columnar `{columns, rows}` and is strictly smaller than raw JSON.
+      const textPayload = JSON.parse(reply.content[0].text as string);
+      expect(textPayload.result.windows[0].nodes).toBeUndefined();
+      expect(textPayload.result.windows[0].columns).toEqual(expect.arrayContaining(['ref', 'role', 'text', 'bounds']));
+      expect(textPayload.result.windows[0].rows).toHaveLength(6);
+      expect(reply.content[0].text.length).toBeLessThan(JSON.stringify(reply.structuredContent).length);
     } finally { await booted.close(); }
   });
 });

@@ -388,7 +388,7 @@ describe('device channel',()=>{
       first.close();
       await until(()=>!booted.devices.online(a.device.id));
       const pending=rpc('tools/call',{name:'device_clipboard_read',arguments:{timeoutSeconds:20}});
-      await until(()=>Object.values(booted.store.getSetting<Record<string,{status:string}>>('riffet-mcp:device-calls',{})).some(call=>call.status==='pending'));
+      await until(()=>booted.store.db.prepare('SELECT 1 FROM device_calls WHERE settled IS NULL').all().length>0);
       const other=await booted.stream(b.token);
       const again=await booted.stream(a.token);
       await until(()=>again.events.some(item=>item.event==='call'));
@@ -501,6 +501,38 @@ describe('device channel',()=>{
       await until(()=>online.events.some(item=>item.event==='lease-cancel'&&item.data.id===later.id));
       expect(booted.devices.leases(phone.device.id).map(lease=>lease.id)).toEqual([early.id]);
     } finally { await booted.close();await rm(booted.dir,{recursive:true,force:true}); }
+  });
+
+  it('migrates legacy riffet-mcp:device-calls setting into device_calls rows and rejects late answers past deadline',async()=>{
+    let booted=await bootChannel();
+    const stateDir=booted.dir;
+    try {
+      const phone=booted.auth.issueDevice('Phone');
+      const now=Date.now();
+      const legacyCall={
+        callId:'legacy-c1',sessionId:'s1',capability:'notify',args:{body:'hi'},
+        createdAt:new Date(now-5000).toISOString(),deadline:new Date(now+60_000).toISOString(),
+        deviceId:phone.device.id,status:'answered',settledAt:new Date(now-1000).toISOString(),
+        receipt:{callId:'legacy-c1',outcome:{ok:true,result:{}},receivedAt:new Date(now-1000).toISOString()},
+      };
+      const expiredCall={
+        callId:'legacy-expired',sessionId:'s1',capability:'clipboard.read',args:{},
+        createdAt:new Date(now-10_000).toISOString(),deadline:new Date(now-1000).toISOString(),
+        deviceId:phone.device.id,status:'pending',deliveredAt:new Date(now-9000).toISOString(),
+      };
+      booted.store.setSetting('riffet-mcp:device-calls',{'legacy-c1':legacyCall,'legacy-expired':expiredCall});
+      await booted.close();
+      booted=await bootChannel(stateDir);
+      expect(booted.store.getSetting('riffet-mcp:device-calls',undefined)).toBeUndefined();
+      expect(booted.devices.get('legacy-c1')?.receipt?.callId).toBe('legacy-c1');
+      // Even if a timer has not fired yet, an answer or file upload arriving after deadline is refused with 409.
+      const lateFile=await booted.app.inject({method:'POST',url:'/api/devices/me/calls/legacy-expired/files',headers:booted.headers(phone.token),payload:{name:'late.jpg',mimeType:'image/jpeg',dataBase64:Buffer.from('x').toString('base64')}});
+      expect(lateFile.statusCode).toBe(409);
+      expect(lateFile.json().error.code).toBe('DEVICE_CALL_CLOSED');
+      const past=await booted.app.inject({method:'POST',url:'/api/devices/me/calls/legacy-expired/result',headers:booted.headers(phone.token),payload:{ok:true,result:{text:'too late'}}});
+      expect(past.statusCode).toBe(409);
+      expect(past.json().error.code).toBe('DEVICE_CALL_CLOSED');
+    } finally { await booted.close();await rm(stateDir,{recursive:true,force:true}); }
   });
 });
 
