@@ -249,7 +249,7 @@ internal fun StatsScreen(
         }
         AnimatedContent(phase, Modifier.fillMaxSize(), transitionSpec = { pageMotion.revealTransition() }, label = "stats-body") { shown ->
             when (shown) {
-                StatsPhase.LOADING -> Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsSkeleton() }
+                StatsPhase.LOADING -> StatsSkeleton(Modifier.fillMaxSize().padding(chromeInsets))
                 StatsPhase.BLANK -> Spacer(Modifier.fillMaxSize())
                 StatsPhase.EMPTY -> Box(Modifier.fillMaxSize().padding(chromeInsets)) { StatsEmpty() }
                 StatsPhase.CONTENT -> if (dashboard != null) {

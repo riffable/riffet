@@ -7,9 +7,8 @@ import riffet.ui.design.ChipButton
 import riffet.ui.design.ToggleChip
 import riffet.ui.design.ChipItem
 import riffet.ui.design.RiffetIconButton
-import riffet.ui.design.SkeletonBlock
+import riffet.ui.design.ListPlaceholder
 import androidx.compose.runtime.key
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -377,8 +375,7 @@ internal fun ModelPickerPages(
                         )
                     }
                     when {
-                        // The models are on their way: rows of their shape hold the list's place.
-                        waiting -> items(PlaceholderRows, key = { "placeholder:$it" }) { index -> PlaceholderRow(index) }
+                        waiting -> item(key = "loading") { ListPlaceholder(count = 6, subtitle = false) }
                         failed != null -> item(key = "error") {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = (metrics.controlInset / 2)),
@@ -436,22 +433,6 @@ internal fun ModelPickerPages(
                 )
             }
         }
-    }
-}
-
-/** How many rows stand in for a list that is still loading. */
-private val PlaceholderRows = List(6) { it }
-
-/** A model row's shape while the list loads: a line of uneven width at the row's height. */
-@Composable
-private fun PlaceholderRow(index: Int) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val line = with(LocalDensity.current) { SheetRowText.fontSize.toDp() }
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = maxOf(metrics.controlHeight, metrics.rowHeight)).padding(horizontal = SheetInset),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        SkeletonBlock(Modifier.fillMaxWidth(if (index % 2 == 0) 0.5f else 0.36f).height(line))
     }
 }
 

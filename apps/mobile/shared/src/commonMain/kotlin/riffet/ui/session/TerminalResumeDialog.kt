@@ -37,7 +37,7 @@ import riffet.shared.releaseSessionCli
 import riffet.shared.resumeCommand
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.design.SkeletonRows
+import riffet.ui.design.ListPlaceholder
 import riffet.ui.design.Spinner
 import riffet.ui.design.materialContentBackground
 import riffet.ui.icons.Icon
@@ -179,7 +179,7 @@ internal fun TerminalResumeDialog(api: RiffetApi, sessionId: String, onDismiss: 
                         }
                     }
                 }
-                loading -> SkeletonRows(count = 2)
+                loading -> ListPlaceholder(count = 2)
             }
             AnimatedSheetNotice(error, SettingsNoticeKind.ERROR)
         }

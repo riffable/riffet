@@ -1,6 +1,8 @@
 package riffet.ui.session
 
 import riffet.ui.design.JumpToLatest
+import riffet.ui.design.TranscriptLoading
+import riffet.ui.state.ConnectionView
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.dropsWithScrollAway
 import androidx.compose.foundation.layout.navigationBars
@@ -30,7 +32,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 
 import androidx.compose.material3.Text
@@ -45,8 +46,6 @@ import riffet.ui.pickers.toolsOffered
 import riffet.ui.pickers.toolsSummary
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import riffet.ui.design.rememberSlowLoading
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -109,7 +108,6 @@ import riffet.ui.interaction.InteractionCard
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.EmptyState
 import riffet.ui.design.RiffetButton
-import riffet.ui.design.SkeletonBlock
 import riffet.ui.state.SessionStore
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
@@ -405,6 +403,14 @@ fun SessionScreen(
     val presentation = prepared?.content
     val loaded = presentation?.loaded == true
     val visible = presentation?.grouping?.items.orEmpty()
+    // Defer only the rows. The first frame and the network wait share one indicator.
+    val body = when {
+        !entered -> TranscriptBody.LOADING
+        visible.isNotEmpty() -> TranscriptBody.TRANSCRIPT
+        connection is RiffetConnectionState.Failed -> TranscriptBody.FAILED
+        loaded -> TranscriptBody.EMPTY
+        else -> TranscriptBody.LOADING
+    }
     // The last non-empty rows, for a transcript that is fading out after they went away.
     val lastRows = remember(current.id) { LastRows() }
     // Fold state outlives the lazy items it controls, so it lives here, one holder per session.
@@ -994,16 +1000,20 @@ fun SessionScreen(
                         val serverBadge by remember(store, current.id) {
                             store.list.map { riffet.ui.home.serverBadgeFor(current.id, it) }.distinctUntilChanged()
                         }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value))
-                        if (findOpen) SessionFindBar(store.find, readingKey = readingPos) else if (header != null) header.content {
-                            ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
-                        } else SessionTopBar(
+                        val connectionStatus: @Composable () -> Unit = {
+                            if (body != TranscriptBody.LOADING || connectionView !is ConnectionView.Syncing) {
+                                ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
+                            }
+                        }
+                        if (findOpen) SessionFindBar(store.find, readingKey = readingPos)
+                        else if (header != null) header.content(connectionStatus)
+                        else SessionTopBar(
                             session = current,
-                            connectionView = connectionView,
+                            connectionStatus = connectionStatus,
                             onBack = onBack,
                             onOpenMenu = onOpenMenu,
                             member = member,
                             onOpenDetails = onOpenDetails,
-                            onRetry = { store.retryConnection() },
                             serverBadge = serverBadge,
                             projectLine = projectLine,
                         )
@@ -1282,18 +1292,9 @@ fun SessionScreen(
                     }
                 },
             ) { chromePadding ->
-                // One fixed slot for five states. Deferred rows reveal once after the page settles;
-                // other body changes follow the page motion. The hoisted list and follow state survive both.
                 if (layout.entries.isNotEmpty()) {
                     lastRows.layout = layout
                     lastRows.tail = visible.lastOrNull()
-                }
-                val body = when {
-                    connection is RiffetConnectionState.Failed && visible.isEmpty() -> TranscriptBody.FAILED
-                    !loaded && visible.isEmpty() -> TranscriptBody.LOADING
-                    visible.isEmpty() -> TranscriptBody.EMPTY
-                    !entered -> TranscriptBody.ENTERING
-                    else -> TranscriptBody.TRANSCRIPT
                 }
                 AnimatedContent(
                     targetState = body,
@@ -1311,23 +1312,7 @@ fun SessionScreen(
                                 action = stringResource(Res.string.session_retry) to { store.retry() },
                             )
 
-                        TranscriptBody.LOADING ->
-                            Box(
-                                modifier = Modifier.fillMaxSize().padding(chromePadding),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
-                                // The stored transcript usually lands within a few frames: a placeholder shown at once
-                                // only flashes while the page settles. It fades in if the load is still going.
-                                // Counted from when the page is on screen: a tab kept composed behind another would have
-                                // used up the wait and show the skeleton on the switch's first frame.
-                                val onScreen = riffet.ui.theme.LocalPageActive.current || riffet.ui.theme.LocalPageInView.current
-                                val slow = rememberSlowLoading(onScreen)
-                                AnimatedVisibility(visible = slow, enter = fadeIn(riffet.ui.theme.LocalRiffetMotion.current.effects())) {
-                                    TranscriptSkeleton(
-                                        modifier = Modifier.fillMaxWidth().widthIn(max = readingWidth),
-                                    )
-                                }
-                            }
+                        TranscriptBody.LOADING -> TranscriptLoading(Modifier.fillMaxSize().padding(chromePadding))
 
                         TranscriptBody.EMPTY ->
                             Column(Modifier.fillMaxSize().padding(chromePadding)) {
@@ -1353,8 +1338,6 @@ fun SessionScreen(
                                     }
                                 }
                             }
-
-                        TranscriptBody.ENTERING -> Box(Modifier.fillMaxSize())
 
                         TranscriptBody.TRANSCRIPT -> Box(modifier = Modifier.fillMaxSize()) {
                             // While this child leaves because the rows went away, it keeps the last rows it
@@ -1558,12 +1541,11 @@ internal class PreviousTimeline {
 @Composable
 private fun SessionTopBar(
     session: Session,
-    connectionView: riffet.ui.state.ConnectionView,
+    connectionStatus: @Composable () -> Unit,
     onBack: () -> Unit,
     onOpenMenu: (() -> Unit)?,
     member: riffet.contracts.AgentMember?,
     onOpenDetails: () -> Unit,
-    onRetry: () -> Unit,
     serverBadge: riffet.ui.home.ServerBadgeInfo? = null,
     projectLine: String? = null,
 ) {
@@ -1626,7 +1608,7 @@ private fun SessionTopBar(
                 }
             }
         }
-        ConnectionIndicator(view = connectionView, onRetry = onRetry)
+        connectionStatus()
         // Last in the bar: unified info entry across phone, tablet and team conversation headers.
         PageBarAction(
             icon = RiffetIcons.Info,
@@ -1656,44 +1638,13 @@ internal fun TranscriptMessage(
     )
 }
 
-/** Calm transcript-shaped skeleton shown while a slow initial transcript fetch is in flight. */
-@Composable
-private fun TranscriptSkeleton(modifier: Modifier = Modifier) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val bubbleShape = RoundedCornerShape(metrics.groupRadius)
-    Column(
-        modifier = modifier.padding(horizontal = TimelineRhythm.gutter, vertical = metrics.sectionGap),
-        verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
-    ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.56f).height(40.dp), shape = bubbleShape)
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.92f).height(14.dp))
-                SkeletonBlock(Modifier.fillMaxWidth(0.84f).height(14.dp))
-                SkeletonBlock(Modifier.fillMaxWidth(0.58f).height(14.dp))
-            }
-        }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.42f).height(36.dp), shape = bubbleShape)
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.88f).height(14.dp))
-                SkeletonBlock(Modifier.fillMaxWidth(0.70f).height(14.dp))
-            }
-        }
-    }
-}
-
 private class LastRows {
     var layout: TimelineLayout? = null
     var tail: riffet.core.TimelineItem? = null
 }
 
 /** What the transcript's slot shows; a change of kind cross-fades. */
-private enum class TranscriptBody { FAILED, LOADING, EMPTY, ENTERING, TRANSCRIPT }
+private enum class TranscriptBody { FAILED, LOADING, EMPTY, TRANSCRIPT }
 
 /**
  * Mirrors web's `showsRunningCompaction`: inspects **rendered** entries (ignoring compaction rows

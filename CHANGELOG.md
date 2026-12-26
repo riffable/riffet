@@ -16,6 +16,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Android
 
+- Conversations and subagent threads show a single small spinner while messages load. Statistics show card placeholders. Lists keep their space with one small spinner, and attachment previews stay visible during resizing.
 - Tapping the Codex quota in the sidebar opens plugin details for that account.
 - Long replies and tool groups load in smaller sections. Scrolling back and reopening images reuse previously loaded content.
 - Open the original image on demand and see loading progress. Long-press a thumbnail or full-screen image to download the original or view and copy image details.

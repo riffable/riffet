@@ -19,6 +19,7 @@ import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
 import coil3.compose.rememberAsyncImagePainter
 import coil3.compose.setSingletonImageLoaderFactory
+import coil3.compose.useExistingImageAsPlaceholder
 import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import coil3.request.CachePolicy
@@ -228,6 +229,7 @@ internal fun rememberRiffetImageLoader(): ImageLoader {
 /** Unique per installed store, including A → B → A. No token is ever part of a cache key. */
 internal val LocalImageScope = compositionLocalOf<String?> { null }
 
+@OptIn(ExperimentalCoilApi::class)
 internal fun riffetImageRequest(
     context: PlatformContext,
     url: String,
@@ -236,6 +238,7 @@ internal fun riffetImageRequest(
     height: Int,
     crop: Boolean = false,
     viewer: Boolean = false,
+    preview: Boolean = false,
 ): ImageRequest.Builder = ImageRequest.Builder(context).data(url).apply {
     val edge = IMAGE_DISPLAY_EDGE_PX_PHONE
     if (viewer) {
@@ -253,6 +256,7 @@ internal fun riffetImageRequest(
     if (scope == null || !immutableResource(url)) {
         memoryCachePolicy(CachePolicy.DISABLED)
     } else {
+        if (preview) useExistingImageAsPlaceholder(true)
         memoryCacheKey(url)
         memoryCacheKeyExtra("riffet.size", "$width:$height:$crop")
     }
@@ -278,21 +282,27 @@ internal fun rememberRiffetPainter(
     crop: Boolean = false,
     viewer: Boolean = false,
     allowLoad: Boolean = true,
+    preview: Boolean = false,
 ): AsyncImagePainter {
     val allowed = rememberUpdatedState(allowLoad)
     val context = LocalPlatformContext.current
     val scope = LocalImageScope.current
-    val request = remember(url, context, scope, width, height, crop, viewer) {
+    val request = remember(url, context, scope, width, height, crop, viewer, preview) {
         url?.let {
-            riffetImageRequest(context, it, scope, width, height, crop, viewer)
+            riffetImageRequest(context, it, scope, width, height, crop, viewer, preview)
                 .apply { extras[allowFetch] = allowed }.build()
         }
     }
-    return rememberAsyncImagePainter(
-        model = request,
-        imageLoader = rememberRiffetImageLoader(),
-        contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
-    )
+    // Retain the painter across size changes only. The cache key includes the full routed URL
+    // for immutable images, and is null for requests that never reuse a previous preview.
+    val loader = rememberRiffetImageLoader()
+    return androidx.compose.runtime.key(if (preview) scope else null, if (preview) request?.memoryCacheKey else null) {
+        rememberAsyncImagePainter(
+            model = request,
+            imageLoader = loader,
+            contentScale = if (crop) ContentScale.Crop else ContentScale.Fit,
+        )
+    }
 }
 
 /** Stream the original using the same auth and redirect checks as Coil. Never buffer a large reply. */

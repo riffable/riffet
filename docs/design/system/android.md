@@ -104,7 +104,7 @@ riffet 的字阶见 §10。
 页面主体都放进 `RiffetPageScaffold`（`ui/page/RiffetPageScaffold.kt`），它对应 Web 的 `PageScaffold`：
 
 - **顶栏**是 `PageTopBar`，在底栏的根页上换成 `TabTopBar`；可展开的页面用 `LargeTitleBar`。顶栏和底栏的表面按 `variants.navigation` 画，滚动后底色不变。
-- **正文**包在 `PageBody` 里：转场结束后再组合，然后淡入。页面不自己写 `LocalPageContentReady` 判断。
+- **正文**包在 `PageBody` 里：转场结束后再组合，然后淡入。主会话和子 Agent 已按转场状态延后消息行，使用 `deferBody = false` 让进度指示随页面入场。其余页面由 `PageBody` 统一处理。
 - **边距**：左右 `pageInset`（16），通用页面内容不超过 `contentMaxWidth`（840），标题与正文之间 `pageTitleGap`。平板转录、输入框与停靠卡片用 §9.10 的阅读宽度。
 - **一页一个滚动区**。只滚动设置项的页面用 `ScrollablePage`（设置里是包了它的 `SettingsPage`）。
 - **顶栏操作**：`ScrollablePage` / `SettingsPage` 的 `actions` 放最多两个 `PageBarAction`，再多的收进 `PageMoreAction`（⋯）；`search` 传 `PageSearch` 后顶栏多一个搜索图标，点开顶栏变成搜索框，返回收起；根页传 `PageSearch(drawer = true)`，搜索框在内容上方，下拉露出（[移动端页面](mobile.md) §4）；`onRefresh` 打开下拉刷新；操作进行中放 `PageBarProgress`。页面里不再放搜索框、刷新按钮和添加按钮（[移动端页面](mobile.md) §4）。
@@ -157,13 +157,15 @@ riffet 的字阶见 §10。
 
 - **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，整个应用一个队列，由外壳托管（`ui/page/RiffetSnackbar.kt`）。带操作的停留更久；页面用 `bottomBar()` 报告底部栏高度，Snackbar 不压在底栏上。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
 - **进行中**：`RiffetProgressIndicator`（`ui/design/Progress.kt`）。material3 与 riffet 都是弧形进度：不定进度是四分之三的开口弧，按 `ANDROID_INDICATOR_STEP_MS` 步进转动，不用 Material 每帧伸缩的不定进度圈（[流畅度规范](../../guide/android-performance.md) §2.9）；确定进度画数据比例。
+- 主会话和子 Agent 在消息区居中显示一个小转圈，随页面入场。只延后消息行，正文、空状态或错误就绪时原位替换。此时顶栏省去同步转圈，离线图标和重试入口照常显示。翻页和重连保留已有消息。
+- 统计页用两块卡片轮廓。列表用 `ListPlaceholder` 保留高度，中间只放一个小转圈。单项数值在原位放小转圈。
+- 图片冷加载时用 `Modifier.imagePlaceholder` 在原框内画静态浅色渐变。缓存命中直接显示。同一装载和地址的不可变图片重新解码时保留旧预览。小图加载失败时在原位放重试图标，资源不可用时显示警告图标。查看原图时保留预览和下载进度。
 - **下拉刷新**：会话列表，以及传了 `onRefresh` 的 `ScrollablePage` / `SettingsPage`。
 
 **现状**：
 
 - 没有共用的空状态和提示条：空状态散在 `HomeEmptyState`、`EmptyDownloads`、`EmptyChart`、`EmptySubagent`、`StatsEmpty`、`EmptyPane`；提示条有 `SettingsMessageBanner`、`PageBanner`、`SheetNotice` 三种，都不在 `ui/design/`。
 - 直接调用 `CircularProgressIndicator` 18 处（`composer/Composer.kt`、`session/SessionScreen.kt`、`pairing/PairingScreen.kt`、`timeline/TimelineImages.kt` 等 11 个文件），`downloads/DownloadsScreen.kt` 直接用 `LinearProgressIndicator`。
-- 没有骨架屏组件，只有 `stats/StatsPages.kt` 的 `StatsSkeleton`。
 
 ## 5. 选择控件
 
@@ -195,8 +197,8 @@ riffet 的字阶见 §10。
 | `Switch` · `Checkbox` · `Slider` · `Segmented` | 见 §5 | |
 | `ListRow` · `SettingsGroup` / `SettingsRow` | `GroupRow` · `Group` | 两个文件仍用 Material 的 `ListItem` |
 | `CopyButton` | `CopyTextButton`（`ui/timeline/TimelinePrimitives.kt`） | 不在 `ui/design/` |
-| `Skeleton` | `SkeletonBlock`、`SkeletonRows`（`design/Feedback.kt`） | |
-| `Spinner` · `Progress` | `RiffetProgressIndicator` | `timeline/TimelinePrimitives.kt` 另有 `Spinner`；下载页手画进度条 |
+| `Skeleton` | `SkeletonBlock`、`Modifier.imagePlaceholder`（`design/Feedback.kt`） | |
+| `Spinner` · `Progress` | `RiffetProgressIndicator`、`TranscriptLoading`、`ListPlaceholder` | `timeline/TimelinePrimitives.kt` 另有 `Spinner`；下载页手画进度条 |
 | `Tip` | 无，用 `contentDescription` | `session/WorkingIndicator.kt` 用了 Material 的 `TooltipBox` |
 | `toast` | `RiffetSnackbar`（`ui/page/RiffetSnackbar.kt`） | |
 | `Notice` | `Notice`（`design/Feedback.kt`）；`PageBanner`、`SettingsMessageBanner`、`SheetNotice` 是它的薄封装 | |

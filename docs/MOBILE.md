@@ -438,7 +438,7 @@ Git 面板可创建拉取请求、查看 CI 检查结果。工作区差异支持
    `paused()`（停流期间的失败不算），回前台两端都 `resumed()`；探测刚通过后 10 s 内单条流的失败算它自己的，
    不触发检查，避免反复重拨。取值在 `packages/contracts/src/budgets.ts` 的 `REACHABILITY_MS`。
 3. **展示**（`ConnectionView`）由前两层派生，不存：`Current` 不显示；`Syncing`（连接中、重连中、正在补齐本机副本）
-   顶栏小转圈，等 500 ms 才出现、出现后至少 600 ms；`NoNetwork` 是 `wifi-off` 图标；`Offline`（服务器离线）和
+   顶栏小转圈，等 500 ms 才出现、出现后至少 600 ms。Android 首屏已有消息区转圈时省去顶栏转圈。`NoNetwork` 是 `wifi-off` 图标；`Offline`（服务器离线）和
    `Disconnected`（服务器在、这条会话流放弃了）是 `server-off` 图标，警示色。图标点开是菜单：一行「服务器离线 ·
    X 前同步」，可重试时加「重试」（`SessionStore.retryConnection`：立即探测、重拨、重读）。iPhone 用
    `wifi.slash` / `icloud.slash` 和系统 `Menu`。输入框只在 `NoNetwork` / `Offline` / `Disconnected` 时不能发送，

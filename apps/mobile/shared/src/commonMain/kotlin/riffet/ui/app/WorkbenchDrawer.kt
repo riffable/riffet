@@ -10,7 +10,6 @@ import riffet.ui.page.PaneSection
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.PageBarAction
 
-import riffet.ui.design.SkeletonBlock
 import androidx.compose.foundation.layout.ColumnScope
 import riffet.ui.design.AdaptiveSwitcherWidth
 import riffet.ui.pickers.PickerAnchor
@@ -291,7 +290,7 @@ private fun FavoriteRows(favorites: List<FolderFavorite>, onFavorite: (FolderFav
 
 /**
  * 用量: one row per Agent that reports a quota, then 统计. The last read for this server shows at once and the fresh one
- * replaces its figures in place; with nothing read yet the section is there from the start, 统计's value a skeleton
+ * replaces its figures in place; with nothing read yet the section is there from the start, 统计's value a spinner
  * until the first read lands, so the sections under it do not move down. Gone when neither could be read.
  */
 @Composable
@@ -325,7 +324,7 @@ private fun Usage(figures: DrawerFigures, onUsage: (AccountUsageDetails?) -> Uni
             stringResource(Res.string.session_stats), leading = { PaneIcon(RiffetIcons.Chart) },
             trailing = when {
                 sessions != null -> ({ DrawerValue(stringResource(Res.string.drawer_stats_sessions, groupDigits(sessions)), phrase = true) })
-                loadingSessions -> ({ SkeletonBlock(Modifier.width(metrics.controlHeight * 2).height(metrics.iconSize * 2 / 3)) })
+                loadingSessions -> ({ Spinner(size = metrics.smallIconSize) })
                 else -> null
             },
             chevron = sessions == null && !loadingSessions,

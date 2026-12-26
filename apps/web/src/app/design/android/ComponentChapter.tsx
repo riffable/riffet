@@ -1,6 +1,7 @@
 import { useLingui } from '@lingui/react/macro';
+import { Spinner } from '@/components/ui/controls';
 import { PairTable, type ComponentPair } from '../platform';
-import { Chapter, Plate } from '../specimen';
+import { Chapter, Frame, Plate } from '../specimen';
 
 export function ComponentChapter() {
   const { t } = useLingui();
@@ -35,7 +36,7 @@ export function ComponentChapter() {
         { web: 'StatusDot', native: 'StatusDot', note: t`在 timeline 目录，未进组件层` },
         { web: 'CopyButton', native: 'CopyTextButton', note: t`在 timeline 目录，未进组件层` },
         { web: 'EmptyState', native: 'EmptyState' },
-        { web: 'Skeleton', native: 'SkeletonBlock · SkeletonRows' },
+        { web: 'Skeleton', native: 'SkeletonBlock · Modifier.imagePlaceholder' },
         { web: 'Avatar', native: 'OwnerAvatar · AgentAvatar' },
         { web: 'StatusIcon', native: 'TaskStatusIcon' },
       ],
@@ -49,7 +50,7 @@ export function ComponentChapter() {
         { web: 'Tip', native: 'contentDescription', note: t`只有图标的按钮靠无障碍名称` },
         { web: 'toast', native: 'RiffetSnackbar', note: t`整个应用一个队列` },
         { web: 'Notice', native: 'Notice', note: t`一件事只在一处说` },
-        { web: 'Spinner', native: 'RiffetProgressIndicator' },
+        { web: 'Spinner', native: 'RiffetProgressIndicator · TranscriptLoading · ListPlaceholder' },
       ],
     },
     {
@@ -63,6 +64,12 @@ export function ComponentChapter() {
     <Chapter title={t`组件对照`} lede={t`每种组件每端只有一个实现。Android 的组件在 ui/design，业务代码只经它们画界面，不直接调用 Material 控件。`} tone="canvas" source="apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/">
       <Plate number={1} title={t`Web 与 Android`} note={t`标为新增的组件还没有 Android 实现，迁移时先建组件，再改调用点。`}>
         <PairTable platform="Android" families={families} addedLabel={t`新增`} />
+      </Plate>
+      <Plate number={2} title="TranscriptLoading · Modifier.imagePlaceholder">
+        <Frame className="grid grid-cols-2 items-center gap-6 p-6">
+          <Spinner className="size-6 justify-self-center text-fg-3" />
+          <div aria-hidden className="aspect-video rounded-2xl bg-linear-to-br from-accent/[0.12] via-fg/[0.045] to-accent/[0.055]" />
+        </Frame>
       </Plate>
     </Chapter>
   );

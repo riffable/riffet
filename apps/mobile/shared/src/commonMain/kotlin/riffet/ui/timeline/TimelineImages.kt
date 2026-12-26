@@ -2,6 +2,7 @@ package riffet.ui.timeline
 
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.imagePlaceholder
 import coil3.compose.AsyncImagePainter
 import riffet.ui.platform.LocalImageScope
 import riffet.ui.platform.RiffetImageAuth
@@ -42,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -130,7 +132,8 @@ internal class TranscriptImageTransformer : com.mikepenz.markdown.model.ImageTra
             localPath == null -> ImageSource.Web(link)
             else -> return null
         }
-        val image = rememberImageUrl(source) as? ResolvedUrl.Ready
+        val resolved = rememberImageUrl(source)
+        val image = resolved as? ResolvedUrl.Ready
         // Decoded at the box it is drawn in, never past the phone display edge.
         val density = LocalDensity.current
         val painter = rememberRiffetPainter(
@@ -138,13 +141,15 @@ internal class TranscriptImageTransformer : com.mikepenz.markdown.model.ImageTra
             with(density) { MARKDOWN_IMAGE_WIDTH.roundToPx() },
             with(density) { MARKDOWN_IMAGE_HEIGHT.roundToPx() },
             allowLoad = rememberTimelineLoadAllowed(),
+            preview = true,
         )
         val label = localPath ?: stringResource(Res.string.timeline_image)
-        val state by painter.state.collectAsState()
+        val state by key(painter) { painter.state.collectAsState() }
         val download = if (path != null && files?.canDownload == true) ({ files.download(path) }) else null
         return com.mikepenz.markdown.model.ImageData(
             painter,
             modifier = Modifier.size(width = MARKDOWN_IMAGE_WIDTH, height = MARKDOWN_IMAGE_HEIGHT)
+                .imagePlaceholder(resolved.needsPlaceholder(state))
                 .imageActions(state, painter, source, image?.url, label, onDownload = download),
             contentDescription = label,
             contentScale = ContentScale.Fit,
@@ -256,9 +261,50 @@ private fun Modifier.imageActions(
     return combinedClickable(
         enabled = url != null && state !is AsyncImagePainter.State.Empty,
         role = Role.Button,
-        onLongClick = if (preview != null) ({ show(true) }) else null,
+        onClickLabel = if (state is AsyncImagePainter.State.Error && url != null) stringResource(Res.string.session_retry) else null,
+        onLongClick = if (state.painter != null && state !is AsyncImagePainter.State.Error) ({ show(true) }) else null,
         onClick = { if (state is AsyncImagePainter.State.Error) painter.restart() else show(false) },
     )
+}
+
+// Empty can go straight to a memory hit in this frame. Only a pending URL or request needs a placeholder.
+private fun ResolvedUrl.needsPlaceholder(state: AsyncImagePainter.State): Boolean =
+    this is ResolvedUrl.Loading ||
+        (this is ResolvedUrl.Ready && state is AsyncImagePainter.State.Loading && state.painter == null)
+
+@Composable
+private fun PreviewImage(
+    modifier: Modifier,
+    resolved: ResolvedUrl,
+    shortEdge: Dp,
+    painter: AsyncImagePainter,
+    state: AsyncImagePainter.State,
+    label: String,
+    detail: String? = null,
+    scale: ContentScale = ContentScale.Fit,
+    alignment: Alignment = Alignment.Center,
+) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        when {
+            resolved is ResolvedUrl.Loading -> Unit
+            resolved is ResolvedUrl.Unavailable || state is AsyncImagePainter.State.Error -> {
+                val unavailable = resolved is ResolvedUrl.Unavailable
+                val message = stringResource(if (unavailable) Res.string.timeline_attachment_unavailable else Res.string.timeline_image_load_failed)
+                val metrics = LocalInterfaceStyle.current.metrics
+                if (shortEdge < metrics.controlHeight * 2) {
+                    Icon(
+                        if (unavailable) RiffetIcons.CircleAlert else RiffetIcons.Refresh,
+                        contentDescription = "$label · $message", tint = TimelineTheme.colors.fg3,
+                        modifier = Modifier.size(metrics.smallIconSize),
+                    )
+                } else StatusBox(label, message, detail)
+            }
+            else -> Image(
+                painter = painter, contentDescription = label, contentScale = scale,
+                alignment = alignment, modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
 }
 
 /**
@@ -288,41 +334,24 @@ internal fun AttachmentImage(
     val resolved = rememberImageUrl(source)
     val image = resolved as? ResolvedUrl.Ready
     val url = image?.url
-    // Still resolving the base URL, versus genuinely having none: the two must not look the same.
-    val resolving = resolved is ResolvedUrl.Loading
 
     // A decode size of zero is rejected by Coil; the box is at least 1 dp, but a density below 1
     // could still round it down.
     val widthPx = with(density) { box.width.roundToPx() }.coerceAtLeast(1)
     val heightPx = with(density) { box.height.roundToPx() }.coerceAtLeast(1)
-    val painter = rememberRiffetPainter(image?.preview, widthPx, heightPx, crop = true, allowLoad = rememberTimelineLoadAllowed())
-    val state by painter.state.collectAsState()
+    val painter = rememberRiffetPainter(
+        image?.preview, widthPx, heightPx, crop = true, allowLoad = rememberTimelineLoadAllowed(), preview = true,
+    )
+    val state by key(painter) { painter.state.collectAsState() }
 
-    Box(
-        modifier = modifier
-            .size(box.width, box.height)
+    PreviewImage(
+        modifier = modifier.size(box.width, box.height)
             .clip(RoundedCornerShape(LocalInterfaceStyle.current.rowRadius))
-            .background(colors.bgMuted)
+            .imagePlaceholder(resolved.needsPlaceholder(state), otherwise = colors.bgMuted)
             .imageActions(state, painter, source, url, label, detail, onDownload, dimensions, bytes),
-        contentAlignment = box.alignment,
-    ) {
-        when {
-            resolving -> LoadingBox()
-            url == null -> UnavailableBox(label = label)
-            state is AsyncImagePainter.State.Error -> FailedBox(label = label, detail = detail)
-            else -> {
-                Image(
-                    painter = painter,
-                    contentDescription = label,
-                    contentScale = ContentScale.Crop,
-                    alignment = box.alignment,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Not on `Empty`: a memory-cache hit leaves it within the same frame.
-                if (state is AsyncImagePainter.State.Loading) LoadingBox()
-            }
-        }
-    }
+        resolved = resolved, painter = painter, state = state, label = label, detail = detail,
+        shortEdge = minOf(box.width, box.height), scale = ContentScale.Crop, alignment = box.alignment,
+    )
 }
 
 /** The slot belongs to the row. A late decode must never resize it or move the reading anchor. */
@@ -352,9 +381,11 @@ internal fun FlexibleImage(
         val maxFrameHeight = minOf(maxHeight, 300.dp)
         val decodeWidth = with(density) { maxFrameWidth.roundToPx() }.coerceAtLeast(1)
         val decodeHeight = with(density) { maxFrameHeight.roundToPx() }.coerceAtLeast(1)
-        val painter = rememberRiffetPainter(image?.preview, decodeWidth, decodeHeight, allowLoad = rememberTimelineLoadAllowed())
-        val state by painter.state.collectAsState()
-        val succeeded = state is AsyncImagePainter.State.Success
+        val painter = rememberRiffetPainter(
+            image?.preview, decodeWidth, decodeHeight, allowLoad = rememberTimelineLoadAllowed(), preview = true,
+        )
+        val state by key(painter) { painter.state.collectAsState() }
+        val hasPixels = state.painter != null
         // Keep old messages without dimensions in the same frame, even after recycling.
         val aspect = (initialAspectRatio?.takeIf { it.isFinite() && it > 0f } ?: (16f / 10f)).coerceIn(0.4f, 3.0f)
         val (frameWidth, frameHeight) = if (maxFrameWidth / aspect <= maxFrameHeight) {
@@ -362,24 +393,14 @@ internal fun FlexibleImage(
         } else {
             (maxFrameHeight * aspect) to maxFrameHeight
         }
-        Box(
-            Modifier
-                .size(width = frameWidth, height = frameHeight)
+        PreviewImage(
+            modifier = Modifier.size(width = frameWidth, height = frameHeight)
                 .clip(shape)
-                .then(if (succeeded) Modifier else Modifier.background(surfaces.card))
+                .imagePlaceholder(resolved.needsPlaceholder(state), otherwise = if (hasPixels) Color.Transparent else surfaces.card)
                 .imageActions(state, painter, source, url, label, detail, onDownload, dimensions, bytes),
-            contentAlignment = Alignment.Center,
-        ) {
-            when {
-                resolved is ResolvedUrl.Loading -> LoadingBox()
-                url == null -> UnavailableBox(label = label)
-                state is AsyncImagePainter.State.Error -> FailedBox(label = label, detail = null)
-                else -> {
-                    Image(painter = painter, contentDescription = label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-                    if (state is AsyncImagePainter.State.Loading) LoadingBox()
-                }
-            }
-        }
+            resolved = resolved, shortEdge = minOf(frameWidth, frameHeight),
+            painter = painter, state = state, label = label,
+        )
     }
 }
 
@@ -678,28 +699,10 @@ internal fun ViewerAction(text: String, onClick: () -> Unit, icon: ImageVector? 
     }
 }
 
-@Composable
-private fun LoadingBox() {
-    val designMetrics = LocalInterfaceStyle.current.metrics
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(
-            modifier = Modifier.size(designMetrics.smallIconSize),
-            color = TimelineTheme.colors.fg4,
-            strokeWidth = 2.dp,
-        )
-    }
-}
-
 /** The bytes are known to exist but the app cannot address them. Honest, not an empty box. */
 @Composable
 private fun UnavailableBox(label: String) {
     StatusBox(label = label, message = stringResource(Res.string.timeline_attachment_unavailable))
-}
-
-/** The request was made and failed. Says so, rather than looking like a rendering bug. */
-@Composable
-private fun FailedBox(label: String, detail: String?) {
-    StatusBox(label = label, message = stringResource(Res.string.timeline_image_load_failed), detail = detail)
 }
 
 @Composable
