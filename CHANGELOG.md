@@ -12,6 +12,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Android
 
 - Network channels can now show actions in the top bar and labels next to node names.
+- Long-pressing a task or project heading no longer triggers two vibrations.
 
 ### Fixes
 

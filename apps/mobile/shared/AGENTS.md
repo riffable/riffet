@@ -54,6 +54,8 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 排障
 
+- 任务行和项目标题长按时，`combinedClickable` 已发出一次系统触觉反馈。回调只打开菜单，再调 `performHapticFeedback(LongPress)` 会重复震动。
+
 - `checkProseJni` 报旧库时运行 `pnpm build:prose --android`。
 
 - 回前台后页签或转录落后，先查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止只暂停高频投影，保留最后快照和滚动位置；分屏可见时继续收集。删除、授权、跳转等一次性事件不能随界面暂停。
