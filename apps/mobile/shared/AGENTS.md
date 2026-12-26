@@ -35,7 +35,8 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 外部行为
 
-- 图片查看器只给预览加 `maxEdge`。查看和保存用同一来源的原图，保留对端与快照参数。图片行回收不关窗口，关窗或切服取消读取并删除临时文件。
+- 主会话和子 Agent 共用 `TimelineLoadCoordinator`。列表按工具和正文片段加载，查找先展开父项。
+- 仅预览加 `maxEdge`。原图沿用对端和快照参数，行回收不关窗。`AndroidImageFiles` 按配对和地址隔离，核对 `transportUrl`，切服、撤权或移除会话时清理。
 
 - 听写失败撤掉浮层，录音栏报错，返回保留文字。
 - 筛选单台服务器时，当前会话也要匹配。
@@ -65,17 +66,17 @@ Android 的 Compose Material 3 界面与平台适配。
 
 - 快速开两个链接后跳回旧会话，先查 `RiffetNavigation.requested`。系统入口在配对前预留请求，恢复后只领取一次；切服、开审批、配对或进入其他会话都会使它失效。收藏目录写入可结束，但旧回调不能再跳转或报错；凭据已撤销的链接直接失效，配对仍有效时离线可看本地缓存。
 
-- 转录首次贴底时，即使上一段朝底部滚动，下一屏也应预热历史消息。首屏按整篇准备 Markdown，超字符预算的最后一篇仍要完整解析。
+- 转录贴底后向上预热，首屏末篇超预算仍整篇解析。
 - 默认 Lucide 首屏后才读图标目录。排查离线自定义图标时对照当前服务器、包 id 和资源哈希。
 
-- 长代码块出现长帧时分别查后台语法扫描和主线程排版。整段着色结果一次交给所有 Text 会触发屏外重排，应保留原文字段并按可见块应用样式。
+- 长代码查后台扫描和主线程排版。保留原文，仅对可见块着色，避免屏外重排。
 - 全屏会话下面的页签保持布局，遮挡完全且不透明时跳过绘制。手势返回和系统预览的进度必须在绘制阶段读取，露出第一页时立即恢复绘制。
 
-- 转录滑过公式或图表出现长帧，查 `WebViewChromium.init` 是否落在手势内。文档准备完仍要经 `SettledPreview` 核对可见性与滚动，避免预取行直接建 WebView；图表页只把短地址交主线程。切回预览重复请求脚本时看按 UTF-8 字节计费的 `renderer-pages` 与本次 `LocalImageScope`。WebView 每请求一条流；页面加载中列表可能重滚，首绘再读一次 `LocalListSettled`，已画图表保留。只响应当前文档主框架 GET，子框架保留 sandbox/CSP。
+- 公式和图表查手势内的 `WebViewChromium.init`。`SettledPreview` 仅在可见且停稳时建 WebView，首绘复查 `LocalListSettled`，保留已画图表。主线程只收短地址。重复请求查 `renderer-pages` 的 UTF-8 字节与 `LocalImageScope`。每请求一条流，只响应当前文档主框架 GET，子框架保留 sandbox/CSP。
 
 - Mermaid 静态图走系统图片查看器。只有本地外页能收到一次性图片端口，子框架只使用原有图表结果消息。不要给页面注册应用对象或把返回的 SVG 写入外页 DOM。动态、超高、出错或不兼容时保留已加载的网页预览。
 - 可延后的后台步骤走 [TempoWork](src/commonMain/kotlin/riffet/ui/app/TempoWork.kt)。进入额度前先释放锁，恢复后再次校验目标。界面预热还要考虑惯性滚动与设备压力，已露出的内容直接显示。
-- 工作台入口不取出转录 Presenter。由实际会话页取本次装载的实例。启动等待与执行时长查 [Tempo](../../../docs/guide/android/startup.md) 的 wait 和 run。
+- 仅会话页取本次装载的 Presenter。耗时查 [Tempo](../../../docs/guide/android/startup.md) 的 wait 和 run。
 - 首页就绪后停顿、切 Tab 重组或静置 120Hz / `Buffer Stuffing`：核对 `RiffetRetainedTabPager` 按 `ANDROID_TAB_WARM_INTERVAL_MS` 调 `tabPager.mountNextNearest()` 预热（覆盖/失焦/横滑/键盘/侧栏时暂停，未露出页签分帧排版，露出即全量并保留滚动），以及 `TempoLoad.tabSwitching`、`LocalPageVisibility` / `collectAsStateWhileShown()` 和 `LiveBrandMark` 归零。
 
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。

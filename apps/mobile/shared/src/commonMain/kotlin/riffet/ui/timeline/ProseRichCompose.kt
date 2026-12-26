@@ -260,6 +260,7 @@ internal fun ProseRichDocument(
     modifier: Modifier = Modifier,
     markHighlights: List<ProseMarkSpan> = emptyList(),
     constrainProseMeasure: Boolean = false,
+    page: ProsePage? = null,
     onOpenFile: ((String, Int?) -> Unit)? = null,
     onOpenUrl: ((String) -> Unit)? = null,
 ) {
@@ -319,7 +320,7 @@ internal fun ProseRichDocument(
 
     // No `BoxWithConstraints` here: `Modifier.widthIn` in `ProseNestedBlock` caps wide viewports
     // without introducing a per-row `SubcomposeLayout` that slows down `LazyColumn` precomposition.
-    ProseBlockList(blocks = doc.blocks, env = env, modifier = modifier.fillMaxWidth())
+    ProseBlockList(blocks = doc.blocks, env = env, modifier = modifier.fillMaxWidth(), page = page)
 
     activeCitation?.let { citation ->
         CitationSourceDialog(
@@ -331,20 +332,26 @@ internal fun ProseRichDocument(
 }
 
 @Composable
-internal fun ProseBlockList(blocks: List<DisplayBlock>, env: ProseRenderEnv, modifier: Modifier = Modifier) {
+internal fun ProseBlockList(blocks: List<DisplayBlock>, env: ProseRenderEnv, modifier: Modifier = Modifier, page: ProsePage? = null) {
     val prose = TimelineTheme.prose
     Column(modifier) {
-        blocks.forEachIndexed { index, block ->
-            val prev = if (index > 0) blocks[index - 1] else null
+        for (index in page?.slice?.blocks ?: blocks.indices) {
+            val block = blocks[index]
+            val continuation = (page?.slice?.rows?.first ?: 0) > 0
+            val prev = if (index > 0 && !continuation) blocks[index - 1] else null
             val gap = if (prev != null) proseGapBetween(prev, block, prose) else 0.dp
             val continuedQuoteDepth = if (prev != null) proseContinuedQuoteDepth(prev, block) else 0
-            if (index > 0 && continuedQuoteDepth == 0) Spacer(Modifier.height(gap))
-            ProseNestedBlock(
-                block = block,
-                env = env,
-                topGapInsideQuote = if (continuedQuoteDepth > 0) gap else 0.dp,
-                continuedQuoteDepth = continuedQuoteDepth,
-            )
+            if (prev != null && continuedQuoteDepth == 0) Spacer(Modifier.height(gap))
+            when {
+                page?.slice?.rows != null && block is DisplayBlock.Table -> ProseSmartTable(block, env, page)
+                page?.slice?.rows != null && block is DisplayBlock.Code -> ProseCodeBlock(block, env, page)
+                else -> ProseNestedBlock(
+                    block = block,
+                    env = env,
+                    topGapInsideQuote = if (continuedQuoteDepth > 0) gap else 0.dp,
+                    continuedQuoteDepth = continuedQuoteDepth,
+                )
+            }
         }
     }
 }

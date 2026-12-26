@@ -24,7 +24,6 @@ import androidx.compose.ui.text.AnnotatedString
 import coil3.BitmapImage
 import coil3.compose.asPainter
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import me.saket.telephoto.zoomable.ZoomSpec
 import me.saket.telephoto.ExperimentalTelephotoApi
@@ -48,6 +47,7 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.SheetActionRow
+import riffet.ui.platform.LocalImageScope
 import riffet.ui.platform.rememberRiffetImageLoader
 import riffet.ui.platform.OriginalImage
 import riffet.ui.platform.AttachmentMetadata
@@ -61,6 +61,7 @@ import riffet_mobile.shared.generated.resources.*
 internal actual fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val loader = rememberRiffetImageLoader()
+    val imageScope = LocalImageScope.current
     val preview = remember { image.bitmap?.let(::BitmapPainter) ?: image.preview?.asPainter(context) }
     val zoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = IMAGE_VIEWER_MAX_SCALE))
     var actions by remember { mutableStateOf(image.showActions) }
@@ -77,17 +78,20 @@ internal actual fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> 
             if (attempt == 0) attempt++
         }
     }
-    LaunchedEffect(attempt) {
+    LaunchedEffect(imageScope, attempt) {
         val url = image.url ?: return@LaunchedEffect
         if (attempt == 0) return@LaunchedEffect
         failed = false
         progress = null
         try {
             withOriginalImage(context, loader, url, (image.preview as? BitmapImage)?.bitmap?.asImageBitmap(),
-                progress = { received, total -> progress = received to total },
+                scope = imageScope, progress = { received, total -> progress = received to total },
             ) {
                 original = it
-                awaitCancellation()
+                // A tile decoder can reject a file after its header passed validation.
+                // Release and evict that snapshot before a retry opens it again.
+                snapshotFlow { original }.first { value -> value == null }
+                error("Image decode failed")
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -147,10 +151,10 @@ internal actual fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> 
                     }
                 }
             }
-            val state = rememberSubSamplingImageState(tiles, zoom, errorReporter = remember {
+            val state = rememberSubSamplingImageState(tiles, zoom, errorReporter = remember(tiles) {
                 object : SubSamplingImageErrorReporter {
                     override fun onImageLoadingFailed(e: java.io.IOException, imageSource: SubSamplingImageSource) {
-                        failed = true
+                        if (original !== ready) return
                         original = null
                         save = false
                     }

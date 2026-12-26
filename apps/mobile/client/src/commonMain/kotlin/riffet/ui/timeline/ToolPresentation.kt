@@ -22,6 +22,7 @@ import riffet.core.ToolRowPresentation
 import riffet.core.activeToolStates
 import riffet.core.describeJobRow
 import riffet.core.describeToolRow
+import riffet.core.diffStatus
 import riffet.core.isCommandTitle
 import riffet.core.FileDiff
 import riffet.core.fileDiffLines
@@ -261,7 +262,14 @@ data class ToolLiveness(val active: Boolean, val incomplete: Boolean)
  * [item] as a host renders it. [stale] is true when nothing in the session is running any more, so
  * a call still marked pending is reported as unfinished rather than spinning forever.
  */
-fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean): ToolPresentation {
+fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean): ToolPresentation =
+    toolPresentation(item, root, stale, summaryOnly = false)
+
+/** For [toolRunSummary] and [groupAdjacentToolRunEntries]. Keep paths and counts, not tool bodies. */
+fun toolRunPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean = false): ToolPresentation =
+    toolPresentation(item, root, stale, summaryOnly = true)
+
+private fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean, summaryOnly: Boolean): ToolPresentation {
     val view = toolView(item.event.base, root)
     val stats = toolDiffStats(view)
     val child = item.subagent
@@ -291,15 +299,27 @@ fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean): To
     // The command stays in the expanded body, parsed or not: a folded row reads by its title, and
     // a truncated command beside it is neither readable nor needed to tell rows apart.
     val detail = when {
+        summaryOnly -> null
         view.kind == "agent" -> subagentType?.takeIf { it != title }
-        isCommand -> toolFoldedDetail(view, root)
         else -> toolFoldedDetail(view, root)
     }
-    val diffPaths = view.contents
-        .filter { text(it["type"]) == "diff" }
-        .mapNotNull { entry -> text(entry["path"])?.let { stripRoot(it, root) } }
-        .toSet()
-    val images = if (failed) emptyList() else view.contents.mapNotNull { entry ->
+    val blocks = when {
+        !summaryOnly -> toolBlocks(view.contents, root)
+        stats == null -> emptyList()
+        else -> {
+            // A pathless diff counts as a separate file. Never align hunks just to group files.
+            val seen = HashSet<String>()
+            view.contents.mapNotNull { entry ->
+                if (text(entry["type"]) != "diff") return@mapNotNull null
+                val path = text(entry["path"])?.takeIf { it.isNotEmpty() }
+                if (path != null && !seen.add(path)) return@mapNotNull null
+                val file = FileDiff(path, diffStatus(entry), entry["binary"] == JsonPrimitive(true), emptyList())
+                ToolBlock.Diff(path?.let { stripRoot(it, root) }, file, null)
+            }
+        }
+    }
+    val diffPaths = blocks.mapNotNullTo(HashSet()) { (it as? ToolBlock.Diff)?.path }
+    val images = if (failed || summaryOnly) emptyList() else view.contents.mapNotNull { entry ->
         (entry["content"] as? JsonObject)?.takeIf { text(it["type"]) == "image" }?.let { toolImage(it, root) }
     }
     val row = if (activity?.kind == NativeActivityKind.BACKGROUND_TASK) {
@@ -323,9 +343,9 @@ fun toolPresentation(item: TimelineItem.Tool, root: String?, stale: Boolean): To
         added = stats?.added ?: 0,
         removed = stats?.removed ?: 0,
         files = stats?.files ?: 0,
-        command = view.command,
+        command = if (summaryOnly) null else view.command,
         locations = view.locations.filterNot { it.line == null && it.path in diffPaths },
-        blocks = toolBlocks(view.contents, root),
+        blocks = blocks,
         images = images,
         opensSubagent = view.kind == "agent",
         row = row,

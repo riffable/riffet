@@ -29,6 +29,8 @@ Android 应用壳：进程与前台服务、通知、系统入口、无障碍与
 
 ## 外部行为
 
+- `RiffetHost` 随装载实例安装和释放 `ImageFileBinding`。Activity 重建不能重置仍在使用的图片读取。
+
 - 手势前查取消。启动只见系统栏时补读，不重启。版本与安装器仅按未封禁的完整包名查询。
 - `src/main/kotlin/riffet/android/ScreenConditions.kt` 首击前校验整批 `screen.act.conditional`。身份复查回全屏。等待不改 `ScreenRefs.sentId`。仅动作后末步 `wait_for` 可等空窗或单一无根应用窗。`tap_when` 只点唯一目标，复用时核对标签。手势前查位置和遮挡，聚焦后查原节点、原文和唯一性。`wait_change` 和 `guard` 对照已送达观察，有变即停。断线、接管或回读失败时操作可能已生效。
 - 仅 `tap_when` 接受空 `guard.label`。两次均须按 `resourceId` 唯一匹配同一非敏感控件，原文和描述皆空，空格不算空。

@@ -463,6 +463,10 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun expandRow(key: String): Boolean = sync.expandRow(key)
 
+    /** Keep the opened row whole until the UI leaves it or this conversation closes. */
+    @Throws(Exception::class)
+    suspend fun holdExpandedRow(key: String) = sync.holdExpandedRow(key)
+
     /** Sync v3: shows the rows around [pos] (a row's `pos`, e.g. an outline turn's `startPos` or a search hit). */
     fun jumpTo(pos: Long) {
         sync.jumpTo(pos)

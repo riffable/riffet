@@ -44,6 +44,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.prepareTranscriptMarkdown
 import riffet.ui.timeline.ProcessFolds
+import riffet.ui.timeline.rememberPreparedTimeline
 import riffet.ui.timeline.FileAccess
 import riffet.ui.timeline.LocalFileAccess
 import riffet.ui.timeline.resolveFileMention
@@ -100,13 +101,15 @@ internal fun SubagentScreen(
     val stream = remember(store, target.toolCallId, openSession.sessionId, openSession.epoch, retryNonce) {
         subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown)
     }
-    val feed = key(stream) { stream.collectAsState(initial = null) }
+    val feed = rememberPreparedTimeline(stream, target.toolCallId, project?.cwd) { it.grouping }
     val listState = key(target.toolCallId) { rememberLazyListState() }
-    val page by rememberScrollSnapshot(
+    val prepared by rememberScrollSnapshot(
         listState = listState,
         scopeKey = stream,
         latest = { feed.value },
-        publishWhileScrolling = { shown, next ->
+        publishWhileScrolling = { old, new ->
+            val shown = old?.content
+            val next = new?.content
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
                 shown?.loadingOlder != next?.loadingOlder || shown?.loadingNewer != next?.loadingNewer ||
@@ -114,6 +117,7 @@ internal fun SubagentScreen(
                 (shown?.items.isNullOrEmpty() && !next?.items.isNullOrEmpty())
         },
     )
+    val page = prepared?.content
     val transcript = page?.transcript
     val loaded = page?.loaded == true
     val streamError = page?.error
@@ -144,11 +148,11 @@ internal fun SubagentScreen(
     val grouping = page?.grouping.takeUnless { entering }
     // The gaps are baked into the entries, so a new 会话间距 lays the transcript out again.
     val spacing = TimelineRhythm.scale
-    val layout = remember(grouping, entering, folds, folds.version, spacing, hasOlderHistory) {
+    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entering, folds, folds.version, spacing, hasOlderHistory) {
         if (entering) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
-            layoutTimeline(rows, previous.layout, folds::isOpen, hasOlderHistory = hasOlderHistory).also { previous.layout = it }
+            layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory).also { previous.layout = it }
         }
     }
 
@@ -204,7 +208,7 @@ internal fun SubagentScreen(
                         contentPadding = chromePadding,
                         layout = layout,
                         tail = items.lastOrNull(),
-                        onToggleProcess = folds::toggle,
+                        folds = folds,
                         modifier = Modifier.fillMaxSize(),
                         root = project?.cwd,
                         onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },

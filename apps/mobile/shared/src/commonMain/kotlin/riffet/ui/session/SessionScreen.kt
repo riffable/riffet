@@ -135,6 +135,9 @@ import riffet.ui.haptics.rememberAppHaptics
 import riffet.ui.interaction.LocalTerminalOpen
 import riffet.ui.timeline.LocalSubagentOpen
 import riffet.ui.timeline.ProcessFolds
+import riffet.ui.timeline.PreparedTimeline
+import riffet.ui.timeline.TimelinePresentation
+import riffet.ui.timeline.rememberPreparedTimeline
 import riffet.shared.DownloadCenter
 import riffet.shared.downloadsSupported
 import androidx.compose.runtime.CompositionLocalProvider
@@ -328,7 +331,9 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     // Todos, goal, the visible rows, their grouping and the per-row speeds are computed together off
     // the main thread (`TimelinePresenter`, as on iOS and macOS); composition only lays them out.
-    val presentationFeed = presenter.content.collectAsStateWhileStarted()
+    val presentationFeed = rememberPreparedTimeline(presenter.content, current.id, project?.cwd) { frame ->
+        frame.grouping.takeIf { frame.sessionId == current.id }
+    }
     // Rows arriving during the slide stay deferred until it ends. The presenter can still prepare
     // them off the main thread while the page animation has the UI frame budget.
     val entered = riffet.ui.page.LocalPageContentReady.current
@@ -385,16 +390,19 @@ fun SessionScreen(
     // The previous frame's presentation, layout and ticks are kept so covered stack frames keep
     // their rendered transcript and scroll position during swipe-back, and streamed chunks reuse layout.
     val previous = remember(current.id) { PreviousTimeline() }
-    val presentation = rememberScrollSnapshot(
+    val prepared = rememberScrollSnapshot(
         listState = listState,
         scopeKey = listOf(presenter, current.id, activeFocus, findLanding?.request, latestJump, sendState.interrupting),
-        latest = { previous.retain(presentationFeed.value?.takeIf { it.sessionId == current.id }, cached = cachedAt != null) },
-        publishWhileScrolling = { shown, next ->
+        latest = { previous.retain(presentationFeed.value, cached = cachedAt != null) },
+        publishWhileScrolling = { old, new ->
+            val shown = old?.content
+            val next = new?.content
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
                 (shown?.grouping?.items.isNullOrEmpty() && !next?.grouping?.items.isNullOrEmpty())
         },
     ).value
+    val presentation = prepared?.content
     val loaded = presentation?.loaded == true
     val visible = presentation?.grouping?.items.orEmpty()
     // The last non-empty rows, for a transcript that is fading out after they went away.
@@ -405,12 +413,12 @@ fun SessionScreen(
     val spacing = TimelineRhythm.scale
     val hasOlderHistory = history?.hasMore == true
     val grouping = presentation?.grouping.takeIf { entered }
-    val layout = remember(grouping, entered, folds, folds.version, spacing, hasOlderHistory) {
+    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entered, folds, folds.version, spacing, hasOlderHistory) {
         if (!entered) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
             traced("riffet.timeline.layout") {
-                layoutTimeline(rows, previous.layout, folds::isOpen, hasOlderHistory = hasOlderHistory)
+                layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory)
             }.also { previous.layout = it }
         }
     }
@@ -428,7 +436,7 @@ fun SessionScreen(
                 }
                 is TimelineEntry.ProcessHeader -> entry.row.items.firstOrNull()?.key
                 is TimelineEntry.ProcessChild -> entry.item.key
-                is TimelineEntry.ToolRun -> entry.items.firstOrNull()?.key
+                is TimelineEntry.ToolRun -> entry.plan.items.firstOrNull()?.key
                 else -> null
             }
         }
@@ -850,7 +858,18 @@ fun SessionScreen(
         )
     }
     val truncatedKeys = store.truncatedRows.collectAsState()
-    val truncatedRows = remember(store, truncatedKeys) { riffet.ui.timeline.TruncatedRows(truncatedKeys, store::expandRow) }
+    // A covered page keeps its old rows. Bind a new reader when returning to this session,
+    // and recheck the visit after an offscreen detail has waited for scrolling to stop.
+    val detailEpoch by remember(openSession, current.id) {
+        derivedStateOf { openSession.value.takeIf { it.sessionId == current.id }?.epoch }
+    }
+    val truncatedRows = remember(store, truncatedKeys, current.id, detailEpoch) {
+        val epoch = detailEpoch ?: return@remember null
+        riffet.ui.timeline.TruncatedRows(truncatedKeys) { key ->
+            val opened = store.openSession.value
+            if (opened.sessionId == current.id && opened.epoch == epoch) store.holdExpandedRow(key)
+        }
+    }
     val sessionApi = remember(api, ownerId) { api?.forServer(ownerId) }
     val liveConnection = connection is RiffetConnectionState.Live
     val sessionCalls = riffet.ui.timeline.rememberSessionAgentCalls(sessionApi, current.id, liveConnection)
@@ -1360,7 +1379,7 @@ fun SessionScreen(
                                 contentPadding = chromePadding,
                                 layout = shown,
                                 tail = shownTail,
-                                onToggleProcess = folds::toggle,
+                                folds = folds,
                                 // Lines stay readable on a wide single pane; narrower windows are unchanged.
                                 modifier = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = readingWidth).fillMaxWidth(),
                                 root = project?.cwd,
@@ -1506,7 +1525,7 @@ fun SessionScreen(
  * price for re-grouping every streamed chunk.
  */
 internal class PreviousTimeline {
-    var presentation: riffet.ui.timeline.TimelinePresentation? = null
+    var presentation: PreparedTimeline<TimelinePresentation>? = null
     var presentationLive: Boolean = false
     var grouping: TimelineGrouping? = null
     var layout: TimelineLayout? = null
@@ -1517,15 +1536,15 @@ internal class PreviousTimeline {
      * back from a drilled-down session, preventing empty-loading flashes and stale-cache refolds.
      */
     fun retain(
-        incoming: riffet.ui.timeline.TimelinePresentation?,
+        incoming: PreparedTimeline<TimelinePresentation>?,
         cached: Boolean,
-    ): riffet.ui.timeline.TimelinePresentation? {
+    ): PreparedTimeline<TimelinePresentation>? {
         val prior = presentation
         if (incoming == null) return prior
-        val hasPriorRows = prior != null && prior.loaded && prior.grouping.items.isNotEmpty()
-        if (hasPriorRows && (!incoming.loaded || (presentationLive && cached))) return prior
+        val hasPriorRows = prior != null && prior.content.loaded && prior.content.grouping.items.isNotEmpty()
+        if (hasPriorRows && (!incoming.content.loaded || (presentationLive && cached))) return prior
         presentation = incoming
-        if (incoming.loaded && !cached) presentationLive = true
+        if (incoming.content.loaded && !cached) presentationLive = true
         return incoming
     }
 }

@@ -8,7 +8,8 @@ import { Journal } from '../journal/journal.js';
 import { JournalLaneWriter } from '../journal/ingest.js';
 import { sessionToolImages, toolImageBlobHash } from './tool-images.js';
 
-const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64 * 1024, 7)]);
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+  Buffer.from('0000000d494844520000043800000924', 'hex'), Buffer.alloc(64 * 1024, 7)]);
 const dirs: string[] = [];
 afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 
@@ -31,7 +32,7 @@ describe('tool images', () => {
 
     writer.commit({ events: [result('view', { path: file })], cursor: '1' });
     const image = stored(journal, 'view:result');
-    expect(image).toMatchObject({ path: file, mimeType: 'image/png', bytes: PNG.length });
+    expect(image).toMatchObject({ path: file, mimeType: 'image/png', bytes: PNG.length, width: 1080, height: 2340 });
     const hash = toolImageBlobHash(String(image.snapshot))!;
     expect(journal.sessionBlob('s', hash)?.bytes()).toEqual(PNG);
 

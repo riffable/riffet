@@ -524,7 +524,6 @@ private fun processRow(
         turnKeys[it] == turnKey && item is TimelineItem.Status && item.tone == StatusTone.DANGER
     }
     val held = interrupted || outcomeUnknown || beforeSteer
-    val hasIncompleteTools = grouped.any { it is TimelineItem.Tool && toolItemLiveness(it, stale = !running).incomplete }
     val turnCompleted = !turnActive && turnKey != processingTurn
     val firstTimed = grouped.firstOrNull { it !is TimelineItem.Activity } ?: grouped.first()
     val lastTimed = grouped.lastOrNull { it !is TimelineItem.Activity } ?: grouped.last()
@@ -547,7 +546,8 @@ private fun processRow(
         followedByAnswer = followedByAnswer,
         // Earlier process blocks before a mid-turn interaction tool (such as AskUserQuestion) stay
         // expanded until the whole turn completes so every process segment in the turn folds together.
-        canAutoFold = turnCompleted && !held && issueCount == 0 && followedByAnswer && !hasIncompleteTools,
+        canAutoFold = turnCompleted && !held && issueCount == 0 && followedByAnswer &&
+            grouped.none { it is TimelineItem.Tool && toolItemLiveness(it, stale = !running).incomplete },
         footer = footerOf(carries, settled),
     )
 }
@@ -558,7 +558,8 @@ private fun processRow(
  * A streamed chunk only grows an answer, a thought or a tool row: same key, same kind, same turn.
  * None of that can move a row boundary or change a turn's state, so the rows that hold a changed
  * item are rebuilt in place and every other row keeps its instance — which is what lets the lazy
- * list skip them. Anything else (a row appended, a prompt's run changing, a failure) regroups in
+ * list skip them. An ordinary tool appended to the same tail block only extends that block.
+ * Anything structural (a new turn, a prompt's run changing, a failure) regroups in
  * full, and the regrouped rows that came out equal to the previous ones still keep their
  * instances. Either way the result equals `buildTimelineGrouping(items, sessionRunning)`.
  */
@@ -568,9 +569,14 @@ fun updateTimelineGrouping(
     sessionRunning: Boolean,
     activeTurnId: String? = null,
 ): TimelineGrouping {
+    if (previous == null || previous.sessionRunning != sessionRunning || previous.activeTurnId != activeTurnId) {
+        return keepEqualRows(previous, buildTimelineGrouping(items, sessionRunning, activeTurnId))
+    }
+    if (previous.items === items) return previous
     val visible = visibleTimeline(items, emptySet(), false)
     if (visible !== items) return updateTimelineGrouping(previous, visible, sessionRunning, activeTurnId)
-    if (previous == null || previous.sessionRunning != sessionRunning || previous.activeTurnId != activeTurnId || previous.items.size != items.size) {
+    if (previous.items.size != items.size) {
+        if (items.size > previous.items.size) previous.appendTools(items)?.let { return it }
         return keepEqualRows(previous, buildTimelineGrouping(items, sessionRunning, activeTurnId))
     }
     var dirty: BooleanArray? = null
@@ -591,7 +597,7 @@ fun updateTimelineGrouping(
             (answerTurns ?: mutableSetOf<String>().also { answerTurns = it }).add(previous.turnKeys[index])
         }
     }
-    val changed = dirty ?: return previous.withRows(previous.rows, items)
+    val changed = dirty ?: return previous
     // A settled process or terminal result can copy its turn's prose, so edits reach that footer too.
     answerTurns?.let { turns ->
         previous.rows.forEachIndexed { index, row ->
@@ -632,6 +638,36 @@ fun updateTimelineGrouping(
         }
     }
     return previous.withRows(rows, items)
+}
+
+/** More tools after a tool in the same server-folded turn cannot move a prior row boundary.
+ * Leave ambiguous live attribution (which may depend on a completion timestamp) to turn analysis. */
+private fun TimelineGrouping.appendTools(next: List<TimelineItem>): TimelineGrouping? {
+    val tail = rows.lastOrNull() as? TimelineRow.Process ?: return null
+    if (sessionRunning && (activeTurnId.isNullOrEmpty() || !tail.running)) return null
+    val last = items.lastOrNull() as? TimelineItem.Tool ?: return null
+    if (last.event.turn != tail.turnKey) return null
+    val added = next.subList(items.size, next.size)
+    if (added.any { it !is TimelineItem.Tool || it.event.turn != tail.turnKey || it.isStandaloneTool() }) return null
+    if (items.indices.any { items[it] !== next[it] }) return null
+    val extended = tail.copy(
+        items = tail.items + added,
+        toolCount = tail.toolCount + added.count(::isToolRunItem),
+        endedAt = timelineItemTime(added.last()),
+    )
+    return TimelineGrouping(
+        rows = rows.toMutableList().apply { this[lastIndex] = extended },
+        activeTurns = activeTurns,
+        items = next,
+        sessionRunning = sessionRunning,
+        turnKeys = turnKeys + List(added.size) { tail.turnKey },
+        lastIndexByTurn = lastIndexByTurn + (tail.turnKey to next.lastIndex),
+        processingTurn = processingTurn,
+        rowOfItem = rowOfItem.copyOf(next.size).apply { fill(rows.lastIndex, items.size) },
+        rowFirstItem = rowFirstItem,
+        activeTurnId = activeTurnId,
+        finalAnswerTurns = finalAnswerTurns,
+    )
 }
 
 /**

@@ -4,6 +4,8 @@ import kotlinx.serialization.json.JsonObject
 import riffet.contracts.WorkbenchEvent
 import riffet.core.ProjectedEvent
 import riffet.core.TimelineItem
+import riffet.ui.timeline.PreparedTimeline
+import riffet.ui.timeline.TimelinePlan
 import riffet.ui.timeline.TimelineGrouping
 import riffet.ui.timeline.TimelinePresentation
 import riffet.ui.timeline.buildTimelineGrouping
@@ -24,9 +26,9 @@ class PreviousTimelineTest {
         return TimelineItem.Assistant(key = "a:$seq", text = text, event = event)
     }
 
-    private fun frame(loaded: Boolean, items: List<TimelineItem>): TimelinePresentation {
+    private fun frame(loaded: Boolean, items: List<TimelineItem>): PreparedTimeline<TimelinePresentation> {
         val grouping: TimelineGrouping = buildTimelineGrouping(items, sessionRunning = false)
-        return TimelinePresentation(
+        val frame = TimelinePresentation(
             sessionId = "s1",
             loaded = loaded,
             grouping = grouping,
@@ -36,6 +38,7 @@ class PreviousTimelineTest {
             heldFooter = null,
             compactAbove = List(grouping.rows.size) { false },
         )
+        return PreparedTimeline(frame, TimelinePlan())
     }
 
     @Test

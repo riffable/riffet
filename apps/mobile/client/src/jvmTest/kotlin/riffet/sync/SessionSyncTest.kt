@@ -973,6 +973,74 @@ class SessionSyncTest {
     }
 
     @Test
+    fun visibleFullRowsShareTheWindowUntilTheReaderLeaves(): Unit = runBlocking {
+        fun preview(key: String, pos: Long) = row(key, pos, pos, extra = ""","truncated":{"blobRef":"$key","bytes":9000}""")
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseOpen(hello("g1"), snapshot("g1", 2, preview("a", 1), preview("b", 2)))
+                request.path.endsWith("/blobs/a") -> json(row("a", 1, 1, "a full"))
+                request.path.endsWith("/blobs/b") -> json(row("b", 2, 2, "b full"))
+                else -> json("{}", 404)
+            }
+        }
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, window = SyncWindow(8, 12_000))
+        val store = store(server, cache)
+        store.select(session)
+        withTimeout(5_000) {
+            store.truncatedRows.first { it.size == 2 }
+            val first = launch { store.holdExpandedRow("a") }
+            val second = launch { store.holdExpandedRow("b") }
+            store.timeline.first { rows -> rows.map { (it as TimelineItem.Assistant).text } == listOf("a full", "b full") }
+            first.cancelAndJoin()
+            assertEquals(setOf("a"), store.truncatedRows.value.keys)
+            assertEquals(2, server.requests.count { "/blobs/" in it.path })
+            store.clear()
+            second.join()
+        }
+    }
+
+    @Test
+    fun aSharedExpansionCannotOverwriteAResetThatReusesTheRowKeyAndSeq(): Unit = runBlocking {
+        val queue = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+        val entered = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        fun preview(blob: String) = row("a", 1, 1, blob, extra = ""","truncated":{"blobRef":"$blob","bytes":9000}""")
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseStream(queue, hello("g1"), snapshot("g1", 1, preview("old")))
+                request.path.endsWith("/blobs/old") -> {
+                    entered.complete(Unit)
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    json(row("a", 1, 1, "old full"))
+                }
+                request.path.endsWith("/blobs/new") -> json(row("a", 1, 1, "new full"))
+                else -> json("{}", 404)
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        withTimeout(5_000) {
+            store.truncatedRows.first { "a" in it }
+            val first = async { store.expandRow("a") }
+            entered.await()
+            val second = async(start = CoroutineStart.UNDISPATCHED) { store.expandRow("a") }
+            try {
+                queue.put(reset("g2"))
+                queue.put(snapshot("g2", 1, preview("new")))
+                store.timeline.first { (it.singleOrNull() as? TimelineItem.Assistant)?.text == "new" }
+                assertTrue(store.expandRow("a"))
+            } finally {
+                release.countDown()
+            }
+            assertFalse(first.await())
+            assertFalse(second.await())
+            assertTrue(store.expandRow("a"))
+            assertEquals("new full", assertIs<TimelineItem.Assistant>(store.timeline.value.single()).text)
+            assertEquals(2, server.requests.count { "/blobs/" in it.path })
+        }
+    }
+
+    @Test
     fun aResetKeepsTheRowsOnScreenUntilItsSnapshotReplacesThem(): Unit = runBlocking {
         val server = serve { request ->
             when (request.path) {

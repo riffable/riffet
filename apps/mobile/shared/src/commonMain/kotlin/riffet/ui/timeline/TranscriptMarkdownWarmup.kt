@@ -3,6 +3,8 @@ package riffet.ui.timeline
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,12 +81,14 @@ private fun prepareTail(grouping: TimelineGrouping, active: () -> Boolean) {
  * cancel obsolete work on direction/viewport changes and pause the whole walk on hidden pages.
  */
 @Composable
-internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<TimelineEntry>) {
+internal fun WarmTranscriptViewport(state: LazyListState, layout: TimelineLayout) {
+    val latest by rememberUpdatedState(layout)
     val shown = visualWorkActive()
     val allowed = LocalWarmupAllowed.current
     LaunchedEffect(state, shown, allowed) {
         if (!shown) return@LaunchedEffect
         snapshotFlow {
+            if (state.isScrollInProgress) return@snapshotFlow null
             val visible = state.layoutInfo.visibleItemsInfo
             val first = visible.firstOrNull()
             val last = visible.lastOrNull()
@@ -93,7 +97,7 @@ internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<Ti
         }.collectLatest { viewport ->
             if (viewport == null) return@collectLatest
             val (range, forward) = viewport
-            val current = entries()
+            val current = latest.entries
             val count = range.last - range.first + 1
             // Pinning to the tail scrolls forward, but only older messages remain to read.
             // A working footer can sit one index past the final entry.
@@ -102,20 +106,42 @@ internal fun WarmTranscriptViewport(state: LazyListState, entries: () -> List<Ti
             } else {
                 (range.first - 1) downTo maxOf(0, range.first - count)
             }
-            withContext(Dispatchers.Default) { // compose-pitfalls: allow prefetch runs outside row composition
+            val warmed = withContext(Dispatchers.Default) { // compose-pitfalls: allow prefetch runs outside row composition
+                val pages = mutableListOf<Pair<TimelineEntry.Row, List<ProsePage>>>()
+                val seen = HashSet<MarkdownRow>()
+                var chars = 0
                 for (index in range + ahead) {
-                    val document = when (val entry = current.getOrNull(index)) {
+                    val entry = current.getOrNull(index)
+                    val document = when (entry) {
                         is TimelineEntry.Row -> (entry.row as? TimelineRow.Single)?.document()
-                        is TimelineEntry.ProcessChild -> entry.item.processDocument(entry.row.turnActive)
+                        is TimelineEntry.ProcessChild -> entry.item.processDocument(entry.turnActive)
                         else -> null
                     } ?: continue
                     // The presenter owns live prefixes. An old viewport must not replace a newer one.
-                    if (document.streaming) continue
+                    if (document.streaming || !seen.add(document.row)) continue
+                    if (index !in range) {
+                        if (seen.size > ANDROID_TEMPO_MARKDOWN_TAIL_DOCS || chars >= ANDROID_TEMPO_MARKDOWN_TAIL_CHARS) break
+                        chars += document.text.length
+                    }
                     // Visible rows have priority. A newer viewport still cancels this wait.
                     if (index !in range && !allowed()) snapshotFlow(allowed).first { it }
                     document.prepare { isActive }
+                    if (index !in range && entry is TimelineEntry.Row && entry.page == null) {
+                        val assistant = (entry.row as? TimelineRow.Single)?.item as? TimelineItem.Assistant
+                        if (assistant != null) {
+                            val parts = assistantPages(assistant, streaming = false)
+                            if (parts.isNotEmpty()) pages += entry to parts
+                        }
+                    }
                     yield()
                 }
+                pages
+            }
+            if (warmed.isEmpty() || state.isScrollInProgress) return@collectLatest
+            val visible = state.layoutInfo.visibleItemsInfo
+            for ((entry, pages) in warmed) {
+                val row = entry.row as? TimelineRow.Single ?: continue
+                if (visible.none { it.key == entry.key }) latest.plan?.publishPages(row, pages)
             }
         }
     }

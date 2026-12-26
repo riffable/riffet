@@ -55,6 +55,7 @@ internal fun TranscriptMarkdownTable(
     style: TextStyle,
     cellPadding: PaddingValues,
     annotator: MarkdownAnnotator = markdownAnnotator { _, _ -> false },
+    page: ProsePage? = null,
 ) {
     val colors = TimelineTheme.colors
     val dimens = LocalMarkdownDimens.current
@@ -62,9 +63,8 @@ internal fun TranscriptMarkdownTable(
     val cellAnnotatorSettings: AnnotatorSettings = annotatorSettings(annotator = annotator)
     val rows = remember(node) {
         node.children.filter { it.type == GFMElementTypes.HEADER || it.type == GFMElementTypes.ROW }
-            .map { row -> row.children.filter { it.type == GFMTokenTypes.CELL } }
     }
-    val columns = rows.firstOrNull()?.size ?: 0
+    val columns = rows.firstOrNull()?.children?.count { it.type == GFMTokenTypes.CELL } ?: 0
     if (columns == 0) return
     val alignments = remember(content, node) {
         val separator = node.children.firstOrNull { it.type == GFMTokenTypes.TABLE_SEPARATOR }
@@ -74,12 +74,13 @@ internal fun TranscriptMarkdownTable(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val tableWidth = maxOf(maxWidth, dimens.tableCellWidth * columns)
         val shape = RoundedCornerShape(LocalInterfaceStyle.current.rowRadius)
-        Box(Modifier.riffetHorizontalScroll(rememberScrollState())) {
+        Box(Modifier.riffetHorizontalScroll(page?.horizontal ?: rememberScrollState())) {
             Column(
                 Modifier.width(tableWidth).clip(shape)
                     .border(BorderStroke(TableGridThickness, colors.line), shape),
             ) {
-                rows.forEachIndexed { rowIndex, cells ->
+                for (rowIndex in page?.slice?.rows ?: rows.indices) {
+                    val cells = remember(rows, rowIndex) { rows[rowIndex].children.filter { it.type == GFMTokenTypes.CELL } }
                     if (rowIndex > 0) HorizontalDivider(thickness = TableGridThickness, color = colors.line)
                     // The web's `.md th { background: bg-subtle; color: fg-2; font-weight: 600 }`.
                     val header = rowIndex == 0

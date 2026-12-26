@@ -28,6 +28,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import riffet.prose.ProseEngine
 import riffet.shared.LocalNativeFeatures
 import riffet.shared.NativeFeature
@@ -317,6 +318,7 @@ internal fun PlainText(
     modifier: Modifier = Modifier,
     streaming: Boolean = false,
     row: MarkdownRow? = null,
+    page: ProsePage? = null,
 ) {
     val normalised = remember(text) { normaliseNewlines(text) }
     if (ProseEngine.isAvailable) {
@@ -324,23 +326,31 @@ internal fun PlainText(
         val doc = remember(normalised, flags) { ProseEngine.parseCached(normalised, flags) }
         if (doc != null) {
             SelectableText(modifier = modifier) {
-                ProseRichDocument(doc = doc, color = color, style = style, codeStyle = codeStyle)
+                ProseRichDocument(doc = doc, color = color, style = style, codeStyle = codeStyle, page = page)
             }
             return
         }
     }
     val stream = row.takeIf { streaming }
     val cached = remember(normalised, stream) { MarkdownCache.get(normalised, stream) }
-    var parsed by remember(row) { mutableStateOf(cached) }
+    var parsed by remember(row, page) { mutableStateOf(cached) }
     LaunchedEffect(normalised, stream) {
         parsed = cached ?: withContext(Dispatchers.Default) { // compose-pitfalls: allow the previous matching prefix stays visible
-            MarkdownCache.prepare(normalised, row, streaming, active = { isActive })
+            // Multiple pages can reappear together after a cache eviction. The first reader
+            // prepares the complete document, the others hit that result.
+            val reload = page?.reload
+            if (reload == null) MarkdownCache.prepare(normalised, row, streaming, active = { isActive })
+            else reload.withLock { MarkdownCache.prepare(normalised, row, streaming, active = { isActive }) }
         }
     }
     val ready = cached ?: parsed
     val exact = ready?.takeIf { it.text == normalised }
     val shown = if (exact != null) exact.prepared else ready?.prepared?.takeIf { normalised.startsWith(it.source) }
-    val rest = exact?.tail ?: normalised.substring(shown?.source?.length ?: 0)
+    val rest = when {
+        exact != null -> exact.tail
+        page != null -> normalised.substring(page.slice.start.coerceAtMost(normalised.length), page.fallbackEnd.coerceAtMost(normalised.length))
+        else -> normalised.substring(shown?.source?.length ?: 0)
+    }
     // One container over both halves, so a message can be selected across a paragraph boundary
     // that happens to be the streaming cut. See the non-streaming branch above for the scope.
     SelectableText(modifier = modifier) {
@@ -348,7 +358,7 @@ internal fun PlainText(
         // text does not move when the parse catches up.
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TimelineTheme.prose.paragraph)) {
             if (shown != null) {
-                PreparedMarkdownBody(prepared = shown, color = color, style = style, codeStyle = codeStyle, streaming = streaming)
+                PreparedMarkdownBody(prepared = shown, color = color, style = style, codeStyle = codeStyle, streaming = streaming, page = page)
             }
             if (rest.isNotBlank()) {
                 PlainBlocks(text = rest, style = style, color = color, codeStyle = codeStyle, streaming = streaming, reserveImages = true)

@@ -58,6 +58,21 @@ class TimelineRowsTest {
     }
 
     @Test
+    fun appendingToolsThenReceivingAnInteractionMatchesFreshGrouping() {
+        val first = listOf(user(1, "Check"), tool(2, "read", "Read"))
+        var grouped = buildTimelineGrouping(first, true, "turn-1")
+        val batch = first + listOf(tool(3, "read", "Read"), tool(4, "execute", "Run"))
+        for (items in listOf(batch, batch + tool(5, "question", "AskQuestion"))) {
+            grouped = updateTimelineGrouping(grouped, items, true, "turn-1")
+            val fresh = buildTimelineGrouping(items, true, "turn-1")
+            assertEquals(fresh.rows, grouped.rows)
+            assertEquals(fresh.turnKeys, grouped.turnKeys)
+            assertEquals(fresh.rowOfItem.toList(), grouped.rowOfItem.toList())
+            assertEquals(fresh.lastIndexByTurn, grouped.lastIndexByTurn)
+        }
+    }
+
+    @Test
     fun `streaming prose is ordinary but decision and failure details interrupt the hold`() {
         val call = tool(3, "execute", "Run")
         val question = tool(4, "question", "AskQuestion")

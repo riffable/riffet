@@ -39,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -138,6 +137,7 @@ internal class TranscriptImageTransformer : com.mikepenz.markdown.model.ImageTra
             image?.preview,
             with(density) { MARKDOWN_IMAGE_WIDTH.roundToPx() },
             with(density) { MARKDOWN_IMAGE_HEIGHT.roundToPx() },
+            allowLoad = rememberTimelineLoadAllowed(),
         )
         val label = localPath ?: stringResource(Res.string.timeline_image)
         val state by painter.state.collectAsState()
@@ -295,7 +295,7 @@ internal fun AttachmentImage(
     // could still round it down.
     val widthPx = with(density) { box.width.roundToPx() }.coerceAtLeast(1)
     val heightPx = with(density) { box.height.roundToPx() }.coerceAtLeast(1)
-    val painter = rememberRiffetPainter(image?.preview, widthPx, heightPx, crop = true)
+    val painter = rememberRiffetPainter(image?.preview, widthPx, heightPx, crop = true, allowLoad = rememberTimelineLoadAllowed())
     val state by painter.state.collectAsState()
 
     Box(
@@ -325,24 +325,7 @@ internal fun AttachmentImage(
     }
 }
 
-private const val IMAGE_ASPECT_CACHE_MAX = 256
-private val decodedImageAspects = LinkedHashMap<String, Float>()
-
-private fun rememberDecodedImageAspect(url: String?, ratio: Float) {
-    if (url.isNullOrEmpty() || !ratio.isFinite() || ratio <= 0f) return
-    decodedImageAspects.remove(url)
-    decodedImageAspects[url] = ratio
-    if (decodedImageAspects.size > IMAGE_ASPECT_CACHE_MAX) {
-        val oldest = decodedImageAspects.keys.firstOrNull()
-        if (oldest != null) decodedImageAspects.remove(oldest)
-    }
-}
-
-/**
- * An image whose size is not known up front — a tool's screenshot, a markdown image — sizes cleanly
- * to its decoded natural aspect ratio (reusing producer metadata or an earlier decode for the same
- * URL, falling back to 16:10) with no letterbox strips or harsh borders.
- */
+/** The slot belongs to the row. A late decode must never resize it or move the reading anchor. */
 @Composable
 internal fun FlexibleImage(
     source: ImageSource,
@@ -369,22 +352,11 @@ internal fun FlexibleImage(
         val maxFrameHeight = minOf(maxHeight, 300.dp)
         val decodeWidth = with(density) { maxFrameWidth.roundToPx() }.coerceAtLeast(1)
         val decodeHeight = with(density) { maxFrameHeight.roundToPx() }.coerceAtLeast(1)
-        val painter = rememberRiffetPainter(image?.preview, decodeWidth, decodeHeight)
+        val painter = rememberRiffetPainter(image?.preview, decodeWidth, decodeHeight, allowLoad = rememberTimelineLoadAllowed())
         val state by painter.state.collectAsState()
         val succeeded = state is AsyncImagePainter.State.Success
-        val intrinsic = (state as? AsyncImagePainter.State.Success)?.painter?.intrinsicSize
-        val decodedAspect = if (intrinsic != null && intrinsic.isSpecified && intrinsic.width > 0f && intrinsic.height > 0f) {
-            intrinsic.width / intrinsic.height
-        } else {
-            null
-        }
-        if (url != null && decodedAspect != null) {
-            SideEffect { rememberDecodedImageAspect(url, decodedAspect) }
-        }
-        val aspect = (decodedAspect
-            ?: initialAspectRatio?.takeIf { it.isFinite() && it > 0f }
-            ?: url?.let { decodedImageAspects[it] }
-            ?: (16f / 10f)).coerceIn(0.4f, 3.0f)
+        // Keep old messages without dimensions in the same frame, even after recycling.
+        val aspect = (initialAspectRatio?.takeIf { it.isFinite() && it > 0f } ?: (16f / 10f)).coerceIn(0.4f, 3.0f)
         val (frameWidth, frameHeight) = if (maxFrameWidth / aspect <= maxFrameHeight) {
             maxFrameWidth to (maxFrameWidth / aspect)
         } else {
@@ -403,7 +375,7 @@ internal fun FlexibleImage(
                 url == null -> UnavailableBox(label = label)
                 state is AsyncImagePainter.State.Error -> FailedBox(label = label, detail = null)
                 else -> {
-                    Image(painter = painter, contentDescription = label, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    Image(painter = painter, contentDescription = label, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     if (state is AsyncImagePainter.State.Loading) LoadingBox()
                 }
             }

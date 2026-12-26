@@ -12,9 +12,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -194,6 +198,7 @@ internal class SessionSync(
         outlineJob = null
         outlineUpdates = null
         if (!redial) {
+            cancelExpansions()
             val heldSynced = before.cachedAt == null
             held?.let { previous -> scope.launch { write(previous, heldSynced) } }
             main = MainLane(sessionId, window)
@@ -259,6 +264,7 @@ internal class SessionSync(
     /** Stops the stream and keeps the window, e.g. while the app is in the background. */
     fun pause() {
         stopStream()
+        cancelExpansions()
         cancelPagingJobs()
         outlineJob?.cancel()
         outlineJob = null
@@ -1106,19 +1112,50 @@ internal class SessionSync(
         }
     }
 
-    /**
-     * The full text of a row cut to a preview: `GET /api/sessions/:id/blobs/:blobRef`. The blob is the
-     * whole row, or its full text; either replaces the preview until the row changes again.
-     */
+    private fun cancelExpansions() {
+        val lane = main ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lock.withLock { lane.cancelExpansions() }
+        }
+    }
+
+    /** A mounted detail follows the row through revisions, including a tool finishing while open.
+     * A failure waits for a new version or an explicit reopen. Never follow a key into a new visit. */
+    suspend fun holdExpandedRow(key: String) {
+        val lane = main ?: return
+        lock.withLock {
+            if (main !== lane) return
+            lane.hold(key)
+        }
+        try {
+            core.state.takeWhile { main === lane }.map {
+                if (key !in _truncated.value) null
+                else lock.withLock { lane.rows.window.row(key)?.let(lane::preview) }
+            }.distinctUntilChanged().collectLatest { preview ->
+                if (preview != null) expandRow(lane, key)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                lock.withLock {
+                    if (lane.release(key) && main === lane) publishLocked(core.value.dial, lane)
+                }
+            }
+        }
+    }
+
     suspend fun expandRow(key: String): Boolean {
         val lane = main ?: return false
-        val row = lock.withLock { lane.rows.window.row(key) } ?: return false
-        // Opened again: the row this version expanded to is still held.
-        if (lock.withLock { lane.expanded[key]?.seq == row.seq }) return true
-        if (hooks.unauthenticated.value) return false
-        val blob = row.truncated?.blobRef ?: return false
+        return expandRow(lane, key)
+    }
+
+    private suspend fun expandRow(lane: MainLane, key: String): Boolean =
+        lane.expand(key, scope, lock, active = { main === lane && !hooks.unauthenticated.value }) { row, version ->
+            fetchExpansion(lane, row, version)
+        }
+
+    private suspend fun fetchExpansion(lane: MainLane, row: TimelineRow, version: MainLane.Preview): Boolean {
         val text = try {
-            api.sessionBlob(lane.sessionId, blob)
+            api.sessionBlob(lane.sessionId, version.blob.blobRef)
         } catch (cancellation: CancellationException) {
             throw cancellation
         } catch (error: Throwable) {
@@ -1127,9 +1164,15 @@ internal class SessionSync(
         }
         val full = withContext(background) { expandedRow(row, text) } ?: return false
         lock.withLock {
-            if (main !== lane) return false
-            lane.expanded[key] = full
-            publishLocked(core.value.dial, lane, requested = true)
+            currentCoroutineContext().ensureActive()
+            if (main !== lane || hooks.unauthenticated.value || !lane.current(version)) return false
+            if (lane.interactionGeneration?.let { it != version.generation } == true) return false
+            // Once accepted, publish even if the last reader leaves mid-build. Otherwise a later
+            // hit would claim success while the screen still held the preview.
+            withContext(NonCancellable) {
+                lane.rememberExpansion(version, full)
+                publishLocked(core.value.dial, lane, requested = true)
+            }
         }
         return true
     }

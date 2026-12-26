@@ -190,7 +190,7 @@ class TimelinePresenter(
      * All store-owned fields arrive from a single atomic `PresenterSnapshot` projection so `timeline`,
      * `queued`, `working`, and `status` cannot tear across `combine()`. Metrics update settled footers only.
      */
-    private val frames = combine(store.presenterSnapshot, store.outputs, L10n.changes) { snapshot, syncOutputs, _ ->
+    private val frames = combine(store.presenterSnapshot, if (withOutputs) store.outputs else flowOf(null), L10n.changes) { snapshot, syncOutputs, _ ->
         Input(snapshot, syncOutputs)
     }
         .conflate()

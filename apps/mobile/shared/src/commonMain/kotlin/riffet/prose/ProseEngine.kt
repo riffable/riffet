@@ -40,7 +40,7 @@ internal class ProseDocCache(
     val maxBytes: Long = PROSE_BUDGET_BLOCK_CACHE_BYTES,
 ) {
     internal data class Key(val text: String, val flags: Int)
-    private data class Entry(val doc: ProseDocument, val weightBytes: Long)
+    private data class Entry(val doc: ProseDocument, val weightBytes: Long, val slices: List<ProseSlice>)
     private class Snapshot(val entries: Map<Key, Entry> = emptyMap(), val totalBytes: Long = 0L)
 
     private val state = AtomicReference(Snapshot())
@@ -50,8 +50,11 @@ internal class ProseDocCache(
 
     fun get(text: String, flags: Int): ProseDocument? = state.load().entries[Key(text, flags)]?.doc
 
+    fun slices(text: String, flags: Int): List<ProseSlice>? = state.load().entries[Key(text, flags)]?.slices
+
     fun put(text: String, flags: Int, doc: ProseDocument, weightBytes: Long) {
-        val safeWeight = weightBytes.coerceAtLeast(1L)
+        val slices = proseSlices(doc.blocks)
+        val safeWeight = weightBytes.coerceAtLeast(1L) + slices.size * 128L
         if (maxEntries <= 0 || safeWeight > maxBytes) return
         val key = Key(text, flags)
         while (true) {
@@ -59,7 +62,7 @@ internal class ProseDocCache(
             val next = LinkedHashMap(current.entries)
             var bytes = current.totalBytes
             next.remove(key)?.let { bytes -= it.weightBytes }
-            next[key] = Entry(doc, safeWeight)
+            next[key] = Entry(doc, safeWeight, slices)
             bytes += safeWeight
             val iter = next.entries.iterator()
             while ((next.size > maxEntries || bytes > maxBytes) && iter.hasNext()) {

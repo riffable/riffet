@@ -17,7 +17,8 @@ internal data class MarkdownRow(val session: String, val key: String) {
 internal class MarkdownDocumentParts(val text: String, val prepared: PreparedMarkdown?, val tail: String) {
     // Estimate retained UTF-16 strings and tree objects, charging shared strings conservatively.
     val weight = 128L + (text.length.toLong() + tail.length + (prepared?.source?.length ?: 0)) * 2L +
-        (prepared?.segments?.sumOf { if (it is PreparedSegment.Text) it.weight else 128L } ?: 0L)
+        (prepared?.segments?.sumOf { if (it is PreparedSegment.Text) it.weight else 128L } ?: 0L) +
+        (prepared?.slices?.size ?: 0) * 128L
 }
 
 /** Charge an estimate once per new segment. Appending paragraphs reuses these weights too. */

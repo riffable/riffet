@@ -80,7 +80,7 @@ export const SESSION_RUNTIME_POOL = {
 
 /**
  * Decoded images kept for drawing, and the encoded bytes kept for a viewer or a save. `diskBytes`:
- * attachment bytes the iPhone keeps on disk across launches (attachments never change); a response
+ * immutable attachment bytes on iPhone and scoped immutable previews and originals on Android; a response
  * over 5% of it is not kept.
  */
 export const IMAGE_CACHE = {
@@ -298,6 +298,9 @@ export const ANDROID_TEMPO = {
   /** Prepare whole documents from the tail until either limit is reached. */
   markdownTailDocs: 24,
   markdownTailChars: 2_400,
+  /** Maximum prose blocks or table cells to measure together in one transcript item. */
+  prosePageBlocks: 8,
+  prosePageCells: 24,
   /** Cold-path operations and recurring work have different units of completion. */
   runMs: {
     RESTORE: 300,

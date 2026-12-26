@@ -13,6 +13,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Android
 
+- Long replies and tool groups load in smaller sections. Scrolling back and reopening images reuse previously loaded content.
 - Open the original image on demand and see loading progress. Long-press a thumbnail or full-screen image to download the original or view and copy image details.
 - Network channels can now show actions in the top bar and labels next to node names.
 - Long-pressing a task or project heading no longer triggers two vibrations.

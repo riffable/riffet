@@ -1,5 +1,7 @@
 package riffet.ui.timeline
 
+import riffet.ui.preview.LocalListSettled
+import riffet.ui.theme.visualWorkActive
 import riffet.ui.theme.visualWorkVisibility
 
 import androidx.compose.ui.semantics.Role
@@ -21,6 +23,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import riffet.contracts.NativeJob
@@ -325,9 +330,27 @@ internal val LocalSubagentOpen = staticCompositionLocalOf<((toolCallId: String, 
  * cut Edit keeps only the start of its old text and none of the new, so it would read as a deletion;
  * opening the row fetches the full one, as the web's 加载全部 does.
  */
-internal class TruncatedRows(val keys: State<Map<String, Long>>, val expand: suspend (key: String) -> Boolean)
+internal class TruncatedRows(val keys: State<Map<String, Long>>, val hold: suspend (key: String) -> Unit)
 
 internal val LocalTruncatedRows = staticCompositionLocalOf<TruncatedRows?> { null }
+
+/** Wait for idle only on entry. Scrolling must not evict a full result still on screen. */
+@Composable
+private fun HoldToolDetail(key: String, rows: TruncatedRows) {
+    val list = LocalTimelineList.current
+    val entry = LocalTimelineEntryKey.current
+    val settled = LocalListSettled.current
+    val active = visualWorkActive()
+    val visible by remember(list, entry) {
+        derivedStateOf { list == null || entry == null || list.layoutInfo.visibleItemsInfo.any { it.key == entry } }
+    }
+    if (active && visible) {
+        LaunchedEffect(key, rows, settled) {
+            snapshotFlow { settled.value }.first { it }
+            rows.hold(key)
+        }
+    }
+}
 
 @Composable
 private fun RegularToolRow(
@@ -347,9 +370,7 @@ private fun RegularToolRow(
     val actions = LocalActivityActions.current
     var open by rememberSaveable { mutableStateOf(false) }
     val truncated = LocalTruncatedRows.current
-    LaunchedEffect(open, item.key, truncated) {
-        if (open && truncated != null && item.key in truncated.keys.value) truncated.expand(item.key)
-    }
+    if (open && truncated != null) HoldToolDetail(item.key, truncated)
     // The clock only reads in the open detail; the folded row shows no time.
     val visibility = riffet.ui.theme.rememberVisualWorkVisibility()
     val now = rememberTickingNow(active = activity?.status?.active == true && open, visible = visibility.visible)
@@ -411,7 +432,7 @@ private fun RegularToolRow(
             else -> describeToolRow(item.event.data, L10n.uiText("core.tool.call"), root, prologueSkip)
         }
     }
-    val showDiffStats = !failed && !dangling && stats != null && (stats.added > 0 || stats.removed > 0 || stats.files > 1)
+    val showDiffStats = !failed && !dangling && stats != null && truncated?.keys?.value?.containsKey(item.key) != true && (stats.added > 0 || stats.removed > 0 || stats.files > 1)
     val hasMeta = hasToolMeta(
         row = row,
         mergedCount = 1,
@@ -472,7 +493,9 @@ private fun RegularToolRow(
                 activityState?.stats?.let { Text(it, style = type.caption, color = colors.fg3) }
                 formatDateTime(activity.endedAt ?: activity.startedAt)?.let { Text(it, style = type.caption, color = colors.fg3) }
             }
-            ToolContents(view, root, item.event.sessionId, onOpenFile)
+            if (truncated?.keys?.value?.containsKey(item.key) == true) {
+                Text(stringResource(Res.string.timeline_output_truncated), style = type.caption, color = colors.fg3)
+            } else ToolContents(view, root, item.event.sessionId, onOpenFile)
         }
         // A screenshot is the point of the call, so a folded row still shows it (the web's `ml-6`).
         if (images.isNotEmpty() && !open) {
@@ -491,28 +514,16 @@ private fun RegularToolRow(
 @Composable
 internal fun MergedToolRow(
     group: ToolRunGroupEntry.Merged,
-    root: String?,
-    onOpenFile: (String, Int?) -> Unit,
+    open: Boolean,
+    onToggle: () -> Unit,
 ) {
     val colors = TimelineTheme.colors
-    val type = TimelineTheme.type
-    val environment = rememberResourceEnvironment()
-    var open by rememberSaveable(group.key) { mutableStateOf(false) }
-    val truncated = LocalTruncatedRows.current
-    // A group opened while running may gain calls or receive a truncated result before it settles.
-    LaunchedEffect(open, group.key, group.items.size, group.runningCount, truncated) {
-        if (open && truncated != null) {
-            val keys = truncated.keys.value
-            for (sub in group.items) {
-                if (sub.key in keys) truncated.expand(sub.key)
-            }
-        }
-    }
     val secondary = group.presentation.mergedSecondary ?: group.presentation.secondary
 
     TimelineDisclosure(
         open = open,
-        onToggle = { open = !open },
+        onToggle = onToggle,
+        hasBody = false,
         danger = group.failed,
         leading = { RunningMark(group.running) { ToolIcon(toolIcon(group.presentation.icon), tint = if (group.failed) colors.danger else colors.fg4) } },
         title = { ToolRowHeaderContent(group.presentation, secondaryOverride = secondary) },
@@ -526,20 +537,29 @@ internal fun MergedToolRow(
                 files = group.files,
             )
         },
-    ) {
-        group.items.forEachIndexed { index, sub ->
-            val subView = remember(sub.event, root, environment) { toolView(sub.event.base, root) }
-            if (index > 0) {
-                HorizontalDivider(color = colors.line)
-            }
-            Text(
-                text = "#${index + 1}",
-                style = type.codeSmall,
-                color = colors.fg4,
-                maxLines = 1,
-            )
-            ToolContents(subView, root, sub.event.sessionId, onOpenFile)
-        }
+    ) {}
+}
+
+/** A merged group only expands truncated output for members that are actually visible. */
+@Composable
+internal fun MergedToolDetail(
+    item: TimelineItem.Tool,
+    index: Int,
+    root: String?,
+    onOpenFile: (String, Int?) -> Unit,
+) {
+    val truncated = LocalTruncatedRows.current
+    if (truncated != null) HoldToolDetail(item.key, truncated)
+    val environment = rememberResourceEnvironment()
+    val view = remember(item.event, root, environment) { toolView(item.event.base, root) }
+    val colors = TimelineTheme.colors
+    val type = TimelineTheme.type
+    NestedDetail(first = index == 0, last = false) {
+        if (index > 0) HorizontalDivider(color = colors.line)
+        Text("#${index + 1}", style = type.codeSmall, color = colors.fg4, maxLines = 1)
+        if (truncated?.keys?.value?.containsKey(item.key) == true) {
+            Text(stringResource(Res.string.timeline_output_truncated), style = type.caption, color = colors.fg3)
+        } else ToolContents(view, root, item.event.sessionId, onOpenFile)
     }
 }
 

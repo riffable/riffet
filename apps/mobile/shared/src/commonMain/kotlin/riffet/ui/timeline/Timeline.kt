@@ -59,6 +59,8 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -104,7 +106,7 @@ import riffet.shared.NativeFeature
  * @param layout the flattened rows, built by the caller so the turn rail can share it.
  * @param tail the newest timeline item; a change of identity (a new row, or the streaming row
  *   growing) re-pins the list to the bottom while the reader is following it.
- * @param onToggleProcess folds or unfolds one turn's process block.
+ * @param folds retains process and tool choices for this visit.
  */
 /** LazyColumn item key for a pending interaction card pinned at the end of the transcript. */
 internal const val PENDING_INTERACTION_KEY = "timeline-pending-interaction"
@@ -113,7 +115,7 @@ internal const val PENDING_INTERACTION_KEY = "timeline-pending-interaction"
 internal fun Timeline(
     layout: TimelineLayout,
     tail: TimelineItem?,
-    onToggleProcess: (TimelineRow.Process) -> Unit,
+    folds: ProcessFolds,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(),
     root: String? = null,
@@ -183,7 +185,7 @@ internal fun Timeline(
         if (follow.following && focus == null) state.requestScrollToItem(end, PAST_THE_END)
     }
     val entries by rememberUpdatedState(layout.entries)
-    WarmTranscriptViewport(state) { entries }
+    WarmTranscriptViewport(state, layout)
     val reachTop by rememberUpdatedState(onReachTop)
     val reachKey by rememberUpdatedState(reachTopKey)
     val reachBottom by rememberUpdatedState(onReachBottom)
@@ -194,7 +196,7 @@ internal fun Timeline(
     val readerAtEndCallback by rememberUpdatedState(onReaderAtEndChanged)
     val jumpToPosNow by rememberUpdatedState(onJumpToPos)
     val focusSettledNow by rememberUpdatedState(onFocusSettled)
-    val toggleProcess by rememberUpdatedState(onToggleProcess)
+    val toggleProcess by rememberUpdatedState(folds::toggle)
     // Rows animate out and move only for a moment after the reader folds or unfolds a turn: at any
     // other time (streaming, following) nothing may slide underneath them.
     val scope = rememberCoroutineScope()
@@ -204,8 +206,8 @@ internal fun Timeline(
     // composition side effects). When the first visible item's key still exists in `layout.entries`,
     // Compose's own `LazyListScrollPosition` handles index shift natively without disrupting drags.
     val anchorTracker = remember(state) { ScrollAnchorTracker() }
-    val foldByReader: (TimelineRow.Process) -> Unit = remember(motion, reduced) {
-        { row ->
+    val foldByReader: (String, Boolean) -> Unit = remember(motion, reduced, folds) {
+        { key, open ->
             // Every toggle is launched on its own and always applied; only the end of the window is
             // restarted by the next one.
             scope.launch {
@@ -214,7 +216,7 @@ internal fun Timeline(
                 folding = true
                 withFrameNanos { } // compose-pitfalls: allow two-frame fold exit composition yield
                 withFrameNanos { } // compose-pitfalls: allow two-frame fold exit composition yield
-                toggleProcess(row)
+                folds.setOpen(key, !open)
                 foldReset[0]?.cancel()
                 foldReset[0] = scope.launch {
                     delay(motionDuration(reduced, motion.LONG).toLong())
@@ -254,9 +256,11 @@ internal fun Timeline(
             var jumped = false
             val located = withTimeoutOrNull(FOCUS_WAIT_MILLIS) {
                 snapshotFlow { entries }.mapNotNull { current ->
+                    if (current.revealGroup(folds) { it.event.sequence == target.sequence }) return@mapNotNull null
                     val exact = current.indexOfFirst { entry ->
-                        entrySequence(entry) == target.sequence ||
-                            (entry is TimelineEntry.ToolRun && entry.items.any { it.event.sequence == target.sequence })
+                        entry !is TimelineEntry.ProcessHeader && entry !is TimelineEntry.ToolRun &&
+                            (entry !is TimelineEntry.ProcessChild || entry.merged == null) &&
+                            entrySequence(entry) == target.sequence
                     }
                     if (exact >= 0) return@mapNotNull exact
                     // A tool call inside a folded turn has no entry until the turn is unfolded; once.
@@ -318,8 +322,17 @@ internal fun Timeline(
             // The flow only reads: unfolding writes state, which a snapshot flow's read-only snapshot refuses.
             snapshotFlow { if (readerDragging) null else entries }.map { current ->
                 if (current == null) return@map ABANDONED
+                if (current.revealGroup(folds) { it.key == landing.key }) return@map NOT_YET
                 val exact = current.indexOfFirst { it.holds(landing.key) }
-                if (exact >= 0) return@map exact
+                if (exact >= 0) {
+                    val page = (current[exact] as? TimelineEntry.Row)?.page ?: return@map exact
+                    val part = withContext(Dispatchers.Default) { // compose-pitfalls: allow explicit find resolves a target before scrolling
+                        page.findPage(landing.highlight)
+                    }
+                    if (readerDragging) return@map ABANDONED
+                    if (entries.getOrNull(exact) !== current[exact]) return@map NOT_YET
+                    return@map exact + part
+                }
                 // An item inside a folded turn has no entry until the turn is unfolded; once.
                 if (!unfolded) {
                     val header = current.firstOrNull { entry ->
@@ -542,7 +555,7 @@ internal fun Timeline(
     val fadeIn = LocalNativeFeatures.current.isOn(NativeFeature.FADE_IN)
     val settled = rememberListSettled(state)
     RiffetMaterialSourceContent {
-    CompositionLocalProvider(LocalListSettled provides settled) {
+    CompositionLocalProvider(LocalListSettled provides settled, LocalTimelineList provides state) {
     LazyColumn(
         state = state,
         modifier = modifier
@@ -635,10 +648,11 @@ internal fun Timeline(
             }
             val speed by remember(entry) { derivedStateOf { (entry as? TimelineEntry.Row)?.let { speedsState.value[it.row.key] } } }
             // Every row provides the local, null but for the find target: the chain does not change shape.
-            val findHere = if (find != null && entry.marksFind(find.key)) find.highlight else null
+            val findHere = if (find != null && entry.marksFind(find.key) &&
+                (entry as? TimelineEntry.Row)?.page?.matches(find.highlight) != false) find.highlight else null
             Box(itemModifier.fillMaxWidth().padding(top = entry.gap * (metrics.rowPadding / 16.dp)).then(flashModifier)) {
-                CompositionLocalProvider(LocalFindHighlight provides findHere, LocalFindAnchor provides findAnchor) {
-                    TimelineEntryView(entry, root, speed, onOpenFile, foldByReader, revealed = entry.key == flashed, hiddenStoppedTurns = hiddenStoppedTurns)
+                CompositionLocalProvider(LocalFindHighlight provides findHere, LocalFindAnchor provides findAnchor, LocalTimelineEntryKey provides entry.key) {
+                    TimelineEntryView(entry, root, speed, onOpenFile, foldByReader, hiddenStoppedTurns)
                 }
             }
         }
@@ -754,8 +768,8 @@ private fun TimelineEntry.live(): Boolean = when (this) {
         is TimelineRow.Trigger -> false
     }
     is TimelineEntry.ProcessHeader -> row.turnActive
-    is TimelineEntry.ProcessChild -> row.turnActive
-    is TimelineEntry.ToolRun -> row.turnActive
+    is TimelineEntry.ProcessChild -> turnActive
+    is TimelineEntry.ToolRun -> !plan.stale
     is TimelineEntry.ProcessFooter -> row.turnActive
 }
 
@@ -812,6 +826,22 @@ private const val FIND_PLACE_WAIT_MILLIS = 1_000L
 private const val NOT_YET = -1
 private const val ABANDONED = -2
 
+/** Re-resolve after each fold. A merged detail may be inside a closed run and a closed turn. */
+private inline fun List<TimelineEntry>.revealGroup(folds: ProcessFolds, matches: (TimelineItem) -> Boolean): Boolean {
+    for (entry in this) {
+        val reveal = when (entry) {
+            is TimelineEntry.ToolRun -> !entry.open && entry.plan.items.any(matches)
+            is TimelineEntry.ProcessChild -> !entry.mergedOpen && entry.merged?.items?.any(matches) == true
+            else -> false
+        }
+        if (reveal) {
+            folds.setOpen(entry.key, true)
+            return true
+        }
+    }
+    return false
+}
+
 /** Whether this entry draws the item [key], folded in or not. */
 private fun TimelineEntry.holds(key: String): Boolean = when (this) {
     is TimelineEntry.Row -> when (val row = row) {
@@ -819,8 +849,8 @@ private fun TimelineEntry.holds(key: String): Boolean = when (this) {
         is TimelineRow.Trigger -> row.notices.any { it.key == key }
         is TimelineRow.Process -> false
     }
-    is TimelineEntry.ProcessChild -> item.key == key
-    is TimelineEntry.ToolRun -> items.any { it.key == key }
+    is TimelineEntry.ProcessChild -> merged == null && item.key == key
+    is TimelineEntry.ToolRun -> false
     is TimelineEntry.ProcessHeader, is TimelineEntry.ProcessFooter -> false
 }
 
@@ -848,7 +878,7 @@ private fun entrySequence(entry: TimelineEntry): Long? = when (entry) {
     }
     is TimelineEntry.ProcessHeader -> entry.row.items.firstOrNull()?.event?.sequence
     is TimelineEntry.ProcessChild -> entry.item.event.sequence
-    is TimelineEntry.ToolRun -> entry.items.first().event.sequence
+    is TimelineEntry.ToolRun -> entry.plan.items.first().event.sequence
     is TimelineEntry.ProcessFooter -> null
 }
 
@@ -891,41 +921,44 @@ private fun TimelineEntryView(
     root: String?,
     speed: SpeedTag?,
     onOpenFile: (String, Int?) -> Unit,
-    onToggleProcess: (TimelineRow.Process) -> Unit,
-    revealed: Boolean,
+    onFold: (String, Boolean) -> Unit,
     hiddenStoppedTurns: Set<String>,
 ) {
     when (entry) {
         is TimelineEntry.ProcessHeader -> TurnProcessHeader(
             row = entry.row,
             open = entry.open,
-            onToggle = { onToggleProcess(entry.row) },
+            onToggle = { onFold(entry.row.key, entry.open) },
             stopped = entry.row.stopped && entry.row.turnKey !in hiddenStoppedTurns,
         )
 
-        is TimelineEntry.ProcessChild -> ProcessItem(
-            entry.item,
-            running = entry.row.turnActive,
-            root = root,
-            onOpenFile = onOpenFile,
-        )
-
-        is TimelineEntry.ToolRun -> ToolRun(
-            items = entry.items,
-            followedByContent = entry.followedByContent,
-            turnActive = entry.row.turnActive,
-            root = root,
-            reveal = revealed,
-            onOpenFile = onOpenFile,
-        ) { item ->
-            ProcessItem(item, running = entry.row.turnActive, root = root, onOpenFile = onOpenFile)
+        is TimelineEntry.ProcessChild -> {
+            val nested = entry.nesting
+            if (nested == null) {
+                ProcessItem(entry.item, running = entry.turnActive, root = root, onOpenFile = onOpenFile)
+            } else {
+                CompositionLocalProvider(LocalRunPrologueSkip provides nested.prologue) {
+                    NestedDetail(spacing = 0.dp, first = nested.first, last = false) {
+                        when {
+                            entry.merged != null -> MergedToolRow(entry.merged, entry.mergedOpen) {
+                                onFold(entry.key, entry.mergedOpen)
+                            }
+                            entry.detailIndex != null -> MergedToolDetail(
+                                entry.item as TimelineItem.Tool, entry.detailIndex, root, onOpenFile,
+                            )
+                            else -> ProcessItem(entry.item, running = entry.turnActive, root = root, onOpenFile = onOpenFile)
+                        }
+                    }
+                }
+            }
         }
+        is TimelineEntry.ToolRun -> ToolRun(entry.plan.summary, entry.open) { onFold(entry.key, entry.open) }
 
         is TimelineEntry.ProcessFooter -> TurnFooterRow(entry.row.answerText, entry.row.endedAt)
 
         is TimelineEntry.Row -> when (val row = entry.row) {
             is TimelineRow.Trigger -> TriggerRow(row.notices, root)
-            is TimelineRow.Single -> SingleRow(row, speed, root = root, onOpenFile = onOpenFile, stopped = row.stopped && row.turnKey !in hiddenStoppedTurns)
+            is TimelineRow.Single -> SingleRow(row, speed, entry.page, root = root, onOpenFile = onOpenFile, stopped = row.stopped && row.turnKey !in hiddenStoppedTurns)
             // A process row is always laid out as a header entry; spelled out so the `when` stays
             // exhaustive without an `else` that would swallow a new row kind.
             is TimelineRow.Process -> Unit
@@ -937,6 +970,7 @@ private fun TimelineEntryView(
 private fun SingleRow(
     row: TimelineRow.Single,
     speed: SpeedTag?,
+    page: ProsePage?,
     root: String?,
     onOpenFile: (String, Int?) -> Unit,
     stopped: Boolean,
@@ -945,6 +979,7 @@ private fun SingleRow(
         is TimelineItem.User -> UserRow(item, stopShown = stopped, hasTurnOutput = row.settled)
         is TimelineItem.Assistant -> AssistantRow(
             item = item,
+            page = page,
             settled = row.settled,
             streaming = row.footer == TurnFooter.HELD,
             speed = speed,
