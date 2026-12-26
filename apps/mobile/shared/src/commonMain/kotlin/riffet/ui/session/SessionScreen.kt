@@ -88,6 +88,7 @@ import riffet.ui.state.conversationStatus
 import riffet.ui.state.supportsNativeTerminal
 import riffet.shared.RiffetApi
 import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.snackbarBottomBar
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
 import riffet.ui.pickers.PickerAnchor
@@ -969,7 +970,6 @@ fun SessionScreen(
                 }
             }
             val scaffoldDensity = LocalDensity.current
-            var bottomBarHeight by remember(current.id) { mutableStateOf(0.dp) }
             var topNoticeHeight by remember(current.id) { mutableStateOf(0.dp) }
             var floatingAboveHeight by remember(current.id) { mutableStateOf(0.dp) }
             RiffetPageScaffold(
@@ -1029,7 +1029,6 @@ fun SessionScreen(
                             .fillMaxWidth()
                             .wrapContentWidth()
                             .widthIn(max = readingWidth)
-                            .onSizeChanged { bottomBarHeight = with(scaffoldDensity) { it.height.toDp() } }
                             // Inside a tab the bar sits under the composer.
                             .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current),
                     ) {
@@ -1223,6 +1222,7 @@ fun SessionScreen(
                                 .widthIn(max = readingWidth)
                                 .fillMaxWidth()
                                 .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) }
+                                .snackbarBottomBar()
                                 .onSizeChanged { floatingAboveHeight = with(scaffoldDensity) { it.height.toDp() } },
                         ) {
                             if (top == null) androidx.compose.runtime.key(store, current.id) {
@@ -1286,9 +1286,6 @@ fun SessionScreen(
                                 )
                             }
                         }
-
-                        // Keep snackbars above both persistent bottomBar and any above-dock floating notices.
-                        SnackbarClearance(height = bottomBarHeight + floatingAboveHeight)
                     }
                 },
             ) { chromePadding ->

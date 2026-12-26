@@ -26,7 +26,7 @@ Tooltip、菜单、弹窗、按压与焦点反馈继续由用户交互控制。�
 | Web `lib/toast.ts` | 成功 2800ms、信息 3500ms、错误 6500ms；带操作默认至少 6000ms | 自定义 duration 无下限；第五条直接挤走最早一条；重复通知重新挂载 |
 | Web `Markdown.tsx`、`SessionInfo.tsx` 的复制反馈 | 1400ms 后复原 | 不足 1500ms，重复操作存在旧定时器竞态 |
 | Android `SessionScreen.kt` 的 `SessionBanners` | 由实时 status 生成，经 `Reveal` 展开收起 | `Reveal` 只保留退场值，没有最短停留 |
-| Android `RiffetSnackbar.kt` | 应用外壳持有队列，Material 管理时长和无障碍行为 | 复用队列，接入前核对当前依赖的时长及取消行为 |
+| Android `RiffetSnackbar.kt` | 应用外壳持有当前结果 | 只保留最新结果，撤销优先 |
 | iOS `ConversationView.swift` 的 `connectionNotice` | 条件插入 `meta.connection` 行，内容直接读取实时 status | 状态消失即移除行，缺少独立展示状态 |
 
 这些入口的源状态继续实时更新。最短停留接在持续挂载的提示所有者上；仅在 `Notice`、`NoticeBar` 内增加定时器无法阻止父视图提前卸载。
@@ -119,7 +119,7 @@ Web 最多四条同时可见，并受可用视口空间限制；放不下的继�
 
 阻断性故障在其所属页立即呈现，不等待普通 Toast 队列；同一故障不再重复排一条 Toast。普通结果按入队顺序展示，同类重复按前述身份规则合并。
 
-Android 继续使用 Material 的 `SnackbarHostState` 队列，不在其外部叠加第二套排队。实施时先查当前版本的源码与类型定义，核对默认时长、无障碍延长、任务取消和宿主可见性，再决定需要补充的最小适配。
+Android 的 Snackbar 例外。新结果直接替换当前结果，用户继续操作也会提前收起，撤销期间忽略普通结果。时长与位置见 [Android §4.4](system/android.md)。
 
 队列属于展示宿主的生命周期。会话或页面绑定的提示随其作用域离开而取消；已有全局通知和撤销操作按原有归属保留。仅临时遮挡或进入后台时暂停，不作为作用域销毁。提示不新增历史列表、磁盘持久化或跨设备同步。
 
@@ -141,7 +141,7 @@ Web 在现有提示所有者旁使用等价的 TypeScript 规则和计时适配�
 | --- | --- | --- |
 | macOS | `ConversationView` 的阅读提示和横幅所有者；`CopyButton` 的局部反馈 | `NoticeBar` 负责外观，`ChatMotion` 与消息列表负责布局过渡和锚点 |
 | Web | `NativeSession` 的提示投影、`Composer.feedback`、创建等待区域、Toast store 和复制反馈 | `useHeld` 负责退场内容，`Collapse` 负责尺寸动画，Toaster 负责浮层 |
-| Android | `SessionBanners`、页面与 Picker 的提示所有者、`RiffetSnackbar`、复制反馈 | `Reveal` 保留退场内容并禁用过期交互，Material 管理 Snackbar |
+| Android | `SessionBanners`、页面与 Picker 的提示所有者、`RiffetSnackbar`、复制反馈 | `Reveal` 保留退场内容并禁用过期交互，应用外壳管理 Snackbar |
 | iOS | `connectionNotice` 对应的展示投影与行生命周期、页面操作反馈 | Swift 列表负责消息锚点，动作读取最新 Workbench 状态 |
 
 不改变 `SessionStore.status`、`ConversationStatus` 和后端状态发布时间。通用 `Collapse`、`Reveal`、`useLingering` 保留原语义，终端抽屉、附件和菜单不受提示时长规则影响。

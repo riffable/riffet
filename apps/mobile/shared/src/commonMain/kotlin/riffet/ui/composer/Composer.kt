@@ -19,6 +19,7 @@ import riffet.ui.design.RiffetMaterialContent
 import riffet.ui.design.cardEdge
 import riffet.ui.design.floatingShadow
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.LocalUserEdit
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.ComponentBackend
 import androidx.compose.foundation.LocalIndication
@@ -863,6 +864,7 @@ internal fun ComposerCard(
     val shape = riffet.ui.page.LocalTabDockMerge.current?.shape(LocalInterfaceStyle.current.composerRadius)
         ?: RoundedCornerShape(LocalInterfaceStyle.current.composerRadius)
     val interactionSource = remember { MutableInteractionSource() }
+    val onEdit = LocalUserEdit.current
     val scrollState = rememberScrollState()
     var focused by remember { mutableStateOf(false) }
     var smallTyping by remember { mutableStateOf(false) }
@@ -1449,6 +1451,7 @@ internal fun ComposerCard(
                     val next = withMentionDeleted(value, incoming, mentionTokens)
                     field = next
                     if (next.text != text) {
+                        onEdit()
                         onAgentMentionsChange?.invoke(activeMentionsInText(next.text, agentMentions))
                         onTextChange(next.text)
                     }

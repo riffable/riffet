@@ -39,6 +39,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.SnackbarBehavior
+import riffet.ui.page.snackbarBottomBar
 import riffet.ui.page.SnackbarNotice
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -607,7 +609,8 @@ private fun DiscardedNotice(discarded: GitDiscarded?, controller: GitPanelContro
         if (snackbar != null && discarded != null && active) {
             controller.consumeDiscarded(discarded)
             val backup = discarded.backup
-            snackbar.show(message, backup?.let { undo }, onAction = { backup?.let(controller::undoDiscard) })
+            if (backup == null) snackbar.show(message)
+            else snackbar.show(message, undo, SnackbarBehavior.Undo) { controller.undoDiscard(backup) }
         }
     }
 }
@@ -798,6 +801,7 @@ private fun GitCommitDock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .snackbarBottomBar()
             .background(s.floating)
             .navigationBarsPadding()
             .imePadding(),

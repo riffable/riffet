@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.onTextEdit
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.animatePremultipliedColorAsState
 import androidx.compose.foundation.layout.Box
@@ -95,7 +96,7 @@ internal fun SessionFindBar(find: SessionFind, readingKey: () -> String?) {
         PageBarAction(icon = RiffetIcons.ArrowLeft, description = stringResource(Res.string.session_find_close), onClick = find::close, tint = colors.fg)
         BasicTextField(
             value = query,
-            onValueChange = {
+            onValueChange = onTextEdit {
                 query = it
                 find.setQueryFrom(it, readingKey())
             },

@@ -5,9 +5,12 @@ import riffet.ui.page.LocalPageCoversBars
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.LocalWorkbenchInsets
 import riffet.ui.page.PageHost
+import riffet.ui.composer.Reveal
 import riffet.ui.page.RiffetSnackbar
 import riffet.ui.page.StyleSnackbar
+import riffet.ui.page.aboveBottomBars
 import riffet.ui.page.coverSystemBars
+import riffet.ui.page.dismissSnackbarOnTouch
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -15,7 +18,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -35,6 +37,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.combine
@@ -243,9 +246,11 @@ fun RiffetApp(
         // Keep confirmation drafts across page navigation and session switches, scoped to the server.
         val serverInteractionDrafts = remember { mutableMapOf<String?, InteractionDrafts>() }
         val interactionDrafts = remember(origin) { serverInteractionDrafts.getOrPut(origin) { InteractionDrafts() } }
-        val snackbarScope = rememberCoroutineScope()
-        val snackbar = remember(store, snackbarScope) { RiffetSnackbar(snackbarScope) }
-        DisposableEffect(snackbar) { onDispose { snackbar.clear() } }
+        val snackbar = remember(store, navigation) {
+            RiffetSnackbar {
+                Triple(navigation.pages.currentId, navigation.session?.id, navigation.tab to navigation.teamPage)
+            }
+        }
         val hub = installed?.plugins
         key(store) {
           val usagePageScope = rememberCoroutineScope()
@@ -277,6 +282,7 @@ fun RiffetApp(
                 LocalComposerDrafts provides composerDrafts,
                 LocalCreationScope provides installed?.scope,
                 LocalRiffetSnackbar provides snackbar,
+                riffet.ui.design.LocalUserEdit provides snackbar::interact,
                 LocalNativeFeatures provides NativeFeatures.shared,
                 LocalSetupActions provides setupActions,
                 LocalFocusCoordinator provides focusCoordinator,
@@ -300,19 +306,15 @@ fun RiffetApp(
 
                 ImageViewerHost(owner = navigation.session?.id to navigation.pages.entries.last()) {
                 Scaffold(
-                    modifier = modifier.fillMaxSize(),
+                    modifier = modifier.fillMaxSize().horizontalSwipeArbiter(),
                     containerColor = colors.bg,
                     contentColor = colors.fg,
-                    snackbarHost = {
-                        SnackbarHost(snackbar.hostState,
-                            modifier = Modifier.keyboardPadding().padding(bottom = snackbar.bottomPadding), snackbar = { StyleSnackbar(it) })
-                    },
+                    snackbarHost = { AppSnackbarHost(snackbar, navigation) },
                 ) { insets ->
                     // The keyboard shrinks each page instead of pushing the window up, so the header
                     // stays on screen and the composer sits right above the keyboard. It is applied per
                     // page, not here: the tabs let the keyboard cover their bottom bar (`HomeShell`).
-                    // The window's one horizontal swipe arbiter: pages, tabs, drawers and scrollers enlist under it.
-                    Box(modifier = Modifier.fillMaxSize().horizontalSwipeArbiter().padding(insets).consumeWindowInsets(insets)) {
+                    Box(modifier = Modifier.fillMaxSize().dismissSnackbarOnTouch(snackbar).padding(insets).consumeWindowInsets(insets)) {
                       CompositionLocalProvider(LocalPageCoversBars provides true, LocalWorkbenchInsets provides insets) {
                         // Keep a stable backdrop under the system bars while page alpha layers clip
                         // their overflow during transitions. Isolated so LIVE_MATERIAL flips never recompose RiffetApp.
@@ -806,3 +808,25 @@ private fun RootMaterialBackdrop(origin: String?, modifier: Modifier = Modifier)
 /** The local flag for the first-launch onboarding: set once it was finished or skipped, or an existing pairing was found. */
 internal const val ONBOARDING_KEY = "onboarding-done"
 private const val ONBOARDING_OFF = -1
+
+@Composable
+private fun AppSnackbarHost(snackbar: RiffetSnackbar, navigation: RiffetNavigation) {
+    val window = LocalWindowInfo.current
+    LaunchedEffect(snackbar) {
+        snapshotFlow { snackbar.staleEntry() }.collect { stale -> stale?.let { snackbar.dismiss(it) } }
+    }
+    LaunchedEffect(snackbar, window) {
+        snapshotFlow { navigation.drawerOpen || navigation.detailsOpen || !window.isWindowFocused }
+            .collect { if (it) snackbar.interact() }
+    }
+    var entered by remember { mutableStateOf(false) }
+    // Keep margins outside Reveal's touch target so the page still receives taps alongside the bar.
+    val metrics = riffet.ui.design.LocalInterfaceStyle.current.metrics
+    Reveal(
+        snackbar.current,
+        modifier = Modifier.aboveBottomBars(snackbar).padding(horizontal = metrics.pageInset, vertical = metrics.controlInset),
+        onEnteredChanged = { entered = it },
+    ) { entry ->
+        StyleSnackbar(snackbar, entry, entered)
+    }
+}

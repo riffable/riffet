@@ -16,6 +16,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Android
 
+- Android bottom messages stay above the controls and dismiss after five seconds or when you continue working. Undo stays available for eight seconds while you scroll.
 - Video previews show the first frame at its original aspect ratio, with smaller controls and a full-width seek bar that is easier to drag. Choose playback speed in the Riffet picker.
 - Conversations and subagent threads show a single small spinner while messages load. Statistics show card placeholders. Lists keep their space with one small spinner, and attachment previews stay visible during resizing.
 - Tapping the Codex quota in the sidebar opens plugin details for that account.

@@ -644,7 +644,7 @@ internal fun HomeShell(
                         scrimColor = tabScrimColor,
                         // The page is padded off the gesture bar; the bar's colour runs under it anyway.
                         modifier = Modifier
-                            .then(if (barShown) Modifier.snackbarBottomBar(barHeight) else Modifier.leaving())
+                            .then(if (barShown) Modifier.snackbarBottomBar() else Modifier.leaving())
                             .scrollsAway(away)
                             .graphicsLayer { translationY = (size.height + gesture) * hidden.value },
                     )

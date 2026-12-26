@@ -4,6 +4,7 @@ import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.theme.appearancePageBackground
 
 import riffet.ui.page.LocalTabContentBottomPadding
+import riffet.ui.page.snackbarBottomBar
 import riffet.ui.page.LocalRiffetSnackbar
 
 import riffet.ui.design.LocalRiffetSurfaces
@@ -973,7 +974,7 @@ private fun HomeContent(
     }
     if (newSession) {
         // The 新会话 tab: the page docks this column above the tab bar; the scene above it is the page's.
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().snackbarBottomBar()) {
             HomeCreationNotice(creationFailure, noticeText, noticeColor,
                 modifier = Modifier.padding(horizontal = metrics.inputInset, vertical = metrics.controlInset / 2))
             formSlot()
@@ -983,7 +984,7 @@ private fun HomeContent(
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxWidth()) { docked(PaddingValues(top = topPadding)) }
             Column(
-                Modifier.fillMaxWidth().padding(horizontal = metrics.pageInset)
+                Modifier.fillMaxWidth().snackbarBottomBar().padding(horizontal = metrics.pageInset)
                     // Above the tab bar too, now that a member's page is the 团队 tab's root.
                     // In the 团队 tab's dock the card itself runs on behind the bar, so it stands right on it.
                     .padding(top = metrics.controlInset / 2, bottom = bottomPadding + if (riffet.ui.page.LocalTabDockMerge.current != null) 0.dp else metrics.controlInset / 2),

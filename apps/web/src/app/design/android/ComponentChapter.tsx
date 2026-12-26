@@ -50,7 +50,7 @@ export function ComponentChapter() {
         { web: 'DropdownMenu', native: 'RiffetDropdownMenu' },
         { web: 'Popover', native: '—', note: t`触摸屏上改用菜单或底部面板` },
         { web: 'Tip', native: 'contentDescription', note: t`只有图标的按钮靠无障碍名称` },
-        { web: 'toast', native: 'RiffetSnackbar', note: t`整个应用一个队列` },
+        { web: 'toast', native: 'RiffetSnackbar', note: t`同一时间只显示一条，撤销优先` },
         { web: 'Notice', native: 'Notice', note: t`一件事只在一处说` },
         { web: 'Spinner', native: 'RiffetProgressIndicator · TranscriptLoading · ListPlaceholder' },
       ],

@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -52,7 +51,6 @@ import riffet.ui.design.floatingShadow
 import riffet.ui.design.riffetMaterial
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
-import riffet.ui.page.snackbarBottomBar
 import riffet.ui.pickers.PickerOverlay
 import riffet.ui.pickers.SheetInset
 import riffet.ui.theme.LocalRiffetColors
@@ -131,15 +129,6 @@ internal fun PendingConfirmationPill(
             }
         }
     }
-}
-
-/**
- * Isolated leaf reporting combined persistent bottom dock + above-dock floating overlay clearance
- * to [riffet.ui.page.LocalRiffetSnackbar] without recomposing the composer or timeline.
- */
-@Composable
-internal fun SnackbarClearance(height: Dp) {
-    Box(Modifier.snackbarBottomBar(fixedHeight = height))
 }
 
 /** Leave the queue's controls in place. When progress would take a third row, share one

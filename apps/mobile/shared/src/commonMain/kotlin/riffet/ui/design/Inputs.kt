@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,6 +80,18 @@ import riffet.ui.theme.LocalRiffetTypography
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 
+/** Fired from text edits only. Focus, selection and restored values are not edits. */
+internal val LocalUserEdit = compositionLocalOf<() -> Unit> { {} }
+
+@Composable
+internal fun onTextEdit(onChange: (String) -> Unit): (String) -> Unit {
+    val onEdit = LocalUserEdit.current
+    return { text ->
+        onEdit()
+        onChange(text)
+    }
+}
+
 /** Filled search surface shared by lists and settings; callers own the surrounding page inset. */
 @Composable
 internal fun RiffetSearchField(
@@ -136,7 +149,7 @@ internal fun RiffetSearchField(
     ) {
         Icon(RiffetIcons.Search, contentDescription = null, tint = colors.fg3, modifier = contents.size(metrics.smallIconSize))
         BasicTextField(
-            value = query, onValueChange = onQueryChange, singleLine = true, textStyle = text,
+            value = query, onValueChange = onTextEdit(onQueryChange), singleLine = true, textStyle = text,
             cursorBrush = SolidColor(colors.accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); onSearch?.invoke() }),
@@ -195,9 +208,10 @@ internal fun RiffetTextField(
     // A single-line field scrolls its text sideways: swipes starting on it stay in it.
     // The field's own taps are its: a blurOnTap page around it must not clear focus under the caret.
     val fieldSwipes = (if (singleLine) Modifier.horizontalSwipeChild() else Modifier).keepsFocusOnTap()
+    val edit = onTextEdit(onValueChange)
     if (recipe.fields == ComponentBackend.MATERIAL) {
         OutlinedTextField(
-            value = value, onValueChange = onValueChange, enabled = enabled, readOnly = readOnly,
+            value = value, onValueChange = edit, enabled = enabled, readOnly = readOnly,
             singleLine = singleLine, minLines = minLines, maxLines = maxLines, placeholder = hint,
             label = label, trailingIcon = trailingIcon, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
             textStyle = textStyle, visualTransformation = transformation, shape = shape,
@@ -223,7 +237,7 @@ internal fun RiffetTextField(
                 Spacer(Modifier.height((metrics.controlInset / 2)))
             }
             BasicTextField(
-                value = value, onValueChange = onValueChange, enabled = enabled, readOnly = readOnly,
+                value = value, onValueChange = edit, enabled = enabled, readOnly = readOnly,
                 singleLine = singleLine, minLines = minLines, maxLines = maxLines,
                 keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
                 textStyle = fieldStyle, visualTransformation = transformation, interactionSource = source,
@@ -295,7 +309,7 @@ internal fun GroupField(
     // The field's own taps are its: a blurOnTap page around it must not clear focus under the caret.
     val fieldSwipes = (if (singleLine) Modifier.horizontalSwipeChild() else Modifier).keepsFocusOnTap()
     BasicTextField(
-        value = value, onValueChange = onValueChange, enabled = enabled, singleLine = singleLine,
+        value = value, onValueChange = onTextEdit(onValueChange), enabled = enabled, singleLine = singleLine,
         minLines = minLines, maxLines = maxLines, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
         textStyle = textStyle, visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
         cursorBrush = SolidColor(colors.accent),

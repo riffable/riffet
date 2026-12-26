@@ -6,6 +6,7 @@ package riffet.ui.interaction
 import riffet.ui.theme.EmphasisWeight
 
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.onTextEdit
 import riffet.ui.design.Notice
 import riffet.ui.design.NoticeKind
 import riffet.ui.design.RiffetButton
@@ -519,7 +520,7 @@ fun InteractionCard(
                     BasicTextField(
                         value = currentDraft.otherText,
                         interactionSource = inputSource,
-                        onValueChange = ::changeOther,
+                        onValueChange = onTextEdit(::changeOther),
                         enabled = connected && !busy,
                         textStyle = typography.bodySmall.copy(color = if (connected && !busy) colors.fg else LocalRiffetSurfaces.current.disabledContent),
                         cursorBrush = SolidColor(colors.accent),
@@ -802,7 +803,7 @@ private fun ApprovalCard(
                         val shape = RoundedCornerShape(style.controlRadius)
                         BasicTextField(
                             value = state.currentDraft.otherText,
-                            onValueChange = { selectedAction = null; onChangeOther(it) },
+                            onValueChange = onTextEdit { selectedAction = null; onChangeOther(it) },
                             interactionSource = source,
                             enabled = connected && !busy,
                             textStyle = typography.bodySmall.copy(color = if (connected && !busy) colors.fg else surfaces.disabledContent),

@@ -33,6 +33,7 @@ import riffet.contracts.RiffetNotice
 import riffet.contracts.SessionQuestion
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.onTextEdit
 import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetTextButton
 import riffet.ui.pickers.PickerOverlay
@@ -125,7 +126,7 @@ internal fun QuestionQuickReplySheet(
                     }
                     BasicTextField(
                         value = draft,
-                        onValueChange = { draft = it },
+                        onValueChange = onTextEdit { draft = it },
                         enabled = !busy,
                         textStyle = typography.bodySmall.copy(color = colors.fg),
                         cursorBrush = SolidColor(colors.accent),

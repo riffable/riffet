@@ -24,8 +24,6 @@ import riffet.ui.theme.LocalRiffetMotion
 @Composable
 internal fun <T : Any> Reveal(value: T?, modifier: Modifier = Modifier, onEnteredChanged: ((Boolean) -> Unit)? = null, content: @Composable (T) -> Unit) {
     val motion = LocalRiffetMotion.current
-    val last = remember { arrayOfNulls<Any>(1) }
-    if (value != null) last[0] = value
     val closing = value == null
     val transition = remember { MutableTransitionState(!closing) }
     transition.targetState = !closing
@@ -34,6 +32,9 @@ internal fun <T : Any> Reveal(value: T?, modifier: Modifier = Modifier, onEntere
     val enteredState = rememberUpdatedState(entered)
     LaunchedEffect(entered) { notifyEntered?.invoke(entered) }
     AnimatedVisibility(visibleState = transition, modifier = modifier, enter = motion.expandIn(), exit = motion.collapseOut()) {
+        // Exit content owns the retained value. Release its callbacks as soon as the exit finishes.
+        val last = remember { arrayOfNulls<Any>(1) }
+        if (value != null) last[0] = value
         val inert = Modifier
             .swallowTouches { !enteredState.value }
             .then(if (closing) Modifier.clearAndSetSemantics {} else Modifier)

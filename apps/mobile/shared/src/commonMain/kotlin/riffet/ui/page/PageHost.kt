@@ -262,6 +262,12 @@ internal fun <T> PageHost(
     val active = LocalPageActive.current
     val parentVisibility = LocalPageVisibility.current
     val depth = LocalPageDepth.current
+    // Nested stacks can navigate without changing the app's top-level route (Files, Git, Settings).
+    val snackbar = LocalRiffetSnackbar.current
+    if (active && depth > 0 && snackbar != null) DisposableEffect(stack, snackbar) {
+        snackbar.attach(stack)
+        onDispose { snackbar.detach(stack) }
+    }
     // Inside a tab, a pushed page takes the bar away (see [TabChrome]).
     val chrome = LocalTabChrome.current
     if (chrome != null && entries.size > 1) {

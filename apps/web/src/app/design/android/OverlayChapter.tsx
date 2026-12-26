@@ -77,7 +77,7 @@ export function OverlayChapter() {
     [t`遮罩挂在窗口层，盖住顶栏和底栏`, 'PickerSheetFrame'],
     [t`主操作写动作本身，危险操作用 danger 色`, 'AlertDialog'],
     [t`超大字体时确认框的操作改为竖排`, 'DialogRecipe'],
-    [t`Snackbar 整个应用一个队列，不压在底栏上`, 'bottomBar()'],
+    [t`Snackbar 在底栏上方显示 5 秒，继续操作时收起。撤销保留 8 秒`, 'bottomBar()'],
   ];
   return (
     <Chapter title={t`浮层`} lede={t`触摸屏上没有悬停：名称交给无障碍，操作用长按菜单，选值用底部面板，确认用弹窗。`} tone="canvas" source="apps/mobile/shared/src/commonMain/kotlin/riffet/ui/pickers/PickerUi.kt">

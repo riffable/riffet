@@ -652,8 +652,8 @@ msgid "Shell 预设"
 msgstr "Shell profiles"
 
 #: src/app/design/android/OverlayChapter.tsx
-msgid "Snackbar 整个应用一个队列，不压在底栏上"
-msgstr "One Snackbar queue for the whole app, kept above the tab bar"
+msgid "Snackbar 在底栏上方显示 5 秒，继续操作时收起。撤销保留 8 秒"
+msgstr "Snackbars appear above the bottom bar for 5 seconds or until you interact. Undo stays for 8 seconds."
 
 #: src/app/settings/LinksSection.tsx
 msgid "SSH 目标"
@@ -3339,6 +3339,10 @@ msgstr "The same action switches between two paths depending on whether it can b
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "同一个浮层，两个入口；列表高度在切换范围时不变。"
 msgstr "One overlay, two entries; the list height stays the same when the scope switches."
+
+#: src/app/design/android/ComponentChapter.tsx
+msgid "同一时间只显示一条，撤销优先"
+msgstr "One message at a time. Undo takes priority."
 
 #: src/app/settings/DevicesSection.tsx
 msgid "同一网络上的人可以冒充这个浏览器，并借 Agent 执行命令。"
@@ -6181,10 +6185,6 @@ msgstr "Database"
 #: src/app/settings/StorageSection.tsx
 msgid "数据库 · {0}"
 msgstr "Database · {0}"
-
-#: src/app/design/android/ComponentChapter.tsx
-msgid "整个应用一个队列"
-msgstr "One queue for the whole app"
 
 #: src/app/settings/channels/RulesFields.tsx
 msgid "整个聊天一个会话"

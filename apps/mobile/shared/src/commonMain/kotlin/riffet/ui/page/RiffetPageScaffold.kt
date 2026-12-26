@@ -167,7 +167,7 @@ internal fun RiffetPageScaffold(
         }.single().measure(chromeConstraints)
         val bottom = subcompose("bottom") {
             if (bottomBar != null) {
-                Box(Modifier.fillMaxWidth().then(leaving).then(if (keyboardInDock) Modifier else Modifier.extendChromeInset(bottomInset, above = false))) {
+                Box(Modifier.fillMaxWidth().then(leaving).snackbarBottomBar().then(if (keyboardInDock) Modifier else Modifier.extendChromeInset(bottomInset, above = false))) {
                     if (!keyboardInDock && !floatingBottomBar) {
                         RiffetMaterialBackdrop(MaterialRole.BOTTOM_BAR, RectangleShape, bottomColor, Modifier.matchParentSize())
                     }
