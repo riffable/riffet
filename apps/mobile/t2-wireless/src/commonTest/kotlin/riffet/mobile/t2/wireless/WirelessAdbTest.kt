@@ -59,6 +59,18 @@ class WirelessAdbTest {
         assertEquals(12, ready.displayId)
         assertTrue(ready.trusted)
         assertTrue(ready.ownFocus)
+        assertFalse(ready.rfr1V1)
+        assertFalse(ready.mtInputV1)
+        assertEquals(0, ready.rotation)
+
+        val readyM3 = T2BootstrapCommands.parseReadyLine(
+            """RIFFET_T2_READY {"port":41944,"displayId":13,"width":1080,"height":2340,"dpi":420,"trusted":true,"ownFocus":true,"frameReady":true,"inputReady":true,"vstreamV2":true,"rfr1V1":true,"mtInputV1":true,"rotation":1}""",
+        )
+        assertNotNull(readyM3)
+        assertTrue(readyM3.vstreamV2)
+        assertTrue(readyM3.rfr1V1)
+        assertTrue(readyM3.mtInputV1)
+        assertEquals(1, readyM3.rotation)
         assertNull(T2BootstrapCommands.parseReadyLine("random stdout noise"))
     }
 }

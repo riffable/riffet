@@ -166,6 +166,7 @@ dependencies {
     implementation(project(":plugins:reflex"))
     implementation(project(":plugins:notifications"))
     implementation(project(":plugins:screen-agent"))
+    implementation(project(":plugins:realtime-canvas"))
     externalExtensions.forEach { path ->
         if (includeExtensionsInRelease) implementation(project(path)) else debugImplementation(project(path))
     }
