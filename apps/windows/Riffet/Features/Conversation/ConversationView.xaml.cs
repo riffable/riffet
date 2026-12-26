@@ -14,7 +14,7 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.System;
 using WinRT.Interop;
-using TypeSize = Riffet.Theme.Generated.FontSize;
+using Microsoft.UI.Xaml.Automation;
 
 namespace Riffet.Features.Conversation;
 
@@ -42,25 +42,33 @@ public sealed partial class ConversationView : UserControl
     public ConversationView()
     {
         InitializeComponent();
-        Header.Padding = new Thickness(Space.Lg, Space.Xs, Space.Md, Space.Xs);
+        Header.Padding = new Thickness(Space.Lg, 0, Space.Md, 0);
         Header.MinHeight = InterfaceStyles.Riffet.Header;
-        HeaderGrid.ColumnSpacing = Space.Sm;
-        HeaderActions.Spacing = Space.Xs;
-        Identity.Spacing = Space.Xxs;
-        SessionTitle.FontSize = TypeSize.Base;
-        ChangesIcon.Glyph = IconGlyphs.GitBranch;
-        FilesIcon.Glyph = IconGlyphs.Folder;
-        TerminalIcon.Glyph = IconGlyphs.Terminal;
-        ChangesIcon.FontSize = FilesIcon.FontSize = TerminalIcon.FontSize = MoreIcon.FontSize = TypeSize.Sm;
-        Overview.Spacing = Space.Sm;
-        Overview.Margin = new Thickness(Space.Lg, Space.Sm, Space.Lg, 0);
+        RiffetFont.BarTitle().ApplyTo(SessionTitle);
         WorkingIndicator.Width = WorkingIndicator.Height = Space.Lg;
-        RunStatus.FontSize = TypeSize.Xs;
-        Transcript.Margin = new Thickness(Space.Lg, 0, Space.Lg, 0);
-        Composer.Margin = new Thickness(Space.Lg, 0, Space.Lg, Space.Md);
+        RiffetFont.Caption().ApplyTo(RunStatus);
+        ReadingColumn.SizeChanged += (_, e) =>
+        {
+            var gutter = e.NewSize.Width >= 640 ? Space.Xxl + Space.Lg : Space.Xl;
+            Transcript.Margin = ActionError.Margin = new Thickness(gutter, 0, gutter, 0);
+            Overview.Margin = new Thickness(gutter, 0, gutter, Space.Md);
+            Composer.Margin = new Thickness(gutter - Space.Md, 0, gutter - Space.Md, Space.Xl);
+        };
         Composer.MessageSent += Transcript.FollowLatest;
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
+    }
+
+    public FrameworkElement TitleBarDragArea => DragArea;
+
+    public double HeaderInset
+    {
+        set => Header.Margin = new Thickness(Header.Margin.Left, 0, value, 0);
+    }
+
+    public double HeaderLeftInset
+    {
+        set => Header.Margin = new Thickness(value, 0, Header.Margin.Right, 0);
     }
 
     public void Bind(AppModel model)
@@ -154,6 +162,10 @@ public sealed partial class ConversationView : UserControl
                 RefreshHeader();
                 RefreshOverview();
                 break;
+            case nameof(WorkbenchState.IsInspectorOpen):
+            case nameof(WorkbenchState.IsTerminalOpen):
+                RefreshPanelButtons();
+                break;
             case nameof(WorkbenchState.IsConnected):
                 RefreshHeader();
                 break;
@@ -199,13 +211,14 @@ public sealed partial class ConversationView : UserControl
                 Archive: archived => Task.Run(() => model.Host.UpdateSession(target.SessionId, archived: archived))) : new();
             _headerBusy = false;
             _interactionResponses.Clear();
-            ActionError.IsOpen = false;
+            ActionError.Visibility = Visibility.Collapsed;
             Transcript.Reset(next is null ? null : RespondAsync);
             Composer.ChangeTarget(next);
             replayTimeline = true;
         }
         if (replayTimeline && wb.LatestTimeline is { } payload) OnTimelineUpdated(payload);
         RefreshWidth();
+        RefreshPanelButtons();
         RefreshHeader();
         RefreshOverview();
     }
@@ -213,7 +226,20 @@ public sealed partial class ConversationView : UserControl
     private void RefreshWidth()
     {
         var width = _model?.Preferences.ReadingColumnWidth ?? new LocalPreferences().ReadingColumnWidth;
-        Transcript.MaxWidth = Composer.MaxWidth = Math.Clamp(width, 640, 1600);
+        ReadingColumn.MaxWidth = Math.Clamp(width, 640, 1600);
+    }
+
+    private void RefreshPanelButtons()
+    {
+        if (_model is not { } model) return;
+        Highlight(InspectorButton, model.Workbench.IsInspectorOpen);
+        Highlight(TerminalButton, model.Workbench.IsTerminalOpen);
+
+        static void Highlight(Button button, bool open)
+        {
+            if (open) button.Background = ThemeManager.Brush("RiffetBgActiveBrush");
+            else button.ClearValue(Control.BackgroundProperty);
+        }
     }
 
     private void RefreshHeader()
@@ -221,9 +247,10 @@ public sealed partial class ConversationView : UserControl
         var wb = _model?.Workbench;
         var session = _target is not null ? wb?.SelectedSession : null;
         SessionTitle.Text = session?.Title ?? "";
-        BackendStatus.Text = string.Join(" · ", new[] { session?.Backend, StatusLabel(session?.Status) }
+        var summary = string.Join(" · ", new[] { session?.Title, session?.Backend, StatusLabel(session?.Status) }
             .OfType<string>().Where(value => value.Length > 0));
-        BackendStatus.Visibility = BackendStatus.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetName(SessionTitle, summary);
+        ToolTipService.SetToolTip(SessionTitle, summary);
         WebButton.IsEnabled = _target is not null && !_headerBusy;
         var canEdit = session is not null && !_headerBusy && wb?.IsConnected == true;
         RenameItem.IsEnabled = canEdit && _actions.Rename is not null;
@@ -234,7 +261,7 @@ public sealed partial class ConversationView : UserControl
         ExportItem.IsEnabled = !_headerBusy && Transcript.HasRows;
     }
 
-    private static string? StatusLabel(string? status) => status switch
+    private static string StatusLabel(string? status) => status switch
     {
         "starting" => "启动中",
         "running" => "运行中",
@@ -244,21 +271,22 @@ public sealed partial class ConversationView : UserControl
         "interrupted" => "已停止",
         "failed" => "失败",
         "archived" => "已归档",
-        _ => status,
+        _ => status ?? string.Empty,
     };
 
     private void RefreshOverview()
     {
-        var working = _timeline?.ShowsWorking ?? _core?.Working ?? (_target is not null
-            && _model?.Workbench.SelectedSession?.Status is "starting" or "running" or "cancelling");
+        var status = _target is not null ? _model?.Workbench.SelectedSession?.Status : null;
+        var working = _timeline?.ShowsWorking ?? _core?.Working ?? (status is "starting" or "running" or "cancelling");
         WorkingIndicator.IsActive = working;
         WorkingIndicator.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
         RunStatus.Text = working && _timeline is { Step.Length: > 0 } timeline ? timeline.Step
             : _activeRuns is > 0 ? $"正在运行 {_activeRuns} 个回合" : working ? "处理中"
-            : _core is { RunCount: > 0 } core ? $"{core.RunCount} 个回合" : "";
+            : status is "failed" or "waiting" or "interrupted" ? StatusLabel(status) : "";
         Overview.Visibility = RunStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    private void OnInspector(object sender, RoutedEventArgs e) => _model?.Workbench.ToggleInspector();
     private void OnChanges(object sender, RoutedEventArgs e) => _model?.Workbench.ToggleInspector(InspectorTab.Changes);
     private void OnFiles(object sender, RoutedEventArgs e) => _model?.Workbench.ToggleInspector(InspectorTab.Files);
 
@@ -272,7 +300,12 @@ public sealed partial class ConversationView : UserControl
         if (_model?.Workbench.SelectedSession is not { } session || _actions.Rename is not { } rename) return;
         await RunHeaderActionAsync(async revision =>
         {
-            var input = new TextBox { Text = session.Title, AcceptsReturn = false };
+            var input = new TextBox
+            {
+                Text = session.Title,
+                Style = (Style)Application.Current.Resources["RiffetFieldStyle"],
+            };
+            AutomationProperties.SetName(input, "会话标题");
             var dialog = new ContentDialog
             {
                 XamlRoot = XamlRoot,
@@ -367,15 +400,15 @@ public sealed partial class ConversationView : UserControl
         if (_headerBusy) return;
         _headerBusy = true;
         var revision = _revision;
-        ActionError.IsOpen = false;
+        ActionError.Visibility = Visibility.Collapsed;
         RefreshHeader();
         try { await action(revision); }
         catch (Exception error)
         {
             if (revision == _revision)
             {
+                ActionError.Visibility = Visibility.Visible;
                 ActionError.Message = error.Message;
-                ActionError.IsOpen = true;
             }
         }
         finally

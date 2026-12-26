@@ -1,4 +1,8 @@
+using System.Runtime.InteropServices;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Windows.Graphics;
+using WinRT.Interop;
 using Riffet.Core.State;
 using Riffet.Features.CommandPalette;
 using Riffet.Features.Onboarding;
@@ -23,6 +27,20 @@ public sealed class WindowRouter
     }
 
     public MainWindow? MainWindow => _mainWindow;
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
+
+    // AppWindow takes physical pixels. Keep the initial layout in DIPs on scaled displays.
+    internal static void SetInitialBounds(Window window, int width, int height)
+    {
+        var app = window.AppWindow;
+        var area = DisplayArea.GetFromWindowId(app.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var scale = GetDpiForWindow(WindowNative.GetWindowHandle(window)) / 96d;
+        var w = Math.Min(area.Width, (int)Math.Round(width * scale));
+        var h = Math.Min(area.Height, (int)Math.Round(height * scale));
+        app.MoveAndResize(new RectInt32(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h));
+    }
 
     public void ShowMainWindow()
     {

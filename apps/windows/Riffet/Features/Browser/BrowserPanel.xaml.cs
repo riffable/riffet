@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Riffet.Shell;
+using Riffet.Theme.Generated;
 using Riffet.Core.State;
 using Windows.System;
 
@@ -23,6 +24,8 @@ public sealed partial class BrowserPanel : UserControl
     private bool _readingFrame;
     private bool _active;
     private bool _busy;
+
+    public Thickness PanelPadding => new(Space.Sm);
 
     public BrowserPanel() => InitializeComponent();
 

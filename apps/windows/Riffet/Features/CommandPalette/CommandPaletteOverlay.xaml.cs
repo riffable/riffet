@@ -28,7 +28,7 @@ public sealed partial class CommandPaletteOverlay : UserControl
     private Control? _previousFocus;
     private bool _composing;
 
-    public Thickness PanelMargin => new(0, Space.Xxl, 0, Space.Xxl);
+    public Thickness PanelMargin => new(Space.Lg, Space.Xxl, Space.Lg, Space.Xxl);
     public Thickness PanelPadding => new(Space.Md);
     public double PanelWidth => InterfaceStyles.Riffet.SidebarWidth * 2 + Space.Xxl * 2;
     public CornerRadius PanelRadius => new(InterfaceStyles.Riffet.FloatingRadius);
@@ -66,7 +66,6 @@ public sealed partial class CommandPaletteOverlay : UserControl
         _choosingServer = false;
         Visibility = Visibility.Visible;
         ResetSearch(commandMode ? "搜索命令" : "搜索会话");
-        ToolTipService.SetToolTip(Search, Hint(commandMode ? "commandPalette" : "search"));
     }
 
     private void ResetSearch(string placeholder)
@@ -160,8 +159,8 @@ public sealed partial class CommandPaletteOverlay : UserControl
         if (_commandMode)
         {
             yield return Command("新建会话", "newSession", wb.OpenNewSessionHome);
-            yield return Command("切换侧栏", "toggleSidebar", () => wb.IsSidebarOpen = !wb.IsSidebarOpen);
-            yield return Command("切换终端", "toggleTerminal", () => wb.IsTerminalOpen = !wb.IsTerminalOpen);
+            yield return Command("切换侧栏", "toggleSidebar", () => RiffetApplication.Router.MainWindow?.ToggleSidebar());
+            yield return Command("切换终端", "toggleTerminal", () => RiffetApplication.Router.MainWindow?.ToggleTerminal());
             yield return Command("切换检查器", "toggleInspector", () => wb.ToggleInspector());
             // Settings is registered directly in MainWindow.
             yield return new PaletteEntry("打开设置", "Ctrl+,", () => RiffetApplication.Router.OpenSettings());

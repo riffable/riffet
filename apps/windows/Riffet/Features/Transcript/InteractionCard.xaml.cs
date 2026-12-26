@@ -1,8 +1,9 @@
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Riffet.Core.Bridge;
+using Riffet.Theme;
 using Riffet.Theme.Generated;
-using TypeSize = Riffet.Theme.Generated.FontSize;
 
 namespace Riffet.Features.Transcript;
 
@@ -18,37 +19,45 @@ public sealed partial class InteractionCard : UserControl
         Card.Padding = new Thickness(Space.Md);
         Card.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.CardRadius);
         Body.Spacing = Options.Spacing = ApprovalActions.Spacing = FreeText.ColumnSpacing = Space.Sm;
-        Summary.FontSize = TypeSize.Sm;
-        DetailText.FontSize = TypeSize.Xs;
+        RiffetFont.BarTitle().ApplyTo(Summary);
+        RiffetFont.Label().ApplyTo(Status);
     }
 
     public void Bind(ApprovalCardRow row, Func<InteractionDecision, Task<HostResponse>>? respond)
     {
         _respond = respond;
         Options.Children.Clear();
-        Details.IsExpanded = false;
         Status.Visibility = Visibility.Collapsed;
         _pending = row.IsPending;
         Answer.Text = "";
         FreeText.Visibility = row.Kind == InteractionKind.AskUser && row.AllowsFreeText && _pending
             ? Visibility.Visible : Visibility.Collapsed;
         Summary.Text = row.Summary;
-        DetailText.Text = row.Details ?? string.Empty;
-        Details.Visibility = string.IsNullOrWhiteSpace(row.Details) ? Visibility.Collapsed : Visibility.Visible;
+        Details.Child = string.IsNullOrWhiteSpace(row.Details) ? null : TranscriptView.Disclosure("详情", () =>
+        {
+            var text = ProseBlockRenderer.PlainText(row.Details);
+            RiffetFont.Code().ApplyTo(text);
+            return new ScrollViewer { MaxHeight = 288, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = text };
+        });
+        Details.Visibility = Details.Child is null ? Visibility.Collapsed : Visibility.Visible;
         ApprovalActions.Visibility = row.Kind == InteractionKind.Approval && _pending
             ? Visibility.Visible : Visibility.Collapsed;
         if (row.Kind == InteractionKind.AskUser && _pending && row.Options is { } options)
         {
             foreach (var option in options)
             {
+                var label = new TextBlock { Text = option.Label, TextWrapping = TextWrapping.Wrap };
+                RiffetFont.Label().ApplyTo(label);
                 var button = new Button
                 {
-                    Content = new TextBlock { Text = option.Label, TextWrapping = TextWrapping.Wrap },
+                    Content = label,
                     HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Left,
-                    MinHeight = 36,
-                    Style = (Style)Application.Current.Resources["RiffetSubtleButtonStyle"],
+                    Padding = new Thickness(Space.Md, Space.Sm, Space.Md, Space.Sm),
+                    Background = ThemeManager.Brush("RiffetBgElevatedBrush"),
+                    Style = (Style)Application.Current.Resources["RiffetButtonBaseStyle"],
                 };
+                AutomationProperties.SetName(button, option.Label);
                 button.Click += async (_, _) => await RespondAsync(new(InteractionAction.Answer, option.Id));
                 Options.Children.Add(button);
             }

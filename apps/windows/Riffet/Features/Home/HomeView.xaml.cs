@@ -1,9 +1,14 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Riffet.Shell;
+using Riffet.Theme;
+using Riffet.Theme.Controls;
+using Riffet.Core.Bridge;
 using Riffet.Core.Server;
 using Riffet.Features.QuickPrompt;
+using Riffet.Features.Composer;
 using Riffet.Theme.Generated;
 
 namespace Riffet.Features.Home;
@@ -12,22 +17,39 @@ public sealed partial class HomeView : UserControl
 {
     private AppModel? _model;
     private string? _serverId;
-    private string? _openedProjectId;
+    private string? _projectId;
+    private string? _openingPath;
+    private bool _sending;
+    internal Func<ProjectSummaryDto, Task>? OpenShell { get; set; }
     private CancellationTokenSource? _wslProbe;
     private bool _localWslReady;
-    private sealed record DirectoryListing(string Path, string? Parent, DirectoryEntry[] Entries);
+    private sealed record DirectoryListing(string Path, string? Parent, DirectoryEntry[]? Entries);
     private sealed record DirectoryEntry(string Name);
     private sealed record OpenedProject(string Id);
 
-    public Thickness ColumnPadding => new(Space.Xxl);
-    public Thickness CardPadding => new(Space.Xl);
-    public CornerRadius CardRadius => new(InterfaceStyles.Riffet.CardRadius);
-    public double PromptHeight => Space.Xxl * 3;
+    public Thickness ColumnPadding => new(Space.Xl, Space.Xxl * 3, Space.Xl, Space.Xxl);
+    public Thickness ComposerPadding => new(Space.Sm);
+    public CornerRadius ComposerRadius => new(InterfaceStyles.Riffet.FloatingRadius);
+    public double MarkSize => InterfaceStyles.Riffet.Header + Space.Sm;
+    public double PromptLimit => Space.Xxl * 7;
+    public double SetupWidth => InterfaceStyles.Riffet.RightPanel + Space.Xxl * 2;
+    public double ServerWidth => InterfaceStyles.Riffet.SidebarWidth / 2;
 
     public HomeView()
     {
         InitializeComponent();
-        Loaded += (_, _) => Subscribe();
+        _ = new ComposerInput(Prompt, Send);
+        foreach (var button in new[] { ShellButton, DirectoryButton })
+        {
+            button.BorderBrush = ThemeManager.Brush("RiffetLineBrush");
+            button.BorderThickness = new Thickness(1);
+            button.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.CardRadius);
+        }
+        Loaded += (_, _) =>
+        {
+            ElevationHelper.Apply(ComposerCard);
+            Subscribe();
+        };
         Unloaded += (_, _) =>
         {
             Unsubscribe();
@@ -60,7 +82,6 @@ public sealed partial class HomeView : UserControl
         if (Composer.Visibility != Visibility.Visible) return;
 
         // VoiceDictationService records WAV audio. WinHost does not expose transcription.
-        DictationButton.IsChecked = false;
         ShowNotice("此版本暂时无法使用语音听写。");
     }
 
@@ -90,11 +111,10 @@ public sealed partial class HomeView : UserControl
             if (_serverId != nextId)
             {
                 _serverId = nextId;
-                _openedProjectId = null;
-                Projects.SelectedIndex = -1;
-                Projects.ItemsSource = null;
+                _projectId = _openingPath = null;
+                RefreshProjects();
             }
-            ComposerNotice.IsOpen = false;
+            ComposerNotice.Visibility = Visibility.Collapsed;
             _ = RefreshWslAsync();
         }
         else if (e.PropertyName == nameof(AppModel.Preferences))
@@ -107,8 +127,9 @@ public sealed partial class HomeView : UserControl
     {
         switch (e.PropertyName)
         {
+            case nameof(WorkbenchState.CurrentServer):
             case nameof(WorkbenchState.SelectedSession):
-                // WorkbenchState raises this after replacing both observable lists.
+                // SelectedSession is raised after both observable lists have been replaced.
                 RefreshProjects();
                 break;
             case nameof(WorkbenchState.IsConnected):
@@ -152,8 +173,12 @@ public sealed partial class HomeView : UserControl
     {
         if (_model is not { } model) return;
         ReadingColumn.MaxWidth = model.Preferences.ReadingColumnWidth;
-        var connected = model.ActiveServer is { } server && (!server.IsWslLocal || _localWslReady) &&
+        var connected = model.ActiveServer is { } server && server == model.Workbench.CurrentServer &&
+            (!server.IsWslLocal || _localWslReady) &&
             model.Workbench.IsConnected;
+        Heading.Text = connected ? "要做点什么？" : "连接服务器";
+        ServerName.Text = model.ActiveServer?.Name ?? "";
+        ToolTipService.SetToolTip(ServerName, ServerName.Text);
         Composer.Visibility = connected ? Visibility.Visible : Visibility.Collapsed;
         SetupCard.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
     }
@@ -161,13 +186,51 @@ public sealed partial class HomeView : UserControl
     private void RefreshProjects()
     {
         if (_model is not { } model) return;
-        var selected = _openedProjectId ?? Projects.SelectedValue as string;
-        Projects.ItemsSource = model.ActiveServer is null
-            ? null
-            : model.Workbench.Projects.Where(project => !project.Archived).ToArray();
-        Projects.SelectedValue = selected;
-        if (Projects.SelectedIndex >= 0) _openedProjectId = null;
-        if (Projects.SelectedIndex == -1 && Projects.Items.Count > 0) Projects.SelectedIndex = 0;
+        if (model.Workbench.CurrentServer != model.ActiveServer)
+        {
+            _projectId = _openingPath = null;
+            ProjectName.Text = "";
+            ShellButton.IsEnabled = ProjectButton.IsEnabled = false;
+            return;
+        }
+        var projects = model.Workbench.Projects;
+        var selected = projects.FirstOrDefault(p => p.Id == _projectId && !p.Archived);
+        // openDirectory may finish before the project appears in the lists feed.
+        if (selected is not null) _openingPath = null;
+        if (_openingPath is null)
+        {
+            selected ??= projects.FirstOrDefault(p => !p.Archived);
+            _projectId = selected?.Id;
+        }
+        ProjectName.Text = selected?.Name ?? _openingPath ?? "无项目";
+        ToolTipService.SetToolTip(ProjectButton, selected?.Path ?? ProjectName.Text);
+        ProjectButton.IsEnabled = projects.Any(p => !p.Archived);
+        ShellButton.IsEnabled = selected is not null && OpenShell is not null;
+    }
+
+    private void OnProjectMenuOpening(object? sender, object e)
+    {
+        ProjectMenu.Items.Clear();
+        if (_model is not { ActiveServer: { } server } model) return;
+        foreach (var project in model.Workbench.Projects.Where(p => !p.Archived))
+        {
+            var item = new RadioMenuFlyoutItem { Text = project.Name, IsChecked = project.Id == _projectId };
+            ToolTipService.SetToolTip(item, project.Path);
+            item.Click += (_, _) =>
+            {
+                if (model.ActiveServer != server) return;
+                _openingPath = null;
+                _projectId = project.Id;
+                RefreshProjects();
+            };
+            ProjectMenu.Items.Add(item);
+        }
+    }
+
+    private async void OnOpenTerminal(object sender, RoutedEventArgs e)
+    {
+        var project = _model?.Workbench.Projects.FirstOrDefault(p => p.Id == _projectId && !p.Archived);
+        if (project is not null && OpenShell is { } open) await open(project);
     }
 
     private void SetDesktopContext(DesktopContextCapture? capture)
@@ -191,11 +254,34 @@ public sealed partial class HomeView : UserControl
         if (_model is not { ActiveServer: { } server } model || !model.Workbench.IsConnected
             || !DirectoryButton.IsEnabled) return;
         DirectoryButton.IsEnabled = false;
-        ComposerNotice.IsOpen = false;
-        var pathLabel = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        var folders = new ComboBox { PlaceholderText = "选择子目录", HorizontalAlignment = HorizontalAlignment.Stretch };
-        var up = new Button { Content = "上一级", IsEnabled = false };
-        var notice = new InfoBar { Severity = InfoBarSeverity.Error };
+        ComposerNotice.Visibility = Visibility.Collapsed;
+        var pathLabel = new TextBlock { TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+        RiffetFont.Code().ApplyTo(pathLabel);
+        var resources = Application.Current.Resources;
+        var folders = new ListView
+        {
+            MaxHeight = InterfaceStyles.Riffet.RightPanel,
+            ItemContainerStyle = (Style)resources["RiffetListItemStyle"],
+            SelectionMode = ListViewSelectionMode.None,
+            IsItemClickEnabled = true,
+            IsEnabled = false,
+            FontSize = InterfaceStyles.Riffet.SidebarTextSize,
+            Foreground = ThemeManager.Brush("RiffetFgBrush"),
+        };
+        AutomationProperties.SetName(folders, "子目录");
+        var up = new Button
+        {
+            Content = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                Spacing = Space.Sm,
+                Children = { new RiffetIcon { NameKey = "ArrowUp" }, new TextBlock { Text = "上一级" } },
+            },
+            Style = (Style)resources["RiffetChipButtonStyle"],
+            IsEnabled = false,
+        };
+        AutomationProperties.SetName(up, "上一级");
+        var notice = new NoticeBar { Tone = NoticeTone.Danger, IsDismissible = true, Visibility = Visibility.Collapsed };
         var body = new StackPanel { Spacing = Space.Sm, Children = { pathLabel, up, folders, notice } };
         var dialog = new ContentDialog
         {
@@ -215,7 +301,7 @@ public sealed partial class HomeView : UserControl
         async Task BrowseAsync(string? path)
         {
             folders.IsEnabled = up.IsEnabled = dialog.IsPrimaryButtonEnabled = false;
-            notice.IsOpen = false;
+            notice.Visibility = Visibility.Collapsed;
             try
             {
                 if (!IsCurrentServer()) return;
@@ -223,32 +309,35 @@ public sealed partial class HomeView : UserControl
                 if (closed || !IsCurrentServer()) return;
                 current = result;
                 pathLabel.Text = result.Path;
-                folders.ItemsSource = result.Entries.Select(entry => entry.Name).ToArray();
+                folders.ItemsSource = result.Entries?.Select(entry => entry.Name).ToArray() ?? [];
             }
             catch (Exception ex)
             {
                 if (!closed && IsCurrentServer())
                 {
                     notice.Message = ex.Message;
-                    notice.IsOpen = true;
+                    notice.Visibility = Visibility.Visible;
                 }
             }
             finally
             {
                 if (!closed && IsCurrentServer())
                 {
-                    folders.SelectedIndex = -1;
-                    folders.IsEnabled = dialog.IsPrimaryButtonEnabled = current is not null;
+                    dialog.IsPrimaryButtonEnabled = current is not null;
+                    folders.IsEnabled = current?.Entries is { Length: > 0 };
                     up.IsEnabled = current?.Parent is not null;
+                    if (folders.IsEnabled) folders.Focus(FocusState.Programmatic);
+                    else if (up.IsEnabled) up.Focus(FocusState.Programmatic);
                 }
             }
         }
 
         dialog.Opened += async (_, _) => await BrowseAsync(null);
         up.Click += async (_, _) => await BrowseAsync(current?.Parent);
-        folders.SelectionChanged += async (_, _) =>
+        // Moving the keyboard focus must not descend into every highlighted folder.
+        folders.ItemClick += async (_, args) =>
         {
-            if (folders.IsEnabled && current is { } parent && folders.SelectedItem is string name)
+            if (folders.IsEnabled && current is { } parent && args.ClickedItem is string name)
                 await BrowseAsync(parent.Path.TrimEnd('/') + "/" + name);
         };
         try
@@ -257,7 +346,8 @@ public sealed partial class HomeView : UserControl
             var directory = current.Path;
             var project = await Task.Run(() => model.Host.OpenDirectory(directory).ReadData<OpenedProject>());
             if (!IsCurrentServer()) return;
-            _openedProjectId = project.Id;
+            _projectId = project.Id;
+            _openingPath = directory;
             RefreshProjects();
         }
         catch (Exception ex)
@@ -270,14 +360,23 @@ public sealed partial class HomeView : UserControl
         }
     }
 
-    private async void OnSendClick(object sender, RoutedEventArgs e)
+    private void OnPromptChanged(object sender, TextChangedEventArgs e)
     {
-        if (_model is not { ActiveServer: { } server } model || !model.Workbench.IsConnected
+        if (SendButton is not null) SendButton.IsEnabled = !_sending && !string.IsNullOrWhiteSpace(Prompt.Text);
+    }
+
+    private void OnSendClick(object sender, RoutedEventArgs e) => Send();
+
+    private async void Send()
+    {
+        if (Visibility != Visibility.Visible || Composer.Visibility != Visibility.Visible
+            || _model is not { ActiveServer: { } server } model || !model.Workbench.IsConnected
             || string.IsNullOrWhiteSpace(Prompt.Text) || !SendButton.IsEnabled) return;
         var prompt = Prompt.Text;
-        var projectId = Projects.SelectedValue as string;
+        var projectId = _projectId;
+        _sending = true;
         SendButton.IsEnabled = false;
-        ComposerNotice.IsOpen = false;
+        ComposerNotice.Visibility = Visibility.Collapsed;
         try
         {
             var response = await Task.Run(() => model.Host.CreateSession(projectId, prompt));
@@ -295,13 +394,14 @@ public sealed partial class HomeView : UserControl
         }
         finally
         {
-            SendButton.IsEnabled = true;
+            _sending = false;
+            SendButton.IsEnabled = !string.IsNullOrWhiteSpace(Prompt.Text);
         }
     }
 
     private void ShowNotice(string message)
     {
         ComposerNotice.Message = message;
-        ComposerNotice.IsOpen = true;
+        ComposerNotice.Visibility = Visibility.Visible;
     }
 }

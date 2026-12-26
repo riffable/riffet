@@ -13,6 +13,10 @@
 - Markdown 排版复用 `crates/riffet-prose`（`riffet_prose.dll`），经 `Riffet.Core/Bridge/RiffetProseNative.cs` 调用，缺失时平滑退回纯文本渲染。
 - 纯逻辑与契约模型放进 `Riffet.Core`（`net9.0`），WinUI 3 控件与 WinRT 系统能力放进 `Riffet`（`net9.0-windows10.0.19041.0`）。
 
+## 排障
+
+- `App/App.xaml` 在项目子目录里，必须在 `Riffet.csproj` 中从 `Page` 移除并声明为 `ApplicationDefinition`。否则应用缺少 WinUI 的 XAML 元数据，能编译但启动时加载 `XamlControlsResources` 会退出。用 `dotnet msbuild Riffet.csproj -getItem:ApplicationDefinition` 核对入口。
+
 ## 界面
 
 - 行为遵循 Windows 11 Fluent（`Ctrl` 快捷键、独立设置窗、托盘常驻、自定义标题栏右侧窗口按钮），外观遵循 Riffet 单一风格。

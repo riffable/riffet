@@ -1,4 +1,4 @@
-import { num, toPath, translateY } from './svg-icon-path.js';
+import { lucideNodes, num, toPath, translateY } from './svg-icon-path.js';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
@@ -158,19 +158,6 @@ if (unsorted) throw new Error(`ICONS must be sorted by name and unique; "${unsor
 const require = createRequire(resolve(root, 'package.json'));
 const lucideRoot = dirname(require.resolve('lucide-react/package.json'));
 const lucide = JSON.parse(readFileSync(resolve(lucideRoot, 'package.json'), 'utf8')) as { version: string };
-const iconsDir = resolve(lucideRoot, 'dist/esm/icons');
-
-type Attrs = Record<string, string | number>;
-type Node = [tag: string, attrs: Attrs];
-
-function loadNodes(icon: string): Node[] {
-  const file = resolve(iconsDir, `${icon}.js`);
-  let source: string;
-  try { source = readFileSync(file, 'utf8'); } catch { throw new Error(`lucide-react ${lucide.version} has no glyph "${icon}" (${file})`); }
-  const match = source.match(/const __iconNode = (\[[\s\S]*?\]);\s*\nconst /);
-  if (!match) throw new Error(`Cannot find __iconNode in ${file}`);
-  return Function(`return ${match[1]}`)() as Node[];
-}
 
 function kotlinNumber(value: number): string {
   const text = String(value);
@@ -179,7 +166,7 @@ function kotlinNumber(value: number): string {
 
 const entries = names.map((name) => {
   const spec: Spec = typeof ICONS[name] === 'string' ? { icon: ICONS[name] as string } : ICONS[name] as Spec;
-  const joined = loadNodes(spec.icon).map(toPath).join('');
+  const joined = lucideNodes(spec.icon).map(toPath).join('');
   const pathData = spec.dy ? translateY(joined, spec.dy) : joined;
   const extra = [
     spec.stroke !== undefined ? `strokeWidth = ${kotlinNumber(spec.stroke)}` : '',

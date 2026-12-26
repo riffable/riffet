@@ -4,10 +4,12 @@ internal enum GitChangeGroup { Staged, Unstaged, Untracked }
 
 internal sealed record GitChange(string Path, GitChangeGroup Group, char Status, string? OriginalPath = null)
 {
-    public override string ToString() => Group switch
+    public string StateLabel => Group switch
     {
-        GitChangeGroup.Staged => $"已暂存  {Status}  {Path}",
-        GitChangeGroup.Unstaged => $"未暂存  {Status}  {Path}",
-        _ => $"未跟踪  {Path}",
+        GitChangeGroup.Staged => $"已暂存  {Status}",
+        GitChangeGroup.Unstaged => $"未暂存  {Status}",
+        _ => "未跟踪",
     };
+
+    public override string ToString() => $"{StateLabel}  {Path}";
 }

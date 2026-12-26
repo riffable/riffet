@@ -1,14 +1,25 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Riffet.Core.Bridge;
 using Riffet.Shell;
 using Riffet.Core.State;
 using Riffet.Features.Files;
+using Riffet.Theme;
+using Riffet.Theme.Generated;
 
 namespace Riffet.Features.Changes;
 
-public sealed record DiffLine(string Text, int Kind);
+public sealed record DiffLine(string Text, int Kind)
+{
+    public Brush? Background => Kind switch
+    {
+        1 => ThemeManager.Brush("RiffetDiffAddBrush"),
+        -1 => ThemeManager.Brush("RiffetDiffDelBrush"),
+        _ => null,
+    };
+}
 
 public sealed partial class ChangesPanel : UserControl
 {
@@ -26,9 +37,11 @@ public sealed partial class ChangesPanel : UserControl
     public ChangesPanel()
     {
         InitializeComponent();
-        Diff.ItemTemplateSelector = new DiffTemplates(
-            (DataTemplate)Resources["DiffAdded"], (DataTemplate)Resources["DiffRemoved"],
-            (DataTemplate)Resources["DiffContext"]);
+        Workspace.Padding = new Thickness(Space.Md);
+        RiffetFont.BarTitle().ApplyTo(DiffTitle);
+        RiffetFont.Label().ApplyTo(Status);
+        Diff.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.ControlRadius);
+        Diff.Padding = new Thickness(Space.Sm);
         UpdateActions();
     }
 
@@ -222,9 +235,12 @@ public sealed partial class ChangesPanel : UserControl
         var hasProject = _project is not null;
         Actions.Visibility = CommitBar.Visibility = hasProject ? Visibility.Visible : Visibility.Collapsed;
         WebButton.Visibility = !hasProject && _model?.ActiveServer is not null ? Visibility.Visible : Visibility.Collapsed;
-        Actions.IsEnabled = !_writing;
-        StageButton.IsEnabled = change is { Group: not GitChangeGroup.Staged };
-        UnstageButton.IsEnabled = change is { Group: GitChangeGroup.Staged };
+        RefreshButton.IsEnabled = StageButton.IsEnabled = UnstageButton.IsEnabled = !_writing;
+        StageButton.Visibility = change is { Group: not GitChangeGroup.Staged } ? Visibility.Visible : Visibility.Collapsed;
+        UnstageButton.Visibility = change is { Group: GitChangeGroup.Staged } ? Visibility.Visible : Visibility.Collapsed;
+        Preview.Visibility = change is null ? Visibility.Collapsed : Visibility.Visible;
+        Grid.SetRowSpan(ChangesList, change is null ? 2 : 1);
+        DiffTitle.Text = change?.Path ?? string.Empty;
         CommitButton.IsEnabled = !_writing && !string.IsNullOrWhiteSpace(Message.Text)
             && ChangesList.Items.OfType<GitChange>().Any(item => item.Group == GitChangeGroup.Staged);
     }
@@ -233,12 +249,5 @@ public sealed partial class ChangesPanel : UserControl
     {
         Status.Text = text ?? "";
         Status.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private sealed class DiffTemplates(DataTemplate added, DataTemplate removed, DataTemplate context)
-        : DataTemplateSelector
-    {
-        protected override DataTemplate SelectTemplateCore(object item, DependencyObject container) =>
-            ((DiffLine)item).Kind switch { 1 => added, -1 => removed, _ => context };
     }
 }

@@ -10,123 +10,90 @@
     xmlns:term="using:Riffet.Features.Terminal"
     xmlns:palette="using:Riffet.Features.CommandPalette"
     xmlns:onboard="using:Riffet.Features.Onboarding"
+    xmlns:theme="using:Riffet.Theme"
     Title="Riffet">
 
-    <Grid x:Name="RootGrid" Background="{ThemeResource RiffetBgBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="44" />
-            <RowDefinition Height="*" />
-        </Grid.RowDefinitions>
-
-        <!-- Custom TitleBar (Windows Fluent right-side caption buttons + drag region) -->
-        <Grid x:Name="TitleBarGrid" Grid.Row="0" Padding="12,0,140,0">
+    <Grid x:Name="RootGrid" KeyboardAcceleratorPlacementMode="Hidden" Background="{ThemeResource RiffetBgSidebarBrush}">
+        <Grid x:Name="WorkbenchGrid">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="SidebarColumn" Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button x:Name="ToggleSidebarButton"
-                        Click="OnToggleSidebarClick"
-                        Style="{StaticResource RiffetIconButtonStyle}"
-                        ToolTipService.ToolTip="切换侧栏 (Ctrl+B)">
-                    <FontIcon Glyph="&#xE700;" FontSize="13" />
-                </Button>
-                <Button x:Name="ServerScopeButton"
-                        Click="OnServerScopeClick"
-                        Style="{StaticResource RiffetChipButtonStyle}">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon x:Name="ServerScopeIcon" Glyph="&#xEDA2;" FontSize="12" />
-                        <TextBlock x:Name="ServerScopeLabel" Text="本机相关" FontSize="12" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="GlobalSearchButton"
-                        Click="OnOpenSearchClick"
-                        Style="{StaticResource RiffetIconButtonStyle}"
-                        ToolTipService.ToolTip="搜索会话与命令 (Ctrl+K)">
-                    <FontIcon Glyph="&#xE721;" FontSize="13" />
-                </Button>
-            </StackPanel>
-
-            <Border x:Name="TitleBarDragArea" Grid.Column="1" Background="Transparent" />
-
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                <Button x:Name="ToggleTerminalButton"
-                        Click="OnToggleTerminalClick"
-                        Style="{StaticResource RiffetIconButtonStyle}"
-                        ToolTipService.ToolTip="切换终端 (Ctrl+`)">
-                    <FontIcon Glyph="&#xE756;" FontSize="13" />
-                </Button>
-                <Button x:Name="ToggleInspectorButton"
-                        Click="OnToggleInspectorClick"
-                        Style="{StaticResource RiffetIconButtonStyle}"
-                        ToolTipService.ToolTip="切换检查器 (Ctrl+Alt+I)">
-                    <FontIcon Glyph="&#xE8A1;" FontSize="13" />
-                </Button>
-            </StackPanel>
-        </Grid>
-
-        <!-- Three-Pane Desktop Workbench -->
-        <Grid x:Name="WorkbenchGrid" Grid.Row="1" Padding="8,0,8,8" ColumnSpacing="8">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarColumn" Width="244" />
-                <ColumnDefinition Width="*" MinWidth="420" />
-                <ColumnDefinition x:Name="InspectorColumn" Width="0" />
-            </Grid.ColumnDefinitions>
-
-            <!-- Left Sidebar -->
-            <sidebar:SidebarView x:Name="SidebarHost" Grid.Column="0" />
-
-            <!-- Center Main Card + Bottom Terminal Dock -->
-            <Grid Grid.Column="1" RowSpacing="8">
+            <Grid x:Name="Detail" Grid.Column="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*" />
-                    <RowDefinition x:Name="TerminalRow" Height="0" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
-                <Border Grid.Row="0"
-                        Background="{ThemeResource RiffetSurfaceBrush}"
-                        BorderBrush="{ThemeResource RiffetLineBrush}"
-                        BorderThickness="1"
-                        CornerRadius="12">
+                <Border Style="{StaticResource RiffetCardBorderStyle}"
+                        Background="{ThemeResource RiffetBgBrush}" BorderBrush="{ThemeResource RiffetLineSoftBrush}">
                     <Grid>
-                        <home:HomeView x:Name="HomeHost" Visibility="Visible" />
+                        <home:HomeView x:Name="HomeHost" />
                         <conv:ConversationView x:Name="ConversationHost" Visibility="Collapsed" />
+                        <Grid x:Name="HomeHeader" VerticalAlignment="Top">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="TitleBarDragArea" Background="Transparent" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button Click="OnToggleTerminalClick" Style="{StaticResource RiffetIconButtonStyle}"
+                                        AutomationProperties.Name="终端" ToolTipService.ToolTip="切换终端 (Ctrl+`)">
+                                    <theme:RiffetIcon NameKey="SquareTerminal" />
+                                </Button>
+                                <Button Click="OnToggleInspectorClick" Style="{StaticResource RiffetIconButtonStyle}"
+                                        AutomationProperties.Name="检查器" ToolTipService.ToolTip="切换检查器 (Ctrl+Alt+I)">
+                                    <theme:RiffetIcon NameKey="PanelRight" />
+                                </Button>
+                            </StackPanel>
+                        </Grid>
                     </Grid>
                 </Border>
-
-                <Border x:Name="TerminalContainer"
-                        Grid.Row="1"
-                        Visibility="Collapsed"
-                        Background="{ThemeResource RiffetSurfaceBrush}"
-                        BorderBrush="{ThemeResource RiffetLineBrush}"
-                        BorderThickness="1"
-                        CornerRadius="12">
+                <Border x:Name="TerminalContainer" Grid.Row="1" Visibility="Collapsed"
+                        BorderBrush="{ThemeResource RiffetLineSoftBrush}" Style="{StaticResource RiffetCardBorderStyle}">
                     <term:TerminalDockView x:Name="TerminalDockHost" />
                 </Border>
             </Grid>
-
-            <!-- Right Inspector (Docked) -->
-            <Border x:Name="InspectorContainer"
-                    Grid.Column="2"
-                    Visibility="Collapsed"
-                    Background="{ThemeResource RiffetSurfaceBrush}"
-                    BorderBrush="{ThemeResource RiffetLineBrush}"
-                    BorderThickness="1"
-                    CornerRadius="12">
+            <Border x:Name="InspectorContainer" Grid.Column="2" Visibility="Collapsed"
+                    BorderBrush="{ThemeResource RiffetLineSoftBrush}" Style="{StaticResource RiffetCardBorderStyle}">
                 <insp:InspectorView x:Name="InspectorHost" />
             </Border>
+
+            <Border x:Name="SidebarDismiss" Grid.ColumnSpan="3" Visibility="Collapsed"
+                    Background="{ThemeResource RiffetBgHoverBrush}" Tapped="OnDismissSidebar" />
+            <sidebar:SidebarView x:Name="SidebarHost" HorizontalAlignment="Left" />
+            <Grid x:Name="SidebarHeader" HorizontalAlignment="Left" VerticalAlignment="Top">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button x:Name="ServerPicker" Background="Transparent"
+                        Style="{StaticResource RiffetChipButtonStyle}" HorizontalContentAlignment="Stretch">
+                    <Grid x:Name="ScopeContent">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <theme:RiffetIcon x:Name="ServerIcon" NameKey="HardDrive" />
+                        <TextBlock x:Name="ServerName" Grid.Column="1" TextTrimming="CharacterEllipsis" />
+                        <theme:RiffetIcon Grid.Column="2" NameKey="ChevronDown" />
+                    </Grid>
+                </Button>
+                <Button Grid.Column="1" Click="OnOpenSearchClick" Style="{StaticResource RiffetIconButtonStyle}"
+                        AutomationProperties.Name="搜索会话与命令" ToolTipService.ToolTip="搜索会话与命令 (Ctrl+K)">
+                    <theme:RiffetIcon NameKey="Search" />
+                </Button>
+                <Button Grid.Column="2" Click="OnToggleSidebarClick" Style="{StaticResource RiffetIconButtonStyle}"
+                        AutomationProperties.Name="切换侧栏" ToolTipService.ToolTip="切换侧栏 (Ctrl+B)">
+                    <theme:RiffetIcon NameKey="PanelLeft" />
+                </Button>
+            </Grid>
         </Grid>
-
-        <!-- Command Palette Overlay -->
-        <palette:CommandPaletteOverlay x:Name="CommandPaletteHost"
-                                       Grid.RowSpan="2"
-                                       Visibility="Collapsed" />
-
-        <!-- First-launch Fullscreen Onboarding Overlay -->
-        <onboard:OnboardingView x:Name="OnboardingHost"
-                                Grid.RowSpan="2"
-                                Visibility="Collapsed" />
+        <palette:CommandPaletteOverlay x:Name="CommandPaletteHost" Visibility="Collapsed" />
+        <onboard:OnboardingView x:Name="OnboardingHost" Visibility="Collapsed" />
     </Grid>
 </Window>

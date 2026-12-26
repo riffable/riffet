@@ -6,19 +6,12 @@
         <ListView x:Name="MessageList" SelectionMode="None" IsItemClickEnabled="False"
                   ScrollViewer.HorizontalScrollMode="Disabled"
                   ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                  AutomationProperties.Name="会话记录">
+                  ItemContainerStyle="{StaticResource RiffetReadOnlyItemStyle}" AutomationProperties.Name="会话记录">
             <ListView.ItemsPanel>
                 <ItemsPanelTemplate>
                     <ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView" />
                 </ItemsPanelTemplate>
             </ListView.ItemsPanel>
-            <ListView.ItemContainerStyle>
-                <Style TargetType="ListViewItem">
-                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Padding" Value="0" />
-                    <Setter Property="MinHeight" Value="0" />
-                </Style>
-            </ListView.ItemContainerStyle>
             <ListView.ItemTemplate>
                 <DataTemplate>
                     <ContentControl HorizontalContentAlignment="Stretch"
@@ -28,7 +21,7 @@
             </ListView.ItemTemplate>
         </ListView>
         <Button x:Name="LatestButton" Content="回到最新消息" Click="OnLatestClick"
-                Style="{StaticResource RiffetChipButtonStyle}"
+                Background="{ThemeResource RiffetBgMutedBrush}" Style="{StaticResource RiffetChipButtonStyle}"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed" />
     </Grid>
 </UserControl>

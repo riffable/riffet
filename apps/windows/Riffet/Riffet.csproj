@@ -17,6 +17,9 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- WinUI only recognizes App.xaml at the project root by default. -->
+    <Page Remove="App\App.xaml" />
+    <ApplicationDefinition Include="App\App.xaml" />
     <ProjectReference Include="..\Riffet.Core\Riffet.Core.csproj" />
   </ItemGroup>
 

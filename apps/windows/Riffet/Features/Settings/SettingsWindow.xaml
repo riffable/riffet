@@ -2,28 +2,176 @@
     x:Class="Riffet.Features.Settings.SettingsWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:theme="using:Riffet.Theme"
     xmlns:tokens="using:Riffet.Theme.Generated"
-    Title="Riffet · 设置">
-    <NavigationView x:Name="Navigation" IsBackButtonVisible="Collapsed" IsSettingsVisible="False"
-                    PaneDisplayMode="Auto" OpenPaneLength="244" SelectionChanged="SelectSection"
-                    Background="{ThemeResource RiffetBgBrush}">
-        <NavigationView.MenuItems>
-            <NavigationViewItem Tag="general" Content="通用" Icon="Setting" />
-            <NavigationViewItem Tag="appearance" Content="外观与主题" />
-            <NavigationViewItem Tag="workbench" Content="排版与工作台" />
-            <NavigationViewItem Tag="shortcuts" Content="快捷键" />
-            <NavigationViewItem Tag="security" Content="通知与安全" />
-            <NavigationViewItem Tag="connections" Content="连接与服务" />
-            <NavigationViewItem Tag="editor" Content="文件与编辑器" />
-            <NavigationViewItem Tag="about" Content="更新与关于" />
-        </NavigationView.MenuItems>
-        <NavigationView.FooterMenuItems>
-            <NavigationViewItem Tag="server-management" Content="服务器管理（在 Web 中打开）">
-                <NavigationViewItem.Icon><FontIcon Glyph="&#xE8A7;" /></NavigationViewItem.Icon>
-            </NavigationViewItem>
-        </NavigationView.FooterMenuItems>
-        <ScrollViewer x:Name="PageScroll" HorizontalScrollMode="Disabled">
-            <StackPanel x:Name="Page" Padding="24" Spacing="{x:Bind tokens:Space.Md}" />
-        </ScrollViewer>
-    </NavigationView>
+    Title="设置">
+    <Grid x:Name="Root" Background="{ThemeResource RiffetBgSidebarBrush}">
+        <Grid.Resources>
+            <Style x:Key="StepButton" TargetType="RepeatButton">
+                <Setter Property="IsTabStop" Value="False" />
+                <Setter Property="Width" Value="28" />
+                <Setter Property="Height" Value="28" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="MinHeight" Value="0" />
+                <Setter Property="Foreground" Value="{ThemeResource RiffetFg2Brush}" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RepeatButton">
+                            <Border x:Name="Surface" CornerRadius="8" Background="Transparent">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Surface.Background" Value="{ThemeResource RiffetBgHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Surface.Background" Value="{ThemeResource RiffetBgActiveBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="Surface.Opacity" Value="0.4" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <!-- Keep NumberBox's input and repeat-button parts for keyboard, validation and UI Automation. -->
+            <ControlTemplate x:Key="InlineStepper" TargetType="NumberBox">
+                <Grid Background="{ThemeResource RiffetBgSubtleBrush}" CornerRadius="{TemplateBinding CornerRadius}"
+                      BorderBrush="{ThemeResource RiffetLineBrush}" BorderThickness="1">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <VisualStateManager.VisualStateGroups>
+                        <VisualStateGroup x:Name="DownSpinButtonEnabledStates">
+                            <VisualState x:Name="DownSpinButtonEnabled" />
+                            <VisualState x:Name="DownSpinButtonDisabled">
+                                <VisualState.Setters>
+                                    <Setter Target="DownSpinButton.IsEnabled" Value="False" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                        <VisualStateGroup x:Name="UpSpinButtonEnabledStates">
+                            <VisualState x:Name="UpSpinButtonEnabled" />
+                            <VisualState x:Name="UpSpinButtonDisabled">
+                                <VisualState.Setters>
+                                    <Setter Target="UpSpinButton.IsEnabled" Value="False" />
+                                </VisualState.Setters>
+                            </VisualState>
+                        </VisualStateGroup>
+                    </VisualStateManager.VisualStateGroups>
+                    <RepeatButton x:Name="DownSpinButton" Style="{StaticResource StepButton}" AutomationProperties.Name="减小">
+                        <theme:RiffetIcon NameKey="Minus" />
+                    </RepeatButton>
+                    <TextBox x:Name="InputBox" Grid.Column="1" Style="{StaticResource RiffetPlainTextBoxStyle}"
+                             TextAlignment="Center" VerticalContentAlignment="Center" InputScope="{TemplateBinding InputScope}"
+                             FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}"
+                             MinHeight="28" Padding="0,4">
+                        <!-- The value stays centred when editing. Clearing a number would leave an invalid field. -->
+                        <TextBox.Template>
+                            <ControlTemplate TargetType="TextBox">
+                                <ScrollViewer x:Name="ContentElement" Padding="{TemplateBinding Padding}"
+                                              Foreground="{TemplateBinding Foreground}" Background="Transparent"
+                                              HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled"
+                                              IsTabStop="False" ZoomMode="Disabled" AutomationProperties.AccessibilityView="Raw" />
+                            </ControlTemplate>
+                        </TextBox.Template>
+                    </TextBox>
+                    <RepeatButton x:Name="UpSpinButton" Grid.Column="2" Style="{StaticResource StepButton}" AutomationProperties.Name="增大">
+                        <theme:RiffetIcon NameKey="Plus" />
+                    </RepeatButton>
+                </Grid>
+            </ControlTemplate>
+            <Style x:Key="ModeOption" TargetType="RadioButton" BasedOn="{StaticResource RiffetFocus}">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="MinWidth" Value="0" />
+                <Setter Property="UseSystemFocusVisuals" Value="True" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="RadioButton">
+                            <Grid Background="Transparent" RowSpacing="8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Background" Value="{ThemeResource RiffetBgHoverBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="Hover.Background" Value="{ThemeResource RiffetBgActiveBrush}" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                    <VisualStateGroup x:Name="CheckStates">
+                                        <VisualState x:Name="Unchecked" />
+                                        <VisualState x:Name="Checked">
+                                            <VisualState.Setters>
+                                                <Setter Target="Preview.BorderBrush" Value="{ThemeResource RiffetPrimaryBrush}" />
+                                                <Setter Target="Tick.Visibility" Value="Visible" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <Border x:Name="Preview" CornerRadius="{TemplateBinding CornerRadius}"
+                                        BorderBrush="{ThemeResource RiffetLineBrush}" BorderThickness="1">
+                                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" />
+                                </Border>
+                                <Border x:Name="Hover" CornerRadius="{TemplateBinding CornerRadius}" />
+                                <StackPanel Grid.Row="1" HorizontalAlignment="Center" Orientation="Horizontal" Spacing="4">
+                                    <Border x:Name="Tick" Visibility="Collapsed" VerticalAlignment="Center"
+                                            CornerRadius="{TemplateBinding CornerRadius}" Background="{ThemeResource RiffetPrimaryBrush}">
+                                        <theme:RiffetIcon NameKey="Check" Width="14" Height="14"
+                                                          Foreground="{ThemeResource RiffetPrimaryFgBrush}" />
+                                    </Border>
+                                    <ContentPresenter Content="{TemplateBinding Tag}"
+                                                      Foreground="{TemplateBinding Foreground}"
+                                                      FontFamily="{TemplateBinding FontFamily}" FontSize="{TemplateBinding FontSize}" />
+                                </StackPanel>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="SideColumn" Width="204" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid x:Name="TitleBar" Grid.ColumnSpan="2" Background="Transparent">
+            <TextBlock x:Name="WindowTitle" Text="设置" VerticalAlignment="Center"
+                       Foreground="{ThemeResource RiffetFgBrush}" />
+        </Grid>
+        <ListView x:Name="Navigation" Grid.Row="1" SelectionChanged="SelectSection"
+                  Background="Transparent" SelectionMode="Single" AutomationProperties.Name="设置分类"
+                  ScrollViewer.HorizontalScrollMode="Disabled"
+                  ItemContainerStyle="{StaticResource RiffetListItemStyle}" />
+        <Border x:Name="PageSurface" Grid.Row="1" Grid.Column="1">
+            <ScrollViewer x:Name="PageScroll" HorizontalScrollMode="Auto" HorizontalScrollBarVisibility="Auto">
+                <StackPanel x:Name="Page" MinWidth="360" MaxWidth="720" Spacing="{x:Bind tokens:Space.Sm}" />
+            </ScrollViewer>
+        </Border>
+    </Grid>
 </Window>

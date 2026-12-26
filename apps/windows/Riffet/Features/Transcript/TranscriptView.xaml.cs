@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Media;
 using Riffet.Core.Bridge;
 using Riffet.Theme;
@@ -149,7 +150,13 @@ public sealed partial class TranscriptView : UserControl
     private void OnRowDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
         if (sender is not ContentControl container) return;
-        container.Margin = new Thickness(0, 0, 0, args.NewValue is UserMessageRow ? Space.Xl : Space.Sm);
+        var gap = args.NewValue switch
+        {
+            UserMessageRow or AssistantMessageRow => Space.Xl,
+            ProcessRow or ApprovalCardRow => Space.Lg,
+            _ => Space.Sm,
+        };
+        container.Margin = new Thickness(0, 0, 0, gap);
         container.Content = RenderRow(args.NewValue as TranscriptRow);
     }
 
@@ -158,14 +165,14 @@ public sealed partial class TranscriptView : UserControl
         {
             UserMessageRow message => new Border
             {
-                Background = ThemeManager.Brush("RiffetBgBrush"),
-                BorderBrush = ThemeManager.Brush("RiffetLineBrush"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(InterfaceStyles.Riffet.CardRadius),
-                Padding = new Thickness(Space.Md),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(Space.Xxl, 0, 0, 0),
+                Background = ThemeManager.Brush("RiffetAccentSoftBrush"),
+                CornerRadius = new CornerRadius(InterfaceStyles.Riffet.FloatingRadius),
+                Padding = new Thickness(Space.Lg, Space.Sm, Space.Lg, Space.Sm),
                 Child = ProseBlockRenderer.PlainText(message.Text),
             },
-            AssistantMessageRow message => ProseBlockRenderer.Render(message.Markdown, message.IsStreaming),
+            AssistantMessageRow message => ProseBlockRenderer.RenderAnswer(message),
             ThinkingRow thinking => Disclosure("思考过程", thinking.Markdown, markdown: true),
             ToolCallRow tool => Disclosure(tool.Title, tool.Details),
             SubAgentRow agent => Disclosure(agent.Title, agent.Details),
@@ -178,36 +185,54 @@ public sealed partial class TranscriptView : UserControl
     private FrameworkElement RenderProcess(ProcessRow process)
     {
         var label = process.Running ? "执行中" : "执行过程";
-        var expander = new Expander
+        var title = process.ToolCount > 0 ? $"{label} · {process.ToolCount} 次工具调用" : label;
+        return Disclosure(title, () =>
         {
-            Header = process.ToolCount > 0 ? $"{label} · {process.ToolCount} 次工具调用" : label,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        };
-        expander.Expanding += (_, _) =>
-        {
-            if (expander.Content is not null) return;
             var details = new StackPanel { Spacing = Space.Sm };
             foreach (var item in process.Items)
             {
                 if (RenderRow(item) is { } child) details.Children.Add(child);
             }
-            expander.Content = details;
-        };
-        return expander;
+            return details;
+        }, process.Running);
     }
 
     private static FrameworkElement Disclosure(string title, string? details, bool markdown = false)
     {
         if (string.IsNullOrWhiteSpace(details)) return ProseBlockRenderer.PlainText(title);
+        return Disclosure(title, () => markdown ? ProseBlockRenderer.Render(details) : ProseBlockRenderer.PlainText(details));
+    }
+
+    internal static FrameworkElement Disclosure(string title, Func<FrameworkElement> buildDetails, bool active = false)
+    {
+        var arrow = new RiffetIcon { NameKey = "ChevronRight", Width = Space.Md, Height = Space.Md };
+        var label = new TextBlock
+        {
+            Text = title,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        RiffetFont.Label().ApplyTo(label);
+        var header = new Grid { ColumnSpacing = Space.Sm };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(label, 1);
+        header.Children.Add(arrow);
+        header.Children.Add(label);
         var expander = new Expander
         {
-            Header = title,
+            Template = (ControlTemplate)Application.Current.Resources["RiffetDisclosureTemplate"],
+            Header = header,
             HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
+        label.Foreground = ThemeManager.Brush(active ? "RiffetFgBrush" : "RiffetFg3Brush");
+        AutomationProperties.SetName(expander, title);
         expander.Expanding += (_, _) =>
-            expander.Content ??= markdown ? ProseBlockRenderer.Render(details) : ProseBlockRenderer.PlainText(details);
+        {
+            expander.Content ??= buildDetails();
+            arrow.NameKey = "ChevronDown";
+        };
+        expander.Collapsed += (_, _) => arrow.NameKey = "ChevronRight";
         return expander;
     }
 

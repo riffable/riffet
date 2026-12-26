@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Diagnostics;
 using Microsoft.UI;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -17,7 +16,7 @@ using Windows.Storage;
 using Windows.Storage.Pickers;
 using Windows.Storage.Streams;
 using Windows.System;
-using Windows.UI.Core;
+using static Riffet.Features.Composer.ComposerInput;
 using WinRT.Interop;
 using TypeSize = Riffet.Theme.Generated.FontSize;
 
@@ -40,7 +39,6 @@ public sealed record ComposerSession(
 public sealed partial class ComposerView : UserControl
 {
     private const VirtualKey PeriodKey = (VirtualKey)0xBE;
-    private const VirtualKey ImeProcessKey = (VirtualKey)0xE5;
 
     // Matches DICTATION_BUDGET.maxDurationMs in packages/contracts/src/budgets.ts.
     private static readonly TimeSpan RecordingLimit = TimeSpan.FromMinutes(5);
@@ -54,8 +52,7 @@ public sealed partial class ComposerView : UserControl
     private bool _ownsRecording;
     private MenuFlyout? _openPicker;
     private bool _listening;
-    private bool _composing;
-    private bool _imeEnter;
+    private readonly ComposerInput _input;
     private bool _sending;
     private bool _configuring;
     private bool _pickingFiles;
@@ -65,14 +62,15 @@ public sealed partial class ComposerView : UserControl
     public ComposerView()
     {
         InitializeComponent();
+        ElevationHelper.Apply(Card);
         Card.Padding = new Thickness(Space.Sm);
         Card.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.FloatingRadius);
-        Body.Spacing = AttachmentChips.Spacing = LeftTools.Spacing = RightTools.Spacing = Space.Xs;
+        Body.Spacing = AttachmentChips.Spacing = Space.Xs;
         RecordingBar.ColumnSpacing = Space.Sm;
         Prompt.FontSize = TypeSize.Base;
         RecordingDuration.FontSize = TypeSize.Xs;
-        SendIcon.FontSize = TypeSize.Sm;
-        Prompt.AddHandler(KeyUpEvent, new KeyEventHandler(OnPromptKeyUp), handledEventsToo: true);
+        RiffetFont.Caption().ApplyTo(Status);
+        _input = new ComposerInput(Prompt, OnEnter, RefreshButtons);
 
         _recordingTimer = DispatcherQueue.CreateTimer();
         _recordingTimer.Interval = TimeSpan.FromSeconds(1);
@@ -98,6 +96,7 @@ public sealed partial class ComposerView : UserControl
         Unsubscribe();
         ChangeTarget(null);
         _model = model;
+        RefreshChoices();
         if (IsLoaded) Subscribe();
         RefreshButtons();
     }
@@ -110,6 +109,7 @@ public sealed partial class ComposerView : UserControl
         _openPicker?.Hide();
         _ = CancelRecordingAsync();
         _session = new();
+        RefreshChoices();
         _sending = _configuring = false;
         Prompt.Text = string.Empty;
         Status.Visibility = Visibility.Collapsed;
@@ -121,6 +121,7 @@ public sealed partial class ComposerView : UserControl
     internal void ApplySession(ComposerSession session)
     {
         _session = session;
+        RefreshChoices();
         RefreshButtons();
     }
 
@@ -157,77 +158,48 @@ public sealed partial class ComposerView : UserControl
         && model.Workbench.SelectedSessionId == target.SessionId;
     private bool CanUseHost => HasTarget && _model?.Workbench.IsConnected == true;
     private bool CanSend => CanUseHost && !IsWorking && !_sending && !_configuring
-        && !_ownsRecording && !_composing && !string.IsNullOrWhiteSpace(Prompt.Text)
+        && !_ownsRecording && !_input.IsComposing && !string.IsNullOrWhiteSpace(Prompt.Text)
         && (_attachments.Count == 0 || _session.Send is not null);
     private bool CanStop => CanUseHost && IsWorking && !_sending && _session.Stop is not null;
+
+    private bool HasTools => _session is { Tools.HasTools: true, SetTool: not null };
+
+    private void RefreshChoices()
+    {
+        ModelButton.Visibility = _session is { Model.Models.Count: > 0, SetModel: not null }
+            ? Visibility.Visible : Visibility.Collapsed;
+        ModelName.Text = _session.Model?.SelectedModel?.Label ?? "模型";
+        ApprovalButton.Visibility = _session is { ApprovalModes.Count: > 0, SetApproval: not null }
+            ? Visibility.Visible : Visibility.Collapsed;
+        ApprovalName.Text = _session.ApprovalModes?.FirstOrDefault(mode => mode.Id == _session.Approval)?.Label ?? "审批方式";
+        AutomationProperties.SetName(ApprovalButton, ApprovalName.Text);
+        AutomationProperties.SetName(ModelButton, ModelName.Text);
+        var addLabel = HasTools ? (_session.Send is null ? "工具" : "附件与工具") : "添加附件";
+        AutomationProperties.SetName(AttachButton, addLabel);
+        ToolTipService.SetToolTip(AttachButton, addLabel);
+    }
 
     private void RefreshButtons()
     {
         SendButton.IsEnabled = IsWorking ? CanStop : CanSend;
-        SendIcon.Glyph = IsWorking ? IconGlyphs.Stop : IconGlyphs.Send;
+        SendIcon.NameKey = IsWorking ? "Square" : "ArrowUp";
         AutomationProperties.SetName(SendButton, IsWorking ? "停止" : "发送");
         ToolTipService.SetToolTip(SendButton, IsWorking ? "停止 (Ctrl+.)" : "发送 (Enter)");
-        AttachButton.IsEnabled = CanUseHost && !_sending && !_pickingFiles && _session.Send is not null;
+        AttachButton.IsEnabled = CanUseHost && !_sending && !_pickingFiles && !_configuring
+            && (_session.Send is not null || HasTools);
         DictationButton.IsEnabled = CanUseHost && _session.Transcribe is not null && !_voiceBusy && !_sending;
-        ModelButton.IsEnabled = CanUseHost && !_configuring && !_sending
-            && (_session is { Model.Models.Count: > 0, SetModel: not null }
-                || _session is { ApprovalModes.Count: > 0, SetApproval: not null });
-        ModelButton.Content = _session.Model?.SelectedModel?.Label ?? "模型";
-        ToolsButton.IsEnabled = CanUseHost && !_configuring && !_sending
-            && _session is { Tools.HasTools: true, SetTool: not null };
+        ModelButton.IsEnabled = ApprovalButton.IsEnabled = CanUseHost && !_configuring && !_sending;
     }
 
-    private static bool KeyDownNow(VirtualKey key) =>
-        (InputKeyboardSource.GetKeyStateForCurrentThread(key) & CoreVirtualKeyStates.Down) != 0;
-
-    private void OnCompositionStarted(TextBox sender, TextCompositionStartedEventArgs e)
+    private async void OnEnter()
     {
-        _composing = true;
-        RefreshButtons();
-    }
-
-    private void OnCompositionEnded(TextBox sender, TextCompositionEndedEventArgs e)
-    {
-        // TSF can commit a candidate before the routed Enter reaches the XAML text box.
-        _imeEnter |= KeyDownNow(VirtualKey.Enter);
-        _composing = false;
-        RefreshButtons();
-    }
-
-    private void OnPromptLostFocus(object sender, RoutedEventArgs e)
-    {
-        _composing = _imeEnter = false;
-        RefreshButtons();
-    }
-
-    private void OnPromptKeyUp(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Key == VirtualKey.Enter || !KeyDownNow(VirtualKey.Enter)) _imeEnter = false;
-    }
-
-    private async void OnPromptPreviewKeyDown(object sender, KeyRoutedEventArgs e)
-    {
-        if (e.Handled || e.Key != VirtualKey.Enter || e.OriginalKey == ImeProcessKey) return;
-        if (_composing)
-        {
-            _imeEnter = true;
-            return;
-        }
-        if (_imeEnter)
-        {
-            e.Handled = true;
-            return;
-        }
-        if (KeyDownNow(VirtualKey.Shift) || KeyDownNow(VirtualKey.Control) || KeyDownNow(VirtualKey.Menu)) return;
-        e.Handled = true;
-        if (e.KeyStatus.WasKeyDown) return;
         if (_ownsRecording) await ToggleDictationAsync();
         else if (CanSend) await SubmitAsync(stop: false);
     }
 
     private async void OnComposerPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (_composing || e.Handled || e.OriginalKey == ImeProcessKey) return;
+        if (_input.IsComposing || e.Handled || e.OriginalKey == ImeProcessKey) return;
         if (e.Key == PeriodKey && KeyDownNow(VirtualKey.Control) && !KeyDownNow(VirtualKey.Shift)
             && !KeyDownNow(VirtualKey.Menu) && CanStop)
         {
@@ -289,9 +261,30 @@ public sealed partial class ComposerView : UserControl
         }
     }
 
+    private void OnAdd(object sender, RoutedEventArgs e)
+    {
+        if (_session is not { Tools: { HasTools: true } tools, SetTool: { } update })
+        {
+            OnAttach(sender, e);
+            return;
+        }
+        var revision = _revision;
+        var menu = ToolsPicker.Build(tools, (id, enabled) =>
+            _ = ApplyPickerAsync(revision, () => update(id, enabled)));
+        if (_session.Send is not null)
+        {
+            var attach = new MenuFlyoutItem { Text = "添加附件" };
+            attach.Click += OnAttach;
+            menu.Items.Insert(0, attach);
+            menu.Items.Insert(1, new MenuFlyoutSeparator());
+        }
+        ShowPicker(menu, AttachButton);
+    }
+
     private async void OnAttach(object sender, RoutedEventArgs e)
     {
-        if (!AttachButton.IsEnabled || XamlRoot?.ContentIslandEnvironment is not { } environment) return;
+        if (!AttachButton.IsEnabled || _session.Send is null
+            || XamlRoot?.ContentIslandEnvironment is not { } environment) return;
         var revision = _revision;
         _pickingFiles = true;
         RefreshButtons();
@@ -322,7 +315,7 @@ public sealed partial class ComposerView : UserControl
 
     private async void OnPaste(object sender, TextControlPasteEventArgs e)
     {
-        if (_composing || !CanUseHost || _sending || _session.Send is null) return;
+        if (_input.IsComposing || !CanUseHost || _sending || _session.Send is null) return;
         var revision = _revision;
         try
         {
@@ -352,7 +345,18 @@ public sealed partial class ComposerView : UserControl
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 MaxWidth = 144,
             };
-            var chip = new Button { Content = name };
+            RiffetFont.Caption().ApplyTo(name);
+            var chip = new Button
+            {
+                Content = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = Space.Sm,
+                    Children = { name, new RiffetIcon { NameKey = "X", Width = Space.Md, Height = Space.Md } },
+                },
+                Background = ThemeManager.Brush("RiffetBgMutedBrush"),
+                Style = (Style)Application.Current.Resources["RiffetChipButtonStyle"],
+            };
             AutomationProperties.SetName(chip, $"移除 {attachment.Name}");
             ToolTipService.SetToolTip(chip, $"移除 {attachment.Name}");
             chip.Click += (_, _) =>
@@ -369,28 +373,22 @@ public sealed partial class ComposerView : UserControl
     private void OnModel(object sender, RoutedEventArgs e)
     {
         var revision = _revision;
-        var flyout = _session is { Model: { } state, SetModel: { } update }
-            ? ModelPicker.Build(state, change => _ = ApplyPickerAsync(revision, () => update(change)))
-            : new MenuFlyout();
-        if (_session is { ApprovalModes.Count: > 0, SetApproval: { } setApproval } session)
-        {
-            var approvals = new MenuFlyoutSubItem { Text = "审批方式" };
-            foreach (var mode in session.ApprovalModes)
-            {
-                ModelPicker.AddChoice(approvals.Items, mode.Label, mode.Id == session.Approval,
-                    () => _ = ApplyPickerAsync(revision, () => setApproval(mode.Id)));
-            }
-            flyout.Items.Add(approvals);
-        }
-        if (flyout.Items.Count > 0) ShowPicker(flyout, ModelButton);
+        if (_session is not { Model: { } state, SetModel: { } update }) return;
+        ShowPicker(ModelPicker.Build(state, change =>
+            _ = ApplyPickerAsync(revision, () => update(change))), ModelButton);
     }
 
-    private void OnTools(object sender, RoutedEventArgs e)
+    private void OnApproval(object sender, RoutedEventArgs e)
     {
-        if (_session is not { Tools: { } state, SetTool: { } update }) return;
+        if (_session is not { ApprovalModes: { Count: > 0 } modes, SetApproval: { } setApproval }) return;
         var revision = _revision;
-        ShowPicker(ToolsPicker.Build(state, (id, enabled) =>
-            _ = ApplyPickerAsync(revision, () => update(id, enabled))), ToolsButton);
+        var flyout = new MenuFlyout();
+        foreach (var mode in modes)
+        {
+            ModelPicker.AddChoice(flyout.Items, mode.Label, mode.Id == _session.Approval,
+                () => _ = ApplyPickerAsync(revision, () => setApproval(mode.Id)));
+        }
+        ShowPicker(flyout, ApprovalButton);
     }
 
     private void ShowPicker(MenuFlyout flyout, Button anchor)

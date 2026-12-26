@@ -1,9 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Path2D } from '@napi-rs/canvas';
-import { toPath } from './svg-icon-path.js';
+import { lucideNodes, toPath } from './svg-icon-path.js';
 
 /**
  * Generates the Riffet pack as custom SF Symbol templates. Each image scales with the font,
@@ -18,7 +17,6 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const macos = resolve(root, 'apps/macos');
 const catalog = resolve(macos, 'Riffet/Resources/Icons.xcassets');
 const swiftOut = resolve(macos, 'Riffet/Theme/IconSymbols.generated.swift');
-const require = createRequire(resolve(root, 'package.json'));
 
 // ---------------------------------------------------------------------------------------------
 // Vocabulary
@@ -169,19 +167,6 @@ interface Glyph { w: number; h: number; parts: Part[] }
  * box (BOX: a 12.7pt font), between the sidebar's 12pt and the toolbar's 13pt: 1.25 × 24 / 16.
  */
 const WEB_STROKE = 1.875;
-
-/** lucide-react's own element list for a glyph, as the Android generator reads it. */
-function lucideNodes(name: string): [string, Record<string, string | number>][] {
-  const lucideRoot = dirname(require.resolve('lucide-react/package.json'));
-  const file = resolve(lucideRoot, 'dist/esm/icons', name + '.js');
-  if (!existsSync(file)) throw new Error('lucide-react has no glyph "' + name + '"');
-  const source = readFileSync(file, 'utf8');
-  const alias = /export \{ default \} from '\.\/([\w-]+)\.js'/.exec(source);
-  if (alias) return lucideNodes(alias[1]!);
-  const match = source.match(/const __iconNode = (\[[\s\S]*?\]);\s*\nconst /);
-  if (!match) throw new Error('Cannot find __iconNode in ' + file);
-  return Function('return ' + match[1])() as [string, Record<string, string | number>][];
-}
 
 function lucideGlyph(spec: Lucide): Glyph {
   const { n, fill = false, solid = false } = typeof spec === 'string' ? { n: spec } : spec;

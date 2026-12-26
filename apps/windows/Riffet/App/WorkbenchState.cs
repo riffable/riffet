@@ -15,13 +15,6 @@ public enum InspectorTab
     Plugins,
 }
 
-public enum ServerScopeKind
-{
-    LocalRelated,
-    AllServers,
-    SingleServer,
-}
-
 /// <summary>
 /// Observable workbench view state synchronized from <see cref="WinHostClient"/> events.
 /// Strictly UI-facing projection; protocol rules stay in Kotlin (<c>:client</c>).
@@ -117,13 +110,6 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         set { _isTerminalOpen = value; OnPropertyChanged(); }
     }
 
-    private ServerScopeKind _serverScope = ServerScopeKind.LocalRelated;
-    public ServerScopeKind ServerScope
-    {
-        get => _serverScope;
-        set { _serverScope = value; OnPropertyChanged(); }
-    }
-
     private string _sidebarSearchQuery = string.Empty;
     public string SidebarSearchQuery
     {
@@ -138,6 +124,8 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         set { _lastErrorBanner = value; OnPropertyChanged(); }
     }
 
+    // Explicit navigation may target the already selected session behind a narrow inspector.
+    internal event Action? DetailRequested;
     public event Action<TerminalOutputEvent>? TerminalOutput;
     public event Action<SessionCoreEventDto>? SessionCoreUpdated;
     public event Action<string>? TimelineUpdated;
@@ -177,6 +165,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
             return;
         }
         ShowSession(sessionId);
+        DetailRequested?.Invoke();
     }
 
     private void ShowSession(string sessionId)
@@ -188,6 +177,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     public void OpenNewSessionHome()
     {
         SelectedSessionId = null;
+        DetailRequested?.Invoke();
     }
 
     public void SendMessage(string text, bool interrupt = false)

@@ -22,7 +22,7 @@ public sealed partial class ServerConnectionView : UserControl
             if (_model is not null) _model.PropertyChanged -= OnModelChanged;
             PairingCode.Password = string.Empty;
             ServerAddress.Text = string.Empty;
-            ConnectionError.IsOpen = false;
+            ConnectionError.Visibility = Visibility.Collapsed;
         };
     }
 
@@ -41,7 +41,6 @@ public sealed partial class ServerConnectionView : UserControl
     {
         var view = new ServerConnectionView();
         view.Bind(model, remoteOnly: true);
-        view.RemoteServerForm.IsExpanded = true;
         var dialog = new ContentDialog
         {
             XamlRoot = root,
@@ -134,8 +133,8 @@ public sealed partial class ServerConnectionView : UserControl
     {
         if (_model is not { } model || _busy) return;
         _busy = true;
-        LocalServerButton.IsEnabled = RemoteServerForm.IsEnabled = false;
-        ConnectionError.IsOpen = false;
+        LocalServerButton.IsEnabled = ServerAddress.IsEnabled = PairingCode.IsEnabled = PairButton.IsEnabled = false;
+        ConnectionError.Visibility = Visibility.Collapsed;
         ConnectionProgress.Visibility = Visibility.Visible;
         ConnectionProgress.IsActive = true;
         string? error;
@@ -150,7 +149,7 @@ public sealed partial class ServerConnectionView : UserControl
         finally
         {
             _busy = false;
-            LocalServerButton.IsEnabled = RemoteServerForm.IsEnabled = true;
+            LocalServerButton.IsEnabled = ServerAddress.IsEnabled = PairingCode.IsEnabled = PairButton.IsEnabled = true;
             ConnectionProgress.IsActive = false;
             ConnectionProgress.Visibility = Visibility.Collapsed;
         }
@@ -166,7 +165,7 @@ public sealed partial class ServerConnectionView : UserControl
         else
         {
             ConnectionError.Message = error;
-            ConnectionError.IsOpen = true;
+            ConnectionError.Visibility = Visibility.Visible;
         }
     }
 }

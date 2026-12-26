@@ -2,29 +2,32 @@
     x:Class="Riffet.Features.Onboarding.OnboardingView"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Riffet.Theme.Controls"
     xmlns:home="using:Riffet.Features.Home"
     xmlns:tokens="using:Riffet.Theme.Generated">
 
     <ScrollViewer Background="{ThemeResource RiffetBgBrush}"
                   VerticalScrollBarVisibility="Auto" TabFocusNavigation="Cycle">
         <Grid Padding="{x:Bind PagePadding}">
-            <StackPanel MaxWidth="{x:Bind PageWidth}" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <StackPanel MaxWidth="{x:Bind PageWidth}" HorizontalAlignment="Stretch" VerticalAlignment="Center"
                         Spacing="{x:Bind tokens:Space.Lg}">
+                <ContentControl Template="{StaticResource RiffetBrandMark}" Width="{x:Bind MarkSize}" Height="{x:Bind MarkSize}"
+                                HorizontalAlignment="Center" IsTabStop="False" AutomationProperties.AccessibilityView="Raw" />
                 <StackPanel x:Name="ServerStep" Spacing="{x:Bind tokens:Space.Md}">
-                    <TextBlock Text="连接服务器" FontSize="{x:Bind tokens:FontSize.Xxl}" FontWeight="SemiBold" />
+                    <TextBlock Text="连接服务器" FontSize="{x:Bind tokens:FontSize.Xxl}" TextAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource RiffetFgBrush}" />
                     <home:ServerConnectionView x:Name="ServerConnection" />
                     <TextBlock x:Name="ConnectedServer" Visibility="Collapsed" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <StackPanel x:Name="PreferencesStep" Visibility="Collapsed" Spacing="{x:Bind tokens:Space.Sm}">
-                    <TextBlock Text="本机偏好" FontSize="{x:Bind tokens:FontSize.Xxl}" FontWeight="SemiBold" />
-                    <ToggleSwitch x:Name="Notifications" Header="通知" />
-                    <ToggleSwitch x:Name="LaunchAtLogin" Header="登录时启动" />
+                    <TextBlock Text="本机偏好" FontSize="{x:Bind tokens:FontSize.Xxl}" TextAlignment="Center" FontWeight="SemiBold" Foreground="{ThemeResource RiffetFgBrush}" />
+                    <controls:RiffetSwitch x:Name="Notifications" Header="通知" />
+                    <controls:RiffetSwitch x:Name="LaunchAtLogin" Header="登录时启动" />
                 </StackPanel>
 
                 <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}">
-                    <Button Content="跳过" Click="OnSkip" />
-                    <Button x:Name="NextButton" Content="下一步" Style="{StaticResource RiffetPrimaryButtonStyle}" IsEnabled="False" Click="OnNext" />
+                    <Button Style="{StaticResource RiffetButtonBaseStyle}" Content="跳过" Click="OnSkip" />
+                    <Button x:Name="NextButton" Content="下一步" Style="{StaticResource RiffetPrimaryButtonStyle}" Visibility="Collapsed" Click="OnNext" />
                 </StackPanel>
             </StackPanel>
         </Grid>

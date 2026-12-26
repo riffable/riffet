@@ -13,8 +13,8 @@ upstream notice next to the code.
 - JetBrains Mono (https://github.com/JetBrains/JetBrainsMono), SIL Open Font License 1.1:
   the Android terminal font in apps/mobile/shared/src/androidMain/res/font (license in
   res/raw/jetbrains_mono_ofl.txt).
-- Lucide (https://lucide.dev), ISC License: the icon paths in apps/mobile/shared,
-  generated from lucide-react (see its NOTICE).
+- Lucide (https://lucide.dev), ISC License: the icon paths in apps/mobile/shared and
+  apps/windows, generated from lucide-react (see LucideIcons.generated.kt and IconPaths.g.cs).
 - Mika (https://github.com/wangzan101/Mika), Apache License 2.0, Copyright 2026 wangzan101:
   the irreversible-action word lists in apps/mobile/client/.../shared/DeviceSafety.kt, the
   observation format in DeviceScreen.kt, and the accessibility service configuration and

@@ -3,6 +3,8 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Riffet.Shell;
+using Riffet.Theme;
+using Riffet.Theme.Generated;
 using Riffet.Core.Bridge;
 
 namespace Riffet.Features.Terminal;
@@ -32,9 +34,22 @@ public sealed partial class TerminalDockView : UserControl
     private bool _creating;
     private sealed record CreatedTerminal(string Id, string? Title);
 
+    public Thickness PanelPadding => new(Space.Sm);
+
     public TerminalDockView()
     {
         InitializeComponent();
+        // Keep native tab focus, overflow and close affordances while following the active palette.
+        var strip = Tabs.Resources;
+        strip["TabViewItemHeaderFontSize"] = InterfaceStyles.Riffet.SidebarTextSize;
+        strip["TabViewItemHeaderForeground"] = strip["TabViewButtonForeground"] =
+            strip["TabViewItemHeaderCloseButtonForeground"] = ThemeManager.Brush("RiffetFg2Brush");
+        strip["TabViewItemHeaderForegroundSelected"] = ThemeManager.Brush("RiffetFgBrush");
+        strip["TabViewItemHeaderBackgroundPointerOver"] = strip["TabViewButtonBackgroundPointerOver"] =
+            ThemeManager.Brush("RiffetBgHoverBrush");
+        strip["TabViewItemHeaderBackgroundPressed"] = strip["TabViewItemHeaderBackgroundSelected"] =
+            ThemeManager.Brush("RiffetBgActiveBrush");
+        strip["TabViewBorderBrush"] = strip["TabViewSelectedItemBorderBrush"] = ThemeManager.Brush("RiffetLineBrush");
         Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) => Unsubscribe();
         UpdateActions();
@@ -92,8 +107,14 @@ public sealed partial class TerminalDockView : UserControl
 
     private async void NewTab(TabView sender, object args)
     {
+        if (_model?.Workbench.SelectedProject is { } project) await CreateTabAsync(project);
+    }
+
+    internal async Task CreateTabAsync(ProjectSummaryDto project)
+    {
         if (_creating || _model is not { ActiveServer: { } server } model || !model.Workbench.IsConnected
-            || model.Workbench.SelectedProject is not { } project) return;
+            || !model.Workbench.Projects.Contains(project)) return;
+        if (!model.Workbench.IsTerminalOpen) model.Workbench.IsTerminalOpen = true;
         var epoch = _serverEpoch;
         _creating = true;
         UpdateActions();
@@ -120,7 +141,12 @@ public sealed partial class TerminalDockView : UserControl
         if (_model?.ActiveServer is null || string.IsNullOrWhiteSpace(terminalId)) return;
         if (!_tabs.TryGetValue(terminalId, out var tab))
         {
-            var item = new TabViewItem { Header = title ?? terminalId, IsClosable = true };
+            var item = new TabViewItem
+            {
+                Header = title ?? terminalId,
+                HeaderTemplate = (DataTemplate)Resources["TerminalHeader"],
+                IsClosable = true,
+            };
             tab = new TerminalTab(terminalId, item);
             item.Tag = tab;
             _tabs.Add(terminalId, tab);

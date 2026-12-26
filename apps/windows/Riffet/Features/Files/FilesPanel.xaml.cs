@@ -2,6 +2,8 @@ using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Riffet.Shell;
+using Riffet.Theme;
+using Riffet.Theme.Generated;
 using Riffet.Core.State;
 
 namespace Riffet.Features.Files;
@@ -23,9 +25,25 @@ public sealed partial class FilesPanel : UserControl
     private CancellationTokenSource? _read;
     private bool _active;
 
+    public Thickness PanelPadding => new(Space.Sm);
+
     public FilesPanel()
     {
         InitializeComponent();
+        // Retain TreeView's expand/collapse, selection and keyboard automation.
+        var tree = DirectoryTree.Resources;
+        tree["TreeViewItemMinHeight"] = InterfaceStyles.Riffet.SidebarRow;
+        tree["TreeViewItemPresenterMargin"] = new Thickness(0);
+        tree["ControlCornerRadius"] = new CornerRadius(InterfaceStyles.Riffet.ControlRadius);
+        tree["TreeViewItemForeground"] = ThemeManager.Brush("RiffetFg2Brush");
+        tree["TreeViewItemForegroundSelected"] = ThemeManager.Brush("RiffetFgBrush");
+        tree["TreeViewItemBackgroundPointerOver"] = ThemeManager.Brush("RiffetBgHoverBrush");
+        tree["TreeViewItemBackgroundPressed"] = tree["TreeViewItemBackgroundSelected"] =
+            tree["TreeViewItemBackgroundSelectedPointerOver"] = tree["TreeViewItemBackgroundSelectedPressed"] =
+            ThemeManager.Brush("RiffetBgActiveBrush");
+        tree["TreeViewItemSelectionIndicatorForeground"] = tree["TreeViewItemSelectionIndicatorForegroundPointerOver"] =
+            tree["TreeViewItemSelectionIndicatorForegroundPressed"] = ThemeManager.Brush("RiffetPrimaryBrush");
+
         Unloaded += (_, _) => ClosePreview();
         Loaded += (_, _) =>
         {
