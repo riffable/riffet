@@ -373,7 +373,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const { drawer, openDrawer, closeDrawer, showOnDelivery } = useTerminalDrawer({ runs: native.runs, unknownAttention, supportsTerminal, interrupting, recognizedId: recognizedInteraction ? interaction?.id : undefined });
 
   const timeline = native.timeline;
-  const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline, workingMetrics } = useSessionTranscript(native, { working, busy, compacting, root, goal: session.goal, activeSince: session.activeSince });
+  const { queuedRuns, todoEntries, goal, subagentBriefs, visibleTimeline, visibleTurns, showWorking, sendingTurn, resumingTurn, workingSince, workingInTimeline, workingMetrics } = useSessionTranscript(native, { working, busy, compacting, goal: session.goal, activeSince: session.activeSince });
   const roomEnabled = session.origin?.kind !== 'room' && session.origin?.kind !== 'call' && session.origin?.kind !== 'council';
   const room = useSessionRoom(session.id, roomEnabled);
   const mergedTimeline = useMemo(() => mergeRoomTurnsIntoTimeline(visibleTimeline, room.turns), [visibleTimeline, room.turns]);

@@ -15,6 +15,7 @@ Web 会话页的核心约束是：长会话窗口截断不丢上下文状态、�
 
 ### 1.2 热会话驻留池与 HTTP/1.1 并发护栏（`SessionRuntimePool` + `WarmSessionView`）
 
+- 在 IndexedDB 首次读取结束前切回会话，`SessionSync` 复用这次读取并保留一个连接名额。读到游标后直接续传，超过原有读取时限就请求快照。
 - `apps/web/src/sync/pool.ts#SessionRuntimePool`（浏览器单例位于 `apps/web/src/sync/browser.ts#browserRuntimePool`）在会话切换时保留最近访问的 `SessionSync` 实例及其完整内存窗口与 `seq` 游标。
 - 非活跃会话在 `idleSuspendMs` 内保持 SSE 连接以支持零延迟切回，但总活跃流数量受 `maxLiveStreams` 严格限制，防止在 HTTP/1.1 下挤占浏览器同源 6 连接上限；超限时调用 `SessionSync.suspend()` 仅关流、不丢窗口，再次进入时由 `SessionSync.resume()` 走增量续传。
 - `apps/web/src/app/session/sessionViewCache.ts#WarmSessionView` 与运行时池按同容量配对，跨切换保留 `subagents`、`jobs`、`linkedActivities`、`summaryBriefs`、实测虚拟行高 `heights` 与披露选择 `remembered`，使热切首帧直接以实测几何与已知展开状态渲染。
@@ -26,6 +27,8 @@ Web 会话页的核心约束是：长会话窗口截断不丢上下文状态、�
 
 ### 1.4 零抖动流式热路径
 
+- `useSessionSync` 只在大纲、用户行或关联运行变化时重建回合导航。旧消息缺少回合键时保留完整时间线，供 `timelineTurnKeys` 推断归属。
+- `useTimelineDigest` 只从工具事件读取调用 ID、描述和提示词，按事件对象复用摘要。切回会话仍可复用同一事件的摘要，事件回收后释放。
 - **窗口原地更新与零分配计量**：`apps/web/src/sync/window.ts#LaneWindow` 在同位增量更新（`pos` 与 pending 归属不变）时执行原地替换，并用无分配的 `estimateJsonBytes` 计算 UTF-8 JSON 字节数，避免每帧 `JSON.stringify` 与 `TextEncoder` 分配。
 - **Prose 前缀块复用与流式节流**：`packages/timeline/src/prose/wire.ts#decodeProseDocument` 按 `settledPrefixBlocks` 复用上一帧已落定的 `DisplayBlock` 引用；`apps/web/src/app/session/Markdown.tsx` 的 `useLiveText` 在流式末块超过 2000 字符后按文本长度在 100ms–1000ms 间自适应节流重解析，且在读者选中文本时冻结子树替换。
 - **内容感知行高估算**：`apps/web/src/app/session/virtualRows.ts#estimateRowHeight` 按行类型与有界扫描估算未测高行的初始像素高度，减小虚拟列表滚动与回合跳转时的偏移跳变。

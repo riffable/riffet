@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
+- Long web conversations do less work when opening tool-heavy histories and updating the turn list while a reply streams.
 - Checkboxes and list rows now keep their larger tap areas on phones that also support hover.
 - On touchscreens, segmented controls in the workbench and plugin pages look more compact and keep the same tap area.
 - On Windows, open a conversation in its own window, send and save attachments, answer requests, edit files, review Git history and use the terminal. Pairing again requires you to re-enable device control.
@@ -28,6 +29,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- Quickly switching back to a web conversation now resumes from the saved position without opening a second stream.
 - Task verification now reports an unclear verdict when the reviewer misses a pinned file version or the delivery is incomplete. Mentioning a passing test alone no longer marks a task as verified.
 - In long streaming Web replies, the renderer reuses paragraphs that have already settled when new text arrives.
 - An Agent review that controls a workflow branch or a retry can only pass after the reviewer has read each complete, current worktree delivery.

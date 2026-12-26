@@ -73,16 +73,21 @@ export function toolKind(event: WorkbenchEvent): string {
   return toolDataKind(event.data);
 }
 
+export function toolCallInput(event: WorkbenchEvent) {
+  const { toolCallId, rawInput, input } = event.data;
+  return { id: str(toolCallId) ?? String(event.sequence), rawInput: rawInput ?? input };
+}
+
 export function toolView(event: WorkbenchEvent, root?: string): ToolView {
   const data = event.data;
-  const rawInput = data.rawInput ?? data.input;
+  const { id, rawInput } = toolCallInput(event);
   const { title, command } = toolTitleOf(data, i18n._(msg`工具调用`), root);
   const kind = toolKind(event);
   const rawStatus = str(data.status) ?? str(data.state) ?? 'completed';
   // POSIX grep/rg exit code 1 means "no lines matched", not an execution error.
   const status = rawStatus === 'failed' && kind === 'search' && data.exitCode === 1 ? 'completed' : rawStatus;
   return {
-    id: str(data.toolCallId) ?? String(event.sequence),
+    id,
     title,
     kind,
     status,

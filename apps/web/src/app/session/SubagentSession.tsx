@@ -120,7 +120,7 @@ export function SubagentSession({ stack, presentation, aside, projectId, outputs
     [lanes, transcript, call?.prompt, sessionId, target.toolCallId]);
   const timeline = useMemo(() => transcript?.timeline ?? buildTimeline(projectEvents(events), []), [transcript?.timeline, events]);
   // Read the way the conversation's timeline is: its todo list, its calls' titles and the calls it made.
-  const digest = useTimelineDigest(timeline, events.length, root);
+  const digest = useTimelineDigest(timeline, events.length);
   // The plan moves into the column as the conversation's does; with no column (and no composer dock) it stays in the transcript.
   const visibleTimeline = useMemo(() => (aside && digest.todos ? timeline.filter((item) => item.kind !== 'plan') : timeline), [aside, digest.todos, timeline]);
   const [outlineSlot, setOutlineSlot] = useState<HTMLDivElement | null>(null);

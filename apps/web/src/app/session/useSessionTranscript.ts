@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo } from 'react';
 import type { Run, RunMetrics, SessionGoal } from '@contracts';
 import type { TimelineItem } from './model';
 import { todoPlanForDock } from './ComposerDock';
@@ -7,7 +7,7 @@ import { isInFlight, isSteerRun, runInput, runStatusIn } from '../../../../../pa
 import { showsRunningCompaction } from './Activities';
 import { sameMap, sameSet, useStable } from './stable';
 import type { SubagentBrief } from './SessionWorkActions';
-import { toolView } from './toolView';
+import { toolCallInput } from './toolView';
 import { isRecord, str } from '@/lib/utils';
 import { activeTurnEnd, activeTurnState, runIdFromTurnKey, type ActiveTurnState } from './timelineTurns';
 import { analyzeTranscriptTimeline, openingNativeMetrics } from './transcriptRows';
@@ -22,7 +22,20 @@ const sameGoal = (a: SessionGoal | undefined, b: SessionGoal | undefined) => a =
 const sameBriefs = (a: ReadonlyMap<string, SubagentBrief>, b: ReadonlyMap<string, SubagentBrief>) => sameMap(a, b, (x, y) => x.title === y.title && x.detail === y.detail);
 
 /** One tool call's parse, kept per event: a row's event is replaced whenever the row changes. */
-interface ToolDigest { id: string | undefined; brief: readonly [string, SubagentBrief] | null }
+interface ToolDigest { id: string; brief: SubagentBrief | undefined }
+const toolDigests = new WeakMap<TimelineItem['event'], ToolDigest>();
+
+function digestOf(event: TimelineItem['event']): ToolDigest {
+  const held = toolDigests.get(event);
+  if (held) return held;
+  const { id, rawInput } = toolCallInput(event);
+  const input = isRecord(rawInput) ? rawInput : undefined;
+  const title = str(input?.description)?.trim();
+  const detail = title && str(input?.prompt)?.trim();
+  const digest = { id, brief: title ? { title, ...(detail ? { detail } : {}) } : undefined };
+  toolDigests.set(event, digest);
+  return digest;
+}
 
 /**
  * Everything the composer dock and the side column read off the timeline, in one walk: the
@@ -32,7 +45,7 @@ interface ToolDigest { id: string | undefined; brief: readonly [string, Subagent
  * The todo list is the newest plan; once it is finished and a later turn has started it has done
  * its job — the DeepSeek Harness behaviour is to drop the list at turn start.
  */
-function digestTimeline(timeline: readonly TimelineItem[], digestOf: (event: TimelineItem['event']) => ToolDigest) {
+function digestTimeline(timeline: readonly TimelineItem[]) {
   let planIndex = -1;
   let lastUserIndex = -1;
   const briefs = new Map<string, SubagentBrief>();
@@ -44,7 +57,7 @@ function digestTimeline(timeline: readonly TimelineItem[], digestOf: (event: Tim
     if (item.kind !== 'tool') continue;
     const { id, brief } = digestOf(item.event);
     if (id) calls.add(id);
-    if (brief) briefs.set(brief[0], brief[1]);
+    if (brief) briefs.set(id, brief);
   }
   const plan = planIndex < 0 ? undefined : timeline[planIndex] as Extract<TimelineItem, { kind: 'plan' }>;
   return {
@@ -59,24 +72,8 @@ function digestTimeline(timeline: readonly TimelineItem[], digestOf: (event: Tim
  * timeline. A session and a subagent's transcript both go through here, so the side column follows
  * one set of rules for either.
  */
-export function useTimelineDigest(timeline: readonly TimelineItem[], timelineVersion: number, root: string | undefined) {
-  const toolDigests = useRef<{ root?: string; byEvent: WeakMap<object, ToolDigest> }>({ byEvent: new WeakMap() });
-  const digest = useMemo(() => {
-    if (toolDigests.current.root !== root) toolDigests.current = { root, byEvent: new WeakMap() };
-    const cache = toolDigests.current.byEvent;
-    return digestTimeline(timeline, (event) => {
-      let entry = cache.get(event);
-      if (!entry) {
-        const view = toolView(event, root);
-        const input = isRecord(view.rawInput) ? view.rawInput : undefined;
-        const title = str(input?.description)?.trim();
-        const detail = str(input?.prompt)?.trim();
-        entry = { id: view.id, brief: title ? [view.id, { title, ...(detail ? { detail } : {}) }] : null };
-        cache.set(event, entry);
-      }
-      return entry;
-    });
-  }, [timeline, timelineVersion, root]);
+export function useTimelineDigest(timeline: readonly TimelineItem[], timelineVersion: number) {
+  const digest = useMemo(() => digestTimeline(timeline), [timeline, timelineVersion]);
   return {
     todos: digest.todos,
     briefs: useStable(digest.briefs, sameBriefs),
@@ -90,7 +87,7 @@ export function useTimelineDigest(timeline: readonly TimelineItem[], timelineVer
  * The session page and the transcript replay (`replay/`) both read it here, so the replay measures
  * the same transcript the reader gets.
  */
-export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, { working, busy, compacting, root, goal: sessionGoal, activeSince }: { working: boolean; busy: boolean; compacting: boolean; root?: string; goal?: SessionGoal; activeSince?: string }) {
+export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, { working, busy, compacting, goal: sessionGoal, activeSince }: { working: boolean; busy: boolean; compacting: boolean; goal?: SessionGoal; activeSince?: string }) {
   const timeline = native.timeline;
   // `NativeTimelineModel` patches job rows in place, so the version counters below are what signal
   // a change to these derived snapshots. Each snapshot that has an identity of its own is held
@@ -118,7 +115,7 @@ export function useSessionTranscript(native: ReturnType<typeof useSessionSync>, 
    * title, so children are named by what they are doing instead of by their type name). The list and
    * the briefs come from one walk of the timeline; each is held stable while its contents are.
    */
-  const digest = useTimelineDigest(timeline, timelineVersion, root);
+  const digest = useTimelineDigest(timeline, timelineVersion);
   const todoEntries = digest.todos;
   /** The server keeps the goal on the session; held stable so a session frame that did not change it re-renders nothing. */
   const goal = useStable(sessionGoal, sameGoal);

@@ -16,6 +16,7 @@ import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCo
 import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
 import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, recordRunMetrics, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
 import { createWarmSessionView, dropWarmSessionView, getWarmSessionView, resetWarmSessionView, writeLaneToolSummaries, writeToolSummaries } from './sessionViewCache';
+import { useStable } from './stable';
 import type { SubagentBrief } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
 import { TurnCompletionNotifications } from './turnCompletionNotifications';
@@ -125,7 +126,7 @@ function statusWith(status: NativeStatus, interaction: NativeInteraction | null)
 }
 
 const liveTasks = (activities: readonly NativeActivity[]) => activities.filter((activity) => activity.kind === 'background_task' && (activity.status === 'running' || activity.status === 'stopping'));
-const sameActivities = (a: readonly NativeActivity[], b: readonly NativeActivity[]) => a.length === b.length && a.every((activity, index) => activity === b[index]);
+const sameItems = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
 function historyLoad(state: SessionSyncState): HistoryLoad {
   if (state.connection === 'outdated') return { state: 'error', message: t`服务器版本过旧` };
@@ -457,7 +458,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         const activities = liveTasks(current.activities);
         return {
           rows: sync.rows(), resetVersion: current.resetVersion, hasBefore: current.hasBefore, hasAfter: current.hasAfter, loadingAfter: current.loadingAfter,
-          activities: sameActivities(activities, previous.activities) ? previous.activities : activities,
+          activities: sameItems(activities, previous.activities) ? previous.activities : activities,
           linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot,
           outline: current.outline, outputs: current.outputs, ...(current.generation ? { generation: current.generation } : {}),
           resumable: sync.main.resumable,
@@ -630,14 +631,21 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     }
     return next;
   }, [rows, runs, session.id]);
+  // An assistant delta leaves both prompt lists intact. Keep queued rows in the outline lookup
+  // even when hidden in the transcript. Legacy items without turn keys need their full context.
+  const promptRows = useStable(useMemo(() => rows.filter((row) => row.kind === 'user'), [rows]), sameItems);
+  const prompts = useStable(useMemo(() => {
+    const users = timeline.filter((item) => item.kind === 'user');
+    return users.some((item) => !item.turn) ? timeline : users;
+  }, [timeline]), sameItems);
   useMemo(() => {
     const held = derived.current;
-    const turns = turnList(synced.outline.turns, rows, turnsOf(timeline));
+    const turns = turnList(synced.outline.turns, promptRows, turnsOf(prompts));
     if (turns.length !== held.turns.length || turns.some((turn, index) => { const prior = held.turns[index]!; return turn.key !== prior.key || turn.text !== prior.text || turn.at !== prior.at || turn.refs?.join() !== prior.refs?.join(); })) {
       held.turns = turns;
       held.turnsVersion += 1;
     }
-  }, [synced.outline, rows, timeline]);
+  }, [synced.outline.turns, promptRows, prompts]);
 
   // The hello carries the newest turns; the rail and outline list them all.
   const { outline, generation } = synced;
