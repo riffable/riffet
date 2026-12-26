@@ -3,10 +3,14 @@ using System.Diagnostics;
 using System.Text;
 using Riffet.Core.Bridge;
 using Riffet.Core.Server;
+using Riffet.Core.State;
 
 namespace Riffet.Server;
 
-public sealed record WslProbeResult(WslServerPresence Presence, string? Distro = null, WslDaemonInfo? Daemon = null);
+public sealed record WslProbeResult(WslServerPresence Presence, string? Distro = null, WslDaemonInfo? Daemon = null)
+{
+    public IReadOnlyList<string> Distributions { get; init; } = [];
+}
 
 public sealed class WslServerHost
 {
@@ -20,19 +24,29 @@ public sealed class WslServerHost
     {
         var list = await RunAsync(["-l", "-q"], CommandTimeout, ct).ConfigureAwait(false);
         if (!list.Ok) return new(WslServerPresence.NoWsl);
-        var distros = list.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var distros = list.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(IsPathSegment).ToArray();
         if (distros.Length == 0) return new(WslServerPresence.NoWsl);
 
         var distro = distros.FirstOrDefault(d => d.Equals(preferredDistro, StringComparison.OrdinalIgnoreCase));
+        // Never run lifecycle actions against a different distro if a saved one disappeared.
+        if (distro is null && !string.IsNullOrWhiteSpace(preferredDistro))
+            return new(WslServerPresence.NoWsl) { Distributions = distros };
         if (distro is null)
         {
             var selected = await RunAsync(["--exec", "printenv", "WSL_DISTRO_NAME"], CommandTimeout, ct).ConfigureAwait(false);
             distro = distros.FirstOrDefault(d => selected.Ok && d == selected.Output.Trim()) ?? distros[0];
         }
 
+        var result = await ProbeDistroAsync(distro, ct).ConfigureAwait(false);
+        return result with { Distributions = distros };
+    }
+
+    private static async Task<WslProbeResult> ProbeDistroAsync(string distro, CancellationToken ct)
+    {
         var kernel = await RunAsync(["-d", distro, "--", "uname", "-r"], CommandTimeout, ct).ConfigureAwait(false);
         if (!kernel.Ok || kernel.Output.Trim().EndsWith("-Microsoft", StringComparison.Ordinal))
-            return new(WslServerPresence.NoWsl);
+            return new(WslServerPresence.NoWsl, distro);
 
         var user = await RunAsync(["-d", distro, "--", "id", "-un"], CommandTimeout, ct).ConfigureAwait(false);
         var linuxUser = user.Output.Trim();
@@ -58,8 +72,9 @@ public sealed class WslServerHost
             distro, daemon);
     }
 
-    public async Task<bool> EnsureAutoPairedAsync(WslDaemonInfo daemon, string deviceName, CancellationToken ct = default) =>
-        await _pairing.EnsureAsync(daemon, deviceName, ct).ConfigureAwait(false);
+    internal Task<LocalPairingResult> EnsureAutoPairedAsync(WslDaemonInfo daemon, string deviceName,
+        SavedServerEntry? saved, Func<bool> current, bool userInitiated, CancellationToken ct = default) =>
+        _pairing.EnsureAsync(daemon, deviceName, saved, current, userInitiated, ct);
 
     public async Task<bool> StartServerAsync(string distro, CancellationToken ct = default) =>
         (await RunLifecycleAsync(distro, "exec riffet start", CommandTimeout, ct).ConfigureAwait(false)).Ok;

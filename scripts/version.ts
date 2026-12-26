@@ -3,14 +3,15 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * One version for the server, Web, macOS, iPhone and Android, kept in the root package.json:
+ * One version for the server, Web and native clients, kept in the root package.json:
  * `version` (MAJOR.MINOR.PATCH, or MAJOR.MINOR.PATCH-beta.N for the beta channel) and `buildNumber`
  * (yyMMddNN, shared by Android `versionCode` and Apple `CFBundleVersion`, which both refuse to install
  * over a larger value; Sparkle and TestFlight order builds by it too, across channels).
  *
- * The Android build reads package.json itself. XcodeGen cannot, so the two project.yml files carry
- * a copy that this script rewrites, and `--check` lets CI fail when they drift. Apple's
- * `MARKETING_VERSION` takes three integers only, so a beta's copy is its MAJOR.MINOR.PATCH.
+ * The Android build reads package.json itself. The XcodeGen and Windows files carry copies
+ * that this script rewrites and `--check` verifies. MSBuild's Version retains the beta suffix.
+ * Apple's MARKETING_VERSION uses MAJOR.MINOR.PATCH and the Windows manifest uses
+ * MAJOR.MINOR.PATCH.0, since both fields require integers.
  *
  *   pnpm version:bump                 next build number, same version
  *   pnpm version:bump 0.8.0           new version and next build number
@@ -21,16 +22,20 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packagePath = resolve(root, 'package.json');
+const windowsProps = resolve(root, 'apps/windows/Directory.Build.props');
+const windowsManifest = resolve(root, 'apps/windows/Riffet/app.manifest');
 const appleProjects = ['apps/macos/project.yml', 'apps/mobile/iosApp/project.yml'].map((path) => resolve(root, path));
 
 // `$` alone also matches before a final line break, which is not part of a version.
 const RELEASE_VERSION = /^((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))(?:-beta\.([1-9]\d*))?$(?!\s)/;
-/** The MAJOR.MINOR.PATCH part, which is what Apple's MARKETING_VERSION accepts. */
+/** The numeric release version for the Apple settings and Windows manifest. */
 const marketingVersion = (version: string): string => RELEASE_VERSION.exec(version)![1];
 const VERSION_LINE = /("version":\s*")([^"]+)(")/;
 const BUILD_LINE = /("buildNumber":\s*)(\d+)/;
 const MARKETING_LINE = /^(\s*MARKETING_VERSION:\s*).*$/m;
 const BUILD_SETTING_LINE = /^(\s*CURRENT_PROJECT_VERSION:\s*).*$/m;
+const MSBUILD_VERSION = /(<Version>)[^<]*(<\/Version>)/;
+const MANIFEST_VERSION = /(<assemblyIdentity\b[^>]*?\bversion=")[^"]*(")/;
 
 function readPackage(): { text: string; version: string; build: number } {
   const text = readFileSync(packagePath, 'utf8');
@@ -54,6 +59,13 @@ function syncedYaml(text: string, version: string, build: number, path: string):
     throw new Error(`${path}: MARKETING_VERSION / CURRENT_PROJECT_VERSION not found`);
   }
   return text.replace(MARKETING_LINE, `$1${marketingVersion(version)}`).replace(BUILD_SETTING_LINE, `$1${build}`);
+}
+
+function syncWindowsVersion(path: string, pattern: RegExp, version: string) {
+  const text = readFileSync(path, 'utf8');
+  if (!pattern.test(text)) throw new Error(`${path}: Windows version field not found`);
+  const synced = text.replace(pattern, (_, prefix: string, suffix: string) => prefix + version + suffix);
+  return { path, text, synced };
 }
 
 const args = process.argv.slice(2);
@@ -92,11 +104,15 @@ const current = readPackage();
 const version = checkOnly ? current.version : requested ?? current.version;
 const build = checkOnly ? current.build : nextBuild(current.build);
 
-const projects = appleProjects.map((path) => {
-  const text = readFileSync(path, 'utf8');
-  const synced = syncedYaml(text, version, build, path);
-  return { path, text, synced };
-});
+const projects = [
+  ...appleProjects.map((path) => {
+    const text = readFileSync(path, 'utf8');
+    const synced = syncedYaml(text, version, build, path);
+    return { path, text, synced };
+  }),
+  syncWindowsVersion(windowsProps, MSBUILD_VERSION, version),
+  syncWindowsVersion(windowsManifest, MANIFEST_VERSION, `${marketingVersion(version)}.0`),
+];
 
 if (checkOnly) {
   const stale = projects.filter(({ text, synced }) => synced !== text).map(({ path }) => path);

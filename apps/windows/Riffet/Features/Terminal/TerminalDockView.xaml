@@ -3,44 +3,61 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:theme="using:Riffet.Theme"
+    xmlns:controls="using:Riffet.Theme.Controls"
     xmlns:tokens="using:Riffet.Theme.Generated">
-    <UserControl.Resources>
-        <DataTemplate x:Key="TerminalHeader" x:DataType="x:String">
-            <Grid ColumnSpacing="{x:Bind tokens:Space.Sm}">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                </Grid.ColumnDefinitions>
-                <theme:RiffetIcon NameKey="SquareTerminal" />
-                <TextBlock Grid.Column="1" Text="{x:Bind}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            </Grid>
-        </DataTemplate>
-    </UserControl.Resources>
     <Grid Padding="{x:Bind PanelPadding}" RowSpacing="{x:Bind tokens:Space.Xs}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
-        <TabView x:Name="Tabs" TabWidthMode="SizeToContent" CloseButtonOverlayMode="OnPointerOver"
-                 IsAddTabButtonVisible="True" AddTabButtonClick="NewTab"
-                 CanDragTabs="False" CanReorderTabs="False" SelectionChanged="SelectTab"
-                 TabCloseRequested="CloseTab" AutomationProperties.Name="终端标签页">
-            <TabView.TabStripFooter>
-                <StackPanel Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Xs}">
-                    <Button x:Name="ClearButton" Style="{StaticResource RiffetIconButtonStyle}" Click="Clear"
-                            ToolTipService.ToolTip="清屏" AutomationProperties.Name="清屏">
-                        <theme:RiffetIcon NameKey="Eraser" />
-                    </Button>
-                    <Button x:Name="FitButton" Style="{StaticResource RiffetIconButtonStyle}" Click="Fit"
-                            ToolTipService.ToolTip="适应窗口" AutomationProperties.Name="适应窗口">
-                        <theme:RiffetIcon NameKey="Maximize" />
-                    </Button>
-                </StackPanel>
-            </TabView.TabStripFooter>
-        </TabView>
-        <TextBlock x:Name="Status" Foreground="{ThemeResource RiffetFg3Brush}"
-                       FontSize="{x:Bind tokens:FontSize.Xs}" Grid.Row="1" TextWrapping="Wrap" Visibility="Collapsed" />
-        <Grid x:Name="Surfaces" Grid.Row="2" />
+        <Grid ColumnSpacing="{x:Bind tokens:Space.Xs}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <ListView x:Name="Tabs" SelectionMode="Single" SelectionChanged="SelectTab"
+                      IsItemClickEnabled="True" ItemClick="FocusTab" KeyDown="TabKeyDown"
+                      ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden"
+                      ScrollViewer.VerticalScrollMode="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                      AutomationProperties.Name="终端标签页">
+                <ListView.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                </ListView.ItemsPanel>
+            </ListView>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Xs}">
+                <Button x:Name="TabMenu" Style="{StaticResource RiffetIconButtonStyle}"
+                        ToolTipService.ToolTip="全部终端" AutomationProperties.Name="全部终端">
+                    <theme:RiffetIcon NameKey="ChevronDown" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="OpenTabs" Opening="ListTabs" />
+                    </Button.Flyout>
+                </Button>
+                <Button x:Name="AddButton" Style="{StaticResource RiffetIconButtonStyle}" Click="NewTab"
+                        ToolTipService.ToolTip="新建终端" AutomationProperties.Name="新建终端">
+                    <theme:RiffetIcon NameKey="Plus" />
+                </Button>
+                <Button x:Name="ClearButton" Style="{StaticResource RiffetIconButtonStyle}" Click="Clear"
+                        ToolTipService.ToolTip="清屏" AutomationProperties.Name="清屏">
+                    <theme:RiffetIcon NameKey="Eraser" />
+                </Button>
+                <Button x:Name="FitButton" Style="{StaticResource RiffetIconButtonStyle}" Click="Fit"
+                        ToolTipService.ToolTip="适应窗口" AutomationProperties.Name="适应窗口">
+                    <theme:RiffetIcon NameKey="Maximize" />
+                </Button>
+                <Button x:Name="CloseButton" Style="{StaticResource RiffetIconButtonStyle}" Click="CloseSelected"
+                        ToolTipService.ToolTip="关闭终端标签" AutomationProperties.Name="关闭终端标签">
+                    <theme:RiffetIcon NameKey="X" />
+                </Button>
+            </StackPanel>
+        </Grid>
+        <controls:NoticeBar x:Name="Status" Grid.Row="1" Tone="Warning" IsDismissible="True"
+                            ActionInvoked="Reconnect" Visibility="Collapsed" />
+        <Grid x:Name="Surfaces" Grid.Row="2">
+            <TextBlock x:Name="EmptyState" FontSize="{x:Bind tokens:FontSize.Sm}" TextWrapping="Wrap"
+                       Foreground="{ThemeResource RiffetFg3Brush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
     </Grid>
 </UserControl>

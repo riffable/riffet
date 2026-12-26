@@ -379,7 +379,9 @@ public sealed partial class SettingsWindow : Window
                 ShowNotice(notice, "服务器连接已变化，请重试。", NoticeTone.Warning);
                 return;
             }
-            var result = _model.Host.SetDeviceControl(enabled);
+            if (!enabled) _model.RevokePendingDeviceActions();
+            var result = await Task.Run(() => _model.Host.SetDeviceControl(server.BaseUrl, enabled));
+            if (_closed || _model.ActiveServer != server) return;
             var confirmed = result.Data is { ValueKind: JsonValueKind.Object } data
                 && data.TryGetProperty("enabled", out var value)
                 && value.ValueKind == (enabled ? JsonValueKind.True : JsonValueKind.False);
@@ -412,20 +414,42 @@ public sealed partial class SettingsWindow : Window
 
     private async Task RefreshWslAsync(StackPanel container, NoticeBar notice)
     {
+        var preferred = _model.Preferences.PreferredWslDistro;
         WslProbeResult probe;
-        try { probe = await _model.WslHost.ProbeAsync(_model.Preferences.PreferredWslDistro); }
+        try { probe = await _model.ProbeWslAsync(); }
         catch (Exception ex) when (ex is IOException or Win32Exception or HttpRequestException)
         {
             ShowNotice(notice, "无法检测本机 WSL 2 服务。", NoticeTone.Warning);
             return;
         }
-        if (_closed) return;
+        if (_closed || !Page.Children.Contains(notice) || preferred != _model.Preferences.PreferredWslDistro) return;
         container.Children.Clear();
+        if (probe.Distributions.Count > 0)
+        {
+            var picker = ChoiceButton(probe.Distributions.Prepend(""), name => name == "" ? "系统默认" : name,
+                preferred ?? "", async selected =>
+                {
+                    if (_closed || _wslBusy) return;
+                    _model.UpdatePreferences(p => p with { PreferredWslDistro = selected.Length == 0 ? null : selected });
+                    ShowNotice(notice, null);
+                    container.Children.Clear();
+                    await RefreshWslAsync(container, notice);
+                });
+            AutomationProperties.SetName(picker, "WSL 发行版");
+            var row = new Grid();
+            var title = Label("发行版");
+            title.HorizontalAlignment = HorizontalAlignment.Left;
+            picker.HorizontalAlignment = HorizontalAlignment.Right;
+            row.Children.Add(title);
+            row.Children.Add(picker);
+            container.Children.Add(row);
+        }
         var label = probe.Presence switch
         {
             WslServerPresence.RunningAdopted => "运行中",
             WslServerPresence.InstalledStopped => "已停止",
             WslServerPresence.WslWithoutRiffet => "发行版未安装 Riffet",
+            _ when preferred is not null && probe.Distro is null && probe.Distributions.Count > 0 => "所选发行版已移除",
             _ => "未检测到 WSL 2 发行版",
         };
         container.Children.Add(Label(probe.Distro is { } distro ? $"{distro} · {label}" : label));
@@ -460,18 +484,10 @@ public sealed partial class SettingsWindow : Window
         {
             actions.Children.Add(ActionButton("连接", async () =>
             {
-                var previous = _model.ActiveServer;
-                if (!await _model.WslHost.EnsureAutoPairedAsync(daemon, Environment.MachineName))
-                {
-                    ShowNotice(notice, "本机服务配对失败。", NoticeTone.Warning);
-                    return;
-                }
-                if (_closed || _model.ActiveServer != previous) return;
-                var existing = _model.Servers.FirstOrDefault(server => server.Id == $"wsl:{daemon.Distro}");
-                var entry = new SavedServerEntry($"wsl:{daemon.Distro}", $"本机 WSL ({daemon.Distro})", daemon.BaseUrl,
-                    IsWslLocal: true, WslDistro: daemon.Distro, AddedAt: existing?.AddedAt ?? DateTimeOffset.UtcNow);
-                _model.UpsertServer(entry);
-                _model.ConnectToServer(entry);
+                var current = _model.BeginWslConnection();
+                bool Active() => !_closed && Page.Children.Contains(notice) && current();
+                var error = await _model.ConnectWslAsync(daemon, Active);
+                if (error is not null && Active()) ShowNotice(notice, error, NoticeTone.Warning);
             }));
         }
     }
@@ -480,7 +496,7 @@ public sealed partial class SettingsWindow : Window
     {
         if (_wslBusy || probe.Distro is not { } distro) return;
         _wslBusy = true;
-        foreach (var child in container.Children.OfType<StackPanel>())
+        foreach (var child in container.Children.OfType<Panel>())
             foreach (var button in child.Children.OfType<Button>()) button.IsEnabled = false;
         ShowNotice(notice, null);
         var error = false;
@@ -498,7 +514,7 @@ public sealed partial class SettingsWindow : Window
         }
         finally
         {
-            try { if (!_closed) await RefreshWslAsync(container, notice); }
+            try { await RefreshWslAsync(container, notice); }
             finally { _wslBusy = false; }
         }
         if (error) ShowNotice(notice, "WSL 服务操作失败。", NoticeTone.Warning);
@@ -693,6 +709,9 @@ public sealed partial class SettingsWindow : Window
     }
 
     private void AddChoice<T>(string label, IEnumerable<T> values, Func<T, string> display, T current, Action<T> apply)
+        where T : notnull => AddRow(label, ChoiceButton(values, display, current, apply));
+
+    private Button ChoiceButton<T>(IEnumerable<T> values, Func<T, string> display, T current, Action<T> apply)
         where T : notnull
     {
         var caption = Label(display(current));
@@ -725,7 +744,7 @@ public sealed partial class SettingsWindow : Window
             };
             menu.Items.Add(item);
         }
-        AddRow(label, button);
+        return button;
     }
 
     private Button ActionButton(string label, Func<Task> action)

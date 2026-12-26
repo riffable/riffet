@@ -9,16 +9,16 @@ internal sealed unsafe class UiAutomationService
     private const int MaxText = 300;
 
     internal sealed record Node(string Ref, string Role, string Class, int ControlType, int[] Bounds,
-        string? Text, string? ResourceId, bool? Clickable, bool? Editable, bool? Focused, bool? Disabled, bool? Secret);
+        string? Text, string? ResourceId, bool? Clickable, bool? Editable, bool? Focused, bool? Disabled, bool? Secret, bool? TextTruncated = null);
     internal sealed record Window(uint Id, string Type, string Title, bool Active, bool Truncated, IReadOnlyList<Node> Nodes);
     internal sealed record Observation(bool Untrusted, string SnapshotId, string App, IReadOnlyList<Window> Windows,
-        string? ImageBase64 = null);
+        bool? Secure = null, string? ImageBase64 = null, int? Width = null, int? Height = null);
     internal sealed record InputTarget(string? Name, string? Class, string? AutomationId, int ControlType,
         WindowCaptureService.Rect Bounds);
 
     internal Observation? Read(nint window)
     {
-        if (window == 0 || !WindowCaptureService.IsWindowVisible(window)) return null;
+        if (WindowCaptureService.Protected(window) || !WindowCaptureService.IsWindowVisible(window)) return null;
         var nodes = new List<Node>();
         var truncated = false;
         using var apartment = new ComApartment();
@@ -50,8 +50,10 @@ internal sealed unsafe class UiAutomationService
             }, 0);
             truncated = nodes.Count >= MaxNodes;
         }
+        if (WindowCaptureService.Protected(window)) return null;
         return new(true, Guid.NewGuid().ToString("N"), WindowCaptureService.AppName(window),
-            [new Window(unchecked((uint)window.ToInt64()), "app", WindowCaptureService.Title(window), true, truncated, nodes)]);
+            [new Window(unchecked((uint)window.ToInt64()), "app", WindowCaptureService.Title(window), true, truncated, nodes)],
+            Secure: TrueOrNull(nodes.Any(node => node.Secret == true)));
     }
 
     internal InputTarget? FocusedEdit(nint window) => GetInputTarget(window, null);
@@ -73,7 +75,9 @@ internal sealed unsafe class UiAutomationService
             var bounds = GetBounds(element);
             if (controlType == 0 || (point is null && controlType != 50004) ||
                 bounds.Width <= 0 || bounds.Height <= 0) return null;
-            return new InputTarget(ReadBstr(element, 23), ReadBstr(element, 30), ReadBstr(element, 29), controlType, bounds);
+            var name = ReadBstr(element, 23, out var shortened);
+            if (shortened) return null;
+            return new InputTarget(name, ReadBstr(element, 30), ReadBstr(element, 29), controlType, bounds);
         }
         finally
         {
@@ -99,11 +103,14 @@ internal sealed unsafe class UiAutomationService
             50013 => "radiobutton", 50019 => "tabitem", 50020 => "textview",
             50030 => "document", 50032 => "window", _ => "control",
         };
+        var shortened = false;
+        var text = password ? null : ReadBstr(element, 23, out shortened);
         nodes.Add(new Node($"@e{nodes.Count + 1}", role, className, type, Normalize(GetBounds(element)),
-            password ? null : ReadBstr(element, 23), ReadBstr(element, 29),
+            text, password ? null : ReadBstr(element, 29),
             TrueOrNull(type is 50000 or 50002 or 50005 or 50007 or 50011 or 50013 or 50019),
             TrueOrNull(type == 50004), TrueOrNull(Property(element, 26, 0) != 0),
-            TrueOrNull(Property(element, 28, 1) == 0), TrueOrNull(password)));
+            TrueOrNull(Property(element, 28, 1) == 0), TrueOrNull(password), TrueOrNull(shortened)));
+        if (password) return;
 
         var child = Walk(walker, element, 4); // GetFirstChildElement
         while (child != 0)
@@ -124,11 +131,12 @@ internal sealed unsafe class UiAutomationService
     {
         if (!WindowCaptureService.GetWindowRect(window, out var bounds)) return;
         var name = WindowCaptureService.ClassName(window);
-        var edit = name.Equals("Edit", StringComparison.OrdinalIgnoreCase);
+        var edit = name.Equals("Edit", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("RichEdit", StringComparison.OrdinalIgnoreCase);
         var password = edit && (GetWindowLongW(window, -16) & 0x20) != 0;
         // Cross-process GetWindowText only supplies a window caption. UIA owns control text.
         nodes.Add(new Node($"@e{nodes.Count + 1}", edit ? "edittext" : "window", name, 0, Normalize(bounds),
-            password ? null : WindowCaptureService.Title(window), null, null, TrueOrNull(edit), null, null, TrueOrNull(password)));
+            edit ? null : WindowCaptureService.Title(window), null, null, TrueOrNull(edit), null, null, TrueOrNull(password)));
     }
 
     private static int[] Normalize(WindowCaptureService.Rect r)
@@ -191,13 +199,19 @@ internal sealed unsafe class UiAutomationService
         return call(element, &result) >= 0 ? result : fallback;
     }
 
-    private static string? ReadBstr(nint element, int slot)
+    private static string? ReadBstr(nint element, int slot) => ReadBstr(element, slot, out _);
+
+    private static string? ReadBstr(nint element, int slot, out bool truncated)
     {
+        truncated = false;
         var ptr = GetInterface(element, slot);
         if (ptr == 0) return null;
         try
         {
-            var length = Math.Min(MaxText, Marshal.ReadInt32(ptr, -4) / sizeof(char));
+            var size = Marshal.ReadInt32(ptr, -4) / sizeof(char);
+            truncated = size > MaxText;
+            var length = Math.Min(MaxText, size);
+            if (truncated && char.IsHighSurrogate((char)Marshal.ReadInt16(ptr, (length - 1) * sizeof(char)))) length--;
             return length > 0 ? Marshal.PtrToStringUni(ptr, length) : null;
         }
         finally { Marshal.FreeBSTR(ptr); }

@@ -9,6 +9,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid x:Name="Toolbar" ColumnSpacing="{x:Bind tokens:Space.Xs}" IsHitTestVisible="False">
             <Grid.ColumnDefinitions>
@@ -16,6 +17,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Button x:Name="BackButton" Click="Back" Style="{StaticResource RiffetIconButtonStyle}"
                     ToolTipService.ToolTip="后退" AutomationProperties.Name="后退" IsEnabled="False">
@@ -31,10 +33,19 @@
             </Button>
             <TextBox x:Name="Address" Grid.Column="3" PlaceholderText="地址" AutomationProperties.Name="地址"
                      Style="{StaticResource RiffetFieldStyle}" MinWidth="0" KeyDown="SubmitAddress" IsEnabled="False" />
+            <Button x:Name="TabsButton" Grid.Column="4" Click="ShowTabs" Style="{StaticResource RiffetIconButtonStyle}"
+                    AutomationProperties.Name="浏览器标签" ToolTipService.ToolTip="浏览器标签">
+                <theme:RiffetIcon NameKey="Ellipsis" />
+            </Button>
         </Grid>
         <StackPanel Grid.Row="1" Spacing="{x:Bind tokens:Space.Sm}">
             <TextBlock x:Name="Status" Foreground="{ThemeResource RiffetFg3Brush}"
                        FontSize="{x:Bind tokens:FontSize.Xs}" TextWrapping="Wrap" />
+            <StackPanel x:Name="Actions" Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}" Visibility="Collapsed">
+                <Button x:Name="Confirm" Click="Respond" Style="{StaticResource RiffetPrimaryButtonStyle}" />
+                <Button x:Name="Decline" Click="Respond" Style="{StaticResource RiffetChipButtonStyle}" Content="拒绝" />
+            </StackPanel>
+            <Button x:Name="Retry" Click="Reconnect" Content="重新连接" Visibility="Collapsed" Style="{StaticResource RiffetChipButtonStyle}" />
             <Button x:Name="WebButton" Style="{StaticResource RiffetChipButtonStyle}" Click="OpenWeb">
                 <StackPanel Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}">
                     <TextBlock Text="在 Web 中打开浏览器插件" />
@@ -42,7 +53,21 @@
                 </StackPanel>
             </Button>
         </StackPanel>
-        <Image x:Name="Screenshot" Grid.Row="2" Stretch="Uniform" VerticalAlignment="Top"
+        <Image x:Name="Screenshot" Grid.Row="2" Stretch="Uniform" VerticalAlignment="Center"
+               PointerPressed="PointerDown" PointerReleased="PointerUp" PointerMoved="PointerMove"
+               PointerWheelChanged="Wheel" PointerCaptureLost="CaptureLost"
                AutomationProperties.Name="远程浏览器画面" />
+        <Grid x:Name="InputBar" Grid.Row="3" ColumnSpacing="{x:Bind tokens:Space.Xs}" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="PageText" PlaceholderText="网页输入" AutomationProperties.Name="网页输入"
+                     Style="{StaticResource RiffetFieldStyle}" KeyDown="InputKey" />
+            <Button Grid.Column="1" Style="{StaticResource RiffetIconButtonStyle}" Click="SendText"
+                    AutomationProperties.Name="输入到网页" ToolTipService.ToolTip="输入到网页">
+                <theme:RiffetIcon NameKey="ArrowUp" />
+            </Button>
+        </Grid>
     </Grid>
 </UserControl>

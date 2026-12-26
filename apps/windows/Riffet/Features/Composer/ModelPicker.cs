@@ -8,6 +8,36 @@ internal static class ModelPicker
     public static MenuFlyout Build(ComposerStateDto state, Action<string> update)
     {
         var flyout = new MenuFlyout();
+        AddModels(flyout, state, update);
+        return flyout;
+    }
+
+    internal static MenuFlyout BuildCreation(CreationCatalogDto catalog, CreationOptionsDto? picks,
+        Action<CreationOptionsDto?> update)
+    {
+        var flyout = new MenuFlyout();
+        var target = new CreationOptionsDto(catalog.ProjectId, catalog.TargetServerId);
+        var current = picks ?? target;
+        if (catalog.Agents.Count > 0)
+            AddChoices(AddGroup(flyout, "Agent"), catalog.Agents, catalog.AgentId,
+                value => update(target with { AgentId = value }));
+        if (catalog.Profiles.Count > 0)
+            AddChoices(AddGroup(flyout, "提供商"), catalog.Profiles, catalog.ProfileId ?? "",
+                value => update(target with { AgentId = current.AgentId, ProfileId = value }));
+        if (flyout.Items.Count > 0 && catalog.Composer.Models.Count > 0) flyout.Items.Add(new MenuFlyoutSeparator());
+        AddModels(flyout, catalog.Composer, value => update(current with { Model = value }));
+        if (picks is not null)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var reset = new MenuFlyoutItem { Text = "恢复服务器默认值" };
+            reset.Click += (_, _) => update(null);
+            flyout.Items.Add(reset);
+        }
+        return flyout;
+    }
+
+    private static void AddModels(MenuFlyout flyout, ComposerStateDto state, Action<string> update)
+    {
         var families = state.Models.GroupBy(model => model.Family).ToArray();
         foreach (var family in families)
         {
@@ -21,7 +51,6 @@ internal static class ModelPicker
             if (parameter.Options.Count == 0) continue;
             AddChoices(AddGroup(flyout, parameter.Label), parameter.Options, parameter.Value, update);
         }
-        return flyout;
     }
 
     private static IList<MenuFlyoutItemBase> AddGroup(MenuFlyout flyout, string label)

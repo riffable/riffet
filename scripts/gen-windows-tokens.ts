@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { WORKSPACE_PANE_BUDGET } from '../packages/contracts/src/budgets.js';
+import { BROWSER_PLUGIN_BUDGET, FILE_BUDGET, WORKSPACE_PANE_BUDGET } from '../packages/contracts/src/budgets.js';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { DESKTOP_STYLE, type DesktopStyleLength } from '../packages/contracts/src/interface-styles.js';
 import { SHORTCUTS, type ShortcutDefinition } from '../packages/contracts/src/shortcuts.js';
@@ -150,6 +150,17 @@ using System;
 using System.Collections.Generic;
 
 ${namespace}
+
+public static class FileBudget
+{
+    public const long AttachmentBytes = ${FILE_BUDGET.attachmentBytes};
+    public const long InlineAttachmentBytes = ${FILE_BUDGET.inlineAttachmentBytes};
+}
+
+public static class BrowserBudget
+{
+    public const int ViewerBufferBytes = ${BROWSER_PLUGIN_BUDGET.viewerBufferBytes};
+}
 
 public static class WorkspaceBudget
 {

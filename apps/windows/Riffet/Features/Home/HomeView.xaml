@@ -4,6 +4,7 @@
     xmlns:controls="using:Riffet.Theme.Controls"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:Riffet.Features.Home"
+    xmlns:composer="using:Riffet.Features.Composer"
     xmlns:theme="using:Riffet.Theme"
     xmlns:tokens="using:Riffet.Theme.Generated">
 
@@ -50,39 +51,28 @@
                             </Button.Flyout>
                         </Button>
                     </Grid>
-                    <Border x:Name="ComposerCard" Background="{ThemeResource RiffetBgElevatedBrush}"
-                            CornerRadius="{x:Bind ComposerRadius}" Padding="{x:Bind ComposerPadding}">
-                        <StackPanel Spacing="{x:Bind tokens:Space.Xs}">
-                            <Button x:Name="ContextChip" Visibility="Collapsed"
-                                    Style="{StaticResource RiffetChipButtonStyle}"
-                                    Click="OnRemoveContext" AutomationProperties.Name="移除桌面上下文">
-                                <Grid ColumnSpacing="{x:Bind tokens:Space.Sm}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ContextTitle" TextTrimming="CharacterEllipsis" />
-                                    <theme:RiffetIcon NameKey="X" Grid.Column="1" />
-                                </Grid>
-                            </Button>
-                            <TextBox x:Name="Prompt" Style="{StaticResource RiffetPlainTextBoxStyle}"
-                                     PlaceholderText="描述你要做的事" AutomationProperties.Name="消息"
-                                     FontSize="{x:Bind tokens:FontSize.Base}" TextChanged="OnPromptChanged"
-                                     AcceptsReturn="True" TextWrapping="Wrap" MinHeight="{x:Bind MarkSize}"
-                                     MaxHeight="{x:Bind PromptLimit}" />
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="{x:Bind tokens:Space.Sm}">
-                                <Button Style="{StaticResource RiffetIconButtonStyle}"
-                                        AutomationProperties.Name="语音听写" ToolTipService.ToolTip="语音听写"
-                                        Click="OnDictationClick">
-                                    <theme:RiffetIcon NameKey="Mic" />
-                                </Button>
-                                <Button x:Name="SendButton" Style="{StaticResource RiffetSendButtonStyle}" IsEnabled="False"
-                                        AutomationProperties.Name="发送" ToolTipService.ToolTip="发送" Click="OnSendClick">
-                                    <theme:RiffetIcon NameKey="ArrowUp" Foreground="{ThemeResource RiffetPrimaryFgBrush}" />
-                                </Button>
-                            </StackPanel>
-                        </StackPanel>
-                    </Border>
+                    <Grid x:Name="ContextChip" Visibility="Collapsed" ColumnSpacing="{x:Bind tokens:Space.Xs}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Button Style="{StaticResource RiffetChipButtonStyle}" Click="InsertContext"
+                                HorizontalAlignment="Left" AutomationProperties.Name="插入窗口标题">
+                            <Grid ColumnSpacing="{x:Bind tokens:Space.Sm}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <theme:RiffetIcon NameKey="Plus" />
+                                <TextBlock x:Name="ContextTitle" Grid.Column="1" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </Button>
+                        <Button Grid.Column="1" Style="{StaticResource RiffetIconButtonStyle}"
+                                Click="OnRemoveContext" AutomationProperties.Name="移除窗口标题">
+                            <theme:RiffetIcon NameKey="X" />
+                        </Button>
+                    </Grid>
+                    <composer:ComposerView x:Name="HomeInput" />
                     <controls:NoticeBar x:Name="ComposerNotice" Visibility="Collapsed" Tone="Neutral" IsDismissible="True" />
                     <Grid ColumnSpacing="{x:Bind tokens:Space.Sm}">
                         <Grid.ColumnDefinitions>

@@ -5,6 +5,7 @@ PackageIdentifier: Riffable.Riffet
 PackageVersion: '@VERSION@'
 InstallerType: exe
 Scope: user
+MinimumOSVersion: 10.0.19041.0
 InstallerSwitches:
   Silent: --silent
   SilentWithProgress: --silent

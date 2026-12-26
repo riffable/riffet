@@ -6,6 +6,7 @@ using System.Text.Json;
 using Riffet.Core.Bridge;
 using Riffet.Core.State;
 using Riffet.Features.Transcript;
+using Riffet.Features.Conversation;
 using Riffet.Theme.Generated;
 
 namespace Riffet.Shell;
@@ -64,7 +65,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     public SessionSummaryDto? SelectedSession =>
         string.IsNullOrEmpty(_selectedSessionId) ? null : Sessions.FirstOrDefault(s => s.Id == _selectedSessionId);
 
-    public ProjectSummaryDto? SelectedProject => Projects.FirstOrDefault(project => project.Id == SelectedSession?.ProjectId);
+    public ProjectSummaryDto? SelectedProject => Projects.FirstOrDefault(project => !project.SystemProject && project.Id == SelectedSession?.ProjectId);
 
     private bool _isWorking;
     public bool IsWorking
@@ -131,9 +132,16 @@ public sealed class WorkbenchState : INotifyPropertyChanged
 
     // Explicit navigation may target the already selected session behind a narrow inspector.
     internal event Action? DetailRequested;
+    internal Action<string>? OpenWindow { get; set; }
+    private string? _detachedSessionId;
+    private readonly string? _pinnedSessionId;
     public event Action<TerminalOutputEvent>? TerminalOutput;
     public event Action<SessionCoreEventDto>? SessionCoreUpdated;
     internal event Action<TimelineFrame>? TimelineUpdated;
+    internal event Action<InteractionFrameDto>? InteractionsUpdated;
+    internal event Action<SessionAlertDto>? SessionAlert;
+    internal InteractionFrameDto? LatestInteractions { get; private set; }
+    internal InteractionResponses Responses { get; } = new();
     public event PropertyChangedEventHandler? PropertyChanged;
 
     // Home hides the conversation without deselecting it in the shared store.
@@ -145,10 +153,48 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     private bool MatchesServer(string? url) => CurrentServer is { } server &&
         string.Equals(url?.TrimEnd('/'), server.BaseUrl.TrimEnd('/'), StringComparison.Ordinal);
 
+    private bool OwnsConversation(string id) =>
+        id != _detachedSessionId && (_pinnedSessionId is null || id == _pinnedSessionId);
+
     public WorkbenchState(WinHostClient host)
     {
         _host = host;
         OpenTabs.CollectionChanged += OnTabsChanged;
+    }
+
+    internal WorkbenchState(WorkbenchState main, string sessionId) : this(main._host)
+    {
+        _pinnedSessionId = sessionId;
+        Sessions = main.Sessions;
+        Projects = main.Projects;
+        CurrentServer = main.CurrentServer;
+        ConnectionState = main.ConnectionState;
+        ShowSession(sessionId);
+    }
+
+    internal void RefreshWindowSelection() => OnPropertyChanged(nameof(SelectedSession));
+
+    internal void DetachSession(string id)
+    {
+        _detachedSessionId = id;
+        if (_hostSessionId == id)
+        {
+            _hostSessionId = null;
+            LatestCore = null;
+            LatestTimeline = null;
+            LatestComposer = null;
+            LatestInteractions = null;
+        }
+        CloseTab(id);
+        _closedTabs.RemoveAll(tab => tab.Id == id);
+    }
+
+    internal void ReturnSession(string id, int index, bool restore)
+    {
+        _detachedSessionId = null;
+        if (!restore) return;
+        if (OpenTabs.Count >= WorkspaceBudget.MaxTabsPerPane) OpenTabs.RemoveAt(SelectedSessionId == OpenTabs[0] ? 1 : 0);
+        OpenTabs.Insert(Math.Clamp(index, 0, OpenTabs.Count), id);
     }
 
     public void SetServer(SavedServerEntry? entry)
@@ -156,6 +202,9 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         // A reconnect installs a fresh store without a selection. Keep this server's tabs.
         _hostSessionId = null;
         LatestTimeline = null;
+        LatestInteractions = null;
+        Responses.Clear();
+        InboxCount = 0;
         LatestCore = null;
         LatestComposer = null;
         IsWorking = false;
@@ -171,6 +220,11 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     public void SelectSession(string sessionId)
     {
         if (CurrentServer is not { } server) return;
+        if (sessionId == _detachedSessionId)
+        {
+            OpenWindow?.Invoke(sessionId);
+            return;
+        }
         var response = _host.SelectSession(server.BaseUrl, sessionId);
         if (!response.Ok)
         {
@@ -200,8 +254,11 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     {
         if (e.Action == NotifyCollectionChangedAction.Reset) _closedTabs.Clear();
         if (e.Action != NotifyCollectionChangedAction.Remove || e.OldItems?[0] is not string id) return;
-        _closedTabs.Add((id, e.OldStartingIndex));
-        if (_closedTabs.Count > WorkspaceBudget.ClosedTabsKept) _closedTabs.RemoveAt(0);
+        if (id != _detachedSessionId)
+        {
+            _closedTabs.Add((id, e.OldStartingIndex));
+            if (_closedTabs.Count > WorkspaceBudget.ClosedTabsKept) _closedTabs.RemoveAt(0);
+        }
         // Deletion from the sidebar also removes a tab. Never reselect the deleted conversation.
         if (id == SelectedSessionId) SelectedSessionId = null;
     }
@@ -267,7 +324,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
 
             case "session_core":
                 var core = JsonSerializer.Deserialize<SessionCoreEventDto>(payloadJson, BridgeJson.Options);
-                if (core is null || !MatchesServer(core.BaseUrl)) break;
+                if (core is null || !MatchesServer(core.BaseUrl) || !OwnsConversation(core.SessionId)) break;
                 // The host keeps its selection on the new-session page. Remember updates
                 // for a return to that tab, without navigating away from the page.
                 if (string.IsNullOrEmpty(core.SessionId))
@@ -292,7 +349,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
 
             case "composer":
                 var composer = JsonSerializer.Deserialize<ComposerStateDto>(payloadJson, BridgeJson.Options);
-                if (composer is null || !MatchesServer(composer.BaseUrl)) break;
+                if (composer is null || !MatchesServer(composer.BaseUrl) || !OwnsConversation(composer.SessionId)) break;
                 if (_hostSessionId is not null && composer.SessionId != _hostSessionId) break;
                 LatestComposer = composer;
                 OnPropertyChanged(nameof(LatestComposer));
@@ -302,15 +359,28 @@ public sealed class WorkbenchState : INotifyPropertyChanged
                 TimelineFrame? frame;
                 try { frame = JsonSerializer.Deserialize<TimelineFrame>(payloadJson, BridgeJson.Options); }
                 catch (JsonException) { break; }
-                if (frame is null || !MatchesServer(frame.BaseUrl)) break;
+                if (frame is null || !MatchesServer(frame.BaseUrl) || !OwnsConversation(frame.SessionId)) break;
                 if (_hostSessionId is not null && frame.SessionId != _hostSessionId) break;
                 LatestTimeline = frame;
                 TimelineUpdated?.Invoke(frame);
                 break;
 
+            case "interaction":
+                var interactions = JsonSerializer.Deserialize<InteractionFrameDto>(payloadJson, BridgeJson.Options);
+                if (interactions is null || !MatchesServer(interactions.BaseUrl) || !OwnsConversation(interactions.SessionId)) break;
+                LatestInteractions = interactions;
+                Responses.Retain(interactions.Requests);
+                InteractionsUpdated?.Invoke(interactions);
+                break;
+
+            case "session_alert":
+                var alert = JsonSerializer.Deserialize<SessionAlertDto>(payloadJson, BridgeJson.Options);
+                if (alert is not null && MatchesServer(alert.BaseUrl)) SessionAlert?.Invoke(alert);
+                break;
+
             case "inbox":
                 var inbox = JsonSerializer.Deserialize<InboxEventDto>(payloadJson, BridgeJson.Options);
-                if (inbox is not null) InboxCount = inbox.Count;
+                if (inbox is not null && MatchesServer(inbox.BaseUrl)) InboxCount = inbox.Count;
                 break;
 
             case "error":

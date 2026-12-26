@@ -43,7 +43,7 @@ public sealed partial class SidebarView : UserControl
         _newSession = MakeRow("新会话", new RiffetIcon { NameKey = "SquarePen" }, Metadata(shortcut));
         _newSession.Click += OnNewSession;
         _inbox = MakeRow("收件箱", new RiffetIcon { NameKey = "Inbox" }, _inboxCount);
-        _inbox.Click += (_, _) => OpenWeb("/inbox");
+        _inbox.Click += ShowInbox;
         _more = MakeRow("更多", new RiffetIcon { NameKey = "Ellipsis" });
         _more.Flyout = new MenuFlyout();
         Navigation.Children.Add(_newSession);
@@ -255,7 +255,7 @@ public sealed partial class SidebarView : UserControl
     private StackPanel SessionRows(AppModel model, IEnumerable<(SessionSummaryDto Session, DateTimeOffset Updated)> sessions)
     {
         var rows = new StackPanel();
-        var server = model.ActiveServer;
+        if (model.ActiveServer is not { } server) return rows;
         foreach (var (session, updated) in sessions)
         {
             var (status, indicator) = session.Status switch
@@ -282,16 +282,22 @@ public sealed partial class SidebarView : UserControl
 
             var menu = new MenuFlyout();
             AddAction(session.Pinned ? "取消置顶" : "置顶", _ =>
-                model.Host.UpdateSession(session.Id, pinned: !session.Pinned));
-            AddAction("归档", _ => model.Host.UpdateSession(session.Id, archived: true));
-            AddAction("重命名", name => model.Host.UpdateSession(session.Id, title: name), rename: true);
+                model.Host.UpdateSession(server.BaseUrl, session.Id, pinned: !session.Pinned));
+            AddAction("归档", _ => model.Host.UpdateSession(server.BaseUrl, session.Id, archived: true));
+            AddAction("重命名", name => model.Host.UpdateSession(server.BaseUrl, session.Id, title: name), rename: true);
+            var window = new MenuFlyoutItem { Text = "在新窗口中打开" };
+            window.Click += (_, _) =>
+            {
+                if (server == model.ActiveServer) model.Workbench.OpenWindow?.Invoke(session.Id);
+            };
+            menu.Items.Add(window);
             var openWeb = new MenuFlyoutItem { Text = "在 Web 中打开" };
             openWeb.Click += (_, _) =>
             {
                 if (server == model.ActiveServer) OpenWeb("/c/" + Uri.EscapeDataString(session.Id));
             };
             menu.Items.Add(openWeb);
-            AddAction("删除", _ => model.Host.DeleteSession(session.Id), deleting: true);
+            AddAction("删除", _ => model.Host.DeleteSession(server.BaseUrl, session.Id), deleting: true);
             row.ContextFlyout = menu;
             rows.Children.Add(row);
 
@@ -339,6 +345,35 @@ public sealed partial class SidebarView : UserControl
             }
         }
         return rows;
+    }
+
+    private void ShowInbox(object sender, RoutedEventArgs e)
+    {
+        if (_model is not { ActiveServer: { } server } model) return;
+        var workbench = model.Workbench;
+        if (workbench.LatestInteractions is not { Requests.Count: > 0 } frame)
+        {
+            OpenWeb("/inbox");
+            return;
+        }
+        var menu = new MenuFlyout();
+        foreach (var group in frame.Requests.GroupBy(request => request.SessionId))
+        {
+            var session = workbench.Sessions.FirstOrDefault(item => item.Id == group.Key);
+            if (session is null) continue;
+            var row = new MenuFlyoutItem { Text = SessionTitle(session) };
+            row.Click += (_, _) =>
+            {
+                if (model.ActiveServer == server) workbench.SelectSession(session.Id);
+            };
+            menu.Items.Add(row);
+        }
+        if (menu.Items.Count == 0) { OpenWeb("/inbox"); return; }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var all = new MenuFlyoutItem { Text = "在 Web 中打开收件箱" };
+        all.Click += (_, _) => { if (model.ActiveServer == server) OpenWeb("/inbox"); };
+        menu.Items.Add(all);
+        menu.ShowAt(_inbox);
     }
 
     private async void OpenWeb(string path)

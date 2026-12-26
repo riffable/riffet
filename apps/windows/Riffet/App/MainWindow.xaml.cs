@@ -33,6 +33,7 @@ public sealed partial class MainWindow : Window
         ApplyTheme();
         ThemeManager.Current.Changed += ApplyTheme;
         BindComponents();
+        model.Workbench.OpenWindow = OpenSessionWindow;
         RegisterAccelerators();
 
         HomeTitleRow.SizeChanged += (_, _) => UpdateTabs();
@@ -43,6 +44,8 @@ public sealed partial class MainWindow : Window
         _model.PropertyChanged += OnModelChanged;
         Closed += (_, _) =>
         {
+            _model.Workbench.OpenWindow = null;
+            _model.SessionWindow?.Discard();
             ThemeManager.Current.Changed -= ApplyTheme;
             _model.Workbench.OpenTabs.CollectionChanged -= OnTabsChanged;
             _model.Workbench.DetailRequested -= RevealDetail;
@@ -101,7 +104,7 @@ public sealed partial class MainWindow : Window
     private void RegisterAccelerators()
     {
         foreach (var shortcut in Shortcuts.All.Where(s => s.Id is "tabGoTo" or "tabLast" or "tabNext"
-            or "tabPrevious" or "tabClose" or "tabReopen"))
+            or "tabPrevious" or "tabClose" or "tabReopen" or "openInNewWindow"))
         {
             var key = shortcut.Key[0] is >= '0' and <= '9'
                 ? (VirtualKey)shortcut.Key[0]
@@ -139,6 +142,12 @@ public sealed partial class MainWindow : Window
         }
 
         var wb = _model.Workbench;
+        if (shortcut.Id == "openInNewWindow")
+        {
+            if (wb.SelectedSessionId is not { } current) return false;
+            OpenSessionWindow(current);
+            return true;
+        }
         if (shortcut.Id == "tabReopen") return wb.ReopenTab();
         var tabs = wb.OpenTabs;
         if (tabs.Count == 0) return false;
@@ -161,6 +170,24 @@ public sealed partial class MainWindow : Window
         if (index != active) wb.SelectSession(tabs[index]);
         else RevealDetail();
         return true;
+    }
+
+    private void OpenSessionWindow(string sessionId)
+    {
+        if (_model.SessionWindow is { } open)
+        {
+            if (open.Target.SessionId == sessionId) open.ShowAndBringToFront();
+            else _model.Workbench.LastErrorBanner = "请先关闭已打开的独立会话窗口。";
+            return;
+        }
+        if (_model.ActiveServer is not { } server) return;
+        var target = new Features.Conversation.ConversationTarget(server.BaseUrl, sessionId);
+        if (!ConversationHost.CanMove(target))
+        {
+            _model.Workbench.LastErrorBanner = "请先完成会话中的操作。";
+            return;
+        }
+        ConversationWindow.Open(_model, ConversationHost, target);
     }
 
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Action handler)
@@ -221,14 +248,14 @@ public sealed partial class MainWindow : Window
         {
             args.Cancel = true;
             sender.Hide();
-            _model.Host.SetForeground(false);
+            _model.Host.SetForeground(_model.SessionWindow?.IsActive == true);
         }
     }
 
     private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
     {
         var active = args.WindowActivationState != WindowActivationState.Deactivated;
-        _model.Host.SetForeground(active);
+        _model.Host.SetForeground(active || _model.SessionWindow?.IsActive == true);
     }
 
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)

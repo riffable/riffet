@@ -8,7 +8,6 @@ using Riffet.Theme.Controls;
 using Riffet.Core.Bridge;
 using Riffet.Core.Server;
 using Riffet.Features.QuickPrompt;
-using Riffet.Features.Composer;
 using Riffet.Theme.Generated;
 
 namespace Riffet.Features.Home;
@@ -16,12 +15,10 @@ namespace Riffet.Features.Home;
 public sealed partial class HomeView : UserControl
 {
     private AppModel? _model;
-    private string? _serverId;
+    private (string? Id, string? Url) _server;
     private string? _projectId;
+    private bool _projectless;
     private string? _openingPath;
-    private bool _sending;
-    private sealed record Submission(string ServerUrl, string? ProjectId, string Prompt, Guid Id);
-    private Submission? _submission;
     internal Func<ProjectSummaryDto, Task>? OpenShell { get; set; }
     private CancellationTokenSource? _wslProbe;
     private bool _localWslReady;
@@ -30,28 +27,21 @@ public sealed partial class HomeView : UserControl
     private sealed record OpenedProject(string Id);
 
     public Thickness ColumnPadding => new(Space.Xl, Space.Xxl * 3, Space.Xl, Space.Xxl);
-    public Thickness ComposerPadding => new(Space.Sm);
-    public CornerRadius ComposerRadius => new(InterfaceStyles.Riffet.FloatingRadius);
     public double MarkSize => InterfaceStyles.Riffet.Header + Space.Sm;
-    public double PromptLimit => Space.Xxl * 7;
     public double SetupWidth => InterfaceStyles.Riffet.RightPanel + Space.Xxl * 2;
     public double ServerWidth => InterfaceStyles.Riffet.SidebarWidth / 2;
 
     public HomeView()
     {
         InitializeComponent();
-        _ = new ComposerInput(Prompt, Send);
+        HomeInput.MessageSent += () => SetDesktopContext(null);
         foreach (var button in new[] { ShellButton, DirectoryButton })
         {
             button.BorderBrush = ThemeManager.Brush("RiffetLineBrush");
             button.BorderThickness = new Thickness(1);
             button.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.CardRadius);
         }
-        Loaded += (_, _) =>
-        {
-            ElevationHelper.Apply(ComposerCard);
-            Subscribe();
-        };
+        Loaded += (_, _) => Subscribe();
         Unloaded += (_, _) =>
         {
             Unsubscribe();
@@ -64,7 +54,8 @@ public sealed partial class HomeView : UserControl
         Unsubscribe();
         _model = model;
         ServerConnection.Bind(model);
-        _serverId = model.ActiveServer?.Id;
+        HomeInput.Bind(model);
+        _server = (model.ActiveServer?.Id, model.ActiveServer?.BaseUrl);
         if (IsLoaded) Subscribe();
         else RefreshLayout();
         RefreshProjects();
@@ -75,7 +66,7 @@ public sealed partial class HomeView : UserControl
         SetDesktopContext(capture);
         DispatcherQueue.TryEnqueue(() =>
         {
-            if (Composer.Visibility == Visibility.Visible) Prompt.Focus(FocusState.Programmatic);
+            if (Composer.Visibility == Visibility.Visible) HomeInput.FocusPrompt();
         });
     }
 
@@ -83,8 +74,7 @@ public sealed partial class HomeView : UserControl
     {
         if (Composer.Visibility != Visibility.Visible) return;
 
-        // VoiceDictationService records WAV audio. WinHost does not expose transcription.
-        ShowNotice("此版本暂时无法使用语音听写。");
+        HomeInput.ToggleDictation();
     }
 
     private void Subscribe()
@@ -109,12 +99,12 @@ public sealed partial class HomeView : UserControl
     {
         if (e.PropertyName == nameof(AppModel.ActiveServer))
         {
-            var nextId = _model?.ActiveServer?.Id;
-            if (_serverId != nextId)
+            var next = (_model?.ActiveServer?.Id, _model?.ActiveServer?.BaseUrl);
+            if (_server != next)
             {
-                _serverId = nextId;
-                _submission = null;
-                Prompt.Text = "";
+                _server = next;
+                _projectless = false;
+                HomeInput.SetHomeProject(null, null);
                 SetDesktopContext(null);
                 _projectId = _openingPath = null;
                 RefreshProjects();
@@ -188,7 +178,7 @@ public sealed partial class HomeView : UserControl
         SetupCard.Visibility = connected ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void RefreshProjects()
+    private void RefreshProjects(bool userSelected = false)
     {
         if (_model is not { } model) return;
         if (model.Workbench.CurrentServer != model.ActiveServer)
@@ -198,43 +188,55 @@ public sealed partial class HomeView : UserControl
             ShellButton.IsEnabled = ProjectButton.IsEnabled = false;
             return;
         }
-        var projects = model.Workbench.Projects;
-        var selected = projects.FirstOrDefault(p => p.Id == _projectId && !p.Archived);
+        var projects = model.Workbench.Projects.Where(IsTaskProject).ToArray();
+        var selected = projects.FirstOrDefault(p => p.Id == _projectId);
         // openDirectory may finish before the project appears in the lists feed.
         if (selected is not null) _openingPath = null;
-        if (_openingPath is null)
+        // A catalog refresh can remove a peer's project or deliver the first list after the
+        // user has already started a projectless draft. Keep the exact target in both cases.
+        var hasDraft = HomeInput.HasUnsentDraft || HomeInput.HasHomeSelection || ContextChip.Visibility == Visibility.Visible;
+        if (selected is null && _openingPath is null && !_projectless && !hasDraft && !userSelected)
         {
-            selected ??= projects.FirstOrDefault(p => !p.Archived);
+            selected = projects.FirstOrDefault();
             _projectId = selected?.Id;
         }
-        ProjectName.Text = selected?.Name ?? _openingPath ?? "无项目";
+        var available = selected is not null || _projectId is null;
+        ProjectName.Text = selected?.Name ?? _openingPath ?? (available ? "无项目" : ProjectName.Text);
         ToolTipService.SetToolTip(ProjectButton, selected?.Path ?? ProjectName.Text);
-        ProjectButton.IsEnabled = projects.Any(p => !p.Archived);
+        ProjectButton.IsEnabled = projects.Length > 0 || !available;
         ShellButton.IsEnabled = selected is not null && OpenShell is not null;
+        HomeInput.SetHomeProject(model.ActiveServer?.BaseUrl, _projectId, available, userSelected);
     }
+
+    private static bool IsTaskProject(ProjectSummaryDto project) => !project.Archived && !project.SystemProject;
 
     private void OnProjectMenuOpening(object? sender, object e)
     {
         ProjectMenu.Items.Clear();
         if (_model is not { ActiveServer: { } server } model) return;
-        foreach (var project in model.Workbench.Projects.Where(p => !p.Archived))
+        void AddProject(ProjectSummaryDto? project)
         {
-            var item = new RadioMenuFlyoutItem { Text = project.Name, IsChecked = project.Id == _projectId };
-            ToolTipService.SetToolTip(item, project.Path);
+            var item = new RadioMenuFlyoutItem { Text = project?.Name ?? "无项目", IsChecked = project?.Id == _projectId };
+            if (project is not null) ToolTipService.SetToolTip(item, project.Path);
             item.Click += (_, _) =>
             {
-                if (model.ActiveServer != server) return;
+                if (model.ActiveServer != server || model.Workbench.CurrentServer != server) return;
+                if (project is not null && !model.Workbench.Projects.Any(p => IsTaskProject(p) && p.Id == project.Id)) return;
+                if (_projectId != project?.Id) SetDesktopContext(null);
                 _openingPath = null;
-                _projectId = project.Id;
-                RefreshProjects();
+                _projectless = project is null;
+                _projectId = project?.Id;
+                RefreshProjects(userSelected: true);
             };
             ProjectMenu.Items.Add(item);
         }
+        AddProject(null);
+        foreach (var project in model.Workbench.Projects.Where(IsTaskProject)) AddProject(project);
     }
 
     private async void OnOpenTerminal(object sender, RoutedEventArgs e)
     {
-        var project = _model?.Workbench.Projects.FirstOrDefault(p => p.Id == _projectId && !p.Archived);
+        var project = _model?.Workbench.Projects.FirstOrDefault(p => p.Id == _projectId && IsTaskProject(p));
         if (project is not null && OpenShell is { } open) await open(project);
     }
 
@@ -250,9 +252,14 @@ public sealed partial class HomeView : UserControl
         ToolTipService.SetToolTip(ContextChip, ContextTitle.Text);
     }
 
-    private void OnRemoveContext(object sender, RoutedEventArgs e) => AttachDesktopContext(null);
+    // The captured title stays local until the user inserts it into the editable prompt.
+    private void InsertContext(object sender, RoutedEventArgs e)
+    {
+        HomeInput.InsertWindowTitle(ContextTitle.Text);
+        SetDesktopContext(null);
+    }
 
-    private void OnDictationClick(object sender, RoutedEventArgs e) => ToggleDictation();
+    private void OnRemoveContext(object sender, RoutedEventArgs e) => AttachDesktopContext(null);
 
     private async void OnOpenDirectory(object sender, RoutedEventArgs e)
     {
@@ -301,7 +308,8 @@ public sealed partial class HomeView : UserControl
         var closed = false;
         dialog.Closed += (_, _) => closed = true;
 
-        bool IsCurrentServer() => _model == model && model.ActiveServer == server && model.Workbench.IsConnected;
+        bool IsCurrentServer() => _model == model && ReferenceEquals(model.ActiveServer, server) &&
+            model.Workbench.CurrentServer == server && model.Workbench.IsConnected;
 
         async Task BrowseAsync(string? path)
         {
@@ -310,7 +318,7 @@ public sealed partial class HomeView : UserControl
             try
             {
                 if (!IsCurrentServer()) return;
-                var result = await Task.Run(() => model.Host.BrowseDirectory(path).ReadData<DirectoryListing>());
+                var result = await Task.Run(() => model.Host.BrowseDirectory(server.BaseUrl, path).ReadData<DirectoryListing>());
                 if (closed || !IsCurrentServer()) return;
                 current = result;
                 pathLabel.Text = result.Path;
@@ -349,11 +357,14 @@ public sealed partial class HomeView : UserControl
         {
             if (await dialog.ShowAsync() != ContentDialogResult.Primary || current is null || !IsCurrentServer()) return;
             var directory = current.Path;
-            var project = await Task.Run(() => model.Host.OpenDirectory(directory).ReadData<OpenedProject>());
-            if (!IsCurrentServer()) return;
+            var previousProject = _projectId;
+            var project = await Task.Run(() => model.Host.OpenDirectory(server.BaseUrl, directory).ReadData<OpenedProject>());
+            if (!IsCurrentServer() || _projectId != previousProject || model.Workbench.SelectedSessionId is not null) return;
+            if (_projectId != project.Id) SetDesktopContext(null);
+            _projectless = false;
             _projectId = project.Id;
             _openingPath = directory;
-            RefreshProjects();
+            RefreshProjects(userSelected: true);
         }
         catch (Exception ex)
         {
@@ -362,57 +373,6 @@ public sealed partial class HomeView : UserControl
         finally
         {
             DirectoryButton.IsEnabled = true;
-        }
-    }
-
-    private void OnPromptChanged(object sender, TextChangedEventArgs e)
-    {
-        if (SendButton is not null) SendButton.IsEnabled = !_sending && !string.IsNullOrWhiteSpace(Prompt.Text);
-    }
-
-    private void OnSendClick(object sender, RoutedEventArgs e) => Send();
-
-    private async void Send()
-    {
-        if (Visibility != Visibility.Visible || Composer.Visibility != Visibility.Visible
-            || _model is not { ActiveServer: { } server } model || !model.Workbench.IsConnected
-            || string.IsNullOrWhiteSpace(Prompt.Text) || !SendButton.IsEnabled) return;
-        var prompt = Prompt.Text;
-        var projectId = _projectId;
-        // If the receipt was lost, retry the same submission instead of starting another turn.
-        if (_submission is not { } submission || submission.ServerUrl != server.BaseUrl ||
-            submission.ProjectId != projectId || submission.Prompt != prompt)
-            _submission = submission = new(server.BaseUrl, projectId, prompt, Guid.NewGuid());
-        _sending = true;
-        SendButton.IsEnabled = false;
-        ComposerNotice.Visibility = Visibility.Collapsed;
-        try
-        {
-            var response = await Task.Run(() => model.Host.CreateSession(server.BaseUrl, projectId, prompt, submission.Id));
-            if (_model != model || model.ActiveServer != server || _submission != submission) return;
-            var created = response.ReadData<CreatedSessionDto>();
-            if (!created.PromptAccepted || string.IsNullOrEmpty(created.SessionId))
-            {
-                ShowNotice("服务器尚未确认首条消息。");
-                return;
-            }
-            _submission = null;
-            if (Prompt.Text == prompt && _projectId == projectId)
-            {
-                Prompt.Text = "";
-                SetDesktopContext(null);
-                if (model.Workbench.SelectedSessionId is null && Visibility == Visibility.Visible)
-                    model.Workbench.SelectSession(created.SessionId);
-            }
-        }
-        catch (Exception ex)
-        {
-            if (_model == model && model.ActiveServer == server && _submission == submission) ShowNotice(ex.Message);
-        }
-        finally
-        {
-            _sending = false;
-            SendButton.IsEnabled = !string.IsNullOrWhiteSpace(Prompt.Text);
         }
     }
 

@@ -6,6 +6,7 @@
     <RootNamespace>Riffet</RootNamespace>
     <AssemblyName>Riffet</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Riffet.ico</ApplicationIcon>
     <Platforms>x64;ARM64</Platforms>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <UseWinUI>true</UseWinUI>
@@ -50,4 +51,14 @@
       <Link>riffet_prose.dll</Link>
     </Content>
   </ItemGroup>
+
+  <!-- The unpackaged SDK build emits the app PRI and loose XBF files outside the .NET publish list. -->
+  <Target Name="PublishWinUIResources" AfterTargets="Publish">
+    <ItemGroup>
+      <_WinUIResource Include="$(TargetDir)$(TargetName).pri;$(TargetDir)**\*.xbf" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_WinUIResource)"
+          DestinationFiles="@(_WinUIResource->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')"
+          SkipUnchangedFiles="true" />
+  </Target>
 </Project>

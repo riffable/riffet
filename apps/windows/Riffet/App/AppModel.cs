@@ -26,6 +26,11 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
 
     public WinHostClient Host { get; }
     public WorkbenchState Workbench { get; }
+    internal ConversationWindow? SessionWindow { get; set; }
+    internal WorkbenchState WorkbenchFor(string sessionId) =>
+        SessionWindow is { } window && window.Target.SessionId == sessionId ? window.State : Workbench;
+    internal bool IsVisibleInWindow(string sessionId) =>
+        SessionWindow is { IsActive: true } window && window.Target.SessionId == sessionId;
     public WslServerHost WslHost { get; }
     public WebHandoffService WebHandoff { get; }
     public TrayService Tray { get; }
@@ -55,6 +60,7 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
         get => _activeServer;
         private set
         {
+            SessionWindow?.Discard();
             _activeServer = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(ActiveServerBaseUrl));
@@ -113,7 +119,7 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
         Host.Start(new WinHostConfig(
             DataDir: _stateStore.RootDir,
             DeviceName: Environment.MachineName,
-            AppVersion: "0.16.0",
+            AppVersion: Updates.CurrentVersion,
             IanaTimeZone: ianaZone));
 
         Tray.Start();
@@ -124,48 +130,91 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
         _ = BootstrapConnectionAsync();
     }
 
-    private async Task BootstrapConnectionAsync()
+    private int _wslProbeVersion;
+    private int _connectionVersion;
+
+    // A slow distro probe or pairing must not overwrite a newer server selection.
+    internal Func<bool> BeginWslConnection()
     {
-        var probe = await WslHost.ProbeAsync(Preferences.PreferredWslDistro);
-        _uiQueue.TryEnqueue(() => WslPresence = probe.Presence);
+        var version = ++_connectionVersion;
+        var preferred = Preferences.PreferredWslDistro;
+        return () => version == _connectionVersion && preferred == Preferences.PreferredWslDistro;
+    }
 
-        // 1. Prefer last explicitly selected server if present.
+    internal async Task<WslProbeResult> ProbeWslAsync()
+    {
+        var version = ++_wslProbeVersion;
+        var preferred = Preferences.PreferredWslDistro;
+        var probe = await WslHost.ProbeAsync(preferred);
+        if (version == _wslProbeVersion && preferred == Preferences.PreferredWslDistro)
+            WslPresence = probe.Presence;
+        return probe;
+    }
+
+    private Task BootstrapConnectionAsync()
+    {
         var last = Servers.FirstOrDefault(s => s.Id == Preferences.LastServerId);
-        if (last is not null)
-        {
-            _uiQueue.TryEnqueue(() => ConnectToServer(last));
-            return;
-        }
+        if (last is not { IsWslLocal: false }) return ConnectLocalAsync(last, userInitiated: false);
+        ConnectToServer(last);
+        return ProbeWslAsync();
+    }
 
-        // 2. Otherwise adopt a running WSL 2 local server with zero-QR auto-pairing.
-        if (probe.Presence == WslServerPresence.RunningAdopted && probe.Daemon is not null)
-        {
-            var paired = await WslHost.EnsureAutoPairedAsync(probe.Daemon, Environment.MachineName);
-            if (paired)
-            {
-                var wslEntry = new SavedServerEntry(
-                    Id: $"wsl:{probe.Daemon.Distro}",
-                    Name: $"本机 WSL ({probe.Daemon.Distro})",
-                    BaseUrl: probe.Daemon.BaseUrl,
-                    IsWslLocal: true,
-                    WslDistro: probe.Daemon.Distro,
-                    AddedAt: DateTimeOffset.UtcNow);
-                _uiQueue.TryEnqueue(() =>
-                {
-                    UpsertServer(wslEntry);
-                    ConnectToServer(wslEntry);
-                });
-                return;
-            }
-        }
+    private async Task ConnectLocalAsync(SavedServerEntry? saved, bool userInitiated)
+    {
+        var current = BeginWslConnection();
+        var probe = userInitiated && saved?.WslDistro is { } distro && distro != Preferences.PreferredWslDistro
+            ? await WslHost.ProbeAsync(distro)
+            : await ProbeWslAsync();
+        if (!current()) return;
+        var error = probe.Presence == WslServerPresence.RunningAdopted && probe.Daemon is { } daemon &&
+            (saved is null || string.Equals(saved.WslDistro, daemon.Distro, StringComparison.OrdinalIgnoreCase))
+            ? await ConnectWslAsync(daemon, current, userInitiated)
+            : "暂时无法连接 WSL 本机服务。";
+        if (!current() || error is null) return;
+        if (ActiveServer is null) Host.InstallDetached();
+        if (userInitiated) Workbench.LastErrorBanner = error;
+    }
 
-        // 3. Fallback: detached workbench shell with SetupCard (docs/design/DECISIONS.md 2026-11-18).
-        _uiQueue.TryEnqueue(() => Host.InstallDetached());
+    // The native credential store and caches are keyed by base URL. A different
+    // distribution must never receive an existing entry's credential or replace it.
+    private string? LocalAddressConflict(string baseUrl, string? distro)
+    {
+        var other = Servers.FirstOrDefault(s => s.BaseUrl.Equals(baseUrl, StringComparison.OrdinalIgnoreCase) &&
+            (s.IsWslLocal != (distro is not null) || !string.Equals(s.WslDistro, distro, StringComparison.OrdinalIgnoreCase)));
+        return other is null ? null : $"此地址已用于「{other.Name}」，请换一个端口。";
+    }
+
+    internal async Task<string?> ConnectWslAsync(WslDaemonInfo daemon, Func<bool> current, bool userInitiated = true)
+    {
+        if (LocalAddressConflict(daemon.BaseUrl, daemon.Distro) is { } conflict) return conflict;
+        var existing = Servers.FirstOrDefault(s => s.IsWslLocal &&
+            string.Equals(s.WslDistro, daemon.Distro, StringComparison.OrdinalIgnoreCase));
+        bool CanPair() => current() && SessionWindow?.CanLeaveServer() != false;
+        var paired = await WslHost.EnsureAutoPairedAsync(daemon, Environment.MachineName, existing, CanPair, userInitiated);
+        if (!current()) return null;
+        if (paired == LocalPairingResult.Failed) return "本机服务配对失败。";
+        var entry = existing is not null ? existing with { BaseUrl = daemon.BaseUrl } :
+            new SavedServerEntry($"wsl:{daemon.Distro}", $"本机 WSL ({daemon.Distro})", daemon.BaseUrl,
+                IsWslLocal: true, WslDistro: daemon.Distro, AddedAt: DateTimeOffset.UtcNow);
+        if (existing != entry) UpsertServer(entry);
+        ActivateServer(entry, forceReconnect: paired == LocalPairingResult.Issued);
+        if (existing is not null && !Servers.Any(s => s.BaseUrl.Equals(existing.BaseUrl, StringComparison.OrdinalIgnoreCase)))
+            Host.ForgetToken(existing.BaseUrl);
+        return null;
     }
 
     public void ConnectToServer(SavedServerEntry entry)
     {
-        if (Workbench.CurrentServer == entry && Workbench.IsConnected) return;
+        if (SessionWindow?.CanLeaveServer() == false) return;
+        if (entry.IsWslLocal) _ = ConnectLocalAsync(entry, userInitiated: true);
+        else ActivateServer(entry);
+    }
+
+    private void ActivateServer(SavedServerEntry entry, bool forceReconnect = false)
+    {
+        ++_connectionVersion;
+        if (!forceReconnect && Workbench.CurrentServer == entry && Workbench.IsConnected) return;
+        _deviceActions.RevokePending();
         ActiveServer = entry;
         UpdatePreferences(p => p with { LastServerId = entry.Id });
         Workbench.SetServer(entry);
@@ -190,18 +239,22 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
 
     public void ForgetServer(SavedServerEntry entry)
     {
+        if (ActiveServer?.Id == entry.Id && SessionWindow?.CanLeaveServer() == false) return;
+        ++_connectionVersion;
         Host.ForgetToken(entry.BaseUrl);
         Servers.Remove(entry);
         _stateStore.SaveServers(Servers);
         if (ActiveServer?.Id == entry.Id)
         {
+            _deviceActions.RevokePending();
             ActiveServer = null;
             var next = Servers.FirstOrDefault();
-            if (next is not null) ConnectToServer(next);
+            if (next is { IsWslLocal: false }) ActivateServer(next);
             else
             {
                 Workbench.SetServer(null);
                 Host.InstallDetached();
+                if (next is not null) _ = ConnectLocalAsync(next, userInitiated: false);
             }
         }
     }
@@ -214,6 +267,9 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
             return (false, "请输入有效的服务器地址和一次性配对码，或直接粘贴配对二维码内容。");
         }
 
+        if (LocalAddressConflict(parsed.BaseUrl, null) is { } conflict) return (false, conflict);
+        if (SessionWindow?.CanLeaveServer() == false) return (false, "请先处理独立窗口中的会话。");
+        var version = ++_connectionVersion;
         var response = await Task.Run(() => Host.Pair(parsed.BaseUrl, parsed.Code, Environment.MachineName));
         if (!response.Ok)
         {
@@ -230,11 +286,21 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
             CertificateFingerprint: parsed.Fingerprint,
             AddedAt: DateTimeOffset.UtcNow);
 
-        _uiQueue.TryEnqueue(() =>
+        if (version != _connectionVersion) return (false, "服务器连接已变化，请重试。");
+        if (SessionWindow?.CanLeaveServer() == false) return (false, "请先处理独立窗口中的会话。");
+        if (response.Data is not { ValueKind: JsonValueKind.Object } data ||
+            !data.TryGetProperty("token", out var value) || value.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(value.GetString())) return (false, "配对失败，未收到设备令牌。");
+        try
         {
-            UpsertServer(entry);
-            ConnectToServer(entry);
-        });
+            LocalPairingService.SavePairing(_secrets, parsed.BaseUrl, value.GetString()!);
+        }
+        catch (InvalidOperationException)
+        {
+            return (false, "无法保存设备凭据。");
+        }
+        UpsertServer(entry);
+        ActivateServer(entry);
         return (true, null);
     }
 
@@ -263,7 +329,13 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
     {
         _uiQueue.TryEnqueue(() =>
         {
+            if (eventType.StartsWith("window:", StringComparison.Ordinal))
+            {
+                SessionWindow?.Receive(eventType, payloadJson);
+                return;
+            }
             Workbench.ApplyHostEvent(eventType, payloadJson);
+            if (eventType == "lists") SessionWindow?.RefreshTitle();
             if (eventType == "inbox")
             {
                 Tray.UpdateBadgeCount(Workbench.InboxCount);
@@ -274,8 +346,14 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
     private void OnPropertyChanged([CallerMemberName] string? name = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
 
+    internal void RevokePendingDeviceActions() => _deviceActions.RevokePending();
+
     public void Dispose()
     {
+        SessionWindow?.Discard();
+        _deviceActions.RevokePending();
+        ++_connectionVersion;
+        ++_wslProbeVersion;
         Host.EventReceived -= OnHostEvent;
         Host.TerminalOutputReceived -= Workbench.OnTerminalOutput;
         Hotkeys.Dispose();

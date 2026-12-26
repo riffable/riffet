@@ -9,10 +9,13 @@ namespace Riffet.Core.Bridge;
 public static unsafe class RiffetKitNative
 {
     public const string DllName = "RiffetKit";
-    public const int ExpectedAbiVersion = 2;
+    public const int ExpectedAbiVersion = 3;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void EventCallback(nint userData, nint eventTypeUtf8, nint payloadJsonUtf8);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate void BrowserCallback(nint userData, long viewerId, nint bytesPtr, int length, int jpeg);
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void TerminalCallback(
@@ -70,7 +73,8 @@ public static unsafe class RiffetKitNative
         nint deviceCapabilities,
         nint deviceExecute,
         nint screenLocked,
-        nint biometric);
+        nint biometric,
+        nint onBrowser);
 
     [DllImport(DllName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "riffet_win_dispatch")]
     public static extern nint Dispatch(long handle, nint commandJsonUtf8);

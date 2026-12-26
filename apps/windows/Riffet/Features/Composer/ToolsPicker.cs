@@ -1,46 +1,33 @@
 using Microsoft.UI.Xaml.Controls;
+using Riffet.Core.Bridge;
 
 namespace Riffet.Features.Composer;
 
-public sealed record ConversationTool(string Id, string Label, bool Enabled, bool Available = true);
-
-public sealed record ToolsPickerState(
-    ConversationTool? WindowsDevice,
-    IReadOnlyList<ConversationTool> Plugins,
-    IReadOnlyList<ConversationTool> McpTools)
-{
-    public bool HasTools => WindowsDevice is not null || Plugins.Count > 0 || McpTools.Count > 0;
-}
-
 internal static class ToolsPicker
 {
-    public static MenuFlyout Build(ToolsPickerState state, Action<string, bool> update)
+    public static MenuFlyout Build(ComposerToolsDto state, IReadOnlyList<string> selected, Action<string, bool> update)
     {
         var flyout = new MenuFlyout();
-        if (state.WindowsDevice is { } device) flyout.Items.Add(CreateItem(device, update));
-        AddGroup(flyout, "插件", state.Plugins, update);
-        AddGroup(flyout, "MCP 工具", state.McpTools, update);
-        return flyout;
-    }
-
-    private static void AddGroup(MenuFlyout flyout, string name, IReadOnlyList<ConversationTool> tools,
-        Action<string, bool> update)
-    {
-        if (tools.Count == 0) return;
-        var group = new MenuFlyoutSubItem { Text = name };
-        foreach (var tool in tools) group.Items.Add(CreateItem(tool, update));
-        flyout.Items.Add(group);
-    }
-
-    private static ToggleMenuFlyoutItem CreateItem(ConversationTool tool, Action<string, bool> update)
-    {
-        var item = new ToggleMenuFlyoutItem
+        foreach (var group in state.Options.GroupBy(o => o.Kind))
         {
-            Text = tool.Label,
-            IsChecked = tool.Enabled,
-            IsEnabled = tool.Available,
-        };
-        item.Click += (_, _) => update(tool.Id, item.IsChecked);
-        return item;
+            var parent = group.Key switch
+            {
+                "device" => new MenuFlyoutSubItem { Text = "设备" },
+                "server" => new MenuFlyoutSubItem { Text = "服务器" },
+                "plugin" => new MenuFlyoutSubItem { Text = "插件" },
+                _ => null,
+            };
+            if (parent is not null) flyout.Items.Add(parent);
+            foreach (var tool in group)
+            {
+                var on = selected.Contains(tool.Id);
+                var item = new ToggleMenuFlyoutItem { Text = tool.Label, IsChecked = on, IsEnabled = on || tool.Available };
+                item.Click += (_, _) => update(tool.Id, item.IsChecked);
+                (parent?.Items ?? flyout.Items).Add(item);
+            }
+        }
+        if (flyout.Items.Count == 0)
+            flyout.Items.Add(new MenuFlyoutItem { Text = "没有可用的工具", IsEnabled = false });
+        return flyout;
     }
 }

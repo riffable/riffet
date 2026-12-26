@@ -9,9 +9,22 @@ on:
       - 'apps/mobile/core/**'
       - 'apps/mobile/client/**'
       - 'apps/mobile/terminal/**'
+      - 'apps/mobile/gradle/**'
+      - 'apps/mobile/*.gradle.kts'
+      - 'apps/mobile/gradle.properties'
+      - 'apps/mobile/gradlew*'
       - 'crates/riffet-prose/**'
       - 'scripts/build-prose.mjs'
+      - 'scripts/native-build-lib.mjs'
       - 'scripts/gen-windows-tokens.ts'
+      - 'scripts/svg-icon-path.ts'
+      - 'scripts/theme-blocks*'
+      - 'packages/contracts/**'
+      - 'apps/web/src/styles/index.css'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - '.node-version'
       - '.github/workflows/ci-windows.yml'
       - 'global.json'
   pull_request:
@@ -47,6 +60,7 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm gen:windows-tokens:check
       - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
         with:
           dotnet-version: '9.0.x'
@@ -55,15 +69,11 @@ jobs:
         run: .\gradlew.bat :client:linkReleaseSharedMingwX64 --console=plain
       - name: Build riffet_prose.dll
         run: node scripts/build-prose.mjs --windows
-      - name: Stage native DLLs
-        run: ./apps/windows/scripts/build-native.ps1 -Configuration Release -Arch x64 -SkipKotlin -SkipProse
-      - name: Restore Windows packages
-        run: dotnet restore apps/windows/Riffet.sln
-      - name: Build the app
+      - name: Build and check the unsigned x64 ZIP
         shell: pwsh
         run: |
           $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
           if (-not $msbuild) { throw 'MSBuild not found' }
-          & $msbuild apps/windows/Riffet.sln /p:Configuration=Release /p:Platform=x64 /m
+          ./apps/windows/scripts/release.ps1 -ZipOnly -SkipKotlin -SkipProse -MSBuildPath $msbuild
       - name: Run Windows tests
         run: dotnet test apps/windows/Riffet.Tests/Riffet.Tests.csproj -c Release

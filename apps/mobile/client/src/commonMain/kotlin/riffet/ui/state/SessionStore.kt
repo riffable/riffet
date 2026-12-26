@@ -768,7 +768,7 @@ class SessionStore(
     }
 
     /** Invalidate the stream before the linked object's route can disappear. */
-    private fun closeSelected() {
+    internal fun closeSelected() {
         pendingDiscussion = null
         sync.clear()
         _liveMetrics.value = emptyMap()

@@ -13,3 +13,16 @@ internal sealed record GitChange(string Path, GitChangeGroup Group, char Status,
 
     public override string ToString() => $"{StateLabel}  {Path}";
 }
+
+public sealed record GitHistoryCommit(string Hash, string Subject, string Author, string Date)
+{
+    public string Metadata
+    {
+        get
+        {
+            var hash = Hash.Length <= 8 ? Hash : Hash[..8];
+            var date = DateTimeOffset.TryParse(Date, out var value) ? value.ToLocalTime().ToString("g") : Date;
+            return $"{hash} · {Author} · {date}";
+        }
+    }
+}

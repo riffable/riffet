@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -38,7 +39,7 @@ private fun OpenSessionState.catalogTarget() = selected?.let {
     CatalogTarget(it.id, epoch, it.agent, it.backendProfileId, it.projectId)
 }
 
-private data class Selection(val model: String?, val approval: String?, val canStop: Boolean?)
+internal data class ComposerSelection(val model: String?, val approval: String?, val canStop: Boolean?)
 
 /** The catalog and its defaults belong to one visit to one provider on this store. */
 internal suspend fun SessionStore.observeComposer(api: RiffetApi, emit: (String) -> Unit) {
@@ -56,17 +57,17 @@ internal suspend fun SessionStore.observeComposer(api: RiffetApi, emit: (String)
                 opened.canStopStartingRun -> true
                 else -> opened.canStop
             }
-            Selection(opened.selected?.model, opened.selected?.approval, canStop)
+            ComposerSelection(opened.selected?.model, opened.selected?.approval, canStop)
         }.distinctUntilChanged()
         combine(choices, catalog) { choice, entry ->
-            choice.payload(api.baseUrl, target.id, entry)
+            choice.payload(api.baseUrl, target.id, entry).toString()
         }.distinctUntilChanged().collect { payload ->
             if (openSession.value.catalogTarget() == target) emit(payload)
         }
     }
 }
 
-private fun Selection.payload(baseUrl: String, sessionId: String, entry: NativeBackendCatalogEntry?): String {
+internal fun ComposerSelection.payload(baseUrl: String, sessionId: String, entry: NativeBackendCatalogEntry?): JsonObject {
     val caps = entry?.capabilities
     val catalog = entry?.models?.takeIf { caps?.supportsModelSelection == true }.orEmpty()
     val current = model?.takeIf { it.isNotBlank() } ?: entry?.defaultModel.orEmpty()
@@ -115,7 +116,7 @@ private fun Selection.payload(baseUrl: String, sessionId: String, entry: NativeB
                 put("label", mode.label)
             })
         })
-    }.toString()
+    }
 }
 
 /** SessionStore routes to the original peer and applies the returned Session before we reply. */

@@ -7,6 +7,17 @@ using System.Collections.Generic;
 
 namespace Riffet.Theme.Generated;
 
+public static class FileBudget
+{
+    public const long AttachmentBytes = 1073741824;
+    public const long InlineAttachmentBytes = 25165824;
+}
+
+public static class BrowserBudget
+{
+    public const int ViewerBufferBytes = 2097152;
+}
+
 public static class WorkspaceBudget
 {
     public const int MaxTabsPerPane = 100;

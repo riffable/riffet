@@ -20,10 +20,12 @@
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}" VerticalAlignment="Center">
                     <theme:RiffetIcon NameKey="GitBranch" Foreground="{ThemeResource RiffetFg3Brush}" />
-                    <TextBlock Text="工作区" Foreground="{ThemeResource RiffetFgBrush}" VerticalAlignment="Center"
+                    <TextBlock x:Name="ViewTitle" Text="工作区" Foreground="{ThemeResource RiffetFgBrush}" VerticalAlignment="Center"
                                FontSize="{x:Bind tokens:FontSize.Sm}" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Xs}">
+                    <Button x:Name="HistoryButton" Content="历史" Click="ToggleHistory"
+                            Style="{StaticResource RiffetChipButtonStyle}" />
                     <Button x:Name="StageButton" Content="暂存" Click="Stage" Background="Transparent"
                             Style="{StaticResource RiffetChipButtonStyle}" />
                     <Button x:Name="UnstageButton" Content="取消暂存" Click="Unstage" Background="Transparent"
@@ -58,6 +60,22 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
+        <ListView x:Name="HistoryList" Grid.Row="1" SelectionMode="Single" SelectionChanged="SelectCommit"
+                  ItemContainerStyle="{StaticResource RiffetListItemStyle}" AutomationProperties.Name="Git 历史"
+                  Visibility="Collapsed">
+            <ListView.ItemTemplate>
+                <DataTemplate x:DataType="local:GitHistoryCommit">
+                    <StackPanel Spacing="{x:Bind tokens:Space.Xs}">
+                        <TextBlock Text="{x:Bind Subject}" TextTrimming="CharacterEllipsis"
+                                   FontSize="{x:Bind tokens:FontSize.Sm}" Foreground="{ThemeResource RiffetFgBrush}" />
+                        <TextBlock Text="{x:Bind Metadata}" TextTrimming="CharacterEllipsis"
+                                   FontSize="{x:Bind tokens:FontSize.Xs}" Foreground="{ThemeResource RiffetFg3Brush}" />
+                    </StackPanel>
+                </DataTemplate>
+            </ListView.ItemTemplate>
+        </ListView>
+        <Button x:Name="OlderButton" Grid.Row="3" Content="更早的提交" Click="Older"
+                Style="{StaticResource RiffetChipButtonStyle}" Visibility="Collapsed" />
         <Grid x:Name="Preview" Grid.Row="2" RowSpacing="{x:Bind tokens:Space.Sm}" Visibility="Collapsed">
             <Grid.RowDefinitions>
                 <RowDefinition Height="1" />
@@ -65,7 +83,21 @@
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <Border Background="{ThemeResource RiffetLineBrush}" />
-            <TextBlock x:Name="DiffTitle" Grid.Row="1" TextWrapping="Wrap" />
+            <StackPanel Grid.Row="1" Spacing="{x:Bind tokens:Space.Xs}">
+                <TextBlock x:Name="DiffTitle" TextWrapping="Wrap" />
+                <Button x:Name="CommitFiles" Click="ChooseFile" HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Stretch" Style="{StaticResource RiffetChipButtonStyle}"
+                        Visibility="Collapsed" AutomationProperties.Name="提交中的文件">
+                    <Grid ColumnSpacing="{x:Bind tokens:Space.Sm}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="FileName" TextTrimming="CharacterEllipsis" FontSize="{x:Bind tokens:FontSize.Sm}" />
+                        <theme:RiffetIcon x:Name="FileArrow" Grid.Column="1" NameKey="ChevronDown" />
+                    </Grid>
+                </Button>
+            </StackPanel>
             <ListView x:Name="Diff" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="False"
                       Background="{ThemeResource RiffetBgSubtleBrush}"
                       ScrollViewer.HorizontalScrollMode="Enabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"

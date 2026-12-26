@@ -40,7 +40,7 @@
                         AutomationProperties.Name="终端" ToolTipService.ToolTip="终端">
                     <theme:RiffetIcon NameKey="SquareTerminal" />
                 </Button>
-                <Button Click="OnChanges" Style="{StaticResource RiffetIconButtonStyle}"
+                <Button x:Name="ChangesButton" Click="OnChanges" Style="{StaticResource RiffetIconButtonStyle}"
                         AutomationProperties.Name="变更" ToolTipService.ToolTip="变更">
                     <theme:RiffetIcon NameKey="GitBranch" />
                 </Button>
@@ -53,7 +53,8 @@
                             <MenuFlyoutItem x:Name="PinItem" Text="置顶" Click="OnPin" />
                             <MenuFlyoutItem x:Name="ArchiveItem" Text="归档" Click="OnArchive" />
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="文件" Click="OnFiles" />
+                            <MenuFlyoutItem x:Name="NewWindowItem" Text="在新窗口中打开" KeyboardAcceleratorTextOverride="Ctrl+Alt+O" Click="OnNewWindow" />
+                            <MenuFlyoutItem x:Name="FilesItem" Text="文件" Click="OnFiles" />
                             <MenuFlyoutItem x:Name="ExportItem" Text="导出" Click="OnExport" />
                             <MenuFlyoutItem x:Name="WebButton" Text="在 Web 中打开" Click="OnOpenWeb" />
                         </MenuFlyout>

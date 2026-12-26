@@ -16,7 +16,7 @@ public static class BridgeJson
 public sealed record WinHostConfig(
     string? DataDir = null,
     string? DeviceName = null,
-    string AppVersion = "0.16.0",
+    string AppVersion = "0.0.0",
     string? IanaTimeZone = null);
 
 public sealed record HostError(string Code, string Message);
@@ -68,7 +68,8 @@ public sealed record ProjectSummaryDto(
     string Id,
     string Name,
     string Path,
-    bool Archived);
+    bool Archived,
+    bool SystemProject = false);
 
 public sealed record ListsEventDto(
     string BaseUrl,
@@ -97,7 +98,27 @@ public sealed record ComposerStateDto(
     string Approval,
     bool CanStop);
 
-public sealed record InboxEventDto(int Count);
+public sealed record InboxEventDto(int Count, string BaseUrl);
+
+public sealed record SessionAlertDto(string BaseUrl, string SessionId, string Kind, string Title);
+
+public sealed record InteractionFrameDto(string BaseUrl, string SessionId, bool InboxLoaded,
+    IReadOnlyList<InteractionRequestDto> Requests);
+
+public sealed record InteractionOptionDto(string Id, string Label, bool Selected, string? Description, string? Preview);
+
+public sealed record InteractionActionDto(string Id, string? Label, string? Detail, string? Tone, bool Selecting,
+    bool Decline, bool Approval, bool Quick);
+
+public readonly record struct InteractionKey(string SessionId, string Source, string Id, string Revision);
+
+public sealed record InteractionRequestDto(string SessionId, string Source, string Id, string Revision,
+    string? Title, string? Message, int? QuestionIndex, int? QuestionCount, bool Multiple,
+    bool AllowOther, string? OtherText, bool OtherLocked, IReadOnlyList<InteractionOptionDto> Options,
+    IReadOnlyList<InteractionActionDto> Actions)
+{
+    [JsonIgnore] public InteractionKey Key => new(SessionId, Source, Id, Revision);
+}
 
 public sealed record WinDeviceActionResultDto(
     bool Ok,

@@ -17,6 +17,8 @@
 
 - `App/App.xaml` 在项目子目录里，必须在 `Riffet.csproj` 中从 `Page` 移除并声明为 `ApplicationDefinition`。否则应用缺少 WinUI 的 XAML 元数据，能编译但启动时加载 `XamlControlsResources` 会退出。用 `dotnet msbuild Riffet.csproj -getItem:ApplicationDefinition` 核对入口。
 
+- 无打包模式下，`dotnet publish` 可能漏掉 `Riffet.pri` 和各子目录的 `.xbf`。从发布 ZIP 解压到空目录启动检查，保留 `PublishWinUIResources`，避免复制构建目录里的 WebView2 用户数据。
+
 ## 界面
 
 - 行为遵循 Windows 11 Fluent（`Ctrl` 快捷键、独立设置窗、托盘常驻、自定义标题栏右侧窗口按钮），外观遵循 Riffet 单一风格。
