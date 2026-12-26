@@ -17,7 +17,8 @@ import { formatDuration } from '@/lib/format-duration';
 import { serverOfObject } from '@/lib/server-routing';
 import { toast } from '@/lib/toast';
 import { errorMessage, formatDateTime, newId } from '@/lib/utils';
-import { DeliveryDialog } from './DeliveryDialog';
+import { DeliveryDialog, type DeliverySelection } from './DeliveryDialog';
+import { deliveryHistory } from './deliveryHistory';
 import { MergePreviewFiles } from './MergePreviewFiles';
 import { MergeDialog } from '../../panels/PublishSection';
 import { EmbeddedConversation } from '../../session/EmbeddedConversation';
@@ -253,7 +254,7 @@ function Attempt({ attempt: a, open }: { attempt: WorkflowAttempt; open: Open })
   const { t } = useLingui();
   const verdicts = useVerdicts();
   const duration = attemptDurationMs(a);
-  const verdict = a.reportedVerdict ?? a.verdict;
+  const verdict = a.status === 'completed' ? a.verdict : undefined;
   return <div className="space-y-1.5 edge-t pt-2">
     <div className="flex flex-wrap items-center gap-2 text-xs text-fg-3">
       <Status status={a.status} />
@@ -315,7 +316,9 @@ function WorktreePanel({ projectId, runId, run, onOpenSession }: {
   const [error, setError] = useState('');
   const [cleaning, setCleaning] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<WorkflowWorktreeEntry>();
-  const [review, setReview] = useState<WorkflowWorktreeEntry>();
+  const [review, setReview] = useState<DeliverySelection>();
+  const history = useMemo(() => deliveryHistory(run, entries ?? []), [run, entries]);
+  const mergeRecord = mergeTarget && history.get(mergeTarget.attemptId)?.find(item => item.version.versionId === mergeTarget.delivery?.versionId);
   const [saving, setSaving] = useState('');
   const delivery = useMemo(() => {
     const version = mergeTarget?.delivery;
@@ -373,15 +376,24 @@ function WorktreePanel({ projectId, runId, run, onOpenSession }: {
     <div className="divide-y divide-line">
       {entries.map(entry => {
         const attempt = run.attempts.find(a => a.id === entry.attemptId);
+        const record = history.get(entry.attemptId)?.[0];
+        const baseId = record?.lastRead?.version.versionId;
         const canSave = entry.active && entry.worktreeBase && !entry.archived && ['completed', 'failed'].includes(entry.status);
         return <div key={entry.attemptId} className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 text-xs">
           <span className="min-w-0 truncate font-mono text-fg">{entry.branch || entry.path}</span>
+          {record && <span className="font-mono text-fg-3">{record.version.versionId.slice(0, 8)}</span>}
+          {record?.readers.length ? <Badge>{t`有读取记录`}</Badge> : record?.olderReadOnly && <Badge tone="warning">{t`仅旧版有读取记录`}</Badge>}
           {entry.dirty && <Badge tone="warning">{t`未提交改动`}</Badge>}
           {typeof entry.commits === 'number' && entry.commits > 0 && <span className="text-fg-3">{t`${entry.commits} 个提交`}</span>}
           {entry.deliveryError && <span className="text-danger">{entry.deliveryError}</span>}
           {entry.error && <span className="text-danger">{entry.error}</span>}
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            {entry.delivery && <Button size="xs" variant="ghost" onClick={() => setReview(entry)}>{t`查看改动`}</Button>}
+          <span className="ml-auto flex flex-wrap items-center justify-end gap-1">
+            {record && baseId && <Button size="xs" variant="ghost" onClick={() => setReview({
+              attemptId: entry.attemptId, versionId: record.version.versionId, baseId,
+            })}>{t`对比已读版本`}</Button>}
+            {record && <Button size="xs" variant="ghost" onClick={() => setReview({
+              attemptId: entry.attemptId, versionId: record.version.versionId,
+            })}>{t`查看改动`}</Button>}
             {!entry.archived && entry.active && entry.status === 'completed' && entry.worktreeBase && entry.delivery?.complete &&
               <Button size="xs" variant="secondary" onClick={() => setMergeTarget(entry)}><IconGitMerge />{t`合并`}</Button>}
             {(attempt?.sessionId || canSave) && <DropdownMenu>
@@ -399,16 +411,17 @@ function WorktreePanel({ projectId, runId, run, onOpenSession }: {
         </div>;
       })}
     </div>
-    {review && <DeliveryDialog projectId={projectId} runId={runId} entry={review}
-      prior={entries.slice(0, entries.findIndex(row => row.attemptId === review.attemptId)).findLast(row => row.stepId === review.stepId && row.delivery)?.delivery}
-      close={() => setReview(undefined)} />}
+    {review && <DeliveryDialog projectId={projectId} runId={runId} selection={review} select={setReview}
+      versions={history.get(review.attemptId)} titleOf={id => titleOf(run, id)}
+      openSession={id => { setReview(undefined); onOpenSession(id); }} close={() => setReview(undefined)} />}
     {mergeTarget && delivery && (
       <MergeDialog
         open
         onOpenChange={open => { if (!open) setMergeTarget(undefined); }}
         branch={mergeTarget.branch ?? mergeTarget.path}
         delivery={delivery}
-        description={`${mergeTarget.branch} · ${delivery.versionId.slice(0, 8)}`}
+        description={[mergeTarget.branch, delivery.versionId.slice(0, 8),
+          mergeRecord?.olderReadOnly && t`仅旧版有读取记录`].filter(Boolean).join(' · ')}
         dirty={mergeTarget.delivery?.pending ?? Boolean(mergeTarget.dirty)}
         merge={options => apiFor(serverOfObject(projectId)).mergeWorktree(mergeTarget.worktreeProjectId, options)}
         onMerged={() => { setMergeTarget(undefined); setRevision(v => v + 1); }}

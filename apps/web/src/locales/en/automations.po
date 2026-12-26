@@ -171,6 +171,10 @@ msgstr "Delete only"
 msgid "仅我"
 msgstr "Only me"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "仅旧版有读取记录"
+msgstr "Only an earlier version was read"
+
 #: src/app/automations/SendLater.tsx
 msgid "今天"
 msgstr "Today"
@@ -605,6 +609,11 @@ msgstr "Live"
 msgid "审查结果是否通过？"
 msgstr "Does the review pass?"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "对比已读版本"
+msgstr "Compare with a previously read version"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "对照两份报告，给出建议、分歧和待核实项。"
 msgstr "Compare the reports. List recommendations, disagreements and points to verify."
@@ -635,6 +644,7 @@ msgstr "Stopped"
 msgid "已写入的改动会保留。"
 msgstr "Existing changes will be kept."
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已复用"
 msgstr "Reused"
@@ -652,6 +662,7 @@ msgstr "Paused"
 msgid "已暂停派发，正在执行的步骤会继续。"
 msgstr "Dispatch paused. Active steps will continue."
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已替代"
 msgstr "Superseded"
@@ -681,6 +692,10 @@ msgstr "Sessions it already started are kept."
 msgctxt "tasks-schedule-ended"
 msgid "已结束"
 msgstr "Ended"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "已读取"
+msgstr "Read"
 
 #: src/app/automations/workflows/FlowParts.tsx
 msgid "已调整"
@@ -1106,6 +1121,11 @@ msgstr "Change assignee"
 #: src/app/automations/workflows/WorkflowGraph.tsx
 msgid "有步骤互相等待，或缺少前置步骤。"
 msgstr "Some dependencies are circular or missing."
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "有读取记录"
+msgstr "Read by an agent"
 
 #: src/app/automations/workflows/CollaborationPage.tsx
 msgid "服务器已离线"

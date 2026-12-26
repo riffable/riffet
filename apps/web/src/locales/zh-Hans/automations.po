@@ -171,6 +171,10 @@ msgstr "仅删除"
 msgid "仅我"
 msgstr "仅我"
 
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "仅旧版有读取记录"
+msgstr "仅旧版有读取记录"
+
 #: src/app/automations/SendLater.tsx
 msgid "今天"
 msgstr "今天"
@@ -605,6 +609,11 @@ msgstr "实时对话"
 msgid "审查结果是否通过？"
 msgstr "审查结果是否通过？"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "对比已读版本"
+msgstr "对比已读版本"
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "对照两份报告，给出建议、分歧和待核实项。"
 msgstr "对照两份报告，给出建议、分歧和待核实项。"
@@ -635,6 +644,7 @@ msgstr "已停止"
 msgid "已写入的改动会保留。"
 msgstr "已写入的改动会保留。"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已复用"
 msgstr "已复用"
@@ -652,6 +662,7 @@ msgstr "已暂停"
 msgid "已暂停派发，正在执行的步骤会继续。"
 msgstr "已暂停派发，正在执行的步骤会继续。"
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已替代"
 msgstr "已替代"
@@ -681,6 +692,10 @@ msgstr "已经运行出的会话会保留。"
 msgctxt "tasks-schedule-ended"
 msgid "已结束"
 msgstr "已结束"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "已读取"
+msgstr "已读取"
 
 #: src/app/automations/workflows/FlowParts.tsx
 msgid "已调整"
@@ -1106,6 +1121,11 @@ msgstr "更换执行者"
 #: src/app/automations/workflows/WorkflowGraph.tsx
 msgid "有步骤互相等待，或缺少前置步骤。"
 msgstr "有步骤互相等待，或缺少前置步骤。"
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "有读取记录"
+msgstr "有读取记录"
 
 #: src/app/automations/workflows/CollaborationPage.tsx
 msgid "服务器已离线"

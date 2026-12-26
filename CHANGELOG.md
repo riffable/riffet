@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
+- On the web, see which workflow steps read each delivery, open their conversations, and compare a revision with an earlier version they read.
 - Long web conversations do less work when opening tool-heavy histories and updating the turn list while a reply streams.
 - Checkboxes and list rows now keep their larger tap areas on phones that also support hover.
 - On touchscreens, segmented controls in the workbench and plugin pages look more compact and keep the same tap area.
