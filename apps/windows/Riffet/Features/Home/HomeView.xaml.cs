@@ -20,6 +20,8 @@ public sealed partial class HomeView : UserControl
     private string? _projectId;
     private string? _openingPath;
     private bool _sending;
+    private sealed record Submission(string ServerUrl, string? ProjectId, string Prompt, Guid Id);
+    private Submission? _submission;
     internal Func<ProjectSummaryDto, Task>? OpenShell { get; set; }
     private CancellationTokenSource? _wslProbe;
     private bool _localWslReady;
@@ -111,6 +113,9 @@ public sealed partial class HomeView : UserControl
             if (_serverId != nextId)
             {
                 _serverId = nextId;
+                _submission = null;
+                Prompt.Text = "";
+                SetDesktopContext(null);
                 _projectId = _openingPath = null;
                 RefreshProjects();
             }
@@ -374,23 +379,35 @@ public sealed partial class HomeView : UserControl
             || string.IsNullOrWhiteSpace(Prompt.Text) || !SendButton.IsEnabled) return;
         var prompt = Prompt.Text;
         var projectId = _projectId;
+        // If the receipt was lost, retry the same submission instead of starting another turn.
+        if (_submission is not { } submission || submission.ServerUrl != server.BaseUrl ||
+            submission.ProjectId != projectId || submission.Prompt != prompt)
+            _submission = submission = new(server.BaseUrl, projectId, prompt, Guid.NewGuid());
         _sending = true;
         SendButton.IsEnabled = false;
         ComposerNotice.Visibility = Visibility.Collapsed;
         try
         {
-            var response = await Task.Run(() => model.Host.CreateSession(projectId, prompt));
-            if (_model != model || model.ActiveServer != server) return;
-            response.EnsureSuccess();
-            if (Prompt.Text == prompt)
+            var response = await Task.Run(() => model.Host.CreateSession(server.BaseUrl, projectId, prompt, submission.Id));
+            if (_model != model || model.ActiveServer != server || _submission != submission) return;
+            var created = response.ReadData<CreatedSessionDto>();
+            if (!created.PromptAccepted || string.IsNullOrEmpty(created.SessionId))
+            {
+                ShowNotice("服务器尚未确认首条消息。");
+                return;
+            }
+            _submission = null;
+            if (Prompt.Text == prompt && _projectId == projectId)
             {
                 Prompt.Text = "";
                 SetDesktopContext(null);
+                if (model.Workbench.SelectedSessionId is null && Visibility == Visibility.Visible)
+                    model.Workbench.SelectSession(created.SessionId);
             }
         }
         catch (Exception ex)
         {
-            if (_model == model && model.ActiveServer == server) ShowNotice(ex.Message);
+            if (_model == model && model.ActiveServer == server && _submission == submission) ShowNotice(ex.Message);
         }
         finally
         {

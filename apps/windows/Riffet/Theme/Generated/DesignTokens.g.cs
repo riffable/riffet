@@ -7,6 +7,12 @@ using System.Collections.Generic;
 
 namespace Riffet.Theme.Generated;
 
+public static class WorkspaceBudget
+{
+    public const int MaxTabsPerPane = 100;
+    public const int ClosedTabsKept = 30;
+}
+
 public static class Space
 {
     public const double Xxs = 2;

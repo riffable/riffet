@@ -37,7 +37,14 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <Border x:Name="TitleBarDragArea" Background="Transparent" />
+                            <Grid x:Name="HomeTitleRow">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Border x:Name="HomeTabSlot" />
+                                <Border x:Name="TitleBarDragArea" Grid.Column="1" Background="Transparent" />
+                            </Grid>
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Click="OnToggleTerminalClick" Style="{StaticResource RiffetIconButtonStyle}"
                                         AutomationProperties.Name="终端" ToolTipService.ToolTip="切换终端 (Ctrl+`)">

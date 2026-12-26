@@ -165,6 +165,7 @@ public sealed class AppModel : INotifyPropertyChanged, IDisposable
 
     public void ConnectToServer(SavedServerEntry entry)
     {
+        if (Workbench.CurrentServer == entry && Workbench.IsConnected) return;
         ActiveServer = entry;
         UpdatePreferences(p => p with { LastServerId = entry.Id });
         Workbench.SetServer(entry);

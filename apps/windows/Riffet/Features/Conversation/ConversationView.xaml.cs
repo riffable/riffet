@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 using Riffet.Shell;
 using Riffet.Core.Bridge;
 using Riffet.Core.State;
-using Riffet.Features.Composer;
 using Riffet.Features.Transcript;
 using Riffet.Theme;
 using Riffet.Theme.Generated;
@@ -60,6 +59,9 @@ public sealed partial class ConversationView : UserControl
     }
 
     public FrameworkElement TitleBarDragArea => DragArea;
+    internal Border SessionTabSlot => TabSlot;
+    internal FrameworkElement TitleBarRow => TitleRow;
+    internal void ShowSessionCaption(bool show) => Caption.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
 
     public double HeaderInset
     {
@@ -91,18 +93,6 @@ public sealed partial class ConversationView : UserControl
         if (_target != target) return;
         _actions = actions;
         RefreshHeader();
-    }
-
-    public void ApplyComposer(ConversationTarget target, ComposerSession session)
-    {
-        if (_target != target || _model is not { } model) return;
-        Composer.ApplySession(session with
-        {
-            SetModel = session.SetModel ?? (change => change is { Parameter: ModelParameter.Model, Value: { } value }
-                ? Task.Run(() => model.Host.SetModel(target.SessionId, value))
-                : Task.FromResult(new HostResponse(false, Error: new("UNAVAILABLE", "此设置暂不可用。")))),
-            SetApproval = session.SetApproval ?? (value => Task.Run(() => model.Host.SetApproval(target.SessionId, value))),
-        });
     }
 
     public void ApplyTranscript(ConversationTarget target, IReadOnlyList<TranscriptRow> rows, int? activeRunCount = null)
@@ -179,14 +169,9 @@ public sealed partial class ConversationView : UserControl
         RefreshOverview();
     }
 
-    private void OnTimelineUpdated(string payload)
+    private void OnTimelineUpdated(TimelineFrame frame)
     {
-        if (_target is not { } target) return;
-        TimelineFrame? frame;
-        try { frame = JsonSerializer.Deserialize<TimelineFrame>(payload, BridgeJson.Options); }
-        catch (JsonException) { return; }
-        if (frame?.SessionId != target.SessionId) return;
-
+        if (_target is not { } target || frame.SessionId != target.SessionId) return;
         _timeline = frame;
         if (frame.Loaded) ApplyTranscript(target, frame.Rows.Select(row => row.ToRow()).ToArray());
         RefreshOverview();
@@ -202,7 +187,7 @@ public sealed partial class ConversationView : UserControl
         {
             _target = next;
             _revision++;
-            _core = null;
+            _core = wb.LatestCore?.SessionId == next?.SessionId ? wb.LatestCore : null;
             _timeline = null;
             _activeRuns = null;
             _actions = next is { } target ? new(
@@ -216,7 +201,7 @@ public sealed partial class ConversationView : UserControl
             Composer.ChangeTarget(next);
             replayTimeline = true;
         }
-        if (replayTimeline && wb.LatestTimeline is { } payload) OnTimelineUpdated(payload);
+        if (replayTimeline && wb.LatestTimeline is { } frame) OnTimelineUpdated(frame);
         RefreshWidth();
         RefreshPanelButtons();
         RefreshHeader();
@@ -277,7 +262,7 @@ public sealed partial class ConversationView : UserControl
     private void RefreshOverview()
     {
         var status = _target is not null ? _model?.Workbench.SelectedSession?.Status : null;
-        var working = _timeline?.ShowsWorking ?? _core?.Working ?? (status is "starting" or "running" or "cancelling");
+        var working = _core?.Working ?? _timeline?.ShowsWorking ?? (status is "starting" or "running" or "cancelling");
         WorkingIndicator.IsActive = working;
         WorkingIndicator.Visibility = working ? Visibility.Visible : Visibility.Collapsed;
         RunStatus.Text = working && _timeline is { Step.Length: > 0 } timeline ? timeline.Step

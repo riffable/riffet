@@ -11,7 +11,7 @@ internal sealed record StatusRow(string Id, string Text, string? Detail) : Trans
 internal sealed record ProcessRow(string Id, bool Running, int ToolCount, string Answer,
     IReadOnlyList<TranscriptRow> Items) : TranscriptRow(Id);
 
-internal sealed record TimelineFrame(string SessionId, bool Loaded, bool ShowsWorking, string Step,
+internal sealed record TimelineFrame(string BaseUrl, string SessionId, bool Loaded, bool ShowsWorking, string Step,
     IReadOnlyList<TimelineItem> Rows);
 
 internal sealed record TimelineItem(string Key, string Kind, string Text, string? Title, string? Status,

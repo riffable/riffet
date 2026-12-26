@@ -71,6 +71,7 @@ public sealed record ProjectSummaryDto(
     bool Archived);
 
 public sealed record ListsEventDto(
+    string BaseUrl,
     int SessionCount,
     int ProjectCount,
     IReadOnlyList<SessionSummaryDto> Sessions,
@@ -78,7 +79,23 @@ public sealed record ListsEventDto(
 
 public sealed record ConnectionEventDto(string State, string BaseUrl);
 
-public sealed record SessionCoreEventDto(string SessionId, bool Working, int EventCount, int RunCount);
+public sealed record SessionCoreEventDto(string BaseUrl, string SessionId, bool Working, int EventCount, int RunCount);
+
+public sealed record CreatedSessionDto(string SessionId, bool PromptAccepted);
+
+public sealed record ComposerChoiceDto(string Id, string Label, string Family = "");
+
+public sealed record ComposerParameterDto(string Id, string Label, string Value, IReadOnlyList<ComposerChoiceDto> Options);
+
+public sealed record ComposerStateDto(
+    string BaseUrl,
+    string SessionId,
+    IReadOnlyList<ComposerChoiceDto> Models,
+    string ModelId,
+    IReadOnlyList<ComposerParameterDto> Parameters,
+    IReadOnlyList<ComposerChoiceDto> ApprovalModes,
+    string Approval,
+    bool CanStop);
 
 public sealed record InboxEventDto(int Count);
 

@@ -17,14 +17,23 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <Grid x:Name="DragArea" Background="Transparent" ColumnSpacing="{x:Bind tokens:Space.Sm}">
+            <Grid x:Name="TitleRow">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <theme:RiffetIcon NameKey="Bot" Foreground="{ThemeResource RiffetAccentBrush}" VerticalAlignment="Center" />
-                <TextBlock x:Name="SessionTitle" Grid.Column="1" VerticalAlignment="Center"
-                           Foreground="{ThemeResource RiffetFgBrush}" TextTrimming="CharacterEllipsis" />
+                <Border x:Name="TabSlot" />
+                <Border x:Name="DragArea" Grid.Column="1" Background="Transparent">
+                    <Grid x:Name="Caption" ColumnSpacing="{x:Bind tokens:Space.Sm}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <theme:RiffetIcon NameKey="Bot" Foreground="{ThemeResource RiffetAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SessionTitle" Grid.Column="1" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource RiffetFgBrush}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
             </Grid>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="{x:Bind tokens:Space.Xs}">
                 <Button x:Name="TerminalButton" Click="OnTerminal" Style="{StaticResource RiffetIconButtonStyle}"

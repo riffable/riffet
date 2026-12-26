@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { WORKSPACE_PANE_BUDGET } from '../packages/contracts/src/budgets.js';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { DESKTOP_STYLE, type DesktopStyleLength } from '../packages/contracts/src/interface-styles.js';
 import { SHORTCUTS, type ShortcutDefinition } from '../packages/contracts/src/shortcuts.js';
@@ -149,6 +150,12 @@ using System;
 using System.Collections.Generic;
 
 ${namespace}
+
+public static class WorkspaceBudget
+{
+    public const int MaxTabsPerPane = ${WORKSPACE_PANE_BUDGET.maxTabsPerPane};
+    public const int ClosedTabsKept = ${WORKSPACE_PANE_BUDGET.closedTabsKept};
+}
 
 public static class Space
 {

@@ -9,7 +9,7 @@ namespace Riffet.Core.Bridge;
 public static unsafe class RiffetKitNative
 {
     public const string DllName = "RiffetKit";
-    public const int ExpectedAbiVersion = 1;
+    public const int ExpectedAbiVersion = 2;
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     public delegate void EventCallback(nint userData, nint eventTypeUtf8, nint payloadJsonUtf8);

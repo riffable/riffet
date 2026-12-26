@@ -15,7 +15,6 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -36,6 +35,8 @@ import platform.posix.memcpy
 import riffet.cache.WindowsStorageRoot
 import riffet.contracts.NativeInteractionResponse
 import riffet.contracts.RiffetJson
+import riffet.i18n.L10n
+import riffet.shared.NativeMessageInput
 import riffet.shared.NativeSessionCreateInput
 import riffet.shared.SessionUpdate
 import riffet.shared.WinPlatformBridge
@@ -46,8 +47,6 @@ import riffet.shared.createShellTerminal
 import riffet.shared.files
 import riffet.shared.gitDiff
 import riffet.shared.gitStatus
-import riffet.shared.nativeSetApproval
-import riffet.shared.nativeSetModel
 import riffet.shared.preview
 import riffet.shared.stage
 import riffet.shared.unstage
@@ -58,7 +57,7 @@ import kotlin.concurrent.AtomicLong
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.CName
 
-private const val WIN_ABI_VERSION = 1
+private const val WIN_ABI_VERSION = 2
 
 typealias WinEventCallback = CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, CPointer<ByteVar>?) -> Unit>>
 typealias WinTerminalCallback = CPointer<CFunction<(COpaquePointer?, CPointer<ByteVar>?, CPointer<ByteVar>?, Int, Int, Int, Int) -> Unit>>
@@ -393,45 +392,61 @@ fun riffetWinDispatch(handle: Long, commandJson: CPointer<ByteVar>?): CPointer<B
             "selectSession" -> {
                 val sessionId = obj["sessionId"]?.jsonPrimitive?.contentOrNull
                     ?: return errJson("INVALID_ARGS", "Missing sessionId")
-                val store = host.store.value ?: return errJson("NOT_CONNECTED", "No active store")
-                val session = store.list.value.sessions.firstOrNull { it.id == sessionId }
-                    ?: return errJson("NOT_FOUND", "Session $sessionId not in list")
-                store.select(session)
-                okJson()
-            }
-            "sendMessage" -> {
-                val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val interrupt = obj["interrupt"]?.jsonPrimitive?.booleanOrNull ?: false
-                val store = host.store.value ?: return errJson("NOT_CONNECTED", "No active store")
-                host.scope.launch {
-                    runCatching { store.send(text = text, interrupt = interrupt) }
+                val found = host.storeCommand(obj["baseUrl"]?.jsonPrimitive?.contentOrNull) { store, _ ->
+                    val session = store.list.value.sessions.firstOrNull { it.id == sessionId }
+                    if (session != null) store.select(session)
+                    session != null
                 }
-                okJson()
+                if (found) okJson() else errJson("NOT_FOUND", L10n.uiText("composer.error.sessionMissing"))
+            }
+            "sendMessage", "stopSession", "replyFor" -> {
+                val reply = cmd == "replyFor"
+                val stop = cmd == "stopSession"
+                val sessionId = obj["sessionId"]?.jsonPrimitive?.contentOrNull
+                    ?: return errJson("INVALID_ARGS", "Missing sessionId")
+                val text = obj["text"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (!stop && text.isBlank()) return errJson("INVALID_ARGS", L10n.uiText("composer.error.sendIncomplete"))
+                val interrupt = obj["interrupt"]?.jsonPrimitive?.booleanOrNull ?: false
+                val failure = host.storeCommand(obj["baseUrl"]?.jsonPrimitive?.contentOrNull, sessionId.takeUnless { reply }) { store, _ ->
+                    val accepted = when {
+                        reply -> {
+                            store.replyFor(sessionId, text)
+                            true
+                        }
+                        stop -> store.interruptFor(sessionId)
+                        else -> store.send(text = text, interrupt = interrupt)
+                    }
+                    val state = store.openSession.value
+                    if (accepted) null else state.takeIf { it.sessionId == sessionId }?.sendState?.let { it.error ?: it.notice }
+                        ?: L10n.uiText(if (stop) "composer.error.stop" else "composer.error.sendIncomplete")
+                }
+                if (failure == null) okJson() else errJson(if (stop) "STOP_FAILED" else "SEND_FAILED", failure)
             }
             "createSession" -> {
-                val api = host.api ?: return errJson("NOT_CONNECTED", "No active server connection")
-                val store = host.store.value ?: return errJson("NOT_CONNECTED", "No active store")
                 val projectId = obj["projectId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                val prompt = obj["prompt"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull
-                val model = obj["model"]?.jsonPrimitive?.contentOrNull
-                val created = runBlocking {
-                    api.createSession(
+                val prompt = obj["prompt"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                if (prompt.isBlank()) return errJson("INVALID_ARGS", L10n.uiText("composer.error.sendIncomplete"))
+                val submissionId = obj["submissionId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return errJson("INVALID_ARGS", "Missing submissionId")
+                val created = host.storeCommand(obj["baseUrl"]?.jsonPrimitive?.contentOrNull) { store, api ->
+                    val result = api.createSession(
                         NativeSessionCreateInput(
-                            clientSessionId = newClientId(),
+                            clientSessionId = submissionId,
                             projectId = projectId,
-                            projectless = projectId == null,
-                            title = title,
-                            model = model,
+                            projectless = if (projectId == null) true else null,
+                            initialMessage = NativeMessageInput(commandId = "initial-$submissionId", text = prompt),
                         ),
                     )
+                    if (store === host.store.value) {
+                        store.applySession(result.session)
+                        store.refresh()
+                    }
+                    result.session
                 }
-                store.refresh()
-                store.select(created.session)
-                if (prompt.isNotBlank()) {
-                    host.scope.launch { runCatching { store.send(text = prompt) } }
-                }
-                okJson(buildJsonObject { put("sessionId", created.session.id) })
+                okJson(buildJsonObject {
+                    put("sessionId", created.id)
+                    put("promptAccepted", true)
+                })
             }
             "updateSession" -> {
                 val api = host.api ?: return errJson("NOT_CONNECTED", "No active server connection")
@@ -479,24 +494,15 @@ fun riffetWinDispatch(handle: Long, commandJson: CPointer<ByteVar>?): CPointer<B
                 }
                 okJson(RiffetJson.instance.encodeToJsonElement(riffet.contracts.NativeInteractionResult.serializer(), result))
             }
-            "setModel" -> {
-                val api = host.api ?: return errJson("NOT_CONNECTED", "No active server connection")
+            "setModel", "setApproval" -> {
                 val sessionId = obj["sessionId"]?.jsonPrimitive?.contentOrNull
                     ?: return errJson("INVALID_ARGS", "Missing sessionId")
-                val model = obj["model"]?.jsonPrimitive?.contentOrNull
-                    ?: return errJson("INVALID_ARGS", "Missing model")
-                runBlocking { api.nativeSetModel(sessionId, model) }
-                host.store.value?.refresh()
-                okJson()
-            }
-            "setApproval" -> {
-                val api = host.api ?: return errJson("NOT_CONNECTED", "No active server connection")
-                val sessionId = obj["sessionId"]?.jsonPrimitive?.contentOrNull
-                    ?: return errJson("INVALID_ARGS", "Missing sessionId")
-                val approval = obj["approval"]?.jsonPrimitive?.contentOrNull
-                    ?: return errJson("INVALID_ARGS", "Missing approval")
-                runBlocking { api.nativeSetApproval(sessionId, approval) }
-                host.store.value?.refresh()
+                val field = if (cmd == "setModel") "model" else "approval"
+                val value = obj[field]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                    ?: return errJson("INVALID_ARGS", "Missing $field")
+                host.storeCommand(obj["baseUrl"]?.jsonPrimitive?.contentOrNull, sessionId) { store, _ ->
+                    store.configureSelected(sessionId, value.takeIf { field == "model" }, value.takeIf { field == "approval" })
+                }
                 okJson()
             }
             "gitStatus" -> {

@@ -135,11 +135,19 @@ public sealed class WinHostClient : IDisposable
     public HostResponse Disconnect() => Dispatch("disconnect");
     public HostResponse RefreshLists() => Dispatch("refreshLists");
     public HostResponse SetForeground(bool foreground) => Dispatch("setForeground", new() { ["foreground"] = foreground });
-    public HostResponse SelectSession(string sessionId) => Dispatch("selectSession", new() { ["sessionId"] = sessionId });
-    public HostResponse SendMessage(string text, bool interrupt = false) =>
-        Dispatch("sendMessage", new() { ["text"] = text, ["interrupt"] = interrupt });
-    public HostResponse CreateSession(string? projectId, string prompt, string? title = null, string? model = null) =>
-        Dispatch("createSession", new() { ["projectId"] = projectId, ["prompt"] = prompt, ["title"] = title, ["model"] = model });
+    public HostResponse SelectSession(string baseUrl, string sessionId) =>
+        Dispatch("selectSession", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId });
+    public HostResponse SendMessage(string baseUrl, string sessionId, string text) =>
+        Dispatch("sendMessage", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["text"] = text });
+    public HostResponse ReplyFor(string baseUrl, string sessionId, string text) =>
+        Dispatch("replyFor", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["text"] = text });
+    public HostResponse StopSession(string baseUrl, string sessionId) =>
+        Dispatch("stopSession", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId });
+    public HostResponse CreateSession(string baseUrl, string? projectId, string prompt, Guid submissionId) =>
+        Dispatch("createSession", new()
+        {
+            ["baseUrl"] = baseUrl, ["projectId"] = projectId, ["prompt"] = prompt, ["submissionId"] = submissionId,
+        });
     public HostResponse UpdateSession(string sessionId, string? title = null, bool? pinned = null, bool? archived = null, IReadOnlyList<string>? toolGroups = null) =>
         Dispatch("updateSession", new() { ["sessionId"] = sessionId, ["title"] = title, ["pinned"] = pinned, ["archived"] = archived, ["toolGroups"] = toolGroups });
     public HostResponse DeleteSession(string sessionId) =>
@@ -157,10 +165,10 @@ public sealed class WinHostClient : IDisposable
         }
         return result;
     }
-    public HostResponse SetModel(string sessionId, string model) =>
-        Dispatch("setModel", new() { ["sessionId"] = sessionId, ["model"] = model });
-    public HostResponse SetApproval(string sessionId, string approval) =>
-        Dispatch("setApproval", new() { ["sessionId"] = sessionId, ["approval"] = approval });
+    public HostResponse SetModel(string baseUrl, string sessionId, string model) =>
+        Dispatch("setModel", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["model"] = model });
+    public HostResponse SetApproval(string baseUrl, string sessionId, string approval) =>
+        Dispatch("setApproval", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["approval"] = approval });
     public HostResponse GitStatus(string projectId, bool fresh = false) =>
         Dispatch("gitStatus", new() { ["projectId"] = projectId, ["fresh"] = fresh });
     public HostResponse GitDiff(string projectId, string path, bool staged = false) =>

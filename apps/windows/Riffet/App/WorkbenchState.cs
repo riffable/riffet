@@ -1,9 +1,12 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Riffet.Core.Bridge;
 using Riffet.Core.State;
+using Riffet.Features.Transcript;
+using Riffet.Theme.Generated;
 
 namespace Riffet.Shell;
 
@@ -26,6 +29,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     public ObservableCollection<SessionSummaryDto> Sessions { get; } = new();
     public ObservableCollection<ProjectSummaryDto> Projects { get; } = new();
     public ObservableCollection<string> OpenTabs { get; } = new();
+    private readonly List<(string Id, int Index)> _closedTabs = [];
 
     private string _connectionState = "disconnected";
     public string ConnectionState
@@ -51,6 +55,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         {
             if (_selectedSessionId == value) return;
             _selectedSessionId = value;
+            IsWorking = LatestCore is { Working: true } core && core.SessionId == value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(SelectedSession));
         }
@@ -128,37 +133,45 @@ public sealed class WorkbenchState : INotifyPropertyChanged
     internal event Action? DetailRequested;
     public event Action<TerminalOutputEvent>? TerminalOutput;
     public event Action<SessionCoreEventDto>? SessionCoreUpdated;
-    public event Action<string>? TimelineUpdated;
+    internal event Action<TimelineFrame>? TimelineUpdated;
     public event PropertyChangedEventHandler? PropertyChanged;
 
-    internal string? LatestTimeline { get; private set; }
+    // Home hides the conversation without deselecting it in the shared store.
     private string? _hostSessionId;
+    internal TimelineFrame? LatestTimeline { get; private set; }
+    internal SessionCoreEventDto? LatestCore { get; private set; }
+    internal ComposerStateDto? LatestComposer { get; private set; }
+
+    private bool MatchesServer(string? url) => CurrentServer is { } server &&
+        string.Equals(url?.TrimEnd('/'), server.BaseUrl.TrimEnd('/'), StringComparison.Ordinal);
 
     public WorkbenchState(WinHostClient host)
     {
         _host = host;
+        OpenTabs.CollectionChanged += OnTabsChanged;
     }
 
     public void SetServer(SavedServerEntry? entry)
     {
-        if (entry != CurrentServer)
-        {
-            LatestTimeline = null;
-            _hostSessionId = null;
-            IsWorking = false;
-            ConnectionState = "disconnected";
-            Sessions.Clear();
-            Projects.Clear();
-            OpenTabs.Clear();
-            SelectedSessionId = null;
-        }
+        // A reconnect installs a fresh store without a selection. Keep this server's tabs.
+        _hostSessionId = null;
+        LatestTimeline = null;
+        LatestCore = null;
+        LatestComposer = null;
+        IsWorking = false;
+        ConnectionState = "disconnected";
+        SelectedSessionId = null;
+        Sessions.Clear();
+        Projects.Clear();
+        if (entry != CurrentServer) OpenTabs.Clear();
         CurrentServer = entry;
         LastErrorBanner = null;
     }
 
     public void SelectSession(string sessionId)
     {
-        var response = _host.SelectSession(sessionId);
+        if (CurrentServer is not { } server) return;
+        var response = _host.SelectSession(server.BaseUrl, sessionId);
         if (!response.Ok)
         {
             LastErrorBanner = response.Error?.Message ?? "无法打开会话。";
@@ -170,20 +183,55 @@ public sealed class WorkbenchState : INotifyPropertyChanged
 
     private void ShowSession(string sessionId)
     {
+        if (!OpenTabs.Contains(sessionId))
+        {
+            var previous = _closedTabs.FindIndex(tab => tab.Id == sessionId);
+            var index = previous < 0 ? OpenTabs.Count : Math.Min(_closedTabs[previous].Index, OpenTabs.Count);
+            if (previous >= 0) _closedTabs.RemoveAt(previous);
+            OpenTabs.Insert(index, sessionId);
+            if (OpenTabs.Count > WorkspaceBudget.MaxTabsPerPane)
+                OpenTabs.RemoveAt(index == 0 ? OpenTabs.Count - 1 : 0);
+        }
+        _hostSessionId = sessionId;
         SelectedSessionId = sessionId;
-        if (!OpenTabs.Contains(sessionId)) OpenTabs.Add(sessionId);
+    }
+
+    private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset) _closedTabs.Clear();
+        if (e.Action != NotifyCollectionChangedAction.Remove || e.OldItems?[0] is not string id) return;
+        _closedTabs.Add((id, e.OldStartingIndex));
+        if (_closedTabs.Count > WorkspaceBudget.ClosedTabsKept) _closedTabs.RemoveAt(0);
+        // Deletion from the sidebar also removes a tab. Never reselect the deleted conversation.
+        if (id == SelectedSessionId) SelectedSessionId = null;
+    }
+
+    internal void CloseTab(string id)
+    {
+        var at = OpenTabs.IndexOf(id);
+        if (at < 0) return;
+        if (SelectedSessionId == id)
+        {
+            if (OpenTabs.Count == 1) OpenNewSessionHome();
+            else SelectSession(OpenTabs[at + 1 < OpenTabs.Count ? at + 1 : at - 1]);
+        }
+        OpenTabs.Remove(id);
+    }
+
+    internal bool KeepsDraft(string id) => OpenTabs.Contains(id) || _closedTabs.Exists(tab => tab.Id == id);
+
+    internal bool ReopenTab()
+    {
+        var index = _closedTabs.FindLastIndex(tab => Sessions.Any(s => s.Id == tab.Id && !s.Archived));
+        if (index < 0) return false;
+        SelectSession(_closedTabs[index].Id);
+        return true;
     }
 
     public void OpenNewSessionHome()
     {
         SelectedSessionId = null;
         DetailRequested?.Invoke();
-    }
-
-    public void SendMessage(string text, bool interrupt = false)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return;
-        _host.SendMessage(text, interrupt);
     }
 
     public void ToggleInspector(InspectorTab? tab = null)
@@ -203,14 +251,13 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         {
             case "connection":
                 var conn = JsonSerializer.Deserialize<ConnectionEventDto>(payloadJson, BridgeJson.Options);
-                if (conn is not null && CurrentServer is { } server &&
-                    string.Equals(conn.BaseUrl.TrimEnd('/'), server.BaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                if (conn is not null && MatchesServer(conn.BaseUrl))
                     ConnectionState = conn.State;
                 break;
 
             case "lists":
                 var lists = JsonSerializer.Deserialize<ListsEventDto>(payloadJson, BridgeJson.Options);
-                if (lists is not null)
+                if (lists is not null && MatchesServer(lists.BaseUrl))
                 {
                     SyncCollection(Sessions, lists.Sessions);
                     SyncCollection(Projects, lists.Projects);
@@ -220,23 +267,45 @@ public sealed class WorkbenchState : INotifyPropertyChanged
 
             case "session_core":
                 var core = JsonSerializer.Deserialize<SessionCoreEventDto>(payloadJson, BridgeJson.Options);
-                if (core is not null)
+                if (core is null || !MatchesServer(core.BaseUrl)) break;
+                // The host keeps its selection on the new-session page. Remember updates
+                // for a return to that tab, without navigating away from the page.
+                if (string.IsNullOrEmpty(core.SessionId))
                 {
-                    var sessionId = string.IsNullOrEmpty(core.SessionId) ? null : core.SessionId;
-                    if (_hostSessionId != sessionId)
-                    {
-                        if (sessionId is not null) ShowSession(sessionId);
-                        else if (SelectedSessionId == _hostSessionId) SelectedSessionId = null;
-                        _hostSessionId = sessionId;
-                    }
-                    IsWorking = core.Working;
-                    SessionCoreUpdated?.Invoke(core);
+                    if (SelectedSessionId is null) LatestCore = null;
+                    break;
                 }
+                if (core.SessionId != SelectedSessionId)
+                {
+                    if (core.SessionId == _hostSessionId)
+                    {
+                        LatestCore = core;
+                        break;
+                    }
+                    if (OpenTabs.Contains(core.SessionId) || _closedTabs.Exists(tab => tab.Id == core.SessionId)) break;
+                    ShowSession(core.SessionId);
+                }
+                LatestCore = core;
+                IsWorking = core.Working;
+                SessionCoreUpdated?.Invoke(core);
+                break;
+
+            case "composer":
+                var composer = JsonSerializer.Deserialize<ComposerStateDto>(payloadJson, BridgeJson.Options);
+                if (composer is null || !MatchesServer(composer.BaseUrl)) break;
+                if (_hostSessionId is not null && composer.SessionId != _hostSessionId) break;
+                LatestComposer = composer;
+                OnPropertyChanged(nameof(LatestComposer));
                 break;
 
             case "timeline":
-                LatestTimeline = payloadJson;
-                TimelineUpdated?.Invoke(payloadJson);
+                TimelineFrame? frame;
+                try { frame = JsonSerializer.Deserialize<TimelineFrame>(payloadJson, BridgeJson.Options); }
+                catch (JsonException) { break; }
+                if (frame is null || !MatchesServer(frame.BaseUrl)) break;
+                if (_hostSessionId is not null && frame.SessionId != _hostSessionId) break;
+                LatestTimeline = frame;
+                TimelineUpdated?.Invoke(frame);
                 break;
 
             case "inbox":

@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using System.Diagnostics;
@@ -25,16 +26,10 @@ namespace Riffet.Features.Composer;
 public sealed record ComposerAttachment(string Name, StorageFile? File, RandomAccessStreamReference? Image);
 
 public sealed record ComposerSession(
-    ModelPickerState? Model = null,
     ToolsPickerState? Tools = null,
     Func<string, IReadOnlyList<ComposerAttachment>, Task<HostResponse>>? Send = null,
-    Func<Task<HostResponse>>? Stop = null,
-    Func<ModelPickerChange, Task<HostResponse>>? SetModel = null,
     Func<string, bool, Task<HostResponse>>? SetTool = null,
-    Func<byte[], Task<string?>>? Transcribe = null,
-    IReadOnlyList<ModelParameterOption>? ApprovalModes = null,
-    string? Approval = null,
-    Func<string, Task<HostResponse>>? SetApproval = null);
+    Func<byte[], Task<string?>>? Transcribe = null);
 
 public sealed partial class ComposerView : UserControl
 {
@@ -43,7 +38,22 @@ public sealed partial class ComposerView : UserControl
     // Matches DICTATION_BUDGET.maxDurationMs in packages/contracts/src/budgets.ts.
     private static readonly TimeSpan RecordingLimit = TimeSpan.FromMinutes(5);
 
-    private readonly List<ComposerAttachment> _attachments = [];
+    // Acknowledgements belong to the draft that was sent, even if its tab was
+    // closed and another tab was subsequently opened for the same session.
+    private sealed class Draft
+    {
+        internal string Text = "";
+        internal string? Error;
+        internal bool Sending;
+        internal bool Configuring;
+        internal List<ComposerAttachment> Attachments { get; } = [];
+    }
+
+    private readonly Dictionary<ConversationTarget, Draft> _drafts = [];
+    private Draft _draft = new();
+    private List<ComposerAttachment> Attachments => _draft.Attachments;
+    private ComposerStateDto? Choices => _model?.Workbench.LatestComposer is { } state &&
+        _target?.SessionId == state.SessionId ? state : null;
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _recordingTimer;
     private readonly Stopwatch _recordingDuration = new();
     private AppModel? _model;
@@ -53,8 +63,6 @@ public sealed partial class ComposerView : UserControl
     private MenuFlyout? _openPicker;
     private bool _listening;
     private readonly ComposerInput _input;
-    private bool _sending;
-    private bool _configuring;
     private bool _pickingFiles;
     private bool _voiceBusy;
     private int _revision;
@@ -84,7 +92,6 @@ public sealed partial class ComposerView : UserControl
         {
             Unsubscribe();
             _revision++;
-            _sending = _configuring = false;
             _openPicker?.Hide();
             _ = CancelRecordingAsync();
         };
@@ -95,6 +102,7 @@ public sealed partial class ComposerView : UserControl
         if (ReferenceEquals(_model, model)) return;
         Unsubscribe();
         ChangeTarget(null);
+        _drafts.Clear();
         _model = model;
         RefreshChoices();
         if (IsLoaded) Subscribe();
@@ -104,16 +112,19 @@ public sealed partial class ComposerView : UserControl
     internal void ChangeTarget(ConversationTarget? target)
     {
         if (_target == target) return;
+        _draft.Text = Prompt.Text;
         _target = target;
+        if (target is not { } key) _draft = new();
+        else if (_drafts.TryGetValue(key, out var saved)) _draft = saved;
+        else _drafts[key] = _draft = new();
         _revision++;
         _openPicker?.Hide();
         _ = CancelRecordingAsync();
         _session = new();
         RefreshChoices();
-        _sending = _configuring = false;
-        Prompt.Text = string.Empty;
-        Status.Visibility = Visibility.Collapsed;
-        _attachments.Clear();
+        Prompt.Text = _draft.Text;
+        Prompt.Select(Prompt.Text.Length, 0);
+        RefreshStatus();
         RenderAttachments();
         RefreshButtons();
     }
@@ -132,6 +143,10 @@ public sealed partial class ComposerView : UserControl
         if (_listening || _model is null) return;
         _listening = true;
         _model.Workbench.PropertyChanged += OnWorkbenchChanged;
+        _model.Workbench.OpenTabs.CollectionChanged += OnTabsChanged;
+        PruneDrafts();
+        RefreshChoices();
+        RefreshButtons();
         _model.Dictation.RecordingChanged += OnDictationStateChanged;
     }
 
@@ -140,11 +155,32 @@ public sealed partial class ComposerView : UserControl
         if (!_listening || _model is null) return;
         _listening = false;
         _model.Workbench.PropertyChanged -= OnWorkbenchChanged;
+        _model.Workbench.OpenTabs.CollectionChanged -= OnTabsChanged;
         _model.Dictation.RecordingChanged -= OnDictationStateChanged;
+    }
+
+    private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action is NotifyCollectionChangedAction.Remove or NotifyCollectionChangedAction.Reset)
+            PruneDrafts();
+    }
+
+    private void PruneDrafts()
+    {
+        if (_model is not { } model) return;
+        foreach (var key in _drafts.Keys)
+            if (key.ServerUrl != model.Workbench.CurrentServer?.BaseUrl || !model.Workbench.KeepsDraft(key.SessionId))
+                _drafts.Remove(key);
     }
 
     private void OnWorkbenchChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(WorkbenchState.LatestComposer))
+        {
+            _openPicker?.Hide();
+            RefreshChoices();
+            RefreshButtons();
+        }
         if (e.PropertyName is nameof(WorkbenchState.IsWorking) or nameof(WorkbenchState.IsConnected)
             or nameof(WorkbenchState.SelectedSessionId) or nameof(WorkbenchState.CurrentServer))
         {
@@ -157,21 +193,22 @@ public sealed partial class ComposerView : UserControl
         && model.Workbench.CurrentServer?.BaseUrl == target.ServerUrl
         && model.Workbench.SelectedSessionId == target.SessionId;
     private bool CanUseHost => HasTarget && _model?.Workbench.IsConnected == true;
-    private bool CanSend => CanUseHost && !IsWorking && !_sending && !_configuring
+    private bool CanSend => CanUseHost && !IsWorking && !_draft.Sending && !_draft.Configuring
         && !_ownsRecording && !_input.IsComposing && !string.IsNullOrWhiteSpace(Prompt.Text)
-        && (_attachments.Count == 0 || _session.Send is not null);
-    private bool CanStop => CanUseHost && IsWorking && !_sending && _session.Stop is not null;
+        && (Attachments.Count == 0 || _session.Send is not null);
+    private bool CanStop => CanUseHost && IsWorking && !_draft.Sending && Choices?.CanStop == true;
 
     private bool HasTools => _session is { Tools.HasTools: true, SetTool: not null };
 
     private void RefreshChoices()
     {
-        ModelButton.Visibility = _session is { Model.Models.Count: > 0, SetModel: not null }
-            ? Visibility.Visible : Visibility.Collapsed;
-        ModelName.Text = _session.Model?.SelectedModel?.Label ?? "模型";
-        ApprovalButton.Visibility = _session is { ApprovalModes.Count: > 0, SetApproval: not null }
-            ? Visibility.Visible : Visibility.Collapsed;
-        ApprovalName.Text = _session.ApprovalModes?.FirstOrDefault(mode => mode.Id == _session.Approval)?.Label ?? "审批方式";
+        var choices = Choices;
+        ModelButton.Visibility = choices is { Models.Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        ModelName.Text = choices?.Models.FirstOrDefault(model => model.Id == choices.ModelId)?.Label ?? "模型";
+        ApprovalButton.Visibility = choices is { ApprovalModes.Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
+        ApprovalName.Text = choices?.ApprovalModes.FirstOrDefault(mode => mode.Id == choices.Approval)?.Label ?? "审批方式";
+        AttachButton.Visibility = _session.Send is not null || HasTools ? Visibility.Visible : Visibility.Collapsed;
+        DictationButton.Visibility = _session.Transcribe is not null ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetName(ApprovalButton, ApprovalName.Text);
         AutomationProperties.SetName(ModelButton, ModelName.Text);
         var addLabel = HasTools ? (_session.Send is null ? "工具" : "附件与工具") : "添加附件";
@@ -185,10 +222,10 @@ public sealed partial class ComposerView : UserControl
         SendIcon.NameKey = IsWorking ? "Square" : "ArrowUp";
         AutomationProperties.SetName(SendButton, IsWorking ? "停止" : "发送");
         ToolTipService.SetToolTip(SendButton, IsWorking ? "停止 (Ctrl+.)" : "发送 (Enter)");
-        AttachButton.IsEnabled = CanUseHost && !_sending && !_pickingFiles && !_configuring
+        AttachButton.IsEnabled = CanUseHost && !_draft.Sending && !_pickingFiles && !_draft.Configuring
             && (_session.Send is not null || HasTools);
-        DictationButton.IsEnabled = CanUseHost && _session.Transcribe is not null && !_voiceBusy && !_sending;
-        ModelButton.IsEnabled = ApprovalButton.IsEnabled = CanUseHost && !_configuring && !_sending;
+        DictationButton.IsEnabled = CanUseHost && _session.Transcribe is not null && !_voiceBusy && !_draft.Sending;
+        ModelButton.IsEnabled = ApprovalButton.IsEnabled = CanUseHost && !_draft.Configuring && !_draft.Sending;
     }
 
     private async void OnEnter()
@@ -222,40 +259,46 @@ public sealed partial class ComposerView : UserControl
 
     private async Task SubmitAsync(bool stop)
     {
-        if (_model is not { } model) return;
-        var revision = _revision;
-        var text = Prompt.Text;
-        var attachments = _attachments.ToArray();
-        _sending = true;
-        Status.Visibility = Visibility.Collapsed;
+        if (_model is not { } model || _target is not { } target) return;
+        var draft = _draft;
+        var text = draft.Text = Prompt.Text;
+        var attachments = draft.Attachments.ToArray();
+        draft.Sending = true;
+        draft.Error = null;
+        RefreshStatus();
         RefreshButtons();
         try
         {
-            var result = stop ? await _session.Stop!()
-                : _session.Send is { } send ? await send(text, attachments) : model.Host.SendMessage(text);
-            if (revision != _revision) return;
+            var result = stop ? await Task.Run(() => model.Host.StopSession(target.ServerUrl, target.SessionId))
+                : _session.Send is { } send ? await send(text, attachments)
+                : await Task.Run(() => model.Host.SendMessage(target.ServerUrl, target.SessionId, text));
             if (!result.Ok)
             {
-                ShowError(result.Error?.Message ?? (stop ? "停止失败" : "发送失败"));
+                draft.Error = result.Error?.Message ?? (stop ? "停止失败" : "发送失败");
                 return;
             }
             if (stop) return;
 
-            // Retain edits made while the shared sender was accepting this draft.
-            if (Prompt.Text == text) Prompt.Text = string.Empty;
-            foreach (var attachment in attachments) _attachments.Remove(attachment);
-            RenderAttachments();
-            MessageSent?.Invoke();
+            if (_draft == draft) draft.Text = Prompt.Text;
+            if (draft.Text == text) draft.Text = "";
+            foreach (var attachment in attachments) draft.Attachments.Remove(attachment);
+            if (_draft == draft)
+            {
+                if (Prompt.Text != draft.Text) Prompt.Text = draft.Text;
+                RenderAttachments();
+                MessageSent?.Invoke();
+            }
         }
         catch (Exception error)
         {
-            if (revision == _revision) ShowError(error.Message);
+            draft.Error = error.Message;
         }
         finally
         {
-            if (revision == _revision)
+            draft.Sending = false;
+            if (_draft == draft)
             {
-                _sending = false;
+                RefreshStatus();
                 RefreshButtons();
             }
         }
@@ -297,8 +340,8 @@ public sealed partial class ComposerView : UserControl
             if (revision != _revision || !IsLoaded) return;
             foreach (var file in files)
             {
-                if (file.Path.Length > 0 && _attachments.Any(item => item.File?.Path == file.Path)) continue;
-                _attachments.Add(new(file.Name, file, null));
+                if (file.Path.Length > 0 && Attachments.Any(item => item.File?.Path == file.Path)) continue;
+                Attachments.Add(new(file.Name, file, null));
             }
             RenderAttachments();
         }
@@ -315,7 +358,7 @@ public sealed partial class ComposerView : UserControl
 
     private async void OnPaste(object sender, TextControlPasteEventArgs e)
     {
-        if (_input.IsComposing || !CanUseHost || _sending || _session.Send is null) return;
+        if (_input.IsComposing || !CanUseHost || _draft.Sending || _session.Send is null) return;
         var revision = _revision;
         try
         {
@@ -325,7 +368,7 @@ public sealed partial class ComposerView : UserControl
             e.Handled = true;
             var image = await data.GetBitmapAsync();
             if (revision != _revision || !IsLoaded) return;
-            _attachments.Add(new("剪贴板图片", null, image));
+            Attachments.Add(new("剪贴板图片", null, image));
             RenderAttachments();
         }
         catch (Exception error)
@@ -337,7 +380,7 @@ public sealed partial class ComposerView : UserControl
     private void RenderAttachments()
     {
         AttachmentChips.Children.Clear();
-        foreach (var attachment in _attachments)
+        foreach (var attachment in Attachments)
         {
             var name = new TextBlock
             {
@@ -361,33 +404,31 @@ public sealed partial class ComposerView : UserControl
             ToolTipService.SetToolTip(chip, $"移除 {attachment.Name}");
             chip.Click += (_, _) =>
             {
-                _attachments.Remove(attachment);
+                Attachments.Remove(attachment);
                 RenderAttachments();
             };
             AttachmentChips.Children.Add(chip);
         }
-        AttachmentBar.Visibility = _attachments.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        AttachmentBar.Visibility = Attachments.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         RefreshButtons();
     }
 
     private void OnModel(object sender, RoutedEventArgs e)
     {
+        if (_model is not { } model || _target is not { } target || Choices is not { } state) return;
         var revision = _revision;
-        if (_session is not { Model: { } state, SetModel: { } update }) return;
-        ShowPicker(ModelPicker.Build(state, change =>
-            _ = ApplyPickerAsync(revision, () => update(change))), ModelButton);
+        ShowPicker(ModelPicker.Build(state, value => _ = ApplyPickerAsync(revision,
+            () => Task.Run(() => model.Host.SetModel(target.ServerUrl, target.SessionId, value)))), ModelButton);
     }
 
     private void OnApproval(object sender, RoutedEventArgs e)
     {
-        if (_session is not { ApprovalModes: { Count: > 0 } modes, SetApproval: { } setApproval }) return;
+        if (_model is not { } model || _target is not { } target || Choices is not { } state) return;
         var revision = _revision;
         var flyout = new MenuFlyout();
-        foreach (var mode in modes)
-        {
-            ModelPicker.AddChoice(flyout.Items, mode.Label, mode.Id == _session.Approval,
-                () => _ = ApplyPickerAsync(revision, () => setApproval(mode.Id)));
-        }
+        ModelPicker.AddChoices(flyout.Items, state.ApprovalModes, state.Approval, value =>
+            _ = ApplyPickerAsync(revision, () => Task.Run(() =>
+                model.Host.SetApproval(target.ServerUrl, target.SessionId, value))));
         ShowPicker(flyout, ApprovalButton);
     }
 
@@ -401,24 +442,27 @@ public sealed partial class ComposerView : UserControl
 
     private async Task ApplyPickerAsync(int revision, Func<Task<HostResponse>> update)
     {
-        if (revision != _revision || !CanUseHost || _configuring || _sending) return;
-        _configuring = true;
-        Status.Visibility = Visibility.Collapsed;
+        if (revision != _revision || !CanUseHost || _draft.Configuring || _draft.Sending) return;
+        var draft = _draft;
+        draft.Configuring = true;
+        draft.Error = null;
+        RefreshStatus();
         RefreshButtons();
         try
         {
             var result = await update();
-            if (!result.Ok && revision == _revision) ShowError(result.Error?.Message ?? "设置未保存");
+            if (!result.Ok) draft.Error = result.Error?.Message ?? "设置未保存";
         }
         catch (Exception error)
         {
-            if (revision == _revision) ShowError(error.Message);
+            draft.Error = error.Message;
         }
         finally
         {
-            if (revision == _revision)
+            draft.Configuring = false;
+            if (_draft == draft)
             {
-                _configuring = false;
+                RefreshStatus();
                 RefreshButtons();
             }
         }
@@ -431,7 +475,7 @@ public sealed partial class ComposerView : UserControl
 
     private async Task ToggleDictationAsync()
     {
-        if (_model?.Dictation is not { } service || _voiceBusy || _sending) return;
+        if (_model?.Dictation is not { } service || _voiceBusy || _draft.Sending) return;
         if (!_ownsRecording && (!CanUseHost || _session.Transcribe is null || service.IsRecording)) return;
 
         var revision = _revision;
@@ -532,7 +576,13 @@ public sealed partial class ComposerView : UserControl
 
     private void ShowError(string message)
     {
-        Status.Text = message;
-        Status.Visibility = Visibility.Visible;
+        _draft.Error = message;
+        RefreshStatus();
+    }
+
+    private void RefreshStatus()
+    {
+        Status.Text = _draft.Error ?? "";
+        Status.Visibility = _draft.Error is null ? Visibility.Collapsed : Visibility.Visible;
     }
 }

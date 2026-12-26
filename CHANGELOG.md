@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
+- On Windows, switch between conversation tabs without losing drafts, change the model and approval mode, and stop a running turn. Rejected messages stay in the input field.
 - On Windows, the workbench, conversations, settings, input fields and selection menus now use the same Riffet look as on Mac.
 
 ### Android

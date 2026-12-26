@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Windowing;
@@ -7,6 +8,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Riffet.Core.State;
 using Riffet.Features.QuickPrompt;
+using Riffet.Features.Workbench;
 using Riffet.Theme;
 using Riffet.Theme.Generated;
 using Windows.System;
@@ -16,6 +18,7 @@ namespace Riffet.Shell;
 public sealed partial class MainWindow : Window
 {
     private readonly AppModel _model;
+    private readonly SessionTabsBar _sessionTabs;
     private bool _allowClose;
     private bool _compactSidebar;
     private bool _showCompactSidebar;
@@ -23,6 +26,7 @@ public sealed partial class MainWindow : Window
     public MainWindow(AppModel model)
     {
         _model = model;
+        _sessionTabs = new SessionTabsBar(model.Workbench);
         InitializeComponent();
 
         ConfigureChrome();
@@ -31,18 +35,23 @@ public sealed partial class MainWindow : Window
         BindComponents();
         RegisterAccelerators();
 
+        HomeTitleRow.SizeChanged += (_, _) => UpdateTabs();
+        ConversationHost.TitleBarRow.SizeChanged += (_, _) => UpdateTabs();
+        _model.Workbench.OpenTabs.CollectionChanged += OnTabsChanged;
         _model.Workbench.DetailRequested += RevealDetail;
         _model.Workbench.PropertyChanged += OnWorkbenchPropertyChanged;
         _model.PropertyChanged += OnModelChanged;
         Closed += (_, _) =>
         {
             ThemeManager.Current.Changed -= ApplyTheme;
+            _model.Workbench.OpenTabs.CollectionChanged -= OnTabsChanged;
             _model.Workbench.DetailRequested -= RevealDetail;
             _model.Workbench.PropertyChanged -= OnWorkbenchPropertyChanged;
             _model.PropertyChanged -= OnModelChanged;
         };
         Activated += OnWindowActivated;
         SyncLayoutState();
+        UpdateTabs();
     }
 
     private void ConfigureChrome()
@@ -91,6 +100,19 @@ public sealed partial class MainWindow : Window
 
     private void RegisterAccelerators()
     {
+        foreach (var shortcut in Shortcuts.All.Where(s => s.Id is "tabGoTo" or "tabLast" or "tabNext"
+            or "tabPrevious" or "tabClose" or "tabReopen"))
+        {
+            var key = shortcut.Key[0] is >= '0' and <= '9'
+                ? (VirtualKey)shortcut.Key[0]
+                : Enum.Parse<VirtualKey>(shortcut.Key);
+            var modifiers = (shortcut.Ctrl ? VirtualKeyModifiers.Control : VirtualKeyModifiers.None)
+                | (shortcut.Shift ? VirtualKeyModifiers.Shift : VirtualKeyModifiers.None)
+                | (shortcut.Alt ? VirtualKeyModifiers.Menu : VirtualKeyModifiers.None);
+            var accelerator = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
+            accelerator.Invoked += (_, args) => args.Handled = InvokeTabShortcut(shortcut);
+            RootGrid.KeyboardAccelerators.Add(accelerator);
+        }
         AddAccelerator(VirtualKey.K, VirtualKeyModifiers.Control, () => OpenCommandPalette(commandMode: false));
         AddAccelerator(VirtualKey.P, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => OpenCommandPalette(commandMode: true));
         AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control, ToggleSidebar);
@@ -101,6 +123,44 @@ public sealed partial class MainWindow : Window
         AddAccelerator(VirtualKey.I, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _model.Workbench.ToggleInspector());
         AddAccelerator(VirtualKey.Number1, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _model.Workbench.ToggleInspector(InspectorTab.Changes));
         AddAccelerator(VirtualKey.Number2, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => _model.Workbench.ToggleInspector(InspectorTab.Files));
+    }
+
+    private bool InvokeTabShortcut(ShortcutSpec shortcut)
+    {
+        if (RootGrid.XamlRoot is not { } root || CommandPaletteHost.Visibility == Visibility.Visible ||
+            OnboardingHost.Visibility == Visibility.Visible || _showCompactSidebar ||
+            VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Any(p => p.Child is not ToolTip)) return false;
+        for (var node = FocusManager.GetFocusedElement(root) as DependencyObject;
+             node != null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (node == TerminalContainer || node == InspectorContainer ||
+                node is WebView2 or PasswordBox or RichEditBox || node is TextBox && shortcut.Id == "tabClose")
+                return false;
+        }
+
+        var wb = _model.Workbench;
+        if (shortcut.Id == "tabReopen") return wb.ReopenTab();
+        var tabs = wb.OpenTabs;
+        if (tabs.Count == 0) return false;
+        var active = wb.SelectedSessionId is { } id ? tabs.IndexOf(id) : -1;
+        if (shortcut.Id == "tabClose")
+        {
+            if (active < 0) return false;
+            wb.CloseTab(tabs[active]);
+            return true;
+        }
+        var index = shortcut.Id switch
+        {
+            "tabGoTo" => shortcut.Key[0] - '1',
+            "tabLast" => tabs.Count - 1,
+            "tabNext" => (active + 1) % tabs.Count,
+            "tabPrevious" => active <= 0 ? tabs.Count - 1 : active - 1,
+            _ => -1,
+        };
+        if (index < 0 || index >= tabs.Count) return false;
+        if (index != active) wb.SelectSession(tabs[index]);
+        else RevealDetail();
+        return true;
     }
 
     private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Action handler)
@@ -177,8 +237,20 @@ public sealed partial class MainWindow : Window
             SyncLayoutState();
     }
 
+    private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e) => UpdateTabs();
+
+    private void UpdateTabs()
+    {
+        var wb = _model.Workbench;
+        var inSession = wb.SelectedSessionId is not null;
+        var row = inSession ? ConversationHost.TitleBarRow : HomeTitleRow;
+        _sessionTabs.Update(inSession ? ConversationHost.SessionTabSlot : HomeTabSlot, row.ActualWidth);
+        ConversationHost.ShowSessionCaption(wb.OpenTabs.Count <= 1);
+    }
+
     private void OnWorkbenchPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(WorkbenchState.SelectedSession)) UpdateTabs();
         if (e.PropertyName == nameof(WorkbenchState.SelectedSessionId)) _showCompactSidebar = false;
         if (e.PropertyName is nameof(WorkbenchState.IsSidebarOpen)
             or nameof(WorkbenchState.IsInspectorOpen)

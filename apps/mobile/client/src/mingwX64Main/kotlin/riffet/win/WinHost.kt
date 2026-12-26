@@ -11,7 +11,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonArray
@@ -30,6 +33,7 @@ import riffet.contracts.TerminalAppearance
 import riffet.contracts.TerminalClipboardWrite
 import riffet.core.TimelineItem
 import riffet.core.toolView
+import riffet.i18n.L10n
 import riffet.shared.AppLog
 import riffet.shared.DeviceTokenStore
 import riffet.shared.IssuedDevice
@@ -294,6 +298,30 @@ class WinHost(
         emitConnectionState("disconnected", "")
     }
 
+    /** Serialize the selection check with select() and the start of send/stop on the store dispatcher. */
+    internal fun <T> storeCommand(
+        baseUrl: String?,
+        sessionId: String? = null,
+        action: suspend (SessionStore, RiffetApi) -> T,
+    ): T {
+        val installed = _store.value
+        val server = api
+        val opened = installed?.openSession?.value
+        return runBlocking(hostDispatcher) {
+            check(installed != null && server != null && installed === _store.value && api === server &&
+                server.baseUrl == baseUrl?.trimEnd('/') && !installed.unauthenticated.value) {
+                L10n.uiText("composer.error.sessionMissing")
+            }
+            if (sessionId != null) {
+                val current = installed.openSession.value
+                check(current.epoch == opened?.epoch && current.selected?.id == sessionId && current.sessionId == sessionId) {
+                    L10n.uiText("composer.error.sessionMissing")
+                }
+            }
+            action(installed, server)
+        }
+    }
+
     fun poke() {
         if (detached) return
         device.kick()
@@ -386,15 +414,18 @@ class WinHost(
         inboxStore: InboxStore?,
         child: CoroutineScope,
     ) {
+        val activeApi = api
+        val baseUrl = activeApi?.baseUrl.orEmpty()
         child.launch {
             created.connection.collect { state ->
-                emitConnectionState(state::class.simpleName.orEmpty().lowercase(), api?.baseUrl.orEmpty())
+                if (_store.value === created) emitConnectionState(state::class.simpleName.orEmpty().lowercase(), baseUrl)
             }
         }
         child.launch {
             created.list.collect { listState ->
                 val payload = RiffetJson.instance.encodeToString(
                     buildJsonObject {
+                        put("baseUrl", baseUrl)
                         put("sessionCount", listState.sessions.size)
                         put("projectCount", listState.projects.size)
                         put("sessions", buildJsonArray {
@@ -423,20 +454,26 @@ class WinHost(
                         })
                     },
                 )
-                onEvent("lists", payload)
+                if (_store.value === created) onEvent("lists", payload)
             }
         }
         child.launch {
-            created.selected.collect { selected ->
-                val payload = RiffetJson.instance.encodeToString(
-                    buildJsonObject {
-                        put("sessionId", selected?.id.orEmpty())
-                        put("working", selected?.state?.active == true)
+            created.openSession.map { Triple(it.selected?.id.orEmpty(), it.working, it.runs.size) }
+                .distinctUntilChanged().collect { (id, working, runs) ->
+                    if (_store.value !== created) return@collect
+                    val payload = buildJsonObject {
+                        put("baseUrl", baseUrl)
+                        put("sessionId", id)
+                        put("working", working)
                         put("eventCount", presenter?.content?.value?.grouping?.rows?.size ?: 0)
-                        put("runCount", created.runs.value.size)
-                    },
-                )
-                onEvent("session_core", payload)
+                        put("runCount", runs)
+                    }
+                    onEvent("session_core", payload.toString())
+                }
+        }
+        if (activeApi != null) child.launch {
+            created.observeComposer(activeApi) { payload ->
+                if (_store.value === created) onEvent("composer", payload)
             }
         }
         child.launch {
@@ -444,6 +481,7 @@ class WinHost(
                 if (frame == null) return@collect
                 val payload = RiffetJson.instance.encodeToString(
                     buildJsonObject {
+                        put("baseUrl", baseUrl)
                         put("sessionId", frame.sessionId.orEmpty())
                         put("loaded", frame.loaded)
                         put("showsWorking", frame.showsWorking)
@@ -475,7 +513,7 @@ class WinHost(
                         })
                     },
                 )
-                onEvent("timeline", payload)
+                if (_store.value === created) onEvent("timeline", payload)
             }
         }
         if (inboxStore != null) {

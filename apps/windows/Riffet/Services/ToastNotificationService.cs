@@ -104,12 +104,11 @@ public sealed class ToastNotificationService : IDisposable
             model.Workbench.SelectSession(sessionId);
             try
             {
-                if (action == "reply" && !string.IsNullOrWhiteSpace(reply) &&
-                    model.Host.QuerySummary() is { Connected: true } summary &&
-                    string.Equals(summary.BaseUrl.TrimEnd('/'), model.ActiveServerBaseUrl.TrimEnd('/'), StringComparison.OrdinalIgnoreCase) &&
-                    summary.SelectedSessionId == sessionId)
+                if (action == "reply" && !string.IsNullOrWhiteSpace(reply))
                 {
-                    model.Host.SendMessage(reply).EnsureSuccess();
+                    var baseUrl = model.ActiveServerBaseUrl;
+                    var response = await Task.Run(() => model.Host.ReplyFor(baseUrl, sessionId, reply));
+                    response.EnsureSuccess();
                 }
                 else if (!string.IsNullOrWhiteSpace(interactionId) && action is "approve" or "reject")
                 {

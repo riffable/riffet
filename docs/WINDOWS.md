@@ -81,16 +81,20 @@
 
 | 函数 | 作用 |
 | --- | --- |
-| `int32_t riffet_win_abi_version(void)` | 返回 ABI 版本号（当前 `1`），启动时强校验 |
+| `int32_t riffet_win_abi_version(void)` | 返回 ABI 版本号（当前 `2`），启动时强校验 |
 | `int64_t riffet_win_create(const char *config_json)` | 创建宿主实例（指定数据目录、设备名、应用版本），返回非零句柄 |
 | `void riffet_win_destroy(int64_t handle)` | 取消协程作用域、关闭连接与终端会话并释放句柄 |
 | `void riffet_win_set_callbacks(int64_t handle, const RiffetWinCallbacks *cbs)` | 注册宿主回调：异步事件推送、终端原始字节回调、凭据读写、原始 deflate、设备 T0/T1 执行器、Windows Hello 门禁 |
-| `char *riffet_win_dispatch(int64_t handle, const char *command_json)` | 执行宿主命令（`connect`、`disconnect`、`pair`、`openSession`、`sendMessage`、`stopRun`、`respondInteraction`、`openTerminal`、`resizeTerminal`、`closeTerminal`、`refreshLists`、`setDeviceControl` 等），返回 `{ok, data?, error?}` JSON |
+| `char *riffet_win_dispatch(int64_t handle, const char *command_json)` | 执行宿主命令（`connect`、`disconnect`、`pair`、`selectSession`、`createSession`、`sendMessage`、`stopSession`、`respondInteraction`、`openTerminal`、`resizeTerminal`、`closeTerminal`、`refreshLists`、`setDeviceControl` 等），返回 `{ok, data?, error?}` JSON |
 | `char *riffet_win_query(int64_t handle, const char *query_json)` | 同步读取当前快照（`state`、`sessions`、`timeline`、`inbox`、`serverInfo`、`terminalSnapshot` 等） |
 | `int32_t riffet_win_terminal_send(int64_t handle, const char *terminal_id, const uint8_t *bytes, int32_t len)` | 终端键盘/粘贴原始字节直通发送，不经 JSON |
 | `void riffet_win_free_string(char *ptr)` | 释放由 `dispatch`/`query` 返回的 C 字符串 |
 
 异步状态更新经 `on_event(user_data, event_type_utf8, payload_json_utf8)` 从后台协程投递到 C#，C# 通过 `DispatcherQueue.TryEnqueue` 切回 UI 线程更新视图模型。高频流式转录由 Kotlin 侧 `TimelinePresenter` 先合并再推送。
+
+会话命令携带 `baseUrl`。发送、停止和更改模型或审批方式时，共享层核对当前会话的 `sessionId`，通知回复用 `replyFor` 指定目标。新建会话随请求提交首条消息。同一项目和草稿在回执丢失后重试时复用 `submissionId`。发送以共享发件箱的接收结果为准，明确拒绝时保留输入。
+
+`composer` 事件给出当前模型、参数、审批选项和能否停止。模型和参数选项的 `id` 是可直接传给 `setModel` 的完整值。界面按服务器和会话筛选事件，草稿随打开的标签和有限的关闭历史保留在内存中。
 
 ## 服务端与契约增量
 
