@@ -16,8 +16,8 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 入口
 
-- 新增页面或导航路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，页面进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。
-- 新增返回手势处理 → `src/commonMain/kotlin/riffet/ui/page/PageBackDispatcher.kt#PageBackDispatcher`，不在页面里各自拦截返回。
+- 页面路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。
+- 返回手势 → `src/commonMain/kotlin/riffet/ui/page/PageBackDispatcher.kt#PageBackDispatcher`，页面不单独拦截。
 - 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
 - 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。
 - 平台差异用 `expect` / `actual`，commonMain 不判断平台。
@@ -35,6 +35,7 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 外部行为
 
+- 听写失败撤掉浮层，录音栏报错，返回保留文字。
 - 筛选单台服务器时，当前会话也要匹配。
 - 模型菜单按提供商显示金额和比例，补充余额单列。实时倍率优先于目录倍率。
 - 终端宽度取显示帧列数，断线仍可横滑。
@@ -54,11 +55,11 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 排障
 
-- 任务行和项目标题长按时，`combinedClickable` 已发出一次系统触觉反馈。回调只打开菜单，再调 `performHapticFeedback(LongPress)` 会重复震动。
+- 任务行和项目标题的 `combinedClickable` 自带长按震动，回调只开菜单。
 
 - `checkProseJni` 报旧库时运行 `pnpm build:prose --android`。
 
-- 回前台后页签或转录落后，先查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止只暂停高频投影，保留最后快照和滚动位置；分屏可见时继续收集。删除、授权、跳转等一次性事件不能随界面暂停。
+- 回前台状态滞后查 `src/commonMain/kotlin/riffet/ui/theme/VisualWork.kt#collectAsStateWhileStarted`。窗口停止只暂停高频投影，保留快照和滚动位置。分屏可见时继续收集，一次性事件不停。
 
 - 快速开两个链接后跳回旧会话，先查 `RiffetNavigation.requested`。系统入口在配对前预留请求，恢复后只领取一次；切服、开审批、配对或进入其他会话都会使它失效。收藏目录写入可结束，但旧回调不能再跳转或报错；凭据已撤销的链接直接失效，配对仍有效时离线可看本地缓存。
 

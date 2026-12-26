@@ -76,7 +76,8 @@ import riffet.shared.createAppPreferences
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.ui.draw.drawWithContent
+import riffet.ui.page.PageBackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -398,8 +399,7 @@ fun Composer(
     var sendLaterBusy by remember(session.id) { mutableStateOf(false) }
 
     val dictation = rememberComposerDictation(store)
-    val noDictation = remember { MutableStateFlow(DictationState()) }
-    val dictationState by (dictation?.state ?: noDictation).collectAsState()
+    val dictating = dictationActive(dictation)
 
     val canSteerNow = canSteerTurn(control, status, capabilities, configSwitching, uncertain.isNotEmpty())
     val draftSteerable = canSteerDraft(
@@ -662,7 +662,7 @@ fun Composer(
             onStop = if (sendState.interrupting || stopAvailable) ({ scope.launch { store.interrupt(session.id) } }) else null,
             stopping = sendState.interrupting,
             stopEnabled = stopEnabled,
-            sendEnabled = connected && !configSwitching && text.isNotBlank() && !isBareComposerTrigger(text) && !uploading && !busy && !awaitingSubmission && !dictationState.active && !sendLaterBusy,
+            sendEnabled = connected && !configSwitching && text.isNotBlank() && !isBareComposerTrigger(text) && !uploading && !busy && !awaitingSubmission && !dictating && !sendLaterBusy,
             sendBusy = sendState.sending || sendLaterBusy,
             onSend = { scheduledAt?.let { submitLater(it) } ?: submit() },
             onQueue = if (steer) ({ submit(enqueue = true) }) else null,
@@ -757,22 +757,6 @@ fun Composer(
 /** Fallback inline error state when no host renders composer errors in the floating overlay. */
 private data class ComposerNotices(val local: String?, val send: String?) {
     val any: Boolean get() = local != null || send != null
-}
-
-/**
- * A composer's voice input: one controller per composer, offered once voice input is on in settings (docs/VOICE.md §6), and
- * kept while a dictation is under way even if voice input is turned off meanwhile. Null where this host cannot record.
- */
-@Composable
-internal fun rememberComposerDictation(store: SessionStore): DictationController? {
-    val scope = rememberCoroutineScope()
-    val microphone = rememberDictationMicrophone()
-    val dictation = remember(store, microphone) { microphone?.let { store.dictation(scope, it) } }
-    DisposableEffect(dictation) { onDispose { dictation?.close() } }
-    val idle = remember { MutableStateFlow(DictationState()) }
-    val state by (dictation?.state ?: idle).collectAsState()
-    val list by store.list.collectAsState() // compose-pitfalls: allow active composer dictation config
-    return dictation?.takeIf { list.settings?.voiceInput?.recognizer != null || state.active }
 }
 
 /** Where the composer card sits in its window, written as it is placed and read when a hold begins; not state. */
@@ -885,19 +869,20 @@ internal fun ComposerCard(
     val noDictation = remember { MutableStateFlow(DictationState()) }
     val dictationState by (dictation?.state ?: noDictation).collectAsState()
     val dictating = dictationState.active
+    val failed = dictationState.phase == DictationPhase.Failed
     if (focused || dictating) LocalFocusCoordinator.current.EditingEffect()
     // Voice mode (docs/design/system/surfaces.md「语音输入（触屏）」): hold to talk in place of the keyboard, kept on this device.
     val preferences = remember { createAppPreferences() }
     var voiceMode by remember { mutableStateOf(ComposerVoiceMode.isOn(preferences)) }
     val voice = dictation != null && voiceMode && !smallWindow
     var hold by remember { mutableStateOf<HoldSession?>(null) }
-    val smallVoiceBar = smallWindow && !smallTyping && !focused && (!dictating || hold != null)
+    val showBar = dictating && (hold == null || failed)
+    val smallVoiceBar = smallWindow && !smallTyping && !focused && !showBar
     val cardBounds = remember { CardBounds() }
     val haptics = rememberAppHaptics()
     // The draft as the press found it: sentences landing mid-hold must not move the bar from under the finger.
-    val draftEmpty = hold?.emptyDraft ?: text.isEmpty()
-    val windowHeight = LocalWindowInfo.current.containerSize.height.toFloat()
-    val holdPresence = remember { MutableTransitionState(false) }
+    val pressing = hold?.takeIf { !it.released && dictationState.phase == DictationPhase.Recording }
+    val draftEmpty = hold?.draft?.text?.isEmpty() ?: text.isEmpty()
     val uploading = upload != null
     val foldable = allowCompact && text.isEmpty() && attachments.isEmpty() && sessionReferences.isEmpty() && fileReferences.isEmpty() && !uploading && !dictating && !voice
     val compact = foldable && !focused
@@ -923,12 +908,20 @@ internal fun ComposerCard(
     // What is said goes where the caret was; the caret follows it.
     val dictationTarget = remember {
         object : DictationTarget {
+            var selection = TextRange.Zero
             override fun replaceDraft(text: String, caret: Int) {
                 field = TextFieldValue(text, TextRange(caret.coerceIn(0, text.length)))
                 changeText(text)
             }
         }
     }
+    fun discardDictation() {
+        if (dictation?.state?.value?.active != true) return
+        dictation.cancel()
+        field = field.copy(selection = dictationTarget.selection)
+        hold = null
+    }
+    PageBackHandler(enabled = failed, inline = true) { dictation?.close() }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val ime = WindowInsets.ime
@@ -1008,40 +1001,41 @@ internal fun ComposerCard(
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         holdWindow[0] = adaptive
         holdSize[0] = windowInfo.containerSize
-        hold = cardBounds.rect.let { HoldSession(it, emptyDraft = text.isEmpty(), docked = holdDocked(it, windowHeight)) }
+        hold = HoldSession(cardBounds.rect, value)
+        dictationTarget.selection = value.selection
         dictation?.start(value.text, value.selection.min, value.selection.max, dictationTarget)
     }
     val holdZone: (Boolean) -> Unit = { cancelling ->
         haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
         hold = hold?.copy(cancelling = cancelling)
     }
-    val holdEnd: (HoldEnd) -> Unit = { end ->
+    val holdEnd: (HoldEnd) -> Unit = release@{ end ->
+        // The recognizer can go away while the finger is still down. A late release must not discard the preview.
+        if (hold == null || dictation?.state?.value?.phase != DictationPhase.Recording) return@release
         when (end) {
             // A tap records hands-free: the recording bar takes over the footer.
             HoldEnd.Tap -> hold = null
-            HoldEnd.Cancel -> { dictation?.cancel(); hold = null }
-            HoldEnd.Finish -> { hold = hold?.copy(cancelling = false, released = true); dictation?.finish() }
+            HoldEnd.Cancel -> discardDictation()
+            HoldEnd.Finish -> { hold = hold?.copy(cancelling = false, released = true); dictation.finish() }
             HoldEnd.Interrupted -> holdScope.launch {
                 val interrupted = hold
                 androidx.compose.runtime.withFrameNanos { } // compose-pitfalls: allow one-frame hold-cancel settle yield
                 if (hold !== interrupted) return@launch
                 when {
                     holdWindow[0] != latestWindow || holdSize[0] != windowInfo.containerSize -> hold = null
-                    interrupted?.cancelling == true -> { dictation?.cancel(); hold = null }
+                    interrupted?.cancelling == true -> discardDictation()
                     else -> {
                         hold = interrupted?.copy(released = true)
-                        dictation?.finish()
+                        dictation.finish()
                     }
                 }
             }
         }
-        Unit
     }
-    // The hold is over once the text has landed; a failure keeps it until retry or discard.
+    // A failure returns to the same inline bar as hands-free dictation.
     LaunchedEffect(dictationState.phase) {
         when (dictationState.phase) {
-            DictationPhase.Idle -> hold = null
-            DictationPhase.Failed -> hold = hold?.copy(cancelling = false, released = true)
+            DictationPhase.Idle, DictationPhase.Failed -> hold = null
             else -> {}
         }
     }
@@ -1222,6 +1216,7 @@ internal fun ComposerCard(
             // strongest surface is the raised paper with its shadow; elsewhere it is the card. In a
             // session it floats over the transcript as glass.
             .onGloballyPositioned { cardBounds.coordinates = it }
+            .drawWithContent { if (pressing == null) drawContent() }
             .then(if (hero && !raisedHero) Modifier else Modifier.floatingShadow(shape, lifted = focused, outlined = dockMerge == null))
             .clip(shape),
     ) {
@@ -1245,12 +1240,7 @@ internal fun ComposerCard(
             )
         }
         Column(Modifier.fillMaxWidth().dockHangSurface(dockMerge)) {
-        // The overlay leaves as the finger lifts, in one motion, while the last sentence finishes in the bar; a failure brings it
-        // back. Its popup leaves a zero-size node where it is called: here, inside the card, where nothing spaces it. Called next
-        // to the card, the caller's spaced column gave it a gap, and the page above moved by that gap as the overlay came and went.
-        HoldToTalkOverlay(hold?.takeIf { !it.released || dictationState.phase == DictationPhase.Failed }, dictationState, holdPresence,
-            onRetry = { dictation?.retry() },
-            onDiscard = { dictation?.cancel(); hold = null })
+        HoldToTalkOverlay(pressing, dictationState)
         val popupTriggerState: ComposerTriggerState? = when {
             mention != null -> ComposerTriggerState.Mention(
                 query = mentionNeedle,
@@ -1295,11 +1285,12 @@ internal fun ComposerCard(
             onDismiss = dismissOpenTrigger,
         )
         RiffetMaterialContent {
-        if (singleLineDock && dictating && dictation != null && hold == null) {
+        if (singleLineDock && showBar && dictation != null) {
             DictationBar(
                 state = dictationState,
                 onFinish = dictation::finish,
-                onCancel = dictation::cancel,
+                onCancel = ::discardDictation,
+                onKeep = dictation::close,
                 onRetry = dictation::retry,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = metrics.controlInset),
             )
@@ -1449,7 +1440,7 @@ internal fun ComposerCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
             BasicTextField(
-                value = value,
+                value = pressing?.draft ?: value,
                 enabled = inputEnabled,
                 // In voice mode the text is read; touching it goes back to the keyboard.
                 readOnly = !inputEnabled || dictating || voice,
@@ -1485,7 +1476,13 @@ internal fun ComposerCard(
                             !event.isShiftPressed && !event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed
                         if (dictating && event.type == KeyEventType.KeyDown && (event.key == Key.Escape || plainEnter)) {
                             // While dictating, Enter is done and Esc puts the draft back, as on the web.
-                            if (event.key == Key.Escape) dictation?.cancel() else if (dictationState.phase == DictationPhase.Failed) dictation?.retry() else dictation?.finish()
+                            when {
+                                event.key == Key.Escape && failed -> dictation?.close()
+                                event.key == Key.Escape -> discardDictation()
+                                failed && dictationState.canRetry -> dictation?.retry()
+                                failed -> dictation?.close()
+                                else -> dictation?.finish()
+                            }
                             true
                         } else if (event.type == KeyEventType.KeyDown && mention != null && referenceItems.isNotEmpty() && event.key in listOf(Key.DirectionDown, Key.DirectionUp)) {
                             referenceHighlight = (referenceHighlight + (if (event.key == Key.DirectionDown) 1 else -1) + referenceItems.size) % referenceItems.size
@@ -1550,7 +1547,7 @@ internal fun ComposerCard(
             // An empty draft in voice mode: the bar covers the field, which stays so focus requests still find it. Its edges
             // are the text's on the left and the send button's on the right, and it sits as far below the card's top as above
             // the send button, so the card keeps its keyboard-mode height.
-            if (voice && draftEmpty) HoldToTalkBar(
+            if (voice && draftEmpty && !showBar) HoldToTalkBar(
                 pressed = hold?.released == false, finishing = holdFinishing, enabled = holdEnabled, tall = true,
                 onPress = holdPress, onZone = holdZone, onEnd = holdEnd,
                 modifier = Modifier.matchParentSize().padding(start = metrics.inputInset, end = metrics.inputInset,
@@ -1599,10 +1596,11 @@ internal fun ComposerCard(
             val footer = Modifier.fillMaxWidth().padding(start = (metrics.inputInset - (toolWidth - metrics.iconSize) / 2).coerceAtLeast(0.dp),
                 end = (metrics.inputInset - sendRing).coerceAtLeast(0.dp), bottom = (metrics.inputInset - sendRing).coerceAtLeast(0.dp), top = footerTop)
             // Dictating, the bar takes the tools' place (docs/VOICE.md §7).
-            if (dictating && dictation != null && hold == null) DictationBar(
+            if (showBar && dictation != null) DictationBar(
                 state = dictationState,
                 onFinish = dictation::finish,
-                onCancel = dictation::cancel,
+                onCancel = ::discardDictation,
+                onKeep = dictation::close,
                 onRetry = dictation::retry,
                 modifier = footer,
             ) else Row(

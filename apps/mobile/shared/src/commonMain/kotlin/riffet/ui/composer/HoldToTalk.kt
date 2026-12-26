@@ -2,12 +2,19 @@ package riffet.ui.composer
 
 import riffet.ui.gesture.horizontalSwipeChild
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.rememberTransition
-import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.updateTransition
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -15,21 +22,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -45,13 +46,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withStyle
@@ -67,9 +69,7 @@ import androidx.compose.ui.window.PopupProperties
 import org.jetbrains.compose.resources.stringResource
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.design.RiffetButton
 import riffet.ui.design.RiffetProgressIndicator
-import riffet.ui.design.RiffetTextButton
 import riffet.ui.design.floatingShadow
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
@@ -84,18 +84,10 @@ import riffet_mobile.shared.generated.resources.*
 /** How a hold on 按住说话 ended. */
 internal enum class HoldEnd { Tap, Finish, Cancel, Interrupted }
 
-/**
- * One hold, under way or waiting for its text. [anchor] is the composer card in window coordinates when it began; [emptyDraft] is
- * the draft as the press found it, so the bar stays where it was while sentences land in the draft. [docked]: the composer sits
- * at the bottom of the screen, and the dome covers it whole for the hold.
- */
-internal data class HoldSession(val anchor: Rect, val emptyDraft: Boolean, val docked: Boolean, val cancelling: Boolean = false, val released: Boolean = false)
-
-/** A composer whose top is in the lowest part of the window is docked there (a session); higher up it is part of the page. */
-internal fun holdDocked(anchor: Rect, windowHeight: Float): Boolean = windowHeight - anchor.top <= windowHeight * 0.4f
+/** Freeze the field under the finger until release, even as settled sentences reach the draft. */
+internal data class HoldSession(val anchor: Rect, val draft: TextFieldValue, val cancelling: Boolean = false, val released: Boolean = false)
 
 private val BUBBLE_GAP = 12.dp
-private val DOME_HEIGHT = 136.dp
 /** How far the dome's middle rises above its sides. */
 private val DOME_BOW = 24.dp
 
@@ -112,7 +104,6 @@ private object DomeShape : Shape {
         })
     }
 }
-private const val BUBBLE_BARS = 16
 
 /**
  * Recording starts on press; a release within [DictationGesture.TAP_MS] is a tap, one past [DictationGesture.CANCEL_DISTANCE_DP]
@@ -195,163 +186,156 @@ private object WholeWindow : PopupPositionProvider {
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset = IntOffset.Zero
 }
 
-/**
- * The page under a hold: dimmed, the bubble above the composer with what is being said, and the arc under the finger. It
- * leaves as the finger lifts; a failure brings it back with retry and discard. The popup does not take focus, so the finger's
- * gesture stays with the bar that started it.
- */
+/** The popup only draws a hold. Failures belong to the inline recording bar and must never own a window. */
 @Composable
-internal fun HoldToTalkOverlay(
-    session: HoldSession?,
-    state: DictationState,
-    presence: MutableTransitionState<Boolean>,
-    onRetry: () -> Unit,
-    onDiscard: () -> Unit,
-) {
+internal fun HoldToTalkOverlay(session: HoldSession?, state: DictationState) {
+    if (state.phase == DictationPhase.Failed) return
     val motion = LocalRiffetMotion.current
-    // The overlay outlives its hold by its exit: the last hold and what it last showed stay drawn while they fade, rather
-    // than the bubble emptying the moment the text lands in the draft.
+    val transition = updateTransition(session != null, label = "hold")
+    if (session == null && !transition.currentState) return
+    val progress by transition.animateFloat(
+        transitionSpec = { if (targetState) tween(motion.SHORT, easing = motion.EmphasizedDecelerate) else motion.short() },
+        label = "holdProgress",
+    ) { if (it) 1f else 0f }
+    // Keep the last preview only through its fade, even if the controller already cleared the transcript.
     val last = remember { HoldFrame() }
     if (session != null) {
         last.session = session
-        if (state.phase != DictationPhase.Idle) last.state = state
+        last.state = state
     }
-    val frame = last.session
-    if (frame == null || (session == null && presence.isIdle && !presence.currentState)) return
-    Popup(popupPositionProvider = WholeWindow, properties = PopupProperties(focusable = state.phase == DictationPhase.Failed, clippingEnabled = false)) {
-        // The entrance waits for the popup's window to be laid out: it takes a frame or two to appear, and an animation
-        // started with the composition would be over before anything is seen.
-        var placed by remember { mutableStateOf(false) }
-        SideEffect { if (placed || session == null) presence.targetState = session != null }
-        val transition = rememberTransition(presence, label = "hold")
-        // In fast and landing softly. Out on the standard curve, so it starts fading the moment the finger lifts: an accelerating
-        // curve holds still for its first half, and the fade reads as a pause and then a cut.
-        val progress by transition.animateFloat(
-            transitionSpec = { if (targetState) tween(motion.SHORT, easing = motion.EmphasizedDecelerate) else motion.short() },
-            label = "holdProgress",
-        ) { if (it) 1f else 0f }
-        Box(Modifier.fillMaxSize().onGloballyPositioned { placed = true }) {
-            HoldOverlay(frame, if (session != null && state.phase != DictationPhase.Idle) state else last.state, session != null, { progress }, onRetry, onDiscard)
-        }
+    val frame = last.session ?: return
+    Popup(popupPositionProvider = WholeWindow, properties = PopupProperties(focusable = false, clippingEnabled = false)) {
+        HoldOverlay(frame, if (session != null) state else last.state) { progress }
     }
 }
 
-/** The last hold drawn; plain fields, since a change of hold recomposes the overlay anyway. */
 private class HoldFrame { var session: HoldSession? = null; var state = DictationState() }
 
 @Composable
-private fun HoldOverlay(session: HoldSession, state: DictationState, active: Boolean, progress: () -> Float, onRetry: () -> Unit, onDiscard: () -> Unit) {
+private fun HoldOverlay(session: HoldSession, state: DictationState, progress: () -> Float) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val surfaces = LocalRiffetSurfaces.current
-    val motion = LocalRiffetMotion.current
     val density = LocalDensity.current
-    val failed = state.phase == DictationPhase.Failed
-    run {
-        val scrim = surfaces.scrim
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            // The scrim and the bubble fade; nothing moves on the way in, since a phone that drops a rise's first frames shows
-            // it as a jump.
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = progress() }.background(scrim))
-            // Centred on the screen, as the dome under it: the composer's narrower margin on both sides. A composer beside the
-            // tab bar's dock is off centre, and a bubble following its left edge leans right over a centred dome.
-            val inset = minOf(with(density) { session.anchor.left.toDp() }, maxWidth - with(density) { session.anchor.right.toDp() }).coerceAtLeast(0.dp)
-            val start = inset
-            val end = inset
-            val top = with(density) { session.anchor.top.toDp() }
-            // Docked, the dome covers the composer whole, its sides level with the composer's top edge, so the composer can
-            // stay where it is underneath. In the page, the dome is its own strip at the bottom.
-            val domeHeight = if (session.docked) maxOf(DOME_HEIGHT, maxHeight - top + DOME_BOW) else DOME_HEIGHT
-            // A failure answers in the bubble: the dome and its hint step back, keeping their room so the bubble does not move.
-            val dome by animateFloatAsState(if (failed) 0f else 1f, motion.short(), label = "holdDome")
-            val bubble: @Composable () -> Unit = {
-                Column(
-                    Modifier.padding(start = start, end = end).graphicsLayer { alpha = progress() },
-                    verticalArrangement = Arrangement.spacedBy(BUBBLE_GAP),
-                ) {
-                    Bubble(state, session.cancelling)
-                    if (failed) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(BUBBLE_GAP, Alignment.End)) {
-                        RiffetTextButton(onClick = onDiscard) { Text(stringResource(Res.string.composer_dictation_discard)) }
-                        if (state.canRetry) RiffetButton(text = stringResource(Res.string.composer_dictation_retry), onClick = onRetry, primary = true)
-                    }
-                }
-            }
-            // The bubble always stands on the dome: above a composer in the page it would cover whatever sits there.
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(BUBBLE_GAP)) {
-                bubble()
-                // The hint is on the dome, under its crest: on the scrim it would sit over the page's own text.
-                Column(
-                    Modifier.fillMaxWidth().height(domeHeight)
-                        // Docked it is opaque over the composer from its first frame, so the composer never shows through it;
-                        // in the page it fades in with the scrim. Either way it fades out with it.
-                        .graphicsLayer { alpha = dome * if (session.docked && active) 1f else progress() }
-                        .floatingShadow(DomeShape, lifted = true).clip(DomeShape)
-                        .background(colors.bgPopover).border(1.dp, surfaces.hairline, DomeShape)
-                        .padding(top = DOME_BOW + 12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        stringResource(if (session.cancelling) Res.string.composer_hold_release_cancel else Res.string.composer_hold_hint),
-                        style = typography.bodySmall, color = if (session.cancelling) colors.danger else colors.fg2, textAlign = TextAlign.Center,
-                    )
-                    Icon(RiffetIcons.Mic, contentDescription = null, tint = if (session.cancelling) colors.fg3 else colors.fg,
-                        modifier = Modifier.size(28.dp))
-                }
+    BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = progress() }.background(surfaces.scrim)) {
+        val inset = minOf(with(density) { session.anchor.left.toDp() }, maxWidth - with(density) { session.anchor.right.toDp() }).coerceAtLeast(0.dp)
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(top = BUBBLE_GAP),
+            verticalArrangement = Arrangement.spacedBy(BUBBLE_GAP),
+        ) {
+            Bubble(state, session.cancelling, Modifier.weight(1f, fill = false)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(horizontal = inset))
+            Column(
+                Modifier.fillMaxWidth()
+                    .floatingShadow(DomeShape, lifted = true, outlined = false).clip(DomeShape)
+                    .background(colors.bgPopover)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(top = DOME_BOW + BUBBLE_GAP, bottom = BUBBLE_GAP),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(BUBBLE_GAP),
+            ) {
+                Text(
+                    stringResource(if (session.cancelling) Res.string.composer_hold_release_cancel else Res.string.composer_hold_hint),
+                    style = typography.bodySmall, color = if (session.cancelling) colors.danger else colors.fg2, textAlign = TextAlign.Center,
+                )
+                Icon(RiffetIcons.Mic, contentDescription = null, tint = if (session.cancelling) colors.fg3 else colors.fg,
+                    modifier = Modifier.size(28.dp))
             }
         }
     }
 }
 
 @Composable
-private fun Bubble(state: DictationState, cancelling: Boolean) {
+private fun Bubble(state: DictationState, cancelling: Boolean, modifier: Modifier) {
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val shape = RoundedCornerShape(LocalInterfaceStyle.current.groupRadius)
-    val failed = state.phase == DictationPhase.Failed
     Column(
-        Modifier.fillMaxWidth()
-            .floatingShadow(shape, lifted = true)
+        modifier.fillMaxWidth()
+            .floatingShadow(shape, lifted = true, outlined = false)
             .clip(shape)
             .background(colors.bgPopover)
             .background(if (cancelling) colors.dangerSoft else Color.Transparent)
             .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(BUBBLE_GAP),
     ) {
-        val text = buildAnnotatedString {
-            append(state.written)
-            if (state.live.isNotEmpty()) {
-                if (state.written.isNotEmpty() && needsSpace(state.written, state.live)) append(' ')
-                withStyle(SpanStyle(color = if (cancelling) colors.danger else colors.fg3)) { append(state.live) }
+        val liveInk = if (cancelling) colors.danger else colors.fg3
+        val text = remember(state.written, state.live, liveInk) {
+            buildAnnotatedString {
+                append(state.written)
+                if (state.live.isNotEmpty()) {
+                    if (state.written.isNotEmpty() && needsSpace(state.written, state.live)) append(' ')
+                    withStyle(SpanStyle(color = liveInk)) { append(state.live) }
+                }
             }
         }
-        when {
-            failed -> Text(state.failure.orEmpty(), style = typography.body, color = colors.danger, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive })
-            text.isNotEmpty() -> Text(text, style = typography.body, color = if (cancelling) colors.danger else colors.fg, maxLines = 8,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            else -> {}
+        if (text.isNotEmpty()) {
+            // Measure the whole paragraph, then place its end against the meter on this very layout pass.
+            // A recognizer can also shorten the last sentence. No scroll offset survives the replacement.
+            val lines = remember { PreviewLines() }
+            Text(text, style = typography.body, color = if (cancelling) colors.danger else colors.fg,
+                onTextLayout = { lines.layout = it },
+                modifier = Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }
+                    .clipToBounds().layout { measurable, constraints ->
+                        val paragraph = measurable.measure(constraints.copy(maxHeight = Constraints.Infinity))
+                        val height = lines.tailHeight(paragraph.height, constraints.maxHeight)
+                        layout(paragraph.width, height) { paragraph.placeRelative(0, height - paragraph.height) }
+                    })
         }
-        // Alone in the bubble, the meter is its centre; under words it sits at their end.
-        if (!failed) Row(Modifier.align(if (text.isEmpty()) Alignment.CenterHorizontally else Alignment.End), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.phase == DictationPhase.Finishing) RiffetProgressIndicator(Modifier.size(16.dp), strokeWidth = 1.5.dp, color = colors.fg3)
-            else Levels(state.levels, if (cancelling) colors.danger else colors.fg3)
-            Text(dictationClock(state.elapsedMs), style = typography.caption,
-                color = if (state.elapsedMs >= DictationGesture.WARN_AT_MS) colors.warning else colors.fg3)
+        Layout(modifier = Modifier.fillMaxWidth(), content = {
+            Levels(state.levels, liveInk)
+            Text(dictationClock(state.elapsedMs), style = typography.caption.copy(fontFeatureSettings = "tnum"),
+                maxLines = 1, color = if (state.elapsedMs >= DictationGesture.WARN_AT_MS) colors.warning else colors.fg3)
+        }) { children, constraints ->
+            // Keep the meter on the bubble’s centerline, even when the clock grows with the system font.
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val clock = children[1].measure(loose)
+            val width = constraints.maxWidth
+            val room = (width - 2 * (clock.width + BUBBLE_GAP.roundToPx())).coerceAtLeast(0)
+            val meter = children[0].measure(loose.copy(maxWidth = room))
+            val height = maxOf(meter.height, clock.height)
+            layout(width, height) {
+                meter.placeRelative((width - meter.width) / 2, (height - meter.height) / 2)
+                clock.placeRelative(width - clock.width, (height - clock.height) / 2)
+            }
         }
     }
 }
 
-/** The recent loudness as bars, on the web's scale: a quiet room is a dotted line, ordinary speech fills the height. */
+/** Use actual line boundaries, including font fallback and scaling. Only read during layout. */
+private class PreviewLines {
+    var layout: TextLayoutResult? = null
+
+    fun tailHeight(height: Int, available: Int): Int {
+        val text = layout ?: return minOf(height, available)
+        for (first in (text.lineCount - 8).coerceAtLeast(0) until text.lineCount) {
+            val visible = height - text.getLineTop(first).roundToInt()
+            if (visible <= available) return visible
+        }
+        return 0
+    }
+}
+
+/** One bar per recorded level. The meter stays the same width even on a wide screen. */
 @Composable
-internal fun Levels(levels: List<Float>, ink: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier.width(2.dp * BUBBLE_BARS + 2.dp * (BUBBLE_BARS - 1)).height(20.dp)) {
-        val recent = levels.takeLast(BUBBLE_BARS)
-        val step = 4.dp.toPx()
-        val width = 2.dp.toPx()
-        for (index in 0 until BUBBLE_BARS) {
-            val level = recent.getOrNull(index - (BUBBLE_BARS - recent.size)) ?: 0f
-            val height = (2.dp.toPx() + level * 80.dp.toPx()).coerceAtMost(size.height)
-            drawRoundRect(ink, topLeft = Offset(index * step, (size.height - height) / 2), size = Size(width, height), cornerRadius = CornerRadius(width / 2))
+internal fun Levels(levels: List<Float>, ink: Color, footerBars: Int? = null) {
+    val barWidth = 2.dp
+    val step = if (footerBars == null) 5.dp else 4.dp
+    val bars = footerBars ?: DICTATION_LEVELS
+    Canvas(Modifier.size(barWidth + step * (bars - 1), if (footerBars == null) 16.dp else 20.dp)) {
+        val width = barWidth.toPx()
+        val spacing = step.toPx()
+        val count = minOf(bars, ((size.width - width) / spacing + 1).toInt())
+        val start = (size.width - width - spacing * (count - 1)) / 2
+        val gain = if (footerBars == null) (size.height - width) * 3f else 80.dp.toPx()
+        for (index in 0 until count) {
+            val level = levels.getOrNull(levels.size - count + index) ?: 0f
+            val height = (width + level * gain).coerceAtMost(size.height)
+            drawRoundRect(ink, topLeft = Offset(start + spacing * index, (size.height - height) / 2),
+                size = Size(width, height), cornerRadius = CornerRadius(width / 2))
         }
     }
 }

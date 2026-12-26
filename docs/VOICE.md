@@ -142,13 +142,17 @@ interface SpeechSegment { text: string; final: boolean }
 
 ## 7.1 手机 App
 
-Android 与 iPhone 按 §7 的触屏交互做（语音模式、按住说话、轻点进录音栏），录音栏的布局与 Web 相同（手机宽度：16 根波形）。按住的浮层：Android 是不抢焦点的 `Popup`（`HoldToTalk.kt`），iPhone 是单独一层不接收触摸的 `UIWindow`（`RiffetVoiceHold.swift`），失败时才接收触摸，好点「重试」「放弃」。语音模式存在 `AppPreferences`（`ComposerVoiceMode`）。录音与界面之外的部分在 `:client` 里共用一份：`DictationController`（`apps/mobile/client/.../ui/composer/Dictation.kt`）管连接、状态、写入草稿、重试和 5 分钟上限，各端只实现 `DictationMicrophone`。
+Android 与 iPhone 沿用 §7 的按住说话和轻点免按住。语音模式由 `ComposerVoiceMode` 保存在本机。两端共用 `:client` 的 `DictationController` 管理连接、草稿、重试和 5 分钟上限，各端用 `DictationMicrophone` 录音。
+
+Android 按住时显示不抢焦点的 `Popup`（`HoldToTalk.kt`），气泡始终显示末尾最多 8 行。底部居中显示最近 28 帧音量，计时固定在右侧，出字时位置不变。免按住时，有临时文字就把波形从 16 根缩到 8 根。iPhone 用单独的 `UIWindow`（`RiffetVoiceHold.swift`），失败时才接收触摸。
+
+Android 识别失败时撤掉浮层，长按和轻点都在输入框内显示错误。关闭或系统返回保留最后的预览，放弃恢复原稿。插件在 `ready` 后停用时可以重试，重发期间保留原预览，收到最终结果再替换。
 
 - **入口**：设置里选了识别方式才出现语音模式开关（读 `AppSettings.voiceInput`）。手机上不能改语音设置，要在 Web 里设。
 - **录音**：Android 用 `AudioRecord`（`VOICE_RECOGNITION` 音源，直接 16 kHz）；iPhone 用 `AVAudioEngine` 加 `AVAudioConverter` 转成 16 kHz。音量都取每帧 RMS，和 Web 同一刻度。
-- **权限**：第一次录音时由系统询问；拒绝后录音栏写明要在系统设置里允许。App 录音不要求 HTTPS。
+- **权限**：首次录音由系统询问。Android 授权后再按一次开始录音。收到首帧音频才建立听写连接。拒绝后录音栏提示在系统设置里允许麦克风。App 录音不要求 HTTPS。
 - **中断**：App 进入后台、来电或别的 App 占用麦克风时，按「完成」收尾（`DictationSink.interrupted`）。
-- 硬件键盘：Enter 完成、Esc 取消，与 Web 相同。
+- 硬件键盘：录音中 Enter 完成、Esc 取消。Android 失败后 Esc 保留文字并关闭提示。
 
 ## 8. 预算
 

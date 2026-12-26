@@ -56,7 +56,8 @@ private class AndroidMicrophone(private val context: Context) : DictationMicroph
     fun permissionAnswered(allowed: Boolean) {
         val sink = waiting ?: return
         waiting = null
-        if (allowed) begin(sink) else sink.failed(MicrophoneProblem.Denied)
+        // The system dialog took over the original gesture. Only a new press can start recording.
+        if (allowed) sink.interrupted() else sink.failed(MicrophoneProblem.Denied)
     }
 
     override fun stop() {
