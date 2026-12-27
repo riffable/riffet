@@ -164,6 +164,8 @@ internal fun Timeline(
     onReaderAtEndChanged: ((Boolean) -> Unit)? = null,
     /** Loads the window around a row `pos` when a [focus] target lies outside the resident window. */
     onJumpToPos: ((Long) -> Unit)? = null,
+    onJumpToTurn: (suspend (String, Long) -> Boolean)? = null,
+    onTurnUnavailable: (() -> Unit)? = null,
     /** Called once [focus] finishes landing (and flashing) so the host can clear transient jump state. */
     onFocusSettled: ((TimelineFocusTarget) -> Unit)? = null,
 ) {
@@ -191,6 +193,8 @@ internal fun Timeline(
     val loadingNewerNow by rememberUpdatedState(loadingNewerHistory)
     val readerAtEndCallback by rememberUpdatedState(onReaderAtEndChanged)
     val jumpToPosNow by rememberUpdatedState(onJumpToPos)
+    val jumpToTurnNow by rememberUpdatedState(onJumpToTurn)
+    val turnUnavailableNow by rememberUpdatedState(onTurnUnavailable)
     val focusSettledNow by rememberUpdatedState(onFocusSettled)
     val toggleProcess by rememberUpdatedState(folds::toggle)
     // Rows animate out and move only for a moment after the reader folds or unfolds a turn: at any
@@ -242,16 +246,37 @@ internal fun Timeline(
         }
     }
 
-    LaunchedEffect(focus, focusFadeMillis, motion) {
+    val pin = remember(state) { TailPin() }
+    val dragged = state.interactionSource.collectIsDraggedAsState()
+    // A drag that starts inside a row's own scroller (a tool output, a long message) reaches the list
+    // through nested scroll: the list moves, but its interaction source records no drag and it never
+    // reports a scroll in progress, so without this the pin below takes it back every frame.
+    val nestedDrag = remember { NestedDrag() }
+    val readerDragging by remember { derivedStateOf { dragged.value || nestedDrag.active } }
+
+    LaunchedEffect(focus, focus?.turn != null && readerDragging, focusFadeMillis, motion) {
         val target = focus ?: return@LaunchedEffect
         anchorTracker.focusLanding = true
-        val index = try {
+        try {
+            val turn = target.turn
+            if (turn != null) {
+                if (readerDragging) return@LaunchedEffect
+                if (jumpToTurnNow?.invoke(turn, target.sequence) != true) {
+                    turnUnavailableNow?.invoke()
+                    return@LaunchedEffect
+                }
+            }
             // The wait starts once the transcript has rows: a slow load is not a missing message.
-            snapshotFlow { entries.isNotEmpty() }.first { it }
+            if (turn == null) snapshotFlow { entries.isNotEmpty() }.first { it }
             var unfolded = false
             var jumped = false
             val located = withTimeoutOrNull(FOCUS_WAIT_MILLIS) {
                 snapshotFlow { entries }.mapNotNull { current ->
+                    // A saved turn must match both its key and start, even after a window reset.
+                    if (turn != null) return@mapNotNull current.indexOfFirst { entry ->
+                        val event = entryEvent(entry)
+                        event != null && event.turn == turn && event.sequence == target.sequence
+                    }.takeIf { it >= 0 }
                     if (current.revealGroup(folds) { it.event.sequence == target.sequence }) return@mapNotNull null
                     val exact = current.indexOfFirst { entry ->
                         entry !is TimelineEntry.ProcessHeader && entry !is TimelineEntry.ToolRun &&
@@ -270,7 +295,7 @@ internal fun Timeline(
                             return@mapNotNull null
                         }
                     }
-                    // A search hit or outline turn outside the resident window asks Sync v3 for `around`.
+                    // A focus link can point outside the resident window.
                     if (!jumped && jumpToPosNow != null) {
                         val firstSeq = current.firstNotNullOfOrNull { entrySequence(it)?.takeIf { seq -> seq < PENDING_ROW_POS } }
                         val lastSeq = current.asReversed().firstNotNullOfOrNull { entrySequence(it)?.takeIf { seq -> seq < PENDING_ROW_POS } }
@@ -283,29 +308,23 @@ internal fun Timeline(
                     }
                     null
                 }.first()
-            } ?: entries.indexOfLast { (entrySequence(it) ?: Long.MAX_VALUE) <= target.sequence }.takeIf { it >= 0 }
-            val resolved = located ?: return@LaunchedEffect
+            }
+            val resolved = located ?: if (turn != null) {
+                turnUnavailableNow?.invoke()
+                return@LaunchedEffect
+            } else entries.indexOfLast { (entrySequence(it) ?: Long.MAX_VALUE) <= target.sequence }
+                .takeIf { it >= 0 } ?: return@LaunchedEffect
             // Whatever arrives next must not pull the reader away from what they came to see.
             follow.following = false
             state.scrollToItem(resolved)
-            resolved
+            anchorTracker.focusLanding = false
+            flashRow(entries.getOrNull(resolved)?.key)
         } finally {
             anchorTracker.focusLanding = false
-        }
-        try {
-            flashRow(entries.getOrNull(index)?.key)
-        } finally {
             focusSettledNow?.invoke(target)
         }
     }
 
-    val pin = remember(state) { TailPin() }
-    val dragged = state.interactionSource.collectIsDraggedAsState()
-    // A drag that starts inside a row's own scroller (a tool output, a long message) reaches the list
-    // through nested scroll: the list moves, but its interaction source records no drag and it never
-    // reports a scroll in progress, so without this the pin below takes it back every frame.
-    val nestedDrag = remember { NestedDrag() }
-    val readerDragging by remember { derivedStateOf { dragged.value || nestedDrag.active } }
     // Landing on a find occurrence: wait for its row while the window around it is loaded, land once
     // per request, and give up when the reader takes the list or a newer request arrives. A row the
     // mark cannot be drawn in is tinted whole instead.
@@ -793,7 +812,7 @@ private fun LazyListState.rowsBelowViewport(): Float {
 }
 
 /** A message the transcript brings into view once; [token] tells a repeated request apart. */
-data class TimelineFocusTarget(val sequence: Long, val token: Long)
+data class TimelineFocusTarget(val sequence: Long, val token: Long, val turn: String? = null)
 
 /**
  * A find occurrence to land on: the [nth] (0-based) occurrence of the lower-cased [needle] in the item
@@ -854,15 +873,17 @@ private fun TimelineEntry.marksFind(key: String): Boolean {
 private const val FOCUS_WAIT_MILLIS = 5_000L
 
 /** The event an entry starts at; a footer has none of its own. */
-private fun entrySequence(entry: TimelineEntry): Long? = when (entry) {
+private fun entrySequence(entry: TimelineEntry): Long? = entryEvent(entry)?.sequence
+
+private fun entryEvent(entry: TimelineEntry): riffet.core.ProjectedEvent? = when (entry) {
     is TimelineEntry.Row -> when (val row = entry.row) {
-        is TimelineRow.Single -> row.item.event.sequence
-        is TimelineRow.Trigger -> row.notices.firstOrNull()?.event?.sequence
-        is TimelineRow.Process -> row.items.firstOrNull()?.event?.sequence
+        is TimelineRow.Single -> row.item.event
+        is TimelineRow.Trigger -> row.notices.firstOrNull()?.event
+        is TimelineRow.Process -> row.items.firstOrNull()?.event
     }
-    is TimelineEntry.ProcessHeader -> entry.row.items.firstOrNull()?.event?.sequence
-    is TimelineEntry.ProcessChild -> entry.item.event.sequence
-    is TimelineEntry.ToolRun -> entry.plan.items.first().event.sequence
+    is TimelineEntry.ProcessHeader -> entry.row.items.firstOrNull()?.event
+    is TimelineEntry.ProcessChild -> entry.item.event
+    is TimelineEntry.ToolRun -> entry.plan.items.first().event
     is TimelineEntry.ProcessFooter -> null
 }
 

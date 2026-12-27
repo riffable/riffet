@@ -336,6 +336,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
                 guard let self else { return }
                 self.userScrolling = true
                 self.pendingFind = nil
+                if self.pendingFocus?.readingTurn != nil { self.pendingFocus = nil }
                 self.setHoverTarget(nil)
                 self.showTip(nil, for: nil)
             }
@@ -1398,6 +1399,7 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
     // MARK: Scrolling
 
     private func userScrolled(after delay: Double, event: NSEvent? = nil) {
+        if pendingFocus?.readingTurn != nil { pendingFocus = nil }
         if !userScrolling {
             userScrolling = true
             // Clear active hover/tip once at scroll start so scroll ticks skip hit-testing.
@@ -1696,6 +1698,9 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         case let .row(key, item):
             pendingFocus = nil
             settle(on: key, item: item, quote: focus.quote)
+        case .missing:
+            pendingFocus = nil
+            actions.focusMissed()
         case .older:
             switch feed?.older {
             case .idle? where focusPages < Self.focusPageLimit:

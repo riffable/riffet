@@ -483,6 +483,7 @@ final class Workbench {
         let switched = session?.id != previous?.id
         if switched {
             actionToast = nil
+            if focus?.readingTurn != nil { focus = nil }
             if showsCanvasPage { showsCanvasPage = false }
         }
         if let session, let current = selected {
@@ -638,7 +639,7 @@ final class Workbench {
             && a.nativeSessionId == b.nativeSessionId && a.terminalId == b.terminalId
             && a.model == b.model && a.mode == b.mode && a.approval == b.approval && a.error == b.error
             && a.configRevision == b.configRevision && a.resumePicker == b.resumePicker && a.projectId == b.projectId
-            && a.titleSource == b.titleSource && a.kind == b.kind
+            && a.titleSource == b.titleSource && a.kind == b.kind && a.readingTurn == b.readingTurn
     }
 
     // MARK: Derived

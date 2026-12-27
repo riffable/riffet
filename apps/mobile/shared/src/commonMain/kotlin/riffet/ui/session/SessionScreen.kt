@@ -160,6 +160,7 @@ import riffet.ui.theme.LocalRiffetPageMotion
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import riffet_mobile.shared.generated.resources.session_resume_failed
+import riffet_mobile.shared.generated.resources.reading_unavailable
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.pickers_approval_title
 import riffet_mobile.shared.generated.resources.session_changes
@@ -633,6 +634,7 @@ fun SessionScreen(
         requiresLiveTerminal = detail?.capabilities?.requiresLiveTerminal == true,
     )
     val resumeFailed = stringResource(Res.string.session_resume_failed)
+    val readingUnavailable = stringResource(Res.string.reading_unavailable)
     var openingTerminal by remember(current.id) { mutableStateOf(false) }
     val canStartTerminal = api != null && current.archivedAt == null && current.terminalHold == null &&
         supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
@@ -1196,6 +1198,8 @@ fun SessionScreen(
                             TurnNavigator(
                                 ticks = ticks,
                                 activeIndex = activeTurnIndex,
+                                savedTurn = current.readingTurn,
+                                saveTurn = { turn -> store.updateSession(current.id, SessionUpdate(readingTurn = turn)).readingTurn },
                                 onJump = { position ->
                                     ticks.getOrNull(position)?.let { tick ->
                                         follow.pause()
@@ -1203,10 +1207,8 @@ fun SessionScreen(
                                             activeFocus = null
                                             scope.launch { listState.animateScrollToItemNear(tick.index) }
                                         } else if (tick.pos != null) {
-                                            // Delegate `store.jumpTo(pos)` exclusively to Timeline's focus effect so
-                                            // only one `AROUND` request is fired and `focusLanding` fences re-anchoring.
                                             turnJumpToken += 1
-                                            activeFocus = TimelineFocusTarget(tick.pos, turnJumpToken)
+                                            activeFocus = TimelineFocusTarget(tick.pos, turnJumpToken, tick.key)
                                         }
                                     }
                                 },
@@ -1425,6 +1427,8 @@ fun SessionScreen(
                                 },
                                 onReaderAtEndChanged = store::setReaderAtEnd,
                                 onJumpToPos = store::jumpTo,
+                                onJumpToTurn = { turn, pos -> store.jumpToTurn(current.id, turn, pos) },
+                                onTurnUnavailable = { snackbar?.show(readingUnavailable) },
                                 onFocusSettled = { settled -> if (activeFocus == settled) activeFocus = null },
                             )
                             }

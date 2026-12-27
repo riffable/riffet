@@ -22,7 +22,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import riffet.ui.page.LocalRiffetSnackbar
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
@@ -36,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +58,13 @@ import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.TimelineRow
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_jump_messages
+import riffet_mobile.shared.generated.resources.reading_save
+import riffet_mobile.shared.generated.resources.reading_saved
+import riffet_mobile.shared.generated.resources.reading_resume
+import riffet_mobile.shared.generated.resources.reading_clear
+import riffet_mobile.shared.generated.resources.reading_cleared
+import riffet_mobile.shared.generated.resources.reading_missing
+import riffet_mobile.shared.generated.resources.reading_failed
 import riffet_mobile.shared.generated.resources.session_older_failed
 import riffet_mobile.shared.generated.resources.session_retry
 import riffet_mobile.shared.generated.resources.session_turn_locator
@@ -239,6 +250,8 @@ private fun firstLine(text: String): String =
 internal fun TurnNavigator(
     ticks: List<TurnTick>,
     activeIndex: Int,
+    savedTurn: String?,
+    saveTurn: suspend (String) -> String?,
     onJump: (Int) -> Unit,
     modifier: Modifier = Modifier,
     /** The transcript is moving. The pill shows where you are while it does and leaves the text alone at rest. */
@@ -248,13 +261,31 @@ internal fun TurnNavigator(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     var open by remember { mutableStateOf(false) }
-    val menuScroll = rememberScrollState()
-    val density = LocalDensity.current
-    LaunchedEffect(open) {
-        if (open) menuScroll.scrollTo(with(density) { (MENU_ROW * (activeIndex - 2).coerceAtLeast(0)).roundToPx() })
+    val scope = rememberCoroutineScope()
+    val snackbar = LocalRiffetSnackbar.current
+    var saving by remember { mutableStateOf(false) }
+    val failed = stringResource(Res.string.reading_failed)
+    val saved = stringResource(Res.string.reading_saved)
+    val cleared = stringResource(Res.string.reading_cleared)
+    fun save(turn: String) {
+        open = false
+        if (saving) return
+        saving = true
+        scope.launch {
+            try {
+                val confirmed = saveTurn(turn).orEmpty() == turn
+                snackbar?.show(if (!confirmed) failed else if (turn.isEmpty()) cleared else saved)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                snackbar?.show(failed)
+            } finally {
+                saving = false
+            }
+        }
     }
     // Like a scroll indicator: there while the transcript moves or its list is open, gone a moment after.
-    var shown by remember { mutableStateOf(scrolling) }
+    var shown by remember { mutableStateOf(scrolling || savedTurn != null) }
     LaunchedEffect(scrolling, open) {
         if (scrolling || open) shown = true else {
             delay(PILL_LINGER_MS)
@@ -296,44 +327,67 @@ internal fun TurnNavigator(
         RiffetDropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            modifier = Modifier.width(280.dp).heightIn(max = 380.dp),
-            scrollState = menuScroll,
+            modifier = Modifier.heightIn(max = 380.dp),
+            panelWidth = 280.dp,
+            scrollContent = false,
         ) {
-            RiffetMenuLabel(stringResource(Res.string.session_jump_messages))
-            ticks.forEachIndexed { position, tick ->
-                val current = position == activeIndex
+            // Only outline ticks carry the server's stable turn key, including unloaded turns.
+            val active = ticks.getOrNull(activeIndex)?.takeIf { it.pos != null }
+            if (savedTurn != null) {
+                val target = ticks.indexOfFirst { it.key == savedTurn && it.pos != null }
+                val missing = stringResource(Res.string.reading_missing)
                 RiffetMenuItem(
+                    text = stringResource(Res.string.reading_resume),
+                    value = if (target >= 0) (target + 1).toString() else null,
                     onClick = {
                         open = false
-                        onJump(position)
+                        if (target >= 0) onJump(target) else snackbar?.show(missing)
                     },
-                    highlighted = current,
-                ) {
-                    Text(
-                        text = "${position + 1}",
-                        style = typography.monoSmall,
-                        color = colors.fg4,
-                        modifier = Modifier.width(26.dp),
-                    )
-                    if (tick.running) {
-                        StatusDot(color = colors.accent, size = 6.dp)
-                        Spacer(Modifier.width(8.dp))
+                )
+            }
+            if (active != null && active.key != savedTurn) {
+                RiffetMenuItem(stringResource(Res.string.reading_save), { save(active.key) }, enabled = !saving)
+            }
+            if (savedTurn != null) {
+                RiffetMenuItem(stringResource(Res.string.reading_clear), { save("") }, enabled = !saving)
+            }
+            RiffetMenuLabel(stringResource(Res.string.session_jump_messages))
+            val menuState = rememberLazyListState((activeIndex - 2).coerceAtLeast(0))
+            LazyColumn(state = menuState, modifier = Modifier.weight(1f, fill = false)) {
+                items(ticks.size) { position ->
+                    val tick = ticks[position]
+                    val current = position == activeIndex
+                    RiffetMenuItem(
+                        onClick = {
+                            open = false
+                            onJump(position)
+                        },
+                        highlighted = current,
+                    ) {
+                        Text(
+                            text = "${position + 1}",
+                            style = typography.monoSmall,
+                            color = colors.fg4,
+                            modifier = Modifier.width(26.dp),
+                        )
+                        if (tick.running) {
+                            StatusDot(color = colors.accent, size = 6.dp)
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = tick.label.ifEmpty { stringResource(Res.string.session_turn_user) },
+                            style = RiffetMenuText,
+                            color = if (current) colors.fg else colors.fg2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    Text(
-                        text = tick.label.ifEmpty { stringResource(Res.string.session_turn_user) },
-                        style = RiffetMenuText,
-                        color = if (current) colors.fg else colors.fg2,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
                 }
             }
         }
     }
 }
-
-private val MENU_ROW = 44.dp
 
 /**
  * Floating history status pill over the top of the transcript: shows an error + retry button when

@@ -11,6 +11,7 @@ extension ConversationView {
     }
 
     func landFind(_ target: FindTarget) {
+        cancelPendingJump()
         pendingFind = (target, 0)
         resolveFind()
     }
@@ -194,6 +195,7 @@ extension ConversationView {
     /// Brings the trailing interaction card back into view at the end of the transcript.
     private func scrollToInteraction() {
         if hasNewer { jumpToLatest(); return }
+        cancelPendingJump()
         workbench.setTranscriptScrolling(false, sessionID: sessionID, owner: probe)
         unread = false
         followsTail = true
@@ -203,6 +205,7 @@ extension ConversationView {
     /// Back to the newest content of the session: when paging moved the window away from the head, the
     /// store brings the latest rows back first; the list then follows the tail.
     func jumpToLatest() {
+        cancelPendingJump()
         workbench.setTranscriptScrolling(false, sessionID: sessionID, owner: probe)
         if hasNewer { workbench.store.jumpToLatest() }
         followsTail = true; unread = false
@@ -257,41 +260,6 @@ extension ConversationView {
 
     /// The notice's one action is 打开终端 then; syncing again stays reachable in the ⋯ menu.
     private var resyncOffered: Bool { supportsTerminal && liveInteraction == nil && waitingForInteraction }
-    var turnOutline: some View {
-        ConversationOutlineSheet(
-            fullTurns: fullOutlineTurns,
-            fallbackTurns: workbench.presentation?.turns ?? [],
-            query: $turnQuery,
-            onPickFull: { turn in outline = false; jumpToOutlineTurn(turn) },
-            onPickFallback: { turn in jumpTarget = turn.rowKey; outline = false }
-        )
-    }
-
-    private func jumpToOutlineTurn(_ turn: TurnOutlineV3) {
-        if let grouping = workbench.grouping,
-           let index = grouping.items.firstIndex(where: { $0.event.base.sequence >= turn.startPos }),
-           index < grouping.rowOfItem.size {
-            let rowIndex = Int(grouping.rowOfItem.get(index: Int32(index)))
-            if rowIndex < grouping.rows.count {
-                jumpTarget = grouping.rows[rowIndex].key
-                return
-            }
-        }
-        followsTail = false
-        userScrolled = true
-        pendingJumpPos = turn.startPos
-        workbench.jumpTo(pos: turn.startPos)
-    }
-
-    func resolvePendingJump() {
-        guard let pos = pendingJumpPos, ready, let grouping = workbench.grouping, !grouping.items.isEmpty else { return }
-        guard let index = grouping.items.firstIndex(where: { $0.event.base.sequence >= pos }) ?? grouping.items.indices.first,
-              index < grouping.rowOfItem.size else { return }
-        let rowIndex = Int(grouping.rowOfItem.get(index: Int32(index)))
-        guard rowIndex < grouping.rows.count else { return }
-        pendingJumpPos = nil
-        jumpTarget = grouping.rows[rowIndex].key
-    }
 
     func openSessionTerminal(_ session: Session) {
         guard supportsTerminal else { return }

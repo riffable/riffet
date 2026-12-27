@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconBookmarkFilled } from '@/components/icons';
 import { formatTime } from '@/lib/i18n/format';
@@ -8,6 +8,8 @@ import { TRANSCRIPT_ATTR } from './readingAnchor';
 import { useViewPrefs } from './viewPrefs';
 
 export interface Turn {
+  /** Stable main-lane outline identifier. Local prompts do not have one yet. */
+  turn?: string;
   key: string;
   text: string;
   /** When the prompt was sent. */
@@ -105,6 +107,12 @@ const PIN_TTL_MS = 500;
 /** Scroll offset applied above the target turn when jumping. */
 const JUMP_OFFSET = 24;
 
+/** Offset within the viewport. Only the actual tail uses the last visible row. */
+export function readingLine(scroller: HTMLElement, hasMoreLater?: boolean): number {
+  return !hasMoreLater && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= TAIL_SLACK
+    ? Infinity : Math.min(96, scroller.clientHeight * 0.2);
+}
+
 /** Read the `data-turn` key of a row without assuming it exists (gap rows have none). */
 function turnKeyOf(row: Element): string | undefined {
   const key = (row as HTMLElement).dataset?.turn;
@@ -121,7 +129,7 @@ function turnKeyOf(row: Element): string | undefined {
  *   missing / has a malformed `data-turn` does not change the result (gap semantics): we keep the
  *   previous candidate rather than falling through to an adjacent row. Backwards walking reads no
  *   geometry, which is why the number of `getBoundingClientRect` calls stays logarithmic.
- * - When no candidate maps to a turn, returns `fallback` (callers pass 0).
+ * - When no candidate maps to a turn, returns `fallback`.
  */
 export function pickTurnIndex(rows: ArrayLike<Element>, line: number, indexByKey: Map<string, number>, fallback: number): number {
   let low = 0;
@@ -177,7 +185,13 @@ function turnTop(scroller: HTMLElement, column: HTMLElement | null, key: string)
   return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 }
 
+export interface TurnNavigation {
+  jump(key: string, unavailable: () => void): void;
+}
+
 interface TurnTracking {
+  reading: RefObject<TurnNavigation | null>;
+  hasMoreLater?: boolean;
   /** Reader intent survives a requested page replacement, but cancels stale load completions. */
   navigationVersion: RefObject<number>;
   turns: Turn[];
@@ -196,10 +210,10 @@ interface TurnTracking {
 }
 
 /** The turn being read, tracked with a reading line plus a tail fast path, and a jump to any turn. */
-function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNavigate, onJump, navigationVersion, rows, onLoadTurn }: TurnTracking) {
+function useActiveTurn({ reading, hasMoreLater, turns, turnsVersion = 0, scrollRef, columnRef, onNavigate, onJump, navigationVersion, rows, onLoadTurn }: TurnTracking) {
   const [active, setActive] = useState(-1);
   const activeRef = useRef(-1);
-  const pinRef = useRef<{ index: number; top: number; expiresAt: number } | null>(null);
+  const pinRef = useRef<{ key: string; top: number; expiresAt: number } | null>(null);
   /** A turn picked before its rows were loaded; the jump lands once they are. */
   const awaitedRef = useRef<{ key: string; version: number } | undefined>(undefined);
   const [loadedRequest, setLoadedRequest] = useState<{ key: string; version: number } | undefined>(undefined);
@@ -221,27 +235,29 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
       const pin = pinRef.current;
       if (pin) {
         const landed = Math.abs(scroller.scrollTop - pin.top) <= 2;
-        if (!landed && Date.now() < pin.expiresAt) {
-          setCurrent(pin.index);
+        const index = indexByKey.get(pin.key);
+        if (index !== undefined && !landed && Date.now() < pin.expiresAt) {
+          setCurrent(index);
           return;
         }
         pinRef.current = null;
       }
       // Tail fast path: while streaming / following the bottom the last turn is current, no geometry.
-      if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= TAIL_SLACK) {
+      const offset = readingLine(scroller, hasMoreLater);
+      if (offset === Infinity) {
         setCurrent(turns.length - 1);
         return;
       }
       if (rows?.active()) {
-        const key = rows.turnAt(scroller.scrollTop + Math.min(96, scroller.clientHeight * 0.2));
-        setCurrent((key !== undefined ? indexByKey.get(key) : undefined) ?? 0);
+        const key = rows.turnAt(scroller.scrollTop + offset);
+        setCurrent((key !== undefined ? indexByKey.get(key) : undefined) ?? -1);
         return;
       }
       const column = columnRef.current;
       if (!column) return;
       const list = column.querySelector(`:scope > [${TRANSCRIPT_ATTR.rows}]`) ?? column;
-      const line = scroller.getBoundingClientRect().top + Math.min(96, scroller.clientHeight * 0.2);
-      setCurrent(pickTurnIndex(list.children, line, indexByKey, 0));
+      const line = scroller.getBoundingClientRect().top + offset;
+      setCurrent(pickTurnIndex(list.children, line, indexByKey, -1));
     };
     let frame: number | null = null;
     const schedule = () => {
@@ -270,9 +286,9 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
       resizeObserver.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [turns, turnsVersion, scrollRef, columnRef, rows]);
+  }, [turns, turnsVersion, scrollRef, columnRef, rows, hasMoreLater]);
 
-  const jump = (key: string) => {
+  const jump = (key: string, unavailable?: () => void) => {
     awaitedRef.current = undefined;
     const scroller = scrollRef.current;
     const mounted = scroller ? turnTop(scroller, columnRef.current, key) : undefined;
@@ -284,21 +300,23 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
       onJump?.();
       const request = { key, version: navigationVersion.current };
       awaitedRef.current = request;
-      void onLoadTurn(key).then((loaded) => {
+      void onLoadTurn(key).catch(() => false as const).then((loaded) => {
         if (awaitedRef.current !== request) return;
-        if (loaded && request.version === navigationVersion.current) {
-          request.key = loaded;
-          setLoadedRequest(request);
+        if (!loaded || request.version !== navigationVersion.current) {
+          awaitedRef.current = undefined;
+          if (request.version === navigationVersion.current) unavailable?.();
+          return;
         }
-        else awaitedRef.current = undefined;
-      }, () => { if (awaitedRef.current === request) awaitedRef.current = undefined; });
+        request.key = loaded;
+        setLoadedRequest(request);
+      });
       return;
     }
-    if (!scroller || top === undefined) return;
+    if (!scroller || top === undefined) return unavailable?.();
     const target = Math.max(0, top - JUMP_OFFSET);
     const index = turns.findIndex((turn) => turn.key === key);
     if (index >= 0) {
-      pinRef.current = { index, top: target, expiresAt: Date.now() + PIN_TTL_MS };
+      pinRef.current = { key, top: target, expiresAt: Date.now() + PIN_TTL_MS };
       if (index !== activeRef.current) {
         activeRef.current = index;
         setActive(index);
@@ -316,15 +334,18 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
     const frame = requestAnimationFrame(() => {
       if (awaitedRef.current !== request || request.version !== navigationVersion.current) return;
       const top = turnTop(scroller, columnRef.current, key) ?? (rows?.active() ? rows.topOf(key) : undefined);
-      if (top === undefined) return;
+      // A replacement page may contain a /new boundary that hid the loaded prompt.
+      // Let the transcript reveal that topic before resolving its row.
+      if (top === undefined) return onNavigate(key, JUMP_OFFSET);
       awaitedRef.current = undefined;
       jump(key);
     });
     return () => cancelAnimationFrame(frame);
     // `jump` is rebuilt every render; the list it reads is what moved.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turns, turnsVersion, rows, loadedRequest, navigationVersion]);
+  }, [turns, turnsVersion, rows, loadedRequest, navigationVersion, onNavigate]);
 
+  useImperativeHandle(reading, () => ({ jump }));
   return { active, jump };
 }
 

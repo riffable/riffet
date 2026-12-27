@@ -105,6 +105,7 @@ struct TranscriptView: View {
                 ShareImage.present(source)
             },
             focusMissed: { [workbench, sessionId = session.id] in
+                guard workbench.selected?.id == sessionId else { return }
                 workbench.notice = SessionNotice(sessionId: sessionId, text: String(localized: "没有在这段会话的历史里找到这条消息。"))
             },
             openSession: { [workbench] id in workbench.open(sessionId: id) },
@@ -172,7 +173,11 @@ struct TranscriptHost: NSViewControllerRepresentable {
         controller.focusRowKey = { [weak workbench] focus in
             guard let workbench, workbench.selected?.id == sessionId, let grouping = workbench.grouping else { return nil }
             let match = Self.match(focus, in: grouping)
-            if case .row = match { workbench.focus = nil }
+            // A saved turn is a one-shot command. Only this controller owns its pending pages.
+            if workbench.focus?.token == focus.token {
+                if focus.readingTurn != nil { workbench.focus = nil }
+                else if case .row = match { workbench.focus = nil }
+            }
             return match
         }
         return controller
@@ -185,10 +190,18 @@ struct TranscriptHost: NSViewControllerRepresentable {
         func row(_ index: Int) -> TranscriptFocusMatch {
             guard index < grouping.rowOfItem.size else { return .older }
             let row = Int(grouping.rowOfItem.get(index: Int32(index)))
-            guard row < grouping.rows.count else { return .older }
+            guard grouping.rows.indices.contains(row) else { return .older }
             let key = nativeString(grouping.rows[row].key)
             let item = items[index].key
             return .row(key, item: item == key ? nil : item)
+        }
+        if let turn = focus.readingTurn {
+            guard let start = focus.sequence else { return .missing }
+            if let index = items.firstIndex(where: { $0.event.turn == turn && $0.event.base.sequence == start }) {
+                return row(index)
+            }
+            if let first = items.first, first.event.base.sequence <= start { return .missing }
+            return .older
         }
         if let run = focus.runId, let index = items.firstIndex(where: { $0.key == "user:\(run)" }) {
             return row(index)

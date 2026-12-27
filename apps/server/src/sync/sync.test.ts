@@ -555,7 +555,20 @@ describe('sync v3 stream', () => {
     const changes = (await get(`/api/v3/sessions/${sessionId}/timeline/changes?generation=${generation}&after=${headSeq - 1}`)).json();
     expect(changes).toMatchObject({ generation, headSeq, mode: 'delta', from: headSeq, to: headSeq });
     expect((await get(`/api/v3/sessions/${sessionId}/timeline/changes`)).json()).toMatchObject({ mode: 'snapshot', hasBefore: false });
-    expect((await get(`/api/v3/sessions/${sessionId}/outline?generation=${generation}`)).json()).toMatchObject({ generation, turnCount: 2 });
+    const outline = (await get(`/api/v3/sessions/${sessionId}/outline?generation=${generation}`)).json();
+    expect(outline).toMatchObject({ generation, turnCount: 2 });
+    const activity = app.store.getSession(sessionId).lastActivityAt;
+    const csrf = (await get('/api/auth/status')).json().csrfToken;
+    const save = (readingTurn: string) => app.app.inject({
+      method: 'PATCH', url: `/api/sessions/${sessionId}`, payload: { readingTurn },
+      headers: { host, cookie: app.cookie, origin: `http://${host}`, 'x-csrf-token': csrf },
+    });
+    const first = outline.turns[0].turn;
+    expect((await save(first)).json().readingTurn).toBe(first);
+    expect((await save('missing-turn')).statusCode).toBe(400);
+    expect(app.store.getSession(sessionId)).toMatchObject({ readingTurn: first, lastActivityAt: activity });
+    expect((await save('')).statusCode).toBe(200);
+    expect(app.store.getSession(sessionId).readingTurn).toBeUndefined();
     expect((await get(`/api/v3/sessions/${sessionId}/timeline?from=0&generation=stale`)).statusCode).toBe(409);
     expect((await get(`/api/v3/sessions/${sessionId}/timeline?from=0&before=4`)).statusCode).toBe(400);
     expect((await get(`/api/v3/sessions/${sessionId}/sync?lane=side`)).statusCode).toBe(400);

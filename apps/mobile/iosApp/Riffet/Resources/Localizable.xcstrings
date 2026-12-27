@@ -1,6 +1,17 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+    "继续阅读" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Continue reading" } } } },
+    "当前目录中找不到保存的轮次。" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The saved turn is missing from this outline." } } } },
+    "记住当前轮次" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save current turn" } } } },
+    "当前轮次不在会话目录中。" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The current turn is missing from this outline." } } } },
+    "清除阅读位置" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear reading position" } } } },
+    "阅读位置" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Reading position" } } } },
+    "已清除阅读位置" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Reading position cleared" } } } },
+    "已记住当前轮次，可跨设备继续阅读。" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Turn saved. You can continue on another device." } } } },
+    "服务器未确认阅读位置，请检查服务器版本。" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The server didn’t confirm the reading position. Check the server version." } } } },
+    "当前目录中找不到该轮次。" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "This turn is missing from the outline." } } } },
+    "无法定位该轮次，请重新打开会话目录。" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Unable to locate this turn. Reopen the conversation outline." } } } },
     "交付回合执行的命令" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Commands run during the delivery turn" } } } },
     "交付版本" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Delivery versions" } } } },
     "仅旧版有读取记录" : { "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Only an earlier version was read" } } } },

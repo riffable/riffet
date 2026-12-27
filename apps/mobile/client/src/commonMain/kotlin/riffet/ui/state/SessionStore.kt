@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -90,6 +91,7 @@ import riffet.ui.composer.outboxIO
 import riffet.ui.composer.NativeSessionCreationOutbox
 import riffet.ui.composer.PendingSessionCreation
 import riffet.ui.composer.NativeSendOutbox
+import riffet.ui.composer.OutboxEntry
 import riffet.ui.composer.OutboxStore
 import riffet.ui.composer.UploadableAttachment
 import riffet.ui.composer.UploadableFile
@@ -108,6 +110,45 @@ import riffet.shared.agentSlashCatalog
 import riffet.shared.stopNativeActivity
 import riffet.shared.SessionLane
 import riffet.shared.sessionLanes
+
+/** A single outline jump. Cancelling a waiter never cancels a subsequent jump. */
+class TurnJump internal constructor(private val job: Job, private val applied: () -> Boolean) {
+    fun cancel() = job.cancel()
+    val finished: Boolean get() = job.isCompleted
+    val succeeded: Boolean get() = finished && !job.isCancelled && applied()
+
+    @Throws(Exception::class)
+    suspend fun result(): Boolean {
+        try {
+            job.join()
+        } finally {
+            if (!job.isCompleted) job.cancel()
+        }
+        return succeeded
+    }
+}
+
+/** What [SessionSync] needs of the store around it. */
+internal class SyncHooks(
+    val pendingEntries: suspend (List<Run>) -> List<OutboxEntry>,
+    val upsertEntries: suspend (Run) -> Unit,
+    val applySession: (Session) -> Unit,
+    val signedOut: () -> Unit,
+    val unauthenticated: StateFlow<Boolean>,
+    val liveMetrics: MutableStateFlow<Map<String, RunMetrics>>,
+    val paused: () -> Boolean,
+    /** The session's activity stamp in the list, stored with its rows so prefetch can skip it. */
+    val activityStamp: (String) -> String?,
+    /** The server answered that the conversation is deleted (410 `SESSION_DELETED`). */
+    val deleted: (String) -> Unit = {},
+    /** A different conversation was opened, or the open one was dropped: find-in-conversation ends. */
+    val conversationChanged: () -> Unit = {},
+    /** The stream is being served: the server is there ([ServerReachability.reached]). */
+    val reached: () -> Unit = {},
+    /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
+    val failed: () -> Unit = {},
+    val observeStops: suspend (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
+)
 
 /**
  * Native hosts observe the current [StoreState] and issue commands through this store.
@@ -473,9 +514,14 @@ class SessionStore(
     suspend fun holdExpandedSubagentRow(toolCallId: String, key: String) = sync.holdExpandedRow(key, toolCallId)
 
     /** Sync v3: shows the rows around [pos] (a row's `pos`, e.g. an outline turn's `startPos` or a search hit). */
-    fun jumpTo(pos: Long) {
-        sync.jumpTo(pos)
-    }
+    fun jumpTo(pos: Long) = sync.jumpTo(pos)
+
+    /** Swift keeps this handle to cancel the actual request when the reader drags or leaves. */
+    fun startTurnJump(sessionId: String, turn: String, pos: Long): TurnJump? = sync.startTurnJump(sessionId, turn, pos)
+
+    @Throws(Exception::class)
+    suspend fun jumpToTurn(sessionId: String, turn: String, pos: Long): Boolean =
+        startTurnJump(sessionId, turn, pos)?.result() == true
 
     /** Sync v3: the rows after the newest one held, after paging or jumping away from the newest. */
     fun loadNewer() {

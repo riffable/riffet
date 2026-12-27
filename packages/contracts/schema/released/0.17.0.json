@@ -1222,6 +1222,9 @@
           "seenActivityAt": {
             "type": "string"
           },
+          "readingTurn": {
+            "type": "string"
+          },
           "activeSince": {
             "type": "string"
           },
@@ -1733,6 +1736,9 @@
                   "type": "string"
                 },
                 "seenActivityAt": {
+                  "type": "string"
+                },
+                "readingTurn": {
                   "type": "string"
                 },
                 "activeSince": {
@@ -5247,6 +5253,9 @@
                     "type": "string"
                   },
                   "seenActivityAt": {
+                    "type": "string"
+                  },
+                  "readingTurn": {
                     "type": "string"
                   },
                   "activeSince": {
@@ -19969,6 +19978,9 @@
                     "type": "string"
                   },
                   "seenActivityAt": {
+                    "type": "string"
+                  },
+                  "readingTurn": {
                     "type": "string"
                   },
                   "activeSince": {

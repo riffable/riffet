@@ -31,9 +31,7 @@ import riffet.i18n.L10n
 import riffet.contracts.NativeHistoryState
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
-import riffet.contracts.RunMetrics
 import riffet.contracts.Session
-import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.SyncFrame
 import riffet.contracts.SyncLane
 import riffet.contracts.SessionOutputsSummary
@@ -59,29 +57,6 @@ import riffet.shared.sessionBlob
 import riffet.shared.syncOutline
 import riffet.shared.syncStream
 import riffet.shared.syncTimeline
-import riffet.ui.composer.OutboxEntry
-
-/** What [SessionSync] needs of the store around it. */
-internal class SyncHooks(
-    val pendingEntries: suspend (List<Run>) -> List<OutboxEntry>,
-    val upsertEntries: suspend (Run) -> Unit,
-    val applySession: (Session) -> Unit,
-    val signedOut: () -> Unit,
-    val unauthenticated: StateFlow<Boolean>,
-    val liveMetrics: MutableStateFlow<Map<String, RunMetrics>>,
-    val paused: () -> Boolean,
-    /** The session's activity stamp in the list, stored with its rows so prefetch can skip it. */
-    val activityStamp: (String) -> String?,
-    /** The server answered that the conversation is deleted (410 `SESSION_DELETED`). */
-    val deleted: (String) -> Unit = {},
-    /** A different conversation was opened, or the open one was dropped: find-in-conversation ends. */
-    val conversationChanged: () -> Unit = {},
-    /** The stream is being served: the server is there ([ServerReachability.reached]). */
-    val reached: () -> Unit = {},
-    /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
-    val failed: () -> Unit = {},
-    val observeStops: suspend (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
-)
 
 /**
  * Sync protocol v3 for a [SessionStore] (docs/SYNC-V3.md): the open conversation's lane stream, its
@@ -826,7 +801,18 @@ internal class SessionSync(
     }
 
     /** Replaces the window with the rows around [pos]; cancels any in-flight older/newer page so a jump is never dropped. */
-    fun jumpTo(pos: Long) = replaceWindow(pos)
+    fun jumpTo(pos: Long) { replaceWindow(pos) }
+
+    fun startTurnJump(sessionId: String, turn: String, pos: Long): TurnJump? {
+        if (main?.sessionId != sessionId) return null
+        var applied = false
+        val job = replaceWindow(pos, turn) { applied = true } ?: return null
+        return TurnJump(job) {
+            val state = core.value
+            applied && jumpJob === job && state.sessionId == sessionId &&
+                state.timeline.any { it.event.turn == turn && it.event.sequence == pos }
+        }
+    }
 
     /**
      * Back to the newest rows after paging or jumping away: cancels in-flight older/newer pages and
@@ -1014,15 +1000,15 @@ internal class SessionSync(
         if (before) beforeJob = job else afterJob = job
     }
 
-    private fun replaceWindow(at: Long) {
-        if (hooks.unauthenticated.value || hooks.paused()) return
-        val lane = main ?: return
+    private fun replaceWindow(at: Long, turn: String? = null, published: () -> Unit = {}): Job? {
+        if (hooks.unauthenticated.value || hooks.paused()) return null
+        val lane = main ?: return null
         val held = core.value
-        if (held.sessionId != lane.sessionId) return
+        if (held.sessionId != lane.sessionId) return null
         cancelPagingJobs(clearErrors = true)
         val epoch = held.epoch
         val myJump = jumpRequest
-        jumpJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var began = false
             var markedLoading = false
             try {
@@ -1038,12 +1024,15 @@ internal class SessionSync(
                     PageTarget(generation, at, lane.rows.windowEpoch)
                 } ?: return@launch
                 val page = fetchPage(lane.sessionId, MAIN_LANE, target.generation, TimelineAnchor.AROUND, target.pos)
+                currentCoroutineContext().ensureActive()
                 if (page == null) {
                     lock.withLock {
                         if (main === lane && lane.rows.window.generation == target.generation) lane.rows.markGenerationStale()
                     }
                     return@launch
                 }
+                // An outline can age out. Never replace the reader's window with a neighbour.
+                if (turn != null && page.rows.none { it.turn == turn && it.pos == at }) return@launch
                 var shouldSave = false
                 lock.withLock {
                     if (core.value.epoch != epoch || jumpRequest != myJump || main !== lane) return@launch
@@ -1053,6 +1042,7 @@ internal class SessionSync(
                     if (began) { rows.endPage(); began = false }
                     if (!merged.applied) return@launch
                     publishLocked(core.value.dial, lane, requested = true)
+                    published()
                     shouldSave = !rows.hasAfter
                 }
                 if (shouldSave) scheduleSave(lane)
@@ -1071,7 +1061,7 @@ internal class SessionSync(
                     core.reduce(epoch) { if (jumpRequest == myJump) it.copy(loadingHistory = false) else it }
                 }
             }
-        }
+        }.also { jumpJob = it }
     }
 
     /**

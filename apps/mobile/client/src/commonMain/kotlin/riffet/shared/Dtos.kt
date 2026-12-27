@@ -142,6 +142,7 @@ data class SessionUpdate(
     /** `mcp:<name>` / `skill:<name>` entries; the full list replaces the conversation's and applies the next time the CLI launches. */
     val extensionsOff: List<String>? = null,
     val listed: Boolean? = null,
+    val readingTurn: String? = null,
 ) {
     constructor(
         title: String?,

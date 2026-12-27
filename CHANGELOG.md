@@ -8,6 +8,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
+- Save a conversation turn on the web, Mac, Android or iPhone and return to it on another device. Each conversation has one shared reading position.
 - Web workflow deliveries show the commands run during the delivery turn and their results. Reused steps keep their review notes, and a new verdict replaces the previous note.
 - Long web replies update more efficiently as new text arrives.
 - Project search returns the first matches for common terms faster. Searching before the index is ready is also faster on Linux.

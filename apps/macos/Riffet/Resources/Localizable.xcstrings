@@ -91,6 +91,106 @@
         }
       }
     },
+    "阅读位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading position"
+          }
+        }
+      }
+    },
+    "继续阅读": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue reading"
+          }
+        }
+      }
+    },
+    "记住当前轮次": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save current turn"
+          }
+        }
+      }
+    },
+    "清除阅读位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear reading position"
+          }
+        }
+      }
+    },
+    "当前轮次不在会话目录中。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current turn is missing from this outline."
+          }
+        }
+      }
+    },
+    "当前目录中找不到保存的轮次。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved turn is missing from this outline."
+          }
+        }
+      }
+    },
+    "已清除阅读位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading position cleared"
+          }
+        }
+      }
+    },
+    "已记住当前轮次，可跨设备继续阅读。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn saved. You can continue on another device."
+          }
+        }
+      }
+    },
+    "服务器未确认阅读位置，请检查服务器版本。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server didn’t confirm the reading position. Check the server version."
+          }
+        }
+      }
+    },
+    "阅读位置已更改，请重新打开菜单。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The reading position changed. Reopen the menu."
+          }
+        }
+      }
+    },
     "共 %lld 个文件，仅显示前 %lld 个": {
       "localizations": {
         "en": {

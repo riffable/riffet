@@ -27,12 +27,16 @@ extension TranscriptController {
 
     /// The item key of the topmost row on screen, in the key space of the hits; nil when none is shown.
     func topItemKey() -> String? {
-        guard let row = table.rows(in: scrollView.contentView.bounds).location as Int?, row != NSNotFound, row < entries.count,
-              table.rows(in: scrollView.contentView.bounds).length > 0,
-              case let .timeline(source, _, _) = entries[row].source else { return nil }
-        if let process = source as? TimelineRowProcess { return process.items.first?.key }
-        if let trigger = source as? TimelineRowTrigger { return trigger.notices.first?.key }
-        return entries[row].key
+        let visible = table.rows(in: scrollView.contentView.bounds)
+        guard visible.location != NSNotFound, visible.location < entries.count else { return nil }
+        // The viewport can start with an older-page control, above the first visible message.
+        for row in visible.location..<min(NSMaxRange(visible), entries.count) {
+            guard case let .timeline(source, _, _) = entries[row].source else { continue }
+            if let process = source as? TimelineRowProcess { return process.items.first?.key }
+            if let trigger = source as? TimelineRowTrigger { return trigger.notices.first?.key }
+            return entries[row].key
+        }
+        return nil
     }
 
     private static func occurrence(_ nth: Int, of needle: String, in text: NSString) -> NSRange? {

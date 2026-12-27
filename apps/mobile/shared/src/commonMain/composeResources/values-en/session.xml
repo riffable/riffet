@@ -49,6 +49,14 @@
     <string name="session_turn_plan">Plan</string>
     <string name="session_turn_image">Image</string>
     <string name="session_turn_locator">Turn navigation</string>
+    <string name="reading_save">Save current turn</string>
+    <string name="reading_saved">Saved. Continue reading on another device.</string>
+    <string name="reading_resume">Continue reading</string>
+    <string name="reading_clear">Clear reading position</string>
+    <string name="reading_cleared">Reading position cleared</string>
+    <string name="reading_unavailable">Could not load this turn</string>
+    <string name="reading_missing">Saved turn unavailable</string>
+    <string name="reading_failed">Could not update reading position</string>
     <string name="session_jump_messages">Jump to messages</string>
     <string name="session_jump_latest_unread">New content, jump to latest</string>
     <string name="session_jump_latest">Jump to latest</string>

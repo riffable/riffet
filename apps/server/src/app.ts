@@ -879,7 +879,7 @@ export async function createApp(options: AppOptions = {}) {
   registerUpdateRoutes(app,stateDir);
   registerServiceRoutes(app,deps);
   registerProjectRoutes(app,deps);
-  registerSessionRoutes(app,{...deps,chat:chatAdapter});
+  registerSessionRoutes(app,{...deps,chat:chatAdapter,timeline});
   registerChatRoutes(app,{...deps,chat:chatAdapter});
   registerExternalSessionRoutes(app,deps);
   registerMarkRoutes(app,deps);
