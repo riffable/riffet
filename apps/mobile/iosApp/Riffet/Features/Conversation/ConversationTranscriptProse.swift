@@ -21,28 +21,20 @@ extension ConversationTranscriptList.Controller {
         "\(row.revision)|\(row.prose?.top ?? 0)|\(Int(width))|\(style.key)"
     }
 
-    /// The row's layout at the current width: the one laid out for it, or laid out now (a row the list
-    /// must show at once). `stale` allows the last layout of this row when the current one is on the
-    /// layout queue, so a streaming reply keeps its text until the longer version is ready.
-    func proseLayout(_ row: ConversationTranscriptList.Row, allowStale: Bool) -> TranscriptProseLayout? {
-        guard let content = row.prose, let style = currentProseStyle() else { return nil }
+    /// A cold miss keeps the collection's estimate until the worker returns. While a reply
+    /// streams, the last complete layout at this width stays visible.
+    func proseLayout(_ row: ConversationTranscriptList.Row) -> TranscriptProseLayout? {
+        guard let content = row.prose, let style = currentProseStyle(), proseWidth > 0 else { return nil }
         let width = proseWidth
-        guard width > 0 else { return nil }
         let fingerprint = proseFingerprint(row, width: width, style: style)
-        if let entry = proseLayouts[row.id] {
-            if entry.fingerprint == fingerprint { return entry.layout }
-            if allowStale, entry.layout.width == width {
-                queueProse([(row.id, content, fingerprint)], style: style, width: width)
-                return entry.layout
-            }
-        }
-        let layout = TranscriptProse.layout(content, width: width, style: style)
-        storeProse(row.id, fingerprint: fingerprint, layout: layout)
-        return layout
+        let entry = proseLayouts[row.id]
+        if entry?.fingerprint == fingerprint { return entry?.layout }
+        queueProse([(row.id, content, fingerprint)], style: style, width: width)
+        return entry?.layout.width == width ? entry?.layout : nil
     }
 
     private func storeProse(_ id: String, fingerprint: String, layout: TranscriptProseLayout) {
-        let cost = max(1, layout.copyText.utf16.count * 64)
+        let cost = max(1, layout.copyText.utf16.count * 64 + layout.tableCellCount * 1_024)
         if let old = proseLayouts.updateValue((fingerprint, layout, cost), forKey: id) { proseCost -= old.cost }
         proseCost += cost
         // Only pre-insertion measurement seeds the layout directly. Once inserted, the
@@ -54,7 +46,10 @@ extension ConversationTranscriptList.Controller {
     /// Keeps laid-out rows within their share of the text budget, dropping those farthest from the reader.
     /// Rows on screen and within reach of it (`scheduleProse`'s window) stay, over budget if need be:
     /// dropping them would lay them out again on the next scroll, and again after that.
-    private func trimProse() {
+    func trimProse() {
+        // Before the first snapshot there are no visible IDs. Evicting a large opening
+        // answer here would make the next measurement ask for that same answer forever.
+        guard revealed else { return }
         let budget = CacheRegistry.Budget.proseLayouts / 2
         guard proseCost > max(budget, proseTrimFloor + budget / 4) else { return }
         let around = viewport.insetBy(dx: 0, dy: -3 * max(collection.bounds.height, 1))
@@ -80,7 +75,10 @@ extension ConversationTranscriptList.Controller {
         prose.onRead = { [weak self] id in self?.beginReading(id) }
         prose.onResized = { [weak self] id, resized in self?.proseResized(id, resized) }
         prose.onCodeToggled = { [weak self] id in self?.relayoutProse(id) }
-        guard let layout = proseLayout(row, allowStale: true) else { return }
+        guard let layout = proseLayout(row) else {
+            if prose.rowID != row.id { prose.prepareForReuse() }
+            return
+        }
         prose.apply(layout, row: row.id, highlight: content.highlight, palette: hostingEnvironment.values.palette)
         proseShown(row.id, layout)
     }
@@ -91,27 +89,13 @@ extension ConversationTranscriptList.Controller {
         if layout.pendingHighlights.contains(where: { !requestedHighlights.contains($0.hashValue) }) { renderHighlights(for: id, in: layout) }
     }
 
-    private func dropProse(_ id: String) {
-        if let entry = proseLayouts.removeValue(forKey: id) { proseCost -= entry.cost }
-    }
-
-    /// Lays a row out again now, in place: a code block was expanded or collapsed, formulas arrived.
+    /// Reuse the stream's per-row queue for disclosures, highlights and formulas. Keep the
+    /// previous layout and its height until the replacement is ready.
     private func relayoutProse(_ id: String) {
-        guard active else { return }
-        // Advance applied generation and drop any stale pending job so an in-flight background layout
-        // from before this synchronous relayout cannot overwrite it when it returns to the main queue.
-        let generation = (proseNextGeneration[id] ?? 0) + 1
-        proseNextGeneration[id] = generation
-        proseAppliedGeneration[id] = generation
-        prosePending.removeValue(forKey: id)
-        dropProse(id)
-        guard let row = rowsByID[id], let path = dataSource.indexPath(for: id),
-              let cell = collection.cellForItem(at: path) as? TranscriptProseCell, cell.prose.rowID == id,
-              let layout = proseLayout(row, allowStale: false) else { return }
-        cell.prose.apply(layout, row: id, highlight: row.prose?.highlight, palette: hostingEnvironment.values.palette)
-        updateVisibleProse(cell)
-        proseShown(id, layout)
-        contentHeightChanged(id, layout.height)
+        guard active, let row = rowsByID[id], let content = row.prose,
+              let style = currentProseStyle(), proseWidth > 0 else { return }
+        let width = proseWidth
+        queueProse([(id, content, proseFingerprint(row, width: width, style: style))], style: style, width: width, replacing: true)
     }
 
     /// Highlights a row's code blocks off the main thread, then lays the row out again on the layout
@@ -130,10 +114,8 @@ extension ConversationTranscriptList.Controller {
                 guard self.proseLayouts[id]?.layout.pendingHighlights.contains(request) == true else { self.requestedHighlights.remove(request.hashValue); continue }
                 if await ConversationSyntax.shared.highlight(request.text, language: request.language) != nil { any = true }
             }
-            guard any, let self, self.active, self.lifetime == token, let row = self.rowsByID[id], let content = row.prose,
-                  let style = self.currentProseStyle() else { return }
-            let width = self.proseWidth
-            self.queueProse([(id, content, self.proseFingerprint(row, width: width, style: style))], style: style, width: width, replacing: true)
+            guard any, let self, self.lifetime == token else { return }
+            self.relayoutProse(id)
         }
     }
 
@@ -180,26 +162,39 @@ extension ConversationTranscriptList.Controller {
                 if self.proseLayouts[id]?.fingerprint == fingerprint { continue }
                 jobs.append((id, content, fingerprint))
             }
-            self.queueProse(jobs, style: style, width: width)
+            // A fling must not leave a backlog of full documents ahead of the new viewport.
+            if !self.proseOperations.isEmpty {
+                let nearby = Set(attributes.compactMap { self.dataSource.itemIdentifier(for: $0.indexPath) })
+                for (id, flight) in self.proseOperations where !nearby.contains(id) {
+                    // Code disclosures, formulas and highlights can replace the layout
+                    // without changing its fingerprint. Only discard speculative prefetch.
+                    guard !flight.job.replacing, flight.operation.queuePriority == .normal,
+                          self.prosePending[id]?.priority != .high else { continue }
+                    self.prosePending[id] = nil
+                    if flight.operation.isExecuting { continue }
+                    flight.operation.cancel()
+                    self.proseOperations[id] = nil
+                }
+            }
+            self.queueProse(jobs, style: style, width: width, priority: .normal)
         }
     }
 
     /// `replacing` lays out again rows whose layout is current: what they drew without has arrived.
     /// Coalesces per row id so fast streaming keeps at most one layout job in flight and one latest pending
     /// revision, applying each finished layout in order instead of piling up or discarding superseded frames.
-    private func queueProse(_ jobs: [(String, TranscriptProseContent, String)], style: TranscriptProseStyle, width: CGFloat, replacing: Bool = false) {
+    private func queueProse(_ jobs: [(String, TranscriptProseContent, String)], style: TranscriptProseStyle, width: CGFloat, replacing: Bool = false, priority: Operation.QueuePriority = .high) {
         guard !jobs.isEmpty else { return }
         Self.proseQueue.maxConcurrentOperationCount = IOSTempo.shared.recommendedLayoutConcurrency
         for (id, content, fingerprint) in jobs {
+            if priority == .high { proseOperations[id]?.operation.queuePriority = .high }
             if !replacing {
                 if proseLayouts[id]?.fingerprint == fingerprint { continue }
                 if prosePending[id]?.fingerprint == fingerprint { continue }
-                if proseInFlightFingerprints[id] == fingerprint && prosePending[id] == nil { continue }
+                if proseOperations[id]?.job.fingerprint == fingerprint && prosePending[id] == nil { continue }
             }
-            let generation = (proseNextGeneration[id] ?? 0) + 1
-            proseNextGeneration[id] = generation
-            let job = PendingProseJob(content: content, fingerprint: fingerprint, style: style, width: width, replacing: replacing, generation: generation)
-            if proseInFlight.contains(id) {
+            let job = PendingProseJob(content: content, fingerprint: fingerprint, style: style, width: width, replacing: replacing, priority: priority)
+            if proseOperations[id] != nil {
                 prosePending[id] = job
             } else {
                 startProseJob(id: id, job: job)
@@ -208,40 +203,46 @@ extension ConversationTranscriptList.Controller {
     }
 
     private func startProseJob(id: String, job: PendingProseJob) {
-        proseInFlight.insert(id)
-        proseInFlightFingerprints[id] = job.fingerprint
         let token = lifetime
         // Fan out prose layouts across the bounded concurrent pool (up to 3 workers on A18 Pro)
         // so initial open and history prepends prepare multiple replies in parallel.
-        Self.proseQueue.addOperation { [weak self] in
+        let operation = BlockOperation()
+        operation.queuePriority = job.priority
+        operation.addExecutionBlock { [weak self, weak operation] in
             let layout = TranscriptProse.layout(job.content, width: job.width, style: job.style)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.proseInFlight.remove(id)
-                self.proseInFlightFingerprints.removeValue(forKey: id)
+            DispatchQueue.main.async { [weak self, weak operation] in
+                guard let self, let operation, self.proseOperations[id]?.operation === operation else { return }
+                self.proseOperations.removeValue(forKey: id)
+                defer { self.resumeOpeningAfterProse() }
                 let nextPending = self.prosePending.removeValue(forKey: id)
                 guard self.active, self.lifetime == token, let row = self.rowsByID[id], row.prose != nil,
                       let current = self.currentProseStyle() else { return }
                 let matchesCurrent = self.proseFingerprint(row, width: self.proseWidth, style: current) == job.fingerprint
                 let sameMetrics = Int(self.proseWidth) == Int(job.width) && current.key == job.style.key
-                let newer = job.generation > (self.proseAppliedGeneration[id] ?? 0)
-                if sameMetrics && newer && (matchesCurrent || nextPending != nil) && (job.replacing || self.proseLayouts[id]?.fingerprint != job.fingerprint) {
-                    self.proseAppliedGeneration[id] = job.generation
+                if sameMetrics && (matchesCurrent || nextPending != nil) && (job.replacing || self.proseLayouts[id]?.fingerprint != job.fingerprint) {
                     self.storeProse(id, fingerprint: job.fingerprint, layout: layout)
                     if let path = self.dataSource.indexPath(for: id) {
                         if let cell = self.collection.cellForItem(at: path) as? TranscriptProseCell {
+                            // Applying hosted blocks can immediately refine this height.
+                            // The measured value must win the current batch.
+                            self.contentHeightChanged(id, layout.height)
                             cell.prose.apply(layout, row: id, highlight: row.prose?.highlight, palette: self.hostingEnvironment.values.palette)
                             self.updateVisibleProse(cell)
                             if matchesCurrent { self.proseShown(id, layout) }
-                            self.contentHeightChanged(id, layout.height)
                         }
                     }
                 }
                 if let nextPending {
                     self.startProseJob(id: id, job: nextPending)
+                } else if !matchesCurrent,
+                          let path = self.dataSource.indexPath(for: id),
+                          let cell = self.collection.cellForItem(at: path) as? TranscriptProseCell {
+                    self.configureProse(cell, row: row)
                 }
             }
         }
+        proseOperations[id] = (operation, job)
+        Self.proseQueue.addOperation(operation)
     }
 
     /// Tells each prose cell on screen which part of it shows, so it builds views only for that part.
@@ -255,8 +256,16 @@ extension ConversationTranscriptList.Controller {
         }
     }
 
+    func collectionView(_ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? TranscriptCell)?.loads.displayed = false
+    }
+
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? TranscriptCell)?.loads.displayed = true
         guard let prose = cell as? TranscriptProseCell, let frame = layout.layoutAttributesForItem(at: indexPath)?.frame else { return }
+        if prose.prose.layout == nil, let id = dataSource.itemIdentifier(for: indexPath), let row = rowsByID[id] {
+            configureProse(prose, row: row)
+        }
         prose.showVisible(of: collection, frame: frame)
         // UIKit can display a previously prefetched cell without dequeuing it again.
         if let id = prose.prose.rowID, let height = prose.prose.layout?.height, abs(height - frame.height) > 0.5 {

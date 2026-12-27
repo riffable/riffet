@@ -1,10 +1,26 @@
 import SwiftUI
 import UIKit
 
+/// Only image and tool readers observe these transitions. Sizing hosts and prefetched cells
+/// have no visible owner yet. A drag pauses admission without releasing an existing reader.
+@MainActor @Observable
+final class TranscriptLoadState {
+    var parent: TranscriptLoadState?
+    var displayed = false
+    var scrolling = false
+    var visible: Bool { displayed && (parent?.visible ?? true) }
+    var allowed: Bool { visible && !scrolling && (parent?.allowed ?? true) }
+}
+
+extension EnvironmentValues {
+    @Entry var transcriptLoadState: TranscriptLoadState? = nil
+}
+
 /// A stable observed root forwards the complete parent environment without recreating cell
 /// configurations on every SwiftUI update. Publication happens outside representable updates.
 @MainActor @Observable
 final class TranscriptHostingEnvironment {
+    let loads = TranscriptLoadState()
     var values: EnvironmentValues
     var viewportHeight: CGFloat?
     init(values: EnvironmentValues) { self.values = values }
@@ -13,6 +29,7 @@ final class TranscriptHostingEnvironment {
 struct TranscriptHostedRow: View {
     let row: ConversationTranscriptList.Row
     let environment: TranscriptHostingEnvironment
+    let loads: TranscriptLoadState
     let onRead: () -> Void
     var onHeight: (CGFloat) -> Void = { _ in }
     var body: some View {
@@ -27,6 +44,7 @@ struct TranscriptHostedRow: View {
                 onRead()
                 environment.values.conversationReadAction()
             })
+            .environment(\.transcriptLoadState, loads)
             .environment(\.conversationViewportHeight, environment.viewportHeight)
             .environment(\.self, environment.values)
     }
@@ -68,12 +86,14 @@ final class TranscriptCollectionView: UICollectionView {
 /// never paint over the neighbouring row.
 @MainActor
 final class TranscriptCell: UICollectionViewCell {
+    let loads = TranscriptLoadState()
     var knownHeight: () -> CGFloat? = { nil }
     var didFit: () -> Void = {}
     override init(frame: CGRect) { super.init(frame: frame); clipsToBounds = true }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
     override func prepareForReuse() {
         super.prepareForReuse()
+        loads.displayed = false
         contentView.layer.removeAllAnimations(); contentView.alpha = 1; contentView.transform = .identity
     }
 
@@ -110,7 +130,7 @@ final class TranscriptLayout: UICollectionViewLayout {
         }
         return CGPoint(x: proposedContentOffset.x, y: y)
     }
-    private static let estimate: CGFloat = 96
+    static let estimate: CGFloat = 96
     private var heights: [String: (width: CGFloat, height: CGFloat)] = [:]
     private var frames: [UICollectionViewLayoutAttributes] = []
     private var contentHeight: CGFloat = 0

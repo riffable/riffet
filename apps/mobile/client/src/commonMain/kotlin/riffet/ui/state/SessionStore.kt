@@ -468,6 +468,10 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun holdExpandedRow(key: String) = sync.holdExpandedRow(key)
 
+    /** Resolve a visible child detail in its own resident window, even when main has the same key. */
+    @Throws(Exception::class)
+    suspend fun holdExpandedSubagentRow(toolCallId: String, key: String) = sync.holdExpandedRow(key, toolCallId)
+
     /** Sync v3: shows the rows around [pos] (a row's `pos`, e.g. an outline turn's `startPos` or a search hit). */
     fun jumpTo(pos: Long) {
         sync.jumpTo(pos)

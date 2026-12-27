@@ -202,7 +202,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// The list stays transparent until the first position and visible heights have settled.
         private enum Opening { case waitingForGeometry, measuring, visible }
         private var opening: Opening = .waitingForGeometry
-        private var revealed: Bool { opening == .visible }
+        var revealed: Bool { opening == .visible }
         private var feedbackRevealed = false
         private var proseRegistration: UICollectionView.CellRegistration<TranscriptProseCell, String>!
         private var singleLineNativeRegistration: UICollectionView.CellRegistration<TranscriptSingleLineNativeCell, String>!
@@ -220,13 +220,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let style: TranscriptProseStyle
             let width: CGFloat
             let replacing: Bool
-            let generation: Int
+            let priority: Operation.QueuePriority
         }
-        var proseInFlight: Set<String> = []
-        var proseInFlightFingerprints: [String: String] = [:]
+        var proseOperations: [String: (operation: BlockOperation, job: PendingProseJob)] = [:]
         var prosePending: [String: PendingProseJob] = [:]
-        var proseNextGeneration: [String: Int] = [:]
-        var proseAppliedGeneration: [String: Int] = [:]
         var proseScheduled = false
         var proseStyle: (revision: Int, codeTheme: String?, palette: String, style: TranscriptProseStyle)?
         /// Inline formulas already asked for, so a formula that fails to render is not asked for on every pass.
@@ -355,11 +352,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         override func viewDidLayoutSubviews() { super.viewDidLayoutSubviews(); schedulePlacement() }
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
+            hostingEnvironment.loads.displayed = true
             if collection.isDragging || collection.isDecelerating { setScrollInteraction(true) }
             collection.setNeedsLayout()
         }
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
+            hostingEnvironment.loads.displayed = false
             setScrollInteraction(false)
         }
         override func viewDidLoad() {
@@ -382,8 +381,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             }
             cell.didFit = { [weak self] in self?.measuredFingerprints[row.id] = fingerprint }
             cell.backgroundConfiguration = .clear()
+            let loads = cell.loads
+            loads.parent = hostingEnvironment.loads
             cell.contentConfiguration = UIHostingConfiguration {
-                TranscriptHostedRow(row: row, environment: hostingEnvironment, onRead: { [weak self] in
+                TranscriptHostedRow(row: row, environment: hostingEnvironment, loads: loads, onRead: { [weak self] in
                     self?.beginReading(row.id)
                 }, onHeight: { [weak self] height in
                     guard let self, self.rowsByID[row.id]?.revision == row.revision,
@@ -468,6 +469,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private func reveal() {
             guard active, !revealed else { return }
             opening = .visible
+            trimProse()
             scheduleProse()
             #if DEBUG || RIFFET_BENCHMARK
             if shouldFollow { PerfProbe.observeOpening(self) }
@@ -530,6 +532,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             return abs(collection.contentInset.bottom - measured.rounded()) <= 0.5
         }
 
+        func resumeOpeningAfterProse() {
+            if opening == .waitingForGeometry { scheduleEnvironmentRefresh() }
+        }
+
         /// Never reconfigure cells from inside a collection layout callback.
         private func scheduleEnvironmentRefresh() {
             guard active, !environmentRefreshScheduled else { return }
@@ -550,10 +556,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     // Use the actual column and bar geometry, outside SwiftUI update and collection layout.
                     // Fit from the end so the first snapshot already covers the opening viewport.
                     guard self.canPrepareOpening else { return }
+                    if self.followsTail && !self.measureEntering(self.orderedIDs.reversed()) { return }
                     self.opening = .measuring
-                    if self.followsTail {
-                        self.measureEntering(self.orderedIDs.reversed())
-                    }
                     self.applyLatestRows()
                 } else if self.appliedEnvironmentRevision != self.environmentRevision || !self.viewportChanged.isEmpty {
                     self.applyLatestRows()
@@ -604,6 +608,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 rowsByID = nextRows; orderedIDs = nextIDs; orderedRows = nextOrdered
             }
             guard isViewLoaded else { return }
+            if !sameRows && opening == .waitingForGeometry { scheduleEnvironmentRefresh() }
             trackBottomInset()
             applyTopInset(value.topInset)
             if collection.accessibilityValue != value.accessibilityValue {
@@ -683,7 +688,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private static func fingerprint(_ environment: EnvironmentValues) -> String {
-            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.conversationFeedbackActive)|\(environment.openInlineSubagent != nil)|\(AgentCallSessionModel.callsFingerprint(environment.sessionAgentCalls))"
+            "\(environment.colorScheme)|\(environment.dynamicTypeSize)|\(environment.locale.identifier)|\(environment.palette.id)|\(environment.layoutDirection)|\(String(describing: environment.legibilityWeight))|\(environment.displayScale)|\(environment.scenePhase)|\(environment.transcriptToolLaneID ?? "")|\(environment.conversationFeedbackActive)|\(environment.openInlineSubagent != nil)|\(AgentCallSessionModel.callsFingerprint(environment.sessionAgentCalls))"
         }
 
         private var isInteracting: Bool { collection != nil && (collection.isTracking || collection.isDragging || collection.isDecelerating || waitingForDeceleration) }
@@ -822,20 +827,28 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// Fits rows without a height at this width and revision the way their cell would, and
         /// remembers it. Only the opening tail or a disclosure, at most a screen and a half:
         /// rows outside that window can still use estimates.
-        private func measureEntering(_ ids: some Collection<String>) {
+        @discardableResult
+        private func measureEntering(_ ids: some Collection<String>) -> Bool {
             let width = TranscriptLayout.columnWidth(collection.bounds.width)
-            guard width > 0, !ids.isEmpty else { return }
+            guard width > 0, !ids.isEmpty else { return true }
             let scale = max(1, collection.traitCollection.displayScale)
-            let budget = opening == .measuring ? viewport.height : collection.bounds.height * 1.5
+            let preparing = opening == .waitingForGeometry
+            let budget = preparing ? viewport.height : collection.bounds.height * 1.5
+            var cold = 0
             var sizingHost: UIHostingController<TranscriptHostedRow>?
             var sizingBubble: TranscriptUserBubbleCell?
             var measured: CGFloat = 0
             for id in ids.prefix(64) {
                 guard measured < budget, let row = rowsByID[id] else { break }
                 if row.prose != nil {
-                    if let prose = proseLayout(row, allowStale: false) {
+                    if let prose = proseLayout(row) {
                         layout.remember(height: prose.height, width: width, for: id)
                         measured += prose.height
+                    } else if proseOperations[id] != nil {
+                        // Only wait for the opening viewport. Later insertions use estimates.
+                        cold += 1
+                        measured += TranscriptLayout.estimate
+                        if cold >= Self.proseQueue.maxConcurrentOperationCount { break }
                     }
                     continue
                 }
@@ -863,7 +876,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 if let known = layout.knownHeight(id), known.width == width, measuredFingerprints[id] == fingerprint {
                     measured += known.height; continue
                 }
-                let content = TranscriptHostedRow(row: row, environment: hostingEnvironment, onRead: {})
+                let content = TranscriptHostedRow(row: row, environment: hostingEnvironment, loads: TranscriptLoadState(), onRead: {})
                 let host: UIHostingController<TranscriptHostedRow>
                 if let sizingHost { sizingHost.rootView = content; host = sizingHost }
                 else { host = UIHostingController(rootView: content); host.safeAreaRegions = []; sizingHost = host }
@@ -875,6 +888,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 measuredFingerprints[id] = fingerprint
                 measured += height
             }
+            return !preparing || cold == 0
         }
 
         private func captureReadingAnchor() -> ReadingAnchor? {
@@ -926,6 +940,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                 if abs(before - collection.contentOffset.y) > 0.5 {
                     collection.setNeedsLayout()
                 } else if canPrepareOpening, !collection.indexPathsForVisibleItems.isEmpty,
+                          !collection.visibleCells.contains(where: { cell in
+                              guard let cell = cell as? TranscriptProseCell, cell.prose.layout == nil,
+                                    let path = collection.indexPath(for: cell), let id = dataSource.itemIdentifier(for: path) else { return false }
+                              return proseOperations[id] != nil
+                          }),
                           !followsTail || abs(maximumOffset - collection.contentOffset.y) <= 0.5 {
                     reveal()
                 }
@@ -1184,6 +1203,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private func setScrollInteraction(_ active: Bool) {
             guard scrollInteractionActive != active else { return }
             scrollInteractionActive = active
+            hostingEnvironment.loads.scrolling = active
             configuration.onScrollInteraction?(active)
             if active { IOSTempo.shared.beginScroll() } else { IOSTempo.shared.endScroll() }
         }
@@ -1209,6 +1229,7 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         func tearDown() {
+            hostingEnvironment.loads.displayed = false
             setScrollInteraction(false)
             active = false; lifetime = UUID()
             collection?.delegate = nil
@@ -1217,8 +1238,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             cancelPlacement()
             deferredRows = false
             proseLayouts.removeAll(); proseCost = 0; proseTrimFloor = 0; requestedHighlights.removeAll()
-            proseInFlight.removeAll(); proseInFlightFingerprints.removeAll(); prosePending.removeAll()
-            proseNextGeneration.removeAll(); proseAppliedGeneration.removeAll()
+            for flight in proseOperations.values { flight.operation.cancel() }
+            proseOperations.removeAll(); prosePending.removeAll()
             interactionEvents.removeAll(); pendingPosition = nil; reportedHeights.removeAll()
             pendingParentEnvironment = nil
         }

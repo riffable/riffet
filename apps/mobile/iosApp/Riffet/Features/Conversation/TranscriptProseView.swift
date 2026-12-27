@@ -90,6 +90,7 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
     private var pendingHeights: [String: CGFloat] = [:]
     private var realizing = false
     /// Code blocks shown, by block key: laid out again, a block keeps its view and where it is scrolled to.
+    private var tables: [String: TranscriptProseTableView] = [:]
     private var codes: [String: TranscriptCodeBlockView] = [:]
     private var codePool: [TranscriptCodeBlockView] = []
     private var footer: TranscriptProseFooterView?
@@ -129,6 +130,7 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         // Blocks scrolled out of the row's window stay built while the row is shown; not once it is gone.
         for host in hosts.values { host.removeFromSuperview() }
         hosts.removeAll(); hostSignatures.removeAll(); hostHeights.removeAll(); pendingHeights.removeAll()
+        for table in tables.values { recycle(table) }
         for code in codes.values { recycle(code) }
         layout = nil; rowID = nil; visibleRect = nil
         flash.removeAllAnimations(); flash.opacity = 0
@@ -148,11 +150,12 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         let previous = realized
         realized.removeAll()
         self.layout = layout
+        positionHosts(layout)
         if sameRow {
             // Text and bars are cheap to place again; hosted blocks (by key) and the footer stay.
             for view in previous.values {
                 if let kept = view as? TranscriptProseFooterView { footer = kept }
-                else if !(view is UIContentView || view is TranscriptCodeBlockView) { recycle(view) }
+                else if !(view is UIContentView || view is TranscriptCodeBlockView || view is TranscriptProseTableView) { recycle(view) }
             }
         } else {
             for view in previous.values { recycle(view) }
@@ -165,13 +168,13 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         realizeVisible()
         // Hosted blocks and the footer of the previous layout that are not shown any more.
         let shown = Set(realized.values.map(ObjectIdentifier.init))
-        for view in previous.values where !shown.contains(ObjectIdentifier(view)) && (view is UIContentView || view is TranscriptProseFooterView || view is TranscriptCodeBlockView) { recycle(view) }
+        for view in previous.values where !shown.contains(ObjectIdentifier(view)) && (view is UIContentView || view is TranscriptProseFooterView || view is TranscriptCodeBlockView || view is TranscriptProseTableView) { recycle(view) }
         // Blocks the new layout no longer has; and blocks kept whose reserved height is not the one they
         // measured (a cached height purged, a relayout computed before the block settled).
-        var keys: [String: CGFloat] = [:]
-        for piece in layout.pieces { if case let .block(block) = piece.kind { keys[block.key] = piece.frame.height } }
-        for (key, host) in hosts where keys[key] == nil { recycle(host) }
-        for (key, height) in hostHeights where keys[key].map({ abs($0 - height) > 0.5 }) == true { pendingHeights[key] = height }
+        for (key, host) in hosts where layout.hosted[key] == nil { recycle(host) }
+        for (key, height) in hostHeights {
+            if let index = layout.hosted[key], abs(layout.pieces[index].frame.height - height) > 0.5 { pendingHeights[key] = height }
+        }
         flushHeights()
         if let spare = footer, spare.superview != nil, !shown.contains(ObjectIdentifier(spare)) { spare.removeFromSuperview() }
     }
@@ -196,28 +199,49 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         realizing = true
         defer { if outer { realizing = false; flushHeights() } }
         let window = (visibleRect ?? CGRect(x: 0, y: 0, width: bounds.width, height: UIScreen.main.bounds.height)).insetBy(dx: 0, dy: -Self.realizeAhead)
-        for (index, piece) in layout.pieces.enumerated() {
-            let wanted = piece.frame.intersects(window) || piece.frame.height == 0 && window.contains(piece.frame.origin)
-            if wanted {
-                if let view = realized[index] { if view.frame != piece.frame { view.frame = piece.frame } }
-                else if let view = makeView(piece) { view.frame = piece.frame; realized[index] = view; if view.superview !== self { addSubview(view) } }
-            } else if case let .block(block) = piece.kind {
-                // Kept while the row is shown (rebuilding it costs a SwiftUI tree), and kept in place.
-                realized[index] = nil
-                if let host = hosts[block.key], host.frame != piece.frame { host.frame = piece.frame }
-            } else if let view = realized.removeValue(forKey: index) {
+        for (index, view) in realized {
+            let frame = layout.pieces[index].frame
+            if frame.intersects(window) || (frame.height == 0 && window.contains(frame.origin)) { continue }
+            realized[index] = nil
+            // An image host owns its bitmap and download. Retaining every host of a long
+            // reply would defeat the decoded-image budget even after the NSCache evicts it.
+            if case let .block(block) = layout.pieces[index].kind, case .image = block.kind {
                 recycle(view)
+            } else if !(view is UIContentView) {
+                recycle(view)
+            }
+            // Ending an offscreen selection can apply a deferred replacement layout.
+            if self.layout !== layout { return }
+        }
+        layout.visit(in: window) { index, piece in
+            guard let view = realized[index] ?? makeView(piece) else { return }
+            if view.frame != piece.frame { view.frame = piece.frame }
+            if realized[index] == nil { realized[index] = view }
+            if view.superview !== self { addSubview(view) }
+            if let table = view as? TranscriptProseTableView {
+                table.updateVisible(window.offsetBy(dx: -piece.frame.minX, dy: -piece.frame.minY))
             }
         }
     }
 
+    func makeTextView(_ text: TranscriptProseText) -> TranscriptTextPieceView {
+        let view = texts.popLast() ?? TranscriptTextPieceView()
+        view.owner = self
+        view.show(text, layout: text.layout, interactive: true)
+        if text.findMark != nil { probe?.report(view, marked: true) }
+        return view
+    }
+
+    func releaseTableText(_ view: TranscriptTextPieceView) { recycle(view) }
+
     private func makeView(_ piece: TranscriptProseLayout.Piece) -> UIView? {
         switch piece.kind {
         case let .text(text):
-            let view = texts.popLast() ?? TranscriptTextPieceView()
-            view.owner = self
-            view.show(text, layout: text.layout, interactive: true)
-            if text.findMark != nil { probe?.report(view, marked: true) }
+            return makeTextView(text)
+        case let .table(table):
+            let view = tables[table.key] ?? TranscriptProseTableView(frame: .zero)
+            tables[table.key] = view
+            view.show(table, owner: self)
             return view
         case let .marker(marker):
             let view = texts.popLast() ?? TranscriptTextPieceView()
@@ -289,6 +313,10 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
             if checkboxes.count < 16 { checkboxes.append(image) }
         case let footer as TranscriptProseFooterView:
             self.footer = footer
+        case let table as TranscriptProseTableView:
+            if let key = table.table?.key { tables.removeValue(forKey: key) }
+            if let drawn = selecting?.drawn, drawn.isDescendant(of: table) { endSelection() }
+            table.reset()
         case let code as TranscriptCodeBlockView:
             if let drawn = selecting?.drawn, drawn.isDescendant(of: code) { endSelection() }
             if let key = codes.first(where: { $0.value === code })?.key { codes.removeValue(forKey: key) }
@@ -327,14 +355,20 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         return host
     }
 
+    /// A kept host moves only when the layout changes. Scrolling does not change its frame.
+    private func positionHosts(_ layout: TranscriptProseLayout) {
+        for (key, host) in hosts {
+            if let index = layout.hosted[key], host.frame != layout.pieces[index].frame { host.frame = layout.pieces[index].frame }
+        }
+    }
+
     private func blockHeight(_ key: String, _ height: CGFloat, row: String) {
         guard rowID == row, let layout, height > 0, height.isFinite else { return }
         let scale = max(1, traitCollection.displayScale)
         let rounded = (height * scale).rounded(.up) / scale
         hostHeights[key] = rounded
-        guard let piece = layout.pieces.first(where: { if case let .block(block) = $0.kind { block.key == key } else { false } }),
-              abs(piece.frame.height - rounded) > 0.5 else { return }
-        TranscriptProseHeights.shared.set(rounded, for: key, width: piece.frame.width)
+        guard let index = layout.hosted[key], abs(layout.pieces[index].frame.height - rounded) > 0.5 else { return }
+        TranscriptProseHeights.shared.set(rounded, for: key, width: layout.pieces[index].frame.width)
         pendingHeights[key] = rounded
         if !realizing { flushHeights() }
     }
@@ -351,8 +385,9 @@ final class TranscriptProseView: UIView, UITextViewDelegate, UIGestureRecognizer
         }
         guard changed else { return }
         layout = resized
+        positionHosts(resized)
         realizeVisible()
-        onResized(rowID, resized)
+        if layout === resized { onResized(rowID, resized) }
     }
 
     // MARK: Find
@@ -936,6 +971,7 @@ struct TranscriptProseHostedBlock: View {
             })
             .environment(\.openURL, OpenURLAction { url in actions?.open(url); return .handled })
             .environment(\.conversationViewportHeight, environment?.viewportHeight)
+            .environment(\.transcriptLoadState, environment?.loads)
             .environment(\.self, values)
     }
 }

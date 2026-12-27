@@ -16,6 +16,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On Windows, switch between conversation tabs without losing drafts, change the model and approval mode, and stop a running turn. Rejected messages stay in the input field.
 - On Windows, the workbench, conversations, settings, input fields and selection menus now use the same Riffet look as on Mac.
 
+### iPhone
+
+- Long replies, tables and grouped tools load in smaller sections. Image previews load first, and reopening a picture reuses cached content when available.
+
 ### Android
 
 - When an Agent asks a question or requests approval, the card expands smoothly at the end of the conversation. If you’re reading earlier messages, your place stays the same.

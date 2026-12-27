@@ -60,9 +60,9 @@ enum ConversationRenderPlan {
         /// UIKit header cell never reloads or jumps when toggled.
         case toolDetail(TimelineItemTool, process: TimelineRowProcess, nested: Bool)
         /// Adjacent completed tool calls sharing a `mergeKey`, drawn as one `×N` row.
-        case mergedTools(ToolRunGroupEntryMerged, process: TimelineRowProcess, nested: Bool)
-        /// Expanded detail body for a merged `×N` tool group.
-        case mergedDetail(ToolRunGroupEntryMerged, process: TimelineRowProcess, nested: Bool)
+        case mergedTools(ToolRunGroupEntryMerged, open: Bool)
+        /// Each expanded call owns its own cell, reading position and full-output lifetime.
+        case mergedDetail(TimelineItemTool, index: Int, active: Bool)
         case footer(TimelineRowProcess)
     }
 
@@ -142,28 +142,28 @@ enum ConversationRenderPlan {
             let members = Array(items[index..<end])
             let id = "toolrun:" + members[0].key
             let followed = process.canAutoFold || end < items.count
-            let tools = members.compactMap { $0 as? TimelineItemTool }
-            let presentations = tools.map { memo.value(item: $0, root: root, stale: stale) }
-            let summary = toolRunSummary(items: tools, root: root, stale: stale, presentations: presentations)
             let choiceKey = scope + "|" + id
             let choices = ConversationToolRunChoices.shared
             let open = choices[choiceKey] ?? choices.open(choiceKey, byDefault: defaultOpen(members, followed: followed, disclosureState: disclosureState), readingAbove: readingAbove)
+            let prepared = memo.run(choiceKey, members: members, root: root, stale: stale, open: open)
             result.append(Entry(id: childID(role: "run", row: key, item: id), rowKey: key, topSpacing: spacing(for: members[0], after: previous),
-                                isLastInRow: false, content: .toolRun(.init(id: id, choiceKey: choiceKey, items: members, summary: summary, open: open))))
-            if open {
-                let byKey = Dictionary(zip(tools, presentations).map { ($0.key, $1) }, uniquingKeysWith: { first, _ in first })
-                for entry in groupAdjacentToolRunEntries(entries: members, root: root, stale: stale, presentationsByKey: byKey) {
+                                isLastInRow: false, content: .toolRun(.init(id: id, choiceKey: choiceKey, items: members, summary: prepared.summary, open: open))))
+            if open, let groups = prepared.groups {
+                for entry in groups {
                     switch onEnum(of: entry) {
                     case let .single(single):
                         result.append(Entry(id: childID(role: "item", row: key, item: single.item.key), rowKey: key, topSpacing: 0,
                                             isLastInRow: false, content: .item(single.item, process: process, nested: true)))
                         appendToolDetailIfOpen(single.item, nested: true)
                     case let .merged(merged):
+                        let showDetails = disclosureState?["merged.\(merged.key).expanded"] == true
                         result.append(Entry(id: childID(role: "merged", row: key, item: merged.key), rowKey: key, topSpacing: 0,
-                                            isLastInRow: false, content: .mergedTools(merged, process: process, nested: true)))
-                        if disclosureState?["merged.\(merged.key).expanded"] == true {
-                            result.append(Entry(id: childID(role: "mergedDetail", row: key, item: merged.key), rowKey: key, topSpacing: 0,
-                                                isLastInRow: false, content: .mergedDetail(merged, process: process, nested: true)))
+                                            isLastInRow: false, content: .mergedTools(merged, open: showDetails)))
+                        if showDetails {
+                            for (index, tool) in merged.items.enumerated() {
+                                result.append(Entry(id: childID(role: "mergedDetail", row: key, item: tool.key), rowKey: key, topSpacing: 0,
+                                                    isLastInRow: false, content: .mergedDetail(tool, index: index, active: process.turnActive)))
+                            }
                         }
                     }
                 }
@@ -256,8 +256,9 @@ extension ConversationRenderPlan.Entry {
         case let .row(row): (row as? TimelineRowTrigger)?.notices.map(\.key) ?? [row.key]
         case let .toolRun(run): run.open ? [] : run.items.map(\.key)
         case let .item(item, _, _): [item.key]
-        case let .mergedTools(group, _, _): group.items.map(\.key)
-        case .toolDetail, .mergedDetail, .processHeader, .footer: []
+        case let .mergedTools(group, open): open ? [] : group.items.map(\.key)
+        case let .mergedDetail(item, _, _): [item.key]
+        case .toolDetail, .processHeader, .footer: []
         }
     }
 
@@ -309,21 +310,17 @@ extension ConversationRenderPlan {
             hasher.combine(ObjectIdentifier(tool))
             hasher.combine(process.turnActive)
             hasher.combine(nested)
-        case let .mergedTools(group, _, nested):
-            hasher.combine(nested)
+        case let .mergedTools(group, open):
+            hasher.combine(open)
             hasher.combine(group.key)
             hasher.combine(group.items.count)
             hasher.combine(group.failed)
             hasher.combine(group.running)
-            hasher.combine(disclosureState?["merged.\(group.key).expanded"] == true)
             for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
-        case let .mergedDetail(group, process, nested):
-            hasher.combine(nested)
-            hasher.combine(process.turnActive)
-            hasher.combine(group.key)
-            hasher.combine(group.items.count)
-            hasher.combine(group.failed)
-            for item in group.items { hasher.combine(ObjectIdentifier(item as AnyObject)) }
+        case let .mergedDetail(item, index, active):
+            hasher.combine(ObjectIdentifier(item))
+            hasher.combine(index)
+            hasher.combine(active)
         case let .footer(process): hasher.combine(ObjectIdentifier(process)); hasher.combine(speed?.label ?? ""); hasher.combine(speed?.estimated ?? false)
         }
         return hasher.finalize()
@@ -353,12 +350,12 @@ struct ConversationEntryView: View {
         case let .toolDetail(tool, process, nested):
             ConversationToolDetailEntry(item: tool, workbench: workbench, projectID: projectID, active: process.turnActive)
                 .modifier(ConversationRunNesting(nested: nested))
-        case let .mergedTools(group, process, nested):
-            ConversationMergedTool(group: group, workbench: workbench, projectID: projectID, active: process.turnActive, inlineDetail: false)
-                .modifier(ConversationRunNesting(nested: nested))
-        case let .mergedDetail(group, process, nested):
-            ConversationMergedToolDetailEntry(group: group, workbench: workbench, projectID: projectID, active: process.turnActive)
-                .modifier(ConversationRunNesting(nested: nested))
+        case let .mergedTools(group, _):
+            ConversationMergedTool(group: group)
+                .modifier(ConversationRunNesting(nested: true))
+        case let .mergedDetail(tool, index, active):
+            ConversationToolDetailEntry(item: tool, workbench: workbench, projectID: projectID, active: active, mergedIndex: index)
+                .modifier(ConversationRunNesting(nested: true))
         case let .footer(process):
             if let answer = process.answerText { ConversationCopyActions(text: answer, endedAt: ServerTime.date(process.endedAt), speed: speed) }
         }

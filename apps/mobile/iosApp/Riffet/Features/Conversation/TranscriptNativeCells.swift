@@ -2,6 +2,22 @@ import SwiftUI
 import UIKit
 import RiffetKit
 
+extension TranscriptProseActions {
+    /// Main and child transcripts display links and inline blocks in their own project.
+    func configure(workbench: Workbench, projectID: String, linkTarget: Binding<ConversationLinkTarget?>,
+                   selection: Binding<ConversationSelection?>) {
+        open = { url in
+            switch ConversationLinkTarget.route(url, workbench: workbench, projectID: projectID) {
+            case let .some(.page(target)): linkTarget.wrappedValue = target
+            case .some(.system): UIApplication.shared.open(url)
+            case nil: break
+            }
+        }
+        selectText = { selection.wrappedValue = ConversationSelection(text: $0) }
+        block = { TranscriptNativeRow.proseBlock($0, workbench: workbench, projectID: projectID) }
+    }
+}
+
 /// Pure UIKit models for high-frequency transcript rows (process headers, tool-run summaries,
 /// single-line tool/job/merged headers, and plain-text user prompt bubbles).
 ///
@@ -186,7 +202,7 @@ enum TranscriptNativeRow {
                 accessibilityID: "tool.\(pres.id)",
                 onTap: { toggleDisclosure(expandKey) }
             ))
-        case let .mergedTools(group, _, nested):
+        case let .mergedTools(group, open):
             let expandKey = "merged.\(group.key).expanded"
             return .toolHeader(.init(
                 row: group.presentation,
@@ -199,10 +215,10 @@ enum TranscriptNativeRow {
                 outcome: nil,
                 running: group.running,
                 failed: group.failed,
-                open: disclosureState[expandKey] == true,
+                open: open,
                 expandable: true,
                 rotatesChevron: true,
-                nested: nested,
+                nested: true,
                 top: entry.topSpacing,
                 accessibilityID: "mergedTool.\(group.key)",
                 onTap: { toggleDisclosure(expandKey) }

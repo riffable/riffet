@@ -22,6 +22,30 @@ final class ConversationResourceIsolationTests: XCTestCase {
         XCTAssertEqual(select(nil, nil), "shell")
     }
 
+    @MainActor func testTranscriptPreviewPreservesPeerAndSourceAndSkipsExternalOrMutableCacheKeys() throws {
+        let base = URL(string: "https://entry.example")!
+        func route(_ path: String) -> (original: URL, preview: URL, immutable: Bool)? {
+            ResourceClient.imageRoute(URL(string: path, relativeTo: base)!.absoluteURL, baseURL: base)
+        }
+        let snapshot = "blob:" + String(repeating: "a", count: 64)
+        let photo = try XCTUnwrap(route("/api/servers/peer/sessions/s/media?snapshot=\(snapshot)&maxEdge=360"))
+        XCTAssertTrue(photo.immutable)
+        XCTAssertEqual(photo.preview.path, "/api/servers/peer/sessions/s/media")
+        XCTAssertEqual(photo.original.query, "snapshot=\(snapshot)")
+        XCTAssertEqual(photo.preview.query, "snapshot=\(snapshot)&maxEdge=\(ConversationImageDecoder.displayEdge)")
+        let file = try XCTUnwrap(route("/api/projects/p/file/image?path=a%2Bb.png"))
+        XCTAssertFalse(file.immutable)
+        XCTAssertEqual(file.original.query, "path=a%2Bb.png")
+        for source in ["path=shot.png", "snapshot=driver-id"] {
+            let media = try XCTUnwrap(route("/api/sessions/s/media?\(source)&maxEdge=320"))
+            XCTAssertFalse(media.immutable)
+            XCTAssertEqual(media.original.query, source)
+            XCTAssertEqual(media.preview.query, "\(source)&maxEdge=\(ConversationImageDecoder.displayEdge)")
+        }
+        XCTAssertNil(route("https://other.example/api/sessions/s/media?snapshot=\(snapshot)"))
+        XCTAssertNil(route("/api/sessions/s/media?snapshot=\(snapshot)&path=b.png"))
+    }
+
     func testMathNavigationCannotEscapeTheCredentialFreeEndpoint() {
         let origin = URL(string: "http://mac.local:4337/math#tex=x")!
         for allowed in ["http://mac.local:4337/math#tex=y", "http://MAC.local:4337/math"] {

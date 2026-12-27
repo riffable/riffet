@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -65,6 +66,7 @@ import riffet.shared.NativeStopRequest
 import riffet.ui.state.SERVER_TOO_OLD_REASON
 import riffet.ui.state.SessionStore
 import riffet.ui.timeline.TimelinePresenter
+import riffet.ui.timeline.toolHeaderPresentation
 import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.SessionInteractions
 import riffet.ui.state.StateStore
@@ -1034,6 +1036,44 @@ class SessionSyncTest {
         assertEquals(listOf("a1", "a2", "user:c2"), timeline.map { it.key })
         assertEquals("user:c2", timeline.last().event.projectionKey)
         assertEquals("r2", assertIs<TimelineItem.User>(timeline.last()).run?.id)
+    }
+
+    @Test
+    fun expandedChildRowsAreScopedToTheOpenLaneEvenWhenMainUsesTheSameKey(): Unit = runBlocking {
+        fun preview(blob: String) = row("same", 1, 1, blob, kind = "tool", extra = ""","truncated":{"blobRef":"$blob","bytes":9000}""")
+            .replace(""""data":{}""", """"data":{"kind":"read","truncated":true}""")
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> {
+                    val blob = if (request.query["lane"] == "sub:child") "child" else "main"
+                    sseOpen(hello("g"), snapshot("g", 1, preview(blob)))
+                }
+                request.path.endsWith("/blobs/child") -> json(row("same", 1, 1, kind = "tool")
+                    .replace(""""data":{}""", """"data":{"kind":"read","output":"child full"}"""))
+                else -> json("{}", 404)
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        withTimeout(5_000) {
+            store.truncatedRows.first { "same" in it }
+            val subscription = launch { store.lane("child").collect {} }
+            val before = store.lane("child").first { it.loaded }
+            val header = toolHeaderPresentation(assertIs<TimelineItem.Tool>(before.items.single()), null, false)
+            assertTrue(header.truncated && header.hasDetails)
+            store.holdExpandedSubagentRow("absent", "same")
+            store.pause()
+            assertFalse(store.expandRow("same"))
+            val detail = launch(start = CoroutineStart.UNDISPATCHED) { store.holdExpandedSubagentRow("child", "same") }
+            assertTrue(server.requests.none { "/blobs/" in it.path })
+            store.wake()
+            store.lane("child").first { it.items.singleOrNull()?.event?.data?.get("output") == JsonPrimitive("child full") }
+            assertEquals(setOf("same"), store.truncatedRows.value.keys)
+            assertEquals(JsonPrimitive(true), store.timeline.value.single().event.data["truncated"])
+            assertEquals(listOf("child"), server.requests.filter { "/blobs/" in it.path }.map { it.path.substringAfterLast('/') })
+            detail.cancelAndJoin()
+            subscription.cancelAndJoin()
+        }
     }
 
     @Test

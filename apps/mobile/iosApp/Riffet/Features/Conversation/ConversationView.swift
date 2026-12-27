@@ -615,17 +615,9 @@ struct ConversationView: View {
     private func prepareProseActions(_ session: Session, draft: MessageDraft) -> TranscriptProseActions {
         let actions = proseActions
         let projectID = session.projectId
-        actions.open = { [workbench] url in
-            switch ConversationLinkTarget.route(url, workbench: workbench, projectID: projectID) {
-            case let .some(.page(target)): linkTarget = target
-            case .some(.system): UIApplication.shared.open(url)
-            case nil: break
-            }
-        }
+        actions.configure(workbench: workbench, projectID: projectID, linkTarget: $linkTarget, selection: $selection)
         actions.quote = { quote($0, into: draft) }
-        actions.selectText = { selection = ConversationSelection(text: $0) }
         actions.toggleMark = { key in toggleReplyMark(key: key) }
-        actions.block = { [workbench] block in TranscriptNativeRow.proseBlock(block, workbench: workbench, projectID: projectID) }
         return actions
     }
 

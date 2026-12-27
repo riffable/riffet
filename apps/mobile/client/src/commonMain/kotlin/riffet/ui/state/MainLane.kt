@@ -1,12 +1,5 @@
 package riffet.ui.state
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import riffet.cache.SyncWindow
 import riffet.contracts.NativeHistoryState
@@ -61,97 +54,6 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
     /** Latest live control generation; the resident window can temporarily belong to an older one. */
     var interactionGeneration: String? = null
 
-    /** Seq numbers can start over after a reset. The owning lane scopes both maps to this opening. */
-    data class Preview(val generation: String, val key: String, val seq: Long, val rev: Long, val blob: TimelineRow.Truncated)
-    private class Expansion(val result: Deferred<Boolean>, var readers: Int = 0)
-    private val expanding = mutableMapOf<Preview, Expansion>()
-    private val expanded = LinkedHashMap<Preview, TimelineRow>()
-    private val readers = HashMap<String, Int>()
-    private val expansionBudget = window.bytes
-
-    fun preview(row: TimelineRow): Preview? {
-        val blob = row.truncated ?: return null
-        val generation = rows.window.generation ?: return null
-        return Preview(generation, row.key, row.seq, row.rev, blob)
-    }
-
-    fun current(version: Preview): Boolean =
-        rows.window.row(version.key)?.let { preview(it) } == version
-
-    private fun reuse(preview: Preview): Boolean {
-        val full = expanded.remove(preview) ?: return false
-        expanded[preview] = full
-        return true
-    }
-
-    fun rememberExpansion(preview: Preview, full: TimelineRow) {
-        expanded[preview] = full
-        trimExpanded(preview)
-    }
-
-    /** Readers of a given preview share the fetch and publication. The last reader can cancel it. */
-    suspend fun expand(
-        key: String,
-        scope: CoroutineScope,
-        lock: Mutex,
-        active: () -> Boolean,
-        fetch: suspend (TimelineRow, Preview) -> Boolean,
-    ): Boolean {
-        val (version, read) = lock.withLock {
-            if (!active()) return false
-            val row = rows.window.row(key) ?: return false
-            val version = preview(row) ?: return false
-            if (reuse(version)) return true
-            version to expanding.getOrPut(version) {
-                Expansion(scope.async(start = CoroutineStart.LAZY) { fetch(row, version) })
-            }.also { it.readers++ }
-        }
-        try {
-            return read.result.await()
-        } finally {
-            withContext(NonCancellable) {
-                lock.withLock {
-                    if (--read.readers == 0 && expanding[version] === read) {
-                        expanding.remove(version)
-                        read.result.cancel()
-                    }
-                }
-            }
-        }
-    }
-
-    fun cancelExpansions() {
-        expanding.values.forEach { it.result.cancel() }
-        expanding.clear()
-    }
-
-    fun hold(key: String) {
-        readers[key] = (readers[key] ?: 0) + 1
-        rows.window.row(key)?.let(::preview)?.let(::reuse)
-    }
-
-    fun release(key: String): Boolean {
-        val count = readers.getValue(key)
-        if (count == 1) readers.remove(key) else readers[key] = count - 1
-        return trimExpanded()
-    }
-
-    // fitRow reports the full UTF-8 JSON size. Rows still visible in an open detail may exceed
-    // the retention budget while in use. A one-shot reader keeps the latest result until the next.
-    private fun trimExpanded(latest: Preview? = null): Boolean {
-        var total = expanded.keys.sumOf { it.blob.bytes }
-        if (total <= expansionBudget) return false
-        val before = expanded.size
-        val keys = expanded.keys.iterator()
-        while (total > expansionBudget && keys.hasNext()) {
-            val version = keys.next()
-            if (version == latest || version.key in readers) continue
-            total -= version.blob.bytes
-            keys.remove()
-        }
-        return expanded.size != before
-    }
-
     private var items = HashMap<String, CachedItem>()
     private var subagents: List<StoredSubagent> = emptyList()
     /**
@@ -180,9 +82,9 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
         val covered = HashSet<String>()
         val truncated = LinkedHashMap<String, Long>()
         val children = ArrayList<StoredSubagent>()
-        if (expanded.isNotEmpty()) expanded.keys.retainAll { current(it) }
+        rows.expansions.prune()
         for (held in window.list) {
-            val full = if (expanded.isEmpty()) null else preview(held)?.let { expanded[it] }
+            val full = rows.expansions.full(held)
             val row = full ?: held
             val run = rowRun(row, byId, byCommand)
             val body = row.body

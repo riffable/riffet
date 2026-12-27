@@ -27,7 +27,12 @@ final class ConversationLayoutMemo {
     private let savedAspects: [String: Double]
     private var learnedAspects: [String: Double]
     private var saveScheduled = false
-    private let images: NSCache<NSString, UIImage> = CacheRegistry.cache("conversation.images", bytes: CacheRegistry.Budget.images)
+    private final class Picture {
+        let image: UIImage
+        let expires: Date
+        init(_ image: UIImage, expires: Date) { self.image = image; self.expires = expires }
+    }
+    private let images: NSCache<NSString, Picture> = CacheRegistry.cache("conversation.images", bytes: CacheRegistry.Budget.images)
 
     private init() {
         let stored = AppStateDefaults.object(forKey: Self.aspectsKey) as? [String: Double] ?? [:]
@@ -60,11 +65,23 @@ final class ConversationLayoutMemo {
         return shape
     }
 
-    func image(_ key: String) -> UIImage? { images.object(forKey: key as NSString) }
-    func store(_ image: UIImage, for key: String) {
+    func clearImages() {
+        images.removeAllObjects()
+        attachmentMetadata.removeAll()
+    }
+
+    func image(_ key: String) -> UIImage? {
+        guard let value = images.object(forKey: key as NSString), value.expires > Date() else { return nil }
+        return value.image
+    }
+
+    func store(_ image: UIImage, for key: String, expires: Date = .distantFuture, aspectKey: String? = nil) {
         let pixels = image.size.width * image.size.height * image.scale * image.scale
-        images.setObject(image, forKey: key as NSString, cost: Int(pixels * 4))
-        guard image.size.width > 0, image.size.height > 0 else { return }
+        let cost = Int(pixels * 4)
+        if cost <= CacheRegistry.Budget.images {
+            images.setObject(Picture(image, expires: expires), forKey: key as NSString, cost: cost)
+        }
+        guard let key = aspectKey, image.size.width > 0, image.size.height > 0 else { return }
         let aspect = Double(image.size.width / image.size.height)
         guard learnedAspects[key].map({ abs($0 - aspect) > 0.001 }) ?? true else { return }
         if learnedAspects.count >= Self.aspectLimit { learnedAspects.removeAll(keepingCapacity: true) }
@@ -85,7 +102,7 @@ final class ConversationLayoutMemo {
     /// A stable key for an image source; inline `data:` sources are hashed rather than stored.
     static func imageKey(source: String, attachmentID: String?, projectID: String) -> String {
         if let attachmentID { return "attachment:" + attachmentID }
-        guard source.utf8.count > 256 else { return projectID + "|" + source }
+        guard source.hasPrefix("data:") || source.utf8.count > 256 else { return projectID + "|" + source }
         var hash: UInt64 = 0xcbf29ce484222325
         for byte in source.utf8 { hash = (hash ^ UInt64(byte)) &* 0x100000001b3 }
         return "data:\(source.utf8.count):" + String(hash, radix: 16)
