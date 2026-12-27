@@ -72,13 +72,15 @@ export function useComposerAutosize(options: ComposerAutosizeOptions): void {
     let copied: { padding: number; borders: number; borderBox: boolean; line: number; preservesBreaks: boolean } | undefined;
 
     // Set by the textarea's own `input`: the next text change is the reader's, not the app's.
-    let typed = false;
-    const onInput = () => { typed = true; };
+    let typed: 'paste' | 'edit' | undefined;
+    const onInput = (event: Event) => {
+      typed = 'inputType' in event && event.inputType === 'insertFromPaste' ? 'paste' : 'edit';
+    };
     element.addEventListener('input', onInput);
 
     const measure = (textChanged = false) => {
       const byReader = typed;
-      if (textChanged) typed = false;
+      if (textChanged) typed = undefined;
       const { text, minimum, maximum, enabled } = optionsRef.current;
       if (!enabled) {
         copied = undefined;
@@ -109,12 +111,19 @@ export function useComposerAutosize(options: ComposerAutosizeOptions): void {
       // second time in the mirror, including when the new scrollbar changes the width.
       let size = upper;
       let overflow = 'auto';
-      if (!copied.preservesBreaks || !exceedsHeight(text, copied.line, upper)) {
+      const adjustment = copied.borderBox ? copied.borders : -copied.padding;
+      const fullLines = copied.preservesBreaks && exceedsHeight(text, copied.line, upper);
+      // On paste or while editing a full box, the live control can already prove
+      // overflow. A fitting value still needs the mirror to measure shrinkage.
+      const overflows = fullLines || ((byReader === 'paste' || element.style.overflowY === 'auto')
+        && text.length > 0 && element.value === text
+        && element.scrollHeight + adjustment > upper && element.scrollHeight > element.clientHeight);
+      if (!overflows) {
         const value = text || element.placeholder || 'x';
         mirror.wrap = element.wrap;
         // Some fonts report a smaller last line when it is empty.
         mirror.value = value.endsWith('\n') || value.endsWith('\r') ? value + ' ' : value;
-        const measured = mirror.scrollHeight + (copied.borderBox ? copied.borders : -copied.padding);
+        const measured = mirror.scrollHeight + adjustment;
         if (!(measured > 0)) return;
         size = Math.max(lower, Math.min(measured, upper));
         if (measured <= upper) overflow = 'hidden';
