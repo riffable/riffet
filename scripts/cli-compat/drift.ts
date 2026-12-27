@@ -7,6 +7,8 @@ import { REPO_ROOT } from './manifest.js';
 import {
   captureTerminalFailureTrace,
   replayTraceWithMux,
+  serializeSurfaceFrameToVt,
+  type MockSurfaceHistory,
   writeRedactedSurfaceTrace,
   type CapturedFailureTrace,
   type FailureTraceTerminal,
@@ -643,6 +645,7 @@ export async function exportSurfaceFailureTrace(
 
 export interface ScenarioTrace {
   file?: string;
+  actions?: number;
   status: 'no-frame' | 'password' | 'capture-error' | 'truncated' | 'replay-error' | 'matched' | 'mismatch';
 }
 
@@ -663,27 +666,51 @@ export function scenarioFailureCapture(
   return (sessionId?: string) => first ??= capture(sessionId).catch((): ScenarioTrace => ({ status: 'capture-error' }));
 }
 
-/** Capture and check the very same frame before the mock scenario's sandbox is torn down. */
+/** Check each observed precondition and the failure frame before sandbox teardown. */
 export async function captureMockFailure(
   terminal: FailureTraceTerminal,
   terminalId: string,
   profile: TuiSurfaceProfile,
   meta: FailureTraceMeta,
+  history?: MockSurfaceHistory,
 ): Promise<ScenarioTrace> {
+  const { actions, issue } = history?.forTerminal(terminalId) ?? { actions: [] };
+  if (issue === 'password') return { status: 'password' };
   const frame = await terminal.surfaceFrame(terminalId, { fresh: true });
-  if (!frame) return { status: 'no-frame' };
+  if (!frame || frame.terminalId !== terminalId) return { status: 'no-frame' };
   if (frame.passwordInput) return { status: 'password' };
-  const { keyboard, foreground, background, draft, reason } = replaySurfaceFrames([frame], profile)[0]!.reading;
-  const saved = await exportSurfaceFailureTrace({
-    ...meta, terminalId, terminal: { surfaceFrame: async () => frame },
-    decisions: [{ action: 'failure-snapshot', keyboard, foreground, background, draft, reason: reason ?? null }],
+
+  const frames = [...actions.map(step => step.frame), frame];
+  const first = frames[0]!;
+  const events: SurfaceTraceEvent[] = [];
+  const decisions = replaySurfaceFrames(frames, profile).map(({ reading }, frameIndex) => {
+    const current = frames[frameIndex]!;
+    const before = frames[frameIndex - 1];
+    const ts = Math.max(events.at(-1)?.[0] ?? 0, (current.capturedAt - first.capturedAt) / 1000);
+    if (before && (current.cols !== before.cols || current.rows !== before.rows)) {
+      events.push([ts, 'r', current.cols + 'x' + current.rows]);
+    }
+    // Each snapshot describes all modes. Reset the VT before applying it so a
+    // previous frame's alternate buffer or paste mode cannot survive a transition.
+    events.push([ts, 'o', '\x1bc' + serializeSurfaceFrameToVt(current)]);
+    const kind = actions[frameIndex]?.kind;
+    if (kind) events.push([ts, kind, kind === 'p' ? '' : '[]']);
+    const { keyboard, foreground, background, draft, reason } = reading;
+    const action = kind === 'p' ? 'pre-paste' : kind === 'k' ? 'pre-keys' : 'failure-snapshot';
+    return { ts, frameIndex, action, keyboard, foreground, background, draft, reason: reason ?? null };
   });
-  const file = basename(saved.filePath);
-  if (saved.truncated) return { file, status: 'truncated' };
+  const saved = await exportSurfaceFailureTrace({
+    ...meta, events, decisions, header: { version: 2, width: first.cols, height: first.rows },
+  });
+  const detail = { file: basename(saved.filePath), actions: actions.length };
+  if (saved.truncated || frames.some(f => f.truncated)) return { ...detail, status: 'truncated' };
+  if (issue) return { ...detail, status: issue };
   try {
-    const replay = replaySurfaceTrace(readFileSync(saved.filePath, 'utf8'), replayTraceWithMux(saved.filePath), profile);
-    return { file, status: replay.allMatched ? 'matched' : 'mismatch' };
+    const replayed = replayTraceWithMux(saved.filePath, { atActions: true });
+    const replay = replaySurfaceTrace(readFileSync(saved.filePath, 'utf8'), replayed, profile);
+    const matched = replayed.length === frames.length && replay.decisions.length === frames.length && replay.allMatched;
+    return { ...detail, status: matched ? 'matched' : 'mismatch' };
   } catch {
-    return { file, status: 'replay-error' };
+    return { ...detail, status: 'replay-error' };
   }
 }

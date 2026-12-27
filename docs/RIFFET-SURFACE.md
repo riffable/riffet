@@ -24,7 +24,7 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
 
 ```text
   [Agent 驱动 & 仓外插件]       [agent-host (rank 2)]       [riffet-mcp/terminal-tools]    [cli-compat TCK]
-   声明 Profile / Widgets       加盐 ID / Revision 复核      同项目权限 / 密码移交           测试失败取末帧
+   声明 Profile / Widgets       加盐 ID / Revision 复核      同项目权限 / 密码移交           受控操作前及失败时读屏
    DraftCodec / NavGraph        与防重放回执（中性契约）      通用语义快照 / terminal_act     脱敏后回放读屏
               │                          │                              │                         │
               └──────────────────────────┴──────────────┬───────────────┴─────────────────────────┘
@@ -84,8 +84,9 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
 - **彻底清退 `tmux` 与有损纯文本录制**：
   - `scripts/record-claude-frame-io.ts` 在 `frame.grid.styleAvailable` 时改用 `serializeGridRowsWithSgr(frame.grid)` 无损保留 SGR 样式与原生帧元数据；
   - `scripts/record-cursor-frames.ts` 彻底移除 `tmux` 调用（0 处残留），改为直连 `riffet-mux` Unix socket `surface_frame` RPC 或通过 `--trace <file.cast>` 经 `riffet-mux replay --at-actions` 生成脱敏夹具。
-- 隔离的模拟模型测试启用 `--export-drift` 后，Claude、Cursor、Antigravity 和 Grok 的粘贴检查在首个失败批次归档前读取对应终端。其他场景只在唯一会话可确认时读取当前画面。来源不明、密码态和真实账号运行跳过采集。每个失败场景只保留一帧。
-- [drift.ts](../scripts/cli-compat/drift.ts) 生成有字节上限的脱敏 `.cast` 文件，并用 `riffet-mux replay` 回放。报告的 `trace.status` 区分缺帧、密码态、采集失败、截断、回放失败、读屏匹配与读屏差异。脱敏可能改变画面。
+- 隔离模拟测试启用 `--export-drift` 时，Claude、Cursor、Antigravity 和 Grok 在同一次 `withInteraction` 中复用粘贴或按键前最近的读屏。只记录操作类型，跳过按键和粘贴参数。真实账号和密码态跳过采集。
+- 每个场景在内存中最多保留 `TERMINAL_BUDGET.surfaceCachedFrames` 次操作前的画面。粘贴批次首次失败时在归档前取对应终端末帧。其他场景仅在会话唯一时取末帧。只导出失败终端，`trace.actions` 为保留的操作数，零表示仅有末帧。
+- [drift.ts](../scripts/cli-compat/drift.ts) 写入有字节上限的脱敏 `.cast`，用 `riffet-mux replay --trace <文件> --at-actions` 逐帧核对。缺帧、写入前版本不符、截断或读屏差异都无法判定匹配。匹配只说明这些画面的读屏结果一致，场景仍记失败。
 - `replaySurfaceTrace` 只比较显式的读屏断言。缺少目标帧、没有断言或只有动作与结果标签时，`allMatched` 为假。动作与结果标签仅供排查，回放不执行操作。
 
 ### 2.5 S4 · `riffet-mcp` 通用终端语义快照与受守卫交互

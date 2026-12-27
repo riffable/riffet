@@ -225,7 +225,7 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 - `.github/workflows/cli-compat.yml` 每周在 Linux 运行，也可手动指定后端与版本。
   - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端（npm 与公开清单渠道；Droid、Cursor 没有可安装的发布）。
   - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret，全部可安装后端均在 Linux runner 上运行。
-  - 失败场景的 `trace` 记录模拟模型失败画面的[脱敏回放结果](../RIFFET-SURFACE.md#24-s3--统一-cast--decision-trace-与确定性回放)。真实账号运行跳过画面采集。
+  - 失败场景的 `trace` 记录模拟模型操作前和失败时的[脱敏读屏回放结果](../RIFFET-SURFACE.md#24-s3--统一-cast--decision-trace-与确定性回放)。`trace.actions` 是保留的操作前画面数。真实账号运行跳过画面采集。
   - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 `riffet-mux` 宿主的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
 - `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本在仓库里用 `record <报告>` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。

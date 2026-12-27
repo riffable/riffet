@@ -18,6 +18,7 @@ import { buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from '../apps/serve
 import { captureMockFailure, exportSurfaceFailureTrace, scenarioFailureCapture } from '../scripts/cli-compat/drift.js';
 import {
   captureTerminalFailureTrace,
+  MockSurfaceHistory,
   replayTraceWithMux,
   writeRedactedSurfaceTrace,
 } from '../scripts/cli-compat/surface-trace-capture.js';
@@ -384,6 +385,35 @@ describe('Redacted surface trace capture and replay', () => {
         const failure = await captureMockFailure({ surfaceFrame: async () => built.frame }, 'live-term', TEST_PROFILE, meta);
         expect(failure.status).toBe('matched');
         expect(readFileSync(join(root, failure.file!), 'utf8')).not.toContain('status');
+
+        const history = new MockSurfaceHistory();
+        const receipt = { outputRevision: 8 };
+        let frame = built.frame;
+        const control = history.observe('live-term', {
+          screen: async () => undefined, surfaceFrame: async () => frame,
+          paste: async () => receipt, keys: async () => receipt,
+        });
+        await control.surfaceFrame!();
+        expect(await control.paste('sensitive prompt', false)).toBe(receipt);
+        frame = { ...frame, frameId: 43, modes: { ...frame.modes!, bracketedPaste: false } };
+        await control.surfaceFrame!();
+        expect(await control.keys(['sensitive input'])).toBe(receipt);
+        const terminal = { surfaceFrame: async () => ({ ...built.frame, frameId: 44 }) };
+        const stages = await captureMockFailure(terminal, 'live-term', TEST_PROFILE, meta, history);
+        expect(stages).toMatchObject({ status: 'matched', actions: 2 });
+        const cast = join(root, stages.file!);
+        const jsonl = readFileSync(cast, 'utf8');
+        expect(jsonl).not.toMatch(/sensitive|status/);
+        const restored = replayTraceWithMux(cast, { muxBin: muxBin!, atActions: true });
+        expect(restored.map(f => f.modes?.bracketedPaste)).toEqual([true, false, true]);
+        expect(replaySurfaceTrace(jsonl, restored.slice(1), TEST_PROFILE).allMatched).toBe(false);
+
+        await control.keys(['Enter']); // No intervening read may reuse the earlier frame.
+        expect((await captureMockFailure(terminal, 'live-term', TEST_PROFILE, meta, history)).status).toBe('no-frame');
+        frame = { ...frame, passwordInput: true };
+        await control.surfaceFrame!();
+        await expect(captureMockFailure(terminal, 'live-term', TEST_PROFILE, meta, history)).resolves.toEqual({ status: 'password' });
+
         const captured = await captureTerminalFailureTrace(
           { surfaceFrame: async () => built.frame },
           'live-term',

@@ -33,7 +33,7 @@ import { CLAUDE_SURFACE_PROFILE } from '../../apps/server/src/adapters/cli/claud
 import { stripPastedContent } from '../../apps/server/src/backends/claude/rows.js';
 import { listWorkbenchAppServers } from '../../apps/server/src/backends/shared/app-server-daemons.js';
 import type { NativeBackendTraits, NativePrewarmResult } from '../../apps/server/src/backends/types.js';
-import type { TerminalInteractionControl, TerminalService } from '../../apps/server/src/terminal/service.js';
+import type { TerminalService } from '../../apps/server/src/terminal/service.js';
 import { readStopReceipt, streamedStops } from '../../apps/server/src/native/stop-receipt.js';
 import { SERVER_BUDGET } from '../../packages/contracts/src/budgets.js';
 import { zeroOutputDisconnect } from './zero-output-disconnect.js';
@@ -54,6 +54,7 @@ import {
   type ProbeServer,
 } from '../probe-sync-e2e-lib.js';
 import type { BackendCompatSpec } from './backends/adapters.js';
+import { MockSurfaceHistory, observeTerminalInteraction } from './surface-trace-capture.js';
 import { captureMockFailure, collectObservedRawVocabulary, scenarioFailureCapture, type ScenarioTrace, type VocabularySnapshot } from './drift.js';
 import type { BackendTier, CompatRunMode, ScenarioId, ScenarioStatus, ScenarioVerdict } from './manifest.js';
 import { currentTurnToolResults, dshPromptText, grokAuxiliaryKind, isRecord, MockLlmHub, registerTckScripts, replyText, routeByTag } from './mock-llm/index.js';
@@ -550,60 +551,6 @@ async function deliveredUserRows(ctx: TckContext, sessionId: string, prompt: str
 
 async function waitForSettle(): Promise<void> {
   await sleep(600);
-}
-
-// Observe the receipt-returning writer without bypassing its epoch/revision guards.
-// Both forms of the public control pass through this same wrapper exactly once.
-type ObservedControl = Pick<TerminalInteractionControl, 'screen' | 'surfaceFrame'> & {
-  paste: NonNullable<TerminalInteractionControl['writePaste']>;
-  keys: NonNullable<TerminalInteractionControl['writeKeys']>;
-};
-type TerminalObserver = {
-  matches(id: string): boolean;
-  wrap(control: ObservedControl, id: string): ObservedControl;
-};
-const terminalObservers = new WeakMap<TerminalService, {
-  original: TerminalService['withInteraction'];
-  observers: Set<TerminalObserver>;
-}>();
-
-function observeTerminalInteraction(terminal: TerminalService, matches: TerminalObserver['matches'],
-  wrap: TerminalObserver['wrap']): () => void {
-  let watchers = terminalObservers.get(terminal);
-  if (!watchers) {
-    const original = terminal.withInteraction;
-    const observers = new Set<TerminalObserver>();
-    watchers = { original, observers };
-    terminalObservers.set(terminal, watchers);
-    const interact = original.bind(terminal);
-    terminal.withInteraction = (id, task, options) => interact(id, control => {
-      const active = [...observers].filter(observer => observer.matches(id));
-      if (!active.length) return task(control);
-      let current: ObservedControl = {
-        screen: control.screen,
-        surfaceFrame: control.surfaceFrame,
-        paste: control.writePaste ?? (async (...args) => { await control.paste(...args); return undefined; }),
-        keys: control.writeKeys ?? (async (...args) => { await control.keys(...args); return undefined; }),
-      };
-      for (const observer of active) current = observer.wrap(current, id);
-      return task({
-        ...current,
-        paste: async (...args) => { await current.paste(...args); },
-        keys: async (...args) => { await current.keys(...args); },
-        ...(control.writePaste && { writePaste: current.paste }),
-        ...(control.writeKeys && { writeKeys: current.keys }),
-      });
-    }, options);
-  }
-  const observer = { matches, wrap };
-  const { original, observers } = watchers;
-  observers.add(observer);
-  return () => {
-    observers.delete(observer);
-    if (observers.size) return;
-    terminal.withInteraction = original;
-    terminalObservers.delete(terminal);
-  };
 }
 
 const tckSurfaces = {
@@ -4299,13 +4246,28 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
       });
 
       const outDir = options.exportDriftDir;
-      if (outDir && !live && Object.hasOwn(tckSurfaces, spec.id)) {
+      let stopObserving: (() => void) | undefined;
+      if (outDir && !live && !builtProfile.liveOnly && Object.hasOwn(tckSurfaces, spec.id)) {
+        const history = new MockSurfaceHistory();
+        const observe = () => {
+          const { store, terminal } = ctx.server.services;
+          return observeTerminalInteraction(terminal, id => ctx.trackedSessions.has(store.findTerminal(id)?.sessionId ?? ''),
+            (control, id) => history.observe(id, control));
+        };
+        stopObserving = observe();
+        const reboot = ctx.rebootServer;
+        ctx.rebootServer = async () => {
+          stopObserving?.();
+          const next = await reboot();
+          stopObserving = observe();
+          return next;
+        };
         ctx.captureFailure = scenarioFailureCapture(ctx.trackedSessions, async id => {
           const { store, terminal } = ctx.server.services;
           const session = store.getSession(id);
           if (!session.terminalId || session.archivedAt) return { status: 'no-frame' };
           return captureMockFailure(terminal, session.terminalId, tckSurfaces[spec.id as keyof typeof tckSurfaces],
-            { outDir, backendId: spec.id, version: cliVersion, scenario: scenario.id, redactTerms: [sandbox.root] });
+            { outDir, backendId: spec.id, version: cliVersion, scenario: scenario.id, redactTerms: [sandbox.root] }, history);
         });
       }
       let output: ScenarioRunOutput;
@@ -4318,6 +4280,7 @@ export async function runTckSuite(options: TckSuiteOptions): Promise<TckSuiteRep
           checks: [{ name: 'scenario execution', ok: false, detail: error instanceof Error ? error.message : String(error) }],
         };
       } finally {
+        stopObserving?.();
         server = ctx.server;
       }
 
