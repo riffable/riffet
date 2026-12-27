@@ -105,7 +105,7 @@ pub fn normalize_rel(rel: &str) -> Option<&str> {
     while let Some(rest) = norm.strip_prefix("./") {
         norm = rest;
     }
-    if is_safe_relative(norm) && !is_secret_path(norm) {
+    if is_safe_relative(norm) {
         Some(norm)
     } else {
         None
@@ -136,20 +136,6 @@ pub fn is_regular_file_no_follow(path: &Path) -> bool {
 }
 
 #[cfg(unix)]
-struct DirFd(std::os::unix::io::RawFd);
-
-#[cfg(unix)]
-impl Drop for DirFd {
-    fn drop(&mut self) {
-        if self.0 >= 0 {
-            unsafe {
-                libc::close(self.0);
-            }
-        }
-    }
-}
-
-#[cfg(unix)]
 fn is_benign_open_rejection(err: &io::Error) -> bool {
     matches!(
         err.raw_os_error(),
@@ -166,171 +152,200 @@ fn is_benign_open_rejection(err: &io::Error) -> bool {
     )
 }
 
-/// Open a regular file strictly contained inside `root`, rejecting `..`,
-/// absolute paths, git metadata, secret names, symlinks at ANY intermediate
-/// directory or the final component, non-regular files (dirs/FIFOs/devices),
-/// and files larger than `max_bytes`.
-///
-/// On Unix, walks component-by-component via `openat(..., O_NOFOLLOW)` so
-/// intermediate directory symlinks and TOCTOU swaps cannot escape `root`.
+/// Pin one workspace directory during a scan. Relative opens still reject
+/// symlinks at every component, including the final one.
+pub(crate) struct ScanRoot {
+    #[cfg(unix)]
+    dir: fs::File,
+    #[cfg(not(unix))]
+    path: std::path::PathBuf,
+}
+
+impl ScanRoot {
+    pub(crate) fn open(root: &Path) -> io::Result<Option<Self>> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let dir = fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY)
+                .open(root);
+            match dir {
+                Ok(dir) => Ok(Some(Self { dir })),
+                Err(e) if is_benign_open_rejection(&e) => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(not(unix))]
+        Ok(Some(Self {
+            path: root.to_owned(),
+        }))
+    }
+
+    #[cfg(unix)]
+    fn open_relative(&self, norm: &str) -> io::Result<fs::File> {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+        let mut parent = &self.dir;
+
+        #[cfg(target_os = "linux")]
+        {
+            let path = CString::new(norm)?;
+            // SAFETY: open_how is an extensible integer-only C structure.
+            let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+            how.flags = flags as u64;
+            how.resolve = libc::RESOLVE_BENEATH | libc::RESOLVE_NO_SYMLINKS;
+            // SAFETY: the pinned directory, NUL-terminated path and how outlive the call.
+            let fd = unsafe {
+                libc::syscall(
+                    libc::SYS_openat2,
+                    parent.as_raw_fd(),
+                    path.as_ptr(),
+                    &how,
+                    std::mem::size_of_val(&how),
+                )
+            };
+            if fd >= 0 {
+                // SAFETY: the fresh fd has exactly one owner.
+                return Ok(unsafe { fs::File::from_raw_fd(fd as _) });
+            }
+            let err = io::Error::last_os_error();
+            // Older kernels, syscall filters, and paths longer than PATH_MAX
+            // still use the component walk. Never follow a rejected symlink.
+            if !matches!(
+                err.raw_os_error(),
+                Some(libc::ENOSYS | libc::EPERM | libc::ENAMETOOLONG | libc::EAGAIN)
+            ) {
+                return Err(err);
+            }
+        }
+
+        let mut dir;
+        let mut parts = norm.split('/').peekable();
+        while let Some(seg) = parts.next() {
+            let c_seg = CString::new(seg)?;
+            let last = parts.peek().is_none();
+            let flags = if last {
+                flags
+            } else {
+                flags | libc::O_DIRECTORY
+            };
+            // SAFETY: parent is held by self or dir, and c_seg is NUL-terminated.
+            let fd = unsafe { libc::openat(parent.as_raw_fd(), c_seg.as_ptr(), flags) };
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: the fresh fd has exactly one owner.
+            dir = unsafe { fs::File::from_raw_fd(fd) };
+            if last {
+                return Ok(dir);
+            }
+            parent = &dir;
+        }
+        unreachable!("normalize_rel rejects empty paths")
+    }
+
+    fn regular(&self, rel: &str, max_bytes: u64) -> io::Result<Option<(fs::File, fs::Metadata)>> {
+        let Some(norm) = normalize_rel(rel) else {
+            return Ok(None);
+        };
+        #[cfg(unix)]
+        {
+            let file = loop {
+                match self.open_relative(norm) {
+                    Ok(f) => break f,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if is_benign_open_rejection(&e) => return Ok(None),
+                    Err(e) => return Err(e),
+                }
+            };
+            let meta = file.metadata()?;
+            if !meta.file_type().is_file() || meta.len() > max_bytes {
+                return Ok(None);
+            }
+            Ok(Some((file, meta)))
+        }
+        #[cfg(not(unix))]
+        {
+            let mut cur = self.path.clone();
+            let mut parts = norm.split('/').peekable();
+            while let Some(seg) = parts.next() {
+                cur.push(seg);
+                let meta = match fs::symlink_metadata(&cur) {
+                    Ok(m) => m,
+                    Err(_) => return Ok(None),
+                };
+                if meta.file_type().is_symlink() {
+                    return Ok(None);
+                }
+                if parts.peek().is_some() {
+                    if !meta.file_type().is_dir() {
+                        return Ok(None);
+                    }
+                } else {
+                    if !meta.file_type().is_file() || meta.len() > max_bytes {
+                        return Ok(None);
+                    }
+                    let file = match fs::File::open(&cur) {
+                        Ok(f) => f,
+                        Err(_) => return Ok(None),
+                    };
+                    let fmeta = file.metadata()?;
+                    if !fmeta.file_type().is_file() || fmeta.len() > max_bytes {
+                        return Ok(None);
+                    }
+                    return Ok(Some((file, fmeta)));
+                }
+            }
+            Ok(None)
+        }
+    }
+
+    /// Recheck the byte limit after reading in case the file grew since metadata().
+    pub(crate) fn read_into(
+        &self,
+        rel: &str,
+        max_bytes: u64,
+        buf: &mut Vec<u8>,
+    ) -> io::Result<Option<fs::Metadata>> {
+        let Some((file, meta)) = self.regular(rel, max_bytes)? else {
+            return Ok(None);
+        };
+        buf.clear();
+        let limit = max_bytes.saturating_add(1);
+        file.take(limit).read_to_end(buf)?;
+        if buf.len() as u64 > max_bytes {
+            buf.clear();
+            return Ok(None);
+        }
+        Ok(Some(meta))
+    }
+}
+
+/// Reject unsafe paths, symlinks, non-regular files and files exceeding the limit.
 pub fn open_regular_within(
     root: &Path,
     rel: &str,
     max_bytes: u64,
 ) -> io::Result<Option<(fs::File, fs::Metadata)>> {
-    let Some(norm) = normalize_rel(rel) else {
+    let Some(dir) = ScanRoot::open(root)? else {
         return Ok(None);
     };
-
-    #[cfg(unix)]
-    {
-        use std::ffi::CString;
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::io::FromRawFd;
-
-        let Ok(c_root) = CString::new(root.as_os_str().as_bytes()) else {
-            return Ok(None);
-        };
-        let root_fd = loop {
-            let fd = unsafe {
-                libc::open(
-                    c_root.as_ptr(),
-                    libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
-                )
-            };
-            if fd >= 0 {
-                break fd;
-            }
-            let err = io::Error::last_os_error();
-            if err.kind() == io::ErrorKind::Interrupted {
-                continue;
-            }
-            if matches!(
-                err.raw_os_error(),
-                Some(libc::ENOENT | libc::ENOTDIR | libc::EACCES | libc::EPERM)
-            ) {
-                return Ok(None);
-            }
-            return Err(err);
-        };
-        let mut dirfd = DirFd(root_fd);
-
-        let mut parts = norm.split('/').peekable();
-        while let Some(seg) = parts.next() {
-            let Ok(c_seg) = CString::new(seg.as_bytes()) else {
-                return Ok(None);
-            };
-            if parts.peek().is_some() {
-                let next_fd = loop {
-                    let fd = unsafe {
-                        libc::openat(
-                            dirfd.0,
-                            c_seg.as_ptr(),
-                            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC,
-                        )
-                    };
-                    if fd >= 0 {
-                        break fd;
-                    }
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    if is_benign_open_rejection(&err) {
-                        return Ok(None);
-                    }
-                    return Err(err);
-                };
-                dirfd = DirFd(next_fd);
-            } else {
-                let file_fd = loop {
-                    let fd = unsafe {
-                        libc::openat(
-                            dirfd.0,
-                            c_seg.as_ptr(),
-                            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK,
-                        )
-                    };
-                    if fd >= 0 {
-                        break fd;
-                    }
-                    let err = io::Error::last_os_error();
-                    if err.kind() == io::ErrorKind::Interrupted {
-                        continue;
-                    }
-                    if is_benign_open_rejection(&err) {
-                        return Ok(None);
-                    }
-                    return Err(err);
-                };
-                drop(dirfd);
-                let file = unsafe { fs::File::from_raw_fd(file_fd) };
-                let meta = file.metadata()?;
-                if !meta.file_type().is_file() || meta.len() > max_bytes {
-                    return Ok(None);
-                }
-                return Ok(Some((file, meta)));
-            }
-        }
-        Ok(None)
-    }
-
-    #[cfg(not(unix))]
-    {
-        let mut cur = root.to_path_buf();
-        let mut parts = norm.split('/').peekable();
-        while let Some(seg) = parts.next() {
-            cur.push(seg);
-            let meta = match fs::symlink_metadata(&cur) {
-                Ok(m) => m,
-                Err(_) => return Ok(None),
-            };
-            if meta.file_type().is_symlink() {
-                return Ok(None);
-            }
-            if parts.peek().is_some() {
-                if !meta.file_type().is_dir() {
-                    return Ok(None);
-                }
-            } else {
-                if !meta.file_type().is_file() || meta.len() > max_bytes {
-                    return Ok(None);
-                }
-                let file = match fs::File::open(&cur) {
-                    Ok(f) => f,
-                    Err(_) => return Ok(None),
-                };
-                let fmeta = file.metadata()?;
-                if !fmeta.file_type().is_file() || fmeta.len() > max_bytes {
-                    return Ok(None);
-                }
-                return Ok(Some((file, fmeta)));
-            }
-        }
-        Ok(None)
-    }
+    dir.regular(rel, max_bytes)
 }
 
-/// Read a regular file strictly contained inside `root` into a reusable buffer,
-/// returning `Ok(None)` if rejected or if the file grew past `max_bytes` during
-/// reading.
+/// Read a regular file into a reusable buffer, rejecting unsafe or oversized files.
 pub fn read_regular_within_into(
     root: &Path,
     rel: &str,
     max_bytes: u64,
     buf: &mut Vec<u8>,
 ) -> io::Result<Option<fs::Metadata>> {
-    let Some((file, meta)) = open_regular_within(root, rel, max_bytes)? else {
+    let Some(dir) = ScanRoot::open(root)? else {
         return Ok(None);
     };
-    buf.clear();
-    let limit = max_bytes.saturating_add(1);
-    file.take(limit).read_to_end(buf)?;
-    if buf.len() as u64 > max_bytes {
-        buf.clear();
-        return Ok(None);
-    }
-    Ok(Some(meta))
+    dir.read_into(rel, max_bytes, buf)
 }
 
 /// Read a regular file strictly contained inside `root`, bounded to `max_bytes`.

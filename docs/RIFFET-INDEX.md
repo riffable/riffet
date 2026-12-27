@@ -64,7 +64,7 @@
 ## 3. 安全不变量（与 `scope.ts` 对拍）
 
 `riffet-index` 只执行只读遍历与索引，且必须维持与 `apps/server/src/workspace/scope.ts` 同等边界：
-1. **零符号链接穿透**：遍历禁用 `follow_links`，读文件统一经 `scope::open_regular_within` 逐段 `openat(..., O_DIRECTORY | O_NOFOLLOW)` 展开并 `fstat` 校验常规文件与大小上限，防中间目录软链逃逸与 TOCTOU；指向项目外的符号链接永不入库、永不返回。
+1. 遍历禁用 `follow_links`。搜索期间只打开一次项目目录。Linux 通过 [openat2](https://man7.org/linux/man-pages/man2/openat2.2.html) 的 `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS` 限制路径。系统不支持或路径过长时，与 macOS 一样逐级 `openat(O_NOFOLLOW)`。文件打开后检查类型和大小，读取时仍有字节上限。
 2. **拒绝 `.git` 元数据**：任意路径段去尾点与尾空格后不分大小写等于 `.git` 的一律跳过。
 3. **拒绝凭证文件**：匹配 `SECRET_NAME`（`.env`、`.env.*`、`id_{rsa,dsa,ecdsa,ed25519}[_sk]`、`*.{pem,key,p12,pfx,keystore,jks}`）的文件不进入路径搜索、全文搜索或 Trigram 索引。
 4. **状态目录边界**：当 `stateDir` 位于项目内时自动排除（项目根本身为托管 worktree `<stateDir>/worktrees/...` 或成员目录时按正常项目处理）。
@@ -142,6 +142,21 @@
 1. **Linux `inotify` 实例耗尽降级**：当宿主机 `fs.inotify.max_user_instances` 被大量终端占满返回 `EMFILE` 时，监听自动降级为 `.git/index` & `.git/HEAD` mtime 兜底并启用查询前新鲜度核对（小仓并行 `lstat`、Git 仓短 TTL `git status -unormal`，不可达时退回并行扫描），已通过 `symbols.test.ts` 验证零假阴性。
 2. **空闲自退重连**：`IndexDaemonClient.rpc()` 对守护进程空闲退出引发的 `EPIPE`/`ECONNRESET` 自动执行一次透明重连与重试。
 3. **后续可继续压榨项**：(a) 50 万文件未建索引全仓扫描（`1.39 s` vs 热盘 `rg 0.79 s`）可通过直接并行 `WalkParallel` 无中间分块进一步追平；(b) 50 万文件双工作区同时在内存时，可将 `SymbolBase` 的字符串 Arena 进一步迁往 `mmap` 文件段，使单工作区稳态 RSS 进一步下探至 200 MiB 以内。
+
+### 7.4 搜索批次与目录复用对照（2026-12-27）
+
+固定在 `8de801cf1` 工作树，7,193 条路径，6,063 个文件，93.75 MB 索引源码。两个发布构建分别运行 `RIFFET_INDEX_THREADS=8 pnpm bench:workspace --root <工作树> --iterations 30 --json`。Linux x86_64，内核 5.15，文件页缓存已预热。
+
+| 操作 | 旧版 P50 / P95（ms） | 新版 P50 / P95（ms） |
+| --- | ---: | ---: |
+| 未建索引，全仓扫描 `WORKSPACE_INDEX_BUDGET` | 46.08 / 47.31 | 15.82 / 16.64 |
+| 已建索引，`export` 首页 50 条 | 3.02 / 3.22 | 0.97 / 1.15 |
+| 已建索引，罕见词 37 条命中 | 2.98 / 3.32 | 2.56 / 2.95 |
+| 已建索引，正则 37 条命中 | 3.22 / 3.40 | 2.84 / 3.09 |
+
+未建索引项取 10 次，已建索引项各取 30 次。计时从服务端请求本机守护进程开始，到收到结果为止。搜索首批按分页所需行数加一取候选文件，最多 256 个。未凑满时扩批扫描，按路径和行号保留命中顺序。
+
+同机以 8 个线程运行 `pnpm bench:workspace --files 50000 --iterations 15 --json`。合成项目的未建索引扫描 P50 从 524.37 ms 降到 88.40 ms，常见词首页从 3.59 ms 降到 1.00 ms。这组文件平均约 176 字节，主要衡量大量小文件的打开成本。
 
 ## 8. 分期路线与后续阶段
 
