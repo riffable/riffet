@@ -330,7 +330,7 @@ const quantile = (values, q) => { const sorted = [...values].sort((a, b) => a - 
 
 const CHECK_METRICS = new Map([
   ['streaming', 'long-animation-frame'], ['streamingLong', 'long-animation-frame'],
-  ['composer', 'event'], ['palette', 'event'],
+  ['streamingComposer', 'event'], ['composer', 'event'], ['palette', 'event'],
 ]);
 
 function checkMeasurement(metric, result) {
@@ -359,6 +359,7 @@ async function measure(page, label, action, { profile, alloc, trace, check, sett
   page.network.start();
   try {
     await action();
+    if (fresh) console.log(`    ${label} ready in ${Date.now() - started}ms`);
     await page.sleep(settle);
   } catch (error) {
     if (profile) await page.send('Profiler.stop').catch(() => {});
@@ -478,11 +479,14 @@ function allocators(profile, limit = 14) {
 const sessionByTitle = (page, title) => page.evaluate(`fetch('/api/sessions').then(r => r.json()).then(list => (list.sessions ?? list).find(s => (s.title || '').startsWith(${JSON.stringify(title)}))?.id)`);
 const transcript = '[data-transcript-scroll], [data-testid=transcript], main [class*=overflow-y-auto]';
 
+const searchModifier = async page => (await page.evaluate('/Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)')) ? 4 : 2;
+const typingSample = '性能检查'.repeat(5) + 'check the scroll performance of the list '.slice(0, 40);
+
 const SCENARIOS = {
   async startup(page, opts) {
     await measure(page, 'cold load (/)', async () => {
       await page.goto('/');
-      await page.waitFor(`!!document.querySelector('nav [role=button]') && !!document.querySelector('textarea')`);
+      await page.waitFor(`!!document.querySelector('main textarea')${page.mobile ? '' : " && !!document.querySelector('nav [data-sidebar-index] [data-row-trigger]')"}`);
     }, { ...opts, settle: 1500, fresh: true });
     const timing = await page.evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; const p = Object.fromEntries(performance.getEntriesByType('paint').map(e => [e.name, e.startTime])); const lcp = performance.getEntriesByType('largest-contentful-paint').at(-1); return { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), fcp: Math.round(p['first-contentful-paint'] ?? 0), transferKB: Math.round(performance.getEntriesByType('resource').reduce((s, r) => s + r.transferSize, 0) / 1024), scripts: performance.getEntriesByType('resource').filter(r => r.initiatorType === 'script' || r.name.endsWith('.js')).length }; })()`);
     console.log(`    ${JSON.stringify(timing)}`);
@@ -499,7 +503,7 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '转录渲染（超长）');
     await measure(page, 'open 260-turn session', async () => {
       await page.goto(`/c/${id}`);
-      await page.waitFor(`document.body.innerText.includes('第 260 轮')`, 30_000);
+      await page.waitFor(`document.querySelector('[data-transcript-scroll]')?.innerText.includes('第 260 轮：')`, 30_000);
     }, { ...opts, settle: 1500, fresh: true });
     await markTranscript(page);
     await withJumps(page, 'transcript slow scroll up', () => page.scroll('[data-perf-transcript]', -4000, 1200), opts);
@@ -540,10 +544,10 @@ const SCENARIOS = {
   async composer(page, opts) {
     const id = await sessionByTitle(page, '转录渲染（超长）');
     await page.goto(`/c/${id}`);
-    await page.waitFor(`document.body.innerText.includes('第 260 轮')`, 30_000);
+    await page.waitFor(`document.querySelector('[data-transcript-scroll]')?.innerText.includes('第 260 轮：')`, 30_000);
     await page.sleep(800);
     await page.click('textarea');
-    await measure(page, 'type 60 chars', () => page.type('性能检查'.repeat(5) + 'check the scroll performance of the list '.slice(0, 40), 25), opts);
+    await measure(page, 'type 60 chars', () => page.type(typingSample, 25), opts);
     await measure(page, 'type @ mention', () => page.type('@Fix', 60), opts);
     await page.key('Escape');
     await measure(page, 'type / slash', async () => { await page.evaluate(`(() => { const t = document.querySelector('textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`); await page.type('/', 0); await page.sleep(200); await page.type('mod', 60); }, opts);
@@ -598,13 +602,20 @@ const SCENARIOS = {
     await page.goto('/');
     await page.sleep(2000);
     for (const [title, last] of [['转录渲染', '第 260 轮'], ['大 diff', '第 6 轮'], ['截图审阅', '第 40 轮'], ['转录渲染', '第 260 轮']]) {
-      await page.key('k', 'KeyK', 4);
-      await page.sleep(300);
+      const id = await sessionByTitle(page, title);
+      if (!id) throw new Error(`missing session: ${title}`);
+      const path = JSON.stringify('/c/' + id);
+      if (await page.evaluate(`location.pathname === ${path}`)) {
+        console.log(`    already on ${title}, skipping this navigation`);
+        continue;
+      }
+      await page.key('k', 'KeyK', await searchModifier(page));
+      await page.waitFor("document.activeElement?.getAttribute('aria-controls') === 'session-search-results'");
       await page.type(title, 0);
-      await page.sleep(300);
+      await page.waitFor(`document.querySelector('#session-search-results [role=option]')?.textContent.includes(${JSON.stringify(title)})`);
       await measure(page, `open「${title}」in app`, async () => {
         await page.key('Enter');
-        await page.waitFor(`document.querySelector('main')?.innerText.includes('${last}')`, 30_000);
+        await page.waitFor(`location.pathname === ${path} && [...document.querySelectorAll('main [data-row-key]')].some(row => row.textContent.includes('${last}：'))`, 30_000);
       }, { ...opts, settle: 1500 });
     }
   },
@@ -620,8 +631,7 @@ const SCENARIOS = {
   async palette(page, opts) {
     await page.goto('/');
     await page.sleep(1500);
-    const apple = await page.evaluate('/Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)');
-    const mod = apple ? 4 : 2;
+    const mod = await searchModifier(page);
     const verifyInput = async (list, value) => {
       if (!opts.check) return;
       await page.waitFor(`document.activeElement?.getAttribute('aria-controls') === ${JSON.stringify(list)} && document.activeElement.value === ${JSON.stringify(value)}`);
@@ -671,7 +681,10 @@ const SCENARIOS = {
     await page.sleep(2000);
     await measure(page, 'session receiving 16 turns', () => streamForMeasurement(page, live, 16, opts.check), { ...opts, settle: 2500 });
   },
-  async streamingLong(page, opts) {
+  async streamingComposer(page, opts) {
+    return SCENARIOS.streamingLong(page, opts, true);
+  },
+  async streamingLong(page, opts, typing = false) {
     // A long session receiving turns: tops the 「进行中」 transcript up to --turns, then streams --stream more.
     const dir = resolve(flag('dir', '/tmp/riffet-web-perf'));
     const manifest = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'));
@@ -683,6 +696,24 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '进行中');
     await page.goto(`/c/${id}`);
     await page.sleep(6000);
+    if (typing) {
+      await page.click('main textarea');
+      await page.sleep(300);
+      await measure(page, `type at ${have()} turns`, async () => {
+        const input = "document.querySelector('main textarea')";
+        const before = await page.evaluate(`${input}.value.length`);
+        const rows = "Array.from(document.querySelectorAll('main [data-row-key]'), row => row.dataset.rowKey)";
+        const keys = await page.evaluate(rows);
+        await page.type(typingSample[0], 0);
+        const [, changed] = await Promise.all([
+          streamForMeasurement(page, live, streamed, true),
+          page.type(typingSample.slice(1), 25).then(() => page.evaluate(`
+            ${rows}.some(key => !${JSON.stringify(keys)}.includes(key)) && ${input}.value.length === ${before + typingSample.length}`)),
+        ]);
+        if (!keys.length || !changed) throw new Error('no visible stream update during typing or incomplete input');
+      }, opts);
+      return;
+    }
     await measure(page, `${have()} turns receiving ${streamed}`, () => streamForMeasurement(page, live, streamed, opts.check), { ...opts, settle: 2500 });
   },
   async offline(page, opts) {
@@ -825,19 +856,23 @@ function observeIdle(page, label, opts) {
 async function withJumps(page, label, action, opts) {
   await page.evaluate(`(() => {
     const el = document.querySelector('[data-perf-transcript]');
-    const top = el.getBoundingClientRect().top;
+    const { top, bottom } = el.getBoundingClientRect();
+    // Compare the same visible row in px/ms so a missed frame alone is not a jump.
     const track = window.__jumps = { last: null, pace: [], sizes: [], on: true };
-    const loop = () => {
+    const loop = now => {
       if (!track.on) return;
       const rows = new Map([...el.querySelectorAll('[data-row-key]')].map(r => [r.dataset.rowKey, r.getBoundingClientRect().top]));
-      const key = track.last && [...rows.keys()].find(k => track.last.has(k) && rows.get(k) > top + 80);
-      if (key) {
+      const visible = y => y > top && y < bottom;
+      const dt = now - track.time;
+      const key = track.last && [...rows.keys()].find(k => visible(track.last.get(k)) && visible(rows.get(k)) && rows.get(k) > top + 80);
+      if (key && dt > 0) {
         const moved = rows.get(key) - track.last.get(key);
         const sorted = [...track.pace].sort((a, b) => a - b);
-        const pace = sorted[sorted.length >> 1];
+        const pace = sorted[sorted.length >> 1] * dt;
         if (track.pace.length >= 3 && Math.abs(moved - pace) > Math.max(32, Math.abs(pace))) track.sizes.push(Math.round(moved - pace));
-        track.pace.push(moved); if (track.pace.length > 5) track.pace.shift();
+        track.pace.push(moved / dt); if (track.pace.length > 5) track.pace.shift();
       }
+      track.time = now;
       track.last = rows;
       requestAnimationFrame(loop);
     };
@@ -918,13 +953,15 @@ if (command === 'build' || command === 'preview') {
 } else if (command === 'run') {
   const opts = { profile: !!flag('profile', false), alloc: !!flag('alloc', false), trace: !!flag('trace', false) };
   const check = argv.includes('--check');
-  if (check && names.some(name => !CHECK_METRICS.has(name))) throw new Error('--check supports only streaming, streamingLong, composer, and palette');
+  if (check && names.some(name => !CHECK_METRICS.has(name))) throw new Error(`--check supports only ${[...CHECK_METRICS.keys()].join(', ')}`);
   const page = await browser({ cdp: flag('cdp', 'http://127.0.0.1:9577'), url: flag('url', 'http://127.0.0.1:5273'), mobile: !!flag('mobile', false), cpu: flag('cpu', 1) });
   try {
-    await page.goto('/');
-    await page.sleep(1000);
     // Terminal activity needs an external producer. A run of the built-in scenarios has none.
     const selected = names.length ? names : check ? [...CHECK_METRICS.keys()] : Object.keys(SCENARIOS).filter(name => name !== 'terminalActivity');
+    if (selected[0] !== 'startup') {
+      await page.goto('/');
+      await page.sleep(1000);
+    }
     for (const name of selected) {
       try {
         if (!Object.hasOwn(SCENARIOS, name)) throw new Error('unknown scenario');
