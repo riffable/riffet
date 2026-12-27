@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '@lingui/core/macro';
-import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
+import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, RunMetrics, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
 import { api, listNativeSendRequests, removeNativeSendRequest } from '@/lib/api';
 import { createStore, useStore } from '@/lib/store';
 import { confirmSessionGone } from '@/lib/session-deletion';
@@ -14,7 +14,7 @@ import type { TimelineItem } from './model';
 import type { Turn } from './TurnRail';
 import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCopies, snapshotWithLocalOutbox } from './nativeOutbox';
 import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
-import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, recordRunMetrics, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
+import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
 import { createWarmSessionView, dropWarmSessionView, getWarmSessionView, resetWarmSessionView, writeLaneToolSummaries, writeToolSummaries } from './sessionViewCache';
 import { useStable } from './stable';
 import type { SubagentBrief } from './subagents';
@@ -227,6 +227,8 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     engine.current = sync;
     let previousPhase: NativeStatus['phase'] | undefined;
     const completions = new TurnCompletionNotifications();
+    // Keep only the last aggregate per run until the already scheduled row publish.
+    const pendingMetrics = new Map<string, RunMetrics>();
     if (warm) {
       const current = sync.store.get();
       if (current.session) nativeThread.current.current = current.session.nativeSessionId;
@@ -255,7 +257,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         timelineVersion: previous.timelineVersion + 1,
         resetVersion: previous.resetVersion + 1,
       }));
-      absorbRunMetrics(store, seededRuns);
+      absorbRunMetrics(store, seededRuns, pendingMetrics);
       previousPhase = status.phase;
       completions.hello(nativeThread.current.current, current.outline.turns, Date.now());
     } else {
@@ -351,7 +353,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       if (echoed) tracking.initialRun = echoed;
       const next = snapshotWithLocalOutbox(session, list, tracking.initialRun, tracking.inFlightCommandId);
       store.set({ runs: next });
-      absorbRunMetrics(store, next);
+      absorbRunMetrics(store, next, pendingMetrics);
     };
     const control = (frame: ControlFrame) => {
       if (tracking.sessionId !== session.id) return;
@@ -395,30 +397,30 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
           if (run.commandId && listNativeSendRequests(session.id).some((entry) => entry.body.commandId === run.commandId)) removeNativeSendRequest(session.id, run.commandId);
           if (run.commandId === tracking.initialRun?.commandId) tracking.initialRun = run;
           updateRuns(store, tracking, (current) => mergeRun(current, run));
-          absorbRunMetrics(store, [run]);
+          absorbRunMetrics(store, [run], pendingMetrics);
           break;
         }
         case 'context': store.set({ context: frame.context }); break;
         case 'metrics': {
           // A turn typed in the CLI has no Run; its receipt names it, as `transcriptTurns` looks it up.
           const runId = frame.runId ?? (frame.nativeMessageId ? `native:${frame.nativeMessageId}` : undefined);
-          if (runId && frame.run) recordRunMetrics(store, runId, frame.run);
+          if (runId && frame.run) pendingMetrics.set(runId, frame.run);
           break;
         }
         case 'session': latest.current.onSessionChanged(frame.session); break;
       }
       // The engine has already dropped a control frame whose revision went backwards. Read that, not the frame.
+      // The store subscription has scheduled the outline, outputs and rows for the
+      // same paint. Publishing them separately makes the transcript render for each one.
       // When visible and a turn/handoff state change arrives alongside already-landed rows, flush
       // them in the same commit instead of tearing across frames; keep high-frequency frames coalesced.
       const phaseChanged = frame.type === 'status' && store.get().status.phase !== priorPhase;
       const syncFlush = document.visibilityState === 'visible'
-        && (frame.type === 'hello' || frame.type === 'runs' || frame.type === 'run' || frame.type === 'control' || frame.type === 'outline' || phaseChanged);
+        && (frame.type === 'hello' || frame.type === 'runs' || frame.type === 'run' || frame.type === 'control' || phaseChanged);
       if (syncFlush && sync.rows() !== view.get().rows) publish.flush();
       else if (frame.type === 'hello') view.set({ control: sync.store.get().control, outline: sync.store.get().outline, outputs: sync.store.get().outputs, linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot });
       else if (frame.type === 'toolSummaries') view.set({ linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot });
       else if (frame.type === 'control') view.set({ control: sync.store.get().control });
-      else if (frame.type === 'outline') view.set({ outline: sync.store.get().outline });
-      else if (frame.type === 'outputs') view.set({ outputs: sync.store.get().outputs });
     };
     const stopControl = sync.subscribeControl(control);
     const stopUpserts = sync.subscribeUpserts((rows) => {
@@ -435,6 +437,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     });
 
     const publish = coalesced(() => {
+      if (pendingMetrics.size) absorbRunMetrics(store, [], pendingMetrics);
       const current = sync.store.get();
       const connected = current.connection === 'open';
       tracking.transcriptKnown = current.loaded;

@@ -1,8 +1,9 @@
-import { memo, useEffect, useImperativeHandle, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconBookmarkFilled } from '@/components/icons';
 import { formatTime } from '@/lib/i18n/format';
 import { cn, formatDateTime } from '@/lib/utils';
+import { useListWindow } from '@/lib/use-list-window';
 import { Tip } from '@/components/ui/tooltip';
 import { TRANSCRIPT_ATTR } from './readingAnchor';
 import { useViewPrefs } from './viewPrefs';
@@ -186,7 +187,7 @@ function turnTop(scroller: HTMLElement, column: HTMLElement | null, key: string)
 }
 
 export interface TurnNavigation {
-  jump(key: string, unavailable: () => void): void;
+  jump(key: string, unavailable?: () => void): void;
 }
 
 interface TurnTracking {
@@ -486,16 +487,26 @@ export const TurnRail = memo(function TurnRail({ className, marked, ...tracking 
 export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tracking }: TurnTracking & { topicOnly?: boolean }) {
   const { t } = useLingui();
   const { turns } = tracking;
-  const { active, jump } = useActiveTurn(tracking);
-  const listRef = useRef<HTMLOListElement>(null);
+  const { active } = useActiveTurn(tracking);
+  const scroller = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const kindOf = useCallback((index: number) => index > 0 && turns[index]?.startsTopic ? 'topic' : 'turn', [turns, tracking.turnsVersion]);
+  const { from, to, measure, padTop, padBottom, windowed, measured, reveal } = useListWindow({
+    count: turns.length, scroller, list, kindOf, estimate: outlineHeight,
+  });
 
+  // New text can recreate the outline while the reader is browsing older entries.
+  // Follow a new selection or the first real measurement, not a new reveal closure.
+  const showTurn = useEffectEvent(reveal);
   useEffect(() => {
-    const list = listRef.current;
-    const item = active >= 0 ? list?.children[active] as HTMLElement | undefined : undefined;
-    if (!list || !item) return;
-    const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    if (top < 0 || top + item.offsetHeight > list.clientHeight) list.scrollTop += top - list.clientHeight / 3;
-  }, [active]);
+    if (active < 0) return;
+    if (windowed) return showTurn(active);
+    const scroll = scroller.current;
+    const item = list.current?.children[active] as HTMLElement | undefined;
+    if (!scroll || !item) return;
+    const top = item.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    if (top < 0 || top + item.offsetHeight > scroll.clientHeight) scroll.scrollTop += top - scroll.clientHeight / 3;
+  }, [active, windowed, measured]);
 
   // The side column is there from the session's first message, so the outline is too.
   if (!turns.length) return null;
@@ -503,36 +514,49 @@ export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tra
   return (
     <nav aria-label={title}>
       <h2 className="mb-1.5 flex items-center px-2 text-2xs font-medium text-fg-4">{title}<span className="ml-auto tabular-nums">{turns.length}</span></h2>
-      <ol ref={listRef} className="max-h-[min(45vh,400px)] overflow-y-auto overscroll-contain scrollbar-none">
-        {turns.map((turn, index) => {
-          const topicTime = index > 0 && turn.startsTopic ? promptTime(turn.topicStartedAt) : undefined;
-          return (
-            <li key={turn.key}>
-              {index > 0 && turn.startsTopic && (
-                <div role="separator" aria-label={t`新话题`} className="my-1.5 flex items-center gap-2 px-2 select-none">
-                  <span aria-hidden className="h-px flex-1 bg-line" />
-                  {topicTime && <time dateTime={turn.topicStartedAt} className="shrink-0 text-2xs tabular-nums text-fg-4">{topicTime}</time>}
-                  {topicTime && <span aria-hidden className="h-px flex-1 bg-line" />}
-                </div>
-              )}
-              <Tip label={turn.text}>
-                <button
-                  type="button"
-                  aria-current={index === active ? 'true' : undefined}
-                  onClick={() => jump(turn.key)}
-                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-control px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
-                >
-                  {/* The number is the turn list's left content, so it sits on the column's left edge —
-                      the same edge as a todo's glyph and an output's file name. Right-aligning it inside
-                      the 16px column pushed its glyph ~10px right of everything else in the aside. */}
-                  <span className={cn('w-4 shrink-0 text-left text-2xs tabular-nums', index === active ? 'text-accent' : 'text-fg-4')}>{turn.number ?? index + 1}</span>
-                  <span className="min-w-0 flex-1 truncate">{turn.text}</span>
-                </button>
-              </Tip>
-            </li>
-          );
-        })}
-      </ol>
+      <div ref={scroller} className="max-h-[min(45vh,400px)] overflow-y-auto overscroll-contain scrollbar-none">
+        <ol ref={list} style={{ paddingTop: padTop, paddingBottom: padBottom }}>
+          {turns.slice(from, to).map((turn, offset) => {
+            const index = from + offset;
+            const topicTime = index > 0 && turn.startsTopic ? promptTime(turn.topicStartedAt) : undefined;
+            return (
+              <li key={turn.key} ref={windowed ? measure(index) : undefined} aria-posinset={index + 1} aria-setsize={turns.length} className="flow-root">
+                {index > 0 && turn.startsTopic && (
+                  <div role="separator" aria-label={t`新话题`} className="my-1.5 flex items-center gap-2 px-2 select-none">
+                    <span aria-hidden className="h-px flex-1 bg-line" />
+                    {topicTime && <time dateTime={turn.topicStartedAt} className="shrink-0 text-2xs tabular-nums text-fg-4">{topicTime}</time>}
+                    {topicTime && <span aria-hidden className="h-px flex-1 bg-line" />}
+                  </div>
+                )}
+                <OutlineButton reading={tracking.reading} rowKey={turn.key} text={turn.text} number={turn.number ?? index + 1} selected={index === active} />
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </nav>
+  );
+});
+
+const outlineHeight = (kind: string) => kind === 'topic' ? 56 : 28;
+
+const OutlineButton = memo(function OutlineButton({ reading, rowKey, text, number, selected }: {
+  reading: TurnTracking['reading']; rowKey: string; text: string; number: number; selected: boolean;
+}) {
+  return (
+    <Tip label={text}>
+      <button
+        type="button"
+        aria-current={selected ? 'true' : undefined}
+        onClick={() => reading.current?.jump(rowKey)}
+        className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-control px-2 py-1 text-left text-sm transition-colors hover:bg-hover', selected ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
+      >
+        {/* The number is the turn list's left content, so it sits on the column's left edge —
+            the same edge as a todo's glyph and an output's file name. Right-aligning it inside
+            the 16px column pushed its glyph ~10px right of everything else in the aside. */}
+        <span className={cn('w-4 shrink-0 text-left text-2xs tabular-nums', selected ? 'text-accent' : 'text-fg-4')}>{number}</span>
+        <span className="min-w-0 flex-1 truncate">{text}</span>
+      </button>
+    </Tip>
   );
 });

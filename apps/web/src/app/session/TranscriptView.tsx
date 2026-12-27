@@ -287,7 +287,9 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
    */
   const ensureWindow = (sync: boolean) => {
     const scroller = scrollRef.current;
-    if (windowed.current && !scroll.following.current && rowObserver.syncMounted() && layoutCache.current) {
+    // Native scroll reuses the measured heights. Layout changes still need an immediate
+    // read in the commit, before ResizeObserver can report the new size.
+    if (!sync && windowed.current && !scroll.following.current && rowObserver.syncMounted() && layoutCache.current) {
       layoutCache.current.dirty = true;
     }
     const layout = windowed.current && !scroll.following.current ? layoutFor() : undefined;

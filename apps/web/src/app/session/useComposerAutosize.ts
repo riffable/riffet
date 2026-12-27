@@ -27,6 +27,20 @@ interface ComposerAutosizeOptions {
   enabled: boolean;
 }
 
+/** Each newline finishes at least one line, even before wrapping. Ignore the final line
+ * and round down so the mirror still decides every borderline case. */
+function exceedsHeight(text: string, line: number, maximum: number): boolean {
+  const step = Math.floor(line);
+  if (!(step > 0)) return false;
+  let start = 0;
+  for (let height = 0; height <= maximum; height += step) {
+    const end = text.indexOf('\n', start);
+    if (end < 0) return false;
+    start = end + 1;
+  }
+  return true;
+}
+
 /** Measure outside the layout so replacing or deleting text never collapses the live composer. */
 export function useComposerAutosize(options: ComposerAutosizeOptions): void {
   const optionsRef = useRef(options);
@@ -55,7 +69,7 @@ export function useComposerAutosize(options: ComposerAutosizeOptions): void {
     const reducedMotion = ownerWindow.matchMedia('(prefers-reduced-motion: reduce)');
     // The mirror's copy of the textarea's styles, taken again only when they may have changed
     // (width, text scale, theme, fonts, mode): a keystroke changes the text, not the styles.
-    let copied: { padding: number; borders: number; borderBox: boolean; line: number } | undefined;
+    let copied: { padding: number; borders: number; borderBox: boolean; line: number; preservesBreaks: boolean } | undefined;
 
     // Set by the textarea's own `input`: the next text change is the reader's, not the app's.
     let typed = false;
@@ -73,8 +87,9 @@ export function useComposerAutosize(options: ComposerAutosizeOptions): void {
         if (element.style.overflowY !== 'auto') element.style.overflowY = 'auto';
         return;
       }
-      if (!element.isConnected || element.getClientRects().length === 0) return;
+      if (!element.isConnected) return;
       if (!copied) {
+        if (element.getClientRects().length === 0) return;
         const computed = ownerWindow.getComputedStyle(element);
         if (!(parseFloat(computed.width) > 0)) return;
         for (const property of measurementProperties) {
@@ -84,20 +99,27 @@ export function useComposerAutosize(options: ComposerAutosizeOptions): void {
           padding: parseFloat(computed.paddingTop) + parseFloat(computed.paddingBottom),
           borders: parseFloat(computed.borderTopWidth) + parseFloat(computed.borderBottomWidth),
           borderBox: computed.boxSizing === 'border-box',
-          line: parseFloat(computed.lineHeight) || 24,
+          line: parseFloat(computed.lineHeight),
+          preservesBreaks: computed.whiteSpace === 'pre-wrap' || computed.whiteSpace === 'pre' || computed.whiteSpace === 'break-spaces',
         };
       }
-      mirror.wrap = element.wrap;
-      mirror.value = text || element.placeholder || 'x';
-      // Some fonts report a smaller last line when it is empty (also used by MUI Autosize).
-      if (mirror.value.endsWith('\n')) mirror.value += ' ';
-
-      const measured = mirror.scrollHeight + (copied.borderBox ? copied.borders : -copied.padding);
-      if (!(measured > 0)) return;
       const lower = Math.max(0, minimum);
       const upper = Math.max(lower, maximum);
-      const height = `${Math.max(lower, Math.min(measured, upper))}px`;
-      const overflow = measured > upper ? 'auto' : 'hidden';
+      // A long paste can fill the composer regardless of width. Avoid laying it out a
+      // second time in the mirror, including when the new scrollbar changes the width.
+      let size = upper;
+      let overflow = 'auto';
+      if (!copied.preservesBreaks || !exceedsHeight(text, copied.line, upper)) {
+        const value = text || element.placeholder || 'x';
+        mirror.wrap = element.wrap;
+        // Some fonts report a smaller last line when it is empty.
+        mirror.value = value.endsWith('\n') || value.endsWith('\r') ? value + ' ' : value;
+        const measured = mirror.scrollHeight + (copied.borderBox ? copied.borders : -copied.padding);
+        if (!(measured > 0)) return;
+        size = Math.max(lower, Math.min(measured, upper));
+        if (measured <= upper) overflow = 'hidden';
+      }
+      const height = `${size}px`;
       // Only final dimensions reach the live node; focus, selection and IME stay untouched.
       if (element.style.height !== height) {
         const previous = parseFloat(element.style.height);
@@ -106,7 +128,7 @@ export function useComposerAutosize(options: ComposerAutosizeOptions): void {
         // slides. Text the app put there (a draft sent and cleared, a queued message handed back)
         // slides at any size, in step with the dock above that changes with it.
         const step = parseFloat(height) - previous;
-        const line = copied.line;
+        const line = copied.line || 24;
         const slides = textChanged && !byReader ? step !== 0 : Math.abs(step) > line * 1.5;
         if (slides && Number.isFinite(previous) && !reducedMotion.matches) {
           cancelAnimations(element, RESIZE_ID);

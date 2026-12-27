@@ -107,28 +107,20 @@ const sameMetrics = (a: RunMetrics, b: RunMetrics) => a.outputTokens === b.outpu
  * its run, so this is the only path that keeps a finished turn's number on screen after the
  * browser has thrown the live stream away.
  */
-export function absorbRunMetrics(store: NativeSessionStore, snapshot: Run[]): void {
-  store.set((state) => {
-    let next: Map<string, RunMetrics> | undefined;
-    for (const run of snapshot) {
-      const stored = run.native?.metrics;
-      if (!stored) continue;
-      const existing = state.metricsByRun.get(run.id);
-      if (existing && sameMetrics(existing, stored)) continue;
-      next ??= new Map(state.metricsByRun);
-      next.set(run.id, stored);
-    }
-    return next ? { metricsByRun: next } : state;
-  });
-}
-
-/** A live `metrics` frame for one run. */
-export function recordRunMetrics(store: NativeSessionStore, runId: string, aggregate: RunMetrics): void {
-  store.set((state) => {
-    const existing = state.metricsByRun.get(runId);
-    if (existing && sameMetrics(existing, aggregate)) return state;
-    const next = new Map(state.metricsByRun);
-    next.set(runId, aggregate);
-    return { metricsByRun: next };
-  });
+export function absorbRunMetrics(store: NativeSessionStore, snapshot: Run[], pending: Map<string, RunMetrics>): void {
+  // A later settled snapshot supersedes earlier live values for that run only.
+  for (const run of snapshot) {
+    if (run.native?.metrics) pending.set(run.id, run.native.metrics);
+  }
+  if (!pending.size) return;
+  const current = store.get().metricsByRun;
+  let next: Map<string, RunMetrics> | undefined;
+  for (const [id, metrics] of pending) {
+    const existing = current.get(id);
+    if (existing && sameMetrics(existing, metrics)) continue;
+    next ??= new Map(current);
+    next.set(id, metrics);
+  }
+  pending.clear();
+  if (next) store.set({ metricsByRun: next });
 }
