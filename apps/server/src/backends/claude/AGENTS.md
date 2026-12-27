@@ -7,7 +7,7 @@ verify:
 
 ## 职责
 
-Claude Code TUI 驱动。Journal 管转写与回合，Hook 管实时请求，画面管按键、忙闲与后台。
+Claude Code。Journal 管转写，Hook 管请求，画面管按键、忙闲与后台。
 
 ## 入口
 
@@ -56,7 +56,7 @@ Claude Code TUI 驱动。Journal 管转写与回合，Hook 管实时请求，画
 ## 排障
 
 - 粘贴未提交查 `[claude-surface]` 的 `op: enter`，正文与附件查模型请求或转写。
-- 菜单缺 CLI 查 `launch.ts#claudeAvailability`；hook 无反应查 `riffet logs --scope claude` 的 descriptor/bridge 错误。
+- 菜单缺 CLI 查 `launch.ts#claudeAvailability`。Hook 查 `riffet logs --scope claude`。关闭桥先等启动，再停心跳。
 - 卡忙先查 Journal 与 `[claude-surface]`（未知 8 s 采样）。`screen-watch.ts#convergeMainTurn` 见稳定空闲（10 s/3 帧、无标记空框 30 s/5 帧、Esc 后无输出 3 s/3 帧）经 `stops.ts#endJournalTurn` 补 `interrupted`。
 - 排队发不出时查 `sends.ts#ClaudeSends`、`composer.ts#submitPaste`，切配置查 `runtime.ts#relaunchControl`。
 - 发送长等确认：查 `lane-read.ts#flush` → `sends.ts#settleReceipt`（`absorbed_mid_turn`）、`runtime transcript read failed` 与 `sends.ts#claimingSend`；回合后转圈 1 分钟变未确认查 `meta.turn_ended`。

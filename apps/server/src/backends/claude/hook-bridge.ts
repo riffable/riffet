@@ -236,6 +236,8 @@ export class ClaudeHookBridge {
 
   async close(): Promise<void> {
     this.closed = true;
+    // Opening installs the heartbeat after the descriptor write. Drain startup before clearing it.
+    await this.starting?.catch(() => undefined);
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = undefined;
     this.routes.clear();

@@ -319,6 +319,20 @@ describe('sync v3 stream', () => {
     expect(current.frames.filter(frame => ['rows', 'snapshot', 'reset'].includes(frame.event))).toEqual([]);
   });
 
+  it('does not retain a closed server when the last stream releases its transcript late', async () => {
+    const dir = await stateDir();
+    const app = await boot(dir, new NativeTranscript());
+    const id = newSession(app, dir);
+    const release = app.ingest.follow(id);
+    await app.ingest.read(id);
+    await app.close();
+    vi.useFakeTimers();
+    try {
+      release();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('resumes across a restart with only the delta, the lane seq unchanged', async () => {
     const dir = await stateDir();
     const native = new NativeTranscript();

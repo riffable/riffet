@@ -77,6 +77,10 @@ describe('Claude hook bridge for a conversation with no runtime', () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'claude-bridge-'));
     const bridge = new ClaudeHookBridge({ stateDir });
     try {
+      const starting = bridge.start();
+      await Promise.all([starting, bridge.close()]);
+      expect(bridge['heartbeat']).toBeUndefined();
+      expect(existsSync(bridge.descriptorPath!)).toBe(false);
       await bridge.start();
       expect(existsSync(bridge.descriptorPath!)).toBe(true);
       await bridge.close();
