@@ -279,13 +279,45 @@ pub unsafe extern "C" fn riffet_prose_wasm_stream_delta(
     catch_unwind(|| {
         let text = slice_str(ptr, len);
         let (prefix, doc) = stream::stream_frame(handle as u64, &text, is_streaming != 0, true);
-        let mut bytes = wire::encode_document(&doc);
-        bytes.extend_from_slice(&(prefix.blocks as u32).to_le_bytes());
-        bytes.extend_from_slice(&(prefix.headings as u32).to_le_bytes());
-        bytes.extend_from_slice(&prefix.visible_u16.to_le_bytes());
-        store_wasm_buf(bytes)
+        store_wasm_delta(prefix, &doc)
     })
     .unwrap_or_else(|_| {
+        clear_wasm_buf();
+        0
+    })
+}
+
+fn store_wasm_delta(prefix: stream::PublishedPrefix, doc: &ir::ProseDocument) -> usize {
+    let mut bytes = wire::encode_document(doc);
+    bytes.extend_from_slice(&(prefix.blocks as u32).to_le_bytes());
+    bytes.extend_from_slice(&(prefix.headings as u32).to_le_bytes());
+    bytes.extend_from_slice(&prefix.visible_u16.to_le_bytes());
+    store_wasm_buf(bytes)
+}
+
+/// base_bytes == 0: full input and output. Otherwise append to that UTF-8
+/// length and return a stream delta. Zero result means the base is unavailable.
+#[no_mangle]
+pub unsafe extern "C" fn riffet_prose_wasm_stream_patch(
+    handle: u32,
+    ptr: *const u8,
+    len: usize,
+    is_streaming: u32,
+    base_bytes: usize,
+) -> usize {
+    catch_unwind(|| {
+        let text = slice_str(ptr, len);
+        let (prefix, doc) =
+            stream::stream_patch(handle as u64, &text, base_bytes, is_streaming != 0)?;
+        Some(if base_bytes == 0 {
+            store_wasm_buf(wire::encode_document(&doc))
+        } else {
+            store_wasm_delta(prefix, &doc)
+        })
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_else(|| {
         clear_wasm_buf();
         0
     })

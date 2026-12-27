@@ -55,11 +55,13 @@ Riffet 四端（Web、macOS、iOS、Android）坚持「KMP 共享业务逻辑 + 
 - **离线矢量数学（`src/math_layout.rs`）**：纯 Rust 零外部依赖 LaTeX → 矢量 `MathScene`（`em` 坐标、`ascent`/`descent` 基线、`glyphs`/`rules`/`paths`），覆盖 334 项数学符号、26 种重音装饰、分数/二项式、高次根号、大型算子上下限、伸缩定界符与常见矩阵/`cases`/`aligned` 环境；遇到未知宏或冷门环境（如 `\tikz`）时置 `supported = false`，由原生端优雅回退至 Tier-2 `/math` 路由。
 
 ### 3.4 增量流式会话（`src/stream.rs`）
-新文本沿用已定稿的源码前缀且没有全局引用或脚注定义时，`StreamDoc` 只重解析尾部。输入仍传全文，Rust 要核对前缀。返回完整文档时也会复制和编码定稿块。句柄池最多保留 64 个会话。
+当已定稿的源码前缀保持不变，且没有全局引用或脚注定义时，`StreamDoc` 只重解析尾部。原生端传入完整源码，Rust 只留定稿部分。Web 增量输入沿用同一缓冲区，另保留未定稿的尾部。句柄池最多保留 64 个会话。
 
-Web 的 `createProseStreamWasm` 持有句柄和上次成功解码的文档，释放时一起清除。首帧、解码失败后的下一帧和旧版 WASM 使用完整导出。新 WASM 复用原解析流程，省略同一句柄上一帧已返回的定稿块、标题和可见正文。刚定稿的块会更新标记和摘要，仍传一次。
+Web 的 `createProseStreamWasm` 按上次成功解码的原文判断是否只追加了内容。若是，只编码和发送新增部分。首帧、原文改写、末尾有未配对的高代理项、解码失败后都重新传全文。结束、销毁或淘汰时释放对应源码。
 
-`riffet_prose_wasm_stream_delta` 返回 RPRS v1 后缀及末尾三个小端 u32，依次为省略的块数、标题数和正文 UTF-16 长度。后缀沿用全局坐标，`settled_prefix_blocks` 计入省略的块。遇到前缀改写或新增全局定义时发完整内容，末尾三个数均为零。其他端继续使用完整 RPRS v1。
+`riffet_prose_wasm_stream_patch` 的最后一个参数为原文 UTF-8 字节数。传零时输入和输出都是全文。追加时 Rust 核对字节数，返回与 `riffet_prose_wasm_stream_delta` 相同的增量格式。若句柄已被淘汰，Web 重新申请并发送全文。旧版 WASM 或超过 `PROSE_BUDGET.maxInputBytes` 时沿用原有全文输入。
+
+增量格式为 RPRS v1 后缀加三个小端 u32，依次为省略的定稿块数、标题数和正文 UTF-16 长度。后缀沿用全局坐标，`settled_prefix_blocks` 计入省略的块。刚定稿的块会更新标记和摘要，仍传一次。遇到新增全局定义时发完整内容，末尾三个数均为零。
 
 ---
 
@@ -94,11 +96,18 @@ Web 的 `createProseStreamWasm` 持有句柄和上次成功解码的文档，释
 | 5,000 组确定性随机模糊测试 | **0 panic**（111.5 ms） | 覆盖全部语法与流式边界 |
 | Android R8 Benchmark 真机冷启动（Android 16 `arm64-v8a`） | **194 / 172 / 199 ms**（中位数 **194 ms**） | 低于 400 ms 预算，真机确认 `prose.native loaded` |
 
-### Web 流式返回量
+### Web 流式输入和返回量
 
-运行 `pnpm build:prose --wasm-only` 后执行 `node --import tsx crates/riffet-prose/examples/bench_stream.mjs`。两份句柄逐帧比较完整文档与增量重组结果，覆盖重复标题、中文、表情、代码块、全局引用、前缀改写和最终帧。
+运行 `pnpm build:prose --wasm-only` 后执行 `node --import tsx crates/riffet-prose/examples/bench_stream.mjs`。三个独立句柄逐帧比较完整文档、仅增量输出和双向增量的结果，覆盖重复标题、中文、表情、代码块、全局引用、前缀改写和最终帧。
 
-每个前缀段落 62 个 ASCII 字符加两个换行。定稿块已返回一次后，在 `here` 后再追加 64 字节。前缀为 32、128、512、2,048 段时，完整导出依次返回 4,840、18,376、72,520、289,096 字节。增量导出均为 279 字节（含末尾 12 字节）。这是 WASM 返回量，未测绘制耗时。Web 仍需拼接数组和正文。
+每个前缀段落含 62 个 ASCII 字符和两个换行。定稿块已返回一次后，在 `here` 后追加 64 字节。下表是这次更新穿过 WASM 边界的字节数。Web 仍需比较原文、拼接数组和正文，表中未计这些操作和绘制的耗时。
+
+| 前缀段数 | 全量输入 | 增量输入 | 全量输出 | 增量输出（含末尾 12 字节） |
+|---:|---:|---:|---:|---:|
+| 32 | 2,116 | 64 | 4,840 | 279 |
+| 128 | 8,260 | 64 | 18,376 | 279 |
+| 512 | 32,836 | 64 | 72,520 | 279 |
+| 2,048 | 131,140 | 64 | 289,096 | 279 |
 
 ---
 
@@ -110,7 +119,7 @@ Web 的 `createProseStreamWasm` 持有句柄和上次成功解码的文档，释
   - `scripts/build-info.mjs --build` 在 `vite build` 之前执行 `build-prose.mjs --from-build`，保证 Web 与 share 构建拿到最新 `.wasm`；`apps/server/src/static-assets.ts` 与 `shares/package.ts` 已放行 `.wasm` MIME、压缩与 `'wasm-unsafe-eval'` CSP。
   - `riffet doctor` 在 `Runtime` 分区执行 `runtimeProseCheck()` 检查 `.node` 加载、源码陈旧度与 `buildHash` 一致性。
 - **跨端对拍验证**：
-  - Rust 单测：`cargo test --manifest-path crates/riffet-prose/Cargo.toml`（49/49）
+  - Rust 单测：`cargo test --manifest-path crates/riffet-prose/Cargo.toml`（62/62）
   - Node-API 与 WASM 逐字节对拍：`pnpm vitest run apps/server/src/prose/index.test.ts`
   - Web 会话与样式/无障碍/i18n 门禁：`pnpm vitest run apps/web/src/app/session/`、`pnpm i18n:check`
   - Android / JVM 真实 JNI 对拍与无头 Compose 渲染：`./gradlew :shared:jvmTest --tests "riffet.prose.ProseJniParityTest"`、`:androidApp:compileDebugKotlin` 与真机 Debug/Benchmark APK 实测
