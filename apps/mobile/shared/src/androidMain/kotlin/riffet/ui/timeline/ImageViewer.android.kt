@@ -14,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -63,7 +65,9 @@ internal actual fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> 
     val loader = rememberRiffetImageLoader()
     val imageScope = LocalImageScope.current
     val preview = remember { image.bitmap?.let(::BitmapPainter) ?: image.preview?.asPainter(context) }
-    val zoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = IMAGE_VIEWER_MAX_SCALE))
+    // SubSamplingImage applies the transform itself. Switching auto-apply in its DisposableEffect
+    // would transform the first tiled frame twice and replace the gesture target mid-pinch.
+    val zoom = rememberZoomableState(zoomSpec = ZoomSpec(maxZoomFactor = IMAGE_VIEWER_MAX_SCALE), autoApplyTransformations = false)
     var actions by remember { mutableStateOf(image.showActions) }
     var attempt by remember { mutableIntStateOf(if (image.url != null && (preview == null || image.url.startsWith("data:"))) 1 else 0) }
     var original by remember { mutableStateOf<OriginalImage?>(null) }
@@ -140,41 +144,64 @@ internal actual fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> 
                 else state.zoomBy(IMAGE_VIEWER_DOUBLE_TAP_SCALE, tap)
             },
         )
-        val tiles = ready?.tiles
-        if (tiles != null) {
-            // The preview and original have different pixel coordinates. Preserve the visible
-            // rectangle in viewport coordinates when the region decoder reports its dimensions.
-            val position = remember(tiles) {
-                Snapshot.withoutReadObservation {
-                    with(zoom.coordinateSystem) {
-                        zoom.contentTransformation.scaleMetadata.userZoom to contentBounds(false).rectIn(CoordinateSpace.Viewport).center
-                    }
-                }
-            }
-            val state = rememberSubSamplingImageState(tiles, zoom, errorReporter = remember(tiles) {
-                object : SubSamplingImageErrorReporter {
-                    override fun onImageLoadingFailed(e: java.io.IOException, imageSource: SubSamplingImageSource) {
-                        if (original !== ready) return
-                        original = null
-                        save = false
-                    }
-                }
-            })
-            LaunchedEffect(state) {
-                if (position.first <= 1f) return@LaunchedEffect
-                snapshotFlow { state.imageSize }.first { it != null }
-                val factor = zoom.contentTransformation.scaleMetadata.userZoom
-                if (factor > 0f && factor != position.first) zoom.zoomBy(position.first / factor, animationSpec = snap())
-                val center = with(zoom.coordinateSystem) { contentBounds(false).rectIn(CoordinateSpace.Viewport).center }
-                zoom.panBy(position.second - center, snap())
-            }
-            SubSamplingImage(state, image.label, gestures)
-        } else {
+        Box(gestures) {
+            val tiles = ready?.tiles
             val painter = remember(ready) { ready?.decoded?.asPainter(context) ?: preview }
-            if (painter != null) {
+            // Hold the last preview transform while the decoder changes from preview to original
+            // pixel coordinates. Only reveal the tiles once the same viewport can be drawn.
+            val position = remember(tiles) {
+                if (tiles == null || preview == null) null else Snapshot.withoutReadObservation {
+                    with(zoom.coordinateSystem) {
+                        zoom.contentTransformation to contentBounds(false).rectIn(CoordinateSpace.Viewport).center
+                    }
+                }
+            }
+            var aligned by remember(tiles) { mutableStateOf(position == null) }
+            val showTiles = tiles != null && aligned
+            if (tiles != null) {
+                val state = rememberSubSamplingImageState(tiles, zoom, errorReporter = remember(tiles) {
+                    object : SubSamplingImageErrorReporter {
+                        override fun onImageLoadingFailed(e: java.io.IOException, imageSource: SubSamplingImageSource) {
+                            if (original !== ready) return
+                            original = null
+                            save = false
+                        }
+                    }
+                })
+                LaunchedEffect(state) {
+                    if (position == null) return@LaunchedEffect
+                    snapshotFlow { state.imageSize }.first { it != null }
+                    try {
+                        val scale = position.first.scaleMetadata.userZoom
+                        if (scale > 1f) {
+                            val factor = zoom.contentTransformation.scaleMetadata.userZoom
+                            if (factor > 0f && factor != scale) zoom.zoomBy(scale / factor, animationSpec = snap())
+                            val center = with(zoom.coordinateSystem) { contentBounds(false).rectIn(CoordinateSpace.Viewport).center }
+                            zoom.panBy(position.second - center, snap())
+                        }
+                        // A non-bitmap Coil preview cannot be supplied as Telephoto's base tile.
+                        if (image.preview !is BitmapImage) snapshotFlow { state.isImageDisplayedInFullQuality }.first { it }
+                    } finally {
+                        // A new user gesture can interrupt panBy.
+                        aligned = true
+                    }
+                }
+                SubSamplingImage(state, image.label.takeIf { showTiles }, Modifier.fillMaxSize().drawWithContent {
+                    if (showTiles) drawContent()
+                })
+            } else if (painter != null) {
                 zoom.setContentLocation(ZoomableContentLocation.scaledInsideAndCenterAligned(painter.intrinsicSize))
-                Image(painter, image.label, gestures, contentScale = ContentScale.Inside)
-            } else Box(gestures)
+            }
+            if (painter != null && !showTiles) {
+                Image(painter, image.label, Modifier.fillMaxSize().graphicsLayer {
+                    val transform = position?.first ?: zoom.contentTransformation
+                    scaleX = transform.scale.scaleX
+                    scaleY = transform.scale.scaleY
+                    translationX = transform.offset.x
+                    translationY = transform.offset.y
+                    transformOrigin = transform.transformOrigin
+                }, contentScale = ContentScale.Inside)
+            }
         }
         // Keep the controls and the gesture target stationary. Fast loads never draw an indicator.
         if (loading || save) {
