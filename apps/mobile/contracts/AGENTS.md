@@ -27,4 +27,5 @@ KMP `:contracts`：服务端协议在 Kotlin 侧的数据结构、JSON 配置与
 ## 排障
 
 - 客户端解码失败：先对照 `fixtures/swift` 的 `min`、`max`、`future` 三份样本，看是缺默认值还是未知枚举。
+- 工作流的输入版本见 `inputDeliveries`，实际读取还要核对同一步骤尝试的 `reviewedVersionIds`。
 - 服务端新增字段后客户端不显示：确认 Kotlin 结构已同步，再运行 `pnpm gen:contracts:check`。

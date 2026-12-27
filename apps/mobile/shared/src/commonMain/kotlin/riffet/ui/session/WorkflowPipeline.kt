@@ -61,7 +61,8 @@ import riffet.ui.design.RiffetTextButton
 import riffet.ui.design.RiffetTextField
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
-import riffet.ui.pickers.PickerOverlay
+import riffet.ui.pickers.PickerPage
+import riffet.ui.page.PaneRow
 import riffet.ui.pickers.SheetInset
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetMotion
@@ -76,6 +77,10 @@ import riffet_mobile.shared.generated.resources.wf_action_retry
 import riffet_mobile.shared.generated.resources.wf_action_stop
 import riffet_mobile.shared.generated.resources.wf_decision_note_hint
 import riffet_mobile.shared.generated.resources.wf_owner_step
+import riffet_mobile.shared.generated.resources.wf_action_rework
+import riffet_mobile.shared.generated.resources.wf_deliveries
+import riffet_mobile.shared.generated.resources.wf_delivery_failed
+import riffet_mobile.shared.generated.resources.wf_runs
 import riffet_mobile.shared.generated.resources.wf_stage_label
 import riffet_mobile.shared.generated.resources.wf_status_cancelled
 import riffet_mobile.shared.generated.resources.wf_status_completed
@@ -90,7 +95,7 @@ import riffet_mobile.shared.generated.resources.wf_verdict_unclear
 /** Holds workflows attached to one open session and executes run/step actions safely. */
 @Stable
 internal class WorkflowSessionState(
-    private val api: RiffetApi,
+    val api: RiffetApi,
     private val sessionId: String,
     private val scope: CoroutineScope,
 ) {
@@ -98,7 +103,7 @@ internal class WorkflowSessionState(
         private set
     var busyRunIds by mutableStateOf<Set<String>>(emptySet())
         private set
-    var error by mutableStateOf<String?>(null)
+    var errors by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
     val activeRun: WorkflowRun?
@@ -106,8 +111,10 @@ internal class WorkflowSessionState(
 
     suspend fun refresh(): Boolean {
         try {
+            // A poll sent before an action must not restore a resolved decision.
+            val held = runs
             val response = api.sessionWorkflows(sessionId)
-            runs = response.runs
+            if (runs === held && busyRunIds.isEmpty()) runs = response.runs
             return true
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -125,9 +132,9 @@ internal class WorkflowSessionState(
     }
 
     fun perform(run: WorkflowRun, action: WorkflowAction) {
-        if (run.id in busyRunIds) return
+        if (run.id in busyRunIds || runs.none { it === run }) return
         busyRunIds = busyRunIds + run.id
-        error = null
+        errors = errors - run.id
         scope.launch {
             try {
                 val updated = api.workflowAction(run.projectId, run.id, action)
@@ -135,7 +142,7 @@ internal class WorkflowSessionState(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
-                error = failure.message ?: "Action failed"
+                errors = errors + (run.id to (failure.message ?: "Action failed"))
                 AppLog.log("workflow", "workflowAction failed: ${failure.message}")
             } finally {
                 busyRunIds = busyRunIds - run.id
@@ -177,14 +184,19 @@ private fun workflowStatusLabel(status: WorkflowStatus): String = when (status) 
 }
 
 @Composable
-private fun attemptStatusLabel(status: WorkflowAttemptStatus): String = when (status) {
+internal fun attemptStatusLabel(attempt: WorkflowAttempt?): String = when (attempt?.status) {
     WorkflowAttemptStatus.RUNNING -> stringResource(Res.string.wf_status_running)
     WorkflowAttemptStatus.WAITING -> stringResource(Res.string.wf_status_waiting)
-    WorkflowAttemptStatus.COMPLETED -> stringResource(Res.string.wf_status_completed)
+    WorkflowAttemptStatus.COMPLETED -> when (attempt.verdict) {
+        WorkflowVerdict.PASS -> stringResource(Res.string.wf_verdict_pass)
+        WorkflowVerdict.FAIL -> stringResource(Res.string.wf_verdict_fail)
+        WorkflowVerdict.UNCLEAR -> stringResource(Res.string.wf_verdict_unclear)
+        else -> stringResource(Res.string.wf_status_completed)
+    }
     WorkflowAttemptStatus.FAILED -> stringResource(Res.string.wf_status_failed)
     WorkflowAttemptStatus.CANCELLED -> stringResource(Res.string.wf_status_cancelled)
     WorkflowAttemptStatus.SKIPPED -> "—"
-    WorkflowAttemptStatus.UNKNOWN -> ""
+    WorkflowAttemptStatus.UNKNOWN, null -> ""
 }
 
 private fun workflowElapsedText(run: WorkflowRun): String? {
@@ -243,7 +255,7 @@ internal fun WorkflowRunCard(
             Icon(RiffetIcons.Layers, contentDescription = null, modifier = Modifier.size(16.dp), tint = statusColor)
         }
         Text(
-            text = run.plan.name.ifBlank { "Workflow" },
+            text = run.plan.name.ifBlank { stringResource(Res.string.wf_runs) },
             style = type.bodySmall.copy(fontWeight = FontWeight.Medium),
             color = colors.fg,
             maxLines = 1,
@@ -285,13 +297,14 @@ internal fun WorkflowRunCard(
  * (never a 2D pan/zoom node canvas). Parallel steps are grouped cleanly inside each stage section.
  */
 @Composable
-internal fun WorkflowRunSheet(
+internal fun WorkflowProgressPage(
     run: WorkflowRun,
     busy: Boolean,
     error: String?,
     onAction: (WorkflowAction) -> Unit,
     onOpenSession: (String) -> Unit,
-    onDismiss: () -> Unit,
+    onChooseRun: (() -> Unit)?,
+    onDeliveries: () -> Unit,
 ) {
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
@@ -307,9 +320,8 @@ internal fun WorkflowRunSheet(
     val progress = (completed.toFloat() / total.toFloat()).coerceIn(0f, 1f)
     val elapsed = remember(run.createdAt, run.updatedAt, run.status) { workflowElapsedText(run) }
 
-    PickerOverlay(
-        title = run.plan.name.ifBlank { "Workflow" },
-        onDismiss = onDismiss,
+    PickerPage(
+        title = run.plan.name.ifBlank { stringResource(Res.string.wf_runs) },
         fullHeight = true,
     ) {
         Column(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -392,6 +404,16 @@ internal fun WorkflowRunSheet(
                 ),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
+                if (onChooseRun != null || run.attempts.any { it.delivery != null }) item {
+                    Column {
+                        if (onChooseRun != null) PaneRow(
+                            title = stringResource(Res.string.wf_runs), value = run.id.take(8), onClick = onChooseRun,
+                        )
+                        if (run.attempts.any { it.delivery != null }) PaneRow(
+                            title = stringResource(Res.string.wf_deliveries), chevron = true, onClick = onDeliveries,
+                        )
+                    }
+                }
                 itemsIndexed(stages, key = { idx, _ -> "stage-$idx" }) { stageIndex, stageSteps ->
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
@@ -402,7 +424,7 @@ internal fun WorkflowRunSheet(
                         stageSteps.forEach { step ->
                             WorkflowStepCard(
                                 step = step,
-                                attempt = run.latestAttempt(step.id),
+                                run = run,
                                 busy = busy,
                                 onAction = onAction,
                                 onOpenSession = onOpenSession,
@@ -418,7 +440,7 @@ internal fun WorkflowRunSheet(
 @Composable
 private fun WorkflowStepCard(
     step: WorkflowStep,
-    attempt: WorkflowAttempt?,
+    run: WorkflowRun,
     busy: Boolean,
     onAction: (WorkflowAction) -> Unit,
     onOpenSession: (String) -> Unit,
@@ -427,9 +449,11 @@ private fun WorkflowStepCard(
     val motion = LocalRiffetMotion.current
     val type = LocalRiffetTypography.current
     val metrics = LocalInterfaceStyle.current.metrics
+    val attempt = run.latestAttempt(step.id)?.takeIf { it.supersededAt == null }
     val status = attempt?.status ?: WorkflowAttemptStatus.UNKNOWN
-    val needsDecision = step.isOwnerDecision && status == WorkflowAttemptStatus.WAITING && attempt != null
-    val sessionId = attempt?.sessionId?.takeIf { it.isNotBlank() && !step.isOwnerDecision }
+    val needsDecision = step.isOwnerDecision && status == WorkflowAttemptStatus.WAITING &&
+        (run.status.isActive || run.status == WorkflowStatus.PAUSED)
+    val sessionId = attempt?.let { it.sessionId.ifBlank { it.sourceSessionId } }?.takeIf { it.isNotBlank() && !step.isOwnerDecision }
     val statusColor: Color = when {
         status == WorkflowAttemptStatus.WAITING || attempt?.inputRequired == true -> colors.warning
         status == WorkflowAttemptStatus.FAILED -> colors.danger
@@ -471,7 +495,7 @@ private fun WorkflowStepCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 val actor = if (step.isOwnerDecision) {
-                    stringResource(Res.string.wf_owner_step)
+                    if (needsDecision) stringResource(Res.string.wf_owner_step) else ""
                 } else {
                     listOfNotNull(attempt?.agent ?: step.agent, attempt?.model ?: step.model).joinToString(" · ")
                 }
@@ -479,7 +503,7 @@ private fun WorkflowStepCard(
                     Text(text = actor, style = type.caption, color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            val label = attemptStatusLabel(status)
+            val label = attemptStatusLabel(attempt)
             if (label.isNotEmpty()) {
                 Text(text = label, style = type.caption, color = statusColor)
             }
@@ -509,6 +533,9 @@ private fun WorkflowStepCard(
             )
         }
 
+        if (attempt?.deliveryError != null) {
+            Text(stringResource(Res.string.wf_delivery_failed), style = type.caption, color = colors.danger)
+        }
         if (needsDecision && attempt != null) {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(top = stepGap),
@@ -535,7 +562,7 @@ private fun WorkflowStepCard(
                         modifier = Modifier.weight(1f),
                     )
                     ChipButton(
-                        label = stringResource(Res.string.wf_verdict_fail),
+                        label = stringResource(if (run.canRequestRework(step, attempt)) Res.string.wf_action_rework else Res.string.wf_verdict_fail),
                         active = false,
                         trailingIcon = null,
                         onClick = { onAction(WorkflowAction.Decide(step.id, attempt.id, WorkflowVerdict.FAIL, note)) },

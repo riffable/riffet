@@ -37,6 +37,16 @@ data class WorkflowDeliveryList(
     val files: List<WorkflowDeliveryFile>,
     val total: Long,
     val complete: Boolean? = null,
+    val commands: List<WorkItemCommand>? = null,
+)
+
+@Serializable
+data class WorkItemCommand(
+    val command: String,
+    val result: String,
+    val exitCode: Int? = null,
+    val sessionId: String,
+    val at: String,
 )
 
 @Serializable

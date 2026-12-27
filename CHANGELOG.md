@@ -25,6 +25,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Android
 
+- Review workflow deliveries, compare revisions, check command results and preview merges on your phone.
 - Switching directly between conversations shows messages without waiting for another page transition.
 - When an Agent asks a question or requests approval, the card expands smoothly at the end of the conversation. If you’re reading earlier messages, your place stays the same.
 - The Agent picker and composer now show full-color plugin icons.

@@ -139,9 +139,13 @@ internal fun GitRevisionDiff(api: RiffetApi, projectId: String, revisionId: Stri
 }
 
 @Composable
-private fun <T> HistoryLoad(vararg identity: Any?, load: suspend () -> T, content: @Composable (T) -> Unit) {
+internal fun <T> HistoryLoad(
+    vararg identity: Any?,
+    fallback: String = stringResource(Res.string.git_file_history_unavailable),
+    load: suspend () -> T,
+    content: @Composable (T) -> Unit,
+) {
     var retry by remember { mutableStateOf(0) }
-    val fallback = stringResource(Res.string.git_file_history_unavailable)
     key(*identity, retry) {
         val result by produceState<Result<T>?>(null) {
             value = try {
@@ -161,7 +165,7 @@ private fun <T> HistoryLoad(vararg identity: Any?, load: suspend () -> T, conten
                 onFailure = { error ->
                     val inset = LocalInterfaceStyle.current.metrics.pageInset
                     Column(Modifier.padding(horizontal = inset)) {
-                        SettingsMessageBanner(error.message ?: fallback, SettingsNoticeKind.ERROR)
+                        SettingsMessageBanner((error as? riffet.shared.RiffetException)?.message ?: fallback, SettingsNoticeKind.ERROR)
                         PaneRow(title = stringResource(Res.string.git_refresh), onClick = { retry++ })
                     }
                 },
