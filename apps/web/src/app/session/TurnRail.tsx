@@ -277,7 +277,8 @@ function useActiveTurn({ reading, hasMoreLater, turns, turnsVersion = 0, scrollR
     scroller.addEventListener('touchstart', release, { passive: true });
     scroller.addEventListener('keydown', release, { passive: true });
     scroller.addEventListener('pointerdown', release, { passive: true });
-    read();
+    // The incoming rows and their resize/scroll notifications share one geometry read.
+    schedule();
     return () => {
       scroller.removeEventListener('scroll', schedule);
       scroller.removeEventListener('wheel', release);

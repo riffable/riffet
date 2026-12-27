@@ -32,6 +32,7 @@ import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { useListWindow } from '@/lib/use-list-window';
 import { useDeletionLoading } from './SessionDeletion';
 import { useHeld } from './session/sessionLayout';
+import { sameItems, useStable } from './session/stable';
 import { useLists, useStores, useWorkItems } from './state/stores';
 import { useServerAvailability } from './state/serverAvailability';
 import { ServerAction } from './ServerAvailability';
@@ -513,8 +514,10 @@ export function Sidebar(props: Props) {
   // The phone drawer keeps its own established look; the desktop restyle stops at the breakpoint.
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const hover = useHoverCard<Session>({ disabled: mobile });
-  const { rows, tags, includesEntry, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter,
+  const { rows: filteredRows, tags, includesEntry, visibleProjects, peerServers, selfServerId, serverFilter, setServerFilter,
     showArchived, setShowArchived, filterTag, setFilterTag, unreadOnly, setUnreadOnly, activeOnly, setActiveOnly } = props.sessionList;
+  // Selection can admit a hidden row. If it didn't, keep the sorted buckets and their measurements.
+  const rows = useStable(filteredRows, sameItems);
   const hasLinkedServers = peerServers.length > 0;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -653,7 +656,8 @@ export function Sidebar(props: Props) {
     return next;
   });
 
-  const selectedSidebarProjectId = visibleProjects.get(selectedProjectId)?.id;
+  const selectedSidebarProjectId = layout === 'project' ? visibleProjects.get(selectedProjectId)?.id : undefined;
+  const groupedSelection = layout === 'project' ? selectedSessionId : '';
   const scopedPeer = peerServers.find(item => item.id === serverFilter);
   const peerOffline = Boolean(scopedPeer && (!scopedPeer.online || linkedStatus[serverFilter] === 'offline'));
   const canStartSession = !peerOffline && Boolean(scopedPeer || selectedProjectId || props.onSelectNoProject || projects.some((project) => !project.system && !project.archivedAt));
@@ -740,12 +744,12 @@ export function Sidebar(props: Props) {
     }
     groups.forEach(({ project, sessions: sessionsOfProject, forceOpen, summary }, index) => {
       const open = forceOpen ? !filterCollapsed.has(project.id) : !collapsed.has(project.id);
-      const selectedUnread = selectedSessionId && sessionsOfProject.some((session) => session.id === selectedSessionId && isDoneUnseen(session));
+      const selectedUnread = groupedSelection && sessionsOfProject.some((session) => session.id === groupedSelection && isDoneUnseen(session));
       const adjustedSummary = selectedUnread && summary.unreadCount > 0 ? { ...summary, unreadCount: summary.unreadCount - 1 } : summary;
       list.push({ kind: 'project', key: `project:${project.id}`, project, open, forceOpen, spaced: index > 0 && !mobile, summary: adjustedSummary });
       if (!open) return;
       const expanded = Boolean(needle) || expandedProjects.has(project.id);
-      const { shown, limit } = visibleSessionGroup(sessionsOfProject, selectedSessionId, expanded);
+      const { shown, limit } = visibleSessionGroup(sessionsOfProject, groupedSelection, expanded);
       for (const session of shown) list.push({ kind: 'session', key: session.id, session });
       const hidden = sessionsOfProject.length - shown.length;
       if (hidden > 0) list.push({ kind: 'more', key: `more:${project.id}`, projectId: project.id, hidden });
@@ -753,7 +757,7 @@ export function Sidebar(props: Props) {
       if (!sessionsOfProject.length) list.push({ kind: 'empty', key: `empty:${project.id}` });
     });
     return list;
-  }, [layout, timeline, groups, collapsed, filterCollapsed, expandedProjects, selectedSessionId, mobile, needle]);
+  }, [layout, timeline, groups, collapsed, filterCollapsed, expandedProjects, groupedSelection, mobile, needle]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const pendingFocusKeyRef = useRef<string | null>(null);

@@ -248,8 +248,6 @@ export interface RowContext {
   onOpenSession?: (id: string) => void;
   /** Reports a mounted row's element (or its going away) so its height is known to the windowed list. */
   measure: (key: string, element: HTMLElement | null) => void;
-  /** The list is windowed: rows scroll out of the DOM and come back, so their layout must not depend on staying mounted. */
-  virtual: boolean;
   /** Rows that arrived after the transcript first showed, until when their entrance may play. */
   fresh: ReadonlyMap<string, Fresh> | undefined;
   root?: string;

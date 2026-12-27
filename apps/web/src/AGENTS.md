@@ -32,7 +32,7 @@ Web 工作台根模块：承载壳层装配、多服务器请求层、全局状�
 
 ## 外部行为
 
-- 侧栏方向键把焦点交给项目行或会话行的主按钮。带菜单的 `ListRow` 用 `[data-row-trigger]`，菜单按钮单独响应。
+- 按时间排列时，会话选择变化后若筛选结果的对象及次序相同，复用原分组。侧栏方向键把焦点交给项目行或会话行的主按钮。带菜单的 `ListRow` 用 `[data-row-trigger]`，菜单按钮单独响应。
 
 - `app/automations/workflows/deliveryHistory.ts` 只认步骤实际读过的输入版本。返工比较限同一步骤和起点，刷新时按版本 ID 保留两端。
 - `lib/prose.ts#createProseStreamWasm` 只沿同一句柄上次成功解码的原文追加。改写或失败后重传全文。

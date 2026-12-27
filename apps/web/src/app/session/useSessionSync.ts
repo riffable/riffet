@@ -16,7 +16,7 @@ import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCo
 import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
 import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
 import { createWarmSessionView, dropWarmSessionView, getWarmSessionView, resetWarmSessionView, writeLaneToolSummaries, writeToolSummaries } from './sessionViewCache';
-import { useStable } from './stable';
+import { sameItems, useStable } from './stable';
 import type { SubagentBrief } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
 import { TurnCompletionNotifications } from './turnCompletionNotifications';
@@ -126,7 +126,6 @@ function statusWith(status: NativeStatus, interaction: NativeInteraction | null)
 }
 
 const liveTasks = (activities: readonly NativeActivity[]) => activities.filter((activity) => activity.kind === 'background_task' && (activity.status === 'running' || activity.status === 'stopping'));
-const sameItems = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
 function historyLoad(state: SessionSyncState): HistoryLoad {
   if (state.connection === 'outdated') return { state: 'error', message: t`服务器版本过旧` };

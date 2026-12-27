@@ -225,7 +225,7 @@ Web 的分享预览和 PDF 预览都在预览上方右侧提供「导出为 PDF�
 | 12 | 回合结束时过程块一次缩短几百 px | `TurnProcess.tsx:68-74` | 过渡 | P2 |
 | 13 | 长消息内部变高时，正在读的文字移动 | `readingAnchor.ts:28-41` | 锚定 | P2 |
 | 14 | 列宽变化后，未挂载行的行高回到 88px 估值 | `TranscriptView.tsx:625-636`、`virtualRows.ts:8` | 锚定 | P2 |
-| 15 | 未窗口化列表首次上翻时的抖动；到 150 行切换窗口化时整体重排 | `TranscriptView.tsx:269` | 锚定 | P2 |
+| 15 | 未窗口化列表首次上翻时的抖动，切换窗口化时的估高修正 | `TranscriptView.tsx:269` | 锚定 | P2 |
 | 16 | 用户消息的"发送中/排队中"状态行出现又消失 | `Timeline.tsx:129-139` | 过渡 | P2 |
 | 17 | 工具图片从 0 撑开 | `Timeline.tsx:502-506`、`ImageViewer.tsx:27` | 消除 | P0 |
 | 18 | Mermaid、HTML、SVG 预览每次挂载都先显示源码 | `Markdown.tsx:145,219-224`、`ContentFence.tsx:13-26` | 消除 | P0 |
@@ -405,7 +405,9 @@ Web 的分享预览和 PDF 预览都在预览上方右侧提供「导出为 PDF�
 
 切会话或 reset 清理旧定位、锚点和帧任务。用户意图版本与布局重置版本分别记录：同会话的轮次加载会替换窗口，但仍可完成该次用户请求；用户滚动、新导航和切会话会使等待结果失效。轮次加载返回实际用户消息 key，替换加载前的 outline 占位 key；真正落点前再次校验意图。轮次加载与回到最新的 AbortSignal 一直传到 LaneSync 的分页 controller，取消后的迟到响应不能替换窗口。消息区隐藏期间不采集零尺寸锚点，恢复可见后按保留状态恢复。
 
-保留当前 `content-visibility` 与 150／100 行窗口化阈值；宽度变化时的行高处理见 2026-11-02「布局稳定性」，已不再整体失效。虚拟窗口同步挂载和估高修正也进入同一位置恢复过程。宽度导致消息内部重新换行时，第一版保证保留同一消息的阅读上下文；锚点在顶行越过视口上沿时下沉到块级，不承诺逐字定位。
+正文按已测量和估算的总高度决定是否分段挂载。超过视口加上下两段预渲染距离时启用，回落到视口加一段时退出。每段取视口高度与 600 px 中较大者。选中文字时保持当前模式。视口增高或行高修正后，跟底状态也会检查是否需要补挂行。
+
+宽度变化时的行高处理见 2026-11-02「布局稳定性」，已不再整体失效。虚拟窗口同步挂载和估高修正也进入同一位置恢复过程。宽度导致消息内部重新换行时，第一版保证保留同一消息的阅读上下文；锚点在顶行越过视口上沿时下沉到块级，不承诺逐字定位。
 
 **验收**：类型检查、Web 构建和受影响的核心测试用于静态与协议验证；已有 sync 测试覆盖取消 around／latest 请求后忽略迟到响应，不新增 UI 展示测试。实际界面验证仍需覆盖中文收字、空白／尾部换行、上限处删字、附件与托盘伸缩、全屏往返、流式输出、上翻分页、虚拟化阈值和会话切换。固定宽度且目标仍存在的纯位移场景，位置恢复误差以不超过 1 CSS px 为目标；宽度重排按阅读上下文验收。
 
@@ -416,7 +418,7 @@ Web 的分享预览和 PDF 预览都在预览上方右侧提供「导出为 PDF�
 - **不丢内容**：`authStatus` 不可达（网络错误、5xx、超时）且有本机列表副本时进入离线工作台，不再落到登录页；401 路径不变。bootstrap 失败按 `reconnectDelay` 退避自动重试，`online` 与页面恢复可见时立即重试；成功后补取缺失的 capabilities / backends；轮询结果去抖写回列表副本（`list-cache.ts` 的 `refreshCachedLists`，只更新已有副本）。
 - **草稿**：存储值改为 `{ text, attachments, references, projectId }`，兼容旧的纯字符串；附件恢复时按 `attachmentMetadata` 校验，只有 404 才移除；引用只在项目一致时恢复。首页 hero 输入框的 draftKey 为 `new:home`，`NewSessionComposer` 的 key 只用 project id，换 Agent / profile 时在渲染期重置模型与审批，不再靠重挂载。
 - **深链**：`createNavStore` 同步读取链接并对照本机副本解析初值。链接由第一次**成功**的 bootstrap 按服务端列表判定一次（离线启动时保留到恢复），条件是读者还停在打开时的位置；链接指向的会话不存在或已归档时退回上次存储的选择，`?mark=` 也在这时才打开。地址格式见 `app/state/page-url.ts`：`/c/<sessionId>`、`/p/<projectId>`，各页 `/tasks`（任务）、`/automations`（自动化）、`/marks`、`/stats?…`、`/extensions`、`/design`、`/plugins?id=<pluginId>`（插件 ID 含点，服务端把带扩展名的路径当文件，所以放 query）；页面地址不带下层会话，刷新时由存储的选择恢复。
-- **转录**：窗口化（`virtualRows.ts`，150 行起）下行内展开状态由 `rememberedState.ts` 的 `useRemembered(key, initial)` 按"行 key + 子 key"记住，切会话清空。⌘F / Ctrl+F 在内存里的行上查找（消息、思考、工具标题与命令、计划、任务、后台活动），markdown 按 `markdownSource.ts` 的 `visibleText` 近似成页面上可见的文字再计数；跳转复用 `focus` 的定位链路，渲染文本里找不到第 k 处时整行闪烁；查找框已聚焦时再按一次交给浏览器。跟随底部时，scroller 内出现非折叠选区即释放跟随；`MarkLayer` 只在用户滚动时收起工具条。
+- **转录**：窗口化（`virtualRows.ts`，按正文高度启用）下行内展开状态由 `rememberedState.ts` 的 `useRemembered(key, initial)` 按"行 key + 子 key"记住，切会话清空。⌘F / Ctrl+F 在内存里的行上查找（消息、思考、工具标题与命令、计划、任务、后台活动），markdown 按 `markdownSource.ts` 的 `visibleText` 近似成页面上可见的文字再计数；跳转复用 `focus` 的定位链路，渲染文本里找不到第 k 处时整行闪烁；查找框已聚焦时再按一次交给浏览器。跟随底部时，scroller 内出现非折叠选区即释放跟随；`MarkLayer` 只在用户滚动时收起工具条。
 - **Markdown**：`streaming` 让最后一块成为 live 块：超过 2000 字符时按 `max(100ms, 字符数/64)`（最长 1s）节流重解析，未闭合围栏不高亮、图表与 HTML 预览等闭合后再渲染。react-markdown 的元素树（500 条 / 50 万字符）、`highlightCode`（256 条 / 200 万字符）与 Mermaid blob URL（32 条 / 1600 万字符）都有模块级 LRU；带 `resourceComponents` 的实例与 live 块不进缓存。
 - **本机副本与预取**：超过 5000 事件时按服务端窗口起点裁剪并带上该窗口的 history 游标（`transcript-store.ts` 的 `recentTranscript`），没有窗口装得下时只存最后 5000 条且不带游标。预取跳过运行中的会话，每会话至少间隔 30 秒（间隔内变化的会话在间隔结束时补一次），在 idle 回调里执行，优先用内存副本，未变化不写 IDB。
 - **网络**：状态类 GET（authStatus、projects、sessions、terminals 轮询）15 秒超时，bootstrap 30 秒；超时按不可达处理。Service Worker 导航 3 秒没有响应就返回缓存外壳；安装时哈希资源先从旧缓存复制；`inter` / `jetbrains-mono` 的 latin-ext 不再在安装时下载。`/api/lists/stream` 的 `changed` 帧新增 `favorites` 修订号，收藏目录写入不再推进 `listRevision`，web 只在修订号变化时重读。
