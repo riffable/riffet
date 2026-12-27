@@ -38,7 +38,7 @@ co-change:
 
 ## 外部行为
 
-- `evidence.ts#collectEvidence` 指定 Run 时仅取主会话中归属明确的命令。
+- `evidence.ts#collectEvidence` 指定 Run 时只取主会话命令。回合归属缺失时核对投递回执。
 
 - 截存 PNG 和 GIF 时补齐尺寸，重读沿用快照尺寸，避免产生新版本。
 

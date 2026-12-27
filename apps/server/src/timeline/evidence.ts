@@ -73,6 +73,8 @@ export function onlyLooks(command: string): boolean {
 export interface EvidenceSession {
   /** Restrict to the producing turn on the main lane, excluding unrelated child work. */
   runId?: string;
+  /** The producing run's confirmed prompt, in the provider's transcript. */
+  inputId?: string;
   id: string;
   projectId: string;
   cwd?: string;
@@ -126,6 +128,8 @@ export function collectEvidence(
       if (lookback > 0) incomplete = true;
 
       const turnRuns = new Map<string, unknown>();
+      const input = session.runId && session.inputId ? journal.entity(key, session.inputId) : undefined;
+      const inputRun = input?.kind === 'user_message_chunk' ? record(input.payload)?.runId : undefined;
       const offset = sameGeneration ? null : since;
       const read = (through: number) => {
         const events: WorkbenchEvent[] = [];
@@ -148,7 +152,10 @@ export function collectEvidence(
             // A provider's turn id may differ from the Run id assigned at dispatch.
             const turn = row.turn_id;
             if (turn && !turnRuns.has(turn)) turnRuns.set(turn, record(journal.entity(key, turnMetaId(turn, 'started'))?.payload)?.runId);
-            const owner = (turn ? turnRuns.get(turn) : undefined) ?? payload?.runId;
+            // A receipt can arrive after the turn ended. Only its own prompt can bind a
+            // provider-local run id; an explicit turn owner always takes precedence.
+            const matchesInput = turn && turn === input?.turnId && inputRun && inputRun === payload?.runId;
+            const owner = (turn ? turnRuns.get(turn) : undefined) ?? (matchesInput ? session.runId : payload?.runId);
             if (owner !== session.runId) continue;
           }
           const runId = typeof payload?.runId === 'string' ? payload.runId : row.turn_id;

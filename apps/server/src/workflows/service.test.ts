@@ -115,13 +115,18 @@ describe('WorkflowService', () => {
       expect(original.worktreeBase).toBe(start);
       await writeFile(path.join(workspace.cwd, 'file.txt'), 'A\n');
       const at = new Date().toISOString();
+      // A complete turn imported in one batch can end before the receipt binds its start.
+      const startRow = { kind: 'meta.turn_started', nativeId: 'meta:turn:work:started', turnId: 'work', at };
       h.store.journal.append(original.sessionId, [
-        { kind: 'meta.turn_started', nativeId: 'meta:turn:work:started', turnId: 'work', at, payload: { runId: original.runId } },
+        { ...startRow, payload: { turnId: 'work' } },
+        { kind: 'user_message_chunk', nativeId: 'prompt', turnId: 'work', at,
+          payload: { runId: 'provider-run', data: { commandId: original.commandId } } },
         ...['work', 'other'].map(turnId => ({
           kind: 'tool_call', nativeId: turnId, turnId, at,
-          payload: { type: 'tool_call', data: { toolCallId: turnId, kind: 'execute', command: 'pnpm test ' + turnId, status: 'failed', exitCode: 2 } },
+          payload: { type: 'tool_call', runId: 'provider-run', data: { toolCallId: turnId, kind: 'execute', command: 'pnpm test ' + turnId, status: 'failed', exitCode: 2 } },
         })),
       ]);
+      seedNativeRun(h.store, original.runId!, ['queued'], { delivery: 'observed', nativeMessageId: 'prompt', nativeTurnId: 'work' }, { state: 'running' });
       h.finish(0, 'first delivery');
       await vi.waitFor(() => expect(h.submitted).toHaveLength(2));
       const a = service.get(id).attempts[0].delivery!;
@@ -154,7 +159,12 @@ describe('WorkflowService', () => {
       const { delivery: b } = await service.refreshDelivery(projectId, id, original.id);
       expect(b.files).toBe(0);
       const page = (versionId: string) => service.deliveries.diff(projectId, id, original.id, versionId, { includeCommands: true });
-      expect((await page(a.versionId)).commands).toMatchObject([{ command: 'pnpm test work', exitCode: 2, result: 'failed' }]);
+      const imported = (await page(a.versionId)).commands;
+      expect(imported).toMatchObject([{ command: 'pnpm test work', exitCode: 2, result: 'failed' }]);
+      h.store.journal.append(original.sessionId, [{ ...startRow, payload: { runId: 'another-run' } }]);
+      expect((await page(a.versionId)).commands).toBeUndefined();
+      h.store.journal.append(original.sessionId, [{ ...startRow, payload: { runId: original.runId } }]);
+      expect((await page(a.versionId)).commands).toEqual(imported);
       expect((await page(b.versionId)).commands).toBeUndefined();
       expect((await service.deliveries.diff(projectId, id, original.id, a.versionId, {})).commands).toBeUndefined();
       await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });

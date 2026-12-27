@@ -10,6 +10,7 @@ import { AppError } from '../errors.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import type { DurableExecution } from '../store/durable-execution.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import { fingerprint } from '../store/shared.js';
 import { collectEvidence } from '../timeline/evidence.js';
 import { current, dependencies } from './plan.js';
@@ -302,7 +303,10 @@ export class WorkflowDeliveries {
     // Manual saves can contain later edits. Only the automatic snapshot belongs to this turn.
     const { runId: producer, sessionId, createdAt } = active.attempt;
     if (options.includeCommands && !options.offset && 'files' in result && delivery.automatic && producer && sessionId) {
-      const { commands } = collectEvidence(this.store.journal, [{ id: sessionId, projectId: worktree.id, runId: producer }], createdAt);
+      const native = this.store.findRunByCommand(sessionId, active.attempt.commandId);
+      const life = native?.id === producer ? lifecycleOf(native) : undefined;
+      const inputId = life?.role === 'message' && life.ingress.kind === 'delivered' ? life.ingress.receipt.nativeMessageId : undefined;
+      const { commands } = collectEvidence(this.store.journal, [{ id: sessionId, projectId: worktree.id, runId: producer, inputId }], createdAt);
       if (commands.length) result.commands = commands;
     }
     return result;

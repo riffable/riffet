@@ -43,6 +43,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- Workflow deliveries include command results even when the CLI sends a completed turn in a single update.
 - Long server names or folder paths no longer hide the reason a linked connection failed.
 - Incompatible linked servers now block conversation requests. You can still open the other server’s web page to update it.
 - Quickly switching back to a web conversation now resumes from the saved position without opening a second stream.
