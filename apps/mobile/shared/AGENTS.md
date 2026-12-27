@@ -16,7 +16,7 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 入口
 
-- 页面路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。
+- 页面路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。同级会话切换不重播入场。
 - 返回手势 → `src/commonMain/kotlin/riffet/ui/page/PageBackDispatcher.kt#PageBackDispatcher`，页面不单独拦截。
 - 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
 - 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。

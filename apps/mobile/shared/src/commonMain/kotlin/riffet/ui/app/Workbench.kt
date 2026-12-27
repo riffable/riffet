@@ -529,10 +529,12 @@ internal fun Workbench(
         SideEffect { tabSwipe.enabled = !layout.tablet && !layout.small && !overTabs }
         // Hoisted so the tabs under a phone's session stack (and lower session frames under a pushed call) follow the slide.
         val sessionStack = navigation.sessionStack
+        // A sibling replacement keeps the same depth. Only the first visit over the tabs enters.
+        val rootVisit = if (covering) remember(navigation) { navigation.visit } else null
         val sessionPages = sessionStack.mapIndexed { index, open ->
             key(open.id) {
                 rememberPageBackState(
-                    animateEntrance = (index > 0 || navigation.visit != initialVisit) && !layout.tablet && !layout.small && layout.tabletop == null,
+                    animateEntrance = (index > 0 || navigation.visit == rootVisit && rootVisit != initialVisit) && !layout.tablet && !layout.small && layout.tabletop == null,
                 )
             }
         }

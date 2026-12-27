@@ -23,6 +23,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Android
 
+- Switching directly between conversations shows messages without waiting for another page transition.
 - When an Agent asks a question or requests approval, the card expands smoothly at the end of the conversation. If you’re reading earlier messages, your place stays the same.
 - The Agent picker and composer now show full-color plugin icons.
 - Opening a full-resolution image keeps the preview’s zoom and position to reduce flicker.
