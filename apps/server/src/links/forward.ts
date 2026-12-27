@@ -2,6 +2,7 @@ import http from 'node:http';
 import type { Readable } from 'node:stream';
 import WebSocket from 'ws';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
+import { AppError } from '../errors.js';
 import { guardCallback } from '../safe-boundary.js';
 import type { LinkService } from './service.js';
 
@@ -109,7 +110,11 @@ export function forwardHttp(links: LinkService, serverId: string, path: string, 
 export function forwardWebSocket(links: LinkService, serverId: string, path: string, client: WebSocket, request: http.IncomingMessage, origin?: string) {
   let connection;
   try { connection = links.open(serverId); }
-  catch (error) { client.close(1011, String((error as Error).message ?? 'Linked server unreachable').slice(0, 120)); return; }
+  catch (error) {
+    // Close reasons are byte-limited. A localized peer name can exceed the entire frame.
+    client.close(1011, error instanceof AppError ? error.code : 'LINK_FAILED');
+    return;
+  }
   const protocols = String(request.headers['sec-websocket-protocol'] ?? '').split(',').map(value => value.trim()).filter(Boolean);
   const headers = forwardedHeaders(request.headers, origin);
   delete headers['sec-websocket-protocol'];

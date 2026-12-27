@@ -211,12 +211,20 @@ describe('server links', () => {
       // The sender still has the old handshake. The receiver must reject its API tunnel.
       expect(await a.call('GET', runs)).toMatchObject(denied);
       await reconnect(false);
+      a.links.update(b.serverId, { name: '测试'.repeat(16) });
+      const socket = new WebSocket(`ws://127.0.0.1:${a.port}/api/servers/${b.serverId}/lists/stream`, { headers: { cookie: a.cookie, origin: a.base } });
+      const closed = await new Promise((resolve, reject) => {
+        socket.once('error', reject);
+        socket.once('close', (code, reason) => resolve([code, reason.toString()]));
+      });
+      expect(closed).toEqual([1011, 'LINK_INCOMPATIBLE']);
       expect(await a.call('GET', runs)).toMatchObject(denied);
       expect(await a.call('POST', sessions, create)).toMatchObject(denied);
       expect(await a.call('POST', `${sessions}/${session.id}/native/send`, { commandId: randomUUID(), text: 'Test' })).toMatchObject(denied);
       expect(b.store.findSession(create.clientSessionId)).toBeUndefined();
       expect(b.store.listRuns(session.id)).toHaveLength(0);
     } finally {
+      a.links.update(b.serverId, { name: '' });
       options.protocol = original;
       await reconnect(true);
     }
