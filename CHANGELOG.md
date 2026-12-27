@@ -21,6 +21,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### iPhone
 
+- Review workflow deliveries, compare revisions, see command results and preview merges. From task details, preview and undo submitted file changes.
 - Long replies, tables and grouped tools load in smaller sections. Image previews load first, and reopening a picture reuses cached content when available.
 
 ### Android

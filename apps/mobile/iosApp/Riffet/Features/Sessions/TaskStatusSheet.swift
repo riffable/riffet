@@ -107,6 +107,8 @@ extension TaskStatusIcon {
 /// Picker sheet for changing a conversation's linked task status (`PATCH /api/work-items/:id`).
 struct TaskStatusSheet: View {
     let task: WorkItemSummary
+    let workbench: Workbench
+    let serverID: String
     let onSelect: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.palette) private var palette
@@ -120,6 +122,14 @@ struct TaskStatusSheet: View {
                 Section {
                     ForEach(TaskStatusIcon.secondaryStatuses, id: \.self) { row($0) }
                 }
+                if let api = workbench.apiForServer(serverID) {
+                    Section {
+                        NavigationLink(String(localized: "任务交付", bundle: .riffet)) {
+                            TaskDeliveryView(api: api, taskID: task.id, workbench: workbench)
+                                .riffetTypeBoundary()
+                        }
+                    }
+                }
             }
             .navigationTitle(String(localized: "任务状态", bundle: .riffet))
             .navigationBarTitleDisplayMode(.inline)
@@ -129,7 +139,7 @@ struct TaskStatusSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
 

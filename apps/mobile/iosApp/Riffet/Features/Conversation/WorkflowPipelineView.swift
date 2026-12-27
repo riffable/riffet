@@ -1,15 +1,17 @@
 import SwiftUI
 import RiffetKit
 
-/// In-session workflow state for iOS conversations.
+/// The selected server, poll and outstanding commands belong to one visit.
 @MainActor
 @Observable
 final class WorkflowSessionModel {
     private(set) var runs: [WorkflowRun] = []
     private(set) var busyRunIds: Set<String> = []
-    private(set) var error: String?
-    @ObservationIgnored private var activeSessionId: String?
+    private(set) var errors: [String: String] = [:]
+    private(set) var api: RiffetApi?
     @ObservationIgnored private var pollTask: Task<Void, Never>?
+    @ObservationIgnored private var visit = UUID()
+    @ObservationIgnored private var revision = 0
 
     var activeRun: WorkflowRun? {
         runs.first { $0.status.isActive || $0.status == .paused } ?? runs.first
@@ -17,30 +19,21 @@ final class WorkflowSessionModel {
 
     deinit { pollTask?.cancel() }
 
-    func bind(sessionId: String?, workbench: Workbench) {
-        guard let sessionId, workbench.isConnected, let api = workbench.api else {
-            stop()
-            runs = []
-            error = nil
-            return
-        }
-        guard sessionId != activeSessionId else { return }
+    func bind(sessionId: String, api: RiffetApi?) {
         stop()
-        activeSessionId = sessionId
-        runs = []
-        error = nil
+        guard let api else { return }
+        self.api = api
         pollTask = Task { [weak self] in
             while !Task.isCancelled {
-                let active: Bool = {
-                    guard let self, self.activeSessionId == sessionId else { return false }
-                    return true
-                }()
-                guard active else { return }
+                guard let revision = self?.revision else { return }
                 let response = try? await api.sessionWorkflows(sessionId: sessionId)
                 if Task.isCancelled { return }
                 let delayMs: Int? = {
-                    guard let self, self.activeSessionId == sessionId else { return nil }
-                    if let response { self.runs = response.runs }
+                    guard let self else { return nil }
+                    // A poll crossing an action must not restore a resolved decision.
+                    if let response, revision == self.revision, self.busyRunIds.isEmpty {
+                        self.runs = response.runs
+                    }
                     return self.runs.contains { $0.status.isActive } ? 3_000 : 15_000
                 }()
                 guard let delayMs else { return }
@@ -52,21 +45,30 @@ final class WorkflowSessionModel {
     func stop() {
         pollTask?.cancel()
         pollTask = nil
-        activeSessionId = nil
+        visit = UUID()
+        api = nil
+        runs = []
+        busyRunIds = []
+        errors = [:]
     }
 
-    func perform(_ action: WorkflowAction, on run: WorkflowRun, api: RiffetApi?) async {
-        guard let api, !busyRunIds.contains(run.id) else { return }
+    func perform(_ action: WorkflowAction, on run: WorkflowRun) async {
+        guard let api, !busyRunIds.contains(run.id), runs.contains(where: { $0 === run }) else { return }
+        let current = visit
         busyRunIds.insert(run.id)
-        error = nil
-        defer { busyRunIds.remove(run.id) }
+        errors[run.id] = nil
+        defer {
+            if current == visit {
+                revision += 1
+                busyRunIds.remove(run.id)
+            }
+        }
         do {
             let updated = try await api.workflowAction(projectId: run.projectId, runId: run.id, action: action)
-            if let idx = runs.firstIndex(where: { $0.id == updated.id }) {
-                runs[idx] = updated
-            }
+            guard current == visit, updated.id == run.id, updated.projectId == run.projectId else { return }
+            if let idx = runs.firstIndex(where: { $0 === run }) { runs[idx] = updated }
         } catch {
-            self.error = error.riffetMessage
+            if current == visit { errors[run.id] = error.riffetMessage }
         }
     }
 }
@@ -160,9 +162,69 @@ struct WorkflowRunCardView: View {
     }
 }
 
+/// Polling can change which run is active. Keep the open sheet on the user's run.
+private struct WorkflowRunBrowser: View {
+    let model: WorkflowSessionModel
+    let api: RiffetApi
+    @State var runID: String
+    let onOpenSession: (String) -> Void
+
+    var body: some View {
+        NavigationStack {
+            if let run = model.runs.first(where: { $0.id == runID }) {
+                WorkflowRunSheet(
+                    run: run, api: api, busy: model.busyRunIds.contains(run.id),
+                    error: model.errors[run.id], onAction: { action in
+                        Task { await model.perform(action, on: run) }
+                    },
+                    onOpenSession: onOpenSession
+                )
+                .id(run.id)
+                .toolbar {
+                    if model.runs.count > 1 {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Menu {
+                                Picker(String(localized: "工作流", bundle: .riffet), selection: $runID) {
+                                    ForEach(model.runs, id: \.id) { item in
+                                        Text(verbatim: "\(item.plan.name) · \(item.id.prefix(8))").tag(item.id)
+                                    }
+                                }
+                            } label: {
+                                Label(String(localized: "工作流", bundle: .riffet), systemImage: "square.stack.3d.up")
+                            }
+                        }
+                    }
+                }
+            } else {
+                ContentUnavailableView(String(localized: "工作流不可用", bundle: .riffet), systemImage: "square.stack.3d.up")
+            }
+        }
+    }
+}
+
+extension WorkflowAttempt {
+    var reviewLabel: String {
+        switch status {
+        case .completed:
+            switch verdict {
+            case .pass: return String(localized: "通过", bundle: .riffet)
+            case .fail: return String(localized: "不通过", bundle: .riffet)
+            case .unclear: return String(localized: "待确认", bundle: .riffet)
+            default: return String(localized: "已完成", bundle: .riffet)
+            }
+        case .failed: return String(localized: "失败", bundle: .riffet)
+        case .cancelled: return String(localized: "已停止", bundle: .riffet)
+        case .running: return String(localized: "运行中", bundle: .riffet)
+        case .waiting: return String(localized: "等你确认", bundle: .riffet)
+        default: return ""
+        }
+    }
+}
+
 /// Mobile-ergonomic Stage-Grouped Vertical Pipeline sheet (`workflowStages(run.plan)`).
 struct WorkflowRunSheet: View {
     let run: WorkflowRun
+    let api: RiffetApi
     let busy: Bool
     let error: String?
     let onAction: (WorkflowAction) -> Void
@@ -181,63 +243,69 @@ struct WorkflowRunSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    // Header summary + progress bar + run controls
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("\(completedSteps)/\(totalSteps)")
-                                .riffetFont(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(palette.fg2)
-                            Spacer()
-                            if run.status == .running {
-                                Button(String(localized: "暂停", bundle: .riffet)) { onAction(WorkflowActionPause.shared) }
-                                    .riffetFont(.caption, weight: .medium)
-                                    .foregroundStyle(palette.accent)
-                                    .disabled(busy)
-                            } else if run.status == .paused {
-                                Button(String(localized: "继续", bundle: .riffet)) { onAction(WorkflowActionResume.shared) }
-                                    .riffetFont(.caption, weight: .medium)
-                                    .foregroundStyle(palette.accent)
-                                    .disabled(busy)
-                            }
-                            if !run.status.isTerminal {
-                                Button(String(localized: "停止", bundle: .riffet)) { onAction(WorkflowActionCancel.shared) }
-                                    .riffetFont(.caption, weight: .medium)
-                                    .foregroundStyle(palette.danger)
-                                    .disabled(busy)
-                            }
-                        }
-                        ProgressView(value: Double(completedSteps), total: Double(totalSteps))
-                            .tint(run.status == .failed ? palette.danger : palette.accent)
-                        if let error, !error.isEmpty {
-                            Text(error).riffetFont(.caption).foregroundStyle(palette.danger)
-                        }
-                    }
-
-                    // Stage-grouped vertical pipeline
-                    ForEach(Array(stages.enumerated()), id: \.offset) { stageIndex, stageSteps in
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text(String(localized: "阶段 \(stageIndex + 1)", bundle: .riffet))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                // Header summary + progress bar + run controls
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("\(completedSteps)/\(totalSteps)")
+                            .riffetFont(.caption)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.fg2)
+                        Spacer()
+                        if run.status == .running {
+                            Button(String(localized: "暂停", bundle: .riffet)) { onAction(WorkflowActionPause.shared) }
                                 .riffetFont(.caption, weight: .medium)
-                                .foregroundStyle(palette.fg3)
-                            ForEach(stageSteps, id: \.id) { step in
-                                stepCard(step, attempt: run.latestAttempt(stepId: step.id))
-                            }
+                                .foregroundStyle(palette.accent)
+                                .disabled(busy)
+                        } else if run.status == .paused {
+                            Button(String(localized: "继续", bundle: .riffet)) { onAction(WorkflowActionResume.shared) }
+                                .riffetFont(.caption, weight: .medium)
+                                .foregroundStyle(palette.accent)
+                                .disabled(busy)
+                        }
+                        if !run.status.isTerminal {
+                            Button(String(localized: "停止", bundle: .riffet)) { onAction(WorkflowActionCancel.shared) }
+                                .riffetFont(.caption, weight: .medium)
+                                .foregroundStyle(palette.danger)
+                                .disabled(busy)
+                        }
+                    }
+                    ProgressView(value: Double(completedSteps), total: Double(totalSteps))
+                        .tint(run.status == .failed ? palette.danger : palette.accent)
+                    if let error, !error.isEmpty {
+                        Text(error).riffetFont(.caption).foregroundStyle(palette.danger)
+                    }
+                }
+
+                if run.attempts.contains(where: { $0.delivery != nil || $0.deliveryError != nil }) {
+                    NavigationLink {
+                        WorkflowDeliveryView(run: run, api: api, openSession: onOpenSession).riffetTypeBoundary()
+                    } label: {
+                        Label(String(localized: "交付版本", bundle: .riffet), systemImage: "doc.on.doc")
+                    }
+                }
+
+                // Stage-grouped vertical pipeline
+                ForEach(Array(stages.enumerated()), id: \.offset) { stageIndex, stageSteps in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(String(localized: "阶段 \(stageIndex + 1)", bundle: .riffet))
+                            .riffetFont(.caption, weight: .medium)
+                            .foregroundStyle(palette.fg3)
+                        ForEach(stageSteps, id: \.id) { step in
+                            stepCard(step, attempt: run.latestAttempt(stepId: step.id))
                         }
                     }
                 }
-                .padding(RiffetMetrics.pageInset)
             }
-            .background(palette.bg)
-            .navigationTitle(run.plan.name.isEmpty ? "Workflow" : run.plan.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "完成", bundle: .riffet)) { dismiss() }
-                }
+            .padding(RiffetMetrics.pageInset)
+        }
+        .background(palette.bg)
+        .navigationTitle(run.plan.name.isEmpty ? "Workflow" : run.plan.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(String(localized: "完成", bundle: .riffet)) { dismiss() }
             }
         }
     }
@@ -245,8 +313,8 @@ struct WorkflowRunSheet: View {
     @ViewBuilder
     private func stepCard(_ step: WorkflowStep, attempt: WorkflowAttempt?) -> some View {
         let status = attempt?.status ?? .unknown
-        let needsDecision = step.isOwnerDecision && status == .waiting && attempt != nil
-        let seatSessionId = (attempt?.sessionId.isEmpty == false && !step.isOwnerDecision) ? attempt?.sessionId : nil
+        let needsDecision = step.isOwnerDecision && status == .waiting && (run.status.isActive || run.status == .paused)
+        let seatSessionId = step.isOwnerDecision ? nil : attempt.flatMap { $0.sessionId.isEmpty ? $0.sourceSessionId : $0.sessionId }
         let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius, style: .continuous)
 
         VStack(alignment: .leading, spacing: 8) {
@@ -271,13 +339,16 @@ struct WorkflowRunSheet: View {
                         .foregroundStyle(palette.fg)
                         .lineLimit(1)
                     let actor = step.isOwnerDecision
-                        ? String(localized: "需要你决定", bundle: .riffet)
+                        ? (needsDecision ? String(localized: "需要你决定", bundle: .riffet) : "")
                         : [attempt?.agent ?? step.agent, attempt?.model ?? step.model].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
                     if !actor.isEmpty {
                         Text(actor).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 4)
+                if let attempt, !attempt.reviewLabel.isEmpty {
+                    Text(attempt.reviewLabel).riffetFont(.caption).foregroundStyle(statusColor(status))
+                }
                 if seatSessionId != nil {
                     Image(systemName: "chevron.right").riffetFont(.caption).foregroundStyle(palette.fg3)
                 }
@@ -306,7 +377,8 @@ struct WorkflowRunSheet: View {
                     decisionButton(String(localized: "通过", bundle: .riffet), color: palette.accent) {
                         onAction(WorkflowActionDecide(stepId: step.id, attemptId: attempt.id, verdict: .pass, output: output))
                     }
-                    decisionButton(String(localized: "不通过", bundle: .riffet), color: palette.danger) {
+                    let retry = run.canRequestRework(step: step, attempt: attempt)
+                    decisionButton(retry ? String(localized: "返工", bundle: .riffet) : String(localized: "不通过", bundle: .riffet), color: palette.fg2) {
                         onAction(WorkflowActionDecide(stepId: step.id, attemptId: attempt.id, verdict: .fail, output: output))
                     }
                     decisionButton(String(localized: "待确认", bundle: .riffet), color: palette.warning) {
@@ -383,9 +455,10 @@ struct ConversationCollaborationHost: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .task(id: "\(sessionID)|\(workbench.isConnected)") {
+            .task(id: [sessionID, workbench.serverOf(sessionID), String(workbench.isConnected)]) {
                 collaboration.agentCalls.bind(sessionId: workbench.isConnected ? sessionID : nil, workbench: workbench)
-                collaboration.workflow.bind(sessionId: workbench.isConnected ? sessionID : nil, workbench: workbench)
+                let api = workbench.isConnected ? workbench.apiForServer(workbench.serverOf(sessionID)) : nil
+                collaboration.workflow.bind(sessionId: sessionID, api: api)
             }
             .onDisappear {
                 collaboration.agentCalls.stop()
@@ -394,19 +467,13 @@ struct ConversationCollaborationHost: ViewModifier {
             .environment(\.sessionAgentCalls, collaboration.agentCalls.calls)
             .environment(\.openAgentCall, openSession)
             .sheet(isPresented: $collaboration.sheetOpen) {
-                if let activeRun = collaboration.workflow.activeRun {
-                    WorkflowRunSheet(
-                        run: activeRun,
-                        busy: collaboration.workflow.busyRunIds.contains(activeRun.id),
-                        error: collaboration.workflow.error,
-                        onAction: { action in
-                            Task { await collaboration.workflow.perform(action, on: activeRun, api: workbench.api) }
-                        },
-                        onOpenSession: { seatId in
-                            collaboration.sheetOpen = false
-                            openSession(seatId)
-                        }
-                    )
+                if let run = collaboration.workflow.activeRun, let api = collaboration.workflow.api {
+                    WorkflowRunBrowser(model: collaboration.workflow, api: api, runID: run.id) { id in
+                        collaboration.sheetOpen = false
+                        openSession(id)
+                    }
+                    .id(ObjectIdentifier(api))
+                    .riffetTypeBoundary()
                 }
             }
     }
