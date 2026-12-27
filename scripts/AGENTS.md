@@ -27,7 +27,7 @@ verify:
 
 ## 外部行为
 
-- `web-perf.mjs` 的应用内切换须命中目标路径和正文，流式输入须在打字期间看到新的正文行，避免测到空闲页面。
+- `web-perf.mjs` 的应用内切换须命中目标路径和正文，流式输入须在打字期间看到新的正文行，避免测到空闲页面。滚动探针按后续移动核对手势重启，缺少可比的移动样本时报错。
 
 - `check:modules`、`check:layers`、`check:docs`（`check-doc-paths.mjs`）及各 `gen:*:check` 在 CI 与 `pnpm verify` 中运行，退出码非 0 即拦截合入。
 - `aif report` 将周报写到仓库外的 `~/.local/share/riffet/aif/`，不向公开仓库写入本地趋势数据。

@@ -189,7 +189,36 @@ async function browser({ cdp, url, mobile, cpu }) {
   const scroll = async (target, distance, speed, repeat = 1) => {
     const at = await locate(target);
     if (!at) throw new Error(`no scroll target ${target}`);
-    await send('Input.synthesizeScrollGesture', { ...at, yDistance: -distance, speed, repeatCount: repeat, repeatDelayMs: 50, gestureSourceType: mobile ? 'touch' : 'mouse' });
+    if (!mobile) return send('Input.synthesizeScrollGesture', { ...at, yDistance: -distance, speed, repeatCount: repeat, repeatDelayMs: 50, gestureSourceType: 'mouse' });
+    // Some headless builds deliver only touchstart/touchend for a synthesized gesture.
+    // Divide the requested travel into swipes that fit inside the visible scroller.
+    const [top, bottom] = await evaluate(`(() => {
+      const rect = document.querySelector(${JSON.stringify(target)}).getBoundingClientRect();
+      return [Math.max(0, rect.top), Math.min(innerHeight, rect.bottom)];
+    })()`);
+    if (bottom <= top) throw new Error(`no visible scroll area for ${target}`);
+    const strokes = Math.ceil(Math.abs(distance) / ((bottom - top) * 0.8));
+    const dy = -distance / strokes;
+    const start = (top + bottom - dy) / 2;
+    const duration = Math.abs(dy) * 1000 / speed;
+    const steps = Math.max(2, Math.ceil(duration / (1000 / 60)));
+    const touch = (type, y) => send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: at.x, y }] });
+    for (let pass = 0; pass <= repeat; pass++) {
+      if (pass) await sleep(50);
+      for (let stroke = 0; stroke < strokes; stroke++) {
+        await touch('touchStart', start);
+        const began = performance.now();
+        try {
+          for (let i = 1; i <= steps; i++) {
+            const wait = began + duration * i / steps - performance.now();
+            if (wait > 0) await sleep(wait);
+            await touch('touchMove', start + dy * i / steps);
+          }
+          // End at rest so momentum from a lift cannot change the next stroke's pace.
+          await sleep(120);
+        } finally { await touch('touchEnd'); }
+      }
+    }
   };
   const goto = async path => {
     const loaded = page.once('Page.loadEventFired');
@@ -858,29 +887,41 @@ async function withJumps(page, label, action, opts) {
     const el = document.querySelector('[data-perf-transcript]');
     const { top, bottom } = el.getBoundingClientRect();
     // Compare the same visible row in px/ms so a missed frame alone is not a jump.
-    const track = window.__jumps = { last: null, pace: [], sizes: [], on: true };
+    const motion = window.__jumps = [];
+    let last, time;
     const loop = now => {
-      if (!track.on) return;
+      if (window.__jumps !== motion) return;
       const rows = new Map([...el.querySelectorAll('[data-row-key]')].map(r => [r.dataset.rowKey, r.getBoundingClientRect().top]));
       const visible = y => y > top && y < bottom;
-      const dt = now - track.time;
-      const key = track.last && [...rows.keys()].find(k => visible(track.last.get(k)) && visible(rows.get(k)) && rows.get(k) > top + 80);
-      if (key && dt > 0) {
-        const moved = rows.get(key) - track.last.get(key);
-        const sorted = [...track.pace].sort((a, b) => a - b);
-        const pace = sorted[sorted.length >> 1] * dt;
-        if (track.pace.length >= 3 && Math.abs(moved - pace) > Math.max(32, Math.abs(pace))) track.sizes.push(Math.round(moved - pace));
-        track.pace.push(moved / dt); if (track.pace.length > 5) track.pace.shift();
-      }
-      track.time = now;
-      track.last = rows;
+      const key = last && [...rows.keys()].find(k => visible(last.get(k)) && visible(rows.get(k)) && rows.get(k) > top + 80);
+      if (key && now > time) motion.push([rows.get(key) - last.get(key), now - time]);
+      time = now;
+      last = rows;
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
   })()`);
-  await measure(page, label, action, opts);
-  const sizes = await page.evaluate('(() => { window.__jumps.on = false; return window.__jumps.sizes; })()');
-  console.log(`    visible jumps of the reading row: ${sizes.length}${sizes.length ? ` (${sizes.slice(0, 12).join(', ')} px)` : ''}`);
+  let motion;
+  try { await measure(page, label, action, opts); }
+  finally { motion = await page.evaluate('(() => { const data = window.__jumps; delete window.__jumps; return data; })()'); }
+  const velocity = motion.map(([moved, dt]) => moved / dt);
+  const sizes = [];
+  let samples = 0;
+  for (let i = 3; i < motion.length; i++) {
+    const [moved, dt] = motion[i];
+    let speed = quantile(velocity.slice(Math.max(0, i - 5), i), 0.5);
+    // CDP pauses between repeats. When the median is still zero, compare the first
+    // moving frame to the next three, excluding the candidate itself. An isolated
+    // jump at rest still has a zero baseline.
+    if (!speed && moved && i + 3 < velocity.length) speed = quantile(velocity.slice(i + 1, i + 4), 0.5);
+    if (speed && moved) samples++;
+    const pace = speed * dt;
+    if (Math.abs(moved - pace) > Math.max(32, Math.abs(pace))) sizes.push(Math.round(moved - pace));
+  }
+  if (!samples) throw new Error('no comparable moving reading rows');
+  // Touch events may be coalesced across paints, especially in short flings.
+  const metric = page.mobile ? 'touch reading-row pace deviations' : 'visible jumps of the reading row';
+  console.log(`    ${metric}: ${sizes.length}${sizes.length ? ` (${sizes.slice(0, 12).join(', ')} px)` : ''}`);
 }
 
 async function streamForMeasurement(page, live, turns, check) {
