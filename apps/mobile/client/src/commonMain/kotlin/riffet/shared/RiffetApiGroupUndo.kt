@@ -10,7 +10,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import riffet.contracts.CHANGES_BUDGET_UNDO_FILES
 import riffet.contracts.RevisionUndoResult
+import riffet.contracts.TaskSubmission
+import riffet.contracts.TaskSubmissionGroup
 import riffet.contracts.SessionOutputScope
 import riffet.contracts.TimelineRow
 import riffet.contracts.UndoGroupPreview
@@ -64,8 +67,47 @@ suspend fun RiffetApi.prepareSelectedUndo(
     return prepared
 }
 
-private suspend fun RiffetApi.prepareGroupUndo(projectId: String, source: JsonObject): PreparedGroupUndo {
-    val undoPath = resolvePath("/api/projects/${projectId.enc()}/changes/undo")
+@Serializable
+private data class TaskDeliveries(val items: List<Delivery>) {
+    @Serializable
+    data class Delivery(val id: String, val submission: TaskSubmission? = null)
+}
+
+/** The task list is the only route carrying submissions. Fetch it when the delivery is opened. */
+@Throws(Exception::class)
+suspend fun RiffetApi.taskSubmission(workItemId: String): TaskSubmission? =
+    get("/api/work-items").decode<TaskDeliveries>().items.singleOrNull { it.id == workItemId }?.submission
+
+fun TaskSubmission.canUndo(group: TaskSubmissionGroup): Boolean =
+    !id.isNullOrBlank() && snapshotState == "complete" && evidence.incomplete != true &&
+        evidence.fileGroups?.singleOrNull { it.projectId == group.projectId } == group &&
+        group.files.size in 1..CHANGES_BUDGET_UNDO_FILES && group.files.none { it.observed == true }
+
+@Throws(Exception::class)
+suspend fun RiffetApi.prepareSubmissionUndo(
+    workItemId: String, submission: TaskSubmission, group: TaskSubmissionGroup,
+): PreparedGroupUndo {
+    require(submission.canUndo(group))
+    // The group was read from this task's server. A local read must never be redirected by the locator.
+    val path = resolveServerPath("/api/projects/${group.projectId.enc()}/changes/undo", targetServerId = targetServerId)
+    val source = buildJsonObject {
+        put("kind", "submission")
+        put("workItemId", workItemId)
+        put("submissionId", submission.id)
+    }
+    val prepared = requestGroupPreview(path, source)
+    val expected = group.files.map { it.path }
+    val returned = prepared.preview.files.map { it.path }
+    if (prepared.preview.fingerprint.isBlank() || returned.size != expected.size || returned.toSet() != expected.toSet() ||
+        returned.distinct().size != returned.size
+    ) throw RiffetHttpException(409, "UNDO_INCOMPLETE", "The preview does not match the submitted files")
+    return prepared
+}
+
+private suspend fun RiffetApi.prepareGroupUndo(projectId: String, source: JsonObject): PreparedGroupUndo =
+    requestGroupPreview(resolvePath("/api/projects/${projectId.enc()}/changes/undo"), source)
+
+private suspend fun RiffetApi.requestGroupPreview(undoPath: String, source: JsonObject): PreparedGroupUndo {
     val body = buildJsonObject {
         put("source", source)
         put("preview", true)

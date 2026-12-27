@@ -214,7 +214,6 @@ internal fun SessionDetailsPane(
     var sharing by remember(current.id, api) { mutableStateOf(false) }
     var forkHandoff by remember(current.id) { mutableStateOf<ForkHandoffMode?>(null) }
     var showAll by remember(current.id) { mutableStateOf<WorkKind?>(null) }
-    // Nothing left to list: fall back to the first level.
     val shownAll = showAll?.takeIf {
         when (it) {
             WorkKind.SUBAGENTS -> subTasks.subagents.isNotEmpty()
@@ -625,7 +624,8 @@ internal fun SessionDetailsPane(
     }
     if (taskStatusOpen && task != null) {
         TaskStatusSheet(
-            task = task,
+            task = task, api = remember(api, agentServer) { api?.forServer(agentServer) },
+            projectName = { id -> listState.projects.find { it.id == id }?.name },
             onDismiss = { taskStatusOpen = false },
             onSelect = { nextStatus ->
                 if (nextStatus != task.status && !taskStatusBusy) {

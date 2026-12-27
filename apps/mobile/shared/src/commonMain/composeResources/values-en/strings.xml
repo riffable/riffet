@@ -415,6 +415,11 @@
     <string name="wf_verdict_pass">Pass</string>
     <string name="wf_verdict_fail">Fail</string>
     <string name="wf_verdict_unclear">Unclear</string>
+    <string name="submission_title">Task delivery</string>
+    <string name="submission_empty">No delivery yet.</string>
+    <string name="submission_unavailable">Could not load the delivery.</string>
+    <string name="submission_undo">Undo delivery changes</string>
+    <string name="submission_confirm">Undo changes to %2$d files in %1$s and keep a checkpoint. Other effects of commands remain.</string>
     <string name="mail_title">Mail</string>
     <string name="mail_compose">Compose</string>
     <string name="mail_refresh">Refresh</string>

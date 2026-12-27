@@ -415,6 +415,11 @@
     <string name="wf_verdict_pass">通过</string>
     <string name="wf_verdict_fail">不通过</string>
     <string name="wf_verdict_unclear">待确认</string>
+    <string name="submission_title">任务交付</string>
+    <string name="submission_empty">任务还没有交付。</string>
+    <string name="submission_unavailable">无法读取任务交付。</string>
+    <string name="submission_undo">撤销交付修改</string>
+    <string name="submission_confirm">将撤销 %1$s 中的 %2$d 个文件，保留检查点和命令产生的其他影响。</string>
     <string name="mail_title">邮箱</string>
     <string name="mail_compose">写邮件</string>
     <string name="mail_refresh">刷新</string>

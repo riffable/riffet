@@ -141,6 +141,46 @@ class LinkedServerRoutingTest {
     }
 
     @Test
+    fun submissionUndoRejectsPartialPreviewsAndConfirmsJustOnceOnTheTaskServer() = runTest {
+        val locator = ObjectServerLocator()
+        val first = """{"path":"a","before":"new","after":"old","expectedHash":"1","resultHash":"2","mode":"100644"}"""
+        val second = first.replace(""""a"""", """"b"""")
+        var requests = 0
+        val http = HttpClient(MockEngine { request ->
+            if (++requests == 1) {
+                assertEquals("/api/servers/peer/work-items", request.url.encodedPath)
+                respond("""{"items":[{"id":"item","submission":{"id":"submitted","summary":"abc","snapshotState":"complete",
+                  "evidence":{"fileGroups":[{"projectId":"project","files":[{"path":"a"},{"path":"b"}]}]}}}]}""")
+            } else {
+                assertEquals("/api/servers/peer/projects/project/changes/undo", request.url.encodedPath)
+                val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
+                assertEquals(Json.parseToJsonElement("""{"kind":"submission","workItemId":"item","submissionId":"submitted"}"""), body["source"])
+                when (requests) {
+                    2 -> respond("""{"files":[$first],"fingerprint":"partial"}""")
+                    3 -> respond("""{"files":[$first,$second],"fingerprint":"whole"}""")
+                    4 -> {
+                        assertEquals(JsonPrimitive("whole"), body["fingerprint"])
+                        respond("""{"checkpointId":"saved","count":2}""")
+                    }
+                    else -> error("repeated confirmation")
+                }
+            }
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://entry", locator = locator).forServer("peer")
+            val submission = assertNotNull(api.taskSubmission("item"))
+            val group = submission.evidence.fileGroups!!.single()
+            assertFalse(submission.copy(snapshotState = "partial").canUndo(group))
+            assertFailsWith<RiffetHttpException> { api.prepareSubmissionUndo("item", submission, group) }
+            val preview = api.prepareSubmissionUndo("item", submission, group)
+            locator.locateOne("project", "other")
+            assertEquals("saved", preview.confirm()?.checkpointId)
+            assertFailsWith<IllegalStateException> { preview.confirm() }
+            assertEquals(4, requests)
+        } finally { http.close() }
+    }
+
+    @Test
     fun groupUndoConfirmsOnThePreviewServerAfterOwnershipChanges() = runTest {
         val locator = ObjectServerLocator()
         locator.locate(listOf("project"), "preview-peer")
