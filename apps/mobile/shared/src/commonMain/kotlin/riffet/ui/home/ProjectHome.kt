@@ -166,7 +166,6 @@ import riffet_mobile.shared.generated.resources.session_task_placeholder
 import riffet_mobile.shared.generated.resources.session_reference_limit
 import riffet_mobile.shared.generated.resources.settings_extra_pair_device_revoked_title
 import riffet_mobile.shared.generated.resources.settings_pair_again
-import riffet.ui.design.agentMarkTint
 
 /*
  * The workbench with no session open: `apps/web/src/app/ProjectHome.tsx`.
@@ -871,9 +870,8 @@ private fun HomeContent(
     val referenceLimitText = stringResource(Res.string.session_reference_limit)
     val caps = config.capabilities
     val controlsEnabled = api != null && !creating && serverUnavailableReason == null
-    val roster = riffet.ui.agents.LocalAgentRoster.current
+    val roster = riffet.ui.agents.rememberAgentRoster(activeServerId)
     val agentName = config.backends.firstOrNull { it.agent == config.agent }?.label?.takeIf { it.isNotBlank() } ?: roster.label(config.agent)
-    val agentIcon = riffet.ui.agents.rememberAgentVector(config.agent, activeServerId)
     val creationFailure = creationError?.takeIf { error == null && (it.code != null || it.detail != null) }
     val composerError = error ?: creationError?.message
     val noticeText = composerError
@@ -940,8 +938,7 @@ private fun HomeContent(
                         settings = ComposerSettings(
                             label = currentModelLabel,
                             agent = if (newSession) agentName else null,
-                            icon = agentIcon,
-                            iconTint = colors.agentMarkTint(config.agent) ?: colors.fg2.takeIf { config.backendId == null },
+                            icon = { size -> riffet.ui.agents.AgentGlyph(config.agent, size, serverId = activeServerId) },
                             enabled = controlsEnabled,
                             onOpen = { sheet = HomeSheet.Model },
                             loading = config.catalogLoading,

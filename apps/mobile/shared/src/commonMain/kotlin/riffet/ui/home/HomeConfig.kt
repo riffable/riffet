@@ -39,13 +39,11 @@ import riffet.shared.settings as fetchServerSettings
 import riffet.shared.updateSettings
 import riffet.shared.withAssistantChoice
 import riffet.ui.design.ChipItem
-import riffet.ui.design.agentMarkTint
 import riffet.ui.pickers.ModelPanelAgents
 import riffet.ui.pickers.ModelPickerGroup
 import riffet.ui.pickers.ModelPickerPages
 import riffet.ui.pickers.PickerSheet
 import riffet.ui.pickers.modelSelectionSummary
-import riffet.ui.theme.LocalRiffetColors
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_catalog_read_failed
 import riffet_mobile.shared.generated.resources.session_default_model
@@ -809,12 +807,10 @@ internal fun withAgentDefaults(settings: riffet.contracts.AppSettings?, agent: S
  */
 @Composable
 internal fun agentChips(backends: List<NativeBackendCatalogEntry>, serverId: String = ""): List<ChipItem> {
-    val colors = LocalRiffetColors.current
-    val roster = riffet.ui.agents.LocalAgentRoster.current
+    val roster = riffet.ui.agents.rememberAgentRoster(serverId)
     return backends.map { entry ->
         val id = entry.agent
-        val icon = androidx.compose.runtime.key(id) { riffet.ui.agents.rememberAgentVector(id, serverId) }
-        ChipItem(id, entry.label.ifBlank { roster.label(id) }, icon = icon,
-            iconTint = colors.agentMarkTint(id) ?: colors.fg2.takeIf { AgentIds.builtin(id) == null }, enabled = entry.available)
+        ChipItem(id, entry.label.ifBlank { roster.label(id) }, enabled = entry.available,
+            leading = { size -> riffet.ui.agents.AgentGlyph(id, size, serverId = serverId) })
     }
 }

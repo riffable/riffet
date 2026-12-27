@@ -129,7 +129,6 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import riffet_mobile.shared.generated.resources.*
-import riffet.ui.design.agentMarkTint
 import androidx.compose.ui.graphics.isSpecified
 import riffet.contracts.Attachment
 import riffet.core.canRetry
@@ -204,7 +203,7 @@ import androidx.compose.runtime.rememberUpdatedState
 /** The "发送设置" chip's content; null hides the chip. */
 class ComposerSettings(
     val label: String,
-    val icon: ImageVector?,
+    val icon: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)?,
     val enabled: Boolean,
     val onOpen: () -> Unit,
     /** The model catalog is being read: the chevron spins. */
@@ -213,8 +212,6 @@ class ComposerSettings(
     val switching: Boolean = false,
     /** The catalog could not be read: the chevron becomes a warning; the chip still opens the sheet. */
     val error: Boolean = false,
-    /** `Color.Unspecified` keeps an agent mark's own colours (the Codex gradient). */
-    val iconTint: Color? = null,
     /** How full the agent's context window is; the ring leads the model name. Null, or not yet reported, draws none. */
     val context: NativeContext? = null,
     /**
@@ -1771,7 +1768,7 @@ private fun SettingsChip(settings: ComposerSettings, modifier: Modifier = Modifi
                         Icon(RiffetIcons.Warning, contentDescription = null, tint = colors.danger,
                             modifier = Modifier.size(metrics.smallIconSize).semantics { stateDescription = failedLabel })
                     }
-                    else -> settings.icon?.let { Icon(it, contentDescription = null, tint = settings.iconTint ?: ink, modifier = Modifier.size(metrics.smallIconSize)) }
+                    else -> settings.icon?.invoke(metrics.smallIconSize)
                 }
             }
         }

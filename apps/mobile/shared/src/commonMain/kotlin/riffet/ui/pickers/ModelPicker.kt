@@ -37,7 +37,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -325,8 +324,7 @@ internal fun ModelPickerPages(
                         val chosen = agentRow.items.firstOrNull { it.key == agentRow.selected }
                         ScopeChip(
                             label = chosen?.label ?: agentRow.selected,
-                            icon = chosen?.icon,
-                            iconTint = chosen?.iconTint,
+                            leading = chosen?.leading,
                             options = agentRow.items,
                             selected = agentRow.selected,
                             onSelect = agentRow.onSelect,
@@ -469,14 +467,13 @@ private fun ScopeChip(
     options: List<ChipItem>,
     selected: String,
     onSelect: (String) -> Unit,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconTint: androidx.compose.ui.graphics.Color? = null,
+    leading: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     var open by remember { mutableStateOf(false) }
     Box {
-        ChipButton(label, active = false, onClick = { open = true }, icon = icon, iconTint = iconTint)
+        ChipButton(label, active = false, onClick = { open = true }, leading = leading)
         RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->
                 RiffetMenuItem(
@@ -484,9 +481,7 @@ private fun ScopeChip(
                     selected = option.key == selected,
                     showCheck = true,
                     enabled = option.enabled,
-                    leading = option.icon?.let { mark -> {
-                        Icon(mark, contentDescription = null, tint = option.iconTint ?: colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-                    } },
+                    leading = option.leading?.let { mark -> { mark(metrics.smallIconSize) } },
                 ) {
                     Text(option.label, style = RiffetMenuText, color = if (option.enabled) colors.fg else LocalRiffetSurfaces.current.disabledContent)
                 }

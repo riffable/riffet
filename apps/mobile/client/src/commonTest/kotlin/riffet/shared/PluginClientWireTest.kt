@@ -3,6 +3,8 @@ package riffet.shared
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
@@ -69,6 +71,37 @@ class PluginClientWireTest {
         assertEquals("primary", approval.actions.first().tone)
         assertEquals("Done", RiffetJson.instance.decodeFromString(PluginApprovalResult.serializer(), """{"message":{"en":"Done"}}""").message?.get("en"))
         assertEquals(null, RiffetJson.instance.decodeFromString(PluginApprovalResult.serializer(), "{}").message)
+    }
+
+    @Test
+    fun agentArtworkOnlyFetchesOriginalForNonPortableIconsAndRefreshesOnInvalidation() = runTest {
+        val reads = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            val id = request.url.encodedPath.substringAfterLast('/')
+            val format = request.url.parameters["format"] ?: "svg"
+            reads += "$id:$format"
+            if (format == "paths") {
+                val code = if (id == "acme.color") "ICON_NOT_PORTABLE" else "AGENT_ICON_NOT_FOUND"
+                respond("""{"error":{"code":"$code","message":"unavailable"}}""", HttpStatusCode.NotFound)
+            } else {
+                respond("<svg/>", headers = headersOf(HttpHeaders.ContentType, "image/svg+xml"))
+            }
+        }) { installRiffetClient() }
+        try {
+            val cache = IconPathCache(RiffetApi(http, "http://localhost"))
+            repeat(2) {
+                assertEquals(null, cache.agentArtwork("acme.missing").second)
+                assertEquals("<svg/>", cache.agentArtwork("acme.color").second?.decodeToString())
+            }
+            assertEquals(listOf("acme.missing:paths", "acme.color:paths", "acme.color:svg"), reads)
+            cache.invalidate()
+            assertEquals(null, cache.cachedAgentArtwork("acme.color").second)
+            reads.clear()
+            cache.agentArtwork("acme.color")
+            assertEquals(listOf("acme.color:paths", "acme.color:svg"), reads)
+        } finally {
+            http.close()
+        }
     }
 
     @Test

@@ -53,7 +53,7 @@ import riffet.ui.design.ToggleChip
 import riffet.ui.design.agentMarkTint
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.home.tildePath
-import riffet.ui.icons.Icon
+import riffet.ui.agents.AgentGlyph
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.AnimatedSheetNotice
 import riffet.ui.pickers.LocalPickerHost
@@ -279,13 +279,10 @@ internal fun ExternalSessionPickerSheet(
                     }
                 }
                 Box {
-                    val selectedAgentVector = if (agent.isNotEmpty()) riffet.ui.agents.rememberAgentVector(agent) else null
-                    val selectedAgentTint = if (agent.isNotEmpty()) colors.agentMarkTint(agent) else null
                     ChipButton(
                         label = if (agent.isEmpty()) stringResource(Res.string.statp_all_agents) else externalAgentLabel(agent),
                         active = agent.isNotEmpty(),
-                        icon = selectedAgentVector,
-                        iconTint = selectedAgentTint,
+                        leading = if (agent.isEmpty()) null else { size -> AgentGlyph(agent, size) },
                         expanded = agentMenuOpen,
                         labelMaxWidth = 200.dp,
                         onClick = { agentMenuOpen = true },
@@ -303,19 +300,10 @@ internal fun ExternalSessionPickerSheet(
                             Text(stringResource(Res.string.statp_all_agents), style = RiffetMenuText, color = colors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         backends.forEach { wire ->
-                            val vector = riffet.ui.agents.rememberAgentVector(wire)
-                            val tint = colors.agentMarkTint(wire)
                             RiffetMenuItem(
                                 selected = agent == wire,
                                 showCheck = true,
-                                leading = {
-                                    Icon(
-                                        imageVector = vector,
-                                        contentDescription = null,
-                                        tint = tint ?: colors.fg2,
-                                        modifier = Modifier.size(metrics.smallIconSize),
-                                    )
-                                },
+                                leading = { AgentGlyph(wire, metrics.smallIconSize) },
                                 onClick = {
                                     agent = wire
                                     agentMenuOpen = false
@@ -357,7 +345,6 @@ internal fun ExternalSessionPickerSheet(
                         items(items, key = { "${it.backendId}\u0000${it.nativeSessionId}" }) { entry ->
                             val agentKey = entry.backendId
                             val enabled = entry.cwdExists
-                            val agentVector = riffet.ui.agents.rememberAgentVector(agentKey)
                             val rawTint = colors.agentMarkTint(agentKey)
                             val iconTint = when {
                                 rawTint == Color.Unspecified -> Color.Unspecified
@@ -374,14 +361,9 @@ internal fun ExternalSessionPickerSheet(
                                 label = entry.title,
                                 description = listOfNotNull(where, entry.gitBranch, time).joinToString(" · "),
                                 leading = {
-                                    Icon(
-                                        imageVector = agentVector,
-                                        contentDescription = null,
-                                        tint = iconTint,
-                                        modifier = Modifier
-                                            .size(metrics.iconSize)
-                                            .alpha(if (enabled) 1f else motion.disabledOpacity),
-                                    )
+                                    Box(Modifier.alpha(if (enabled) 1f else motion.disabledOpacity)) {
+                                        AgentGlyph(agentKey, metrics.iconSize, tint = iconTint)
+                                    }
                                 },
                                 selected = false,
                                 disabledReason = if (enabled) null else stringResource(Res.string.external_directory_missing),
