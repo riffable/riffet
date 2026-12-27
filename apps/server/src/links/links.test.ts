@@ -191,6 +191,38 @@ describe('server links', () => {
     expect((await a.call('POST', peer + route)).status).toBe(415);
   });
 
+  it('blocks session access across incompatible protocols until a compatible handshake', async () => {
+    const dir = join(b.stateDir, 'version-test');
+    await mkdir(dir);
+    const project = b.store.createProject(dir, 'Version test');
+    const session = b.store.createSession({ projectId: project.id, kind: 'native', backendId: 'claude' });
+    const sessions = `/api/servers/${b.serverId}/sessions`;
+    const runs = `${sessions}/${session.id}/runs`;
+    const create = { kind: 'native', backendId: 'claude', projectId: project.id, clientSessionId: randomUUID() };
+    const options = b.links['options'];
+    const original = options.protocol;
+    const reconnect = async (compatible: boolean) => {
+      a.links['dropTunnels'](b.serverId);
+      await until(() => a.links.servers().some(peer => peer.id === b.serverId && peer.online && peer.compatible === compatible));
+    };
+    const denied = { status: 409, body: { error: { code: 'LINK_INCOMPATIBLE' } } };
+    try {
+      options.protocol = { ...original, version: original.version + 1 };
+      // The sender still has the old handshake. The receiver must reject its API tunnel.
+      expect(await a.call('GET', runs)).toMatchObject(denied);
+      await reconnect(false);
+      expect(await a.call('GET', runs)).toMatchObject(denied);
+      expect(await a.call('POST', sessions, create)).toMatchObject(denied);
+      expect(await a.call('POST', `${sessions}/${session.id}/native/send`, { commandId: randomUUID(), text: 'Test' })).toMatchObject(denied);
+      expect(b.store.findSession(create.clientSessionId)).toBeUndefined();
+      expect(b.store.listRuns(session.id)).toHaveLength(0);
+    } finally {
+      options.protocol = original;
+      await reconnect(true);
+    }
+    expect((await a.call('GET', runs)).status).toBe(200);
+  }, 30_000);
+
   it('relays WebSockets', async () => {
     const socket = new WebSocket(`ws://127.0.0.1:${a.port}/api/servers/${b.serverId}/lists/stream`, { headers: { cookie: a.cookie, origin: a.base } });
     const [first] = await new Promise<[string]>((resolve, reject) => { socket.once('message', data => resolve([String(data)])); socket.once('error', reject); socket.once('close', code => reject(new Error(`closed ${code}`))); });

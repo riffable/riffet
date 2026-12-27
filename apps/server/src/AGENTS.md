@@ -25,6 +25,7 @@ verify:
 ## 外部行为
 
 - `terminal_act` 带 `expected` 时，首笔写入前核对终端、控制权和画面版本。
+- 链接协议不兼容时，两端拒绝 API 转发，保留握手和对端网页供升级。
 - 看板核验漏读版本时记为无法判断。
 - 插件按原声明分组，webMainViews 只供跳转。
 - 成员记忆由 `assistant/member-memory.ts` 校验来源和版本。只有有效的 `run_report` 才推进整理进度，入队和会话结束都保留未确认内容。
@@ -65,9 +66,9 @@ verify:
 - 新发言加入列表就要落库再等席位拉起 Agent，否则拉起期间重启会丢发言，讨论恢复成无可继续步骤的「暂停」。
 - 结构化记录先按整段或最外层花括号解析 JSON，失败才取代码围栏：审阅建议字段常含 ```，先取围栏会截到字符串内部；记录失败写 `recordError`，可用 `continue` 的 `record` 单独重跑。
 - 一场讨论持有的会话是席位当前会话加各发言的 `runId`/`recordRunId` 所在会话（`sessionsOf`）：换模型、归档重开后旧会话仍有此前过程和输入，只随讨论删除；启动清理不被任何讨论持有的席位会话（`council.holds`），首条发送时会话已建、席位还没记下它就重启的也在其中。
-- 首次启动生成证书报 OpenSSL `illegal padding`：检查 `links/identity.ts` 的序列号，DER 要求正整数用最短编码，随机首字节清符号位后可能为零。
-- 链接服务因 `ERR_HTTP2_INVALID_STREAM` 崩溃：对端以 `NGHTTP2_NO_ERROR` 关流且 `HEADERS` 与 `RST_STREAM` 合并到达时，`'stream'` 里 `closed` 已真而 `destroyed` 仍假；`links/service.ts` 回复前必须同时查 `stream.destroyed || stream.closed || stream.headersSent`（经 `links/wire.ts#respond`）。
-- 日志反复 `link <name>: socket disconnected ...` 后 `ABORT_ERR` 打崩进程：`links/tunnel.ts#secure` 的握手错误监听不能只用 `once`；`fail()` 后主动销毁 socket，仍可能异步来第二个 `ABORT_ERR`，要持续监听且失败只收口一次。`<stateDir>/diagnostics/crash-guard.json` 也匹配 `crash-*.json`，`crash-diagnostics.ts#readRecentCrashes` 必须排除它，否则 `status` 把保护记录当崩溃报告、格式化 `error.code` 时失败。
+- 证书报 `illegal padding` 时查 `links/identity.ts`。序列号首字节清符号位后可能为零，DER 正整数须用最短编码。
+- `ERR_HTTP2_INVALID_STREAM` 可能由 `HEADERS` 和 `RST_STREAM` 同时到达触发。经 `links/wire.ts#respond` 回复，先查 `destroyed || closed || headersSent`。
+- `links/tunnel.ts#secure` 销毁连接后仍可能收到第二次 `ABORT_ERR`。持续监听错误，失败只处理一次。`crash-diagnostics.ts#readRecentCrashes` 匹配 `crash-*.json` 时排除 `<stateDir>/diagnostics/crash-guard.json`，否则 `status` 格式化 `error.code` 会失败。
 - 异常退出或重启后脱离托管：`cli/launch.ts` 经 `crash-diagnostics.ts` 的 `uncaughtExceptionMonitor` 在退出前同步写 `<stateDir>/diagnostics/crash-*.json`（含插件归因，`status`/`doctor` 展示 24h 内崩溃）；同插件 2 分钟内崩 ≥2 次启动前自动停用，总崩 ≥3 次进 `recovery` 并记入 `<stateDir>/diagnostics/crash-guard.json`；当前目录的登录服务（launchd/systemd）由 `cli/service.ts` 接管，systemd unit 默认 `KillMode=process` 保住 Agent 子进程；无登录服务可用 `riffet start --supervise`（`cli/supervise.ts`）。
 - 手机能读列表却一直离线、日志反复 `TLSV1_ALERT_INTERNAL_ERROR`：会话恢复报 `ERR_SSL_SESSION_ID_CONTEXT_UNINITIALIZED`。`access/tls.ts#acceptTlsOnSamePort` 要求客户端证书，自建 `createSecureContext` 必须带 `sessionIdContext`（裸 context 不会，`tls.createServer` 自动设），否则首次握手成功、重连恢复都被拒。
 - 主端口在 HTTP/TLS 接手前持有原始 TCP 连接；`access/tls.ts#acceptTlsOnSamePort` 从接入时起处理 socket 错误，读失败只关该连接。

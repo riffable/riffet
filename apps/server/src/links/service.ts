@@ -159,7 +159,7 @@ export class LinkService {
         ...(info.note ? { note: info.note } : {}), ...(info.platform ? { platform: info.platform } : {}),
         online: info.state === 'online',
         ...(record.version ? { version: record.version } : {}), ...(record.protocol ? { protocol: record.protocol } : {}),
-        compatible: record.protocol?.version === this.options.protocol.version,
+        compatible: this.compatible(record),
         inbound: record.inbound, outbound: record.outbound,
         ...(record.lastConnectedAt ? { lastConnectedAt: record.lastConnectedAt } : {}),
       } satisfies ServerInfo;
@@ -180,6 +180,10 @@ export class LinkService {
   admits(serverId: string): boolean {
     const record = this.records.get(serverId);
     return !!record && !record.removedByPeer && record.inbound;
+  }
+
+  private compatible(record: StoredLink | undefined): boolean {
+    return record?.protocol?.version === this.options.protocol.version;
   }
 
   webLoginGrant(serverId: string): string | undefined {
@@ -385,6 +389,10 @@ export class LinkService {
           fail(new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label }));
           return;
         }
+        if (status === 409) {
+          fail(incompatibleProtocol(label));
+          return;
+        }
         fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
       };
       const timer = setTimeout(() => {
@@ -410,6 +418,7 @@ export class LinkService {
     if (!record.outbound) throw new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label });
     const client = this.live.get(serverId)?.client;
     if (!client || client.destroyed || client.closed) throw new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label });
+    if (!this.compatible(record)) throw incompatibleProtocol(label);
     return { client, label, stream: client.request({ ':method': 'CONNECT', ':authority': 'riffet.link:80' }) };
   }
 
@@ -737,6 +746,11 @@ export class LinkService {
           stream.once('close', cleanup);
           return;
         }
+        // Older senders can still request the API. Keep the peer's own web UI reachable for upgrades.
+        if (authority !== WEB_AUTHORITY && !this.compatible(this.records.get(linkId))) {
+          if (respond(stream, { ':status': 409 })) stream.end();
+          return;
+        }
         if (!respond(stream, { ':status': 200 })) return;
         const connection = plain(stream as unknown as Duplex) as Duplex & { [LINK_SOCKET]?: string; [LINK_WEB_SOCKET]?: string };
         // A browser on the peer's machine: no link identity, or it would skip this server's sign-in.
@@ -908,6 +922,10 @@ export class LinkService {
   }
 
   private save() { this.store.save(); }
+}
+
+function incompatibleProtocol(label: string) {
+  return new AppError('LINK_INCOMPATIBLE', `${label} runs an incompatible Riffet protocol version`, 409);
 }
 
 function normalUrl(value: string): string {

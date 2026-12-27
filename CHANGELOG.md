@@ -40,6 +40,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- Incompatible linked servers now block conversation requests. You can still open the other server’s web page to update it.
 - Quickly switching back to a web conversation now resumes from the saved position without opening a second stream.
 - On Android and iPhone, open subagent conversations catch up alongside the main conversation after returning to the app or switching networks.
 - Task verification now reports an unclear verdict when the reviewer misses a pinned file version or the delivery is incomplete. Mentioning a passing test alone no longer marks a task as verified.
