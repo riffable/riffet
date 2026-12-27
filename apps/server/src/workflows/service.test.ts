@@ -114,6 +114,14 @@ describe('WorkflowService', () => {
       const workspace = h.store.getProject(original.worktreeProjectId!);
       expect(original.worktreeBase).toBe(start);
       await writeFile(path.join(workspace.cwd, 'file.txt'), 'A\n');
+      const at = new Date().toISOString();
+      h.store.journal.append(original.sessionId, [
+        { kind: 'meta.turn_started', nativeId: 'meta:turn:work:started', turnId: 'work', at, payload: { runId: original.runId } },
+        ...['work', 'other'].map(turnId => ({
+          kind: 'tool_call', nativeId: turnId, turnId, at,
+          payload: { type: 'tool_call', data: { toolCallId: turnId, kind: 'execute', command: 'pnpm test ' + turnId, status: 'failed', exitCode: 2 } },
+        })),
+      ]);
       h.finish(0, 'first delivery');
       await vi.waitFor(() => expect(h.submitted).toHaveLength(2));
       const a = service.get(id).attempts[0].delivery!;
@@ -141,12 +149,17 @@ describe('WorkflowService', () => {
       await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: p.versionId, path: 'file.txt' }))
         .resolves.toMatchObject({ path: 'file.txt', status: 'overlap', leftRanges: [{ beforeStart: 0, beforeEnd: 1 }], rightRanges: [{ beforeStart: 0, beforeEnd: 1 }] });
 
-      await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass' })).resolves.toMatchObject({ recorded: true });
+      await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass', summary: 'Original version passed' })).resolves.toMatchObject({ recorded: true });
       await writeFile(path.join(workspace.cwd, 'file.txt'), 'start\n');
       const { delivery: b } = await service.refreshDelivery(projectId, id, original.id);
       expect(b.files).toBe(0);
+      const page = (versionId: string) => service.deliveries.diff(projectId, id, original.id, versionId, { includeCommands: true });
+      expect((await page(a.versionId)).commands).toMatchObject([{ command: 'pnpm test work', exitCode: 2, result: 'failed' }]);
+      expect((await page(b.versionId)).commands).toBeUndefined();
+      expect((await service.deliveries.diff(projectId, id, original.id, a.versionId, {})).commands).toBeUndefined();
       await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
       await service.tool(reviewer, 'workflow_report', { verdict: 'unclear' });
+      expect(service.get(id).attempts[2].reportedSummary).toBeUndefined();
       await expect(service.tool(reviewer, 'changes_list', { versionId: b.versionId })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
       await expect(service.tool(reviewer, 'changes_compare', { versionId: b.versionId, baseVersionId: a.versionId })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
       await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: b.versionId, path: 'file.txt' })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });

@@ -308,7 +308,7 @@ Implemented:
 Added in P2:
 
 - `WorkItem.criteria`, `questions` (unanswered questions), `submission` (latest submission with evidence); events `submit`, `question`, `answer`, `rework`.
-- Riffet MCP `task_submit` and `task_ask`: exposed only to task-owned sessions (resolved at CLI launch); evidence collected in `work-items/evidence.ts` from tool calls in session logs (`journal_events`, including subagent branches).
+- Riffet MCP `task_submit` and `task_ask`: exposed only to task-owned sessions (resolved at CLI launch); evidence collected in `timeline/evidence.ts` from tool calls in session logs (`journal_events`, including subagent branches).
 - `GET /api/work-items/north-star?from&to&tz`: daily north-star metrics.
 - `GET /api/work-items/:id/brief` (launch brief), `POST /api/work-items/:id/questions/:questionId/answer`, `POST /api/work-items/:id/rework`; answers and rework feedback send as regular messages into the session, deduplicated by `commandId`.
 

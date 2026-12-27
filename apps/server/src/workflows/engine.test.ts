@@ -63,7 +63,8 @@ describe('WorkflowEngine', () => {
     const spec = request([step('independent'), step('gate', { agent: undefined }), step('write', { when: { stepId: 'gate', verdict: 'pass' } })]);
     const { id } = engine.start(spec);
     const [a] = engine.claim(id);
-    const wait = engine.settle(id, a.id, { status: 'completed', output: 'evidence', tokens: 42 });
+    engine.report(id, a.id, 'pass', 'Checks completed');
+    const wait = engine.settle(id, a.id, { status: 'completed', output: 'evidence', tokens: 42, verdict: 'pass' });
     expect(wait.status).toBe('waiting');
     const vote = { kind: 'decide' as const, stepId: 'gate', attemptId: wait.attempts[1].id, verdict: 'fail' as const };
     engine.act(id, vote);
@@ -72,7 +73,7 @@ describe('WorkflowEngine', () => {
     const fork = { kind: 'fork' as const, stepId: 'gate', requestId: 'branch' };
     const branch = engine.act(id, fork);
     expect(engine.act(id, fork).id).toBe(branch.id);
-    expect(branch.attempts).toMatchObject([{ output: 'evidence', reusedFrom: id, sessionId: '', commandId: '' }]);
+    expect(branch.attempts).toMatchObject([{ reportedSummary: 'Checks completed', reportedVerdict: 'pass', output: 'evidence', reusedFrom: id, sessionId: '', commandId: '' }]);
     expect(branch.attempts[0].tokens).toBeUndefined();
     engine.claim(branch.id);
     expect(() => engine.act(branch.id, vote)).toThrow();

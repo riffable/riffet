@@ -11,10 +11,11 @@ import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import type { DurableExecution } from '../store/durable-execution.js';
 import { fingerprint } from '../store/shared.js';
+import { collectEvidence } from '../timeline/evidence.js';
 import { current, dependencies } from './plan.js';
 import { pendingDeliveryRef, workflowDeliveryRefs, type WorkflowDeliveryRef, type WorkflowStore } from './store.js';
 
-interface ReadOptions { baseVersionId?: string; path?: string; offset?: number; limit?: number }
+interface ReadOptions { includeCommands?: boolean; baseVersionId?: string; path?: string; offset?: number; limit?: number }
 type ReadResult<T> = T extends { path: string } ? WorkflowDeliveryDiff : WorkflowDeliveryList;
 type DeliveryTool = 'changes_list' | 'changes_diff' | 'changes_compare' | 'changes_history' | 'changes_conflicts';
 type DeliveryGrant = NonNullable<WorkflowAttempt['inputDeliveries']>[number];
@@ -297,6 +298,12 @@ export class WorkflowDeliveries {
       const previous = baseAttemptId ? this.source(latest, baseAttemptId) : active;
       if (previous.worktree.id !== (baseWorkspaceId ?? worktree.id)
           || !this.versions(previous.attempt).some(item => item.versionId === options.baseVersionId)) throw notFound();
+    }
+    // Manual saves can contain later edits. Only the automatic snapshot belongs to this turn.
+    const { runId: producer, sessionId, createdAt } = active.attempt;
+    if (options.includeCommands && !options.offset && 'files' in result && delivery.automatic && producer && sessionId) {
+      const { commands } = collectEvidence(this.store.journal, [{ id: sessionId, projectId: worktree.id, runId: producer }], createdAt);
+      if (commands.length) result.commands = commands;
     }
     return result;
   }

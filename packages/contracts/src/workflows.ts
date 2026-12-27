@@ -70,6 +70,8 @@ export interface WorkflowDeliveryFile {
   complete?: boolean;
 }
 export interface WorkflowDeliveryList {
+  /** Commands observed in the producing turn, on the first page of an automatic delivery. */
+  commands?: import('./work-items.js').WorkItemCommand[];
   complete?: boolean;
   delivery: WorkflowDelivery;
   files: WorkflowDeliveryFile[];

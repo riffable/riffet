@@ -12,7 +12,8 @@ import { taskPart, type BriefLanguage } from '../prompts/index.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import { AttentionLog } from './attention.js';
-import { collectEvidence, freezeEvidence, workItemVersionWorkspace } from './evidence.js';
+import { collectEvidence } from '../timeline/evidence.js';
+import { freezeEvidence, workItemVersionWorkspace } from './evidence.js';
 import { WorkItemStore } from './store.js';
 
 type LinkedWorkflow = Pick<WorkflowRun, 'id' | 'projectId' | 'workItemId' | 'sessionId' | 'status' | 'updatedAt'> & { name?: string; plan?: WorkflowRun['plan'] };

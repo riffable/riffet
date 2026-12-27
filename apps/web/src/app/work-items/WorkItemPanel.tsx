@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemCommand, type WorkItemEvent, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
+import { WORK_ITEM_LIMITS, WORK_ITEM_STATUSES, type AssistantDelegation, type AssistantDelegationTrigger, type NativeBackendCatalogEntry, type WorkItem, type WorkItemEvent, type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemWatch } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { UndoGroup } from '../panels/UndoGroup';
 import { AgentLogo } from '@/components/AgentLogo';
@@ -13,7 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioG
 import { Notice } from '@/components/ui/notice';
 import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
-import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconEllipsis, IconListTodo, IconMinus, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
+import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconEllipsis, IconListTodo, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
@@ -29,7 +29,7 @@ import { isComposingKey } from '../session/composerKeyboard';
 import { liveOf, type WorkItemView } from './model';
 import { assigneeChoices, assigneeValue } from './NewWorkItemDialog';
 import { QuestionCard } from './QuestionCard';
-import { AssigneeMark, currentVerification, LiveMark, SectionHeading, StatusIcon, useAssigneeLabel, useLiveLabel, useStatusLabel, useVerificationLabel, WorkItemNumber } from './parts';
+import { AssigneeMark, CommandLine, currentVerification, LiveMark, SectionHeading, StatusIcon, useAssigneeLabel, useLiveLabel, useStatusLabel, useVerificationLabel, WorkItemNumber } from './parts';
 
 /**
  * One item, in a panel floating over the board (surfaces §3.1, 悬浮): inset 16, `shadow-peek`, so the
@@ -641,20 +641,6 @@ function Delivery({ projects, workItemId, submission, projectId }: { projects: P
         </div>
       )}
     </section>
-  );
-}
-
-function CommandLine({ command }: { command: WorkItemCommand }) {
-  const { t } = useLingui();
-  const failed = command.result === 'failed';
-  return (
-    <div className="flex items-start gap-2 px-1 py-0.5">
-      <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
-        {command.result === 'ok' ? <IconCheck aria-label={t`成功`} className="size-3.5 text-fg-3" /> : failed ? <IconX aria-label={t`失败`} className="size-3.5 text-danger" /> : <IconMinus aria-label={t`结果未知`} className="size-3.5 text-fg-4" />}
-      </span>
-      <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg-2 select-text">{command.command}</code>
-      {failed && command.exitCode !== undefined && <span className="shrink-0 text-2xs tabular-nums text-danger">{t`退出码 ${command.exitCode}`}</span>}
-    </div>
   );
 }
 

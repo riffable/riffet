@@ -9,6 +9,7 @@ import { ListRow } from '@/components/ui/list-row';
 import { Notice } from '@/components/ui/notice';
 import { api } from '@/lib/api';
 import { errorMessage, formatDateTime } from '@/lib/utils';
+import { CommandLine } from '../../work-items/parts';
 import { RevisionFile, RevisionRow } from '../../panels/RevisionFile';
 import { comparisonBases, type DeliveryRecord } from './deliveryHistory';
 import { Status, useVerdicts } from './shared';
@@ -103,6 +104,10 @@ function DeliveryFiles(selection: Selection) {
   if (!page) return <Spinner />;
   const complete = selection.complete && page.complete !== false;
   return <div className="min-h-0 overflow-auto">
+    {page.commands?.length ? <div className="mb-3">
+      <h3 className="px-1 pb-1 text-xs text-fg-3">{t`交付回合执行的命令`}</h3>
+      {page.commands.map(command => <CommandLine key={command.command} command={command} />)}
+    </div> : null}
     {!complete && <Notice tone="warning">{t`比较范围内有文件缺少快照`}</Notice>}
     {complete && !page.total && <Notice>{t`没有文件改动`}</Notice>}
     {page.files.map(file => <div key={file.path}>

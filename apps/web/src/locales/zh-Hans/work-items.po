@@ -265,7 +265,6 @@ msgid "在等什么…"
 msgstr "在等什么…"
 
 #: src/app/work-items/parts.tsx
-#: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "失败"
 msgstr "失败"
@@ -387,7 +386,7 @@ msgstr "待验收"
 msgid "忽略"
 msgstr "忽略"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/parts.tsx
 msgid "成功"
 msgstr "成功"
 
@@ -762,7 +761,7 @@ msgstr "结束这项委托？"
 msgid "结束追踪"
 msgstr "结束追踪"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/parts.tsx
 msgid "结果未知"
 msgstr "结果未知"
 
@@ -902,7 +901,7 @@ msgid "追踪目标"
 msgstr "追踪目标"
 
 #. placeholder {0}: command.exitCode
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/parts.tsx
 msgid "退出码 {0}"
 msgstr "退出码 {0}"
 

@@ -125,7 +125,7 @@ riffet changes since-pass <新版本> --path src/main.ts -- npm test
 
 原工作流[按主线分叉点比较](../apps/server/src/git/branches.ts)，[交付列表](../apps/server/src/routes/workflows.ts)只取提交数和工作区状态。[查看改动](../apps/web/src/app/automations/workflows/RunDetails.tsx)打开执行会话。[合并](../apps/server/src/git/worktrees.ts)可以在用户确认后提交当时的工作区内容，再合入最新提交。
 
-另两处差异来自[产出统计与 Diff](../apps/server/src/timeline/outputs.ts)采用了不同的快照区间，以及[看板证据](../apps/server/src/work-items/evidence.ts)另行从编辑参数取文件名。只改界面提示，审核者仍拿不到当时那份内容。
+另两处差异来自[产出统计与 Diff](../apps/server/src/timeline/outputs.ts)采用了不同的快照区间，以及[看板证据](../apps/server/src/timeline/evidence.ts)另行从编辑参数取文件名。只改界面提示，审核者仍拿不到当时那份内容。
 
 ## 2. 先把比较范围说清楚
 

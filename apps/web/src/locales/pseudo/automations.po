@@ -160,6 +160,10 @@ msgid "二进制文件"
 msgstr ""
 
 #: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "交付回合执行的命令"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
 msgid "交付版本"
 msgstr ""
 

@@ -14,12 +14,12 @@ co-change:
 
 ## 职责
 
-把每条车道的 journal 日志、Run 与后台任务折叠成 `timeline_rows`，给同步协议按 seq、位置、回合读取。折叠规则本身在 `packages/timeline`，这里只负责增量、持久化和预算。
+按 `packages/timeline` 规则增量折叠日志、Run 和后台任务，持久化为 `timeline_rows`，供同步按 seq、位置、回合读取。
 
 ## 入口
 
 - `service.ts#TimelineService`：折叠调度、读取（`changes`、`page`、`snapshot`、`outline`）和冷会话清理。
-- `fold.ts#LaneFold`：一条车道的折叠窗口，只持有未结束回合的尾部。
+- `fold.ts#LaneFold`：只保留未结束回合的尾部。
 - `tables.ts#TimelineTables`：`timeline_rows`、`timeline_heads`、`timeline_turns` 三张表的读写。
 - `budget.ts#fitRow`：单行预算的截断，截断行带 `truncated.blobRef`；assistant、thought 行不截断。
 - `outputs.ts#aggregateSessionOutputs`：截断前保存工具和子 Agent 的文件变更。列表与 Diff 共用连续快照（docs/SESSION-OUTPUTS.md）。
@@ -37,6 +37,8 @@ co-change:
 - `journal.rebuild` 产生的空日志通知短暂延迟折叠（`REBUILD_SETTLE_MS`）以等待源重新导入，多步重折叠的 `reset` 推迟到 `caughtUp` 后再发出，避免客户端闪现空时间线或半截历史。
 
 ## 外部行为
+
+- `evidence.ts#collectEvidence` 指定 Run 时仅取主会话中归属明确的命令。
 
 - 截存 PNG 和 GIF 时补齐尺寸，重读沿用快照尺寸，避免产生新版本。
 

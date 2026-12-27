@@ -139,6 +139,7 @@ export class WorkflowEngine {
         if (!usable(a) || invalid.has(a.stepId)) continue;
         attempts.push({
           id: randomUUID(), stepId: a.stepId, reusedFrom: source.id, status: a.status, output: a.output, verdict: a.verdict,
+          reportedSummary: a.reportedSummary, reportedVerdict: a.reportedVerdict,
           sourceSessionId: a.sourceSessionId ?? (a.sessionId || undefined), outputTruncated: a.outputTruncated,
           agent: a.agent, model: a.model, sessionId: '', commandId: '', createdAt: at, finishedAt: at,
           worktreeProjectId: a.worktreeProjectId, worktreeBranch: a.worktreeBranch, worktreeBase: a.worktreeBase,
@@ -280,7 +281,7 @@ export class WorkflowEngine {
   report(id: string, attemptId: string, verdict: NonNullable<WorkflowAttempt['reportedVerdict']>, summary?: string): WorkflowRun {
     return this.execution.receive(id, attemptId, a => {
       a.reportedVerdict = verdict;
-      if (summary !== undefined) a.reportedSummary = summary.slice(0, limits.answerChars);
+      a.reportedSummary = summary?.slice(0, limits.answerChars);
     });
   }
 
