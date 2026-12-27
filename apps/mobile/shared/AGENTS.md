@@ -71,7 +71,7 @@ Android 的 Compose Material 3 界面与平台适配。
 
 - `RiffetNavigation.requested` 配对前预留，恢复后只领取一次。切服、审批、配对、进入其他会话或撤销凭据使旧跳转失效。旧收藏写入可结束，回调不跳转或报错。配对有效时离线可看缓存。
 
-- 转录贴底后向上预热，首屏末篇超预算仍整篇解析。
+- 运行提示和交互卡共用末行，测量时贴底，阅读历史时保留锚点。贴底后向上预热，首屏末篇超预算仍整篇解析。
 - 默认 Lucide 首屏后才读图标目录。排查离线自定义图标时对照当前服务器、包 id 和资源哈希。
 
 - 长代码查后台扫描和主线程排版。保留原文，仅对可见块着色，避免屏外重排。
@@ -82,7 +82,7 @@ Android 的 Compose Material 3 界面与平台适配。
 - Mermaid 静态图走系统图片查看器。只有本地外页能收到一次性图片端口，子框架只使用原有图表结果消息。不要给页面注册应用对象或把返回的 SVG 写入外页 DOM。动态、超高、出错或不兼容时保留已加载的网页预览。
 - 可延后的后台步骤走 [TempoWork](src/commonMain/kotlin/riffet/ui/app/TempoWork.kt)。进入额度前先释放锁，恢复后再次校验目标。界面预热还要考虑惯性滚动与设备压力，已露出的内容直接显示。
 - 仅会话页取本次装载的 Presenter。耗时查 [Tempo](../../../docs/guide/android/startup.md) 的 wait 和 run。
-- 首页就绪后停顿、切 Tab 重组或静置 120Hz / `Buffer Stuffing`：核对 `RiffetRetainedTabPager` 按 `ANDROID_TAB_WARM_INTERVAL_MS` 调 `tabPager.mountNextNearest()` 预热（覆盖/失焦/横滑/键盘/侧栏时暂停，未露出页签分帧排版，露出即全量并保留滚动），以及 `TempoLoad.tabSwitching`、`LocalPageVisibility` / `collectAsStateWhileShown()` 和 `LiveBrandMark` 归零。
+- 切页或静置卡顿查 `TempoLoad.tabSwitching`、可见态订阅和 `LiveBrandMark` 归零。底栏每隔 `ANDROID_TAB_WARM_INTERVAL_MS` 调 `mountNextNearest()`，遮挡、失焦、横滑、键盘或侧栏打开时暂停。隐藏页分帧排版，露出即全量并保留滚动。
 
 - Codex 的 `sandbox:/…` 文件链接由 `src/commonMain/kotlin/riffet/ui/timeline/FileAccess.kt#markdownLinkTarget` 提取绝对路径，再按会话项目打开。`sandbox://主机/…` 不交给系统打开。
 - 子树重建或行高跳变查 `RiffetLifecycle`。
