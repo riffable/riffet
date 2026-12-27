@@ -201,6 +201,26 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
   pnpm cli:compat run droid --scenario probe-basic,basic-turn
 ```
 
+### 4.1 反复重启与异常退出
+
+`scripts/soak-agent.ts` 用已安装的 CLI 和本地模拟模型重复跑三项 TCK 场景。要求后端支持离线模拟和运行中重启接管。默认选 Claude Code，也可以用 `--backend codex`。每轮使用独立的项目、CLI 配置和数据库。
+
+```bash
+pnpm exec tsx scripts/soak-agent.ts --seconds 120 --interval 30 --report /tmp/riffet-agent.json
+```
+
+| 场景 | 每轮核对 |
+|---|---|
+| `busy-queue` | 忙时发送第二条消息。第一回合结束后队列继续推进，时间线上只出现一条对应输入。 |
+| `restart-mid-turn` | 模型暂停输出，在已确认投递后重开同一数据库和服务。原回合完成，时间线代次不变，回答末段可见。 |
+| `cli-sigkill-recovery` | 强制退出本轮 CLI，确认原消息只到达模型一次。后续消息可以安全继续或保持阻塞。 |
+
+默认至少跑一轮。七天取 `--seconds 604800`，间隔按每轮开始时间算。到时只完成已开始的轮次，等待期间到时则直接结束。报告原子替换，只有 `state=passed`、`elapsedSeconds` 达标、三项次数都等于 `rounds` 才算通过。中断、缺样和版本变化都不能通过。
+
+每轮清理后查看验证进程的文件描述符和 RSS。mux 需要强制回收或文件描述符比首轮多两个以上时判失败。RSS 只记录首轮、当前值和峰值，包含验证工具开销。CLI 的独立辅助进程由 TCK 回收。
+
+这项实测覆盖同一 Node 进程中反复创建服务和恢复会话。整机断电、单会话持续运行七天、真实模型的任务完成率需要另测。
+
 ## 5. 兼容闭环
 
 上游发布新版后，按「发现 → 隔离验证 → 结果入库 → 运行时降级与信号」闭环处理。确定性的部分由 CI 执行，需要判断的修复由人或团队成员（[TEAM.md](../TEAM.md)）在 CI 报告失败后处理，不做定时空转。
