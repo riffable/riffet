@@ -765,7 +765,8 @@ export function Sidebar(props: Props) {
   const listWindow = useListWindow({ count: entries.length, kindOf, estimate, scroller: scrollRef, list: listRef });
 
   const focusEntry = useCallback((index: number) => {
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-sidebar-index="${index}"] > [role="button"]`);
+    const entry = listRef.current?.querySelector(`[data-sidebar-index="${index}"]`);
+    const row = entry?.querySelector<HTMLElement>(':scope > [role="button"], [data-row-trigger]');
     if (row) {
       pendingFocusKeyRef.current = null;
       row.focus();

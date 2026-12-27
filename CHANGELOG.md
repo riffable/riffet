@@ -45,6 +45,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 ### Fixes
 
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- In the web sidebar, the up and down arrow keys move focus between conversations again.
 - Shutting down a server releases its background checks and file snapshot callbacks so repeated restarts in the same process use less memory.
 - Team members now recognize preferences you confirm and keep older conversations or restored indexes from overwriting your corrections.
 - Workflow deliveries include command results even when the CLI sends a completed turn in a single update.
