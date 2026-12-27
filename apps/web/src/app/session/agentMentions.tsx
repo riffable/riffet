@@ -143,15 +143,20 @@ export function inlineReferenceLabel(reference: PromptContextReference): string 
   return reference.line === undefined ? reference.path : undefined;
 }
 
-/** Whether `reference` is currently represented inline in `text` (so it does not also need a top chip). */
-export function isInlineReference(text: string, reference: PromptContextReference, allReferences?: readonly PromptContextReference[]): boolean {
-  if (isAgentReference(reference)) return true;
-  if (allReferences) {
-    const idx = allReferences.indexOf(reference);
-    if (idx >= 0) return inlineMentionRanges(text, allReferences).some(range => range.index === idx);
+/** Highlight and hide the same mentions. Match the whole set once so overlapping labels
+ * are resolved together, even for drafts with many file chips. */
+export function composerMentions(text: string, references: readonly PromptContextReference[]) {
+  const ranges = inlineMentionRanges(text, references);
+  const written = new Set<PromptContextReference>();
+  for (const range of ranges) written.add(references[range.index]!);
+  let hiddenMask = '';
+  let chipCount = 0;
+  for (const item of references) {
+    const hidden = isInlineOwnedReference(item) || written.has(item);
+    hiddenMask += hidden ? '1' : '0';
+    if (!hidden) chipCount += 1;
   }
-  const label = inlineReferenceLabel(reference);
-  return Boolean(label && mentionRanges(text, [label]).length > 0);
+  return { ranges, hiddenMask, chipCount };
 }
 
 /** Whether a reference should be dropped if its inline `@label` is edited out of `text`. */
@@ -361,7 +366,7 @@ function sameBox(a: Box | undefined, b: Box): boolean {
  * mention opens. The textarea keeps the text, caret, selection, undo and input methods; this only
  * copies its layout, so each mark lies exactly under its words.
  */
-export function ComposerMentionLayer({ textarea, text, references, slashRanges = [], source, openStart, onOpenStart, onChangeReference }: {
+export function ComposerMentionLayer({ textarea, text, references, ranges, slashRanges = [], source, openStart, onOpenStart, onChangeReference }: {
   /**
    * The textarea once it is attached. An element rather than a ref: the layer comes before the
    * textarea, so its layout effects run before the textarea's ref is set, and a draft that has marks
@@ -370,6 +375,7 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
   textarea: HTMLTextAreaElement | null;
   text: string;
   references: readonly PromptContextReference[];
+  ranges: readonly InlineMentionRange[];
   slashRanges?: readonly { start: number; end: number }[];
   source?: AgentMentionSource;
   /** The start of the occurrence opening the menu. Repeated mentions share one reference. */
@@ -379,7 +385,7 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
 }) {
   const marks = useMemo(() => {
     const items: Array<{ start: number; end: number; mentionIndex?: number }> = [];
-    for (const range of inlineMentionRanges(text, references)) {
+    for (const range of ranges) {
       items.push({ start: range.start, end: range.end, mentionIndex: range.index });
     }
     for (const range of slashRanges) {
@@ -394,7 +400,7 @@ export function ComposerMentionLayer({ textarea, text, references, slashRanges =
       cursor = item.end;
     }
     return merged;
-  }, [text, references, slashRanges]);
+  }, [ranges, slashRanges]);
   const { t } = useLingui();
   const [box, setBox] = useState<Box>();
   const [fontVersion, setFontVersion] = useState(0);
@@ -538,6 +544,7 @@ export interface InlineMentionRange { index: number; start: number; end: number 
 
 /** Every non-overlapping inline `@` reference (`@member`, `@Agent`, `@file`, `@session`) in text order. */
 export function inlineMentionRanges(text: string, references: readonly PromptContextReference[]): InlineMentionRange[] {
+  if (!references.length || !text.includes('@')) return [];
   const inlineRefs = references.flatMap((reference, index) => {
     const label = inlineReferenceLabel(reference);
     return label ? [{ index, label }] : [];

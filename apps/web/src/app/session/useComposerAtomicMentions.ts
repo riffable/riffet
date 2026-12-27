@@ -42,6 +42,7 @@ export function useComposerAtomicMentions({
   const dropUnwrittenMentions = (value: string) => {
     if (composingRef.current) return;
     const current = referencesRef.current;
+    if (!current.length && !droppedInlineRefsRef.current.length) return;
     const kept = keepWrittenReferences(value, current);
     if (kept.length !== current.length) {
       const keptSet = new Set(kept);
@@ -54,7 +55,7 @@ export function useComposerAtomicMentions({
           return !label || !existingLabels.has(label);
         }),
       ].slice(0, 16);
-    }
+    } else if (!droppedInlineRefsRef.current.length) return;
     const keptLabels = new Set(kept.map(inlineReferenceLabel).filter((item): item is string => Boolean(item)));
     const occupied = inlineMentionRanges(value, kept);
     const restored: PromptContextReference[] = [];

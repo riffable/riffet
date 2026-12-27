@@ -20,6 +20,7 @@ const SLASH_QUERY_STOP = /[\s)\]}"'）】」』》，。！？；：、]/;
  * `/Users/foo`), fractions (`1/2`), and CJK pairs (`浅色/深色`) never open the menu.
  */
 export function detectSlashTrigger(text: string, caret: number): SlashTrigger | null {
+  if (!text.includes('/')) return null;
   for (let index = caret - 1; index >= 0; index -= 1) {
     const char = text[index]!;
     if (char === '/') {
@@ -119,7 +120,9 @@ export function slashTokenRanges(
   byName: ReadonlyMap<string, SlashCommand>,
   inlineSkills: boolean,
 ): Array<{ start: number; end: number; item: SlashCommand }> {
+  if (!byName.size || !text.includes('/')) return [];
   const first = text.search(/\S/);
+  if (!inlineSkills && text[first] !== '/') return [];
   const ranges: Array<{ start: number; end: number; item: SlashCommand }> = [];
   for (const match of text.matchAll(SLASH_TOKEN)) {
     const item = byName.get(match[2]!);

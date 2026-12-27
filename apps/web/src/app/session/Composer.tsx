@@ -1,5 +1,5 @@
 import { flushSync } from 'react-dom';
-import { memo, useCallback, useEffect, useId, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconChevronDown, IconMaximize, IconMic, IconMinimize, IconPaperclip } from '@/components/icons';
 import { REMOTE_SPEECH_RECOGNIZER } from '@contracts';
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils';
 import { SendLaterMenu } from '../automations/SendLater';
 import { useLists, useSettings } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
-import { ComposerMentionLayer, isInlineOwnedReference, isInlineReference } from './agentMentions';
+import { ComposerMentionLayer, composerMentions } from './agentMentions';
 import { useComposerAtomicMentions } from './useComposerAtomicMentions';
 import { ComposerAttachments } from './ComposerAttachments';
 import { ComposerActionButton, ComposerLeadingActions, ComposerWindowDropOverlay } from './ComposerControls';
@@ -515,7 +515,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   };
   const [mentionMenu, setMentionMenu] = useState<number>();
   const [collabMenuOpen, setCollabMenuOpen] = useState(false);
-  const leadingAgentMention = /^@/.test(text.trimStart());
+  const trimmed = text.trimStart();
+  const leadingAgentMention = trimmed.startsWith('@');
   const showCollabMenu = Boolean(props.collaboration && props.agentMentions && !compact && (collaboration.guests.length > 0 || collaboration.choice || collabMenuOpen));
   const atomicMentions = useComposerAtomicMentions({
     storageKey,
@@ -596,7 +597,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   });
   // Not while dictating: the result still to come rewrites the draft, and would bring back what was just sent.
   const sendLaterDisabled = serverActionDisabled || props.submitDisabled || submitting || uploading || dictating;
-  const canSubmit = Boolean(text.trim()) && !sendLaterDisabled;
+  const canSubmit = Boolean(trimmed) && !sendLaterDisabled;
   submitUnknownRef.current = () => { void submit(); };
 
   const hero = variant === 'hero';
@@ -615,11 +616,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const usage = shows('composerContext') ? props.usage : undefined;
   const toolbar = isMobile || props.pickerRequest?.picker === 'permissions' || shows('composerPermission') ? props.toolbar : undefined;
   const hasMobileSettings = Boolean(toolbar || props.toolsPicker || props.onModelChange || props.startPickers || props.endPickers || usage);
-  const showStop = Boolean(props.onStop && (props.stopping || props.stopWhileSubmitting || (running || props.backgroundCount) && !text.trim()));
+  const showStop = Boolean(props.onStop && (props.stopping || props.stopWhileSubmitting || (running || props.backgroundCount) && !trimmed));
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.
-  const inlineReferenceMask = visibleReferences.map((item) => (isInlineOwnedReference(item) || isInlineReference(text, item, visibleReferences) ? '1' : '0')).join('');
-  const chipReferenceCount = visibleReferences.filter((_item, index) => inlineReferenceMask[index] !== '1').length;
-  const referenceCount = chipReferenceCount + quotes.length;
+  const mentions = useMemo(() => composerMentions(text, visibleReferences), [text, visibleReferences]);
+  const referenceCount = mentions.chipCount + quotes.length;
   const attachedSummary = [
     referenceCount ? t`${referenceCount} 个引用` : '',
     attachments.length ? t`${attachments.length} 个附件` : '',
@@ -643,7 +643,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     <ModelPicker paramsInTrigger align={isMobile || modelLeadsRow ? 'start' : 'end'} models={props.models ?? []} value={props.model} params={props.modelParams} onChange={props.onModelChange} onParamChange={props.onModelParamChange} disabled={disabled || effectivePickersDisabled} loading={props.modelsLoading} error={props.modelsError} onRetry={props.onRetryModels} side={hero && !fullscreen ? 'bottom' : 'top'} inlineParams={isMobile} usageTarget={props.modelUsageTarget} refreshCatalog={props.refreshCatalog} providers={props.providers} alternateChoices={props.memberChoices} activeProviderId={props.activeProviderId} onPreviewProvider={props.onPreviewModelProvider} onSelectProvider={props.onSelectModelProvider} onOpenChange={props.onModelPickerOpenChange} leading={props.modelLeading} sourceLabel={props.modelSourceLabel} />
   ) : null;
   const hasDesktopModelPicker = Boolean(props.modelTrigger || props.onModelChange);
-  const fullscreenToggle = !isMobile && fullscreenOffered && shows('composerFullscreen') && (text.trim() || fullscreen) ? (
+  const fullscreenToggle = !isMobile && fullscreenOffered && shows('composerFullscreen') && (trimmed || fullscreen) ? (
     <Tip label={fullscreen ? t`退出全屏编辑` : t`全屏编辑`}>
       <button
         ref={fullscreenToggleRef}
@@ -658,7 +658,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       </button>
     </Tip>
   ) : null;
-  const stripContent = (chipReferenceCount > 0 || quotes.length > 0 || attachments.length > 0 || uploading) ? <>
+  const stripContent = (referenceCount > 0 || attachments.length > 0 || uploading) ? <>
     {/*
       Desktop shows the rail outright; a phone keeps the one-line summary and its expand
       toggle it has always had, because the rail would push the textarea off a small screen.
@@ -668,7 +668,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       variant="rail"
       attachments={attachments}
       references={visibleReferences}
-      hiddenMask={inlineReferenceMask}
+      hiddenMask={mentions.hiddenMask}
       quotes={quotes}
       onOpenReferenceSession={props.onOpenReferenceSession ? openReferenceSession : undefined}
       pending={pendingUploads}
@@ -781,7 +781,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               moves the inline mention highlight layer in lockstep instead of stranding it at top: 0. */}
           <div className={cn('relative flex flex-col', compact && 'min-w-0 flex-1', fullscreen && 'min-h-0 flex-1', voice && draftEmpty && 'hidden')}>
             {fullscreen && triggerMenu}
-            <ComposerMentionLayer textarea={textareaElement} text={text} references={visibleReferences} slashRanges={invokedSlashRanges} source={props.agentMentions} openStart={mentionMenu} onOpenStart={setMentionMenu} onChangeReference={changeReference} />
+            <ComposerMentionLayer textarea={textareaElement} text={text} references={visibleReferences} ranges={mentions.ranges} slashRanges={invokedSlashRanges} source={props.agentMentions} openStart={mentionMenu} onOpenStart={setMentionMenu} onChangeReference={changeReference} />
             <textarea
               ref={attachTextarea}
               rows={1}
@@ -803,7 +803,12 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               onCompositionStart={atomicMentions.onCompositionStart}
               onCompositionEnd={atomicMentions.onCompositionEnd}
               onPointerDown={atomicMentions.onPointerDown}
-              onChange={(event) => { updateText(event.target.value); dropUnwrittenMentions(event.target.value); syncTrigger(event.target.value, event.target.selectionStart); }}
+              onChange={(event) => {
+                const { value, selectionStart } = event.currentTarget;
+                updateText(value);
+                dropUnwrittenMentions(value);
+                syncTrigger(value, selectionStart);
+              }}
               onClick={atomicMentions.onClick}
               onSelect={atomicMentions.onSelect}
               onFocus={() => { clearBlurTimer(); if (voice && !dictating) setVoiceMode(false, false); }}
