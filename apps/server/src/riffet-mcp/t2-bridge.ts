@@ -417,7 +417,7 @@ function clampNorm(value: number): number {
   return Math.min(999, Math.max(0, value));
 }
 
-function parseNormPoint(value: unknown, label: string): T2Point {
+export function parseNormPoint(value: unknown, label: string): T2Point {
   if (!isPoint(value)) throw new AppError('INVALID_ARGUMENT', `${label} must be an object with integer x,y from 0 to 999`);
   return { x: value.x, y: value.y };
 }

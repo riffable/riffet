@@ -25,4 +25,6 @@ KMP `:t2-wireless`：Apache-2.0 纯净实现的 ADB 线协议编解码（`CNXN`/
 
 ## 排障
 
+- `T2MtInputClient.finish()` 等待守护进程确认释放触点。缺少 `finishAckV1` 时需重启新版守护进程。超时、断线或拒绝后释放结果未知，`close()` 只关闭连接。
+
 - 无线调试连接被拒：确认已在开发者选项开启「无线调试」并完成 6 位配对码配对，且端口来自最新的 `_adb-tls-connect._tcp` 广播。

@@ -8,6 +8,9 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import riffet.mobile.plugin.PointNorm
+import riffet.mobile.plugin.RectNorm
+import riffet.mobile.plugin.RealtimeCanvasControl
 import riffet.contracts.REALTIME_CANVAS_BUDGET_DEFAULT_FRAME_HEIGHT
 import riffet.contracts.REALTIME_CANVAS_BUDGET_DEFAULT_FRAME_WIDTH
 import riffet.contracts.REALTIME_CANVAS_BUDGET_DEFAULT_HEARTBEAT_MS
@@ -39,6 +42,7 @@ object RealtimeCanvasErrors {
 
 /** Valid tactical modes accepted in `L1TacticalIntent v1`. */
 val VALID_INTENT_MODES: Set<String> = setOf(
+    "control",
     "engage",
     "retreat",
     "roam",
@@ -93,6 +97,9 @@ data class RealtimeSessionConfig(
             if (height !in MIN_FRAME_EDGE..REALTIME_CANVAS_BUDGET_MAX_FRAME_HEIGHT) {
                 return Result.failure(IllegalArgumentException("height must be between $MIN_FRAME_EDGE and $REALTIME_CANVAS_BUDGET_MAX_FRAME_HEIGHT"))
             }
+            if (width % 2 != 0 || height % 2 != 0) {
+                return Result.failure(IllegalArgumentException("width and height must both be even"))
+            }
             val fps = args.intField("fps") ?: 30
             if (fps !in 1..REALTIME_CANVAS_BUDGET_MAX_FPS) {
                 return Result.failure(IllegalArgumentException("fps must be between 1 and $REALTIME_CANVAS_BUDGET_MAX_FPS"))
@@ -100,6 +107,10 @@ data class RealtimeSessionConfig(
             val leaseMs = args.intField("leaseMs") ?: REALTIME_CANVAS_BUDGET_DEFAULT_LEASE_MS
             if (leaseMs !in MIN_LEASE_MS..REALTIME_CANVAS_BUDGET_MAX_LEASE_MS) {
                 return Result.failure(IllegalArgumentException("leaseMs must be between $MIN_LEASE_MS and $REALTIME_CANVAS_BUDGET_MAX_LEASE_MS"))
+            }
+            // Each received frame renews a hold. Even ideal delivery must beat the watchdog.
+            if (fps * leaseMs <= 1000) {
+                return Result.failure(IllegalArgumentException("leaseMs must exceed the frame interval (1000 / fps)"))
             }
             val heartbeatMs = args.intField("heartbeatMs") ?: REALTIME_CANVAS_BUDGET_DEFAULT_HEARTBEAT_MS
             if (heartbeatMs !in REALTIME_CANVAS_BUDGET_MIN_HEARTBEAT_MS..REALTIME_CANVAS_BUDGET_MAX_HEARTBEAT_MS) {
@@ -110,8 +121,8 @@ data class RealtimeSessionConfig(
                 )
             }
             val displayId = args.intField("displayId") ?: 0
-            if (displayId < 0) {
-                return Result.failure(IllegalArgumentException("displayId must be >= 0"))
+            if ("displayId" in args && args.intField("displayId") != 0) {
+                return Result.failure(IllegalArgumentException("Only the main display is supported"))
             }
             return Result.success(
                 RealtimeSessionConfig(
@@ -139,8 +150,9 @@ data class L1TacticalIntent(
     val basedOnSeq: Long,
     val ttlMs: Int,
     val mode: String,
-    val aggression: Double,
-    val retreatHp: Int,
+    val aggression: Double? = null,
+    val retreatHp: Int? = null,
+    val control: RealtimeCanvasControl? = null,
     val targetHint: String? = null,
     val fallbackOnExpire: String = "hold",
     val acceptedAtMs: Long = 0L,
@@ -151,24 +163,34 @@ data class L1TacticalIntent(
 
     fun remainingTtlMs(nowMs: Long): Long = (expiresAtMs - nowMs).coerceAtLeast(0L)
 
-    fun toJsonObject(): JsonObject = buildJsonObject {
-        put("schema_version", schemaVersion)
-        put("intent_id", intentId)
-        put("based_on_seq", basedOnSeq)
-        put("ttl_ms", ttlMs)
-        put("mode", mode)
-        put("aggression", aggression)
-        put("retreat_hp", retreatHp)
-        targetHint?.let { put("target_hint", it) }
-        put("fallback_on_expire", fallbackOnExpire)
-        put("accepted_at_ms", acceptedAtMs)
-    }
-
     companion object {
         private const val MAX_ID_CHARS = 96
         private const val MAX_HINT_CHARS = 120
         private const val MIN_RETREAT_HP = 10
         private const val MAX_RETREAT_HP = 60
+
+        private fun parseControl(args: JsonObject, id: String, expires: Long): RealtimeCanvasControl {
+            fun JsonObject.coord(key: String) = intField(key)?.takeIf { it in 0..999 }
+                ?: throw IllegalArgumentException("$key must be an integer from 0 to 999")
+            fun point(key: String) = args[key]?.let {
+                require(it is JsonObject) { "$key must contain x and y" }
+                PointNorm(it.coord("x"), it.coord("y"))
+            }
+            val tap = point("tap_point")
+            val roi = args["roi"]?.let {
+                require(it is JsonObject) { "roi must be a rectangle" }
+                RectNorm(it.coord("left"), it.coord("top"), it.coord("right"), it.coord("bottom")).also { r ->
+                    require(r.width > 0 && r.height > 0) { "roi must have positive area" }
+                }
+            }
+            val minLuma = args.intField("min_luma")
+            if (roi != null || "min_luma" in args) {
+                require(tap != null && roi != null && minLuma != null && minLuma in 0..255) {
+                    "Brightness-gated taps require tap_point, roi and min_luma in 0..255"
+                }
+            }
+            return RealtimeCanvasControl(id, expires, point("hold_point"), tap, roi, minLuma)
+        }
 
         fun parse(args: JsonObject, nowMs: Long): Result<L1TacticalIntent> {
             val serializedBytes = args.toString().encodeToByteArray().size.toLong()
@@ -200,6 +222,22 @@ data class L1TacticalIntent(
             val mode = args.stringField("mode")?.trim().orEmpty()
             if (mode !in VALID_INTENT_MODES) {
                 return Result.failure(IllegalArgumentException("mode must be one of ${VALID_INTENT_MODES.sorted().joinToString(", ")}"))
+            }
+            if (mode == "control") {
+                return runCatching {
+                    val control = parseControl(args, intentId, nowMs + ttlMs)
+                    L1TacticalIntent(
+                        intentId = intentId,
+                        basedOnSeq = basedOnSeq,
+                        ttlMs = ttlMs,
+                        mode = mode,
+                        control = control,
+                        acceptedAtMs = nowMs,
+                    )
+                }
+            }
+            if (listOf("hold_point", "tap_point", "roi", "min_luma").any { it in args }) {
+                return Result.failure(IllegalArgumentException("Touch parameters require mode control"))
             }
             val aggression = args.doubleField("aggression")
                 ?: return Result.failure(IllegalArgumentException("aggression is required"))
@@ -258,11 +296,13 @@ data class L0StateSummary(
     val phase: RealtimeSessionPhase,
     val frameWidth: Int,
     val frameHeight: Int,
-    val fps: Int,
+    val fps: Double,
+    val frameSeq: Long,
+    val meanLuma: Int?,
+    val frameTimestampMs: Long?,
     val activeTouchSlots: Int,
     val maxSlots: Int = REALTIME_CANVAS_BUDGET_MAX_SLOTS,
     val trigger: String = "periodic",
-    val selfHpPct: Int? = null,
     val intentId: String? = null,
     val effectiveMode: String = "hold",
     val intentTtlRemMs: Long = 0L,
@@ -279,10 +319,12 @@ data class L0StateSummary(
         put("frame_width", frameWidth)
         put("frame_height", frameHeight)
         put("fps", fps)
+        put("frame_seq", frameSeq)
+        meanLuma?.let { put("mean_luma", it) }
+        frameTimestampMs?.let { put("frame_timestamp_ms", it) }
         put("active_touch_slots", activeTouchSlots)
         put("max_slots", maxSlots)
         put("trigger", trigger)
-        selfHpPct?.let { put("self_hp_pct", it) }
         put(
             "exec",
             buildJsonObject {

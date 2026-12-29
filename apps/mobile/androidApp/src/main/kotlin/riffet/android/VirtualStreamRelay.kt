@@ -16,6 +16,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.channels.Channel
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import riffet.mobile.t2.wireless.MediaStreamMeta
 import riffet.mobile.t2.wireless.T2InputClient
 import riffet.mobile.t2.wireless.T2MediaClient
@@ -225,8 +228,13 @@ internal object VirtualStreamRelay {
             }) {
                 for (message in incoming) {
                     if (message is Frame.Text) {
-                        // Fire-and-forget NDJSON straight to the daemon input socket.
-                        runCatching { input.sendLine(message.readText()) }
+                        val line = message.readText()
+                        // Each input carries its own target, independent of the active video stream.
+                        if (HostArbiter.instance.activeOwner() != null) {
+                            val event = runCatching { Json.parseToJsonElement(line) as? JsonObject }.getOrNull()
+                            if (event?.get("target") != JsonPrimitive("virtual")) continue
+                        }
+                        runCatching { input.sendLine(line) }
                     }
                 }
             }

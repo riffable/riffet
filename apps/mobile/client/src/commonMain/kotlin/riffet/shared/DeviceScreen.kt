@@ -119,7 +119,8 @@ data class ScreenElement(
         text?.let { put("text", it) }
         desc?.let { put("desc", it) }
         hint?.let { put("hint", it) }
-        if (textTruncated) put("textTruncated", true)
+        // An explicit false distinguishes a full editor value from a legacy, unknown preview.
+        if (textTruncated || (editable && !secret && text != null)) put("textTruncated", textTruncated)
         resourceId?.let { put("resourceId", it) }
         put("bounds", JsonArray(bounds.map(::JsonPrimitive)))
         parentRef?.let { put("in", it) }

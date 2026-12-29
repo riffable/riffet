@@ -3,6 +3,7 @@ package riffet.android
 import android.app.KeyguardManager
 import android.content.Context
 import android.os.PowerManager
+import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -21,6 +22,7 @@ import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
+import riffet.mobile.plugin.PluginCallResult
 import riffet.shared.AppLog
 import riffet.shared.AppPolicy
 import riffet.shared.DeviceControl
@@ -28,7 +30,6 @@ import riffet.shared.DeviceGrants
 import riffet.shared.DeviceStop
 import riffet.shared.RiffetApi
 import riffet.shared.RiskCategory
-import riffet.shared.ScreenRefs
 import riffet.shared.createAppPreferences
 import riffet.shared.screenObservationKey
 import java.time.Instant
@@ -62,8 +63,8 @@ internal class ScreenActionGate(private val rawContext: Context) {
     internal val context get() = riffet.shared.AppLanguages.localize(rawContext)
 
     /** One conversation's refs per session, a few sessions at a time. */
-    private val sessions = object : LinkedHashMap<String, ScreenRefs>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ScreenRefs>?) = size > GATE_MAX_SESSIONS
+    private val sessions = object : LinkedHashMap<String, ScreenSession>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ScreenSession>?) = size > GATE_MAX_SESSIONS
     }
     private val lock = Mutex()
     internal val grants by lazy { DeviceGrants(createAppPreferences()) }
@@ -88,13 +89,18 @@ internal class ScreenActionGate(private val rawContext: Context) {
             (call.args["authorize"] as? JsonObject)?.let { return authorize(call, it) }
         }
         val key = screenObservationKey(call.sessionId)
-        val refs = synchronized(sessions) { sessions.getOrPut(key) { ScreenRefs(includeLineBreaks = true) } }
         return lock.withLock {
+            val session = sessions.getOrPut(key) { ScreenSession() }
+            val refs = session.refs
             when (call.capability) {
                 DeviceCapability.SCREEN_OBSERVE -> observe(service, refs, call, api)
                 DeviceCapability.SCREEN_ACT, DeviceCapability.SCREEN_ACT_CONDITIONAL -> {
                     val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = call.capability == DeviceCapability.SCREEN_ACT) {
-                        controlled { act(service, refs, call) }
+                        controlled(context) {
+                            session.act(call, ::installedVersion) {
+                                act(service, refs, it)
+                            }
+                        }
                     }
                     outcome
                 }
@@ -102,7 +108,7 @@ internal class ScreenActionGate(private val rawContext: Context) {
                     listApps(call.string("query"))
                 } else {
                     val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = true) {
-                        controlled { launch(service, refs, call) }
+                        controlled(context) { launch(service, refs, call) }
                     }
                     outcome
                 }
@@ -110,6 +116,11 @@ internal class ScreenActionGate(private val rawContext: Context) {
             }
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun installedVersion(pkg: String): Long? = runCatching {
+        PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(pkg, 0))
+    }.getOrNull()
 
     internal fun canObserve(service: RiffetAccessibilityService, pkg: String?): Boolean =
         pkg != null && !locked() && !DeviceStop.active() && DeviceControl.allowed.value &&
@@ -120,45 +131,6 @@ internal class ScreenActionGate(private val rawContext: Context) {
         if (locked()) throw ConditionFailure(DeviceErrorCode.LOCKED, "The screen is locked")
         if (!DeviceControl.allowed.value || RiffetAccessibilityService.instance.value !== service || policies.policy(pkg) == AppPolicy.BLOCK) {
             throw ConditionFailure(DeviceErrorCode.NOT_ALLOWED, "Screen control is no longer available")
-        }
-    }
-
-    /** A visual gesture takes its own arbiter lease. Share the owner's touch watcher with T1. */
-    suspend fun controlledGesture(block: suspend () -> DeviceCallOutcome): DeviceCallOutcome =
-        lock.withLock { controlled(block) }
-
-    /**
-     * Runs a control call with the ongoing 停止 notification up. The owner touching the screen
-     * meanwhile counts as 停止: they took over.
-     */
-    private suspend fun controlled(block: suspend () -> DeviceCallOutcome): DeviceCallOutcome {
-        DeviceNotices.controlStarted(context)
-        val unwatch = RiffetAccessibilityService.instance.value?.watchTouches {
-            AppLog.log("device", "the owner touched the screen")
-            DeviceStop.stop()
-        }
-        try {
-            return block()
-        } finally {
-            unwatch?.invoke()
-            DeviceNotices.controlEnded(context)
-        }
-    }
-
-    /** True when the owner's stop cut [block] short. */
-    internal suspend fun stoppable(block: suspend () -> Unit): Boolean = coroutineScope {
-        val started = System.currentTimeMillis()
-        val work = async { block() }
-        val watcher = launch { DeviceStop.until.first { it > started + 1 && DeviceStop.active() }; work.cancel() }
-        try {
-            work.await()
-            false
-        } catch (cancellation: CancellationException) {
-            if (!DeviceStop.active()) throw cancellation
-            AppLog.log("device", "control stopped by the owner")
-            true
-        } finally {
-            watcher.cancel()
         }
     }
 
@@ -179,6 +151,50 @@ internal class ScreenActionGate(private val rawContext: Context) {
         message?.let { put("message", it) }
         target?.let { put("target", it) }
         category?.let { put("category", it.wire) }
+    }
+}
+
+/** Install the touch watcher only after acquiring the screen, never over another owner's lease. */
+internal suspend fun controlledGesture(context: Context, block: suspend () -> PluginCallResult): PluginCallResult =
+    controlled(context) {
+        var result: PluginCallResult? = null
+        if (stoppable { result = block() }) {
+            PluginCallResult.Error(DeviceErrorCode.STOPPED, "The owner stopped screen control")
+        } else checkNotNull(result)
+    }
+
+/**
+ * Runs a control call with the ongoing 停止 notification up. The owner touching the screen
+ * meanwhile counts as 停止: they took over.
+ */
+private suspend fun <T> controlled(context: Context, block: suspend () -> T): T {
+    DeviceNotices.controlStarted(context)
+    val unwatch = RiffetAccessibilityService.instance.value?.watchTouches {
+        AppLog.log("device", "the owner touched the screen")
+        DeviceStop.stop()
+    }
+    try {
+        return block()
+    } finally {
+        unwatch?.invoke()
+        DeviceNotices.controlEnded(context)
+    }
+}
+
+/** True when the owner's stop cut [block] short. */
+internal suspend fun stoppable(block: suspend () -> Unit): Boolean = coroutineScope {
+    val started = System.currentTimeMillis()
+    val work = async { block() }
+    val watcher = launch { DeviceStop.until.first { it > started + 1 && DeviceStop.active() }; work.cancel() }
+    try {
+        work.await()
+        false
+    } catch (cancellation: CancellationException) {
+        if (!DeviceStop.active()) throw cancellation
+        AppLog.log("device", "control stopped by the owner")
+        true
+    } finally {
+        watcher.cancel()
     }
 }
 

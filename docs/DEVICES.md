@@ -184,7 +184,7 @@ Codex 的两条实测结论：
 
 **调用队列**：存在设置表 `riffet-mcp:device-calls`，`{…DeviceCall, deviceId, status: pending | answered | expired | cancelled, deliveredAt?, fileIds?, receipt?, error?}`。先写入再下发；服务启动时为可重放且未结束的调用重新设截止定时器，重启后设备连上照样收到重放，结果没人等就只留记录。截止时写过 `deliveredAt` 的记 `DEVICE_TIMEOUT`，否则 `DEVICE_UNREACHABLE`，两者都给设备流发 `cancel`。Agent 的请求中断（shim 连接断开）时调用记为 `cancelled` 并发 `cancel`。撤销设备时它的待处理调用立即以 `DEVICE_UNREACHABLE` 结束。已结束的保留 24 小时、最多 500 条。
 
-外观写入、`screen.act`（含预授权）、`screen.act.conditional`、启动应用（`app.launch` 且 `list` 不为 `true`）、主屏插件的 `watch_frame` 和 `act_if_unchanged` 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
+外观写入、`screen.act`（含预授权）、`screen.act.conditional`、启动应用（`app.launch` 且 `list` 不为 `true`）、主屏插件的 `watch_frame`、`act_if_unchanged`、`act_gestures` 和实时画布的启动、摘要、意图、停止 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
 
 **预约**：不另存，由待触发的唤醒推导：会话未归档、快照含 `device:<id>`、`dueAt` 在未来。调度器在唤醒创建与离开 `pending`（取消、触发、失败、错过）时通知 `DeviceChannel`，后者向快照里的设备发 `lease` / `lease-cancel`。会话中途改了工具组不补发撤销，设备到点连上即可。
 

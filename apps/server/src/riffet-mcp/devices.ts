@@ -63,13 +63,17 @@ export function isEphemeralCall(capability: DeviceCapability, args: Record<strin
 }
 
 const SCREEN_AGENT = 'riffet.mobile.screen-agent';
-type BoundAction = 'riffet.appearance' | 'screen.act' | 'app.launch' | 'screen.act.conditional' | 'watch_frame' | 'act_if_unchanged';
+type BoundAction = 'riffet.appearance' | 'screen.act' | 'app.launch' | 'screen.act.conditional' |
+  { pluginId: string; op: string };
 
 function boundAction({ capability, args }: DeviceCall): BoundAction | undefined {
   if (capability === 'riffet.appearance' || capability === 'screen.act' || capability === 'screen.act.conditional') return capability;
   if (capability === 'app.launch' && args.list !== true) return capability;
-  if (capability === 'plugin.call' && args.pluginId === SCREEN_AGENT &&
-      (args.op === 'watch_frame' || args.op === 'act_if_unchanged')) return args.op;
+  if (capability === 'plugin.call') {
+    const { pluginId, op } = args;
+    if (pluginId === SCREEN_AGENT && (op === 'watch_frame' || op === 'act_if_unchanged' || op === 'act_gestures')) return { pluginId, op };
+    if (pluginId === REALTIME_CANVAS_PLUGIN_ID && (op === 'start' || op === 'intent' || op === 'summary' || op === 'stop')) return { pluginId, op };
+  }
   return undefined;
 }
 
@@ -227,9 +231,9 @@ export class DeviceChannel {
         if (!capabilities.includes(action)) this.boundCallInterrupted(callId, action);
         continue;
       }
-      const missing = action === 'watch_frame' || action === 'act_if_unchanged'
+      const missing = typeof action === 'object'
         ? !capabilities.includes('plugin.call') || report.mobilePlugins?.some(plugin =>
-          plugin.id === SCREEN_AGENT && plugin.enabled && plugin.ops.includes(action)) === false
+          plugin.id === action.pluginId && plugin.enabled && plugin.ops.includes(action.op)) === false
         : !capabilities.includes(action) || (action === 'screen.act.conditional' && !capabilities.includes('screen.act')) ||
           (action === 'app.launch' && !capabilities.includes('screen.observe') && this.get(callId)?.args.observe === true);
       if (missing) {

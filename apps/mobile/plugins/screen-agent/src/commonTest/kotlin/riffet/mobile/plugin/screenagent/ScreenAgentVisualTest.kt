@@ -6,6 +6,7 @@ import riffet.mobile.plugin.GrayFrame
 import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.PointNorm
+import riffet.mobile.plugin.RectNorm
 import riffet.mobile.plugin.SafetyVerdict
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -25,6 +26,15 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ScreenAgentVisualTest {
+    @Test
+    fun touchGatesSampleTheMirroredDisplayWithoutItsSideBars() {
+        val frame = GrayFrame(6, 2, ByteArray(12) { if (it % 6 in 2..3) 100 else 0 }, timestampMs = 1)
+        val edge = RectNorm(0, 0, 100, 999)
+        assertEquals(0.0, VisualRoiLuma.mean(frame, edge))
+        assertEquals(100.0, VisualRoiLuma.mean(frame, edge, 1080, 1080))
+        assertEquals(100.0, VisualRoiLuma.mean(frame, RectNorm.FULL, 1080, 1080))
+    }
+
     private val json = Json { ignoreUnknownKeys = true }
 
     private fun args(raw: String): JsonObject = json.parseToJsonElement(raw).jsonObject
@@ -329,6 +339,10 @@ class ScreenAgentVisualTest {
         assertEquals(1.0, d["changeRatio"]!!.jsonPrimitive.double, 1e-6)
         assertEquals(0, d["matchedRoi"]!!.jsonPrimitive.content.toInt())
         assertNotNull(d["fileId"])
+        val frameId = d.getValue("frameId").jsonPrimitive.content
+        val tap = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":[100,200]}]}""")
+        plugin.onRemoteCall(ctx("act_if_unchanged", tap)).data()
+        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(ctx("act_if_unchanged", tap)).errorCode())
         assertEquals(1, host.vision.stableWaits)
     }
 
@@ -571,6 +585,39 @@ class ScreenAgentVisualTest {
         assertTrue(host.actuator.ops.all { it is ActuatorOp.TapPoint })
         val results = d.getValue("results") as JsonArray
         assertEquals("multi_tap", (results.single() as JsonObject)["type"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `a queued gesture batch never takes over the active controller's touch watcher`() = runTest {
+        val host = FakeMobilePluginHost()
+        var watched = false
+        val plugin = ScreenAgentPlugin { run ->
+            watched = true
+            run()
+        }
+        plugin.onActivate(host)
+        val action = ctx("act_gestures", args(
+            """{"gestures":[{"type":"tap","point":[1,2]}],"settleMode":"none","observeAfter":false}""",
+        ))
+        val (pending, _) = host.arbiter.withExclusiveLease("another-session") {
+            val wait = async(start = CoroutineStart.UNDISPATCHED) { plugin.onRemoteCall(action) }
+            assertFalse(watched)
+            wait
+        }
+        pending.await().data()
+        assertTrue(watched)
+    }
+
+    @Test
+    fun `act_gestures stops inside a multi_tap when the foreground changes`() = runTest {
+        val (plugin, host) = activated()
+        host.actuator.onPerform = { host.signals.setPlace("other.app") }
+        val result = plugin.onRemoteCall(ctx("act_gestures", args(
+            """{"gestures":[{"type":"multi_tap","points":[[1,2],[3,4]],"tapDelayMs":0}]}""",
+        )))
+        assertEquals("FRAME_CHANGED", result.errorCode())
+        assertEquals(1, host.actuator.ops.size)
+        assertEquals(0, host.vision.stableWaits)
     }
 
     @Test

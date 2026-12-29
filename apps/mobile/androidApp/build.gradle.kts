@@ -57,34 +57,6 @@ val chineseResources = tasks.register<ChineseResources>("generateChineseResource
     outputDirectory.set(layout.buildDirectory.dir("generated/res/appLanguages"))
 }
 
-// Bundle the prebuilt 27 KB pure-Java T2 VirtualDisplay daemon (`bin/t2/riffet-t2.dex`) inside APK
-// assets when available so untethered Wireless Debugging can deploy it without a computer.
-abstract class T2DexAssets : DefaultTask() {
-    @get:InputFile
-    @get:Optional
-    @get:PathSensitive(PathSensitivity.NONE)
-    abstract val dexFile: RegularFileProperty
-    @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
-
-    @TaskAction
-    fun generate() {
-        val dir = outputDirectory.get().asFile.apply { mkdirs() }
-        val src = dexFile.orNull?.asFile
-        val dst = dir.resolve("riffet-t2.dex")
-        if (src != null && src.isFile) {
-            src.copyTo(dst, overwrite = true)
-        } else if (dst.exists()) {
-            dst.delete()
-        }
-    }
-}
-val t2DexSource = rootDir.resolve("../../bin/t2/riffet-t2.dex")
-val t2DexAssets = tasks.register<T2DexAssets>("generateT2DexAssets") {
-    if (t2DexSource.isFile) dexFile.set(t2DexSource)
-    outputDirectory.set(layout.buildDirectory.dir("generated/assets/t2Daemon"))
-}
-
 android {
     sourceSets["main"].assets.srcDir(rootProject.file("plugin-ui"))
     namespace = "riffet.android"
@@ -148,6 +120,53 @@ android {
         // RiffetActivity reads BuildConfig.DEBUG to keep the adb server override out of release builds.
         buildConfig = true
     }
+}
+
+// T2 is deployed independently with app_process. Build it once for all variants from the same
+// sources and Java 8 / API 26 contract as scripts/build-t2-dex.mjs, never from an old bin/ export.
+val t2AndroidJar = androidComponents.sdkComponents.bootClasspath.map { jars ->
+    jars.single { it.asFile.name == "android.jar" }
+}
+val compileT2Daemon = tasks.register<JavaCompile>("compileT2Daemon") {
+    source(rootProject.fileTree("t2-daemon/src") { include("**/*.java") })
+    classpath = files(t2AndroidJar)
+    options.release.set(8)
+    options.encoding = "UTF-8"
+    options.debugOptions.debugLevel = "source,lines"
+    destinationDirectory.set(layout.buildDirectory.dir("intermediates/t2Daemon/classes"))
+}
+
+@CacheableTask
+abstract class T2DexAssets : DefaultTask() {
+    @get:Inject abstract val processes: ExecOperations
+    @get:Classpath abstract val d8: RegularFileProperty
+    @get:Classpath abstract val androidJar: RegularFileProperty
+    @get:InputDirectory
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val classes: DirectoryProperty
+    @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val input = classes.get().asFileTree.matching { include("**/*.class") }.files.sorted()
+        check(input.isNotEmpty()) { "Missing T2 daemon classes" }
+        // Invoke the SDK tool via its Java entry point on every OS, including Windows.
+        processes.javaexec {
+            classpath(d8)
+            mainClass.set("com.android.tools.r8.D8")
+            args("--min-api", "26", "--lib", androidJar.get().asFile, "--output", temporaryDir)
+            args(input)
+        }
+        temporaryDir.resolve("classes.dex").copyTo(outputDirectory.file("riffet-t2.dex").get().asFile, overwrite = true)
+    }
+}
+
+val t2BuildTools = android.buildToolsVersion
+val t2DexAssets = tasks.register<T2DexAssets>("generateT2DexAssets") {
+    classes.set(compileT2Daemon.flatMap { it.destinationDirectory })
+    androidJar.set(t2AndroidJar)
+    d8.set(androidComponents.sdkComponents.sdkDirectory.map { it.file("build-tools/$t2BuildTools/lib/d8.jar") })
+    outputDirectory.set(layout.buildDirectory.dir("generated/assets/t2Daemon"))
 }
 
 androidComponents.onVariants { variant ->

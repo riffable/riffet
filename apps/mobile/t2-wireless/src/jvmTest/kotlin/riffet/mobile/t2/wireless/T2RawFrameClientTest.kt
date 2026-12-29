@@ -8,6 +8,7 @@ import java.io.File
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.net.URLClassLoader
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -247,6 +248,32 @@ class T2RawFrameClientTest {
         } finally {
             server.close()
             serverThread.join(2_000)
+        }
+    }
+
+    @Test
+    fun stalledGrayStreamTimesOutInsteadOfReusingTheLastFrame() = runBlocking {
+        val gray = ByteArray(64 * 64) { it.toByte() }
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val peer = thread {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    reader.readLine()
+                    val output = socket.getOutputStream()
+                    output.write("""{"ok":true,"width":64,"height":64,"pixelFormat":3}""".toByteArray())
+                    output.write(10)
+                    output.write(rfr1Packet(T2RawFrameClient.FMT_GRAY_8, 64, 64, 0, 1, 1, 1000, gray))
+                    output.flush()
+                    // Bound the peer too, so removing the client timeout cannot hang this test.
+                    socket.soTimeout = 2_000
+                    runCatching { reader.readLine() }
+                }
+            }
+            T2RawFrameClient.connect(server.localPort, "tok", format = "gray8", readTimeoutMs = 300).use { client ->
+                assertContentEquals(gray, assertNotNull(client.readFrame(reuseBuffer = true)).payload)
+                assertFailsWith<SocketTimeoutException> { client.readFrame(reuseBuffer = true) }
+            }
+            peer.join(2_000)
         }
     }
 

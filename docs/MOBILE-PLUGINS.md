@@ -133,6 +133,18 @@ const result = await actOnScreenFrame(devices, {
 
 ---
 
+### 实时画布
+
+手机本地启用 `riffet.mobile.realtime-canvas`，将目标应用设为允许，开启无障碍并完成 T2 无线调试配对。实时画布只用主屏，和普通主屏操作互斥。应用必须在前台。
+
+1. `device_realtime_start({packageName})` 取得主屏操作权。T2 输入与帧流的显示器、方向和尺寸匹配，收到有效首帧后才返回成功。
+2. `device_realtime_summary` 返回实际帧序号 `frame_seq`、采集帧率、平均亮度、按住的触点数和决策序号 `seq`。帧流留在手机。帧号变化不会让决策过期。
+3. `device_realtime_intent` 用最近的 `seq` 作为 `based_on_seq`，传新的 `intent_id` 和 `ttl_ms`。接受后旧观察全部失效。过期时先取新摘要。
+4. `mode: "control"` 允许在 0–999 坐标系传 `hold_point` 按住或移动，传 `tap_point` 单击一次。可同时传 `roi` 和 `min_luma`，区域平均亮度达到阈值才点。省略两个点即松开。其他模式只传战术信息。
+5. 接受意图只表示手机收到指令。用后续画面或应用结果确认效果。意图过期会抬指。任务完成调用 `device_realtime_stop`，控制方超过 `idle_timeout_ms` 未更新也会结束。
+
+切窗、断线、用户接管或停用后释放操作权。会话按执行服务器和直接配对的设备选定，重连后需重新启动。权限由手机本地管理。
+
 ## 3. 三层扩展形态与插件市场分发
 
 | 层级 | 形态 | 承载内容 | 分发与更新方式 |
@@ -171,7 +183,7 @@ const result = await actOnScreenFrame(devices, {
 - **底层接口映射**（通过 `host.devices.invokePlugin` 调用手机通用 `riffet.mobile.screen-agent`）：
   - `game_observe_board` → `screen-agent.capture_frame` + 服务端匹配 Profile + 叠加坐标网格与 ROI 高清裁切；
   - `game_wait_turn` → `screen-agent.wait_visual`（传入 Profile 的 `turnWatchRois` / `lumaCondition` / `minChangeRatio`）+ 网格叠加与 ROI 裁切；
-  - `game_play` → 将 `tap` / `drag_card` / `select_and_play` / `wait_stable` 翻译为通用 `screen-agent.act_gestures`（`tap` / `arc_drag` / `multi_tap` / `wait_stable`）；
+  - `game_play` 带 `frameId` 时仅接受一次点按或拖动，经 `act_if_unchanged` 复查，失败后重新观察。其余批次 → 将 `tap` / `drag_card` / `select_and_play` / `wait_stable` 翻译为通用 `screen-agent.act_gestures`（`tap` / `arc_drag` / `multi_tap` / `wait_stable`）；
   - `game_profiles` → 纯服务端读写内置与 `stateDir` 持久化 Profile；
   - `game_status` → 调用 `screen-agent.status` 获取前台与基线状态 + 服务端 Profile 列表。
 

@@ -17,6 +17,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlin.uuid.Uuid
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Clock
 import kotlin.time.TimeSource
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -76,15 +77,19 @@ internal class SessionBaselines(private val maxSessions: Int = MAX_SESSIONS) {
  * [ScreenAgentPlugin]. All domain logic lives here so the plugin's dispatch file stays under the
  * module line ratchet; nothing in this file names a vertical scenario.
  */
-internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
+internal class ScreenAgentVisual(
+    private val controlGesture: suspend (suspend () -> PluginCallResult) -> PluginCallResult,
+    private val isCurrent: () -> Boolean,
+) {
     private val baselines = SessionBaselines()
 
     // -- capture_frame -----------------------------------------------------------------------
 
-    suspend fun captureFrame(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
+    suspend fun captureFrame(h: MobilePluginHost, ctx: PluginCallContext, expected: ForegroundPlace? = null): PluginCallResult {
         val guard = guard(h)
         if (guard is VGuard.Reject) return guard.error
         val place = (guard as VGuard.Allow).place
+        if (expected != null && place != expected) return changed()
 
         val maxEdge = ctx.args.vsInt("maxEdge")?.coerceIn(64, 4096) ?: DEFAULT_EDGE
         val frame = h.vision.capture(maxEdge = maxEdge, includeJpeg = true, includeLuma = true)
@@ -175,17 +180,19 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
             return PluginCallResult.Error(ScreenAgentErrors.INVALID_ARGUMENT, "Expected one tap or drag inside the observed region")
         }
         val (result, _) = h.arbiter.withExclusiveLease("screen-agent:${ctx.sessionId}", allowObstacleClear = false) {
-            val failure = compareFrame(h, ctx.sessionId, base, roi)
-            if (!baselines.consume(ctx.sessionId, base)) return@withExclusiveLease expired()
-            if (failure != null) return@withExclusiveLease failure
-            currentCoroutineContext().ensureActive()
-            val frame = GestureFrame(
-                base.place ?: return@withExclusiveLease expired(),
-                base.captured + DEFAULT_TIMEOUT_MS.milliseconds,
-                isCurrent,
-            )
-            val report = runGestures(h, listOf(gesture), frame)
-            report.abort ?: PluginCallResult.Ok(buildJsonObject { put("executed", report.executed) })
+            controlGesture {
+                val failure = compareFrame(h, ctx.sessionId, base, roi)
+                if (!baselines.consume(ctx.sessionId, base)) return@controlGesture expired()
+                if (failure != null) return@controlGesture failure
+                currentCoroutineContext().ensureActive()
+                val frame = GestureFrame(
+                    base.place ?: return@controlGesture expired(),
+                    base.captured + DEFAULT_TIMEOUT_MS.milliseconds,
+                    isCurrent,
+                )
+                val report = runGestures(h, listOf(gesture), frame)
+                report.abort ?: PluginCallResult.Ok(buildJsonObject { put("executed", report.executed) })
+            }
         }
         return result
     }
@@ -289,12 +296,8 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
             }
         }
 
-        val shot = h.vision.capture(maxEdge = maxEdge, includeJpeg = true, includeLuma = true)
-        val fileId = shot?.let {
-            it.luma?.let { luma -> baselines.put(sessionId, luma) }
-            upload(h, ctx, it, "wait")
-        }
-
+        val shot = captureFrame(h, ctx, (guard as VGuard.Allow).place)
+        if (shot !is PluginCallResult.Ok) return shot
         return PluginCallResult.Ok(
             buildJsonObject {
                 put("changed", changed)
@@ -302,13 +305,7 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
                 put("changeRatio", changeRatio)
                 matchedRoi?.let { put("matchedRoi", it) }
                 meanLuma?.let { put("meanLuma", it) }
-                put("fileId", fileId)
-                put("width", shot?.width ?: 0)
-                put("height", shot?.height ?: 0)
-                val place = h.signals.currentPlace.value
-                put("packageName", place?.packageName)
-                put("activityName", place?.activityName)
-                put("timestampMs", shot?.timestampMs ?: h.clockMs())
+                shot.data.forEach { (key, value) -> put(key, value) }
             },
         )
     }
@@ -319,6 +316,13 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
         val initial = guard(h)
         if (initial is VGuard.Reject) return initial.error
 
+        val origin = (initial as VGuard.Allow).place ?: return changed()
+        // A batch has no pixel precondition, but every point must still land in its original window.
+        val window = GestureFrame(
+            origin,
+            TimeSource.Monotonic.markNow() + (ctx.deadlineEpochMs - Clock.System.now().toEpochMilliseconds()).milliseconds,
+            isCurrent,
+        )
         val gestures = try {
             VisualGestureCodec.decodeGestures(ctx.args["gestures"])
         } catch (e: IllegalArgumentException) {
@@ -340,14 +344,19 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
         val maxEdge = ctx.args.vsInt("maxEdge")?.coerceIn(64, 4096) ?: DEFAULT_EDGE
         val allowObstacleClearing = ctx.args.vsBool("allowObstacleClearing") ?: false
 
-        val run = h.arbiter.withExclusiveLease(
+        val (report, _) = h.arbiter.withExclusiveLease(
             ownerId = "screen-agent:${ctx.sessionId}",
             allowObstacleClear = allowObstacleClearing,
         ) {
-            runGestures(h, gestures)
+            controlGesture {
+                val run = runGestures(h, gestures, window)
+                run.abort ?: PluginCallResult.Ok(buildJsonObject {
+                    put("executed", run.executed)
+                    putJsonArray("results") { run.results.forEach { add(it) } }
+                })
+            }
         }
-        val report = run.first
-        if (report.abort != null) return report.abort
+        if (report !is PluginCallResult.Ok) return report
 
         when (settleMode) {
             Settle.FRAME_STABLE -> h.vision.waitFrameStable(
@@ -363,8 +372,11 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
         var height = 0
         var timestampMs: Long? = null
         if (observeAfter) {
+            checkGesture(h, window)?.let { return it }
             val frame = h.vision.capture(maxEdge = maxEdge, includeJpeg = true, includeLuma = true)
             if (frame != null) {
+                checkGesture(h, window)?.let { return it }
+                if (frame.secure) return changed()
                 frame.luma?.let { baselines.put(ctx.sessionId, it) }
                 fileId = upload(h, ctx, frame, "gestures")
                 width = frame.width
@@ -376,10 +388,7 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
         val place = h.signals.currentPlace.value
         return PluginCallResult.Ok(
             buildJsonObject {
-                put("executed", report.executed)
-                putJsonArray("results") {
-                    report.results.forEach { add(it) }
-                }
+                report.data.forEach { (key, value) -> put(key, value) }
                 fileId?.let { put("fileId", it) }
                 if (width > 0) put("width", width)
                 if (height > 0) put("height", height)
@@ -393,20 +402,11 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
     private suspend fun runGestures(
         h: MobilePluginHost,
         gestures: List<VisualGesture>,
-        frame: GestureFrame? = null,
+        frame: GestureFrame,
     ): GestureRun {
         val results = mutableListOf<JsonObject>()
         var executed = 0
         for ((index, gesture) in gestures.withIndex()) {
-            val label = gestureLabel(gesture)
-            val check = guard(h, targetLabel = label)
-            if (check is VGuard.Reject) {
-                return GestureRun(abort = check.error, executed = executed, results = results)
-            }
-            frame?.rejection((check as VGuard.Allow).place)?.let {
-                val error = PluginCallResult.Error(requireNotNull(it.code), requireNotNull(it.message))
-                return GestureRun(abort = error, executed = executed, results = results)
-            }
             val error = executeGesture(h, gesture, frame)
             if (error != null) {
                 results += gestureResult(index, gesture, ok = false)
@@ -421,7 +421,17 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
     private fun VisualGesture.ArcDrag.stroke() =
         GesturePlanner.arcDrag(from = from, to = to, arcHeight = arcHeight, durationMs = durationMs)
 
-    private suspend fun executeGesture(h: MobilePluginHost, gesture: VisualGesture, frame: GestureFrame?): PluginCallResult.Error? {
+    private suspend fun checkGesture(h: MobilePluginHost, frame: GestureFrame, label: String? = null): PluginCallResult.Error? {
+        currentCoroutineContext().ensureActive()
+        val check = guard(h, targetLabel = label)
+        if (check is VGuard.Reject) return check.error
+        return frame.rejection((check as VGuard.Allow).place)?.let {
+            PluginCallResult.Error(requireNotNull(it.code), requireNotNull(it.message))
+        }
+    }
+
+    private suspend fun executeGesture(h: MobilePluginHost, gesture: VisualGesture, frame: GestureFrame): PluginCallResult.Error? {
+        if (gesture !is VisualGesture.MultiTap) checkGesture(h, frame, gestureLabel(gesture))?.let { return it }
         when (gesture) {
             is VisualGesture.Tap -> {
                 val result = h.actuator.perform(
@@ -456,22 +466,10 @@ internal class ScreenAgentVisual(private val isCurrent: () -> Boolean) {
             }
 
             is VisualGesture.MultiTap -> {
-                for (point in gesture.points) {
-                    val result = h.actuator.perform(
-                        ActuatorOp.TapPoint(
-                            point.clamp(),
-                            gesture.holdMs.coerceIn(1L, 5_000L),
-                            gesture.label,
-                        ),
-                        settle = riffet.mobile.plugin.SettleMode.NONE,
-                    )
-                    if (!result.ok) {
-                        return PluginCallResult.Error(
-                            result.code ?: ScreenAgentErrors.FAILED,
-                            result.message ?: "multi_tap gesture failed",
-                        )
-                    }
-                    delay(gesture.tapDelayMs.coerceIn(0L, 2_000L))
+                for ((index, point) in gesture.points.withIndex()) {
+                    if (index != 0) delay(gesture.tapDelayMs.coerceIn(0L, 2_000L))
+                    val tap = VisualGesture.Tap(point, gesture.holdMs, gesture.label)
+                    executeGesture(h, tap, frame)?.let { return it }
                 }
             }
 

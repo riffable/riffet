@@ -416,16 +416,25 @@ internal class DeviceDial(parent: Job?) : AbstractCoroutineContextElement(Key) {
 suspend fun screenObservationKey(sessionId: String): String =
     currentCoroutineContext()[DeviceDial]?.let { "${it.id}:$sessionId" } ?: sessionId
 
+/** Lifecycle of the connection that delivered the current call. Do not attach jobs to a later dial. */
+suspend fun screenConnectionJob(): Job? = currentCoroutineContext()[DeviceDial]?.job
+
+private fun DeviceCall.pluginOp(pluginId: String): String? =
+    if (capability == DeviceCapability.PLUGIN_CALL && args["pluginId"] == JsonPrimitive(pluginId))
+        (args["op"] as? JsonPrimitive)?.content else null
+
 /** Keep in sync with server boundAction. A partial batch cannot safely start again on redial. */
+private val screenGestureWrites = setOf("act_if_unchanged", "act_gestures")
+private val realtimeWrites = setOf("start", "intent", "stop")
 private fun DeviceCall.screenWrite(): Boolean =
-    capability == DeviceCapability.SCREEN_ACT ||
-        (capability == DeviceCapability.APP_LAUNCH && args["list"] != JsonPrimitive(true))
+    capability == DeviceCapability.SCREEN_ACT || capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
+        (capability == DeviceCapability.APP_LAUNCH && args["list"] != JsonPrimitive(true)) ||
+        pluginOp("riffet.mobile.screen-agent") in screenGestureWrites ||
+        pluginOp("riffet.mobile.realtime-canvas") in realtimeWrites
 
 private fun DeviceCall.boundToConnection(): Boolean =
-    screenWrite() || capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
-        (capability == DeviceCapability.PLUGIN_CALL &&
-            args["pluginId"] == JsonPrimitive("riffet.mobile.screen-agent") &&
-            (args["op"] == JsonPrimitive("watch_frame") || args["op"] == JsonPrimitive("act_if_unchanged")))
+    screenWrite() || pluginOp("riffet.mobile.screen-agent") == "watch_frame" ||
+        pluginOp("riffet.mobile.realtime-canvas") == "summary"
 
 /**
  * The single way a call is carried out: guard (deadline, duplicate) → allowed on this device →
@@ -511,7 +520,7 @@ class DeviceGate(
                     if (remaining == null) executor.execute(call, api) else withTimeoutOrNull(remaining) { executor.execute(call, api) }
                 } catch (cancellation: CancellationException) {
                     // Older servers may resend a cancelled write. Its first gesture may have landed.
-                    if (call.screenWrite() || call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL) {
+                    if (call.screenWrite()) {
                         journal.record(
                             call.callId,
                             DeviceCallOutcome.failure(
@@ -528,7 +537,7 @@ class DeviceGate(
                 }
                 // Past the deadline the server has already answered DEVICE_TIMEOUT; nothing to send.
                 result ?: run {
-                    if (call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL) {
+                    if (call.screenWrite()) {
                         journal.record(
                             call.callId,
                             DeviceCallOutcome.failure("DEVICE_RESULT_UNKNOWN", "Observe after the deadline."),

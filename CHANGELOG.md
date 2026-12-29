@@ -56,6 +56,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Android
 
+- Android can tap a sequence of buttons by their labels and reuse a verified search within a conversation. Screen gestures stop on takeover or disconnect. With T2 enabled, agents can hold one finger and tap with another on an approved app.
 - Preview and undo a task delivery for a project from conversation details. The preview shows which files will change.
 - Review workflow deliveries, compare revisions, check command results and preview merges on your phone.
 - Switching directly between conversations shows messages without waiting for another page transition.

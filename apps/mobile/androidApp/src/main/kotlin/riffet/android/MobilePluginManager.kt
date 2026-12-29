@@ -32,6 +32,8 @@ import riffet.mobile.plugin.screenagent.ScreenAgentPlugin
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.shared.AppLog
+import riffet.shared.AppPolicy
+import riffet.shared.DeviceControl
 import riffet.shared.LocalReflexRuleItem
 import riffet.shared.RiffetApi
 import riffet.shared.screenObservationKey
@@ -70,7 +72,7 @@ internal object MobilePluginManager {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lifecycleLock = Mutex()
 
-    val screenAgentPlugin = ScreenAgentPlugin()
+    val screenAgentPlugin = ScreenAgentPlugin { run -> controlledGesture(appContext, run) }
     val realtimeCanvasPlugin = RealtimeCanvasPlugin()
     val reflexPlugin = ReflexPlugin()
     val notificationsPlugin = NotificationsPlugin()
@@ -175,7 +177,15 @@ internal object MobilePluginManager {
         }
     }
 
+    private fun refreshRealtimeScope() {
+        val allowed = if (isEnabled(RealtimeCanvasPlugin.PLUGIN_ID)) {
+            DeviceControl.apps.changes.value.filterValues { it == AppPolicy.ALLOW.wire }.keys
+        } else emptySet()
+        realtimeCanvasPlugin.setAllowedPackages(allowed)
+    }
+
     private suspend fun syncLocked() = lifecycleLock.withLock {
+        refreshRealtimeScope()
         val serviceConnected = RiffetAccessibilityService.instance.value != null
         val notifConnected = RiffetNotificationListenerService.instance != null
         for (plugin in plugins) {
@@ -216,6 +226,7 @@ internal object MobilePluginManager {
 
     fun statuses(): List<DeviceMobilePluginInfo> {
         if (!initialized) return emptyList()
+        refreshRealtimeScope()
         return plugins.map { plugin ->
             val m = plugin.manifest
             val scope = m.appScope

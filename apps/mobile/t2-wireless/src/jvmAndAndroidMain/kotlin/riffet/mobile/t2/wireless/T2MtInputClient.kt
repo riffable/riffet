@@ -32,6 +32,7 @@ data class MtInputMeta(
     val leaseMs: Long,
     val maxSlots: Int,
     val coordScale: Int,
+    val finishAckV1: Boolean = false,
 ) {
     val isLandscape: Boolean
         get() = displayWidth > 0 && displayHeight > 0 && displayWidth > displayHeight
@@ -79,7 +80,7 @@ data class MtStats(
  * Uses the daemon's compact single-line text protocol (`DOWN`/`MOVE`/`UP`/`BATCH`/`RELEASE_ALL`/
  * `HB`/`PING`/`STATS`/`QUIT`) for minimal serialization latency, with optional automatic keepalive
  * heartbeats at `leaseMs * 0.4` so held fingers never trip the 500 ms lease watchdog during idle
- * holds. On [close], best-effort sends `RELEASE_ALL` before closing the socket.
+ * holds. [finish] waits for a release acknowledgement. [close] only closes the transport.
  */
 class T2MtInputClient internal constructor(
     private val socket: Socket,
@@ -200,15 +201,36 @@ class T2MtInputClient internal constructor(
         )
     }
 
+    /** End this connection's gesture and return the daemon-confirmed number of released slots. */
+    fun finish(cancel: Boolean = true): Int {
+        if (!meta.finishAckV1) {
+            close()
+            throw T2MtInputException("T2_MT_UNSUPPORTED", "Missing FINISH acknowledgement support")
+        }
+        val reply = endSession(if (cancel) "FINISH CANCEL" else "FINISH UP")
+        val count = reply.substringAfter("RELEASED ", "").toIntOrNull()
+        if (count == null || count !in 0..meta.maxSlots || reply != "RELEASED $count") {
+            throw T2MtInputException("T2_MT_RELEASE_FAILED", "Release was not confirmed")
+        }
+        return count
+    }
+
     fun quit() {
+        if (endSession("QUIT") != "BYE") {
+            throw T2MtInputException("T2_MT_RELEASE_FAILED", "QUIT was not confirmed")
+        }
+    }
+
+    private fun endSession(command: String): String {
         stopHeartbeat()
-        if (closed.compareAndSet(false, true)) {
-            runCatching {
-                synchronized(ioLock) {
-                    writeRawLine("QUIT")
-                    readLine(input)
-                }
+        check(closed.compareAndSet(false, true)) { "T2 mt_input socket is closed" }
+        try {
+            return synchronized(ioLock) {
+                if (socket.soTimeout == 0) socket.soTimeout = meta.leaseMs.coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+                writeRawLine(command)
+                readLine(input)
             }
+        } finally {
             runCatching { socket.close() }
         }
     }
@@ -216,13 +238,6 @@ class T2MtInputClient internal constructor(
     override fun close() {
         stopHeartbeat()
         if (!closed.compareAndSet(false, true)) return
-        runCatching {
-            synchronized(ioLock) {
-                if (!socket.isClosed && socket.isConnected) {
-                    writeRawLine("RELEASE_ALL")
-                }
-            }
-        }
         runCatching { socket.close() }
     }
 
@@ -278,13 +293,14 @@ class T2MtInputClient internal constructor(
             landscapeRetryIntervalMs: Long = 200L,
             connectTimeoutMs: Int = 5_000,
             handshakeTimeoutMs: Int = 10_000,
+            readTimeoutMs: Int = 0,
         ): T2MtInputClient {
             val client = if (!requireLandscape) {
-                connectOnce(port, token, target, leaseMs, coordScale, connectTimeoutMs, handshakeTimeoutMs)
+                connectOnce(port, token, target, leaseMs, coordScale, connectTimeoutMs, handshakeTimeoutMs, readTimeoutMs)
             } else {
                 connectLandscape(
                     port, token, target, leaseMs, coordScale,
-                    landscapeTimeoutMs, landscapeRetryIntervalMs, connectTimeoutMs, handshakeTimeoutMs,
+                    landscapeTimeoutMs, landscapeRetryIntervalMs, connectTimeoutMs, handshakeTimeoutMs, readTimeoutMs,
                 )
             }
             if (autoHeartbeat) client.startHeartbeat()
@@ -301,12 +317,13 @@ class T2MtInputClient internal constructor(
             landscapeRetryIntervalMs: Long,
             connectTimeoutMs: Int,
             handshakeTimeoutMs: Int,
+            readTimeoutMs: Int,
         ): T2MtInputClient {
             val deadlineNs = System.nanoTime() + landscapeTimeoutMs.coerceAtLeast(0L) * 1_000_000L
             var attempts = 0
             while (true) {
                 val client = connectOnce(
-                    port, token, target, leaseMs, coordScale, connectTimeoutMs, handshakeTimeoutMs,
+                    port, token, target, leaseMs, coordScale, connectTimeoutMs, handshakeTimeoutMs, readTimeoutMs,
                 )
                 attempts++
                 if (client.meta.isLandscape) return client
@@ -331,6 +348,7 @@ class T2MtInputClient internal constructor(
             coordScale: Int,
             connectTimeoutMs: Int,
             handshakeTimeoutMs: Int,
+            readTimeoutMs: Int,
         ): T2MtInputClient = withContext(Dispatchers.IO) {
             val socket = Socket()
             try {
@@ -373,8 +391,9 @@ class T2MtInputClient internal constructor(
                     leaseMs = (obj["leaseMs"] as? JsonPrimitive)?.longOrNull ?: leaseMs,
                     maxSlots = (obj["maxSlots"] as? JsonPrimitive)?.intOrNull ?: MAX_SLOTS,
                     coordScale = (obj["coordScale"] as? JsonPrimitive)?.intOrNull ?: coordScale,
+                    finishAckV1 = (obj["finishAckV1"] as? JsonPrimitive)?.booleanOrNull == true,
                 )
-                socket.soTimeout = 0
+                socket.soTimeout = readTimeoutMs
                 T2MtInputClient(socket, buffered, output, meta)
             } catch (e: Throwable) {
                 runCatching { socket.close() }

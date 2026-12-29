@@ -303,7 +303,7 @@ class RiffetAccessibilityService : AccessibilityService() {
      * on the screen while a control call runs (docs/DEVICES.md §5). Ignores injected gestures and
      * touches while the owner answers a confirmation ([ownerTurn]). Returns the stop cleanup.
      */
-    fun watchTouches(onTouch: () -> Unit): () -> Unit {
+    fun watchTouches(requireAttached: Boolean = false, onTouch: () -> Unit): () -> Unit {
         val manager = getSystemService(WindowManager::class.java)
         val (view, params) = ScreenControlCapsule.create(this)
         var added = false
@@ -326,7 +326,7 @@ class RiffetAccessibilityService : AccessibilityService() {
                         val touchscreen = event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)
                         val synthesized = clicks.isOwnTouch(event.deviceId, touchscreen, ownTouches.get() > 0, event.eventTime)
                         if (BuildConfig.BUILD_TYPE == "benchmark") {
-                            android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} deliveredMs=${SystemClock.uptimeMillis()} virtual=${event.deviceId == 0 && touchscreen} synthesized=$synthesized")
+                            android.util.Log.i("ControlStep", "outsideMs=${event.eventTime} deliveredMs=${SystemClock.uptimeMillis()} virtual=${event.deviceId <= 0 && touchscreen} synthesized=$synthesized")
                         }
                         if (!synthesized) {
                             fired = true
@@ -337,15 +337,26 @@ class RiffetAccessibilityService : AccessibilityService() {
             }
             false
         }
-        main.post {
-            added = runCatching { manager.addView(view, params) }.onFailure { AppLog.log(TAG, "touch watch unavailable") }.isSuccess
-            if (added) {
-                activeCapsule = view
-                if (ownerTurns.get() > 0) view.visibility = View.GONE
+        fun install() {
+            manager.addView(view, params)
+            added = true
+            activeCapsule = view
+            if (ownerTurns.get() > 0) view.visibility = View.GONE
+        }
+        if (requireAttached) {
+            // A long-running session may not begin until the owner can take over.
+            check(Looper.myLooper() == main.looper)
+            try {
+                install()
+            } catch (error: Exception) {
+                if (nodeClicks === clicks) nodeClicks = null
+                throw error
             }
+        } else {
+            main.post { runCatching { install() }.onFailure { AppLog.log(TAG, "touch watch unavailable") } }
         }
         return {
-            nodeClicks = null
+            if (nodeClicks === clicks) nodeClicks = null
             main.post {
                 if (activeCapsule === view) activeCapsule = null
                 if (added) {
@@ -358,6 +369,16 @@ class RiffetAccessibilityService : AccessibilityService() {
                 }
                 added = false
             }
+        }
+    }
+
+    /** T2 dispatches a virtual touchscreen event just like an accessibility gesture. */
+    fun injectCanvasTouch(send: () -> Unit) {
+        ownTouches.incrementAndGet()
+        try {
+            send()
+        } finally {
+            ownTouchEnded()
         }
     }
 
@@ -502,8 +523,11 @@ internal class NodeClicks {
 
     @Synchronized
     fun isOwnTouch(deviceId: Int, touchscreen: Boolean, gestureInFlight: Boolean, time: Long): Boolean {
-        // InputEvent.getDeviceId() reserves zero for non-physical input, including during gesture grace.
-        if (deviceId != 0 || !touchscreen) return false
+        if (!touchscreen) return false
+        // Android 16 can report a T2-injected touchscreen as the virtual device (-1).
+        // Only claim it during our own dispatch. Never match it to a pending node click.
+        if (deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD) return gestureInFlight
+        if (deviceId != 0) return false
         if (gestureInFlight) return true
         val index = clicks.indexOfLast { it.first <= time }
         if (index < 0 || time !in clicks[index]) return false

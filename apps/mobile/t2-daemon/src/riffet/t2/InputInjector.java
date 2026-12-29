@@ -31,6 +31,7 @@ import java.util.function.Supplier;
  */
 final class InputInjector {
     private static final int INJECT_MODE_ASYNC = 0;
+    private static final int INJECT_MODE_WAIT_FOR_RESULT = 1;
 
     private final Object inputManager;
     private final Method injectMethod;
@@ -146,7 +147,16 @@ final class InputInjector {
                     0
                 );
                 try {
-                    return inject(ev, displayId);
+                    // An outside DOWN can end the app's touch stream without notifying the overlay.
+                    // Ask the dispatcher whether this MOVE still has a target. An async enqueue
+                    // would succeed even after the app stopped receiving every subsequent MOVE.
+                    // FINISH acknowledges dispatcher acceptance of the release, not just enqueue.
+                    int masked = action & MotionEvent.ACTION_MASK;
+                    int mode = (displayId == 0 && masked == MotionEvent.ACTION_MOVE)
+                        || masked == MotionEvent.ACTION_CANCEL || masked == MotionEvent.ACTION_POINTER_UP
+                        || masked == MotionEvent.ACTION_UP
+                        ? INJECT_MODE_WAIT_FOR_RESULT : INJECT_MODE_ASYNC;
+                    return inject(ev, displayId, mode);
                 } finally {
                     ev.recycle();
                 }
@@ -236,11 +246,15 @@ final class InputInjector {
     }
 
     boolean inject(InputEvent event, int displayId) {
+        return inject(event, displayId, INJECT_MODE_ASYNC);
+    }
+
+    private boolean inject(InputEvent event, int displayId, int mode) {
         try {
             if (setDisplayIdMethod != null) {
                 setDisplayIdMethod.invoke(event, displayId);
             }
-            Object res = injectMethod.invoke(inputManager, event, INJECT_MODE_ASYNC);
+            Object res = injectMethod.invoke(inputManager, event, mode);
             return Boolean.TRUE.equals(res);
         } catch (Throwable t) {
             return false;
@@ -249,6 +263,16 @@ final class InputInjector {
 
     boolean tap(int displayId, float x, float y, long holdMs) throws InterruptedException {
         MultiTouchStateMachine sm = machineFor(displayId);
+        if (!sm.beginLegacyGesture()) return false;
+        try {
+            return tap(sm, displayId, x, y, holdMs);
+        } finally {
+            sm.endLegacyGesture();
+        }
+    }
+
+    private boolean tap(MultiTouchStateMachine sm, int displayId, float x, float y, long holdMs)
+        throws InterruptedException {
         long clampedHold = Math.max(0L, Math.min(holdMs, 5000L));
         if (sm.getActiveCount() == 0) {
             long downTime = SystemClock.uptimeMillis();
@@ -275,19 +299,19 @@ final class InputInjector {
      * {@link MultiTouchStateMachine} for 100% backward compatibility.
      */
     boolean pointerDown(int displayId, float x, float y) {
-        return machineFor(displayId).down(0, x, y);
+        return machineFor(displayId).legacyPointer(MotionEvent.ACTION_DOWN, x, y);
     }
 
     boolean pointerMove(int displayId, float x, float y) {
-        return machineFor(displayId).move(0, x, y);
+        return machineFor(displayId).legacyPointer(MotionEvent.ACTION_MOVE, x, y);
     }
 
     boolean pointerUp(int displayId, float x, float y) {
-        return machineFor(displayId).up(0, x, y);
+        return machineFor(displayId).legacyPointer(MotionEvent.ACTION_UP, x, y);
     }
 
     boolean pointerCancel(int displayId, float x, float y) {
-        return machineFor(displayId).releaseAll(true);
+        return machineFor(displayId).legacyPointer(MotionEvent.ACTION_CANCEL, x, y);
     }
 
     // -------------------------------------------------------------------------
@@ -324,14 +348,6 @@ final class InputInjector {
         }
     }
 
-    void mtSetLeaseMs(int displayId, long leaseMs) {
-        machineFor(displayId).setLeaseMs(leaseMs);
-    }
-
-    long mtGetLeaseMs(int displayId) {
-        return machineFor(displayId).getLeaseMs();
-    }
-
     boolean mtCheckLease() {
         boolean anyReleased = false;
         for (MultiTouchStateMachine sm : snapshotMachines()) {
@@ -350,14 +366,8 @@ final class InputInjector {
         return machineFor(displayId).statsMap();
     }
 
-    String mtExecuteLine(int displayId, String line, int displayWidth, int displayHeight, int coordScale) {
-        return machineFor(displayId).executeLine(line, displayWidth, displayHeight, coordScale);
-    }
-
     /**
-     * Serves one {@code mt_input} socket session: sends the JSON handshake, executes compact text
-     * or NDJSON multi-touch commands using live display geometry, and unconditionally releases all
-     * active pointers on {@code displayId} when the connection ends.
+     * Claim the display before acknowledging. Only this socket may finish its own gesture.
      */
     void serveMtSocket(
         Socket s,
@@ -372,12 +382,18 @@ final class InputInjector {
         BooleanSupplier isRunning,
         Supplier<int[]> liveSize
     ) {
-        mtSetLeaseMs(displayId, leaseMs);
+        MultiTouchStateMachine machine = machineFor(displayId);
         try (BufferedWriter out = new BufferedWriter(
                  new OutputStreamWriter(s.getOutputStream(), StandardCharsets.UTF_8))) {
+            if (!machine.beginInput(s, leaseMs)) {
+                out.write("{\"ok\":false,\"code\":\"DEVICE_BUSY\",\"message\":\"Display input is busy\"}\n");
+                out.flush();
+                return;
+            }
             Map<String, Object> ack = new LinkedHashMap<>();
             ack.put("ok", true);
             ack.put("role", "mt_input");
+            ack.put("finishAckV1", true);
             ack.put("target", target);
             ack.put("displayId", displayId);
             ack.put("width", initW);
@@ -385,7 +401,7 @@ final class InputInjector {
             ack.put("displayWidth", initW);
             ack.put("displayHeight", initH);
             ack.put("rotation", initRot);
-            ack.put("leaseMs", mtGetLeaseMs(displayId));
+            ack.put("leaseMs", machine.getLeaseMs());
             ack.put("maxSlots", MultiTouchStateMachine.MAX_SLOTS);
             ack.put("coordScale", coordScale);
             out.write(MiniJson.stringify(ack));
@@ -395,25 +411,36 @@ final class InputInjector {
             String line;
             while (isRunning.getAsBoolean() && (line = in.readLine()) != null) {
                 int[] dims = liveSize.get();
-                String reply = mtExecuteLine(displayId, line, dims[0], dims[1], coordScale);
+                String reply = machine.inputLine(s, line, dims[0], dims[1], coordScale);
                 if (reply != null) {
                     out.write(reply);
                     out.write('\n');
                     out.flush();
-                    if ("BYE".equals(reply)) break;
+                    if ("BYE".equals(reply) || reply.startsWith("RELEASED ") ||
+                        "ERR RELEASE_FAILED".equals(reply) || "ERR NOT_OWNER".equals(reply)) break;
                 }
             }
         } catch (Throwable ignored) {
             // Multi-touch peer disconnected.
         } finally {
-            mtReleaseAll(displayId, false);
+            machine.endInput(s, true);
         }
     }
 
     boolean drag(int displayId, float[] xs, float[] ys, long durationMs) throws InterruptedException {
+        MultiTouchStateMachine sm = machineFor(displayId);
+        if (!sm.beginLegacyGesture()) return false;
+        try {
+            return drag(sm, displayId, xs, ys, durationMs);
+        } finally {
+            sm.endLegacyGesture();
+        }
+    }
+
+    private boolean drag(MultiTouchStateMachine sm, int displayId, float[] xs, float[] ys, long durationMs)
+        throws InterruptedException {
         int n = Math.min(xs.length, ys.length);
         if (n < 2) return false;
-        MultiTouchStateMachine sm = machineFor(displayId);
         int steps = Math.max(n - 1, 1);
         long stepDelay = Math.max(8L, Math.min(durationMs, 5000L) / steps);
 
@@ -510,6 +537,6 @@ final class InputInjector {
     void close() {
         running = false;
         watchdogThread.interrupt();
-        mtReleaseAllDisplays(false);
+        mtReleaseAllDisplays(true);
     }
 }

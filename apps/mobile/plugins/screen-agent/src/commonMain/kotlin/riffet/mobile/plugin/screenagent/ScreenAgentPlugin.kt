@@ -48,7 +48,9 @@ object ScreenAgentErrors {
  *   re-checks emergency stop + safety before every step, and guards `@eN` targets with a stale
  *   text comparison so a reordered/repurposed list slot cannot be tapped by mistake.
  */
-class ScreenAgentPlugin : MobilePlugin {
+class ScreenAgentPlugin(
+    private val controlGesture: suspend (suspend () -> PluginCallResult) -> PluginCallResult = { run -> run() },
+) : MobilePlugin {
     override val manifest: MobilePluginManifest
         get() = MobilePluginManifest(
             id = PLUGIN_ID,
@@ -68,7 +70,7 @@ class ScreenAgentPlugin : MobilePlugin {
         )
 
     private inner class Activation(val host: MobilePluginHost) {
-        val visual = ScreenAgentVisual { activation === this }
+        val visual = ScreenAgentVisual(controlGesture) { activation === this }
     }
 
     @Volatile private var activation: Activation? = null

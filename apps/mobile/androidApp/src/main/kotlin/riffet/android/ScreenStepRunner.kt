@@ -21,6 +21,7 @@ import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
+import riffet.mobile.plugin.PluginSafetyRules
 import riffet.shared.AppPolicy
 import riffet.shared.RiskCategory
 import riffet.shared.RiskClassifier
@@ -34,7 +35,7 @@ import riffet.shared.pixel
 private class StepOutcome(val json: JsonObject, val ok: Boolean, val after: ScreenSnapshot?, val submittedAt: Long? = null)
 
 /** What the steps did so far; an owner's stop answers with these. */
-private class Progress(var screen: ScreenSnapshot) {
+private class Progress(var screen: ScreenSnapshot, val batch: ScreenBatch) {
     var submittedAt: Long? = null
     var inputInFlight = false
     var inputRevision: Long? = null
@@ -44,8 +45,9 @@ private class Progress(var screen: ScreenSnapshot) {
 internal suspend fun ScreenActionGate.act(
     service: RiffetAccessibilityService,
     refs: ScreenRefs,
-    call: DeviceCall,
+    batch: ScreenBatch,
 ): DeviceCallOutcome {
+    val call = batch.call
     val raw = call.args["steps"] as? JsonArray ?: return invalid("steps is required")
     if (raw.size !in 1..GATE_MAX_STEPS) return invalid("steps must list 1 to $GATE_MAX_STEPS steps")
     val conditional = call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL
@@ -75,7 +77,7 @@ internal suspend fun ScreenActionGate.act(
         )
     }
     // Conditional steps read under the revision check, including the very first match.
-    val progress = Progress(origin ?: read(service, refs).first)
+    val progress = Progress(origin ?: read(service, refs).first, batch)
     var stoppedAt: Int? = null
     var echo: Pair<Long, ScreenSnapshot>? = null
     val stopped = stoppable {
@@ -239,6 +241,7 @@ private suspend fun ScreenActionGate.conditionalStep(
         if (step.reading != null) put("verified", "stable")
     }, true, ready)
     step.gestureField?.checkInput(ready, field)
+    if (step.action == "type_when") progress.batch.checkSearchInput(ready, field)
     val resolved = step.copy(ref = field.ref)
     if (step.action == "tap_when") return tap(service, refs, call, index, resolved, ready, deadline)
     return type(service, refs, call, index, resolved, ready, deadline, progress)
@@ -291,6 +294,19 @@ private fun target(refs: ScreenRefs, step: ScreenStep, screen: ScreenSnapshot): 
     return Result.success(screen.at(x, y))
 }
 
+private fun ScreenSnapshot.tapRisk(step: ScreenStep, element: ScreenElement?): RiskCategory? {
+    if (step.x != null) {
+        val activity = RiffetAccessibilityService.currentPlace.value?.takeIf {
+            it.packageName == foreground && it.windowId == topAppWindow
+        }?.activityName
+        if (PluginSafetyRules.isPaymentSurface(foreground, activity) ||
+            PluginSafetyRules.hasIapPromptText(elements.map { it.label })) return RiskCategory.PAY
+    }
+    val risk = element?.let { RiskClassifier.ofTap(it, this) }
+    // Long presses normally open menus. Payment controls always belong to the owner.
+    return risk.takeUnless { step.action == "long_press" && it != RiskCategory.PAY }
+}
+
 private suspend fun ScreenActionGate.tap(
     service: RiffetAccessibilityService, refs: ScreenRefs, call: DeviceCall, index: Int,
     step: ScreenStep, before: ScreenSnapshot, deadline: Long? = null,
@@ -298,8 +314,10 @@ private suspend fun ScreenActionGate.tap(
     val long = step.action == "long_press"
     val element = target(refs, step, before).getOrElse { return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, it.message), false, null) }
     val label = element?.let { it.label.ifEmpty { before.innerText(it) } }?.takeIf { it.isNotBlank() }?.take(80)
-    // A long press opens menus; what it would do is decided by the tap that follows.
-    val category = if (long || element == null) null else RiskClassifier.ofTap(element, before)
+    val category = before.tapRisk(step, element)
+    if (step.observedLabel != null && category != null) {
+        throw ConditionFailure(DeviceErrorCode.NOT_ALLOWED, "Use a separate observed ref for a sensitive action")
+    }
     val draft = if (step.conditional && category == RiskCategory.SEND) before.sendDraft() else null
     val content = when {
         draft != null -> draft.node.text
@@ -314,7 +332,19 @@ private suspend fun ScreenActionGate.tap(
     if (gate.asked) {
         screen = backTo(service, refs, before.foreground)
         if (screen.foreground != before.foreground) return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, "${before.foreground} is no longer in front after the confirmation", label, category), false, screen)
-        if (step.ref != null) current = target(refs, step, screen).getOrElse { return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, it.message, label, category), false, screen) }
+        current = target(refs, step, screen).getOrElse { return StepOutcome(failed(step.action, DeviceErrorCode.FAILED, it.message, label, category), false, screen) }
+        if (step.x != null && (element == null || current == null || current.ref != element.ref ||
+            current.label != element.label || screen.innerText(current) != before.innerText(element) ||
+            screen.tapRisk(step, current) != category || (category == RiskCategory.SEND && composed(screen) != content))) {
+            throw ConditionFailure("SCREEN_CHANGED", "The target changed during confirmation")
+        }
+    }
+    if (step.x != null) {
+        val pkg = screen.foreground ?: throw ConditionFailure("SCREEN_CHANGED", "No foreground app for a coordinate tap")
+        checkControl(service, pkg)
+        if (step.ref != null && screen.at(step.x, requireNotNull(step.y))?.ref != step.ref) {
+            throw ConditionFailure("SCREEN_CHANGED", "The point no longer matches the requested control")
+        }
     }
     if (step.conditional) {
         val origin = if (step.target == null) requireNotNull(refs.sent) else before
@@ -467,6 +497,7 @@ private suspend fun ScreenActionGate.type(
         }
         if (!node.refresh() || !node.isVisibleToUser || node.window?.isActive != true ||
             !node.isFocused || !node.isEditable || node.isPassword || !node.isEnabled ||
+            (progress?.batch?.searchResultId != null && AndroidScreen.isUriInput(node.inputType)) ||
             node.packageName?.toString() != before.foreground || node.windowId != checked.windowId ||
             node.viewIdResourceName?.substringAfter(":id/") != checked.resourceId ||
             !requireNotNull(step.target).matchesLabel(node.text, node.contentDescription, node.isShowingHintText)) {

@@ -68,12 +68,19 @@ object VisualGeometry {
 
 /** Mean brightness of a normalized ROI over a [GrayFrame] (0..255 per pixel). */
 object VisualRoiLuma {
-    fun mean(frame: GrayFrame, roi: RectNorm): Double {
+    fun mean(frame: GrayFrame, roi: RectNorm, sourceWidth: Int = frame.width, sourceHeight: Int = frame.height): Double {
+        // AUTO_MIRROR fits the source at its original aspect ratio, centered in the frame.
+        // SurfaceControl and uncropped callers use the entire frame.
+        require(sourceWidth > 0 && sourceHeight > 0)
+        val width = minOf(frame.width, frame.height * sourceWidth / sourceHeight).coerceAtLeast(1)
+        val height = minOf(frame.height, frame.width * sourceHeight / sourceWidth).coerceAtLeast(1)
+        val left = (frame.width - width) / 2
+        val top = (frame.height - height) / 2
         val clamped = roi.clamp()
-        val x0 = (clamped.left * frame.width / 1000).coerceIn(0, frame.width - 1)
-        val x1 = ((clamped.right + 1) * frame.width / 1000).coerceIn(x0 + 1, frame.width)
-        val y0 = (clamped.top * frame.height / 1000).coerceIn(0, frame.height - 1)
-        val y1 = ((clamped.bottom + 1) * frame.height / 1000).coerceIn(y0 + 1, frame.height)
+        val x0 = left + clamped.left * width / 1000
+        val x1 = (left + (clamped.right + 1) * width / 1000).coerceAtLeast(x0 + 1)
+        val y0 = top + clamped.top * height / 1000
+        val y1 = (top + (clamped.bottom + 1) * height / 1000).coerceAtLeast(y0 + 1)
 
         var sum = 0L
         var count = 0

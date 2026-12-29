@@ -9,6 +9,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -84,6 +87,25 @@ internal class VirtualScreenPlugin : MobilePlugin {
 
     override suspend fun onRemoteCall(ctx: PluginCallContext): PluginCallResult {
         val context = appContext ?: return PluginCallResult.Error("DEVICE_FAILED", "VirtualScreenPlugin not initialized")
+        val writesMain = targetOf(ctx.args) == "main" && when (ctx.op) {
+            "launch", "tap", "drag", "key", "text", "rotate", "action" -> true
+            else -> false
+        }
+        if (!writesMain) return dispatch(context, ctx)
+        val owner = "$PLUGIN_ID:${ctx.callId}"
+        val arbiter = HostArbiter.instance
+        if (!withContext(NonCancellable) { arbiter.tryAcquireLease(owner) }) {
+            return PluginCallResult.Error("DEVICE_BUSY", "The main display is already in use")
+        }
+        return try {
+            currentCoroutineContext().ensureActive()
+            dispatch(context, ctx)
+        } finally {
+            withContext(NonCancellable) { arbiter.releaseLease(owner) }
+        }
+    }
+
+    private suspend fun dispatch(context: Context, ctx: PluginCallContext): PluginCallResult {
         return when (ctx.op) {
             "status" -> handleStatus()
             "launch" -> handleLaunch(context, ctx.args)
@@ -158,30 +180,6 @@ internal class VirtualScreenPlugin : MobilePlugin {
         )
     }
 
-    private suspend fun ensureClient(
-        context: Context,
-        width: Int = 1080,
-        height: Int = 2400,
-        dpi: Int = 420,
-    ): Result<T2LocalClient> {
-        WirelessAdbBootstrap.activeClient()?.let { return Result.success(it) }
-        val snap = WirelessAdbBootstrap.state.value
-        if (!snap.paired && snap.connectEndpoint == null) {
-            return Result.failure(IllegalStateException("Pair Wireless Debugging in Riffet Settings first"))
-        }
-        val started = WirelessAdbBootstrap.bootstrapLocalDaemon(
-            context = context,
-            port = snap.connectEndpoint?.port,
-            width = width,
-            height = height,
-            dpi = dpi,
-        )
-        if (started.isFailure) return Result.failure(started.exceptionOrNull()!!)
-        val client = WirelessAdbBootstrap.activeClient()
-            ?: return Result.failure(IllegalStateException("T2 daemon did not open local client"))
-        return Result.success(client)
-    }
-
     private suspend fun handleLaunch(context: Context, args: JsonObject): PluginCallResult {
         val target = targetOf(args) ?: return invalidTarget()
         val pkg = (args["packageName"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
@@ -203,7 +201,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         val height = (args["height"] as? JsonPrimitive)?.intOrNull ?: 2400
         val dpi = (args["dpi"] as? JsonPrimitive)?.intOrNull ?: 420
 
-        val client = ensureClient(context, width, height, dpi).getOrElse { err ->
+        val client = ensureT2Client(context, width, height, dpi).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -227,7 +225,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         val quality = ((args["quality"] as? JsonPrimitive)?.intOrNull ?: 70).coerceIn(10, 90)
         val includeLuma = (args["includeLuma"] as? JsonPrimitive)?.booleanOrNull == true
         val sinceTimestampMs = (args["sinceTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -276,7 +274,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         val y = (args["y"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..999 }
             ?: return PluginCallResult.Error("INVALID_ARGUMENT", "y must be an integer 0..999")
         val holdMs = ((args["holdMs"] as? JsonPrimitive)?.intOrNull ?: 50).coerceIn(0, 5000)
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -293,7 +291,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
             return PluginCallResult.Error("INVALID_ARGUMENT", "drag requires 2..64 points")
         }
         val durationMs = ((args["durationMs"] as? JsonPrimitive)?.intOrNull ?: 300).coerceIn(0, 10_000)
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -306,7 +304,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         val target = targetOf(args) ?: return invalidTarget()
         val keyCode = (args["keyCode"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 0..1000 }
             ?: return PluginCallResult.Error("INVALID_ARGUMENT", "keyCode must be an integer 0..1000")
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -321,7 +319,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         if (text == null || text.isEmpty() || text.length > 2000) {
             return PluginCallResult.Error("INVALID_ARGUMENT", "text must be 1..2000 characters")
         }
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         // Pure printable ASCII uses the daemon's fast `input text` path. Anything else (Chinese,
@@ -391,7 +389,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
 
     private suspend fun handleRotate(context: Context, args: JsonObject): PluginCallResult {
         val target = targetOf(args) ?: return invalidTarget()
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -411,7 +409,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         if (name != "notifications" && name != "quick_settings") {
             return PluginCallResult.Error("INVALID_ARGUMENT", "name must be 'notifications' or 'quick_settings'")
         }
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
         return runDaemonOp {
@@ -429,7 +427,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         val connection = connectionProvider?.invoke()
             ?: return PluginCallResult.Error("T2_STREAM_FAILED", "No authenticated server connection")
 
-        val client = ensureClient(context).getOrElse { err ->
+        val client = ensureT2Client(context).getOrElse { err ->
             // Any daemon/codec inability is a stream-start failure so the server falls back to P1 JPEG.
             VirtualStreamRelay.stop()
             return PluginCallResult.Error("T2_STREAM_FAILED", err.message ?: "H.264 stream unavailable")

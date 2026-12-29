@@ -1,4 +1,5 @@
 # Steps (`device_act`)
+- For a fixed keypad, send exact labels directly as `steps: ["3","×","8","="]` with the latest `snapshotId` and `observe:true`. Every label must identify one clickable button before the first tap. Do not mix strings with step objects. Check the returned targets and actual result. A stopped batch may already have entered part of the sequence. Reobserve before continuing.
 - `tap` / `long_press`: `{action, ref}` or `{action, x, y}` (0–999). Prefer `ref`; use coordinates only when no node exists.
 - `type`: `{action: "type", text, ref?, submit?}`. Replaces the field's content (or the currently focused field when `ref` is omitted) and reads it back: `verified` match | `mismatch` mismatch | `unknown` unknown. `submit: true` presses Enter / Send afterward.
 - `swipe`: `{action, direction, ref?}`: direction the finger moves, inside `ref` or screen center. `scroll`: `{action, direction, ref?}`: direction toward the content you want (`down` = content further down), inside `ref` or the largest scrollable area.

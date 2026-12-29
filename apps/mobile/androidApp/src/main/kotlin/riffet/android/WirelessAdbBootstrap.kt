@@ -637,3 +637,27 @@ internal object WirelessAdbBootstrap {
         }
     }
 }
+
+internal suspend fun ensureT2Client(
+    context: Context,
+    width: Int = 1080,
+    height: Int = 2400,
+    dpi: Int = 420,
+): Result<T2LocalClient> {
+    WirelessAdbBootstrap.activeClient()?.let { return Result.success(it) }
+    val snap = WirelessAdbBootstrap.state.value
+    if (!snap.paired && snap.connectEndpoint == null) {
+        return Result.failure(IllegalStateException("Pair Wireless Debugging in Riffet Settings first"))
+    }
+    val started = WirelessAdbBootstrap.bootstrapLocalDaemon(
+        context = context,
+        port = snap.connectEndpoint?.port,
+        width = width,
+        height = height,
+        dpi = dpi,
+    )
+    if (started.isFailure) return Result.failure(started.exceptionOrNull()!!)
+    val client = WirelessAdbBootstrap.activeClient()
+        ?: return Result.failure(IllegalStateException("T2 daemon did not open local client"))
+    return Result.success(client)
+}

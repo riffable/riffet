@@ -26,8 +26,14 @@ KMP `:plugins:realtime-canvas`：面向高频连续画布与游戏交互的实�
 ## 外部行为
 
 - `plugin.call` 提供 `start`、`summary`、`intent`、`stop`、`status`。
-- `start` 校验目标包白名单、帧率/分辨率与租约/心跳预算并持有主屏租约；`stop` 幂等释放全部触控槽与租约。
+- 只有机主允许的前台主屏应用能启动。传输层确认首帧和输入通道就绪后，`start` 才成功。换窗、触摸接管、断线、撤权或 `stop` 均释放触控和租约。
+- 只有发起会话的成功 `start`、`summary`、`intent` 续期。每帧核对 `idle_timeout_ms`（意图最长有效期加一个心跳间隔），本地帧流不续期。
 - `summary` 返回 `L0StateSummary v1`；`intent` 原子热替换 `L1TacticalIntent v1`；`status` 返回运行态、租约持有者与白名单概览。
+- 用 `start` 或 `summary` 返回的 `seq` 提交意图。只保留近期观察，超过意图最长有效期或已有意图被接受时作废。帧回调只更新 `frame_seq`、实测帧率、亮度和触控状态，不推进 `seq`。旧会话帧和失败回调不能影响新会话。
+- `mode=control` 按 0–999 坐标设置槽 0 的 `hold_point` 和槽 1 的单次 `tap_point`。可同时提供 `roi` 和 `min_luma`，只在亮度达标时点按。空控制或到期会抬指。其他模式只更新战术信息。
+
+- 接管浮层安装后才能启动。帧宽高必须为偶数，触控租期必须长于帧间隔。指令替换和手势提交共用会话锁。
+- 停止时以 T2 的 `FINISH` 回执确认抬指数量。缺回执时，同一会话重复 `stop` 仍返回失败，`status` 保留原因，直到下次成功启动。
 
 ## 排障
 

@@ -1,7 +1,9 @@
 package riffet.mobile.plugin.realtimecanvas
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -32,6 +34,9 @@ import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.PluginSafetyRules
 import riffet.mobile.plugin.PluginStorage
+import riffet.mobile.plugin.PointNorm
+import riffet.mobile.plugin.RealtimeFrameStats
+import riffet.mobile.plugin.RealtimeCanvasControl
 import riffet.mobile.plugin.RealtimeCanvasPort
 import riffet.mobile.plugin.RealtimeCanvasSessionSpec
 import riffet.mobile.plugin.RectNorm
@@ -117,17 +122,20 @@ private class FakeSafetyGate(
 private class FakeRealtimeCanvasPort : RealtimeCanvasPort {
     override var available: Boolean = true
     val startedSpecs = mutableListOf<RealtimeCanvasSessionSpec>()
+    var firstFrame = true
     var releaseCalls = 0
     var stopCalls = 0
     var activeSlotsToReport = 0
+    var confirmFinish = true
 
     override suspend fun startSession(spec: RealtimeCanvasSessionSpec): Boolean {
         startedSpecs += spec
-        return available
+        return available && firstFrame
     }
 
     override suspend fun releaseAllTouches(displayId: Int, cancel: Boolean): Int {
         releaseCalls += 1
+        check(confirmFinish)
         val released = activeSlotsToReport
         activeSlotsToReport = 0
         return released
@@ -248,7 +256,147 @@ private fun intentArgs(
     targetHint?.let { put("target_hint", it) }
 }
 
+private val PluginCallResult.Ok.seq: Long get() = (data["seq"] as JsonPrimitive).longOrNull!!
+
+private fun frame(seq: Long, vararg slots: Int) = RealtimeFrameStats(seq, 24.5, slots.toSet(), 98)
+
+private suspend fun RealtimeCanvasSessionSpec.dispatch(frame: RealtimeFrameStats): RealtimeCanvasControl? {
+    var control: RealtimeCanvasControl? = null
+    val running = onFrame(frame) { control = it }
+    assertEquals(running, control != null)
+    return control
+}
+
 class RealtimeCanvasPluginTest {
+    @Test
+    fun stopDoesNotInferSuccessFromTheLastFrameAfterAnUnconfirmedRelease() = runTest {
+        val plugin = RealtimeCanvasPlugin(setOf(GAME_PKG))
+        val host = FakeHost(plugin)
+        plugin.onActivate(host)
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        val spec = host.canvasPort.startedSpecs.single()
+        host.canvasPort.confirmFinish = false
+        val completion = CompletableDeferred<PluginCallResult>()
+        assertTrue(spec.onFrame(frame(5, 0)) {
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                completion.complete(plugin.onRemoteCall(callCtx("stop")))
+            }
+            // Stop must not acknowledge release in the middle of dispatch.
+            assertFalse(completion.isCompleted)
+        })
+        val failure = assertIs<PluginCallResult.Error>(completion.await())
+        assertEquals(failure, plugin.onRemoteCall(callCtx("stop")))
+        val status = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("status")))
+        assertEquals(failure.message, status.data.stringField("last_abort_reason"))
+        assertEquals(1, host.canvasPort.stopCalls)
+        assertNull(host.arbiter.activeOwner())
+        assertNull(spec.dispatch(frame(6)))
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        host.canvasPort.startedSpecs.last().onFailure()
+        assertEquals(failure, plugin.onRemoteCall(callCtx("stop")))
+        host.canvasPort.confirmFinish = true
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("stop")))
+        plugin.onDeactivate()
+    }
+
+
+    @Test
+    fun startupRequiresTransportAndFirstFrameAndAlwaysReturnsLeaseOnFailure() = runTest {
+        val plugin = RealtimeCanvasPlugin(setOf(GAME_PKG))
+        val host = FakeHost(plugin)
+        plugin.onActivate(object : MobilePluginHost by host { override val realtimeCanvas = null })
+        assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        assertNull(host.arbiter.activeOwner())
+        plugin.onActivate(host)
+        for (args in listOf(startArgs(width = 481), startArgs(height = 271), startArgs(fps = 2, leaseMs = 500))) {
+            val error = assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx("start", args)))
+            assertEquals(RealtimeCanvasErrors.INVALID_ARGUMENT, error.code)
+        }
+        assertTrue(host.canvasPort.startedSpecs.isEmpty())
+        host.canvasPort.firstFrame = false
+        assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        assertEquals(1, host.canvasPort.stopCalls)
+        assertNull(host.arbiter.activeOwner())
+        plugin.onDeactivate()
+    }
+
+    @Test
+    fun onlyOwnerActivityRenewsTheLeaseAndTransportFailureCleansItUp() = runTest {
+        val plugin = RealtimeCanvasPlugin(setOf(GAME_PKG))
+        val host = FakeHost(plugin)
+        plugin.onActivate(host)
+        val started = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        val idleMs = started.data.longField("idle_timeout_ms")!!
+        val spec = host.canvasPort.startedSpecs.single()
+        host.nowMs += idleMs - 1
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("summary")))
+        host.nowMs += idleMs - 1
+        assertNotNull(spec.dispatch(frame(20)))
+        host.nowMs += 2
+        assertNull(spec.dispatch(frame(21)))
+        assertNull(host.arbiter.activeOwner())
+
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        host.safetyGate.stopped = true
+        host.canvasPort.startedSpecs.last().onFailure()
+        val stopped = assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx("summary")))
+        assertEquals(RealtimeCanvasErrors.STOPPED, stopped.code)
+        assertNull(host.arbiter.activeOwner())
+        plugin.onDeactivate()
+    }
+
+    @Test
+    fun frameLoopIgnoresLateCallbacksAndExpiresControlWithoutWaitingForCloud() = runTest {
+        val plugin = RealtimeCanvasPlugin(setOf(GAME_PKG, OTHER_PKG))
+        val host = FakeHost(plugin)
+        plugin.onActivate(host)
+        val initial = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        val spec = host.canvasPort.startedSpecs.single()
+        repeat(30) { spec.dispatch(frame(it.toLong())) }
+        host.nowMs += 1_000
+        val command = buildJsonObject {
+            put("mode", "control")
+            put("intent_id", "once")
+            put("based_on_seq", initial.seq)
+            put("ttl_ms", 1_500)
+            put("hold_point", buildJsonObject { put("x", 450); put("y", 720) })
+            put("tap_point", buildJsonObject { put("x", 850); put("y", 330) })
+            put("roi", buildJsonObject {
+                put("left", 100)
+                put("top", 200)
+                put("right", 300)
+                put("bottom", 400)
+            })
+            put("min_luma", 145)
+        }
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("intent", command)))
+        val control = assertNotNull(spec.dispatch(frame(31)))
+        assertEquals(PointNorm(450, 720), control.holdPoint)
+        assertEquals(145, control.minLuma)
+        assertEquals(
+            RealtimeCanvasErrors.STALE_INTENT,
+            assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx("intent", command))).code,
+        )
+        host.nowMs += 1_500
+        val expired = assertNotNull(spec.dispatch(frame(32, 0)))
+        assertNull(expired.holdPoint)
+        assertNull(expired.tapPoint)
+
+        plugin.revoke()
+        plugin.onActivate(host)
+        assertNull(host.arbiter.activeOwner())
+        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs())))
+        assertNull(spec.dispatch(frame(33)))
+        spec.onFailure()
+        assertEquals(RealtimeCanvasErrors.STALE_INTENT, assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx("intent", command))).code)
+        assertNotNull(host.arbiter.activeOwner())
+        host.signalBus.setPlace(OTHER_PKG)
+        assertNull(host.canvasPort.startedSpecs.last().dispatch(frame(1)))
+        assertNull(host.arbiter.activeOwner())
+        plugin.onDeactivate()
+    }
+
 
     @Test
     fun manifestDefaultsToDisabledWithEmptyAllowlistAndFiveOps() {
@@ -301,8 +449,7 @@ class RealtimeCanvasPluginTest {
 
         // Simulate active multi-touch slots during gameplay
         host.canvasPort.activeSlotsToReport = 2
-        val seq = plugin.recordLoopTick(trigger = "combat", selfHpPct = 80, activeSlots = setOf(0, 1))
-        assertEquals(2L, seq)
+        host.canvasPort.startedSpecs.single().dispatch(frame(2, 0, 1))
 
         // Payment billing overlay appears in foreground
         host.signalBus.setPlace(BILLING_PKG, "com.android.vending.billing.BillingActivity")
@@ -335,7 +482,7 @@ class RealtimeCanvasPluginTest {
 
         assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG))))
         host.canvasPort.activeSlotsToReport = 3
-        plugin.recordLoopTick(activeSlots = setOf(0, 1, 2))
+        host.canvasPort.startedSpecs.single().dispatch(frame(2, 0, 1, 2))
 
         // Owner presses emergency stop
         host.safetyGate.stopped = true
@@ -374,7 +521,6 @@ class RealtimeCanvasPluginTest {
         val blockedStart = plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG)))
         assertIs<PluginCallResult.Error>(blockedStart)
         assertEquals(RealtimeCanvasErrors.BUSY, blockedStart.code)
-        assertTrue(blockedStart.message.contains("screen-agent:audit-1"))
 
         auditRelease.complete(Unit)
         assertEquals("audit-ok", auditJob.await().first)
@@ -391,7 +537,11 @@ class RealtimeCanvasPluginTest {
         assertNull(reflexBlocked)
 
         // 3. Stop releases lease -> audit mode can acquire cleanly again
-        val stopped = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("stop"), ))
+        for (op in listOf("stop", "status", "intent", "summary")) {
+            assertIs<PluginCallResult.Error>(plugin.onRemoteCall(callCtx(op, sessionId = "rt-2")))
+        }
+        assertEquals("realtime-canvas:rt-1", arbiter.activeOwner())
+        val stopped = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("stop", sessionId = "rt-1")))
         assertEquals(true, (stopped.data["lease_released"] as JsonPrimitive).booleanOrNull)
         assertNull(arbiter.activeOwner())
 
@@ -406,20 +556,16 @@ class RealtimeCanvasPluginTest {
         val host = FakeHost(plugin)
         plugin.onActivate(host)
 
-        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG))))
-        // Advance seq from 1 -> 6 (lag of seq=1 is 5 > max 3)
-        repeat(5) { plugin.recordLoopTick(selfHpPct = 90) }
-
-        val stale = plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "old", basedOnSeq = 1L)))
-        assertIs<PluginCallResult.Error>(stale)
-        assertEquals(RealtimeCanvasErrors.STALE_INTENT, stale.code)
-
-        val future = plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "future", basedOnSeq = 99L)))
-        assertIs<PluginCallResult.Error>(future)
-        assertEquals(RealtimeCanvasErrors.STALE_INTENT, future.code)
-
-        // Fresh seq=4 (lag 2 <= 3) succeeds
-        val fresh = plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "fresh", basedOnSeq = 4L)))
+        val start = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG))))
+        val issued = List(5) {
+            val response = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("summary")))
+            response.data["summary"]!!.jsonObject.longField("seq")!!
+        }
+        for (seq in listOf(start.seq, issued.last() + 1)) {
+            val stale = plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "old", basedOnSeq = seq)))
+            assertEquals(RealtimeCanvasErrors.STALE_INTENT, assertIs<PluginCallResult.Error>(stale).code)
+        }
+        val fresh = plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "fresh", basedOnSeq = issued[2])))
         assertIs<PluginCallResult.Ok>(fresh)
         assertEquals(true, (fresh.data["accepted"] as JsonPrimitive).booleanOrNull)
 
@@ -450,14 +596,14 @@ class RealtimeCanvasPluginTest {
         host.nowMs = 1_000L
         plugin.onActivate(host)
 
-        assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG))))
+        val start = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG))))
         assertIs<PluginCallResult.Ok>(
             plugin.onRemoteCall(
                 callCtx(
                     "intent",
                     intentArgs(
                         intentId = "push-1",
-                        basedOnSeq = 1L,
+                        basedOnSeq = start.seq,
                         ttlMs = 3_000,
                         mode = "engage",
                         fallbackOnExpire = "retreat",
@@ -493,22 +639,21 @@ class RealtimeCanvasPluginTest {
 
         val started = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("start", startArgs(GAME_PKG))))
         assertEquals(true, (started.data["started"] as JsonPrimitive).booleanOrNull)
-        assertEquals(1L, (started.data["seq"] as JsonPrimitive).longOrNull)
-
         host.canvasPort.activeSlotsToReport = 2
-        val seq = plugin.recordLoopTick(trigger = "combat", selfHpPct = 62, activeSlots = setOf(0, 1))
-        assertEquals(2L, seq)
+        host.canvasPort.startedSpecs.single().dispatch(frame(42, 0, 1))
 
         val intentOk = assertIs<PluginCallResult.Ok>(
-            plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "farm-1", basedOnSeq = 2L, mode = "farm"))),
+            plugin.onRemoteCall(callCtx("intent", intentArgs(intentId = "farm-1", basedOnSeq = started.seq, mode = "farm"))),
         )
         assertEquals("farm-1", (intentOk.data["intent_id"] as JsonPrimitive).contentOrNull)
 
         val summaryRes = assertIs<PluginCallResult.Ok>(plugin.onRemoteCall(callCtx("summary")))
         val summaryObj = summaryRes.data["summary"]!!.jsonObject
         assertEquals(1, (summaryObj["schema_version"] as JsonPrimitive).intOrNull)
-        assertEquals(2L, (summaryObj["seq"] as JsonPrimitive).longOrNull)
-        assertEquals(62, (summaryObj["self_hp_pct"] as JsonPrimitive).intOrNull)
+        assertEquals(started.seq + 1, summaryObj.longField("seq"))
+        assertEquals(42L, summaryObj.longField("frame_seq"))
+        assertEquals(24.5, summaryObj.doubleField("fps"))
+        assertEquals(98, summaryObj.intField("mean_luma"))
         assertEquals(2, (summaryObj["active_touch_slots"] as JsonPrimitive).intOrNull)
         // Must NEVER include raw image / base64 frame fields
         assertFalse("frame" in summaryObj)

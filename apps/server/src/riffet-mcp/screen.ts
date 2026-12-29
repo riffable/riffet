@@ -101,6 +101,18 @@ function checkFields(input: Record<string, unknown>, at: string, fields: readonl
 function conditionalStep(input: Record<string, unknown>, index: number, batch: Record<string, unknown>[]): Record<string, unknown> {
   const at = `steps[${index}]`;
   const action = input.action;
+  if (action === 'learn_search' || action === 'search') {
+    if (batch.length !== 1) throw invalid('A search must be the only step');
+    const learn = action === 'learn_search';
+    checkFields(input, at, learn ? ['action', 'ref', 'resultId', 'text'] : ['action', 'searchId', 'text']);
+    if (!str(input.text, `${at}.text`, TYPE_CHARS)?.trim()) throw invalid('A search requires fresh text');
+    if (learn) {
+      if (!str(input.ref, `${at}.ref`, 8, REF) || !str(input.resultId, `${at}.resultId`, DEVICE_BUDGET.screenTargetChars)?.trim()) {
+        throw invalid('learn_search requires an empty search field ref and a resultId');
+      }
+    } else if (!str(input.searchId, `${at}.searchId`, SNAPSHOT_CHARS)?.trim()) throw invalid('search requires a searchId');
+    return input;
+  }
   if (action === 'scroll' && batch.length === 1) {
     checkFields(input, at, ['action', 'ref', 'direction']);
     if (!input.ref || (input.direction !== 'up' && input.direction !== 'down')) {
@@ -191,6 +203,21 @@ const TARGET_PROPERTIES = {
   focused: { type: 'boolean', enum: [true] },
 };
 
+const SEARCH_SCHEMAS = ['learn_search', 'search'].map(action => ({
+  type: 'object', additionalProperties: false,
+  required: action === 'learn_search' ? ['action', 'ref', 'resultId', 'text'] : ['action', 'searchId', 'text'],
+  properties: {
+    action: { type: 'string', enum: [action] },
+    text: { type: 'string', minLength: 1, maxLength: TYPE_CHARS },
+    ...(action === 'learn_search' ? {
+      ref: STEP_SCHEMA.properties.ref,
+      resultId: { ...TARGET_PROPERTIES.resourceId, description: 'Known result resourceId that appears only after typing.' },
+    } : {
+      searchId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'From a successful learn_search on this connection in this conversation.' },
+    }),
+  },
+}));
+
 const CONDITIONAL_STEP_SCHEMAS = CONDITIONAL_ACTIONS.map(action => ({
   type: 'object', additionalProperties: false,
   required: action === 'type_when' ? ['action', 'target', 'text'] : ['action', 'target'],
@@ -242,20 +269,32 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
   },
   {
     name: 'device_act', capability: 'screen.act', wait: { initial: 90, max: 300 }, audit: 'act',
-    description: 'Run 1–20 UI steps on the phone in order. The first failure stops the batch (`stoppedAt`). Conditional batches require the latest snapshotId and allow wait_for, tap_when, type_when, wait_change, and one optional opening tap with ref. With snapshotId and observe: true, a single tap or vertical scroll by ref also rechecks the observed target. A tap_when requires a subsequent conditional step. Put wait_change last to observe a changed label for a known resourceId. wait_change and guarded actions require observe: true. Use wait_stable after launching or navigating when you do not know the next target. Set `observe: true` to return the screen afterwards. Prefer refs over x/y. Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
+    description: 'For a keypad or other fixed buttons, use steps as an array of exact visible labels, e.g. ["3","×","8","="], with snapshotId and observe:true. Do not translate these labels to refs. Each label must match one button. For sensitive actions like sending or deleting, use a separate tap by ref. Otherwise use step objects. Stop at the first failure (stoppedAt). Conditional batches require the latest snapshotId and allow wait_for, tap_when, type_when, wait_change, and one optional opening tap with ref. With snapshotId and observe: true, a single tap or vertical scroll by ref also rechecks the observed target. A tap_when requires a subsequent conditional step. With a fresh snapshotId and observe: true, learn_search focuses an empty search field, types text without submitting and waits for resultId. Reuse its searchId with search and new text. Each runs alone. Put wait_change last to observe a changed label for a known resourceId. wait_change and guarded actions require observe: true. Use wait_stable after launching or navigating when you do not know the next target. Set `observe: true` to return the screen afterwards. Prefer refs over x/y. Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
     properties: {
-      steps: { type: 'array', minItems: 1, maxItems: MAX_STEPS, items: { anyOf: [STEP_SCHEMA, GESTURE_TAP_SCHEMA, ...CONDITIONAL_STEP_SCHEMAS] } },
-      snapshotId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'The latest observation snapshotId. Required for a conditional batch.' },
+      steps: { type: 'array', minItems: 1, maxItems: MAX_STEPS, items: { anyOf: [TARGET_PROPERTIES.label, STEP_SCHEMA, GESTURE_TAP_SCHEMA, ...CONDITIONAL_STEP_SCHEMAS, ...SEARCH_SCHEMAS] } },
+      snapshotId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'Required for label arrays, conditional steps and guarded single taps or scrolls. Omit for ordinary step objects such as multiple taps, type, swipe or back.' },
       observe: { type: 'boolean', description: 'Return the screen after the steps.' },
     },
     required: ['steps'],
     args: input => {
       const steps = input.steps;
       if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_STEPS) throw invalid(`steps must list 1 to ${MAX_STEPS} steps`);
+      if (steps.every(item => typeof item === 'string')) {
+        checkFields(input, 'arguments', ['device', 'timeoutSeconds', 'steps', 'snapshotId', 'observe']);
+        const snapshotId = str(input.snapshotId, 'snapshotId', SNAPSHOT_CHARS);
+        if (!snapshotId?.trim() || input.observe !== true) throw invalid('Button labels require the latest snapshotId and observe: true');
+        return { snapshotId, observe: true, steps: steps.map((item, index) => {
+          const label = str(item, `steps[${index}]`, DEVICE_BUDGET.screenTargetChars);
+          if (!label?.trim() || label !== label.trim()) throw invalid('Use exact, nonblank button labels without surrounding spaces');
+          return { action: 'tap_label', label };
+        }) };
+      }
       const batch = steps.map((raw, index) => objectAt(raw, `steps[${index}]`));
       const observe = bool(input.observe, 'observe');
       const observation = observe === undefined ? {} : { observe };
       const single = batch.length === 1 && (batch[0]!.action === 'tap' || batch[0]!.action === 'scroll');
+      if (batch.some(item => item.action === 'learn_search' || item.action === 'search') &&
+          (!Object.hasOwn(input, 'snapshotId') || observe !== true)) throw invalid('A search requires snapshotId and observe: true');
       if (!Object.hasOwn(input, 'snapshotId') && !batch.some(({ action }) => CONDITIONAL_ACTIONS.some(conditional => action === conditional))) {
         return { steps: batch.map(step), ...observation };
       }
@@ -297,8 +336,8 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
   },
   {
     name: 'device_launch_app', capability: 'app.launch', wait: { initial: 30, max: 120 }, audit: 'launch',
-    description: 'Open an app on the phone by package or display name (give exactly one) and wait until it is in front. foreground: false comes with frontPackage / frontApp, what is in front instead (e.g. a dual-app chooser). On Android, request observe to get the target window with the launch. If observation is missing, observe separately without launching again.',
-    properties: { package: { type: 'string', description: 'e.g. com.tencent.mm' }, name: { type: 'string', description: 'Display name, e.g. 微信' },
+    description: 'Open one app and wait for the foreground. From device_list_apps, pass only package and omit name. Use name alone when only the display name is known. foreground: false comes with frontPackage / frontApp, what is in front instead (e.g. a dual-app chooser). On Android, request observe to get the target window with the launch. If observation is missing, observe separately without launching again.',
+    properties: { package: { type: 'string', description: 'Package from device_list_apps. Omit name when sending this.' }, name: { type: 'string', description: 'Only if package is unknown. Omit package.' },
       observe: { type: 'boolean', description: 'Android: include the target app observation when available. Requires screen.observe.' } },
     args: input => {
       const pkg = str(input.package, 'package', 255, PACKAGE), name = str(input.name, 'name', 200)?.trim();
@@ -309,7 +348,7 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
   },
   {
     name: 'device_list_apps', capability: 'app.launch', wait: { initial: 30, max: 120 },
-    description: 'List the apps that can be opened on the phone (package, display name, blocked), optionally filtered.',
+    description: 'Find launchable apps by display name or package. An empty query lists all. Once a unique match is clear, use its package alone with device_launch_app.',
     properties: { query: { type: 'string', description: 'Part of a name or package. On Android, an exact package match can include versionName and installerPackage.' } },
     args: input => { const query = str(input.query, 'query', 200)?.trim(); return { list: true, ...(query ? { query } : {}) }; },
   },

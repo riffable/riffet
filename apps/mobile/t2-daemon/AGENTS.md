@@ -25,7 +25,7 @@ verify:
 - 每个 accepted socket 独立线程，control/media/input/rawframe/mt_input 并发不互堵；媒体、原始帧与输入 socket 设 `TCP_NODELAY`。
 - 全局仅一条活动 `media` 流与一条独立活动 `rawframe` 流（两者互不排斥）；新连接先干净关闭同槽旧流，再启动新流。
 - 媒体结束或 `stop` 必须释放 `MediaCodec` 与 `InputSurface`，并把 `VirtualScreen` 面还原到 `ImageReader.getSurface()`（主屏释放编码镜像），保证 `device_virtual_observe`/JPEG 立刻可用。
-- `mt_input` 具备三层防卡死：断连 `finally` 强制 `releaseAll(false)`、主屏旋转 `DisplayListener` 自动 `releaseAll(false)`、500 ms 租约看门狗定时抬指。
+- 同屏的旧单指操作和 `mt_input` 互斥。断连只取消本连接的触点。主屏旋转或实时输入租约过期时发 `CANCEL`，主动 `UP` 仍正常抬指。
 - 本守护进程为无策略执行器，权限审批、金融黑名单与急停守卫留在服务端 `T2Bridge` 与设备宿主安全内核。
 - 所有 op 接受可选 `target: "virtual"`（默认）或 `"main"`（`displayId=0`）；非法值返回 `INVALID_ARGUMENT`。全局硬件键无论 target 都注入 0。
 
@@ -36,9 +36,12 @@ verify:
 - `rawframe` 首行 `{"op":"rawframe","token","target","width":480,"height":270,"fps":30,"fmt":"rgb24","quality":75}`：回一行几何与 `mirrorTier` 元数据，随后是 28 字节大端 `RFR1` 头 + 原始/JPEG 载荷。
 - `input` 首行 `{"op":"input","token"}`：回 `{"ok":true,"role":"input"}`，随后每行单指 `pointer`（0..999）或 `tap/drag/key`。
 - `mt_input` 首行 `{"op":"mt_input","token","target","leaseMs":500,"coordScale":0}`：回一行几何/槽位元数据，支持紧凑文本（`DOWN`/`MOVE`/`UP`/`BATCH`/`RELEASE_ALL`/`PING`/`HB`/`STATS`/`QUIT`）与 NDJSON 双线格式。
+- 握手声明 `finishAckV1` 时，`FINISH CANCEL` 取消手势，`FINISH UP` 正常抬指。系统接受释放且连接交还操作权后回 `RELEASED n`，拒绝时回 `ERR RELEASE_FAILED`。晚到的旧连接清理不能影响新连接。
 - `text`：ASCII 优先定向 `KeyCharacterMap`，再退 `input -d <id> text` 与无 `-d`；Unicode/CJK 走 `cmd clipboard set` + `KEYCODE_PASTE`，失败返回 `TEXT_INJECT_FAILED`。
 
 ## 排障
+
+- 主屏连续按住时收到外部点击，系统可能结束触摸却不给浮层发事件。多指 MOVE 等系统派发结果，被拒时清空触点并停止本批。用应用收到的事件和 STATS 一起核验。
 
 - `createVirtualDisplay failed`：低版本/定制 ROM 限制 shell 建屏，看 READY 的 `trusted`/`ownFocus` 或退回主屏 T1。
 - 编码器 `configure` 失败或花屏：尺寸已按 16 对齐（短边取 `maxEdge` 并夹 360..1280）；OEM 拒绝 Baseline/`KEY_LATENCY` 时已 try/catch 降级，仍失败会回 `ENCODER_FAILED`。

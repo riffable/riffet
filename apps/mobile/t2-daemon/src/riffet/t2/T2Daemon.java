@@ -410,7 +410,7 @@ public final class T2Daemon {
             cur.updateDisplayGeometry(width, height, rotation);
         }
         if (rotated) {
-            input.mtReleaseAll(Display.DEFAULT_DISPLAY, false);
+            input.mtReleaseAll(Display.DEFAULT_DISPLAY, true);
         }
     }
 
@@ -663,7 +663,7 @@ public final class T2Daemon {
                 }
                 case "rotate": {
                     if (main) {
-                        input.mtReleaseAll(Display.DEFAULT_DISPLAY, false);
+                        input.mtReleaseAll(Display.DEFAULT_DISPLAY, true);
                         MainScreen ms = mainScreen();
                         int[] dims = ms.rotate();
                         int rot = ms.rotation();

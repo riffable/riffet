@@ -2,7 +2,11 @@ package riffet.mobile.plugin.realtimecanvas
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -25,7 +29,7 @@ import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.plugin.RealtimeCanvasSessionSpec
 import riffet.mobile.plugin.SafetyDecision
-import riffet.mobile.plugin.SafetyVerdict
+import riffet.mobile.plugin.ForegroundPlace
 import kotlin.concurrent.Volatile
 
 /**
@@ -66,203 +70,153 @@ class RealtimeCanvasPlugin(
             ops = OPERATIONS,
         )
 
-    private class Activation(
-        val host: MobilePluginHost,
-        val watcherScope: CoroutineScope,
-        val watcherJob: Job,
-    )
+    private class Activation(val host: MobilePluginHost) {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        @Volatile var revoked = false
+    }
 
     @Volatile
     private var activation: Activation? = null
-    val isActive: Boolean get() = activation != null
+    val isActive: Boolean get() = activation?.revoked == false
 
+    // This lock serializes start, stop, frame callbacks and commands. The port must not wait on
+    // a callback to finish its handshake or tear down its sockets.
     private val stateMutex = Mutex()
     private var activeSession: RealtimeCanvasState? = null
-    private var lastAbortCode: String? = null
-    private var lastAbortReason: String? = null
+    private var lastAbort: Pair<String, PluginCallResult.Error>? = null
 
-    /** Local owner-only allowlist update seam (never exposed to remote ops). */
     fun setAllowedPackages(packages: Set<String>) {
         allowedPackages = packages.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
     }
 
-    override suspend fun onActivate(host: MobilePluginHost) {
-        activation?.watcherScope?.cancel()
-        val watcherScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val watcherJob = watcherScope.launch {
+    override suspend fun onActivate(host: MobilePluginHost) = stateMutex.withLock {
+        deactivateLocked()
+        val current = Activation(host)
+        activation = current
+        current.scope.launch {
             host.signals.signals.collect { signal ->
-                when (signal) {
-                    is HostSignal.EmergencyStopped -> {
-                        abortSessionLocked(
-                            host = host,
-                            nextPhase = RealtimeSessionPhase.STOPPED,
-                            code = RealtimeCanvasErrors.STOPPED,
-                            reason = signal.reason,
-                            cancelTouches = false,
-                        )
+                if (signal is HostSignal.ContentChanged) return@collect
+                stateMutex.withLock signalLock@{
+                    if (activation !== current) return@signalLock
+                    val session = activeSession ?: return@signalLock
+                    when (signal) {
+                        is HostSignal.EmergencyStopped -> abort(host, RealtimeCanvasErrors.STOPPED, signal.reason)
+                        is HostSignal.UserTouch -> abort(host, RealtimeCanvasErrors.STOPPED, "Owner took control")
+                        is HostSignal.ScreenLockChanged -> if (signal.locked) abort(host, RealtimeCanvasErrors.STOPPED, "Screen locked")
+                        is HostSignal.ActivityChanged -> guard(host, session)
                     }
-                    is HostSignal.ActivityChanged -> {
-                        checkForegroundSignal(host, signal.place.packageName, signal.place.activityName)
-                    }
-                    else -> Unit
                 }
             }
         }
-        activation = Activation(host, watcherScope, watcherJob)
         host.log("realtime-canvas activated")
     }
 
-    /** Synchronous revocation hook called when the owner turns off this plugin. */
+    // Block incoming work immediately while retaining the old host for lease cleanup, even when
+    // the owner quickly re-enables the plugin before the lifecycle reconciliation job runs.
     fun revoke() {
-        val prev = activation
-        activation = null
-        prev?.watcherScope?.cancel()
+        activation?.let {
+            it.revoked = true
+            it.scope.cancel()
+        }
     }
 
-    override suspend fun onDeactivate() {
-        val host = activation?.host
+    override suspend fun onDeactivate() = stateMutex.withLock { deactivateLocked() }
+
+    private suspend fun deactivateLocked() {
+        val old = activation ?: return
         revoke()
-        if (host != null) {
-            abortSessionLocked(
-                host = host,
-                nextPhase = RealtimeSessionPhase.STOPPED,
-                code = RealtimeCanvasErrors.STOPPED,
-                reason = "plugin_deactivated",
-                cancelTouches = false,
-            )
-        } else {
-            stateMutex.withLock {
-                activeSession?.transitionAndReleaseSlots(RealtimeSessionPhase.STOPPED, "plugin_deactivated")
-                activeSession = null
-            }
-        }
-    }
-
-    /**
-     * Advances the on-device L0 loop by one tick, enforcing the same safety & stop guards before
-     * recording sequence progression and active touch slots. Returns `null` if aborted by safety/stop.
-     */
-    suspend fun recordLoopTick(
-        trigger: String = "periodic",
-        selfHpPct: Int? = null,
-        activeSlots: Set<Int>? = null,
-        visibleTexts: Iterable<String> = emptyList(),
-    ): Long? {
-        val host = activation?.host ?: return null
-        val guardError = checkRuntimeGuards(host, visibleTexts)
-        if (guardError != null) return null
-        return stateMutex.withLock {
-            val session = activeSession ?: return@withLock null
-            session.recordTick(
-                nowMs = host.clockMs(),
-                trigger = trigger,
-                selfHpPct = selfHpPct,
-                slots = activeSlots,
-            )
-        }
+        release(old.host)
+        activation = null
+        if (lastAbort?.second !== RELEASE_UNCONFIRMED) lastAbort = null
     }
 
     override suspend fun onRemoteCall(ctx: PluginCallContext): PluginCallResult {
-        val current = activation ?: return PluginCallResult.Error(
-            RealtimeCanvasErrors.FAILED,
-            "realtime-canvas is not activated",
-        )
-        val h = current.host
-        return when (ctx.op) {
-            OP_START -> handleStart(h, ctx)
-            OP_SUMMARY -> handleSummary(h, ctx)
-            OP_INTENT -> handleIntent(h, ctx)
-            OP_STOP -> handleStop(h, ctx)
-            OP_STATUS -> handleStatus(h)
-            else -> PluginCallResult.Error(
-                RealtimeCanvasErrors.FAILED,
-                "Operation '${ctx.op}' is not supported by $PLUGIN_ID",
-            )
+        val current = activation
+        return stateMutex.withLock {
+            if (current == null || current !== activation || current.revoked) {
+                return@withLock PluginCallResult.Error(RealtimeCanvasErrors.FAILED, "Realtime canvas is disabled")
+            }
+            val h = current.host
+            val session = activeSession
+            if (session != null && session.config.sessionId != ctx.sessionId) {
+                return@withLock PluginCallResult.Error(RealtimeCanvasErrors.BUSY, "Another controller owns this display")
+            }
+            if (ctx.op == OP_STOP) return@withLock handleStop(h, ctx)
+            if (session != null) guard(h, session)?.let { return@withLock it }
+            if (ctx.op == OP_STATUS) return@withLock handleStatus(h, ctx.sessionId)
+            if (ctx.op == OP_START) return@withLock handleStart(h, ctx)
+            if (session == null) {
+                return@withLock lastAbort?.takeIf { it.first == ctx.sessionId }?.second
+                    ?: PluginCallResult.Error(RealtimeCanvasErrors.NO_SESSION, "No active realtime canvas session")
+            }
+            when (ctx.op) {
+                OP_SUMMARY -> handleSummary(h, session)
+                OP_INTENT -> handleIntent(h, session, ctx)
+                else -> PluginCallResult.Error(RealtimeCanvasErrors.INVALID_ARGUMENT, "Unsupported operation")
+            }
         }
     }
 
-    // -- Remote ops --------------------------------------------------------------------------
-
     private suspend fun handleStart(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
-        if (h.safety.isStopped()) {
-            abortSessionLocked(h, RealtimeSessionPhase.STOPPED, RealtimeCanvasErrors.STOPPED, "Owner emergency stop is active", false)
-            return PluginCallResult.Error(RealtimeCanvasErrors.STOPPED, "Owner emergency stop is active")
+        if (activeSession != null) return PluginCallResult.Error(RealtimeCanvasErrors.BUSY, "Already running")
+        val config = RealtimeSessionConfig.parse(ctx.sessionId, ctx.args).getOrElse {
+            return PluginCallResult.Error(RealtimeCanvasErrors.INVALID_ARGUMENT, it.message ?: "Invalid start arguments")
         }
-        val config = RealtimeSessionConfig.parse(ctx.sessionId, ctx.args).getOrElse { err ->
-            return PluginCallResult.Error(RealtimeCanvasErrors.INVALID_ARGUMENT, err.message ?: "Invalid start arguments")
+        val place = h.signals.activePlace()
+        val owner = "$LEASE_OWNER_PREFIX:${ctx.sessionId}"
+        val session = RealtimeCanvasState(config, owner, place?.windowId)
+        guard(h, session, place)?.let { return it }
+        val port = h.realtimeCanvas
+        if (port == null || !port.available) {
+            return PluginCallResult.Error(RealtimeCanvasErrors.FAILED, "Realtime transport is unavailable")
         }
-        val scope = AppScope.Allowlist(allowedPackages)
-        if (!scope.allows(config.packageName)) {
-            return PluginCallResult.Error(
-                RealtimeCanvasErrors.NOT_ALLOWED,
-                "Package '${config.packageName}' is not in the owner's realtime-canvas allowlist",
+        val acquired = withContext(NonCancellable) {
+            h.arbiter.tryAcquireLease(owner, config.displayId, LeasePriority.FOREGROUND_EXCLUSIVE, allowObstacleClear = false)
+        }
+        if (!acquired) return PluginCallResult.Error(RealtimeCanvasErrors.BUSY, "The display is already in use")
+        activeSession = session
+        var ready = false
+        try {
+            currentCoroutineContext().ensureActive()
+            val started = port.startSession(
+                RealtimeCanvasSessionSpec(
+                    sessionId = config.sessionId,
+                    packageName = config.packageName,
+                    width = config.width,
+                    height = config.height,
+                    fps = config.fps,
+                    leaseMs = config.leaseMs,
+                    displayId = config.displayId,
+                    onFrame = { frame, submit ->
+                        stateMutex.withLock {
+                            if (activeSession !== session || guard(h, session) != null) return@withLock false
+                            currentCoroutineContext().ensureActive()
+                            submit(session.recordFrame(h.clockMs(), frame))
+                            true
+                        }
+                    },
+                    onFailure = {
+                        stateMutex.withLock {
+                            if (activeSession === session) {
+                                try {
+                                    guard(h, session)
+                                } finally {
+                                    if (activeSession === session) abort(h, RealtimeCanvasErrors.FAILED, "Realtime transport closed")
+                                }
+                            }
+                        }
+                    },
+                ),
             )
-        }
-
-        val activePlace = h.signals.activePlace() ?: h.signals.currentPlace.value
-        val activeActivity = activePlace?.takeIf { it.packageName == config.packageName }?.activityName
-        val targetVerdict = h.safety.checkAction(config.packageName, activeActivity)
-        if (!targetVerdict.allowed) {
-            return verdictError(h, targetVerdict)
-        }
-        if (activePlace != null && activePlace.packageName.isNotBlank() && activePlace.packageName != config.packageName) {
-            val fgVerdict = h.safety.checkAction(activePlace.packageName, activePlace.activityName)
-            if (!fgVerdict.allowed) {
-                return verdictError(h, fgVerdict)
-            }
-        }
-
-        val leaseOwnerId = "$LEASE_OWNER_PREFIX:${ctx.sessionId}"
-        return stateMutex.withLock {
-            val existing = activeSession
-            if (existing != null) {
-                return@withLock PluginCallResult.Error(
-                    RealtimeCanvasErrors.BUSY,
-                    "Realtime canvas session '${existing.config.sessionId}' is already active on display ${existing.config.displayId}",
-                )
-            }
-            val acquired = h.arbiter.tryAcquireLease(
-                ownerId = leaseOwnerId,
-                displayId = config.displayId,
-                priority = LeasePriority.FOREGROUND_EXCLUSIVE,
-                allowObstacleClear = false,
-            )
-            if (!acquired) {
-                val currentOwner = h.arbiter.activeOwner(config.displayId) ?: "another controller"
-                return@withLock PluginCallResult.Error(
-                    RealtimeCanvasErrors.BUSY,
-                    "Display ${config.displayId} is currently held by $currentOwner",
-                )
-            }
-            val port = h.realtimeCanvas
-            if (port != null && port.available) {
-                val started = runCatching {
-                    port.startSession(
-                        RealtimeCanvasSessionSpec(
-                            sessionId = config.sessionId,
-                            packageName = config.packageName,
-                            width = config.width,
-                            height = config.height,
-                            fps = config.fps,
-                            leaseMs = config.leaseMs,
-                            displayId = config.displayId,
-                        ),
-                    )
-                }.getOrDefault(false)
-                if (!started) {
-                    h.arbiter.releaseLease(leaseOwnerId, config.displayId)
-                    return@withLock PluginCallResult.Error(
-                        RealtimeCanvasErrors.FAILED,
-                        "Realtime canvas transport failed to start for ${config.packageName}",
-                    )
-                }
-            }
+            currentCoroutineContext().ensureActive()
             val nowMs = h.clockMs()
-            val state = RealtimeCanvasState(config, leaseOwnerId, nowMs)
-            activeSession = state
-            lastAbortCode = null
-            lastAbortReason = null
-            PluginCallResult.Ok(
+            if (!started || nowMs >= ctx.deadlineEpochMs) {
+                return PluginCallResult.Error(RealtimeCanvasErrors.FAILED, "Realtime transport did not become ready in time")
+            }
+            guard(h, session)?.let { return it }
+            lastAbort = null
+            ready = true
+            return PluginCallResult.Ok(
                 buildJsonObject {
                     put("started", true)
                     put("session_id", config.sessionId)
@@ -273,266 +227,149 @@ class RealtimeCanvasPlugin(
                     put("fps", config.fps)
                     put("lease_ms", config.leaseMs)
                     put("heartbeat_ms", config.heartbeatMs)
-                    put("seq", state.currentSeq)
-                    put("arbiter_owner", leaseOwnerId)
+                    put("idle_timeout_ms", session.idleTimeoutMs)
+                    put("seq", session.issueObservation(nowMs))
+                    put("arbiter_owner", owner)
                 },
             )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return PluginCallResult.Error(RealtimeCanvasErrors.FAILED, "Realtime transport failed to start")
+        } finally {
+            if (!ready) release(h)
         }
     }
 
-    private suspend fun handleSummary(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
-        val guardError = checkRuntimeGuards(h, visibleTexts = emptyList())
-        if (guardError != null) return guardError
-
-        return stateMutex.withLock {
-            val session = activeSession ?: return@withLock PluginCallResult.Error(
-                RealtimeCanvasErrors.NO_SESSION,
-                "No active realtime canvas session",
-            )
-            val summary = session.buildSummary(h.clockMs())
-            val bytes = summary.serializedByteSize()
-            if (!summary.withinBudget()) {
-                return@withLock PluginCallResult.Error(
-                    RealtimeCanvasErrors.BUDGET_EXCEEDED,
-                    "Summary size $bytes exceeds budget $REALTIME_CANVAS_BUDGET_MAX_SUMMARY_BYTES bytes",
-                )
-            }
-            PluginCallResult.Ok(
-                buildJsonObject {
-                    put("summary", summary.toJsonObject())
-                    put("bytes", bytes)
-                },
-            )
+    private fun handleSummary(h: MobilePluginHost, session: RealtimeCanvasState): PluginCallResult {
+        val summary = session.buildSummary(h.clockMs())
+        val bytes = summary.serializedByteSize()
+        if (bytes > REALTIME_CANVAS_BUDGET_MAX_SUMMARY_BYTES) {
+            return PluginCallResult.Error(RealtimeCanvasErrors.BUDGET_EXCEEDED, "Summary exceeds byte budget")
         }
+        return PluginCallResult.Ok(buildJsonObject {
+            put("summary", summary.toJsonObject())
+            put("bytes", bytes)
+        })
     }
 
-    private suspend fun handleIntent(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
-        val guardError = checkRuntimeGuards(h, visibleTexts = emptyList())
-        if (guardError != null) return guardError
-
+    private fun handleIntent(h: MobilePluginHost, session: RealtimeCanvasState, ctx: PluginCallContext): PluginCallResult {
         val nowMs = h.clockMs()
-        val intent = L1TacticalIntent.parse(ctx.args, nowMs).getOrElse { err ->
-            return PluginCallResult.Error(RealtimeCanvasErrors.INVALID_ARGUMENT, err.message ?: "Invalid intent arguments")
+        val intent = L1TacticalIntent.parse(ctx.args, nowMs).getOrElse {
+            return PluginCallResult.Error(RealtimeCanvasErrors.INVALID_ARGUMENT, it.message ?: "Invalid intent")
         }
-
-        return stateMutex.withLock {
-            val session = activeSession ?: return@withLock PluginCallResult.Error(
-                RealtimeCanvasErrors.NO_SESSION,
-                "No active realtime canvas session",
-            )
-            when (val applied = session.applyIntent(intent, nowMs)) {
-                is IntentApplyResult.Stale -> PluginCallResult.Error(
-                    RealtimeCanvasErrors.STALE_INTENT,
-                    applied.reason,
-                )
-                is IntentApplyResult.Accepted -> PluginCallResult.Ok(
-                    buildJsonObject {
-                        put("accepted", true)
-                        put("intent_id", applied.intent.intentId)
-                        put("seq", applied.currentSeq)
-                        put("based_on_seq", applied.intent.basedOnSeq)
-                        put("mode", applied.intent.mode)
-                        put("ttl_ms", applied.intent.ttlMs)
-                        put("expires_at_ms", applied.intent.expiresAtMs)
-                        put("fallback_on_expire", applied.intent.fallbackOnExpire)
-                    },
-                )
-            }
+        if (nowMs >= ctx.deadlineEpochMs || !session.applyIntent(intent, nowMs)) {
+            return PluginCallResult.Error(RealtimeCanvasErrors.STALE_INTENT, "Read a fresh summary and use a new intent_id")
         }
+        return PluginCallResult.Ok(buildJsonObject {
+            put("accepted", true)
+            put("intent_id", intent.intentId)
+            put("seq", session.currentSeq)
+            put("based_on_seq", intent.basedOnSeq)
+            put("mode", intent.mode)
+            put("ttl_ms", intent.ttlMs)
+            put("expires_at_ms", intent.expiresAtMs)
+            put("fallback_on_expire", intent.fallbackOnExpire)
+        })
     }
 
     private suspend fun handleStop(h: MobilePluginHost, ctx: PluginCallContext): PluginCallResult {
         val reason = ctx.args.stringField("reason")?.trim()?.takeIf { it.isNotEmpty() } ?: "remote_stop"
-        val outcome = releaseSessionLocked(h, RealtimeSessionPhase.STOPPED, reason, cancelTouches = false)
-        return PluginCallResult.Ok(
-            buildJsonObject {
-                put("stopped", true)
-                put("was_active", outcome.wasActive)
-                put("released_slots", outcome.releasedSlots)
-                put("lease_released", outcome.leaseReleased)
-                put("reason", reason)
-            },
-        )
+        val released = release(h)
+        if (lastAbort?.first == ctx.sessionId && lastAbort?.second === RELEASE_UNCONFIRMED) return RELEASE_UNCONFIRMED
+        return PluginCallResult.Ok(buildJsonObject {
+            put("stopped", true)
+            put("was_active", released != null)
+            put("released_slots", released ?: 0)
+            put("lease_released", released != null)
+            put("reason", reason)
+        })
     }
 
-    private suspend fun handleStatus(h: MobilePluginHost): PluginCallResult {
-        val owner = h.arbiter.activeOwner(0)
-        val stopped = h.safety.isStopped()
-        return stateMutex.withLock {
-            val session = activeSession
-            val nowMs = h.clockMs()
-            session?.evaluateExpiry(nowMs)
-            PluginCallResult.Ok(
-                buildJsonObject {
-                    put("id", PLUGIN_ID)
-                    put("version", VERSION)
-                    put("active", session != null)
-                    put("phase", (session?.phase ?: RealtimeSessionPhase.IDLE).wire)
-                    put("owner_stopped", stopped)
-                    session?.let {
-                        put("session_id", it.config.sessionId)
-                        put("package_name", it.config.packageName)
-                        put("display_id", it.config.displayId)
-                        put("seq", it.currentSeq)
-                        put("active_touch_slots", it.activeTouchSlotCount)
-                        put("fallback_active", it.fallbackActive)
-                        it.activeIntent?.let { intent ->
-                            put("intent_id", intent.intentId)
-                            put("intent_ttl_rem_ms", if (it.fallbackActive) 0L else intent.remainingTtlMs(nowMs))
-                        }
-                    }
-                    owner?.let { put("arbiter_owner", it) }
-                    lastAbortCode?.let { put("last_abort_code", it) }
-                    lastAbortReason?.let { put("last_abort_reason", it) }
-                    put(
-                        "allowed_packages",
-                        buildJsonArray { allowedPackages.sorted().forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } },
-                    )
-                    put(
-                        "ops",
-                        buildJsonArray { OPERATIONS.sorted().forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } },
-                    )
-                },
-            )
-        }
+    private fun handleStatus(h: MobilePluginHost, sessionId: String): PluginCallResult {
+        val session = activeSession
+        val nowMs = h.clockMs()
+        session?.evaluateExpiry(nowMs)
+        return PluginCallResult.Ok(buildJsonObject {
+            put("id", PLUGIN_ID)
+            put("version", VERSION)
+            put("active", session != null)
+            put("phase", (if (session == null) RealtimeSessionPhase.IDLE else RealtimeSessionPhase.RUNNING).wire)
+            put("owner_stopped", h.safety.isStopped())
+            session?.let {
+                put("session_id", it.config.sessionId)
+                put("package_name", it.config.packageName)
+                put("display_id", it.config.displayId)
+                put("seq", it.currentSeq)
+                put("active_touch_slots", it.activeTouchSlotCount)
+                put("fallback_active", it.fallbackActive)
+                put("arbiter_owner", it.leaseOwnerId)
+                it.activeIntent?.let { intent ->
+                    put("intent_id", intent.intentId)
+                    put("intent_ttl_rem_ms", if (it.fallbackActive) 0L else intent.remainingTtlMs(nowMs))
+                }
+            }
+            lastAbort?.takeIf { it.first == sessionId }?.second?.let {
+                put("last_abort_code", it.code)
+                put("last_abort_reason", it.message)
+            }
+            put("allowed_packages", buildJsonArray { allowedPackages.sorted().forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+            put("ops", buildJsonArray { OPERATIONS.sorted().forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } })
+        })
     }
 
-    // -- Safety & teardown helpers -----------------------------------------------------------
-
-    private suspend fun checkRuntimeGuards(
+    private suspend fun guard(
         h: MobilePluginHost,
-        visibleTexts: Iterable<String>,
+        session: RealtimeCanvasState,
+        place: ForegroundPlace? = h.signals.activePlace(),
     ): PluginCallResult.Error? {
-        if (h.safety.isStopped()) {
-            abortSessionLocked(h, RealtimeSessionPhase.STOPPED, RealtimeCanvasErrors.STOPPED, "Owner emergency stop is active", false)
-            return PluginCallResult.Error(RealtimeCanvasErrors.STOPPED, "Owner emergency stop is active")
+        if (!isActive || h.safety.isStopped() || h.signals.locked.value) {
+            return abort(h, RealtimeCanvasErrors.STOPPED, "Owner stopped control or locked the screen")
         }
-        val place = h.signals.activePlace() ?: h.signals.currentPlace.value
-        val sessionPkg = stateMutex.withLock { activeSession?.config?.packageName }
-        val pkgToCheck = place?.packageName?.takeIf { it.isNotBlank() } ?: sessionPkg
-        if (pkgToCheck != null) {
-            val verdict = h.safety.checkAction(pkgToCheck, place?.activityName, visibleTexts)
-            if (!verdict.allowed) {
-                return verdictError(h, verdict)
-            }
-            if (sessionPkg != null && !AppScope.Allowlist(allowedPackages).allows(pkgToCheck)) {
-                abortSessionLocked(
-                    host = h,
-                    nextPhase = RealtimeSessionPhase.STOPPED,
-                    code = RealtimeCanvasErrors.NOT_ALLOWED,
-                    reason = "Foreground package '$pkgToCheck' is outside the realtime-canvas allowlist",
-                    cancelTouches = false,
-                )
-                return PluginCallResult.Error(
-                    RealtimeCanvasErrors.NOT_ALLOWED,
-                    "Foreground package '$pkgToCheck' is outside the realtime-canvas allowlist",
-                )
-            }
+        if (session.idle(h.clockMs())) {
+            return abort(h, RealtimeCanvasErrors.NO_SESSION, "Realtime control expired due to inactivity")
+        }
+        val verdict = h.safety.checkAction(place?.packageName, place?.activityName)
+        if (!verdict.allowed) {
+            val handoff = verdict.decision == SafetyDecision.HANDOFF_OWNER
+            val code = verdict.code ?: if (handoff) RealtimeCanvasErrors.HANDOFF else RealtimeCanvasErrors.NOT_ALLOWED
+            val reason = verdict.reason ?: "Blocked by device policy"
+            val error = abort(h, code, reason)
+            if (handoff) pushHandoffEvent(h, place?.packageName, reason)
+            return error
+        }
+        if (place == null || place.packageName != session.config.packageName || place.windowId != session.windowId ||
+            place.displayId != session.config.displayId || place.packageName !in allowedPackages
+        ) {
+            return abort(h, RealtimeCanvasErrors.NOT_ALLOWED, "The approved foreground window is no longer active")
         }
         return null
     }
 
-    private suspend fun checkForegroundSignal(
-        h: MobilePluginHost,
-        packageName: String,
-        activityName: String?,
-    ) {
-        val hasSession = stateMutex.withLock { activeSession != null }
-        if (!hasSession) return
-        val verdict = h.safety.checkAction(packageName, activityName)
-        if (!verdict.allowed) {
-            val nextPhase = if (verdict.decision == SafetyDecision.HANDOFF_OWNER) {
-                RealtimeSessionPhase.HANDOFF_PAUSED
-            } else {
-                RealtimeSessionPhase.STOPPED
-            }
-            val code = verdict.code ?: if (verdict.decision == SafetyDecision.HANDOFF_OWNER) {
-                RealtimeCanvasErrors.HANDOFF
-            } else {
-                RealtimeCanvasErrors.NOT_ALLOWED
-            }
-            val reason = verdict.reason ?: "Blocked by safety kernel"
-            abortSessionLocked(h, nextPhase, code, reason, cancelTouches = false)
-            if (verdict.decision == SafetyDecision.HANDOFF_OWNER) {
-                pushHandoffEvent(h, packageName, reason)
-            }
-        } else if (!AppScope.Allowlist(allowedPackages).allows(packageName)) {
-            abortSessionLocked(
-                host = h,
-                nextPhase = RealtimeSessionPhase.STOPPED,
-                code = RealtimeCanvasErrors.NOT_ALLOWED,
-                reason = "Foreground switched to unapproved package '$packageName'",
-                cancelTouches = false,
-            )
-        }
+    private suspend fun abort(h: MobilePluginHost, code: String, reason: String): PluginCallResult.Error {
+        val error = PluginCallResult.Error(code, reason)
+        // A start may fail its second foreground check before it becomes a new live session.
+        if (lastAbort?.second !== RELEASE_UNCONFIRMED) activeSession?.let { lastAbort = it.config.sessionId to error }
+        release(h)
+        return error
     }
 
-    private suspend fun verdictError(
-        h: MobilePluginHost,
-        verdict: SafetyVerdict,
-    ): PluginCallResult.Error {
-        val isHandoff = verdict.decision == SafetyDecision.HANDOFF_OWNER
-        val code = verdict.code ?: if (isHandoff) RealtimeCanvasErrors.HANDOFF else RealtimeCanvasErrors.NOT_ALLOWED
-        val reason = verdict.reason ?: if (isHandoff) {
-            "Payment or in-app purchase surface detected; handed off to owner"
-        } else {
-            "Blocked by safety kernel"
+    private suspend fun release(host: MobilePluginHost): Int? {
+        val session = activeSession ?: return null
+        activeSession = null
+        return withContext(NonCancellable) {
+            val port = host.realtimeCanvas
+            val displayId = session.config.displayId
+            val released = runCatching { port?.releaseAllTouches(displayId, cancel = true) }.getOrNull()
+            val closed = runCatching { port?.stopSession(displayId) }.isSuccess
+            val leaseReleased = host.arbiter.releaseLease(session.leaseOwnerId, displayId)
+            // A repeated stop cannot turn a missing FINISH acknowledgement into success.
+            // Keep the owner's failure across automatic aborts until a new start succeeds.
+            if (released == null || !closed || !leaseReleased) {
+                lastAbort = session.config.sessionId to RELEASE_UNCONFIRMED
+                null
+            } else released
         }
-        val nextPhase = if (isHandoff) RealtimeSessionPhase.HANDOFF_PAUSED else RealtimeSessionPhase.STOPPED
-        abortSessionLocked(h, nextPhase, code, reason, cancelTouches = false)
-        if (isHandoff) {
-            val pkg = h.signals.activePlace()?.packageName ?: h.signals.currentPlace.value?.packageName
-            pushHandoffEvent(h, pkg, reason)
-        }
-        return PluginCallResult.Error(code, reason)
-    }
-
-    private data class ReleaseOutcome(
-        val wasActive: Boolean,
-        val releasedSlots: Int,
-        val leaseReleased: Boolean,
-    )
-
-    private suspend fun abortSessionLocked(
-        host: MobilePluginHost,
-        nextPhase: RealtimeSessionPhase,
-        code: String,
-        reason: String,
-        cancelTouches: Boolean,
-    ) {
-        releaseSessionLocked(host, nextPhase, reason, cancelTouches)
-        stateMutex.withLock {
-            lastAbortCode = code
-            lastAbortReason = reason
-        }
-    }
-
-    private suspend fun releaseSessionLocked(
-        host: MobilePluginHost,
-        nextPhase: RealtimeSessionPhase,
-        reason: String,
-        cancelTouches: Boolean,
-    ): ReleaseOutcome {
-        val removed = stateMutex.withLock {
-            val current = activeSession ?: return@withLock null
-            val localReleased = current.transitionAndReleaseSlots(nextPhase, reason)
-            activeSession = null
-            Triple(current.leaseOwnerId, current.config.displayId, localReleased)
-        } ?: return ReleaseOutcome(wasActive = false, releasedSlots = 0, leaseReleased = false)
-
-        val (leaseOwnerId, displayId, localSlots) = removed
-        var portSlots = 0
-        val port = host.realtimeCanvas
-        if (port != null) {
-            portSlots = runCatching { port.releaseAllTouches(displayId, cancel = cancelTouches) }.getOrDefault(0)
-            runCatching { port.stopSession(displayId) }
-        }
-        val leaseReleased = host.arbiter.releaseLease(leaseOwnerId, displayId)
-        return ReleaseOutcome(
-            wasActive = true,
-            releasedSlots = maxOf(localSlots, portSlots),
-            leaseReleased = leaseReleased,
-        )
     }
 
     private suspend fun pushHandoffEvent(h: MobilePluginHost, packageName: String?, reason: String) {
@@ -555,8 +392,10 @@ class RealtimeCanvasPlugin(
 
     companion object {
         const val PLUGIN_ID = "riffet.mobile.realtime-canvas"
-        const val VERSION = "0.1.0"
+        const val VERSION = "0.2.0"
         private const val LEASE_OWNER_PREFIX = "realtime-canvas"
+        private val RELEASE_UNCONFIRMED =
+            PluginCallResult.Error(RealtimeCanvasErrors.FAILED, "Could not confirm realtime input release")
 
         const val OP_START = "start"
         const val OP_SUMMARY = "summary"

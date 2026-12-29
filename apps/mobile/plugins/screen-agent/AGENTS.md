@@ -29,6 +29,11 @@ KMP `:plugins:screen-agent`：把 R3 通用读屏/操控能力从 `androidApp` �
 
 ## 外部行为
 
+- 实时画布按主屏坐标计算亮度，自动镜像时剔除画面两侧或上下的黑边。
+
+- `act_gestures` 和 `act_if_unchanged` 拿到独占操作权后才监听机主触摸。`multi_tap` 每个点都核对原窗口、授权和取消状态，换窗即停。断线后不补发。
+- `wait_visual` 的最终截图与 `capture_frame` 共用窗口核对。窗口明确、截图和灰度均可用时，返回同会话可消费一次的 `frameId`。
+
 - `plugin.call` 提供 `observe`（`since?` / `includeScreenshot?` / `maxNodes?`）、`act`（`steps[1..20]` / `observe?`，支持 `tap`、`long_press`、`type`、`swipe`、`back`、`home`、`recents`、`notifications`、`quick_settings`、`wait_stable`）、`launch`（`packageName`）。
 - 观测回传 `snapshotId`、`nodes` 或 `diff{added,changed,removed}`、64 位 FNV-1a `contentHash`，截图以 `fileId` 上传；每步回传 `effect`（`place_changed`/`no_effect`/`small_change`/`done`）。
 - `capture_frame`（`maxEdge?` 64..4096，默认 1024）：抓 JPEG+灰度、存会话基线、上传。窗口明确并有图片时同时返回一次性 `frameId`。

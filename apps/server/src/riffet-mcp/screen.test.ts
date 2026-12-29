@@ -153,6 +153,50 @@ describe('screen tools (T1)', () => {
     } finally { await booted.close(); }
   });
 
+  it('keeps button labels on the snapshot-bound channel and rejects mixed sequences before dispatch', async () => {
+    const booted = await boot();
+    try {
+      const phone = await booted.device(CONDITIONAL, () => ({ steps: [] }));
+      const { rpc } = booted.mcp(phone.id);
+      const act = (steps: unknown[], extra = {}) => rpc('tools/call', {
+        name: 'device_act', arguments: { snapshotId: 'fresh', observe: true, steps, ...extra },
+      });
+      const keys = ['A', 'B', 'A'];
+      for (const steps of [['A', { action: 'tap', ref: '@e1' }], ['A', ' '], [{ action: 'tap_label', label: 'A' }]]) {
+        expect((await act(steps)).isError).toBe(true);
+      }
+      expect((await act(keys, { snapshotId: undefined })).isError).toBe(true);
+      expect((await act(keys, { observe: false })).isError).toBe(true);
+      expect((await act(keys)).isError).toBeUndefined();
+      expect(phone.calls).toEqual([expect.objectContaining({
+        capability: 'screen.act.conditional',
+        args: { snapshotId: 'fresh', observe: true, steps: keys.map(label => ({ action: 'tap_label', label })) },
+      })]);
+    } finally { await booted.close(); }
+  });
+
+  it('keeps search learning and reuse on the conditional path without accepting a fallback tap', async () => {
+    const booted = await boot();
+    try {
+      const phone = await booted.device(CONDITIONAL, () => ({ searchId: 'learned', snapshotId: 'after', steps: [] }));
+      const { rpc } = booted.mcp(phone.id);
+      const act = (steps: object[], extra = {}) => rpc('tools/call', {
+        name: 'device_act', arguments: { snapshotId: 'fresh', observe: true, steps, ...extra },
+      });
+      const learn = { action: 'learn_search', ref: '@e1', resultId: 'results', text: 'first' };
+      const search = { action: 'search', searchId: 'learned', text: 'second' };
+      expect((await act([learn])).content[0].text).toContain('"searchId":"learned"');
+      expect((await act([search])).isError).toBeUndefined();
+      for (const steps of [[learn, search], [{ ...search, x: 2, y: 1 }], [{ ...learn, submit: true }], [{ ...search, text: '' }]]) {
+        expect((await act(steps)).isError).toBe(true);
+      }
+      expect((await act([search], { observe: false })).isError).toBe(true);
+      expect(phone.calls).toEqual([learn, search].map(step => expect.objectContaining({
+        capability: 'screen.act.conditional', args: { snapshotId: 'fresh', observe: true, steps: [step] },
+      })));
+    } finally { await booted.close(); }
+  });
+
   it('forwards wait_change and guards over the conditional capability', async () => {
     const booted = await boot();
     try {

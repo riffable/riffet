@@ -83,6 +83,8 @@ public final class MultiTouchStateMachine {
     private long gestureDownTime = 0L;
     private long lastActivityMs = 0L;
     private volatile long leaseMs;
+    private Object inputOwner;
+    private int legacyGestures;
 
     // Pre-allocated scratch buffers (never leave synchronized methods).
     private final int[] emitIds = new int[MAX_SLOTS];
@@ -112,7 +114,7 @@ public final class MultiTouchStateMachine {
         int clamped = Math.max(0, newDisplayId);
         if (clamped != this.displayId) {
             if (activeCount > 0) {
-                releaseAll(false);
+                releaseAll(displayId == 0);
             }
             this.displayId = clamped;
         }
@@ -128,6 +130,60 @@ public final class MultiTouchStateMachine {
 
     public long getLeaseMs() {
         return leaseMs;
+    }
+
+    // Tap and drag span sleeps. Reserve their display without locking out the watchdog.
+    synchronized boolean beginLegacyGesture() {
+        if (inputOwner != null) return false;
+        legacyGestures++;
+        return true;
+    }
+
+    synchronized void endLegacyGesture() {
+        legacyGestures--;
+    }
+
+    synchronized boolean legacyPointer(int action, float x, float y) {
+        if (inputOwner != null) return false;
+        switch (action) {
+            case ACTION_DOWN: return down(0, x, y);
+            case ACTION_MOVE: return move(0, x, y);
+            case ACTION_UP: return up(0, x, y);
+            case ACTION_CANCEL: return releaseAll(true);
+            default: return false;
+        }
+    }
+
+    /** Socket identity stays local to this display. A second client cannot steal a held gesture. */
+    public synchronized boolean beginInput(Object owner, long lease) {
+        if (owner == null || inputOwner != null || legacyGestures != 0 || activeCount != 0) return false;
+        inputOwner = owner;
+        setLeaseMs(lease);
+        return true;
+    }
+
+    /** Both the command and teardown share the same lock as the watchdog and slot table. */
+    public synchronized String inputLine(Object owner, String line, int width, int height, int scale) {
+        if (inputOwner == null || inputOwner != owner) return "ERR NOT_OWNER";
+        if ("FINISH CANCEL".equals(line) || "FINISH UP".equals(line)) {
+            int count = endInput(owner, "FINISH CANCEL".equals(line));
+            return count < 0 ? "ERR RELEASE_FAILED" : "RELEASED " + count;
+        }
+        String reply = executeLine(line, width, height, scale);
+        if ("BYE".equals(reply)) endInput(owner, false);
+        return reply;
+    }
+
+    /** Detach before acknowledging. A late disconnect after a new handshake must do nothing. */
+    public synchronized int endInput(Object owner, boolean cancel) {
+        if (inputOwner == null || inputOwner != owner) return -1;
+        int count = activeCount;
+        try {
+            return releaseAll(cancel) ? count : -1;
+        } finally {
+            inputOwner = null;
+            setLeaseMs(DEFAULT_LEASE_MS);
+        }
     }
 
     public synchronized int getActiveCount() {
@@ -249,7 +305,7 @@ public final class MultiTouchStateMachine {
                     pendingMove = true;
                 } else {
                     if (pendingMove && activeCount > 0) {
-                        allOk &= emitMoveLocked(now);
+                        if (!emitMoveLocked(now)) return false;
                         pendingMove = false;
                     }
                     allOk &= downLocked(op.slot, op.x, op.y, now);
@@ -260,7 +316,7 @@ public final class MultiTouchStateMachine {
                     continue;
                 }
                 if (pendingMove && activeCount > 0) {
-                    allOk &= emitMoveLocked(now);
+                    if (!emitMoveLocked(now)) return false;
                     pendingMove = false;
                 }
                 allOk &= upLocked(op.slot, op.hasCoords, op.x, op.y, now);
@@ -271,7 +327,7 @@ public final class MultiTouchStateMachine {
         }
 
         if (pendingMove && activeCount > 0) {
-            allOk &= emitMoveLocked(now);
+            if (!emitMoveLocked(now)) return false;
         }
         return allOk;
     }
@@ -305,7 +361,8 @@ public final class MultiTouchStateMachine {
         long now = clock.uptimeMillis();
         if (now - lastActivityMs > leaseMs) {
             watchdogReleases++;
-            releaseAll(false);
+            // A stalled main-screen session must not commit the press as a click.
+            releaseAll(displayId == 0 && inputOwner != null);
             lastActivityMs = now;
             return true;
         }
@@ -363,7 +420,11 @@ public final class MultiTouchStateMachine {
     private boolean emitMoveLocked(long now) {
         int count = snapshotLocked(-1);
         if (count <= 0) return true;
-        return emitLocked(ACTION_MOVE, count, now);
+        if (emitLocked(ACTION_MOVE, count, now)) return true;
+        // The original gesture no longer owns the stream. Do not deliver more actions from
+        // this batch, or let STATS report a hold after the system has dropped the pointer.
+        clearAllLocked();
+        return false;
     }
 
     private int snapshotLocked(int zeroPressureSlot) {
@@ -450,8 +511,7 @@ public final class MultiTouchStateMachine {
                     int slot = Integer.parseInt(tok[1]);
                     float x = scaleCoord(Float.parseFloat(tok[2]), displayWidth, coordScale);
                     float y = scaleCoord(Float.parseFloat(tok[3]), displayHeight, coordScale);
-                    move(slot, x, y);
-                    return null;
+                    return move(slot, x, y) ? null : "ERR MOVE_REJECTED";
                 }
                 case "UP":
                 case "U": {
@@ -495,13 +555,11 @@ public final class MultiTouchStateMachine {
                         }
                     }
                     if (ops.size() != count) return "ERR BATCH_COUNT_MISMATCH";
-                    batch(ops);
-                    return null;
+                    return batch(ops) ? null : "ERR BATCH_REJECTED";
                 }
                 case "RELEASE_ALL": {
                     boolean cancel = tok.length >= 2 && "CANCEL".equalsIgnoreCase(tok[1]);
-                    releaseAll(cancel);
-                    return null;
+                    return releaseAll(cancel) ? null : "ERR RELEASE_FAILED";
                 }
                 case "PING": {
                     String seq = tok.length >= 2 ? tok[1] : "0";
@@ -518,8 +576,7 @@ public final class MultiTouchStateMachine {
                 }
                 case "QUIT":
                 case "CLOSE": {
-                    releaseAll(false);
-                    return "BYE";
+                    return releaseAll(false) ? "BYE" : "ERR RELEASE_FAILED";
                 }
                 default:
                     return "ERR UNKNOWN_CMD " + cmd;
@@ -555,7 +612,9 @@ public final class MultiTouchStateMachine {
                 int s = MiniJson.intVal(req, "s", MiniJson.intVal(req, "slot", -1));
                 float x = scaleCoord(floatVal(req, "x", 0f), displayWidth, coordScale);
                 float y = scaleCoord(floatVal(req, "y", 0f), displayHeight, coordScale);
-                move(s, x, y);
+                if (!move(s, x, y)) {
+                    return hasId ? "{\"id\":" + id + ",\"ok\":false,\"code\":\"MOVE_REJECTED\"}" : null;
+                }
                 return hasId ? "{\"id\":" + id + ",\"ok\":true}" : null;
             }
             case "up": {
@@ -594,13 +653,17 @@ public final class MultiTouchStateMachine {
                             ops.add(new BatchOp(BATCH_UP, s, 0f, 0f, false));
                         }
                     }
-                    batch(ops);
+                    if (!batch(ops)) {
+                        return hasId ? "{\"id\":" + id + ",\"ok\":false,\"code\":\"BATCH_REJECTED\"}" : null;
+                    }
                 }
                 return hasId ? "{\"id\":" + id + ",\"ok\":true}" : null;
             }
             case "release_all": {
                 boolean cancel = MiniJson.boolVal(req, "cancel", false);
-                releaseAll(cancel);
+                if (!releaseAll(cancel)) {
+                    return hasId ? "{\"id\":" + id + ",\"ok\":false,\"code\":\"RELEASE_FAILED\"}" : null;
+                }
                 return hasId ? "{\"id\":" + id + ",\"ok\":true}" : null;
             }
             case "hb":
@@ -623,8 +686,7 @@ public final class MultiTouchStateMachine {
             }
             case "quit":
             case "close": {
-                releaseAll(false);
-                return "BYE";
+                return releaseAll(false) ? "BYE" : "ERR RELEASE_FAILED";
             }
             default:
                 return hasId ? "{\"id\":" + id + ",\"ok\":false,\"code\":\"UNKNOWN_OP\"}" : null;

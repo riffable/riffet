@@ -28,7 +28,9 @@ class DeviceChannelTest {
     @Test
     fun disconnectCancelsScreenWritesBeforeRedialWhileOtherCallsCanFinish() = runBlocking {
         val frames = LinkedBlockingQueue<Pair<String, String>>()
-        val bound = listOf("act", "launch", "conditional", "watch_frame", "act_if_unchanged")
+        val writes = listOf("act", "launch", "conditional", "act_if_unchanged", "act_gestures")
+        val realtime = listOf("start", "summary", "intent", "stop")
+        val bound = writes + "watch_frame" + realtime
         val started = bound.associateWith { CompletableDeferred<Unit>() }
         val ended = bound.associateWith { CompletableDeferred<Unit>() }
         val keys = mutableMapOf<String, String>()
@@ -47,7 +49,11 @@ class DeviceChannelTest {
             },
             args = buildJsonObject {
                 if (id == "list") put("list", true)
-                if (id in listOf("status", "watch_frame", "act_if_unchanged", "cancelled", "new-write")) {
+                if (id in realtime) {
+                    put("pluginId", "riffet.mobile.realtime-canvas")
+                    put("op", id)
+                }
+                if (id in listOf("status", "watch_frame", "act_if_unchanged", "act_gestures", "cancelled", "new-write")) {
                     put("pluginId", "riffet.mobile.screen-agent")
                     put("op", if (id in listOf("cancelled", "new-write")) "act_if_unchanged" else id)
                 }
@@ -123,7 +129,7 @@ class DeviceChannelTest {
                     normalStarted.values.forEach { it.await() }
                     frames.add("" to "") // End the SSE connection while all calls are waiting.
                     ended.values.forEach { it.await() }
-                    for (id in listOf("act", "launch", "conditional")) assertEquals("DEVICE_RESULT_UNKNOWN", journal.outcome(id)?.code)
+                    for (id in writes + (realtime - "summary")) assertEquals("DEVICE_RESULT_UNKNOWN", journal.outcome(id)?.code)
                     // New call id, same conversation and executor. Neither frames nor snapshots from
                     // the old connection are available to this new write.
                     assertEquals(1, keys.values.toSet().size)

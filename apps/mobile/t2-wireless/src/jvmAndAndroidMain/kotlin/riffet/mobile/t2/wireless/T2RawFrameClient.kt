@@ -111,7 +111,7 @@ class T2RawFrameClient internal constructor(
 ) : AutoCloseable {
     private val headerScratch = ByteArray(HEADER_BYTES)
     private var payloadScratch = ByteArray(
-        (meta.width * meta.height * 3).coerceAtLeast(1024),
+        (meta.width * meta.height * (if (meta.pixelFormat == FMT_GRAY_8) 1 else 3)).coerceAtLeast(1024),
     )
 
     val isOpen: Boolean get() = !socket.isClosed && socket.isConnected
@@ -298,11 +298,12 @@ class T2RawFrameClient internal constructor(
             requireLandscape: Boolean = false,
             landscapeTimeoutMs: Long = 5_000L,
             landscapeRetryIntervalMs: Long = 200L,
+            readTimeoutMs: Int = 0,
         ): T2RawFrameClient {
             if (!requireLandscape) {
                 return connectOnce(
                     port, token, target, width, height, fps, format, quality,
-                    connectTimeoutMs, handshakeTimeoutMs,
+                    connectTimeoutMs, handshakeTimeoutMs, readTimeoutMs,
                 )
             }
             val deadlineNs = System.nanoTime() + landscapeTimeoutMs.coerceAtLeast(0L) * 1_000_000L
@@ -310,7 +311,7 @@ class T2RawFrameClient internal constructor(
             while (true) {
                 val client = connectOnce(
                     port, token, target, width, height, fps, format, quality,
-                    connectTimeoutMs, handshakeTimeoutMs,
+                    connectTimeoutMs, handshakeTimeoutMs, readTimeoutMs,
                 )
                 attempts++
                 if (client.meta.isLandscape) return client
@@ -413,6 +414,7 @@ class T2RawFrameClient internal constructor(
             quality: Int,
             connectTimeoutMs: Int,
             handshakeTimeoutMs: Int,
+            readTimeoutMs: Int,
         ): T2RawFrameClient = withContext(Dispatchers.IO) {
             val socket = Socket()
             try {
@@ -455,7 +457,7 @@ class T2RawFrameClient internal constructor(
                     displayHeight = (obj["displayHeight"] as? JsonPrimitive)?.intOrNull ?: 0,
                     rotation = (obj["rotation"] as? JsonPrimitive)?.intOrNull ?: 0,
                 )
-                socket.soTimeout = 0
+                socket.soTimeout = readTimeoutMs
                 T2RawFrameClient(socket, input, meta)
             } catch (e: Throwable) {
                 runCatching { socket.close() }

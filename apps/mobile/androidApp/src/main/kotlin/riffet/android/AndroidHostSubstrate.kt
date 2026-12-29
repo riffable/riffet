@@ -650,25 +650,25 @@ internal class AndroidActuator(
             }
         }
     }
+}
 
-    /** Samples up to 24 visible text snippets from active window for fast anti-IAP checks. */
-    private fun collectQuickOverlayTexts(service: RiffetAccessibilityService): List<String> {
-        val root = service.rootInActiveWindow ?: return emptyList()
-        val texts = ArrayList<String>(16)
-        val queue = ArrayDeque<AccessibilityNodeInfo>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited < 40 && texts.size < 24) {
-            val n = queue.removeFirst()
-            visited++
-            n.text?.toString()?.takeIf { it.isNotBlank() && it.length <= 40 }?.let(texts::add)
-            n.contentDescription?.toString()?.takeIf { it.isNotBlank() && it.length <= 40 }?.let(texts::add)
-            for (i in 0 until minOf(n.childCount, 8)) {
-                runCatching { n.getChild(i) }.getOrNull()?.let(queue::addLast)
-            }
+/** Samples up to 24 visible text snippets from active window for fast anti-IAP checks. */
+internal fun collectQuickOverlayTexts(service: RiffetAccessibilityService): List<String> {
+    val root = service.rootInActiveWindow ?: return emptyList()
+    val texts = ArrayList<String>(16)
+    val queue = ArrayDeque<AccessibilityNodeInfo>()
+    queue.add(root)
+    var visited = 0
+    while (queue.isNotEmpty() && visited < 40 && texts.size < 24) {
+        val n = queue.removeFirst()
+        visited++
+        n.text?.toString()?.takeIf { it.isNotBlank() && it.length <= 40 }?.let(texts::add)
+        n.contentDescription?.toString()?.takeIf { it.isNotBlank() && it.length <= 40 }?.let(texts::add)
+        for (i in 0 until minOf(n.childCount, 8)) {
+            runCatching { n.getChild(i) }.getOrNull()?.let(queue::addLast)
         }
-        return texts
     }
+    return texts
 }
 
 /** Pastes [text] via clipboard and restores the owner's previous clipboard contents afterwards. */
@@ -782,9 +782,12 @@ internal class AndroidMobilePluginHost(
     enforceRiskWords: Boolean = true,
 ) : MobilePluginHost {
     override val pluginId: String = manifest.id
-    override val signals: SignalBus = AndroidSignalBus(context)
+    override val signals = AndroidSignalBus(context)
     override val arbiter: ScreenArbiter = HostArbiter.instance
     override val safety: SafetyGate = AndroidSafetyGate(context, manifest.id, scopeProvider, enforceRiskWords)
+    override val realtimeCanvas = if (HostPermission.REALTIME_CANVAS in manifest.permissions) {
+        AndroidRealtimeCanvas(context, signals, safety)
+    } else null
     private val nodePort = AndroidNodeQueryPort(HostPermission.NODES_QUERY in manifest.permissions, safety)
     override val nodes: NodeQueryPort = nodePort
     override val vision: VisionPipe = AndroidVisionPipe(HostPermission.VISION_CAPTURE in manifest.permissions, safety)

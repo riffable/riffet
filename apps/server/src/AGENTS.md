@@ -34,13 +34,11 @@ verify:
 - 群聊提问、停止和 @ 只认 `channels/senders.ts` 的本轮身份和引用。
 - 推测结束时 `channels/turn-tracker.ts` 保留原卡，待同一 `runId` 的结果确认后更正。
 - 通道上下文为零时，`stats/ledger.ts#lastPromptTokens` 按结束时间截断，后台续跑可能复用回合 ID 和回执。
-
 - 成员导出预览和打包共用 `assistant/member-package.ts#gatherMemberPackage`。清单计入文件数和解压大小，记忆经 `MemberMemoryService.exportFiles` 排除已忘掉的主题。
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
-- 屏幕操作、预授权、启动应用和主屏插件的 `watch_frame`、`act_if_unchanged` 由 `riffet-mcp/devices.ts#boundAction` 绑定单一在线流，断线或重启后不补发。
-- `wait_change.identity` 仅用于 `tap(ref)` 后紧跟读数复查的两步批次。须带 `observe: true`，失败时不可去掉身份重发。
+- `riffet-mcp/devices.ts#boundAction` 绑定主屏、启动、预授权和实时画布，断线不重发。
+- `wait_change.identity` 限 `tap(ref)` 后复查，须带 `observe: true`，勿去身份重发。
 - 各来源独立读登录状态，未激活只给静态信息。
-
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
 - 插件错误参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限；隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。
 - 插件更新由 Web 打开工作台时请求 `GET /api/integrations/updates`，`apps/server/src/plugins/update-check.ts` 按安装来源存 24h 检查结果；清单定期读取，勿把检查挂到 `GET /api/integrations`。

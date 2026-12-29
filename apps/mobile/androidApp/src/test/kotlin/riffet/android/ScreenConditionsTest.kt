@@ -6,8 +6,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import riffet.contracts.DeviceCall
+import riffet.contracts.DeviceCallOutcome
+import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
 import riffet.shared.ScreenNode
 import riffet.shared.ScreenRead
@@ -31,6 +36,59 @@ class ScreenConditionsTest {
         ScreenWindow(id, "app", pkg, active = active, root = root)
 
     private fun screen(vararg windows: ScreenWindow) = refs.snapshot(ScreenRead(windows.toList(), 100, 100))
+
+    @Test
+    fun searchRebindsOnlyToAnEmptyEditorInTheSameAppVersionAndSession() = runTest {
+        val session = ScreenSession()
+        val editor = field.copy(resourceId = "$pkg:id/search_input", clickable = true)
+        val result = ScreenNode(resourceId = "$pkg:id/results", text = "result")
+        var version = 1L
+        var executed = 0
+        suspend fun search(id: Int, query: String, key: String? = null, page: ScreenNode = editor, hideField: Boolean = false): DeviceCallOutcome {
+            val origin = session.refs.snapshot(ScreenRead(listOf(window(id, root = page)), 100, 100))
+            session.refs.observe(origin, null)
+            val ref = origin.elements.first().ref
+            val step = if (key == null) """{"action":"learn_search","ref":"$ref","resultId":"results","text":"$query"}"""
+                else """{"action":"search","searchId":"$key","text":"$query"}"""
+            val args = Json.parseToJsonElement("""{"snapshotId":"${session.refs.sentId}","observe":true,"steps":[$step]}""").jsonObject
+            val call = DeviceCall("c$id", "session", DeviceCapability.SCREEN_ACT_CONDITIONAL, args, "later", "now")
+            return session.act(call, { version }) { expanded ->
+                val args = expanded.call.args
+                val steps = conditionalSteps(args, args.getValue("steps").jsonArray, origin)
+                val history = screen(window(id, root = ScreenNode(children = listOf(editor, result))))
+                assertFailsWith<ConditionFailure> { expanded.checkSearchInput(history, history.elements.first()) }
+                expanded.checkSearchInput(origin, origin.elements.first())
+                assertEquals(listOf("tap", "type_when", "wait_for"), steps.map { it.action })
+                assertEquals(ref, steps.first().ref)
+                assertEquals(query, steps[1].text)
+                assertFalse(steps[1].submit)
+                executed++
+                val after = window(id, root = if (hideField) result else ScreenNode(children = listOf(editor.copy(text = query), result)))
+                val snapshot = session.refs.snapshot(ScreenRead(listOf(after), 100, 100))
+                val observation = session.refs.observe(snapshot, null)
+                DeviceCallOutcome.success(buildJsonObject {
+                    put("observation", observation)
+                    put("steps", Json.parseToJsonElement("""[{"action":"tap","ok":true},{"action":"type_when","ok":true,"verified":"match"},{"action":"wait_for","ok":true}]"""))
+                })
+            }
+        }
+        val key = requireNotNull(search(1, "first").result?.string("searchId"))
+        assertEquals(key, search(2, "second", key).result?.string("searchId"))
+        assertFalse(search(3, "third", key, editor.copy(text = "draft")).ok)
+        assertFalse(search(4, "fourth", key).ok)
+        val next = requireNotNull(search(5, "learn").result?.string("searchId"))
+        version++
+        assertFalse(search(6, "changed", next).ok)
+        assertFalse(search(7, "address", page = editor.copy(submitNav = true)).ok)
+        val failed = requireNotNull(search(8, "no-field", hideField = true).result)
+        assertNull(failed["searchId"])
+        assertEquals(2, failed.int("stoppedAt"))
+        assertEquals(session.refs.sentId, failed.getValue("observation").jsonObject.string("snapshotId"))
+        val receipts = failed.getValue("steps").jsonArray
+        assertEquals("match", receipts[1].jsonObject.string("verified"))
+        assertEquals("SCREEN_CHANGED", receipts[2].jsonObject.string("code"))
+        assertEquals(4, executed)
+    }
 
     @Test
     fun inputEventRequiresSameFieldAndActualValue() = runTest {
@@ -273,6 +331,22 @@ class ScreenConditionsTest {
     }
 
     @Test
+    fun buttonSequenceRejectsAnInvalidSuffixBeforeInputAndRechecksEachLabel() {
+        fun page(vararg labels: String) = screen(window(root = ScreenNode(children =
+            listOf(field.copy(text = "A")) + labels.map { ScreenNode(text = it, clickable = true) })))
+        val steps = """{"action":"tap_label","label":"A"},{"action":"tap_label","label":"B"}"""
+        val origin = page("A", "B")
+        val plan = decode(origin, steps)
+        assertEquals(listOf("A", "B"), plan.map { origin.byRef[it.ref]?.label })
+        val unsafe = steps.replace("B", "删除")
+        assertEquals(DeviceErrorCode.NOT_ALLOWED, assertFailsWith<ConditionFailure> { decode(page("A", "删除"), unsafe) }.code)
+        assertFailsWith<ConditionFailure> { decode(page("A"), steps) }
+        assertFailsWith<ConditionFailure> { decode(page("A", "B", "B"), steps) }
+        assertFailsWith<ConditionFailure> { checkEntry(origin, page("A", "B", "B"), plan.last()) }
+        assertFailsWith<ConditionFailure> { checkEntry(origin, page("B", "A"), plan.last()) }
+    }
+
+    @Test
     fun conditionalSendRequiresOneExactNonSecretDraftThroughoutConfirmation() {
         val text = "a  b\n" + "x".repeat(4950)
         val draft = field.copy(text = text)
@@ -373,6 +447,9 @@ class ScreenConditionsTest {
         val clicks = NodeClicks()
         clicks.record(100, 255)
         clicks.record(140, 295)
+        assertTrue(clicks.isOwnTouch(-1, touchscreen = true, gestureInFlight = true, time = 145))
+        assertFalse(clicks.isOwnTouch(-1, touchscreen = false, gestureInFlight = true, time = 145))
+        assertFalse(clicks.isOwnTouch(-1, touchscreen = true, gestureInFlight = false, time = 145))
         assertFalse(clicks.isOwnTouch(5, touchscreen = true, gestureInFlight = true, time = 145))
         assertFalse(clicks.isOwnTouch(0, touchscreen = false, gestureInFlight = true, time = 145))
         assertTrue(clicks.isOwnTouch(0, touchscreen = true, gestureInFlight = true, time = 145))

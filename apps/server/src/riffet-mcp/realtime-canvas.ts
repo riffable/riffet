@@ -2,7 +2,7 @@ import { toolObject as object, type ToolDefinition } from '../assistant-capabili
 import type { Auth, PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
 import type { DeviceChannel, StoredDeviceCall } from './devices.js';
-import { isT2BlockedPackage } from './t2-bridge.js';
+import { isT2BlockedPackage, parseNormPoint, type T2Point } from './t2-bridge.js';
 import { errorResult, type McpToolResult } from './tool-catalog.js';
 import { REALTIME_CANVAS_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
@@ -28,6 +28,7 @@ export const REALTIME_CANVAS_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 export const REALTIME_INTENT_MODES = [
+  'control',
   'engage',
   'retreat',
   'roam',
@@ -71,40 +72,47 @@ interface RealtimeToolSpec {
 
 const ERRORS = 'Errors: DEVICE_NOT_ALLOWED (control off, plugin disabled, package not allowlisted, or finance package blocked), DEVICE_HANDOFF_REQUIRED (anti-IAP payment fuse), DEVICE_STOPPED (owner emergency stop), DEVICE_BUSY (screen lease held by audit mode or another session), STALE_INTENT, NO_ACTIVE_SESSION, INVALID_ARGUMENT, DEVICE_UNREACHABLE, DEVICE_TIMEOUT.';
 
+const coord = { type: 'integer', minimum: 0, maximum: 999 };
+const point = object({ x: coord, y: coord }, ['x', 'y']);
+
 export const REALTIME_CANVAS_TOOL_SPECS: readonly RealtimeToolSpec[] = [
   {
     name: 'device_realtime_start',
-    description: `Start an on-device Realtime Canvas session for an owner-allowlisted app, acquiring an exclusive main-screen ScreenArbiter lease (mutually exclusive with Audit Mode). Finance and payment packages are refused. ${ERRORS}`,
+    description: `Start an exclusive main-screen session on the foreground app explicitly allowed by the owner. Requires the T2 transport and a first frame. Read summary or send an intent within idle_timeout_ms to keep control. Stop when done. ${ERRORS}`,
     properties: {
       packageName: { type: 'string', description: 'Owner-allowlisted Android package name, e.g. space.ekza.omoba.beta.' },
-      width: { type: 'integer', minimum: MIN_FRAME_EDGE, maximum: REALTIME_CANVAS_BUDGET.maxFrameWidth, description: `On-device L0 frame width; default ${REALTIME_CANVAS_BUDGET.defaultFrameWidth}.` },
-      height: { type: 'integer', minimum: MIN_FRAME_EDGE, maximum: REALTIME_CANVAS_BUDGET.maxFrameHeight, description: `On-device L0 frame height; default ${REALTIME_CANVAS_BUDGET.defaultFrameHeight}.` },
+      width: { type: 'integer', multipleOf: 2, minimum: MIN_FRAME_EDGE, maximum: REALTIME_CANVAS_BUDGET.maxFrameWidth, description: `On-device L0 frame width; default ${REALTIME_CANVAS_BUDGET.defaultFrameWidth}.` },
+      height: { type: 'integer', multipleOf: 2, minimum: MIN_FRAME_EDGE, maximum: REALTIME_CANVAS_BUDGET.maxFrameHeight, description: `On-device L0 frame height; default ${REALTIME_CANVAS_BUDGET.defaultFrameHeight}.` },
       fps: { type: 'integer', minimum: 1, maximum: REALTIME_CANVAS_BUDGET.maxFps, description: 'On-device L0 target FPS; default 30.' },
-      leaseMs: { type: 'integer', minimum: MIN_LEASE_MS, maximum: REALTIME_CANVAS_BUDGET.maxLeaseMs, description: `Multi-touch watchdog lease in ms; default ${REALTIME_CANVAS_BUDGET.defaultLeaseMs}.` },
+      leaseMs: { type: 'integer', minimum: MIN_LEASE_MS, maximum: REALTIME_CANVAS_BUDGET.maxLeaseMs, description: `Multi-touch watchdog lease in ms, longer than one frame interval; default ${REALTIME_CANVAS_BUDGET.defaultLeaseMs}.` },
       heartbeatMs: { type: 'integer', minimum: REALTIME_CANVAS_BUDGET.minHeartbeatMs, maximum: REALTIME_CANVAS_BUDGET.maxHeartbeatMs, description: `L0-L1 heartbeat budget in ms; default ${REALTIME_CANVAS_BUDGET.defaultHeartbeatMs}.` },
-      displayId: { type: 'integer', minimum: 0, description: 'Target display id; default 0 (main display).' },
+      displayId: { type: 'integer', enum: [0], description: 'Main display.' },
     },
     required: ['packageName'],
   },
   {
     name: 'device_realtime_summary',
-    description: `Read the latest compact L0StateSummary v1 JSON from an active Realtime Canvas session. Ephemeral (no SQLite audit write) and strictly image-free to protect LLM context budgets. ${ERRORS}`,
+    description: `Read compact state including observed fps, frame_seq, mean_luma and active touch count. Use seq for decisions, never frame_seq. ${ERRORS}`,
     properties: {},
   },
   {
     name: 'device_realtime_intent',
-    description: `Atomically hot-swap an L1TacticalIntent v1 policy into the running on-device L0 loop without blocking touch continuity. Enforces based_on_seq freshness (lag <= ${REALTIME_CANVAS_BUDGET.maxIntentSeqLag}) and TTL bounds (${REALTIME_CANVAS_BUDGET.minIntentTtlMs}..${REALTIME_CANVAS_BUDGET.maxIntentTtlMs} ms) with automatic safe fallback on expiry. Ephemeral (no SQLite audit write). ${ERRORS}`,
+    description: `Use mode control for touch on the 0–999 grid. Replace the previous control, or omit both points to release. A tap fires at most once per intent. Read a fresh summary after STALE_INTENT. Other modes only publish tactical metadata. ${ERRORS}`,
     properties: {
       intent_id: { type: 'string', description: 'Unique tactical intent id (1..96 chars).' },
-      based_on_seq: { type: 'integer', minimum: 0, description: 'Latest L0 summary seq this decision is based on.' },
+      based_on_seq: { type: 'integer', minimum: 0, description: 'Use seq from start or a recent summary. Accepted intents invalidate earlier observations.' },
       ttl_ms: { type: 'integer', minimum: REALTIME_CANVAS_BUDGET.minIntentTtlMs, maximum: REALTIME_CANVAS_BUDGET.maxIntentTtlMs, description: 'Intent lifetime in milliseconds before safe fallback activates.' },
       mode: { type: 'string', enum: [...REALTIME_INTENT_MODES], description: 'High-level tactical mode.' },
-      aggression: { type: 'number', minimum: 0, maximum: 1, description: 'Aggression scalar in [0, 1].' },
-      retreat_hp: { type: 'integer', minimum: MIN_RETREAT_HP, maximum: MAX_RETREAT_HP, description: 'HP percentage threshold [10..60] triggering defensive retreat.' },
+      hold_point: { ...point, description: 'Slot 0 holds or moves to this point until replaced or expired.' },
+      tap_point: { ...point, description: 'Slot 1 taps this point once, optionally gated by ROI brightness.' },
+      roi: { ...object({ left: coord, top: coord, right: coord, bottom: coord }, ['left', 'top', 'right', 'bottom']), description: 'Watch this rectangle for min_luma.' },
+      min_luma: { type: 'integer', minimum: 0, maximum: 255, description: 'Tap once the mean brightness in roi reaches this threshold. Requires roi and tap_point.' },
+      aggression: { type: 'number', minimum: 0, maximum: 1, description: 'Required only for tactical modes.' },
+      retreat_hp: { type: 'integer', minimum: MIN_RETREAT_HP, maximum: MAX_RETREAT_HP, description: 'Retreat HP percentage required only for tactical modes.' },
       target_hint: { type: 'string', description: 'Optional short objective hint (max 120 chars).' },
       fallback_on_expire: { type: 'string', enum: [...REALTIME_FALLBACK_MODES], description: 'Safe mode applied automatically if TTL expires; default hold.' },
     },
-    required: ['intent_id', 'based_on_seq', 'ttl_ms', 'mode', 'aggression', 'retreat_hp'],
+    required: ['intent_id', 'based_on_seq', 'ttl_ms', 'mode'],
   },
   {
     name: 'device_realtime_stop',
@@ -181,15 +189,18 @@ export function parseRealtimeStartArgs(input: Record<string, unknown>): ParsedRe
   if (isT2BlockedPackage(packageName)) {
     throw new AppError('DEVICE_NOT_ALLOWED', `Package ${packageName} is blocked for realtime canvas control`, 403);
   }
-  return {
+  const config = {
     packageName,
     width: intField(input.width, 'width', MIN_FRAME_EDGE, REALTIME_CANVAS_BUDGET.maxFrameWidth) ?? REALTIME_CANVAS_BUDGET.defaultFrameWidth,
     height: intField(input.height, 'height', MIN_FRAME_EDGE, REALTIME_CANVAS_BUDGET.maxFrameHeight) ?? REALTIME_CANVAS_BUDGET.defaultFrameHeight,
     fps: intField(input.fps, 'fps', 1, REALTIME_CANVAS_BUDGET.maxFps) ?? 30,
     leaseMs: intField(input.leaseMs, 'leaseMs', MIN_LEASE_MS, REALTIME_CANVAS_BUDGET.maxLeaseMs) ?? REALTIME_CANVAS_BUDGET.defaultLeaseMs,
     heartbeatMs: intField(input.heartbeatMs, 'heartbeatMs', REALTIME_CANVAS_BUDGET.minHeartbeatMs, REALTIME_CANVAS_BUDGET.maxHeartbeatMs) ?? REALTIME_CANVAS_BUDGET.defaultHeartbeatMs,
-    displayId: intField(input.displayId, 'displayId', 0, 1024) ?? 0,
+    displayId: intField(input.displayId, 'displayId', 0, 0) ?? 0,
   };
+  if (config.width % 2 || config.height % 2) throw invalid('width and height must both be even');
+  if (config.fps * config.leaseMs <= 1000) throw invalid('leaseMs must be longer than one frame interval');
+  return config;
 }
 
 export function parseRealtimeSummaryArgs(input: Record<string, unknown>): Record<string, never> {
@@ -206,8 +217,12 @@ export interface ParsedRealtimeIntentArgs {
   based_on_seq: number;
   ttl_ms: number;
   mode: (typeof REALTIME_INTENT_MODES)[number];
-  aggression: number;
-  retreat_hp: number;
+  aggression?: number;
+  retreat_hp?: number;
+  hold_point?: T2Point;
+  tap_point?: T2Point;
+  roi?: { left: number; top: number; right: number; bottom: number };
+  min_luma?: number;
   target_hint?: string;
   fallback_on_expire: (typeof REALTIME_FALLBACK_MODES)[number];
 }
@@ -229,6 +244,31 @@ export function parseRealtimeIntentArgs(input: Record<string, unknown>): ParsedR
   const mode = typeof input.mode === 'string' ? input.mode.trim() : '';
   if (!(REALTIME_INTENT_MODES as readonly string[]).includes(mode)) {
     throw invalid(`mode must be one of ${REALTIME_INTENT_MODES.join(', ')}`);
+  }
+
+  if (mode === 'control') {
+    const control: ParsedRealtimeIntentArgs = {
+      intent_id: intentId, based_on_seq: basedOnSeq, ttl_ms: ttlMs, mode, fallback_on_expire: 'hold',
+    };
+    if ('hold_point' in input) control.hold_point = parseNormPoint(input.hold_point, 'hold_point');
+    if ('tap_point' in input) control.tap_point = parseNormPoint(input.tap_point, 'tap_point');
+    if ('roi' in input || 'min_luma' in input) {
+      const roi = input.roi;
+      const minLuma = intField(input.min_luma, 'min_luma', 0, 255);
+      if (!control.tap_point || !roi || typeof roi !== 'object' || minLuma === undefined) {
+        throw invalid('Brightness-gated taps require tap_point, roi and min_luma');
+      }
+      const r = roi as Record<string, unknown>;
+      const { x: left, y: top } = parseNormPoint({ x: r.left, y: r.top }, 'roi top left');
+      const { x: right, y: bottom } = parseNormPoint({ x: r.right, y: r.bottom }, 'roi bottom right');
+      if (left >= right || top >= bottom) throw invalid('roi must have positive area');
+      control.roi = { left, top, right, bottom };
+      control.min_luma = minLuma;
+    }
+    return control;
+  }
+  if (['hold_point', 'tap_point', 'roi', 'min_luma'].some(key => key in input)) {
+    throw invalid('Touch parameters require mode control');
   }
 
   const aggression = input.aggression;

@@ -78,6 +78,7 @@ class T2MtInputClientTest {
 
                 val nowMs = AtomicLong(1_000L)
                 val events = mutableListOf<CapturedEvent>()
+                var rejectCancel = false
                 val clock = Proxy.newProxyInstance(loader, arrayOf(clockCls)) { _, _, _ -> nowMs.get() }
                 val sink = Proxy.newProxyInstance(loader, arrayOf(sinkCls)) { _, _, args ->
                     val count = args[4] as Int
@@ -92,7 +93,7 @@ class T2MtInputClientTest {
                         ys = (args[7] as FloatArray).copyOf(count),
                         pressures = (args[8] as FloatArray).copyOf(count),
                     )
-                    true
+                    !rejectCancel || args[3] != actionCancel
                 }
 
                 val ctor = smCls.getConstructor(
@@ -253,6 +254,31 @@ class T2MtInputClientTest {
                 assertTrue(statsJson.contains("\"activeSlots\":2"), statsJson)
                 assertEquals("BYE", mExecLine.invoke(sm, "QUIT", 2001, 1001, 0))
                 assertEquals(0, mActiveCount.invoke(sm))
+
+                // A new socket may begin as soon as FINISH is acknowledged. Delayed cleanup
+                // and buffered commands from the old socket cannot release the new gesture.
+                val begin = smCls.getMethod("beginInput", Any::class.java, Long::class.javaPrimitiveType)
+                val end = smCls.getMethod("endInput", Any::class.java, Boolean::class.javaPrimitiveType)
+                val line = smCls.getMethod(
+                    "inputLine", Any::class.java, String::class.java, Integer.TYPE, Integer.TYPE, Integer.TYPE,
+                )
+                fun send(owner: Any, text: String) = line.invoke(sm, owner, text, 2001, 1001, 0)
+                val old = Any()
+                val next = Any()
+                assertEquals(true, begin.invoke(sm, old, 500L))
+                assertNull(send(old, "DOWN 0 10 10"))
+                assertEquals(false, begin.invoke(sm, next, 100L))
+                assertEquals("RELEASED 1", send(old, "FINISH CANCEL"))
+                assertEquals(actionCancel, events.last().action)
+                assertEquals(true, begin.invoke(sm, next, 500L))
+                assertNull(send(next, "DOWN 0 20 20"))
+                assertEquals("ERR NOT_OWNER", send(old, "RELEASE_ALL"))
+                assertEquals(-1, end.invoke(sm, old, true))
+                assertEquals(1, mActiveCount.invoke(sm))
+                assertEquals(actionDown, events.last().action)
+                rejectCancel = true
+                assertEquals("ERR RELEASE_FAILED", send(next, "FINISH CANCEL"))
+                assertEquals(true, begin.invoke(sm, Any(), 500L))
             }
         } finally {
             outDir.deleteRecursively()
@@ -260,7 +286,7 @@ class T2MtInputClientTest {
     }
 
     @Test
-    fun clientHandshakeCommandsBatchPingStatsAutoHeartbeatAndReleaseOnClose() = runBlocking {
+    fun clientHandshakeCommandsBatchPingStatsAutoHeartbeatAndFinish() = runBlocking {
         val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
         val received = CopyOnWriteArrayList<String>()
         val releaseLatch = CountDownLatch(1)
@@ -279,7 +305,7 @@ class T2MtInputClientTest {
                 out.write(
                     ("{\"ok\":true,\"role\":\"mt_input\",\"target\":\"main\",\"displayId\":0," +
                         "\"width\":2340,\"height\":1080,\"displayWidth\":2340,\"displayHeight\":1080," +
-                        "\"rotation\":1,\"leaseMs\":200,\"maxSlots\":10,\"coordScale\":0}\n").toByteArray(),
+                        "\"rotation\":1,\"leaseMs\":200,\"maxSlots\":10,\"coordScale\":0,\"finishAckV1\":true}\n").toByteArray(),
                 )
                 out.flush()
                 while (true) {
@@ -300,9 +326,13 @@ class T2MtInputClientTest {
                             out.flush()
                         }
                         line == "HB" -> hbLatch.countDown()
-                        line == "RELEASE_ALL" -> releaseLatch.countDown()
+                        line == "FINISH CANCEL" -> {
+                            out.write("RELEASED 2\n".toByteArray())
+                            out.flush()
+                        }
                     }
                 }
+                releaseLatch.countDown()
             }
         }
 
@@ -350,17 +380,46 @@ class T2MtInputClientTest {
             assertFailsWith<IllegalArgumentException> { client.down(10, 0f, 0f) }
             assertFailsWith<IllegalArgumentException> { client.up(-1) }
 
+            assertEquals(2, client.finish())
             client.close()
-            assertTrue(releaseLatch.await(2, TimeUnit.SECONDS), "close() must send RELEASE_ALL")
+            assertTrue(releaseLatch.await(2, TimeUnit.SECONDS), "finish must close the connection")
 
             assertTrue(received.contains("DOWN 0 320 840.50"), received.toString())
             assertTrue(received.contains("MOVE 0 360 820"), received.toString())
             assertTrue(received.contains("BATCH 3 M 0 380 800 D 1 1980 860 U 1"), received.toString())
             assertTrue(received.contains("UP 0"), received.toString())
-            assertTrue(received.contains("RELEASE_ALL"), received.toString())
+            assertEquals("FINISH CANCEL", received.last())
+            assertFalse(received.contains("RELEASE_ALL"), received.toString())
         } finally {
             server.close()
             serverThread.join(2_000)
+        }
+    }
+
+    @Test
+    fun releaseFailureIsNotAcknowledgedAndCloseSendsNothingMore() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val lines = CopyOnWriteArrayList<String>()
+            val peer = thread {
+                server.accept().use { socket ->
+                    val reader = socket.getInputStream().bufferedReader()
+                    reader.readLine()
+                    val writer = socket.getOutputStream().bufferedWriter()
+                    writer.write("{\"ok\":true,\"finishAckV1\":true,\"displayWidth\":100,\"displayHeight\":100}\n")
+                    writer.flush()
+                    lines += reader.readLine()
+                    writer.write("ERR RELEASE_FAILED\n")
+                    writer.flush()
+                    reader.forEachLine { lines += it }
+                }
+            }
+            T2MtInputClient.connect(server.localPort, "tok").use { client ->
+                val failure = assertFailsWith<T2MtInputClient.T2MtInputException> { client.finish(cancel = false) }
+                assertEquals("T2_MT_RELEASE_FAILED", failure.code)
+                assertFalse(client.isOpen)
+            }
+            peer.join(2_000)
+            assertEquals(listOf("FINISH UP"), lines.toList())
         }
     }
 

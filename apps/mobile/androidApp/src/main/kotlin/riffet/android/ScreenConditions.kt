@@ -12,6 +12,7 @@ import kotlinx.serialization.json.intOrNull
 import riffet.contracts.DEVICE_BUDGET_SCREEN_STEP_TIMEOUT_MS
 import riffet.contracts.DEVICE_BUDGET_SCREEN_TARGET_CHARS
 import riffet.contracts.DeviceErrorCode
+import riffet.shared.RiskClassifier
 import riffet.shared.ScreenElement
 import riffet.shared.ScreenRead
 import riffet.shared.ScreenRefs
@@ -35,6 +36,7 @@ internal data class ScreenStep(
     val gestureField: ScreenElement? = null,
     val guard: ScreenGuard? = null,
     val reading: WatchedReading? = null,
+    val observedLabel: String? = null,
 )
 
 private fun JsonObject.stringField(name: String, limit: Int): String? {
@@ -48,6 +50,16 @@ internal fun conditionalSteps(args: JsonObject, raw: JsonArray, origin: ScreenSn
     require(args.keys.all { it == "snapshotId" || it == "steps" || it == "observe" })
     require(args.stringField("snapshotId", 100) != null)
     require("observe" !in args || args["observe"] == JsonPrimitive(true) || args["observe"] == JsonPrimitive(false))
+    // Resolve the entire sequence against one delivered snapshot before sending any input.
+    if ((raw.firstOrNull() as? JsonObject)?.get("action") == JsonPrimitive("tap_label")) {
+        require(args["observe"] == JsonPrimitive(true))
+        return raw.map { item ->
+            require(item is JsonObject && item.keys == setOf("action", "label") && item["action"] == JsonPrimitive("tap_label"))
+            val label = requireNotNull(item.stringField("label", DEVICE_BUDGET_SCREEN_TARGET_CHARS))
+            val button = origin.labeledButton(label)
+            ScreenStep("tap", ref = button.ref, conditional = true, observedLabel = label)
+        }
+    }
     val steps = raw.mapIndexed { index, item ->
         require(item is JsonObject)
         val action = requireNotNull(item.stringField("action", 16))
@@ -411,10 +423,30 @@ internal fun ScreenSnapshot.sameLineBreaks(previous: ScreenSnapshot, ref: String
         !hasChangedChild(previous) && !previous.hasChangedChild(this)
 }
 
+private fun ScreenSnapshot.labeledButton(label: String): ScreenElement {
+    val pkg = foreground ?: throw ConditionFailure("SCREEN_CHANGED", "No foreground app")
+    val window = checkedWindow(pkg)
+    // The display can echo the last key. Only non-editable, directly clickable controls are keys.
+    val button = elements.singleOrNull {
+        it.packageName == pkg && it.windowId == window && it.clickable && !it.editable &&
+            !it.secret && !it.textTruncated && it.label == label && it.fullLabel() == label
+    }
+    if (button == null || !button.node.enabled) {
+        throw ConditionFailure("SCREEN_CHANGED", "Expected one enabled button with the exact label; observe again")
+    }
+    if (RiskClassifier.ofTap(button, this) != null) {
+        throw ConditionFailure(DeviceErrorCode.NOT_ALLOWED, "Use a separate observed ref for a sensitive action")
+    }
+    return button
+}
+
 internal fun checkEntry(origin: ScreenSnapshot, current: ScreenSnapshot, step: ScreenStep) {
     val pkg = requireNotNull(origin.foreground)
     val previous = origin.byRef[step.ref]
     val node = current.byRef[step.ref]
+    if (step.observedLabel != null && current.labeledButton(step.observedLabel).ref != step.ref) {
+        throw ConditionFailure("SCREEN_CHANGED", "The button moved to a different control")
+    }
     if (node == null || previous == null || !node.clickable || !node.node.enabled || node.secret ||
         node.windowId != current.checkedWindow(pkg) || node.windowId != origin.checkedWindow(pkg) ||
         node.packageName != pkg || previous.label != node.label || previous.key != node.key ||

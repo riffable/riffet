@@ -132,6 +132,8 @@ describe('realtime-canvas argument validation', () => {
     expect(() => parseRealtimeStartArgs({ packageName: 'com.android.vending' })).toThrow(/blocked/);
     expect(() => parseRealtimeStartArgs({ packageName: GAME_PKG, fps: 120 })).toThrow(/fps/);
     expect(() => parseRealtimeStartArgs({ packageName: GAME_PKG, width: 4000 })).toThrow(/width/);
+    expect(() => parseRealtimeStartArgs({ packageName: GAME_PKG, height: 271 })).toThrow(/even/);
+    expect(() => parseRealtimeStartArgs({ packageName: GAME_PKG, fps: 2, leaseMs: 500 })).toThrow(/leaseMs/);
     expect(() => parseRealtimeStartArgs({ packageName: GAME_PKG, leaseMs: 50 })).toThrow(/leaseMs/);
   });
 
@@ -139,6 +141,18 @@ describe('realtime-canvas argument validation', () => {
     expect(parseRealtimeSummaryArgs({})).toEqual({});
     expect(() => parseRealtimeSummaryArgs({ includeRawFrame: true })).toThrow(/never streams raw frames/);
     expect(() => parseRealtimeSummaryArgs({ includeImage: true })).toThrow(/never streams raw frames/);
+  });
+
+  it('keeps the local tap condition intact and rejects incomplete or malformed gates', () => {
+    const control = {
+      mode: 'control', intent_id: 'once', based_on_seq: 55, ttl_ms: 1800,
+      hold_point: { x: 450, y: 720 }, tap_point: { x: 850, y: 330 },
+      roi: { left: 300, top: 500, right: 700, bottom: 800 }, min_luma: 145,
+    };
+    expect(parseRealtimeIntentArgs(control)).toMatchObject(control);
+    expect(() => parseRealtimeIntentArgs({ ...control, min_luma: undefined })).toThrow(/min_luma/);
+    expect(() => parseRealtimeIntentArgs({ ...control, roi: { ...control.roi, right: 50 } })).toThrow(/roi/);
+    expect(() => parseRealtimeIntentArgs({ ...control, tap_point: { x: 1000, y: 99 } })).toThrow(/tap_point/);
   });
 
   it('validates L1TacticalIntent v1 bounds and accepts snake_case or camelCase', () => {
