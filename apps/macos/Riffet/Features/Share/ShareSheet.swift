@@ -39,7 +39,7 @@ enum ShareImage {
 
 private struct ShareImageView: View {
     let close: () -> Void
-    @State private var draft: ShareDraft
+    @State private var draft: ShareExportDraft
     @State private var options = ShareOptions.load()
     @State private var loading: Bool
     @State private var revision = 0
@@ -65,7 +65,7 @@ private struct ShareImageView: View {
 
     init(source: ShareSource, close: @escaping () -> Void) {
         self.close = close
-        _draft = State(initialValue: ShareDraft(source: source, model: Self.modelName(source)))
+        _draft = State(initialValue: ShareExportDraft(source: source, model: Self.modelName(source)))
         _loading = State(initialValue: source.prompt != nil)
     }
 
@@ -122,7 +122,7 @@ private struct ShareImageView: View {
             if new != previewID { refresh() }
         }
         .sheet(isPresented: $editing) {
-            ShareDraftEditor(draft) { updated, combined in
+            ShareExportDraftEditor(draft) { updated, combined in
                 draft = updated
                 if combined { options.ask = false }
                 revision += 1

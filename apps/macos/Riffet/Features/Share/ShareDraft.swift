@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Editable values never write back to the transcript, mark, preferences or model catalog.
-struct ShareDraft {
+struct ShareExportDraft {
     var source: ShareSource
     var prompt: String?
     var model: String?
@@ -66,10 +66,10 @@ struct ShareDraft {
     }
 }
 
-struct ShareDraftEditor: View {
-    let original: ShareDraft
-    let apply: (ShareDraft, Bool) -> Void
-    @State private var draft: ShareDraft
+struct ShareExportDraftEditor: View {
+    let original: ShareExportDraft
+    let apply: (ShareExportDraft, Bool) -> Void
+    @State private var draft: ShareExportDraft
     @State private var term = ""
     @State private var messages: [ShareSource.Message] = []
     @State private var selection = Set<Int>()
@@ -77,7 +77,7 @@ struct ShareDraftEditor: View {
     @State private var combined = false
     @Environment(\.dismiss) private var dismiss
 
-    init(_ original: ShareDraft, apply: @escaping (ShareDraft, Bool) -> Void) {
+    init(_ original: ShareExportDraft, apply: @escaping (ShareExportDraft, Bool) -> Void) {
         self.original = original
         self.apply = apply
         _draft = State(initialValue: original)
