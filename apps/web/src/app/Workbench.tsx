@@ -711,6 +711,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   // The stores, the notification click and the header reach these through the handlers bag.
   useEffect(() => {
     handlers.selectSession = selectSession;
+    handlers.openSessionById = (id) => void openSessionById(id);
     handlers.reload = () => void loadBootstrap().catch(bootstrapFailed);
     handlers.sessionAction = (target, action) => void sessionAction(target, action);
     handlers.openMark = (id, history) => void openMark(id, history);

@@ -6,6 +6,14 @@ Lets the Agent open pages, read them, click and type in a browser Riffet hosts. 
 2. In the composer's Skills & tools, select Riffet Browser.
 3. The browser starts on the Agent's first browser tool call; open the Browser panel to see the page.
 
+If sites time out over one IP family, enable “Try IPv4 and IPv6 in parallel” under Settings → Network. The change applies to all sites the next time the hosted browser starts.
+
+## Start page
+
+Web and Mac share bookmarks, history and recently closed pages across conversations on this server. The address bar searches them along with the current conversation’s tabs. History links back to the source conversation when available.
+
+History starts with this version and includes regular pages opened by you and the Agent. Isolated tabs stay out of history. Clearing history also clears recently closed pages and keeps bookmarks.
+
 ## Working together and confirming
 
 - Click, scroll or type in the panel whenever you like; it does not interrupt the Agent, which learns on its next step that you used the page and reads it again.

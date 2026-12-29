@@ -29,6 +29,7 @@ import type { MemberMemoryTarget } from '../team/MemberMemory';
  */
 export interface WorkbenchHandlers {
   selectSession: (session: Session) => void;
+  openSessionById: (id: string) => void;
   reload: () => void;
   sessionAction: (session: Session, action: SessionAction) => void;
   /** Locates a 收藏 and opens its conversation at the message. */
@@ -47,7 +48,7 @@ export const SEEN_REPORT_DELAY_MS = 1000;
 
 /** One workbench's state, split by what changes together. */
 export function createWorkbenchStores() {
-  const handlers: WorkbenchHandlers = { selectSession: () => {}, reload: () => {}, sessionAction: () => {}, openMark: () => {}, openAssistant: () => false, openMemberConfig: () => {}, openPluginView: () => false, toggleTerminal: () => {}, quoteInProject: () => false };
+  const handlers: WorkbenchHandlers = { selectSession: () => {}, openSessionById: () => {}, reload: () => {}, sessionAction: () => {}, openMark: () => {}, openAssistant: () => false, openMemberConfig: () => {}, openPluginView: () => false, toggleTerminal: () => {}, quoteInProject: () => false };
   const cached = loadCachedLists()?.bootstrap;
   // `lists` is only read once a catalog request has answered, by which point it exists.
   const catalog = createCatalogStore({ offline: () => lists.get().status !== 'fresh' });

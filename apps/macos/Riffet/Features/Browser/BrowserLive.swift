@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import RiffetKit
 
 // The live channel of the browser plugin (docs/BROWSER.md §5, `plugins/riffet/browser/protocol.ts`): the state of
 // the conversation's browser and JPEG frames of its active tab come in; the user's input and answers go out.
@@ -12,6 +13,55 @@ struct BrowserLiveTab: Decodable, Equatable, Identifiable {
     let active: Bool
     /// Session-isolated ephemeral context rather than the shared default profile; absent from older servers.
     let isolated: Bool?
+    let canSave: Bool?
+}
+
+struct BrowserSite: Decodable, Identifiable, Sendable {
+    let url: String
+    let title: String
+    var icon: String?
+    var id: String { url }
+}
+
+struct BrowserVisit: Decodable, Identifiable, Sendable {
+    let url: String
+    let title: String
+    var icon: String?
+    let at: Double
+    let sessionId: String?
+    let sessionTitle: String?
+    var id: String { url }
+    var date: Date { Date(timeIntervalSince1970: at / 1000) }
+}
+
+struct BrowserLibrary: Decodable, Sendable {
+    var bookmarks: [BrowserSite]
+    var history: [BrowserVisit]
+    var closed: [BrowserVisit]
+
+    func icon(for url: String) -> String? {
+        history.first { $0.url == url }?.icon ?? bookmarks.first { $0.url == url }?.icon
+            ?? closed.first { $0.url == url }?.icon
+    }
+
+    // A delayed icon can update existing entries only. Never recreate a forgotten page or move it to the top.
+    mutating func updateIcons(_ icons: [String: String]) {
+        for index in bookmarks.indices {
+            if let icon = icons[bookmarks[index].url] { bookmarks[index].icon = icon }
+        }
+        for index in history.indices {
+            if let icon = icons[history[index].url] { history[index].icon = icon }
+        }
+        for index in closed.indices {
+            if let icon = icons[closed[index].url] { closed[index].icon = icon }
+        }
+    }
+
+    mutating func record(_ visit: BrowserVisit, limit: Int) {
+        history.removeAll { $0.url == visit.url }
+        history.insert(visit, at: 0)
+        if history.count > limit { history.removeLast(history.count - limit) }
+    }
 }
 
 struct BrowserViewport: Decodable, Equatable {
@@ -53,6 +103,7 @@ struct BrowserModifiers: Encodable, Equatable {
 final class BrowserLive {
     let sessionId: String
     private(set) var state: BrowserLiveState?
+    private(set) var library: BrowserLibrary?
     private(set) var frame: CGImage?
     private(set) var errorMessage: String?
 
@@ -71,11 +122,12 @@ final class BrowserLive {
             guard let request = Self.request(sessionId: sessionId) else { return }
             let socket = URLSession.shared.webSocketTask(with: request)
             socket.maximumMessageSize = 8 * 1024 * 1024
+            library = nil
             task = socket
             socket.resume()
             let closedForGood = await receive(socket) { delay = 1 }
             socket.cancel(with: .goingAway, reason: nil)
-            if task === socket { task = nil }
+            if task === socket { task = nil; library = nil }
             if closedForGood || Task.isCancelled { return }
             try? await Task.sleep(for: .seconds(delay))
             delay = min(delay * 2, 10)
@@ -88,6 +140,7 @@ final class BrowserLive {
         while !Task.isCancelled {
             let message: URLSessionWebSocketTask.Message
             do { message = try await socket.receive() } catch { return socket.closeCode.rawValue == 4404 }
+            guard task === socket, !Task.isCancelled else { return true }
             if first { first = false; connected() }
             switch message {
             case .data(let data): queueFrame(data)
@@ -98,8 +151,31 @@ final class BrowserLive {
                     guard let state = try? JSONDecoder().decode(BrowserLiveState.self, from: data) else { continue }
                     if state != self.state { self.state = state }
                     errorMessage = nil
+                case "library":
+                    // A full history may include many site icons. Keep decoding off the main actor.
+                    let snapshot = await Task.detached(priority: .userInitiated) {
+                        try? JSONDecoder().decode(BrowserLibrary.self, from: data)
+                    }.value
+                    guard task === socket, !Task.isCancelled else { return true }
+                    library = snapshot
+                    if snapshot != nil { errorMessage = nil }
+                case "visit":
+                    if let update = try? JSONDecoder().decode(VisitUpdate.self, from: data), update.limit > 0 {
+                        library?.record(update.visit, limit: update.limit)
+                    }
+                case "icons":
+                    guard library != nil else { continue }
+                    let icons = await Task.detached(priority: .userInitiated) {
+                        try? JSONDecoder().decode(IconUpdate.self, from: data).icons.reduce(into: [String: String]()) {
+                            $0[$1.url] = $1.icon
+                        }
+                    }.value
+                    guard task === socket, !Task.isCancelled else { return true }
+                    if let icons, !icons.isEmpty { library?.updateIcons(icons) }
                 case "error":
-                    if let error = try? JSONDecoder().decode(BrowserLiveError.self, from: data), !error.message.isEmpty { errorMessage = error.message }
+                    if let error = try? JSONDecoder().decode(BrowserLiveError.self, from: data), !error.message.isEmpty {
+                        errorMessage = error.localizedMessage
+                    }
                 default: continue
                 }
             @unknown default: continue
@@ -108,11 +184,23 @@ final class BrowserLive {
         return false
     }
 
+    private struct VisitUpdate: Decodable { let visit: BrowserVisit; let limit: Int }
+    private struct IconUpdate: Decodable, Sendable {
+        struct Entry: Decodable, Sendable { let url: String; let icon: String }
+        let icons: [Entry]
+    }
     private struct Envelope: Decodable { let type: String }
 
     private struct BrowserLiveError: Decodable {
         let code: String?
         let message: String
+        var localizedMessage: String {
+            switch code {
+            case "BROWSER_INVALID_BOOKMARK": String(localized: "请填写不含登录凭据的 HTTP 或 HTTPS 网址")
+            case "BROWSER_BOOKMARK_LIMIT": String(localized: "收藏已满，请先移除一个网站")
+            default: message
+            }
+        }
     }
 
     /// Keeps only the newest frame: a frame that arrives while one decodes overwrites the pending one.
@@ -137,9 +225,10 @@ final class BrowserLive {
 
     /// The channel URL with this Mac's token, as every other request to the server carries it.
     private static func request(sessionId: String) -> URLRequest? {
-        guard let base = AppModel.shared.host.api?.baseUrl,
-              var components = URLComponents(string: base.hasSuffix("/") ? String(base.dropLast()) : base) else { return nil }
-        components.path += "/api/integrations/riffet.browser/channels/live"
+        guard let api = AppModel.shared.host.api else { return nil }
+        let target = api.forServer(serverId: api.targetServerId ?? api.serverOf(objectId: sessionId))
+        let url = target.resolveUrl(path: "/api/integrations/riffet.browser/channels/live", query: [])
+        guard var components = URLComponents(string: url) else { return nil }
         components.queryItems = [URLQueryItem(name: "sessionId", value: sessionId)]
         guard let http = components.url else { return nil }
         var request = ProjectDownloads.authorized(http)
@@ -176,6 +265,15 @@ final class BrowserLive {
     }
     func text(_ text: String) { if !text.isEmpty { send(["type": "text", "text": text]) } }
     func navigate(_ url: String) { errorMessage = nil; send(["type": "navigate", "url": url]) }
+    func bookmark(_ url: String, title: String) { send(["type": "bookmark", "url": url, "title": title]) }
+    func unbookmark(_ url: String) { send(["type": "unbookmark", "url": url]) }
+    func moveBookmark(_ url: String, before: String?) {
+        var message = ["type": "moveBookmark", "url": url]
+        message["before"] = before
+        send(message)
+    }
+    func forget(_ url: String) { send(["type": "forget", "url": url]) }
+    func restore(_ url: String) { send(["type": "restore", "url": url]) }
     func newTab() { errorMessage = nil; send(["type": "newTab"]) }
     func command(_ type: String) { errorMessage = nil; send(["type": type]) }
     func select(_ tab: String) { errorMessage = nil; send(["type": "select", "tab": tab]) }

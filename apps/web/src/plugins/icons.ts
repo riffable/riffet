@@ -6,13 +6,14 @@ import {
   IconSquareArrowOutUpRight, IconSquareTerminal, IconTarget, IconWrench, IconX, IconListFilter, IconHistory, IconChevronsDownUp, IconCaseSensitive, IconWholeWord, IconRegex,
   IconArrowLeft, IconArrowRight, IconPanelLeft, IconPackage, IconFolderDot, IconFolderCode, IconFolderKanban, IconFolderArchive, IconFolderCog, IconTextQuote, IconServer,
   IconFile, IconFileSearch, IconFolderSearch, IconFolderOpen, IconListTree, IconArrowUpRight, IconLink, IconTextSelect, IconPin, IconMinimize,
-  IconRotateCcw, IconCopyX, IconArrowRightToLine, IconSquareX, IconChevronsUpDown, IconHash,
+  IconRotateCcw, IconCopyX, IconArrowRightToLine, IconSquareX, IconChevronsUpDown, IconHash, IconStar, IconStarFilled,
   IconFilePlus, IconFolderPlus, IconPencilLine, IconTrash2, IconUndo2, IconLock, IconWrapText, IconColumns2,
   IconArrowUp, IconArrowDown, IconDownload, IconRows2, IconTag, IconGitMerge, IconSquareCheck, IconEllipsis, IconCompass,
 } from '@/components/icons';
 
 /** What each name of the plugin SDK's icon vocabulary draws. */
 const ICONS: Record<PluginIconName, IconComponent> = {
+  star: IconStar, 'star-filled': IconStarFilled,
   activity: IconActivity, 'arrow-right-left': IconArrowRightLeft, 'arrows-in-line-horizontal': IconArrowsInLineHorizontal, brain: IconBrain, 'calendar-clock': IconCalendarClock,
   check: IconCheck, 'chevron-down': IconChevronDown, 'chevron-right': IconChevronRight, circle: IconCircle, 'circle-alert': IconCircleAlert, 'circle-check': IconCircleCheck, copy: IconCopy,
   'file-code': IconFileCode2, 'panel-right': IconPanelRight, folder: IconFolder, 'folder-closed': IconFolderClosed, 'git-branch': IconGitBranch, 'git-commit-horizontal': IconGitCommitHorizontal,

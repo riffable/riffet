@@ -49,23 +49,23 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
   async function handle(session: SessionBrowser, message: BrowserLiveClientMessage): Promise<void> {
     if (message.type === 'answer') { if (typeof message.id === 'string' && typeof message.allow === 'boolean') browsers.answer(session, message.id, message.allow); return; }
     if (message.type === 'done') { browsers.done(session); return; }
-    browsers.userInput(session, !(message.type === 'mouse' && message.action === 'move') && message.type !== 'select');
-    if (message.type === 'newTab') {
-      const tab = await browsers.newTab(session);
-      if (typeof message.url === 'string' && message.url.trim() && message.url.length <= 8000) {
-        const url = withScheme(message.url);
-        if ((/^https?:/i.test(url) || url === 'about:blank') && !browsers.isBlocked(url)) {
-          await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-        }
-      }
-      return;
+    switch (message.type) {
+      case 'bookmark': case 'unbookmark': case 'moveBookmark': case 'forget': case 'clearHistory':
+        browsers.library.edit(message);
+        return;
+      case 'restore':
+        if (typeof message.url !== 'string' || !browsers.library.canRestore(message.url)) return;
+        message = { type: 'newTab', url: message.url };
+        break;
     }
-    if (message.type === 'navigate') {
+    browsers.userInput(session, !(message.type === 'mouse' && message.action === 'move') && message.type !== 'select');
+    if (message.type === 'newTab' && message.url === undefined) { await browsers.newTab(session); return; }
+    if (message.type === 'navigate' || message.type === 'newTab') {
       if (typeof message.url !== 'string' || message.url.length > 8000) return;
       const url = withScheme(message.url);
       if (!/^https?:/i.test(url) && url !== 'about:blank') return;
       if (browsers.isBlocked(url)) throw host.error('BROWSER_BLOCKED_SITE', 'This site is blocked in the Browser plugin settings', 403);
-      const tab = session.active ? browsers.tab(session) : await browsers.newTab(session);
+      const tab = message.type === 'navigate' && session.active ? browsers.tab(session) : await browsers.newTab(session);
       await tab.page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       return;
     }
@@ -108,11 +108,12 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
   return {
     open(context, socket) {
       const session = browsers.session(context.sessionId, context.projectId);
-      void browsers.addViewer(session, socket);
+      void browsers.addViewer(session, socket, context);
       context.signal.addEventListener('abort', () => void browsers.removeViewer(session, socket), { once: true });
       return {
         message(data) {
-          const message = parse(data);
+          if (!context.canChat) return;
+        const message = parse(data);
           if (!message) return;
           const tail = tails.get(session.id);
           if (tail && merge(tail, message)) return;
@@ -120,7 +121,7 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
           const previous = chains.get(session.id) ?? Promise.resolve();
           const next = previous.then(() => {
             if (tails.get(session.id) === message) tails.delete(session.id);
-            return handle(session, message);
+            if (!context.signal.aborted && context.canChat) return handle(session, message);
           }).catch(error => {
             socket.send(JSON.stringify({ type: 'error', code: (error as { code?: string }).code ?? 'BROWSER_FAILED', message: String((error as Error).message ?? error).split('\n')[0] }));
           }).finally(() => {

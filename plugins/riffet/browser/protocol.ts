@@ -15,7 +15,30 @@ export interface BrowserTab {
   active: boolean;
   /** True when the tab belongs to a session-isolated ephemeral context rather than the shared default profile. */
   isolated?: boolean;
+  canSave?: boolean;
 }
+
+export interface BrowserSite { url: string; title: string; icon?: string }
+export interface BrowserIcons { type: 'icons'; icons: { url: string; icon: string }[] }
+export interface BrowserVisit extends BrowserSite {
+  at: number;
+  sessionId?: string;
+  sessionTitle?: string;
+}
+export interface BrowserLibrary {
+  type: 'library';
+  bookmarks: BrowserSite[];
+  history: BrowserVisit[];
+  closed: BrowserVisit[];
+}
+
+export type BrowserLibraryAction =
+  | { type: 'bookmark'; url: string; title: string }
+  | { type: 'unbookmark'; url: string }
+  | { type: 'moveBookmark'; url: string; before?: string }
+  | { type: 'forget'; url: string }
+  | { type: 'clearHistory' }
+  | { type: 'restore'; url: string };
 
 /** What the agent is waiting on the user for. `confirm` is a risky step (docs/BROWSER.md §6); `handoff` is `browser_handoff`. */
 export type BrowserPending =
@@ -36,7 +59,9 @@ export interface BrowserLiveState {
   pending?: BrowserPending;
 }
 
-export type BrowserLiveServerMessage = BrowserLiveState | { type: 'error'; code: string; message: string };
+export type BrowserLiveServerMessage = BrowserLiveState | BrowserLibrary | BrowserIcons
+  | { type: 'visit'; visit: BrowserVisit; limit: number }
+  | { type: 'error'; code: string; message: string };
 
 export interface BrowserModifiers { alt?: boolean; ctrl?: boolean; meta?: boolean; shift?: boolean }
 
@@ -45,6 +70,7 @@ export interface BrowserModifiers { alt?: boolean; ctrl?: boolean; meta?: boolea
  * next result says the user operated it. `done` answers a `browser_handoff`. Coordinates are viewport CSS pixels.
  */
 export type BrowserLiveClientMessage =
+  | BrowserLibraryAction
   | { type: 'mouse'; action: 'move' | 'down' | 'up'; x: number; y: number; button?: 'left' | 'middle' | 'right'; clickCount?: number; modifiers?: BrowserModifiers }
   | { type: 'wheel'; x: number; y: number; deltaX: number; deltaY: number; modifiers?: BrowserModifiers }
   | { type: 'key'; action: 'down' | 'up'; key: string; code?: string; modifiers?: BrowserModifiers }

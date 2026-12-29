@@ -135,6 +135,12 @@ describe('API authentication boundary', () => {
       expect(response.statusCode, `${method} ${url}`).toBe(403);
       expect(response.json().error.code).toBe('INSECURE_CONNECTION_READ_ONLY');
     }
+    const channel = '/integrations/riffet.browser/channels/live?sessionId=missing';
+    for (const base of ['/api', '/api/servers/7f1c2f2e-0000-4000-8000-000000000000']) {
+      const response = await lan('GET', base + channel);
+      expect(response.statusCode, base).toBe(403);
+      expect(response.json().error.code).toBe('INSECURE_CONNECTION_READ_ONLY');
+    }
     // A client cannot claim the front door's HTTPS; only a loopback peer is believed.
     const spoofed = await as('192.0.2.10', { 'x-forwarded-proto': 'https' });
     expect((await spoofed('POST', '/api/projects', { cwd: tmpdir() })).statusCode).toBe(403);

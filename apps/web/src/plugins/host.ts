@@ -259,10 +259,7 @@ export function createPluginHost({ stores, pluginId, sessionId, locale, access, 
         nav.set({ focusMessage: { sessionId: target.id, focus: { messageId: turn?.nativeId ?? '', ...(turn?.runId ? { runId: turn.runId } : {}) } } });
       },
       openPath: (path) => (openPath ? openPath(path) : ui.preview(path)),
-      openSession: (id) => {
-        const target = lists.get().sessions.find((item) => item.id === id);
-        if (target) handlers.selectSession(target);
-      },
+      openSession: (id) => handlers.openSessionById(id),
       ...(pluginId ? { openPluginPage: () => { void nav.navigate(() => nav.openPlugins(pluginId, '', 'page')); } } : {}),
       quote: (projectId, reference, options) => {
         const quoted = { path: reference.path, ...(reference.line !== undefined ? { line: reference.line } : {}), ...(reference.text !== undefined ? { text: reference.text } : {}) };

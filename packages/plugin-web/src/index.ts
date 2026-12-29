@@ -278,7 +278,7 @@ export type PluginIconName =
   | 'chevron-right' | 'refresh-cw' | 'save' | 'activity' | 'file-code' | 'panel-right'
   | 'list-filter' | 'history' | 'chevrons-down-up' | 'case-sensitive' | 'whole-word' | 'regex'
   | 'arrow-left' | 'arrow-right' | 'panel-left' | 'package' | 'folder-dot' | 'folder-code' | 'folder-kanban' | 'folder-archive' | 'folder-cog' | 'text-quote' | 'server'
-  | 'file' | 'file-search' | 'folder-search' | 'folder-open' | 'list-tree' | 'arrow-up-right' | 'link' | 'text-select' | 'pin' | 'minimize'
+  | 'file' | 'file-search' | 'folder-search' | 'folder-open' | 'list-tree' | 'arrow-up-right' | 'link' | 'text-select' | 'pin' | 'minimize' | 'star' | 'star-filled'
   | 'rotate-ccw' | 'copy-x' | 'arrow-right-to-line' | 'square-x' | 'chevrons-up-down' | 'hash'
   | 'file-plus' | 'folder-plus' | 'pencil-line' | 'trash-2' | 'undo-2' | 'lock' | 'wrap-text' | 'columns-2'
   | 'arrow-up' | 'arrow-down' | 'download' | 'rows-2' | 'tag' | 'git-merge' | 'square-check' | 'ellipsis' | 'compass';

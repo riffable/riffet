@@ -789,8 +789,20 @@ export const ANTIGRAVITY_BUDGET = {
   cursorBytes: 32 * MIB,
 } as const;
 
-/** Browser plugin (`plugins/riffet/browser`): live-viewer backpressure and screenshot decode pixels. */
+/** Browser plugin (`plugins/riffet/browser`): live views and the shared start page. */
 export const BROWSER_PLUGIN_BUDGET = {
+  bookmarks: 100,
+  history: 500,
+  closed: 20,
+  urlChars: 2048,
+  titleChars: 200,
+  /** Maximum encoded PNG bytes per entry after normalization. */
+  iconBytes: 4096,
+  iconInputBytes: 512 * KIB,
+  iconCacheBytes: 64 * MIB,
+  recentSites: 5,
+  suggestions: 5,
+  historyPageSize: 50,
   viewerBufferBytes: 2 * MIB,
   /** Sharp `limitInputPixels` for one screenshot before it is resized. */
   screenshotInputPixels: 128 * MIB,

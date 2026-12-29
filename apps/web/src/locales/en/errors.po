@@ -299,6 +299,11 @@ msgstr "This site is blocked in the Browser plugin settings; allow it there"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BOOKMARK_LIMIT"
+msgstr "Your bookmarks are full. Remove a site first."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_CONFIRM_TIMEOUT"
 msgstr "No confirmation arrived within 2 minutes; allow the action in the browser panel and retry"
 
@@ -316,6 +321,11 @@ msgstr "Browser action failed; try again"
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_HANDOFF_REQUIRED"
 msgstr "This step looks like a payment; complete it yourself in the Riffet browser"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_INVALID_BOOKMARK"
+msgstr "Enter an HTTP or HTTPS address without sign-in credentials."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json

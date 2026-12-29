@@ -8,6 +8,8 @@
   "CHANNEL_REGISTRATION_NOT_FOUND": { "zh": "找不到这个注册流程，请重新生成二维码", "en": "No such registration; start a new one" },
   "CHANNEL_REQUEST_NOT_FOUND": { "zh": "这个请求已经处理过或已过期", "en": "This request was already decided or has expired" },
   "CHANNEL_TRIGGER_CONFLICT": { "zh": "该群已有其他机器人响应全部消息，请先调整它的触发范围", "en": "Another bot already replies to every message in this group; adjust its trigger first" },
+  "BROWSER_BOOKMARK_LIMIT": { "zh": "收藏已满，请先移除一个网站", "en": "Your bookmarks are full. Remove a site first." },
+  "BROWSER_INVALID_BOOKMARK": { "zh": "请填写不含登录凭据的 HTTP 或 HTTPS 网址", "en": "Enter an HTTP or HTTPS address without sign-in credentials." },
   "BROWSER_BLOCKED_SITE": { "zh": "该网站已被浏览器插件阻止，可在插件设置中放行", "en": "This site is blocked in the Browser plugin settings; allow it there" },
   "BROWSER_CONFIRM_TIMEOUT": { "zh": "等待确认超时（2 分钟），请在浏览器面板中允许后重试", "en": "No confirmation arrived within 2 minutes; allow the action in the browser panel and retry" },
   "BROWSER_DENIED": { "zh": "你已拒绝这项浏览器操作", "en": "You declined this browser action" },

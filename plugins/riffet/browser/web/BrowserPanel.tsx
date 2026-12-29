@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { PLUGIN_CHANNEL_ROUTE } from '@contracts';
 import { useMessages, usePluginHost, type ViewProps } from '@riffet/plugin-web';
-import { BROWSER_LIVE_CHANNEL, BROWSER_PLUGIN_ID, type BrowserLiveClientMessage, type BrowserLiveServerMessage, type BrowserLiveState, type BrowserModifiers } from '../protocol';
-import { BrowserTabsMenu, BrowserTabStrip, COMPACT_TAB_WIDTH } from './BrowserTabBar';
+import { BROWSER_LIVE_CHANNEL, BROWSER_PLUGIN_ID, type BrowserLibrary, type BrowserLiveClientMessage, type BrowserLiveServerMessage, type BrowserLiveState, type BrowserModifiers, type BrowserSite } from '../protocol';
+import { BrowserTabsMenu, type BrowserToolbarSize } from './BrowserTabBar';
+import { BrowserAddress } from './BrowserAddress';
+import { BrowserStart } from './BrowserStart';
 import { catalogs } from './messages';
 
 /*
@@ -37,11 +39,11 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   const { ui, navigation, request } = usePluginHost();
   const channelUrl = request.channelUrl?.(BROWSER_LIVE_CHANNEL, sessionId) ?? socketUrl(sessionId);
   const [state, setState] = useState<BrowserLiveState>();
-  const [error, setError] = useState<string>();
-  const [address, setAddress] = useState('');
-  const [editing, setEditing] = useState(false);
-  const [compact, setCompact] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
+  const [failure, setFailure] = useState<Extract<BrowserLiveServerMessage, { type: 'error' }>>();
+  const error = failure?.code === 'BROWSER_INVALID_BOOKMARK' ? m.invalidBookmark
+    : failure?.code === 'BROWSER_BOOKMARK_LIMIT' ? m.bookmarkLimit : failure?.message;
+  const [library, setLibrary] = useState<BrowserLibrary>();
+  const [mode, setMode] = useState<'start' | 'history' | 'closed'>('start');
   const socket = useRef<WebSocket | undefined>(undefined);
   const canvas = useRef<HTMLCanvasElement>(null);
   const keys = useRef<HTMLTextAreaElement>(null);
@@ -49,21 +51,22 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   const decoding = useRef(false);
   const queued = useRef<ArrayBuffer | undefined>(undefined);
 
-  useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const sync = () => {
-      const width = el.clientWidth;
-      if (width > 0) setCompact(width < COMPACT_TAB_WIDTH);
-    };
-    sync();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(sync);
-    observer.observe(el);
+  // The tab popover is portalled outside the panel. Give it only the actions that don't fit beside the address.
+  const root = useRef<HTMLDivElement>(null);
+  const [toolbar, setToolbar] = useState<BrowserToolbarSize>('full');
+  useEffect(() => {
+    const element = root.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      const width = entry?.contentRect.width;
+      if (width) setToolbar(width < 355 ? 'minimal' : width < 501 ? 'compact' : 'full');
+    });
+    observer.observe(element);
     return () => observer.disconnect();
   }, []);
 
   const send = useCallback((message: BrowserLiveClientMessage) => {
+    if (message.type === 'select' || message.type === 'newTab' || message.type === 'navigate' || message.type === 'restore') setMode('start');
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
   }, []);
 
@@ -97,14 +100,36 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
       socket.current = ws;
       ws.onopen = () => { delay = 1000; };
       ws.onmessage = (event) => {
+        if (closed || ws !== socket.current) return;
         if (typeof event.data !== 'string') { draw(event.data as ArrayBuffer); return; }
         let message: BrowserLiveServerMessage;
         try { message = JSON.parse(event.data) as BrowserLiveServerMessage; } catch { return; }
-        if (message.type === 'state') { setState(message); setError(undefined); }
-        else if (message.type === 'error') setError(message.message);
+        if (message.type === 'state') { setState(message); setFailure(undefined); }
+        else if (message.type === 'library') { setLibrary(message); setFailure(undefined); }
+        else if (message.type === 'visit') {
+          const { visit, limit } = message;
+          setLibrary(previous => previous && {
+            ...previous, history: [visit, ...previous.history.filter(item => item.url !== visit.url)].slice(0, limit),
+          });
+        } else if (message.type === 'icons') {
+          const updates = new Map(message.icons.map(({ url, icon }) => [url, icon]));
+          const apply = <T extends BrowserSite>(items: T[]): T[] => {
+            if (!items.some(site => updates.has(site.url))) return items;
+            return items.map(site => {
+              const icon = updates.get(site.url);
+              return icon && icon !== site.icon ? { ...site, icon } : site;
+            });
+          };
+          setLibrary(previous => previous && {
+            ...previous,
+            bookmarks: apply(previous.bookmarks),
+            history: apply(previous.history),
+            closed: apply(previous.closed),
+          });
+        } else if (message.type === 'error') setFailure(message);
       };
       ws.onclose = (event) => {
-        if (socket.current === ws) socket.current = undefined;
+        if (socket.current === ws) { socket.current = undefined; setLibrary(undefined); }
         // 4404 (no such conversation) and 4503 (plugin off) do not get better by retrying soon.
         if (closed || event.code === 4404) return;
         retry = window.setTimeout(connect, event.code === 4503 ? 10_000 : delay);
@@ -112,13 +137,26 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
       };
     };
     connect();
-    const stop = () => { closed = true; window.clearTimeout(retry); socket.current?.close(); socket.current = undefined; };
+    const stop = () => { closed = true; window.clearTimeout(retry); socket.current?.close(); socket.current = undefined; setLibrary(undefined); };
     signal.addEventListener('abort', stop, { once: true });
     return () => { signal.removeEventListener('abort', stop); stop(); };
   }, [channelUrl, visible, signal, draw]);
 
   const active = state?.tabs.find((tab) => tab.active);
-  useEffect(() => { if (!editing) setAddress(active?.url ?? ''); }, [active?.url, editing]);
+  // Keep the canvas under the start page and history. The first frame can arrive before
+  // the active tab's URL when switching tabs, and a static page may not send another.
+  const shared = !active?.isolated && !state?.pending ? library : undefined;
+  const icons = useMemo(() => {
+    const index = new Map<string, BrowserSite>();
+    if (shared) {
+      for (const site of shared.bookmarks) if (site.icon) index.set(site.url, site);
+      for (const visit of shared.history) if (visit.icon) index.set(visit.url, visit);
+    }
+    return index;
+  }, [shared]);
+  const overlay = Boolean(shared && mode !== 'start');
+  useEffect(() => { setMode('start'); }, [active?.id, active?.url, state?.pending?.id, visible]);
+  const start = !active || (!active.isolated && active.url === 'about:blank');
 
   /** Viewport CSS pixels of a pointer on the canvas. */
   const point = (event: { clientX: number; clientY: number }) => {
@@ -182,73 +220,62 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
 
   const pending = state?.pending;
   const tabs = state?.tabs ?? [];
-  const hasMultiTabs = tabs.length > 1;
   const Icon = ui.icon;
   const BackIcon = Icon('chevron-right');
   const ReloadIcon = Icon('refresh-cw');
   const GlobeIcon = Icon('globe');
   const CloseIcon = Icon('x');
-  const PlusIcon = Icon('plus');
+  const HistoryIcon = Icon('history');
   const AlertIcon = Icon('circle-alert');
-  const navButton = (label: string, onClick: () => void, icon: ReactNode, disabled = false) => (
-    <ui.Tip label={label}><ui.Button variant="ghost" size="icon-xs" aria-label={label} disabled={disabled} onClick={onClick}>{icon}</ui.Button></ui.Tip>
-  );
   const running = tabs.length > 0;
-  const onSelectTab = (id: string) => send({ type: 'select', tab: id });
-  const onCloseTab = (id: string) => send({ type: 'close', tab: id });
-  const onCloseOtherTabs = (keepId: string) => {
-    for (const tab of tabs) {
-      if (tab.id !== keepId) send({ type: 'close', tab: tab.id });
-    }
-  };
-  const onNewTab = () => send({ type: 'newTab' });
 
   return (
-    <div ref={root} className="flex h-full min-h-0 flex-col">
+    <div ref={root} className="@container/browser flex h-full min-h-0 flex-col">
       {error && (
         <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-line bg-danger-soft px-3 py-1.5 text-xs">
           <AlertIcon className="size-3.5 shrink-0 text-danger" />
-          <span className="min-w-0 flex-1 truncate text-fg">{error}</span>
-          <button type="button" aria-label={m.close} onClick={() => setError(undefined)}
-            className="grid size-4 shrink-0 place-items-center rounded text-fg-3 hover:bg-active hover:text-fg">
+          <span className="min-w-0 flex-1 break-words text-fg">{error}</span>
+          <button type="button" aria-label={m.close} onClick={() => setFailure(undefined)}
+            className="grid size-4 shrink-0 place-items-center rounded-piece text-fg-3 hover:bg-active hover:text-fg">
             <CloseIcon className="size-3" />
           </button>
         </div>
       )}
-      {!compact && hasMultiTabs && (
-        <BrowserTabStrip
-          tabs={tabs}
-          onSelect={onSelectTab}
-          onClose={onCloseTab}
-          onCloseOthers={onCloseOtherTabs}
-          onNewTab={onNewTab}
-        />
-      )}
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-line px-2">
-        {navButton(m.back, () => send({ type: 'back' }), <BackIcon className="size-4 rotate-180" />, !running)}
-        {navButton(m.forward, () => send({ type: 'forward' }), <BackIcon className="size-4" />, !running)}
-        {navButton(m.reload, () => send({ type: 'reload' }), <ReloadIcon className="size-4" />, !running)}
-        <form className="min-w-0 flex-1" onSubmit={(event) => { event.preventDefault(); if (address.trim()) send({ type: 'navigate', url: address.trim() }); setEditing(false); (document.activeElement as HTMLElement | null)?.blur(); }}>
-          <ui.Input
-            aria-label={m.address}
-            value={address}
-            disabled={!state?.installed}
-            onFocus={(event) => { setEditing(true); event.currentTarget.select(); }}
-            onBlur={() => setEditing(false)}
-            onChange={(event) => setAddress(event.target.value)}
-            className="h-7 w-full text-xs"
-          />
-        </form>
-        {compact && hasMultiTabs ? (
-          <BrowserTabsMenu
-            compact
-            tabs={tabs}
-            onSelect={onSelectTab}
-            onClose={onCloseTab}
-            onCloseOthers={onCloseOtherTabs}
-            onNewTab={onNewTab}
-          />
-        ) : (!hasMultiTabs && state?.installed && navButton(m.newTab, onNewTab, <PlusIcon className="size-4" />))}
+      <div className="relative flex h-11 shrink-0 items-center gap-0.5 edge-b px-2 no-hover:h-12">
+        <ui.Tip label={m.back}>
+          <ui.Button variant="ghost" size="icon-sm" aria-label={m.back} disabled={!running && !overlay}
+            onClick={() => overlay ? setMode('start') : send({ type: 'back' })}>
+            <BackIcon className="size-4 rotate-180" />
+          </ui.Button>
+        </ui.Tip>
+        {toolbar !== 'minimal' && (
+          <ui.Tip label={m.forward}>
+            <ui.Button variant="ghost" size="icon-sm" aria-label={m.forward}
+              disabled={!running || overlay} onClick={() => send({ type: 'forward' })}>
+              <BackIcon className="size-4" />
+            </ui.Button>
+          </ui.Tip>
+        )}
+        {toolbar === 'full' && (
+          <ui.Tip label={m.reload}>
+            <ui.Button variant="ghost" size="icon-sm" aria-label={m.reload}
+              disabled={start || overlay} onClick={() => send({ type: 'reload' })}>
+              <ReloadIcon className="size-4" />
+            </ui.Button>
+          </ui.Tip>
+        )}
+        <BrowserAddress key={active?.id} active={active} tabs={tabs} icons={icons} installed={!!state?.installed} library={shared} send={send} />
+        {shared && (
+          <ui.Tip label={m.history}>
+            <ui.Button variant="quiet" size="icon-sm" aria-label={m.history} aria-pressed={overlay}
+              className="aria-pressed:bg-active aria-pressed:text-fg" onClick={() => setMode(overlay ? 'start' : 'history')}>
+              <HistoryIcon className="size-4" />
+            </ui.Button>
+          </ui.Tip>
+        )}
+        {state?.installed && (
+          <BrowserTabsMenu toolbar={toolbar} tabs={tabs} icons={icons} send={send} overlay={overlay} onClosed={shared ? () => setMode('closed') : undefined} />
+        )}
       </div>
       {pending && (
         <div className="flex shrink-0 items-start gap-2 border-b border-line bg-warning-soft px-3 py-2 text-xs">
@@ -283,6 +310,11 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
                 onContextMenu={(event) => event.preventDefault()}
               />
             )}
+        {state?.installed && shared && (start || overlay) && (
+          <div className="absolute inset-0 flex bg-bg">
+            <BrowserStart key={active?.id} library={shared} send={send} mode={mode} setMode={setMode} />
+          </div>
+        )}
         <textarea
           ref={keys}
           aria-hidden

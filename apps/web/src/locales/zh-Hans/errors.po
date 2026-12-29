@@ -299,6 +299,11 @@ msgstr "该网站已被浏览器插件阻止，可在插件设置中放行"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BOOKMARK_LIMIT"
+msgstr "收藏已满，请先移除一个网站"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_CONFIRM_TIMEOUT"
 msgstr "等待确认超时（2 分钟），请在浏览器面板中允许后重试"
 
@@ -316,6 +321,11 @@ msgstr "浏览器操作失败，请重试"
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_HANDOFF_REQUIRED"
 msgstr "该步骤疑似支付，需要你在 Riffet 浏览器中亲自完成"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_INVALID_BOOKMARK"
+msgstr "请填写不含登录凭据的 HTTP 或 HTTPS 网址"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json

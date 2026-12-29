@@ -7,9 +7,12 @@ import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path';
 import type { BrowserContext, CDPSession, Dialog, Page, Request } from 'playwright-core';
 import { BROWSER_PLUGIN_BUDGET } from '@contracts';
-import type { PluginChannelSocket, PluginHost } from '@riffet/plugin-api';
+import type { PluginChannelContext, PluginChannelSocket, PluginHost } from '@riffet/plugin-api';
 import { browserChoice, Engine } from './engine.js';
-import type { BrowserLiveState, BrowserPending, BrowserTab } from './protocol.js';
+import { BrowserLibraryStore, savedUrl } from './library.js';
+import { BrowserFavicons } from './favicons.js';
+import { trackVisits } from './visits.js';
+import type { BrowserIcons, BrowserLiveState, BrowserPending, BrowserTab, BrowserVisit } from './protocol.js';
 import { hostMatches, sitePatterns } from './risk.js';
 
 const IDLE_MS = 15 * 60_000;
@@ -139,7 +142,7 @@ export interface SessionBrowser {
   pendingDownloads: Set<Promise<void>>;
   /** Optional ephemeral incognito context created when the agent asks for `isolated: true`. */
   isolated?: ManagedContext;
-  viewers: Set<PluginChannelSocket>;
+  viewers: Map<PluginChannelSocket, PluginChannelContext>;
   stream?: { page: Page; dispose: () => Promise<void>; actions: (on: boolean) => Promise<void> };
   lastFrame?: Buffer;
   lastUsed: number;
@@ -147,6 +150,8 @@ export interface SessionBrowser {
 
 export class Browsers {
   readonly engine: Engine;
+  readonly library: BrowserLibraryStore;
+  private readonly favicons: BrowserFavicons;
   private shared?: ManagedContext;
   private readonly sessions = new Map<string, SessionBrowser>();
   private readonly owners = new WeakMap<Page, SessionBrowser>();
@@ -155,6 +160,9 @@ export class Browsers {
   private broadcastTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(private readonly host: PluginHost, readonly stateDir: string) {
+    this.library = new BrowserLibraryStore(stateDir, change => this.publishLibrary(change), host.error);
+    this.favicons = new BrowserFavicons(join(stateDir, 'profiles', DEFAULT_PROFILE), this.library);
+    void this.favicons.refresh();
     this.engine = new Engine(join(stateDir, 'browsers'), join(stateDir, 'user-agents.json'));
     this.timer = setInterval(() => void this.closeIdle(), 60_000);
     this.timer.unref();
@@ -175,7 +183,7 @@ export class Browsers {
         touched: false,
         downloads: [],
         pendingDownloads: new Set(),
-        viewers: new Set(),
+        viewers: new Map(),
         lastUsed: Date.now(),
       };
       this.sessions.set(id, session);
@@ -195,10 +203,13 @@ export class Browsers {
     const entry: ManagedContext = {
       blocked: '',
       context: (async () => {
-        if (!this.installed()) throw this.host.error('BROWSER_NOT_INSTALLED', 'No browser is installed for Riffet. In Riffet, open Plugins › Browser › Settings and download it, or choose Chrome there.', 409);
+        const settings = this.host.settings();
+        const choice = browserChoice(settings);
+        if (!this.engine.installed(choice)) throw this.host.error('BROWSER_NOT_INSTALLED', 'No browser is installed for Riffet. In Riffet, open Plugins › Browser › Settings and download it, or choose Chrome there.', 409);
         const profile = join(this.stateDir, 'profiles', DEFAULT_PROFILE);
         await mkdir(profile, { recursive: true, mode: 0o700 });
-        const context = await this.engine.launch(this.choice, profile);
+        const context = await this.engine.launch(choice, profile, settings.parallelIp === 'true');
+        this.favicons.watch();
         // Persistent contexts start with a blank page nobody owns.
         for (const page of context.pages()) void page.close().catch(() => undefined);
         context.on('page', page => void this.adoptPopup(page, false));
@@ -252,6 +263,8 @@ export class Browsers {
   }
 
   private dropShared(): void {
+    this.favicons.stop();
+    void this.favicons.refresh();
     this.shared = undefined;
     for (const session of this.sessions.values()) {
       session.isolated = undefined;
@@ -305,10 +318,12 @@ export class Browsers {
     for (const session of this.sessions.values()) {
       if (session.quietUntil) clearTimeout(session.quietUntil);
       session.waiter?.resolve(false);
-      for (const viewer of session.viewers) viewer.close(4503, 'Browser plugin turned off');
+      for (const viewer of session.viewers.keys()) viewer.close(4503, 'Browser plugin turned off');
     }
     await this.closeShared();
     this.sessions.clear();
+    await this.favicons.dispose();
+    this.library.close();
   }
 
   // ── Data (the plugin's page) ───────────────────────────────────────────────
@@ -343,7 +358,10 @@ export class Browsers {
   /** Closes the browser if clearing the active profile, then removes the profile directory: cookies, logins, history and cache. */
   async clearProfile(name: string): Promise<void> {
     if (!/^[A-Za-z0-9_-]+$/.test(name)) return;
-    if (name === DEFAULT_PROFILE) await this.closeShared();
+    if (name === DEFAULT_PROFILE) {
+      await this.closeShared();
+      this.library.edit({ type: 'clearHistory' });
+    }
     await rm(join(this.stateDir, 'profiles', name), { recursive: true, force: true });
     const paths = await this.paths();
     if (paths[name]) {
@@ -374,6 +392,7 @@ export class Browsers {
     session.tabs.set(tab.id, tab);
     this.owners.set(page, session);
     if (isolated) this.isolatedPages.add(page);
+    else trackVisits(page, session.id, this.library, () => this.host.logger?.warn('Could not save browser history'));
 
     const requestMap = new WeakMap<Request, { entry: NetworkEntry; startedAt: number }>();
 
@@ -643,7 +662,7 @@ export class Browsers {
       title: this.titles.get(tab.page) ?? '',
       url: tab.page.url(),
       active: tab.id === session.active,
-      ...(tab.isolated ? { isolated: true } : {}),
+      ...(tab.isolated ? { isolated: true } : { canSave: Boolean(savedUrl(tab.page.url())) }),
     }));
     const active = session.active ? session.tabs.get(session.active) : undefined;
     return {
@@ -671,13 +690,27 @@ export class Browsers {
       this.broadcastTimers.delete(session.id);
       void this.refreshTitles(session).then(() => {
         const text = JSON.stringify(this.state(session));
-        for (const viewer of session.viewers) viewer.send(text);
+        for (const viewer of session.viewers.keys()) viewer.send(text);
       });
     }, 50));
   }
 
-  async addViewer(session: SessionBrowser, socket: PluginChannelSocket): Promise<void> {
-    session.viewers.add(socket);
+  private publishLibrary(change?: BrowserVisit | BrowserIcons): void {
+    if (change && !('type' in change) && !change.icon) void this.favicons.refresh(change.url);
+    for (const session of this.sessions.values()) {
+      for (const [socket, context] of session.viewers) {
+        if (!context.canChat || context.signal.aborted) continue;
+        if (socket.bufferedAmount >= VIEWER_BUFFER_LIMIT) {
+          // Reconnect for a fresh snapshot instead of dropping an edit or queuing an unbounded stream.
+          socket.close(1013, 'Browser viewer is behind');
+        } else socket.send(JSON.stringify(change && 'type' in change ? change : this.library.message(context, change)));
+      }
+    }
+  }
+
+  async addViewer(session: SessionBrowser, socket: PluginChannelSocket, context: PluginChannelContext): Promise<void> {
+    session.viewers.set(socket, context);
+    if (context.canChat) socket.send(JSON.stringify(this.library.message(context)));
     await this.refreshTitles(session);
     socket.send(JSON.stringify(this.state(session)));
     if (session.lastFrame) socket.send(session.lastFrame);
@@ -704,7 +737,7 @@ export class Browsers {
         onFrame: ({ data }) => {
           if (session.stream?.page !== page) return;
           session.lastFrame = data;
-          for (const viewer of session.viewers) if (viewer.bufferedAmount < VIEWER_BUFFER_LIMIT) viewer.send(data);
+          for (const viewer of session.viewers.keys()) if (viewer.bufferedAmount < VIEWER_BUFFER_LIMIT) viewer.send(data);
         },
       });
       const actions = async (on: boolean) => { await (on ? page.screencast.showActions({ cursor: 'pointer' }) : page.screencast.hideActions()).catch(() => undefined); };

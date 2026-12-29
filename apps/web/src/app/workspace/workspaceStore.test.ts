@@ -72,6 +72,7 @@ function dependencies(sessions = [session('one')], selected = sessions[0]?.id ??
   const ui = { ...uiBase, clearReferencesFor: vi.fn() } as unknown as UiStore;
   const handlers = {
     selectSession: vi.fn(),
+    openSessionById: vi.fn(),
     reload: vi.fn(),
     sessionAction: vi.fn(),
     openMark: vi.fn(),

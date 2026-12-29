@@ -133,6 +133,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/integrations/:id/queries/:name', methods: ['POST'], access: 'read' },
   { path: '/api/integrations/:id/page', methods: ['POST'], access: 'chat' },
   { path: '/api/integrations/:id/flows/:flowId/poll', methods: ['POST'], access: 'chat' },
+  // The GET upgrades to a bidirectional control channel. Check the caller before a link forwards it.
+  { path: '/api/integrations/:id/channels/:name', methods: READ, access: 'chat' },
   { path: '/api/integrations', prefix: true, methods: READ, access: 'read' },
   { path: '/api/integrations', prefix: true, access: 'admin' },
   { path: '/api/integrations', access: 'admin' },

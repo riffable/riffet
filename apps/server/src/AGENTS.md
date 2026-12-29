@@ -28,7 +28,7 @@ verify:
 - `terminal_act` 带 `expected` 时，首笔写入前核对终端、控制权和画面版本。
 - 链接协议不兼容时，两端拒绝 API 转发，保留握手和对端网页供升级。WebSocket 打开失败时用错误码关闭，避免名称或路径超过关闭帧字节上限。
 - 看板核验漏读版本时记为无法判断。
-- 插件按原声明分组，webMainViews 只供跳转。
+- 插件按原声明分组，webMainViews 只供跳转。双向插件通道的 GET 握手要求 `chat`，入口在转发前检查。
 - `assistant/member-memory.ts` 核对版本与来源时间，旧索引按主题重建。仅有效的 `run_report` 推进整理进度。
 - 群话题默认逐条 @，私聊免 @。先判断触发，再登记和处理命令。
 - 群聊提问、停止和 @ 只认 `channels/senders.ts` 的本轮身份和引用。

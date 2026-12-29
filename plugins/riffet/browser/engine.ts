@@ -162,7 +162,7 @@ export class Engine {
    * `--enable-automation`, `navigator.webdriver` stays false, and the user agent is the one a windowed Chrome of the same
    * version sends. The discovered user agent is cached on disk so subsequent server restarts launch only once.
    */
-  async launch(choice: BrowserChoice, profileDir: string): Promise<BrowserContext> {
+  async launch(choice: BrowserChoice, profileDir: string, parallelIp: boolean): Promise<BrowserContext> {
     this.loadUserAgentCache();
     const { chromium } = await this.load();
     const variant = choice.kind === 'bundled' ? this.bundledVariant() : undefined;
@@ -180,12 +180,19 @@ export class Engine {
         : choice.kind === 'system'
           ? `system:${choice.browser}`
           : choice.path;
+    const args = ['--disable-blink-features=AutomationControlled'];
+    if (parallelIp) {
+      // Chromium uses the last --enable-features. Keep Playwright's enabledFeatures() when adding ours.
+      const features = ['SkipListAccountsWithoutGaiaCookies', 'HappyEyeballsV3:connection_attempt_delay/0ms'];
+      if (!process.env.PLAYWRIGHT_LEGACY_SCREENSHOT) features.push('CDPScreenshotNewSurface');
+      args.push(`--enable-features=${features.join(',')}`);
+    }
     const open = (userAgent?: string) => chromium.launchPersistentContext(profileDir, {
       headless: true,
       viewport: { width: 1280, height: 800 },
       acceptDownloads: true,
       ignoreDefaultArgs: ['--enable-automation'],
-      args: ['--disable-blink-features=AutomationControlled', ...(userAgent ? [`--user-agent=${userAgent}`] : [])],
+      args: userAgent ? [...args, `--user-agent=${userAgent}`] : args,
       ...(channel ? { channel } : executablePath ? { executablePath } : {}),
     });
     const known = this.userAgents.get(key);

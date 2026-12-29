@@ -299,6 +299,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BOOKMARK_LIMIT"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_CONFIRM_TIMEOUT"
 msgstr ""
 
@@ -315,6 +320,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_HANDOFF_REQUIRED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_INVALID_BOOKMARK"
 msgstr ""
 
 #. js-lingui-explicit-id

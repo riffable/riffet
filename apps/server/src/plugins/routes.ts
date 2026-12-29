@@ -6,6 +6,7 @@ import { AppError } from '../errors.js';
 import { clientKinds } from './page.js';
 import { clientCapabilities, descriptorsForClient, pageKinds, pageSubpages } from './client-capabilities.js';
 import { localRequest } from '../auth.js';
+import { visibleSessionsForClient } from '../native/client-features.js';
 import type { ServerCacheRegistry } from '../memory/cache-registry.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { MAX_ARCHIVE_BYTES } from '../plugins-host/archive.js';
@@ -27,7 +28,7 @@ function grantOf(text: string): string[] {
 export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 'plugins'> & Partial<Pick<RouteDeps, 'store' | 'auth' | 'clientAccess'>>, caches?: ServerCacheRegistry): void {
   const { plugins } = deps;
   const canManageTrusted = (request: FastifyRequest) => deps.clientAccess ? deps.clientAccess(request).capabilities.includes('admin') : localRequest(request);
-  if (deps.store && deps.auth) registerChannelRoute(app, plugins, deps.store, deps.auth);
+  if (deps.store && deps.auth) registerChannelRoute(app, plugins, deps.store, deps.auth, deps.clientAccess);
   const install = async (request: FastifyRequest, input: Parameters<typeof plugins.install>[0], details: Record<string, unknown> = {}) => {
     try { return forClient(request, [await plugins.install(input)])[0]!; }
     catch (error) {
@@ -179,7 +180,7 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
   });
 }
 
-function registerChannelRoute(app: FastifyInstance, plugins: RouteDeps['plugins'], store: RouteDeps['store'], auth: RouteDeps['auth']): void {
+function registerChannelRoute(app: FastifyInstance, plugins: RouteDeps['plugins'], store: RouteDeps['store'], auth: RouteDeps['auth'], clientAccess?: RouteDeps['clientAccess']): void {
   // A plugin's per-session socket (`contributes.channels`, docs/BROWSER.md §5). The user is checked by the API hook; the
   // session, the plugin being on and the declaration here. Turning the plugin off or revoking the login closes it.
   app.get<{ Params: { id: string; name: string }; Querystring: { sessionId?: string } }>('/api/integrations/:id/channels/:name', { websocket: true }, (socket, request) => {
@@ -195,7 +196,17 @@ function registerChannelRoute(app: FastifyInstance, plugins: RouteDeps['plugins'
     socket.once('close', () => { controller.abort(); unwatch(); found.signal.removeEventListener('abort', close); });
     let handlers: ReturnType<typeof found.handler.open>;
     try {
-      handlers = found.handler.open({ sessionId: session.id, projectId: session.projectId, signal: controller.signal }, {
+      handlers = found.handler.open({
+        sessionId: session.id, projectId: session.projectId, signal: controller.signal,
+        canChat: clientAccess?.(request).capabilities.includes('chat') ?? false,
+        visibleSessionTitle(id) {
+          try {
+            const source = store.getSession(id);
+            if (!source.archivedAt) return visibleSessionsForClient(request.headers, [source], key => store.getProject(key))[0]?.title;
+          } catch { /* removed conversation or project */ }
+          return undefined;
+        },
+      }, {
         send: data => { if (socket.readyState === 1) socket.send(data); },
         close: (code, reason) => socket.close(code ?? 1000, reason),
         get bufferedAmount() { return socket.bufferedAmount; },

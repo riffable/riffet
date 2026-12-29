@@ -299,6 +299,10 @@ export interface PluginChannelSocket {
 export interface PluginChannelContext {
     readonly sessionId: string;
     readonly projectId?: string;
+    /** Whether this viewer may change shared workbench data. */
+    readonly canChat?: boolean;
+    /** A conversation this viewer can open, omitting unavailable or hidden sources. */
+    visibleSessionTitle?(id: string): string | undefined;
     /** Aborts when the socket closes or the plugin is turned off. */
     readonly signal: AbortSignal;
 }

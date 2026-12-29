@@ -16,6 +16,7 @@ export const browser: Plugin = {
       { key: 'executablePath', label: 'Browser path', kind: 'text' },
       { key: 'allowSites', label: 'Sites that need no confirmation', kind: 'text' },
       { key: 'blockSites', label: 'Blocked sites', kind: 'text' },
+      { key: 'parallelIp', label: 'Try IPv4 and IPv6 in parallel', kind: 'text' },
     ],
     contributes: {
       page: {},
