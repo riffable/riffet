@@ -327,7 +327,16 @@ suspend fun DeviceTokenStore.activeDeviceBinding(expectedOrigin: String?): Strin
 
 /** A finished call's outcome, kept so a replayed call is answered again instead of run twice. */
 @Serializable
-private data class JournalEntry(val callId: String, val at: Long, val outcome: DeviceCallOutcome, val binding: String? = null)
+private data class JournalEntry(
+    val callId: String,
+    val at: Long,
+    val outcome: DeviceCallOutcome,
+    val binding: String? = null,
+    val keepUntil: Long? = null,
+) {
+    // The entry is immutable. A delegated property is not part of its wire schema.
+    val encoded: String by lazy { RiffetJson.instance.encodeToString(JournalEntry.serializer(), this) }
+}
 
 /** All pairings share the retention budget. A gate only sees the immutable binding it opened with. */
 class DeviceCallJournal private constructor(private val log: Log, private val binding: String?) {
@@ -341,7 +350,11 @@ class DeviceCallJournal private constructor(private val log: Log, private val bi
         }.getOrNull().orEmpty()
             set(value) {
                 field = value
-                preferences.setString(KEY, RiffetJson.instance.encodeToString(serializer, value))
+                val size = value.sumOf { it.encoded.length } + value.size + 2
+                preferences.setString(
+                    KEY,
+                    buildString(size) { value.joinTo(this, separator = ",", prefix = "[", postfix = "]") { it.encoded } },
+                )
             }
     }
 
@@ -359,7 +372,10 @@ class DeviceCallJournal private constructor(private val log: Log, private val bi
 
     fun outcome(callId: String): DeviceCallOutcome? {
         val oldest = log.now() - RETAIN_MILLIS
-        log.entries.firstOrNull { it.binding == binding && it.callId == callId && it.at > oldest }?.let { return it.outcome }
+        log.entries.firstOrNull { it.binding == binding && it.callId == callId && it.at > oldest }?.let {
+            // Decode a fresh result for each replay. A plugin can retain a mutable backing map.
+            return RiffetJson.instance.decodeFromString(JournalEntry.serializer(), it.encoded).outcome
+        }
         // An unscoped result cannot safely be sent to any server or executed a second time.
         if (binding != null && log.entries.any { it.binding == null && it.callId == callId && it.at > oldest }) {
             return DeviceCallOutcome.failure(DeviceErrorCode.NOT_ALLOWED, "The original device pairing cannot be verified")
@@ -367,10 +383,18 @@ class DeviceCallJournal private constructor(private val log: Log, private val bi
         return null
     }
 
-    fun record(callId: String, outcome: DeviceCallOutcome) {
+    fun record(callId: String, outcome: DeviceCallOutcome, keepUntil: Long? = null) {
         val at = log.now()
         val retained = log.entries.filter { (it.callId != callId || it.binding != binding) && at - it.at < RETAIN_MILLIS }
-        log.entries = (retained + JournalEntry(callId, at, outcome, binding)).takeLast(LIMIT)
+        val added = JournalEntry(callId, at, outcome, binding, keepUntil)
+        if (retained.size < LIMIT) {
+            log.entries = retained + added
+            return
+        }
+        // Keep live writes ahead of read receipts. Missing deadlines include older journals.
+        val victim = retained.indexOfFirst { it.keepUntil != null && it.keepUntil <= at }
+        if (victim < 0 && keepUntil == 0L) return
+        log.entries = retained.toMutableList().apply { removeAt(victim.coerceAtLeast(0)); add(added) }
     }
 
     private companion object {
@@ -461,7 +485,7 @@ class DeviceGate(
         }
         val job = lock.withLock {
             if (running.containsKey(call.callId)) return
-            owner.launch(start = CoroutineStart.LAZY) { execute(call, remaining) }.also { running[call.callId] = it }
+            owner.launch(start = CoroutineStart.LAZY) { execute(call, remaining, deadline) }.also { running[call.callId] = it }
         }
         try {
             job.join()
@@ -472,7 +496,9 @@ class DeviceGate(
         }
     }
 
-    private suspend fun execute(call: DeviceCall, remaining: Long?) {
+    private suspend fun execute(call: DeviceCall, remaining: Long?, deadline: Long?) {
+        val read = call.capability == DeviceCapability.SCREEN_OBSERVE ||
+            (call.capability == DeviceCapability.APP_LAUNCH && call.args["list"] == JsonPrimitive(true))
         val outcome = when {
             !allowed() -> DeviceCallOutcome.failure(DeviceErrorCode.NOT_ALLOWED, "This device does not allow calls")
             call.capability !in executor.capabilities() -> DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "${call.capability} is not available on this device")
@@ -484,11 +510,16 @@ class DeviceGate(
                 val result = try {
                     if (remaining == null) executor.execute(call, api) else withTimeoutOrNull(remaining) { executor.execute(call, api) }
                 } catch (cancellation: CancellationException) {
-                    // Older servers may resend a cancelled ordinary write. Its first gesture may have landed.
-                    if (call.screenWrite()) {
-                        journal.record(call.callId, DeviceCallOutcome.failure(
-                            "DEVICE_RESULT_UNKNOWN", "Screen operation interrupted. Observe before taking another action.",
-                        ))
+                    // Older servers may resend a cancelled write. Its first gesture may have landed.
+                    if (call.screenWrite() || call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL) {
+                        journal.record(
+                            call.callId,
+                            DeviceCallOutcome.failure(
+                                "DEVICE_RESULT_UNKNOWN",
+                                "Screen operation interrupted. Observe before taking another action.",
+                            ),
+                            deadline,
+                        )
                     }
                     throw cancellation
                 } catch (failure: Throwable) {
@@ -497,13 +528,20 @@ class DeviceGate(
                 }
                 // Past the deadline the server has already answered DEVICE_TIMEOUT; nothing to send.
                 result ?: run {
+                    if (call.capability == DeviceCapability.SCREEN_ACT_CONDITIONAL) {
+                        journal.record(
+                            call.callId,
+                            DeviceCallOutcome.failure("DEVICE_RESULT_UNKNOWN", "Observe after the deadline."),
+                            deadline,
+                        )
+                    }
                     AppLog.log(TAG, "deadline passed ${call(call.callId)}")
                     return
                 }
             }
         }
         AppLog.log(TAG, "done ${call(call.callId)} ok=${outcome.ok} ${outcome.code ?: ""}")
-        journal.record(call.callId, outcome)
+        journal.record(call.callId, outcome, if (read) 0L else deadline)
         answer(call, outcome)
     }
 

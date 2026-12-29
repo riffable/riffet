@@ -126,6 +126,133 @@ function presentUrl(rawUrl: string): { primary: string; secondary?: string } {
   }
 }
 
+/** Compact step verb for a `device_act` step (never echoes raw user/form input text). */
+function summarizeDeviceStep(step: Record<string, unknown>): string | undefined {
+  const action = str(step.action);
+  if (!action) return undefined;
+  if (action === 'scroll' || action === 'swipe') {
+    const dir = str(step.direction);
+    return dir ? `${action} ${dir}` : action;
+  }
+  if (action === 'wait_stable' || action === 'wait_for' || action === 'wait_change') return 'wait';
+  if (action === 'tap_when') return 'tap';
+  if (action === 'type_when') return 'type';
+  return action;
+}
+
+/** Semantic presentation for Riffet phone/device MCP tools (`device_*`). */
+function presentDeviceTool(
+  tool: string,
+  input: Record<string, unknown> | undefined,
+): ToolRowPresentation | undefined {
+  if (tool === 'device_observe') {
+    const shot = input?.includeScreenshot === true;
+    const annotated = shot && input?.annotateRefs === true;
+    const since = Boolean(str(input?.since));
+    return {
+      icon: shot ? 'image' : 'read',
+      verb: shot ? 'Image' : 'Read',
+      prefix: 'phone',
+      primary: shot ? 'screenshot' : since ? 'screen diff' : 'screen',
+      primaryKind: 'prose',
+      ...(annotated ? { secondary: 'annotated' } : {}),
+      mergeKey: shot ? 'mcp:device_observe:shot' : 'mcp:device_observe:tree',
+    };
+  }
+  if (tool === 'device_act') {
+    const labels = records(input?.steps).map(summarizeDeviceStep).filter((s): s is string => Boolean(s));
+    const shown = labels.slice(0, 3);
+    const primary = shown.length ? shown.join(' · ').slice(0, 56) : 'act';
+    return {
+      icon: 'execute',
+      verb: 'Run',
+      prefix: 'phone',
+      primary,
+      primaryKind: 'code',
+      ...(labels.length > 3 ? { extraCommands: labels.length - 3 } : {}),
+      ...(labels.length === 1 ? { mergeKey: `mcp:device_act:${labels[0]}` } : {}),
+    };
+  }
+  if (tool === 'device_launch_app') {
+    const target = str(input?.name) ?? str(input?.package) ?? 'app';
+    return {
+      icon: 'execute',
+      verb: 'Run',
+      prefix: 'phone',
+      primary: target.slice(0, 56),
+      primaryKind: 'code',
+      secondary: input?.observe === true ? 'open · observe' : 'open',
+    };
+  }
+  if (tool === 'device_list_apps') {
+    const query = str(input?.query);
+    return {
+      icon: 'search',
+      verb: 'List',
+      prefix: 'phone',
+      primary: (query ?? 'apps').slice(0, 56),
+      primaryKind: 'code',
+      mergeKey: `mcp:device_list_apps:${query ?? ''}`,
+    };
+  }
+  if (tool === 'device_authorize') {
+    const primary = (str(input?.summary) ?? str(input?.action) ?? 'authorize').slice(0, 56);
+    const app = str(input?.app);
+    return {
+      icon: 'question',
+      verb: 'Ask',
+      prefix: 'phone',
+      primary,
+      primaryKind: 'prose',
+      ...(app ? { secondary: app.slice(0, 40) } : {}),
+    };
+  }
+  if (tool === 'device_help') {
+    const topic = str(input?.topic);
+    return {
+      icon: 'read',
+      verb: 'Read',
+      prefix: 'phone',
+      primary: topic ? `help · ${topic}` : 'help',
+      primaryKind: 'prose',
+      mergeKey: `mcp:device_help:${topic ?? ''}`,
+    };
+  }
+  if (tool === 'device_notify') {
+    const title = str(input?.title) ?? str(input?.body) ?? 'notify';
+    return { icon: 'message', verb: 'Send', prefix: 'phone', primary: title.slice(0, 56), primaryKind: 'prose' };
+  }
+  if (tool === 'device_open_url') {
+    const url = str(input?.url);
+    const parsed = url ? presentUrl(url) : { primary: 'open url' };
+    return {
+      icon: 'fetch',
+      verb: 'Fetch',
+      prefix: 'phone',
+      primary: parsed.primary,
+      primaryKind: 'code',
+      ...(parsed.secondary ? { secondary: parsed.secondary } : {}),
+    };
+  }
+  if (tool === 'device_clipboard_read') {
+    return { icon: 'read', verb: 'Read', prefix: 'phone', primary: 'clipboard', primaryKind: 'prose', mergeKey: 'mcp:device_clipboard_read' };
+  }
+  if (tool === 'device_clipboard_write') {
+    return { icon: 'edit', verb: 'Write', prefix: 'phone', primary: 'clipboard', primaryKind: 'prose' };
+  }
+  if (tool === 'device_take_photo') {
+    return { icon: 'image', verb: 'Image', prefix: 'phone', primary: 'photo', primaryKind: 'prose' };
+  }
+  if (tool === 'device_location') {
+    return { icon: 'read', verb: 'Read', prefix: 'phone', primary: 'location', primaryKind: 'prose', mergeKey: 'mcp:device_location' };
+  }
+  if (tool === 'device_set_alarm') {
+    const label = str(input?.label) ?? 'alarm';
+    return { icon: 'execute', verb: 'Run', prefix: 'phone', primary: label.slice(0, 56), primaryKind: 'prose' };
+  }
+  return undefined;
+}
+
 /** Parse an MCP tool name (`mcp__plugin_riffet_tools__browser_snapshot` or `server · tool`). */
 function parseMcpTool(
   rawName: string,
@@ -214,6 +341,10 @@ function parseMcpTool(
         secondary: input?.dryRun === true ? 'sync · dry run' : 'sync',
       };
     }
+  }
+  if (/riffet/i.test(server) && tool.startsWith('device_')) {
+    const presented = presentDeviceTool(tool, input);
+    if (presented) return presented;
   }
   // Normalize `riffet / browser_snapshot` -> `browser · snapshot` when tool carries its own domain prefix.
   let label = `${server} · ${tool}`;

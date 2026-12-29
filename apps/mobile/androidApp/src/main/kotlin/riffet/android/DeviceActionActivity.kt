@@ -82,11 +82,19 @@ internal object DeviceRequests {
             return entry.result.await()
         } finally {
             pending.remove(callId, entry)
+            // Cancelling the waiter does not end its independent deferred.
+            if (action is DeviceAction.Confirm) entry.result.cancel()
             notifier.cancelDeviceRequest(callId)
         }
     }
 
     fun action(callId: String): DeviceAction? = pending[callId]?.action
+
+    suspend fun awaitEnd(callId: String) {
+        pending[callId]?.result?.join()
+    }
+
+    fun awaiting(callId: String): Boolean = pending[callId]?.result?.isActive == true
 
     fun complete(callId: String, result: DeviceActionResult) {
         pending[callId]?.result?.complete(result)
@@ -158,17 +166,27 @@ class DeviceActionActivity : RiffetLocalizedActivity() {
     }
 
     private fun confirm(request: ConfirmRequest) {
+        val id = requireNotNull(callId)
+        fun current() = callId == id && !isFinishing && !isDestroyed && DeviceRequests.awaiting(id)
+        lifecycleScope.launch {
+            DeviceRequests.awaitEnd(id)
+            if (callId == id && !isFinishing && !isDestroyed) {
+                callId = null // An ended request must not be answered again in onDestroy.
+                finish()
+            }
+        }
         setContent {
             DeviceConfirmSheet(
                 request = request,
                 onAllow = {
                     lifecycleScope.launch {
+                        if (!current()) return@launch
                         // 确认操作前验证本人 covers these too: they let the Agent act.
                         if (ApprovalVerification.required && !ApprovalVerification.authenticate(request.title(this@DeviceActionActivity))) return@launch
-                        finishWith(DeviceActionResult.Done())
+                        if (current()) finishWith(DeviceActionResult.Done())
                     }
                 },
-                onDeny = { finishWith(DeviceActionResult.Denied) },
+                onDeny = { if (current()) finishWith(DeviceActionResult.Denied) },
             )
         }
     }

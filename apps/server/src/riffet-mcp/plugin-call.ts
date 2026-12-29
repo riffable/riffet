@@ -28,7 +28,7 @@ const invalid = (message: string) => new AppError('INVALID_ARGUMENT', message);
 export const PLUGIN_CALL_TOOLS: readonly DeviceTool[] = [
   {
     name: 'device_plugin_call', capability: 'plugin.call', wait: { initial: 30, max: 120 },
-    description: 'Call a generic operation of a plugin hosted by the paired phone. Discover plugins and their ops with list_devices (the mobilePlugins field: id, ops, permissions, enabled). Pass pluginId, the op name and the op-specific args object. The phone\'s plugin permission and app-scope gates decide whether the operation runs; a failed op returns the plugin\'s code and message. Results may include files or images, attached like other device tools.',
+    description: 'Call a generic operation of a plugin hosted by the paired phone. Discover plugins and their ops with list_devices (the mobilePlugins field: id, ops, permissions, enabled). For standard UI-tree observation, taps, typing, scrolling, and launching apps, always use device_observe / device_act / device_launch_app instead of riffet.mobile.screen-agent; reserve riffet.mobile.screen-agent here strictly for visual-canvas ops (capture_frame, watch_frame, act_if_unchanged, wait_visual, act_gestures). Pass pluginId, the op name and the op-specific args object. The phone\'s plugin permission and app-scope gates decide whether the operation runs; a failed op returns the plugin\'s code and message. Results may include files or images, attached like other device tools.',
     properties: {
       pluginId: { type: 'string', description: 'Plugin id from mobilePlugins, e.g. riffet.mobile.reflex.' },
       op: { type: 'string', description: 'Operation name the plugin declares in its ops list, e.g. snapshot or rules.propose.' },

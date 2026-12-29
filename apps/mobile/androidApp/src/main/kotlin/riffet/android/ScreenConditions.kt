@@ -181,6 +181,76 @@ internal fun ScreenRefs.launchSnapshot(read: ScreenRead, pkg: String): ScreenSna
     }
 }
 
+/** The IME may move the viewport. A delta cannot attach added nodes to a window. */
+internal fun ScreenSnapshot.focusedAfterLayout(previous: ScreenSnapshot, tapped: String?): Boolean {
+    if (!keyboard || !sameWindows(previous) || tapped == null) return false
+    val app = windows.singleOrNull { it.type == "app" } ?: return false
+    if (!app.active || app.truncated || windows.any { it.active && it.id != app.id && it.type != "ime" }) return false
+    val old = previous.byRef[tapped] ?: return false
+    val field = byRef[tapped] ?: return false
+    if (field.windowId != app.id || !old.editable || old.node.focused || !field.editable ||
+        !field.node.focused || !field.node.enabled || old.resourceId == null || old.resourceId != field.resourceId ||
+        old.secret || field.secret || field.textTruncated || old.text != field.text) return false
+    if (elements.count { it.windowId == app.id && it.resourceId == field.resourceId } != 1) return false
+    return elements.any { it.windowId == app.id && it.ref !in previous.byRef } ||
+        previous.elements.any { it.windowId == app.id && it.ref !in byRef }
+}
+
+/** Non-conditional `type` without a ref can follow a WebView tap whose input focus arrives asynchronously. */
+internal suspend fun <T> awaitFocusedInput(
+    changes: StateFlow<Long>,
+    remainingMs: () -> Long,
+    pollMs: Long,
+    probe: () -> T?,
+): T? {
+    probe()?.let { return it }
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val remaining = remainingMs()
+        if (remaining <= 0) return null
+        val revision = changes.value
+        withTimeoutOrNull(minOf(remaining, pollMs)) { changes.first { it != revision } }
+        currentCoroutineContext().ensureActive()
+        probe()?.let { return it }
+    }
+}
+
+/** An accessibility event can wake us early after `type_when`, but never identifies the edited control. */
+internal suspend fun awaitInputEcho(
+    changes: StateFlow<Long>,
+    initial: Long,
+    remaining: () -> Long,
+    origin: ScreenSnapshot,
+    id: String,
+    text: String,
+    read: () -> ScreenSnapshot?,
+): Pair<Long, ScreenSnapshot>? {
+    val limit = remaining()
+    if (limit <= 0) return null
+    val version = withTimeoutOrNull(limit) { changes.first { it != initial } } ?: return null
+    currentCoroutineContext().ensureActive()
+    if (remaining() <= 0) return null
+    val fresh = read() ?: return null
+    currentCoroutineContext().ensureActive()
+    if (changes.value != version || fresh.foreground != origin.foreground || fresh.foreground == null) return null
+    fun input(page: ScreenSnapshot): ScreenElement? {
+        val window = page.windows.singleOrNull { it.type == "app" } ?: return null
+        if (page.windows.any { it.truncated || it.type !in setOf("app", "ime", "system") ||
+                (it.active && it.type != "app" && it.type != "ime") } || !window.active || window.packageName != page.foreground ||
+            page.elements.any { it.secret }) return null
+        val f = page.elements.singleOrNull { it.windowId == window.id && it.resourceId == id } ?: return null
+        return f.takeIf { it.editable && it.node.focused && it.node.enabled && !it.textTruncated &&
+            it.parentRef == null && (page !== fresh || !it.node.showingHint) }
+    }
+    val old = input(origin) ?: return null
+    val now = input(fresh) ?: return null
+    if (old.windowId != now.windowId || old.ref != now.ref || old.key != now.key ||
+        old.node.resourceId != now.node.resourceId || old.role != now.role ||
+        old.hint != now.hint || old.desc != now.desc || now.text != text || now.node.text != text ||
+        old.text == text) return null
+    return version to fresh
+}
+
 /** A diff cannot place newly added controls into their windows. Ignore persistent system bars. */
 internal fun ScreenSnapshot.replacedAppContent(previous: ScreenSnapshot, tapped: String? = null): Boolean {
     if (!sameWindows(previous)) return false
@@ -309,16 +379,21 @@ internal fun checkedScrollArea(origin: ScreenSnapshot, current: ScreenSnapshot, 
     val pkg = origin.foreground ?: throw ConditionFailure("SCREEN_CHANGED", "Missing foreground app")
     fun area(screen: ScreenSnapshot): ScreenElement {
         val window = screen.checkedWindow(pkg)
-        val node = screen.elements.singleOrNull { it.windowId == window && it.scrollable }
-        if (node == null || node.ref != step.ref || node.packageName != pkg || node.secret || node.editable ||
-            !node.node.enabled || node.node.checkable) {
-            throw ConditionFailure("SCREEN_CHANGED", "Expected one available scroll container")
+        val node = step.ref?.let(screen.byRef::get)
+        if (node == null || node.windowId != window || !node.scrollable || node.packageName != pkg ||
+            node.secret || node.editable || !node.node.enabled || node.node.checkable) {
+            throw ConditionFailure("SCREEN_CHANGED", "Expected an available scroll container")
+        }
+        if (screen.elements.count { it.windowId == window && it.scrollable && it.key == node.key } != 1 ||
+            (node.resourceId != null && screen.elements.count { it.windowId == window && it.scrollable && it.resourceId == node.resourceId } != 1)) {
+            throw ConditionFailure("SCREEN_CHANGED", "The scroll container is ambiguous")
         }
         return node
     }
     val seen = area(origin)
     val now = area(current)
     if (now.key != seen.key || now.windowId != seen.windowId || now.bounds != seen.bounds ||
+        now.node.className != seen.node.className || now.node.resourceId != seen.node.resourceId ||
         now.node.text != seen.node.text || now.node.desc != seen.node.desc) {
         throw ConditionFailure("SCREEN_CHANGED", "The observed scroll container changed")
     }

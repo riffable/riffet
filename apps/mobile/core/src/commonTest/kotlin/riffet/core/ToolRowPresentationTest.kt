@@ -539,4 +539,73 @@ class ToolRowPresentationTest {
         )
         assertTrue(nested.primary != "fi")
     }
+
+    @Test
+    fun riffetDeviceToolsMatchTimelinePresentation() {
+        val observe = describeToolRow(obj("toolName" to "mcp__riffet__device_observe", "rawInput" to obj()), "Tool", root)
+        assertEquals("read", observe.icon)
+        assertEquals("Read", observe.verb)
+        assertEquals("phone", observe.prefix)
+        assertEquals("screen", observe.primary)
+        assertEquals("mcp:device_observe:tree", observe.mergeKey)
+
+        val shot = describeToolRow(
+            obj("toolName" to "mcp__riffet__device_observe", "rawInput" to obj("includeScreenshot" to true, "annotateRefs" to true)),
+            "Tool", root,
+        )
+        assertEquals("image", shot.icon)
+        assertEquals("Image", shot.verb)
+        assertEquals("screenshot", shot.primary)
+        assertEquals("annotated", shot.secondary)
+        assertEquals("mcp:device_observe:shot", shot.mergeKey)
+
+        val scroll = describeToolRow(
+            obj(
+                "toolName" to "mcp__riffet__device_act",
+                "rawInput" to obj("steps" to kotlinx.serialization.json.JsonArray(listOf(obj("action" to "scroll", "direction" to "down", "ref" to "@e4")))),
+            ),
+            "Tool", root,
+        )
+        assertEquals("Run", scroll.verb)
+        assertEquals("phone", scroll.prefix)
+        assertEquals("scroll down", scroll.primary)
+        assertEquals("mcp:device_act:scroll down", scroll.mergeKey)
+
+        val batch = describeToolRow(
+            obj(
+                "toolName" to "mcp__riffet__device_act",
+                "rawInput" to obj(
+                    "steps" to kotlinx.serialization.json.JsonArray(
+                        listOf(
+                            obj("action" to "tap", "ref" to "@e1"),
+                            obj("action" to "type_when", "text" to "secret text"),
+                            obj("action" to "wait_for"),
+                            obj("action" to "tap_when"),
+                        ),
+                    ),
+                ),
+            ),
+            "Tool", root,
+        )
+        assertEquals("tap · type · wait", batch.primary)
+        assertEquals(1, batch.extraCommands)
+        assertTrue(!batch.primary.contains("secret"))
+        assertEquals(null, batch.mergeKey)
+
+        val launch = describeToolRow(
+            obj("toolName" to "mcp__riffet__device_launch_app", "rawInput" to obj("package" to "com.android.settings", "observe" to true)),
+            "Tool", root,
+        )
+        assertEquals("Run", launch.verb)
+        assertEquals("com.android.settings", launch.primary)
+        assertEquals("open · observe", launch.secondary)
+
+        val auth = describeToolRow(
+            obj("toolName" to "mcp__riffet__device_authorize", "rawInput" to obj("app" to "com.tencent.mm", "action" to "send", "summary" to "Send reply")),
+            "Tool", root,
+        )
+        assertEquals("Ask", auth.verb)
+        assertEquals("Send reply", auth.primary)
+        assertEquals("com.tencent.mm", auth.secondary)
+    }
 }

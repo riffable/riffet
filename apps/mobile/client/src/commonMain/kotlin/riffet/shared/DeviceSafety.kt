@@ -91,7 +91,12 @@ object RiskClassifier {
 
     /** Options naming a way to pay are not a payment. */
     private val EXCLUDED = listOf("支付宝", "支付方式", "支付设置", "付款方式")
-    private val SEARCH = listOf("search", "搜索", "搜寻")
+    private val SEARCH_OR_NAV = listOf(
+        "search", "搜索", "搜寻", "查找", "检索",
+        "输入网址", "地址栏", "web address",
+        "url_bar", "urlbar", "url_field", "url_edit", "location_bar", "address_bar", "omnibox",
+    )
+    private val SEARCH_ID_TOKENS = setOf("search", "filter", "omnibox", "urlbar")
 
     /** The category of a name, or null. */
     fun ofName(name: String): RiskCategory? {
@@ -125,10 +130,35 @@ object RiskClassifier {
         return if (generic) context(screen, element) else null
     }
 
-    /** Pressing enter in [field]: a send, unless the field is a search box. */
-    fun ofSubmit(field: ScreenElement?): RiskCategory? {
-        val hay = listOfNotNull(field?.hint, field?.resourceId, field?.node?.className, field?.desc).joinToString(" ").lowercase()
-        return if (SEARCH.any { it in hay }) null else RiskCategory.SEND
+    /** Pressing enter in [field]: a send, unless the field is a search, filter, or URL/address bar. */
+    fun ofSubmit(field: ScreenElement?): RiskCategory? = ofSubmitMeta(
+        hint = field?.hint,
+        resourceId = field?.resourceId ?: field?.node?.resourceId,
+        className = field?.node?.className,
+        desc = field?.desc,
+        submitNav = field?.node?.submitNav == true,
+    )
+
+    fun ofSubmitMeta(
+        hint: String? = null,
+        resourceId: String? = null,
+        className: String? = null,
+        desc: String? = null,
+        submitNav: Boolean = false,
+    ): RiskCategory? {
+        // Explicit high-risk identifiers or labels always take precedence over navigation/search heuristics.
+        ofResourceId(resourceId)?.let { return it }
+        listOfNotNull(hint, desc).firstNotNullOfOrNull(::ofName)?.let { return it }
+        if (submitNav) return null
+        val hay = listOfNotNull(hint, resourceId, className, desc).joinToString(" ").lowercase()
+        if (SEARCH_OR_NAV.any { it in hay }) return null
+        val idTokens = resourceId?.substringAfter(":id/")
+            ?.replace(CAMEL_BOUNDARY_PATTERN, "$1 $2")
+            ?.lowercase()
+            ?.split(NON_ALNUM_PATTERN)
+            .orEmpty()
+        if (idTokens.any { it in SEARCH_ID_TOKENS }) return null
+        return RiskCategory.SEND
     }
 
     /** Everything else on the same window: a payment word or an amount on a payment sheet makes it a payment. */

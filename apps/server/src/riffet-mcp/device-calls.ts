@@ -52,12 +52,54 @@ export async function callDeviceTool(deps: DeviceCallDeps, session: Session, dev
   return result;
 }
 
-/** `compact` keeps screen trees on one line: they are large, and the agent reads them often. */
+/** Compacts large window node lists into `{columns, rows}` for LLM text output when strictly smaller. */
+function compactWindow(win: unknown): unknown {
+  if (!win || typeof win !== 'object' || Array.isArray(win)) return win;
+  const record = win as Record<string, unknown>;
+  const nodes = record.nodes;
+  if (!Array.isArray(nodes) || nodes.length < 2) return win;
+  const counts = new Map<string, number>();
+  for (const item of nodes) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return win;
+    for (const [key, val] of Object.entries(item as Record<string, unknown>)) {
+      if (val === null) return win;
+      if (val !== undefined) counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+  }
+  const columns = [...counts.keys()].sort((a, b) => counts.get(b)! - counts.get(a)!);
+  const rows = nodes.map(item => {
+    const obj = item as Record<string, unknown>;
+    const row = columns.map(key => obj[key]);
+    while (row.length && row.at(-1) === undefined) row.pop();
+    return row;
+  });
+  const { nodes: _nodes, ...rest } = record;
+  const table = { ...rest, columns, rows };
+  return Buffer.byteLength(JSON.stringify(table)) < Buffer.byteLength(JSON.stringify(win)) ? table : win;
+}
+
+function compactScreenPayload(result: Record<string, unknown>): Record<string, unknown> {
+  let out = result;
+  if (Array.isArray(result.windows)) {
+    out = { ...out, windows: result.windows.map(compactWindow) };
+  }
+  if (result.observation && typeof result.observation === 'object' && !Array.isArray(result.observation)) {
+    const obs = result.observation as Record<string, unknown>;
+    if (Array.isArray(obs.windows)) {
+      out = { ...out, observation: { ...obs, windows: obs.windows.map(compactWindow) } };
+    }
+  }
+  return out;
+}
+
+/** `compact` keeps screen trees on one line (and compacts large node lists): they are large, and the agent reads them often. */
 async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall, name: string, compact = false, render?: DeviceTool['render'], som?: { boxes: readonly SomBox[] }): Promise<McpToolResult> {
   const outcome = call.receipt?.outcome;
   if (!outcome) return errorResult(call.error?.code ?? 'DEVICE_UNREACHABLE', `${name}: ${call.error?.message ?? 'The call ended without an answer'}`);
   if (!outcome.ok) return errorResult(outcome.code, `${name}: ${outcome.message ?? 'The device could not complete the call'}`);
   const json = (value: Record<string, unknown>) => compact ? JSON.stringify(value) : JSON.stringify(value, null, 2);
+  const textValue = (value: { device: { id: string; name: string }; result: Record<string, unknown> }) =>
+    compact ? { device: value.device, result: compactScreenPayload(value.result) } : value;
   const fileIds = Array.isArray(outcome.result.fileIds) ? [...outcome.result.fileIds] as string[] : [];
   for (const id of [outcome.result.fileId, outcome.result.screenshotFileId]) {
     if (typeof id === 'string' && call.fileIds?.includes(id) && !fileIds.includes(id)) fileIds.push(id);
@@ -66,7 +108,7 @@ async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall,
     const somOverlay = som ? { boxes: som.boxes.length, annotated: false } : undefined;
     const value = { device: { id: call.deviceId, name }, result: somOverlay ? { ...outcome.result, somOverlay } : outcome.result };
     const note = som ? `\n${somNote(som.boxes.length, false, true)}` : '';
-    return { content: [{ type: 'text', text: render ? `${name}\n${render(outcome.result)}${note}` : json(value) + note }], structuredContent: value };
+    return { content: [{ type: 'text', text: render ? `${name}\n${render(outcome.result)}${note}` : json(textValue(value)) + note }], structuredContent: value };
   }
   const { fileIds: _ids, ...rest } = outcome.result;
   const files: Array<Record<string, unknown>> = [];
@@ -95,7 +137,7 @@ async function deviceResult(workspace: WorkspaceService, call: StoredDeviceCall,
   const somOverlay = som ? { boxes: som.boxes.length, annotated: somAnnotated } : undefined;
   const value = { device: { id: call.deviceId, name }, result: { ...rest, files, ...(somOverlay ? { somOverlay } : {}) } };
   const note = som ? `\n${somNote(som.boxes.length, somAnnotated)}` : '';
-  return { content: [{ type: 'text', text: json(value) + note }, ...images], structuredContent: value };
+  return { content: [{ type: 'text', text: json(textValue(value)) + note }, ...images], structuredContent: value };
 }
 
 /** One line in the text summary stating how many @eN marks the screenshot carries. */

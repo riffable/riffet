@@ -2375,6 +2375,13 @@ Mac 保留窗口按钮的位置，右侧依次放服务器范围、全局搜索�
 - **否决**：Compose Multiplatform Desktop（JVM 自绘难以原生融合 Windows 11 且手机布局仍需桌面重写）；Tauri / Electron 套壳 Web（违背原生桌面体验与 KMP 离线/原生流路线）；纯 C# 重写客户端逻辑（时间线投影和多服务器规则将出现第三份实现）。
 - **规则**：[WINDOWS.md](../WINDOWS.md)、[Windows 设计规范](system/windows.md)。
 
+## 2026-12-25 · Android 控制坚持薄底座与零额外外部依赖
+
+- **决定**：Android 主屏控制只保留两层——手机端唯一安全执行底座（`ScreenActionGate` + 无障碍服务 + 4 个核心 MCP 工具 `device_observe` / `device_act` / `device_launch_app` / `device_authorize`，无控件画布再按需走 `riffet.mobile.screen-agent` 视觉帧）与上层既有 Agent 会话/委派体系。服务端做好单行 O(1) `device_calls` 存储与 `{columns, rows}` 列式压缩，手机端做好确认页自动销毁、触摸浮层移除等待、精确等待稳定、原生滚动元数据、缓存日记与强安全门控（含密码框禁读/禁粘贴）。
+- **原因**：连续实验（A0–A804）和阶段性试错暴露出一个典型问题：针对局部痛点不断外挂新层，会让主链堆满前置条件（系统输入法、第二套模型网关、服务端隐形状态机）而真实消费 App 反而更难排障。把底座做薄、做快、做稳，不引入新的系统或模型依赖，才具备长期可维护性。
+- **否决**：在核心输入链强耦合自研 `RiffetImeService`（要求额外开启系统输入法与 `WRITE_SECURE_SETTINGS` 临时切入，OEM 风险高；待真机消费 App 实测证明粘贴/T2 确实无法覆盖后再单独评估）；在 `riffet-mcp` 内再造依赖 `auxiliaryEndpoint` 的第二套私有 LLM 循环 `device_run_task`（长任务上下文隔离应复用 Riffet 既有 Agent / Member 委派，而非另起引擎）；在服务端叠加全局有状态 `ScreenTaskGuard`（增加隐形拦截心智负担，幂等与安全收口留在手机端 `ScreenActionGate`）。
+- **规则**：[Android 主屏条件执行方案](android-agent-control.md)、[DEVICES.md](../DEVICES.md) §3/§5。
+
 ## 2026-12-26 · 插件目录按可用操作决定去处
 
 沿用 12 月 3 日的详情与工作页分工。手机从抽屉和设置进入插件中心时，点同一个插件都先看详情。详情使用插件的主视图或宿主工作页，右上角拼图图标打开插件设置。待配置或连接异常只影响状态展示。没有可用详情时才直接进入设置。能打开具体 Web 目标的行标外跳。只有说明的行不进详情。响应式主视图按能力协商在隔离视图中打开，补充 12 月 7 日的范围。
