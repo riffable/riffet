@@ -13,20 +13,20 @@ verify:
 
 ## 入口
 
-- 新增服务端接口方法 → `src/commonMain/kotlin/riffet/shared/RiffetApi.kt` 同目录下按领域分文件的 `RiffetApi*.kt`，路径登记在 `src/commonMain/kotlin/riffet/shared/ServerRoutes.kt#ServerRoutes`。
-- 新增连接或重连行为 → `src/commonMain/kotlin/riffet/shared/RiffetConnection.kt#RiffetConnection`。
-- 新增 SSE 同步帧 → `src/commonMain/kotlin/riffet/shared/SyncStream.kt#decodeSyncFrame`。
-- 新增本地缓存 → `src/commonMain/kotlin/riffet/cache/ListCache.kt#ListCache` 或 `src/commonMain/kotlin/riffet/cache/TimelineCache.kt#TimelineCache` 的同类写法，大小受 `:contracts` 的预算约束。
-- 新增平台差异 → `src/commonMain/kotlin/riffet/shared/Platform.kt` 声明接口，各源集（`androidMain`、`appleMain`、`iosMain`、`macosMain`、`jvmMain`）提供实现。
-- 新增面向原生 UI 的展示模型 → `src/commonMain/kotlin/riffet/ui/` 下对应子目录。
+- 接口按领域放在 `src/commonMain/kotlin/riffet/shared/RiffetApi.kt` 同目录的 `RiffetApi*.kt`，路径登记在 `src/commonMain/kotlin/riffet/shared/ServerRoutes.kt#ServerRoutes`。
+- 连接与重连 → `src/commonMain/kotlin/riffet/shared/RiffetConnection.kt#RiffetConnection`。
+- SSE 同步帧 → `src/commonMain/kotlin/riffet/shared/SyncStream.kt#decodeSyncFrame`。
+- 本地缓存参照 `src/commonMain/kotlin/riffet/cache/ListCache.kt#ListCache` 或 `src/commonMain/kotlin/riffet/cache/TimelineCache.kt#TimelineCache`。
+- 平台接口在 `src/commonMain/kotlin/riffet/shared/Platform.kt` 声明，各源集（`androidMain`、`appleMain`、`iosMain`、`macosMain`、`jvmMain`）实现。
+- 原生展示模型 → `src/commonMain/kotlin/riffet/ui/` 对应子目录。
 
 ## 不变量
-- iOS 通知操作通过 `server` 找配对入口，再按 `targetServer` 找到会话所在服务器（`src/iosMain/kotlin/riffet/ios/IOSPush.kt`）。
 
+- iOS 通知操作按 `server` 找配对入口，再按 `targetServer` 找会话所在服务器（`src/iosMain/kotlin/riffet/ios/IOSPush.kt`）。
 - 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定。设备令牌只发给签发它的源，入口拒绝设备后停止订阅与轮询。HTTP 与会话 SSE 的 401 依据实际请求路径标记是否经过链接，转发状态码无法判定哪端拒绝了请求。
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
 - 明确拒绝的待发消息保留服务端错误码和参数，已存在的失败记录负责显示该次错误。恢复权限取 `RunStanding`，错误目录只提供可用的导航建议。
-- 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
+- 缓存按服务器、项目与会话隔离，明确释放时机，容量上限取自 `:contracts`。
 - 保持 UI 无关，Compose 与 SwiftUI 只读状态。
 - `SessionListPresentation` 在后台流预计算默认会话列表分组、时间带、摘要与排序后的团队成员行状态，界面组合期只读结果。
 - `tempoBackgroundDispatcher` 在 Android 上以独立 `THREAD_PRIORITY_BACKGROUND` 线程池隔离 `TempoWork` 后台切片；从 `TempoWork` 调用的读取须走线程安全快照（如 `SessionLists.peerSnapshot`），不在共享调度器线程上修改优先级。
@@ -41,7 +41,7 @@ verify:
 - Ktor、握手和 Mac 共用 httpFailure。仅无错误码的网关故障提示连接失败。
 - 设备调用和取消按流顺序登记。读屏保留空遮罩的存在，不传其标题或包名。断线取消屏幕批次、操作预授权、启动应用、帧监测和条件手势。旧服务端重发已中断的普通操作时，返回结果未知。
 - 窗口完整性变更发全量。仅标记输出字段裁切。Android 差量含换行位置。
-- 成员编辑以打开时的快照为准，只提交改动的字段。切换模型时需要清除的旧配置用 JSON `null` 表示。
+- 成员编辑只提交相对打开时快照的改动。切换模型用 JSON `null` 清除旧配置。
 - 压缩命令取自当前提供商的 `compactCommand`。同名技能优先，能力未加载时不按默认策略自动打开终端。
 - 退出前用 `AppLog.flush()` 写日志。仅导出时用 `AppLog.export()` 合并。
 

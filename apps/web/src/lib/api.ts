@@ -9,8 +9,7 @@ import type {
   AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, MemberMemoryChangeDetail, MemberMemoryEdit, MemberMemoryStatus, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
-  CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, LinkAuditEntry, LinkInfo, LinkInviteRequest,
-  LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
+  CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
   CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest,
   CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode,
   ChannelAccessDecision, ChannelChat, ChannelChatInput, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState, UpdateCheck,
@@ -46,7 +45,7 @@ import { currentServer, linkedReferenceSupport, linkedSupports, locate, serverOf
 import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, routedServerId, setCsrfToken, timeout, withClientFeatures } from './api/transport';
 import { changesApi } from './api/changes';
 import { codeHostingApi } from './api/code-hosting';
-import { browserLinkApi } from './api/link-browser-pair';
+import { linksApi } from './api/links';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { createNativeSendApi, isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry } from './api/native-outbox';
@@ -694,16 +693,7 @@ export const api = {
   revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   /** This server first, then the servers linked with it (`server-links-v1`). */
   servers: (signal?: AbortSignal) => request<{ servers: ServerInfo[] }>('/api/servers', { signal: signal ?? timeout() }),
-  links: (signal?: AbortSignal) => request<{ links: LinkInfo[]; self?: LinkSelfInfo }>('/api/links', { signal }),
-  updateSelfLinkName: (name: string) => request<{ self: LinkSelfInfo }>('/api/links/self', json('PATCH', { name })),
-  createLinkInvite: (input: LinkInviteRequest) => request<LinkInviteResult>('/api/links/invites', json('POST', input)),
-  joinLink: (input: LinkJoinRequest) => request<{ link: LinkInfo }>('/api/links/join', json('POST', input)),
-  ...browserLinkApi('/api/links/browser'),
-  linkWebLogin: (serverId: string) => request<{ code?: string }>(`/api/links/${encodeURIComponent(serverId)}/web-login`, json('POST', {})),
-  updateLink: (serverId: string, change: LinkUpdateRequest) => request<{ link: LinkInfo }>(`/api/links/${encodeURIComponent(serverId)}`, json('PATCH', change)),
-  /** Ends the link on both servers. */
-  removeLink: (serverId: string) => request<{ removed: true }>(`/api/links/${encodeURIComponent(serverId)}`, { method: 'DELETE' }),
-  linkAudit: (serverId: string, signal?: AbortSignal) => request<{ entries: LinkAuditEntry[] }>(`/api/links/${encodeURIComponent(serverId)}/audit`, { signal }),
+  ...linksApi('/api/links'),
   /** The security record (docs/TRANSPORT-SECURITY.md §7), newest first. */
   securityEvents: (signal?: AbortSignal) => request<SecurityEventsResponse>('/api/security/events', { signal }),
   /** The APNs key this server pushes to iPhones with; the key text is accepted, never returned. */
