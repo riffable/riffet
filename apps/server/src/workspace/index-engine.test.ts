@@ -513,7 +513,7 @@ describe('WorkspaceIndexEngine abort, failure state, and non-JVM CodeNav fallbac
 
       // JVM fallback wordFiles must filter `changed` paths by `within`!
       const jvmWithin = await nativeLookup.wordFiles(root, 'Foo', 'modA', 'jvm');
-      expect(jvmWithin?.sort()).toEqual(['modA/A.kt', 'modA/DirtyA.kt']);
+      expect(Array.isArray(jvmWithin) && jvmWithin.sort()).toEqual(['modA/A.kt', 'modA/DirtyA.kt']);
       // Non-JVM wordFiles returns undefined rather than JVM postings.
       expect(await nativeLookup.wordFiles(root, 'Foo', 'modA', 'ts')).toBeUndefined();
     } finally {
@@ -760,6 +760,13 @@ describeNative('riffet-index native daemon parity, security and trigram index', 
     writeFileSync(path.join(root, 'app/res/values/strings.xml'), '<resources><string name="app_name">Riffet</string></resources>\n');
     writeFileSync(path.join(root, 'web/src/SessionPanel.ts'), 'export interface SessionState { id: string }\nexport class SessionPanel {\n  renderSession(s: SessionState) { return s.id; }\n}\nexport function formatSession(id: string) { return id; }\n');
     writeFileSync(path.join(root, 'web/src/Caller.ts'), 'import { SessionPanel, formatSession } from "./SessionPanel";\nconst p = new SessionPanel();\nformatSession("a");\n');
+    writeFileSync(path.join(root, 'web/src/Use.tsx'), [
+      'foo$bar $bar2 $$bar $bar$',
+      '📍中$bar + $bar',
+      ' '.repeat(1996) + '$bar',
+      ' '.repeat(1997) + '$bar',
+    ].join('\n'));
+    writeFileSync(path.join(root, 'tools/foreign.py'), '# $bar\n');
     writeFileSync(path.join(root, 'crates/core/src/engine.rs'), 'pub struct IndexEngine { pub count: usize }\nimpl IndexEngine {\n  pub fn query_symbols(&self) -> usize { self.count }\n}\npub fn boot_engine() {}\n');
     writeFileSync(path.join(root, 'tools/helper.py'), 'class RepoScanner:\n    def scan_all(self):\n        return []\n');
     writeFileSync(path.join(root, 'tools/server.go'), 'package tools\ntype HubServer struct{}\nfunc (h *HubServer) ServeHTTP() {}\n');
@@ -819,6 +826,15 @@ describeNative('riffet-index native daemon parity, security and trigram index', 
       const tsRefs = await ws.references(root, { path: 'web/src/SessionPanel.ts', word: 'formatSession', scope: 'project' });
       expect(tsRefs.complete).toBe(true);
       expect(tsRefs.locations.map(l => `${l.path}:${l.line}`).sort()).toEqual(['web/src/Caller.ts:1', 'web/src/Caller.ts:3', 'web/src/SessionPanel.ts:5']);
+
+      // The native scan checks the whole line before clipping the snippet. JS positions count UTF-16 units.
+      const query = { path: 'web/src/SessionPanel.ts', word: '$bar', scope: 'project' } as const;
+      const refs = await ws.references(root, query);
+      expect(refs).toEqual({ complete: true, locations: [
+        { path: 'web/src/Use.tsx', line: 2, column: 4, text: '📍中$bar + $bar' },
+        { path: 'web/src/Use.tsx', line: 3, column: 1997, text: ' '.repeat(500) },
+      ] });
+      expect(await ws.references(root, query, AbortSignal.abort())).toEqual({ complete: false, locations: [] });
 
       // 3. Linked Git worktree mounts shared base with worktree-isolated overlay
       const wtBuilt = await client.ensureIndex(wtRoot, { trigram: true, symbols: true, watch: true });

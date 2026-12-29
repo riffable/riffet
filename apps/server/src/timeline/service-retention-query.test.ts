@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { PENDING_ROW_POS, SYNC_BUDGET, type TimelineRow } from '../../../../packages/contracts/src/sync.js';
 import { JournalLaneWriter, subagentMetaId } from '../journal/ingest.js';
+import { LaneFinder } from './find.js';
 import { TimelineTables } from './tables.js';
 import { createTimelineKit, type TimelineClock } from '../../../../tests/helpers/timeline-service-harness.js';
 
@@ -543,7 +544,44 @@ describe('timeline service', () => {
     env.writer.turnEnded('t32', 'completed', stamp(++tick));
     await env.ready();
     expect((await env.service.find(S, 'main', 'NEEDLE', '/work/app')).total).toBe(5);
+    env.writer.commit({ events: [answer('a31', 't31', 'changed')], retire: ['u32'], cursor: String(++cursor) });
+    const revised = await env.ready();
+    expect(await env.service.find(S, 'main', 'needle', '/work/app')).toMatchObject({ headSeq: revised.headSeq, total: 2 });
     env.close();
+  });
+
+  it('catches up a concurrent find whose requested head advanced after the shared page was read', async () => {
+    const env = open();
+    try {
+      turn(env, 1);
+      const head = await env.ready();
+      const tables = new TimelineTables(env.db);
+      const finder = new LaneFinder(tables);
+      const row = env.all().find(row => row.kind === 'assistant')!;
+      const first = finder.find(S, 'main', head, 'answer');
+      const next = { ...tables.head(S, 'main')!, headSeq: head.headSeq + 1 };
+      const state = tables.rowState(S, 'main', row.key)!;
+      tables.putRow(S, 'main', { ...state, seq: next.headSeq, rev: state.rev + 1, deleted: true, bytes: 0 }, '');
+      tables.putHead(next);
+      const second = finder.find(S, 'main', next, 'answer');
+      expect(await first).toMatchObject({ headSeq: head.headSeq, total: 1 });
+      expect(await second).toMatchObject({ headSeq: next.headSeq, total: 0 });
+    } finally { env.close(); }
+  });
+
+  it('shares a paged search but never joins rows from different generations', async () => {
+    const env = open();
+    try {
+      turn(env, 1);
+      const head = await env.ready();
+      const tables = new TimelineTables(env.db);
+      const finder = new LaneFinder(tables, 1);
+      const searches = ['question', 'answer'].map(query => finder.find(S, 'main', head, query));
+      const rebuilt = { ...tables.head(S, 'main')!, generation: 'rebuilt' };
+      tables.putHead(rebuilt);
+      await Promise.all(searches.map(search => expect(search).rejects.toMatchObject({ code: 'SYNC_GENERATION_CHANGED' })));
+      expect(await finder.find(S, 'main', rebuilt, 'answer')).toMatchObject({ generation: 'rebuilt', total: 1 });
+    } finally { env.close(); }
   });
 
   it('returns window-independent toolSummaries including evicted subagent briefs and prioritizes running items when capped', async () => {

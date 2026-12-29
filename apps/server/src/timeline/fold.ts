@@ -2,7 +2,7 @@ import type { NativeActivity, NativeJob, NativeWorkbenchEvent, Run, Session, Wor
 import { PENDING_ROW_POS, type SyncLane, type TimelineRow, type TurnOutlineV3 } from '../../../../packages/contracts/src/sync.js';
 import { buildTimeline, IncrementalTimeline } from '../../../../packages/timeline/src/buildTimeline.js';
 import type { TimelineItem } from '../../../../packages/timeline/src/model.js';
-import { appendProjectedEvents, projectEvents, projectionIndexes, type ProjectedEvent } from '../../../../packages/timeline/src/projectEvents.js';
+import { appendProjectedEvents, projectEvents, projectionIndexes, reviseProjectedTail, type ProjectedEvent } from '../../../../packages/timeline/src/projectEvents.js';
 import { isRunRow, pendingOf, POS_STEP, rowContent, rowPlaces, type RowContent, type RowPlace } from '../../../../packages/timeline/src/rows.js';
 import { activityOfEvent, isLiveActivity } from '../journal/activity.js';
 import { hasTurnEnded, servingKey, subagentMetaId, turnMetaId, type TurnEndStatus } from '../journal/ingest.js';
@@ -507,7 +507,12 @@ export class LaneFold {
     }
     this.entities.set(row.nativeId, { event, draft });
     if (known) {
-      this.events[this.indexOf(known.event.sequence)] = event;
+      const index = this.indexOf(known.event.sequence);
+      this.events[index] = event;
+      // A change of turn can move a synthesized failure after this row.
+      if (!this.reproject && index === this.events.length - 1
+        && (known.event as Partial<NativeWorkbenchEvent>).nativeTurnId === (event as Partial<NativeWorkbenchEvent>).nativeTurnId
+        && reviseProjectedTail(this.projected, known.event, event)) return;
       this.reproject = true;
     } else if (!this.events.length || identity > this.events.at(-1)!.sequence) {
       this.events.push(event);
@@ -734,7 +739,10 @@ export class LaneFold {
   private decoration(item: TimelineItem): { deco: string; subagent?: ReturnType<LaneFold['subagentSummary']>; activity?: NativeActivity } {
     if (item.kind !== 'tool') return { deco: '' };
     const toolCallId = str(item.event.data.toolCallId);
-    const fields = toolCallId ? this.toolDecoration(toolCallId, this.subagents.get(toolCallId) ?? undefined) : {};
+    if (!toolCallId) return { deco: '' };
+    const meta = this.subagents.get(toolCallId);
+    if (!meta && !this.toolActivities.has(toolCallId)) return { deco: '' };
+    const fields = this.toolDecoration(toolCallId, meta ?? undefined);
     return { deco: JSON.stringify(fields), ...fields };
   }
 
@@ -758,6 +766,7 @@ export class LaneFold {
   private persist(): void {
     const changed: Array<{ row: RowContent; digest: string; previous?: Emitted; item: TimelineItem; deco: string }> = [];
     const seen = new Set<string>();
+    let retained = 0;
     const turns = new Map<string, TurnTally>();
     this.items.forEach((item, index) => {
       if (seen.has(item.key)) return;
@@ -766,6 +775,7 @@ export class LaneFold {
       accumulateTurn(turns, item, place);
       const { deco, subagent, activity } = this.decoration(item);
       const previous = this.emitted.get(item.key);
+      if (previous) retained++;
       if (previous && previous.item === item && previous.deco === deco && previous.state.pos === place.pos && previous.state.turn === place.turn) return;
       const row = rowContent(item, place);
       if (subagent) (row as Extract<RowContent, { kind: 'tool' }>).subagent = subagent;
@@ -774,7 +784,7 @@ export class LaneFold {
       if (previous && previous.state.digest === digest) { previous.item = item; previous.deco = deco; return; }
       changed.push({ row, digest, ...(previous ? { previous } : {}), item, deco });
     });
-    const gone = [...this.emitted.keys()].filter(key => !seen.has(key));
+    const gone = retained === this.emitted.size ? [] : [...this.emitted.keys()].filter(key => !seen.has(key));
     const outlines = buildTurnOutlines(turns, this.turnMetas, id => this.runsById(id));
     const outlineChanges = [...outlines.values()].filter(outline => JSON.stringify(outline) !== JSON.stringify(this.outlines.get(outline.turn)));
     const outlineGone = [...this.outlines.keys()].filter(turn => !outlines.has(turn));

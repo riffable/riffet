@@ -43,7 +43,8 @@ verify:
 - 文件清单随 git index mtime 重读，未跟踪按 `UNTRACKED_TTL_MS`（20 s）用 `git status -unormal` 后台刷新（新目录 > 200 退 `ls-files -o`）；`file-index.ts#candidates` 与 `rankPaths` 约 8 ms 分片让出事件循环。
 - 内容搜索 `GET /api/projects/:id/search`（`file-index.ts#ripgrepSearch`、`search-options.ts`）：`detail=1` 返 `more`/`incomplete`；`include` 用 ripgrep `--type-add`（含 `/` 逐条过滤，禁 `-g` 盖 `.gitignore`），`exclude` 用 `-g '!…'`；无效正则返 400 `INVALID_QUERY`。
 - 单标识符整词搜且 `include` 限 Kotlin/Java 时经 `index.ts#narrowedSearch` 走倒排分批（500/批），否则全仓；大仓库预算常量见 `index.ts`、`download.ts`、`code-nav.ts` 顶部。
-- 引用（`code-nav.ts#indexedWordScan`）与定义第 4a 步（`code-nav.ts#findDefinitions`）在索引完整且取到 `symbols/indexes.ts#SymbolIndexes.changedSince` 时用倒排并直读变动文件，取不到或超 `CODE_INDEX_BUDGET.referenceFiles`/短词/关键字时退 ripgrep。
+- 查引用（`code-nav.ts#indexedWordScan`）时，当前文件由 Node 先读。原生索引经 `word_files` 的 `references` 参数按距离扫描候选，`$` 视作标识符的一部分，列号与行长按 UTF-16 计。旧宿主返回候选路径时由 Node 读取。索引未就绪或候选过多时继续用原有搜索。
+- JVM 旧索引的引用与定义第 4a 步（`code-nav.ts#findDefinitions`）在索引完整且取到 `symbols/indexes.ts#SymbolIndexes.changedSince` 时用倒排并直读变动文件，取不到或超 `CODE_INDEX_BUDGET.referenceFiles`/短词/关键字时退 ripgrep。
 - Android `res/<目录>/<文件>` 入 `resources` 表，定义查 `R.<类型>.`（`android.R.` 返空）或 `@`/`?attr/` 先查表、默认目录优先；建库/核对只由 `SymbolIndexes.watch` 触发（查询禁触发），超时或撤销即杀 worker；wasm 与 worker 由 `scripts/build.ts` 复制进 dist。
 
 ## 排障

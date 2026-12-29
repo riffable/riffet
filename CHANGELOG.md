@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Finding references in large projects and searching long conversations are faster. Long conversations also update faster while an Agent is working.
+- Reading the end of remote task logs and checking file contents during directory sync are faster.
 - The Web and Mac sidebars show a bot icon for conversations started through a bot when no status indicator is needed.
 - Conversation timelines and Feishu progress cards now show skill names. Tool groups count Skill calls separately.
 - Web now uses the conversation’s server for share previews, PDF exports, revoking shares, and bookmarks. Each split pane keeps its own conversation’s bookmarks.

@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { CodeIndexStatus, CodeModule, CodeOutline, CodeSymbolResults, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { ServerResourcePolicy } from '../memory/resource-policy.js';
-import type { NavSymbolLookup } from './code-nav.js';
+import type { IndexedReferences, NavSymbolLookup, ReferenceScan } from './code-nav.js';
 import { indexExecutable, preferredIndexBackend } from './index-bin.js';
 import { IndexDaemonClient, type NativeIndexStatus, type RankedPathItem, type WorkspaceChangeEvent } from './index-client.js';
 import type { SearchOptions } from './search-options.js';
@@ -268,12 +268,12 @@ export class WorkspaceIndexEngine {
     }
   }
 
-  async wordFiles(root: string, word: string, within: string): Promise<string[] | undefined> {
+  async wordFiles(root: string, word: string, within: string, scan?: ReferenceScan): Promise<IndexedReferences> {
     if (!this.active || !this.client) return undefined;
     try {
-      const res = await this.client.wordFiles(root, word, within);
-      return res.ready ? res.files : undefined;
+      return await this.client.wordFiles(root, word, within, scan);
     } catch (error) {
+      if (scan?.signal?.aborted) return { locations: [], complete: false };
       return this.handleFailure(error);
     }
   }
@@ -299,8 +299,8 @@ export class WorkspaceIndexEngine {
         if (nativeAnsweredChanged || (family && family !== 'jvm')) return undefined;
         return fallback.declarations(root, name);
       },
-      async wordFiles(root: string, word: string, within: string, family?: string): Promise<string[] | undefined> {
-        const native = await engine.wordFiles(root, word, within);
+      async wordFiles(root: string, word: string, within: string, family?: string, scan?: ReferenceScan): Promise<IndexedReferences> {
+        const native = await engine.wordFiles(root, word, within, scan);
         if (native !== undefined) return native;
         // Legacy fallback only covers JVM (`.kt`, `.kts`, `.java`); never return JVM postings for non-JVM files.
         if (family !== 'jvm') return undefined;

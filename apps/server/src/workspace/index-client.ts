@@ -4,10 +4,11 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { createConnection, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { CodeIndexStatus, CodeModule, CodeOutline, CodeSymbol, CodeSymbolResults, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
+import type { CodeLocation, CodeIndexStatus, CodeModule, CodeOutline, CodeSymbol, CodeSymbolResults, SearchHit, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { CHANGES_BUDGET, CODE_INDEX_BUDGET, WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { supportedChangesFormat } from '../changes/client.js';
 import { AppError } from '../errors.js';
+import type { IndexedReferences, ReferenceScan } from './code-nav.js';
 import type { SearchOptions } from './search-options.js';
 import type { Declaration } from './symbols/store.js';
 
@@ -677,9 +678,17 @@ export class IndexDaemonClient {
     return { ready: Boolean(res.ready), items: Array.isArray(res.items) ? (res.items as Array<{ path: string; line: number }>) : [] };
   }
 
-  async wordFiles(root: string, word: string, within: string, limit = CODE_INDEX_BUDGET.referenceFiles): Promise<{ ready: boolean; files?: string[] }> {
-    const res = await this.rpc({ op: 'word_files', root, word, ...(within ? { within } : {}), limit }, { timeoutMs: 10_000 });
-    return { ready: Boolean(res.ready), ...(Array.isArray(res.files) ? { files: res.files as string[] } : {}) };
+  async wordFiles(root: string, word: string, within: string, scan?: ReferenceScan): Promise<IndexedReferences> {
+    const { signal, ...references } = scan ?? {};
+    const res = await this.rpc({
+      op: 'word_files', root, word, within, limit: CODE_INDEX_BUDGET.referenceFiles,
+      ...(scan ? { references } : {}),
+    }, { timeoutMs: scan ? scan.timeoutMs + 5_000 : 10_000, signal });
+    if (!res.ready) return undefined;
+    if (scan && Array.isArray(res.locations)) {
+      return { locations: res.locations as CodeLocation[], complete: res.complete === true };
+    }
+    return Array.isArray(res.files) ? res.files as string[] : undefined;
   }
 
   private dispatchChangeEvent(event: WorkspaceChangeEvent): void {

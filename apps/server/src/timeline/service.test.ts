@@ -197,6 +197,25 @@ describe('timeline service', () => {
     env.close();
   });
 
+  it('keeps a revised answer joinable and reprojects when a tail revision changes its target', async () => {
+    const env = open();
+    try {
+      env.writer.turnStarted('t1', stamp(++tick));
+      const append = async (...events: ReturnType<typeof ev>[]) => {
+        commit(env, ...events);
+        await env.ready();
+        expect(withoutSeq(env.all())).toEqual(foldedFromScratch(env));
+      };
+      await append(user('u1', 't1', 'question'), answer('1:a:0', 't1', 'hel'));
+      await append(answer('1:a:0', 't1', 'hello'), answer('1:a:1', 't1', ' there'));
+      await append(answer('1:a:1', 't1', ' world'));
+      await append(tool('k1', 't1', 'call-1', 'in_progress'), tool('k2', 't1', 'call-2', 'in_progress'));
+      await append(tool('k2', 't1', 'call-1', 'completed'));
+      await append(answer('1:a:2', 't1', 'more'));
+      await append(ev('1:a:2', 'agent_message_chunk', { phase: 'final_answer', content: { type: 'text', text: '' } }, 't1'));
+    } finally { env.close(); }
+  });
+
   it('restores a reopened turn and its live draft in place, including a frozen turn after restart', async () => {
     let env = open();
     const run = nativeRun('r1', 'interrupted', 'question', { nativeMessageId: 'u1', nativeSessionId: 'chat-1', nativeTurnId: 't1' });

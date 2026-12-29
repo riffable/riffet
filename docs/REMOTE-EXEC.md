@@ -105,13 +105,14 @@
 
 - 落盘目录：`<stateDir>/remote-jobs/<jobId>/`（`0700`），主文件 `stream.bin`。
 - 帧格式：每块 `[1B stream: 1=stdout|2=stderr][4B uint32LE byteLen][payload]`，顺序追加；另记 `stdoutBytes`、`stderrBytes`、`mergedBytes` 与最后增量时间戳。
-- **不撑爆堆内存**：`stream.bin` 通过顺序写入流直落磁盘，内存仅保留小环形尾缓冲（`64 KiB`）和短命令内联缓冲（`execInlinePreviewBytes`）。
-- **单作业封顶不阻塞子进程**：当 `stream.bin` 达到 `execJobMaxLogBytes`（`64 MiB`）时置 `logTruncated = true` 并停止增大文件（仅持续更新环形尾缓冲保证 `tail` 始终新鲜），管道保持消费，避免写满阻塞或 `SIGPIPE`。
+- 每写满 `execReadMaxBytes` 后，在下一帧记录文件位置和三个输出流的字节偏移。按偏移或末尾读取时，从对应流最近的定位点开始读。定位点随作业释放。
+- `stream.bin` 达到 `execJobMaxLogBytes` 时停止落盘，继续消费子进程输出。此后合并流的 `tail` 读取内存中的最新 64 KiB，单独查询 stdout 或 stderr 只能读到已落盘的内容。
 - **整组清理与防 PID 复用**：启动时 `detached: true` 并用 `apps/server/src/process/index.ts` 的 `probe(pid)` 记录 `(pid, start)` 指纹；终止时经 `signalOwnedGroup` 按组发信号并升级 `SIGKILL`。服务启动时清理遗留目录。
 
 ### 6.2 原始隧道流式传输与安全 Containment
 
 - `wire.ts` 新增 `requestStreamOver(tunnel, method, path, headers, bodyStream, options)`：直接基于 `LinkService.open(serverId)` 的双工流跑 HTTP/1.1 分块流式收发，受 `signal`（含 `auth.onRevoke`）即时中止。
+- `remote-sync.ts` 只对需要核实内容的文件计算 SHA-256。单次请求的并发数受 `LINK_BUDGET.syncHashConcurrency` 限制，发送列表仍按源清单排序。
 - `remote-sync.ts` 路径安全不变量：
   - 拒绝任何绝对路径、`..` 段、NUL 字节或非法控制字符；
   - 写入与删除前对目标路径逐级 `lstat` / `realpath` 验证，保证最终目标严格位于 `remoteDir` 之内；

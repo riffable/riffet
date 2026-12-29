@@ -182,6 +182,12 @@ export function eventsWithTurnFailures(
   runFailures: ReadonlyMap<string, string>,
   forcedStops: ReadonlyMap<string, string> = new Map(),
 ): WorkbenchEvent[] {
+  // While the turn is open, none of the recorded outcomes can replace or suppress event rows.
+  let hasOutcome = false;
+  for (const meta of turnMetas.values()) {
+    if (meta.status || meta.reopened) { hasOutcome = true; break; }
+  }
+  if (!hasOutcome) return sourceEvents;
   const legacy = new Map<string, string>();
   const contentEnds = new Map<string, number>();
   for (const event of sourceEvents) {

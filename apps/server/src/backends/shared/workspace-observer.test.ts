@@ -51,6 +51,27 @@ describe('WorkspaceObserver', () => {
     expect(new WorkspaceObserver(state).changes('session', 'call-1')).toEqual(diffs);
   });
 
+  it('keeps exact bytes and owners when concurrent commands share Git blob batches', async () => {
+    const observer = new WorkspaceObserver(state);
+    const snapshots = new SessionFileSnapshots(join(state, 'snapshots'));
+    const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    snapshots.configure({ putBlob: (_, bytes) => digest(bytes) });
+    observer.attachSnapshots(snapshots);
+    const edited = Buffer.from([0xf0, 0x9f, 0x98, 0x80, 10, 0xff, 10]);
+    await observer.begin('first', project, 'touch a.txt', 'one');
+    await observer.begin('second', project, 'touch b.txt', 'two');
+    await writeFile(join(project, 'a.txt'), edited);
+    await writeFile(join(project, 'b.txt'), '另一行\n');
+    await observer.end('second');
+    await observer.end('first');
+    expect(observer.snapshots('two', 'second')).toMatchObject([
+      { path: join(project, 'b.txt'), preHash: null, postHash: digest(Buffer.from('另一行\n')) },
+    ]);
+    expect(observer.snapshots('one', 'first')).toMatchObject([
+      { path: join(project, 'a.txt'), preHash: digest(Buffer.from('one\ntwo\nthree\n')), postHash: digest(edited) },
+    ]);
+  });
+
   it('splits changes between overlapping commands, ending in either order, without losing or repeating any', async () => {
     const observer = new WorkspaceObserver(state);
     await observer.begin('outer', project, 'pnpm gen');

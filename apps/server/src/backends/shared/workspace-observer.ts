@@ -5,7 +5,8 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { FileChangeStatus, FileSnapshotRecord } from '../../../../../packages/contracts/src/sync.js';
-import { exec, ExecError } from '../../exec.js';
+import { readGitBlobs } from '../../changes/git-blobs.js';
+import { exec, ExecError, type ExecOptions } from '../../exec.js';
 import { isBinaryBuffer, sessionFileSnapshots, type SessionFileSnapshots } from './file-snapshots.js';
 import { shellSegments } from './shell-words.js';
 import { splitUnifiedDiff, type DiffHunk } from './unified-diff.js';
@@ -99,6 +100,8 @@ interface Repo {
   tail: Promise<unknown>;
   ready?: Promise<boolean>;
   sincePrune: number;
+  /** Tree matching the last successfully written shadow index. */
+  indexTree?: { stamp: string; tree: string };
   timeouts: number;
   pausedUntil: number;
   /** The shadow index was rebuilt once after a failure that was not a timeout. */
@@ -355,10 +358,26 @@ export class WorkspaceObserver {
           if (!base || !head || base === head) continue;
           const since = repo.takenAt.get(from) ?? window.startedAt;
           const requireMatch = options?.failed === true && open.length === 1 && open[0] === window;
-          for (const item of await this.diff(repo, base, head) ?? []) {
-            if (this.isEdited([repo.root, ...open.map(candidate => candidate.shown)].map(root => join(root, item.path)), since)) continue;
+          const roots = [repo.root, ...open.map(candidate => candidate.shown)];
+          const changes = await this.diff(repo, base, head) ?? [];
+          const assigned = changes.flatMap(item => {
             const owner = attribute(item.path, open, requireMatch);
-            if (!owner) continue;
+            return owner ? [{ item, owner }] : [];
+          });
+          // Bound retained bodies as well as stdout. A modified file can have two full-size blobs.
+          const batchSize = Math.max(1, Math.floor(SERVER_BUDGET.observedPatchBufferBytes / (2 * OUTPUT_BUDGET.snapshotMaxFileBytes)));
+          let blobs = new Map<string, Buffer>();
+          let wanted: Changed[] = [];
+          for (const [index, { item, owner }] of assigned.entries()) {
+            if (index % batchSize === 0) {
+              wanted = this.snapshotStore && blobBudget && Date.now() < blobDeadline
+                ? assigned.slice(index, index + batchSize).filter(row => row.owner.scope && !row.item.binary)
+                  .slice(0, blobBudget).map(row => row.item) : [];
+              const oids = wanted.flatMap(row => [row.oidA, row.oidB]).filter(oid => !ZERO_OID.test(oid));
+              if (oids.length) blobs = await this.readGitBlobs(repo, oids, blobDeadline);
+            }
+            // Edit notifications can arrive while cat-file is reading this batch.
+            if (this.isEdited(roots.map(root => join(root, item.path)), since)) continue;
             const fullPath = join(owner.shown, item.path);
             const diffs: ObservedDiff[] = item.hunks.length
               ? item.hunks.map(hunk => ({ type: 'diff' as const, path: fullPath, ...hunk, status: item.status, observed: true as const }))
@@ -375,9 +394,9 @@ export class WorkspaceObserver {
               }];
             const snapshots: FileSnapshotRecord[] = [];
             if (owner.scope && this.snapshotStore) {
-              const fetchBlobs = blobBudget > 0 && Date.now() < blobDeadline;
-              if (fetchBlobs && !item.binary) blobBudget -= 1;
-              const snap = await this.buildObservedSnapshot(repo, owner.scope, fullPath, item, fetchBlobs);
+              const fetch = wanted.includes(item);
+              if (fetch) blobBudget--;
+              const snap = this.buildObservedSnapshot(owner.scope, fullPath, item, fetch ? blobs : undefined);
               if (snap) snapshots.push(snap);
             }
             (owner === window ? own : owner.held).push({ interval: from, diffs, snapshots });
@@ -644,9 +663,9 @@ export class WorkspaceObserver {
     }
   }
 
-  private git(repo: Repo, args: string[], options: { timeout?: number; maxBuffer?: number } = {}): Promise<string> {
+  private git(repo: Repo, args: string[], options: ExecOptions = {}): Promise<string> {
     return exec('git', ['-c', 'core.fsmonitor=false', '-c', 'core.quotepath=false', ...args], {
-      timeout: options.timeout ?? SNAPSHOT_MS, maxBuffer: options.maxBuffer ?? 1024 * 1024,
+      timeout: SNAPSHOT_MS, maxBuffer: 1024 * 1024, ...options,
       env: gitEnv({ GIT_DIR: repo.dir, GIT_WORK_TREE: repo.root, GIT_INDEX_FILE: join(repo.dir, 'index') }),
     }).then(({ stdout }) => stdout);
   }
@@ -655,12 +674,27 @@ export class WorkspaceObserver {
   private async snapshot(repo: Repo, timeout = SNAPSHOT_MS): Promise<string | undefined> {
     // Only this queue writes the shadow index; a lock is what a killed snapshot left.
     rmSync(join(repo.dir, 'index.lock'), { force: true });
-    repo.sincePrune += 1;
     const startedAt = Date.now();
     try {
+      // Git atomically replaces a changed index. If add left the same index in place,
+      // its tree is unchanged, including after commands that only touched ignored files.
+      const stamp = async () => {
+        const info = await lstat(join(repo.dir, 'index'), { bigint: true });
+        return [info.dev, info.ino, info.ctimeNs, info.size].join(':');
+      };
+      const previous = repo.indexTree;
+      repo.indexTree = undefined;
       await this.git(repo, ['-C', repo.root, 'add', '-A', '--ignore-errors', '--', '.'], { timeout });
-      const tree = (await this.git(repo, ['write-tree'], { timeout })).trim();
-      if (!tree) return undefined;
+      let tree: string;
+      if (previous && previous.stamp === await stamp()) {
+        tree = previous.tree;
+        repo.indexTree = previous;
+      } else {
+        repo.sincePrune += 1;
+        tree = (await this.git(repo, ['write-tree'], { timeout })).trim();
+        if (!tree) return undefined;
+        repo.indexTree = { tree, stamp: await stamp() };
+      }
       repo.seq += 1;
       repo.trees.set(repo.seq, tree);
       repo.takenAt.set(repo.seq, startedAt);
@@ -680,34 +714,35 @@ export class WorkspaceObserver {
     }
   }
 
-  private async readGitBlob(repo: Repo, oid: string): Promise<Buffer | undefined> {
-    if (!oid || ZERO_OID.test(oid)) return undefined;
-    try {
-      const sizeText = (await this.git(repo, ['cat-file', '-s', oid])).trim();
-      const size = Number(sizeText);
-      if (!Number.isFinite(size) || size > OUTPUT_BUDGET.snapshotMaxFileBytes) return undefined;
-      const stdout = await this.git(repo, ['cat-file', '-p', oid], { maxBuffer: OUTPUT_BUDGET.snapshotMaxFileBytes + 64 * 1024 });
-      return Buffer.from(stdout, 'utf8');
-    } catch {
-      return undefined;
-    }
+  private async readGitBlobs(repo: Repo, oids: string[], deadline: number): Promise<Map<string, Buffer>> {
+    return readGitBlobs(oids, {
+      fileBytes: OUTPUT_BUDGET.snapshotMaxFileBytes,
+      batchBytes: SERVER_BUDGET.observedPatchBufferBytes,
+    }, async (args, input, maxBuffer) => {
+      const timeout = deadline - Date.now();
+      if (timeout <= 0) return undefined;
+      try {
+        const stdout = await this.git(repo, args, { timeout, maxBuffer, input: input.toString('ascii'), encoding: 'latin1' });
+        return Buffer.from(stdout, 'latin1');
+      } catch { return undefined; }
+    });
   }
 
-  private async buildObservedSnapshot(repo: Repo, scope: string, fullPath: string, item: Changed, fetchBlobs: boolean): Promise<FileSnapshotRecord | undefined> {
+  private buildObservedSnapshot(scope: string, fullPath: string, item: Changed, blobs?: Map<string, Buffer>): FileSnapshotRecord | undefined {
     if (!this.snapshotStore) return undefined;
     let preHash: string | null | undefined = ZERO_OID.test(item.oidA) ? null : undefined;
     let postHash: string | null | undefined = ZERO_OID.test(item.oidB) ? null : undefined;
     let binary = item.binary;
-    if (!binary && fetchBlobs) {
+    if (!binary && blobs) {
       if (preHash === undefined) {
-        const beforeBuf = await this.readGitBlob(repo, item.oidA);
+        const beforeBuf = blobs.get(item.oidA);
         if (beforeBuf) {
           if (isBinaryBuffer(beforeBuf)) binary = true;
           else preHash = this.snapshotStore.persistBlob(scope, beforeBuf, false);
         }
       }
       if (!binary && postHash === undefined) {
-        const afterBuf = await this.readGitBlob(repo, item.oidB);
+        const afterBuf = blobs.get(item.oidB);
         if (afterBuf) {
           if (isBinaryBuffer(afterBuf)) binary = true;
           else postHash = this.snapshotStore.persistBlob(scope, afterBuf, false);
@@ -806,6 +841,7 @@ export class WorkspaceObserver {
 
   private async prune(repo: Repo): Promise<boolean> {
     if (repo.open.size) return false;
+    repo.indexTree = undefined;
     try {
       await this.git(repo, ['prune', '--expire=now'], { timeout: PRUNE_MS });
       repo.trees.clear();

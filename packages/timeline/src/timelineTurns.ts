@@ -53,14 +53,21 @@ export function timelineTurnKeys(timeline: TimelineItem[]): string[] {
 
   let currentTurn = 'turn:orphan';
   let anonymousTurn = 0;
+  // Thousands of consecutive chunks can share one native turn. Reuse its resolved string so
+  // downstream row placement, outline tallying and frozen-turn checks also reuse its hash.
+  let last: { session: string; turn: string; key: string } | undefined;
   return timeline.map((item) => {
     if (item.turn) return currentTurn = item.turn;
     // An activity belongs to no turn of its own: it sits in whichever turn it happened in.
     if (item.kind === 'activity') return currentTurn;
+    const explicitOwner = item.kind === 'user' ? item.run?.native?.ownerRunId : undefined;
+    const turn = providerTurnId(item);
+    if (last && explicitOwner === undefined && last.turn === turn && last.session === item.event.sessionId) return currentTurn = last.key;
     const provider = providerKey(item);
-    const owner = (item.kind === 'user' ? item.run?.native?.ownerRunId : undefined) ?? (provider ? ownerByTurn.get(provider) : undefined);
+    const owner = explicitOwner ?? (provider ? ownerByTurn.get(provider) : undefined);
     if (provider || owner) {
       currentTurn = owner ? `run:${owner}` : `native:${provider}`;
+      if (turn && explicitOwner === undefined) last = { session: item.event.sessionId, turn, key: currentTurn };
       return currentTurn;
     }
     const joined = (item.kind === 'user' && item.run ? turnByRun.get(item.run.id) : undefined)

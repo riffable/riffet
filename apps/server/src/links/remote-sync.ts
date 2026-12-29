@@ -267,17 +267,24 @@ export async function scanSyncManifest(
 
 /** Computes SHA-256 digests for a subset of relative paths under `rootDir` (for hashCheck resolution). */
 export async function computeManifestHashes(rootDir: string, paths: readonly string[]): Promise<Record<string, string>> {
-  const realRoot = await realpath(resolveRemotePath(rootDir));
-  const out: Record<string, string> = {};
-  for (const rawPath of paths) {
-    const rel = validateSyncRelPath(rawPath);
-    const full = resolve(realRoot, rel);
-    if (!isInsideRoot(realRoot, full)) continue;
-    try {
-      const st = await lstat(full);
-      if (st.isFile()) out[rel] = await computeFileSha256(full);
-    } catch { /* missing */ }
+  if (paths.length > LINK_BUDGET.syncMaxFiles) {
+    throw new AppError('SYNC_TOO_MANY_FILES', `Sync exceeds ${LINK_BUDGET.syncMaxFiles} files`, 413);
   }
+  const realRoot = await realpath(resolveRemotePath(rootDir));
+  const files = paths.map(validateSyncRelPath);
+  const out: Record<string, string> = Object.create(null);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(files.length, LINK_BUDGET.syncHashConcurrency) }, async () => {
+    while (next < files.length) {
+      const rel = files[next++]!;
+      const full = resolve(realRoot, rel);
+      if (!isInsideRoot(realRoot, full)) continue;
+      try {
+        const st = await lstat(full);
+        if (st.isFile()) out[rel] = await computeFileSha256(full);
+      } catch { /* missing */ }
+    }
+  }));
   return out;
 }
 
@@ -316,23 +323,24 @@ export async function planRemoteSync(req: RemoteSyncPlanRequest): Promise<Remote
   const targetMap = new Map<string, RemoteSyncManifestEntry>();
   for (const entry of targetScan.entries) targetMap.set(entry.path, entry);
 
-  const send: string[] = [];
+  const candidates: string[] = [];
+  const compare: string[] = [];
   const hashCheck: string[] = [];
   let unchanged = 0;
 
   for (const [rel, src] of sourceMap) {
     const dst = targetMap.get(rel);
     if (!dst || dst.kind !== src.kind) {
-      send.push(rel);
+      candidates.push(rel);
       continue;
     }
     if (src.kind === 'symlink') {
-      if (src.target !== dst.target) send.push(rel);
+      if (src.target !== dst.target) candidates.push(rel);
       else unchanged++;
       continue;
     }
     if (src.size !== dst.size || (src.mode & 0o777) !== (dst.mode & 0o777)) {
-      send.push(rel);
+      candidates.push(rel);
       continue;
     }
     if (Math.abs(src.mtimeMs - dst.mtimeMs) <= 1_000) {
@@ -340,13 +348,17 @@ export async function planRemoteSync(req: RemoteSyncPlanRequest): Promise<Remote
       continue;
     }
     if (src.sha256) {
-      const dstHash = await computeFileSha256(join(targetScan.root, rel)).catch(() => '');
-      if (dstHash && dstHash === src.sha256.toLowerCase()) unchanged++;
-      else send.push(rel);
+      candidates.push(rel);
+      compare.push(rel);
     } else {
       hashCheck.push(rel);
     }
   }
+
+  // Preserve manifest order regardless of the order the file streams finish in.
+  const hashes = compare.length ? await computeManifestHashes(targetScan.root, compare) : undefined;
+  const send = hashes ? candidates.filter(rel => !hashes[rel] || hashes[rel] !== sourceMap.get(rel)!.sha256?.toLowerCase()) : candidates;
+  unchanged += candidates.length - send.length;
 
   const toDelete: string[] = [];
   if (req.delete === true) {

@@ -1320,6 +1320,7 @@ export const LINK_BUDGET = {
   fileTransferMaxBytes: 512 * 1024 * 1024,
   /** Bounds for one `remote_sync` 2-RTT directory delta sync over the link tunnel. */
   syncMaxFiles: 50_000,
+  syncHashConcurrency: 8,
   syncMaxTransferBytes: 1024 * 1024 * 1024,
   /** How long `GET /api/remote/info` caches discovered developer toolchains on the target server. */
   infoCacheTtlMs: 5 * 60_000,

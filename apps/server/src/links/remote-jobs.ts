@@ -78,6 +78,8 @@ interface JobRecord {
   logTruncated: boolean;
   /** Actual `stream.bin` size including the 5-byte frame headers. */
   fileBytes: number;
+  /** Frame boundaries in the spool and the three logical byte streams, owned by this job. */
+  logIndex: { file: number; merged: number; stdout: number; stderr: number }[];
   headParts: Buffer[];
   headBytes: number;
   tailParts: Buffer[];
@@ -127,6 +129,7 @@ const ANSI_CSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 
 function stripAnsi(text: string): string {
+  if (!text.includes('\x1b')) return text;
   return text.replace(ANSI_OSC_RE, '').replace(ANSI_CSI_RE, '');
 }
 
@@ -181,28 +184,33 @@ function existsSyncSafe(path: string): boolean {
   try { return statSync(path).isFile(); } catch { return false; }
 }
 
-/** Splits a byte stream into complete lines without unbounded buffering. */
+/** Keep partial lines as slices until the next LF, avoiding repeated copies for long lines. */
 class LineSplitter {
-  private rest: Buffer = Buffer.alloc(0);
+  private rest: Buffer[] = [];
 
-  push(chunk: Buffer, onLine: (line: Buffer) => void): void {
-    let buf = this.rest.length ? Buffer.concat([this.rest, chunk]) : chunk;
+  push(chunk: Buffer, onLine: (line: Buffer) => boolean | void): void {
+    let start = 0;
     let newline: number;
-    while ((newline = buf.indexOf(0x0a)) >= 0) {
-      let line = buf.subarray(0, newline);
-      if (line.length > 0 && line[line.length - 1] === 0x0d) line = line.subarray(0, line.length - 1);
-      onLine(line);
-      buf = buf.subarray(newline + 1);
+    while ((newline = chunk.indexOf(0x0a, start)) >= 0) {
+      let line = chunk.subarray(start, newline);
+      if (this.rest.length) {
+        this.rest.push(line);
+        line = Buffer.concat(this.rest);
+        this.rest = [];
+      }
+      if (line[line.length - 1] === 0x0d) line = line.subarray(0, line.length - 1);
+      if (onLine(line) === false) return;
+      start = newline + 1;
     }
-    this.rest = Buffer.from(buf);
+    if (start < chunk.length) this.rest.push(chunk.subarray(start));
   }
 
   finish(onLine: (line: Buffer) => void): void {
     if (this.rest.length) {
-      let line = this.rest;
-      if (line.length > 0 && line[line.length - 1] === 0x0d) line = line.subarray(0, line.length - 1);
-      onLine(line);
-      this.rest = Buffer.alloc(0);
+      const line = Buffer.concat(this.rest);
+      this.rest = [];
+      if (line[line.length - 1] === 0x0d) onLine(line.subarray(0, line.length - 1));
+      else onLine(line);
     }
   }
 }
@@ -309,6 +317,7 @@ export class RemoteJobManager {
       mergedBytes: 0,
       logTruncated: false,
       fileBytes: 0,
+      logIndex: [],
       headParts: [],
       headBytes: 0,
       tailParts: [],
@@ -733,6 +742,15 @@ export class RemoteJobManager {
     header[0] = stream;
     header.writeUInt32LE(data.length, 1);
     const frame = Buffer.concat([header, data]);
+    // At most execJobMaxLogBytes / execReadMaxBytes checkpoints. Ingest already counted this chunk.
+    if (job.fileBytes - (job.logIndex.at(-1)?.file ?? 0) >= LINK_BUDGET.execReadMaxBytes) {
+      job.logIndex.push({
+        file: job.fileBytes,
+        merged: job.mergedBytes - payload.length,
+        stdout: job.stdoutBytes - (stream === STREAM_STDOUT ? payload.length : 0),
+        stderr: job.stderrBytes - (stream === STREAM_STDERR ? payload.length : 0),
+      });
+    }
     job.fileBytes += frame.length;
 
     const previous = job.writeChain;
@@ -999,14 +1017,15 @@ export class RemoteJobManager {
     return job.mergedBytes;
   }
 
-  /**
-   * Streams `stream.bin` frame by frame. `onFrame` receives payload plus its offset in the merged
-   * projection and in its own stream projection; returning false stops the scan early.
-   */
+  /** Seek to a frame boundary before the requested projection offset, then read that stream only. */
   private async scanFrames(
     job: JobRecord,
-    onFrame: (frame: { id: number; payload: Buffer; mergedStart: number; mergedEnd: number; streamStart: number; streamEnd: number }) => boolean | void,
+    stream: RemoteLogStream,
+    offset: number,
+    onFrame: (payload: Buffer, start: number) => boolean | void,
   ): Promise<void> {
+    const checkpoint = job.logIndex.findLast(point => point[stream] <= offset);
+    const selected = stream === 'merged' ? undefined : stream === 'stdout' ? STREAM_STDOUT : STREAM_STDERR;
     await this.flushWrites(job);
     const filePath = join(job.dir, 'stream.bin');
     let handle: FileHandle | undefined;
@@ -1019,39 +1038,32 @@ export class RemoteJobManager {
       const stat = await handle.stat();
       const buffer = Buffer.alloc(64 * 1024);
       let pending = Buffer.alloc(0);
-      let mergedCursor = 0;
-      const streamCursor: Record<number, number> = { [STREAM_STDOUT]: 0, [STREAM_STDERR]: 0 };
-      let position = 0;
+      let cursor = checkpoint?.[stream] ?? 0;
+      let position = checkpoint?.file ?? 0;
       while (position < stat.size) {
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
         if (bytesRead === 0) break;
         position += bytesRead;
         pending = pending.length ? Buffer.concat([pending, buffer.subarray(0, bytesRead)]) : Buffer.from(buffer.subarray(0, bytesRead));
-        let progressed = true;
-        while (progressed) {
-          progressed = false;
-          if (pending.length < FRAME_HEADER_BYTES) break;
+        while (pending.length >= FRAME_HEADER_BYTES) {
           const id = pending[0];
           const len = pending.readUInt32LE(1);
           if (pending.length < FRAME_HEADER_BYTES + len) break;
-          const payload = Buffer.from(pending.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + len));
+          if (selected === undefined || id === selected) {
+            const start = cursor;
+            cursor += len;
+            if (cursor > offset) {
+              // A retained line or offset slice must not pin the whole read block for a tiny frame.
+              const payload = Buffer.from(pending.subarray(FRAME_HEADER_BYTES, FRAME_HEADER_BYTES + len));
+              if (onFrame(payload, start) === false) return;
+            }
+          }
           pending = pending.subarray(FRAME_HEADER_BYTES + len);
-          const mergedStart = mergedCursor;
-          mergedCursor += len;
-          const streamStart = streamCursor[id] ?? 0;
-          streamCursor[id] = streamStart + len;
-          const stop = onFrame({ id, payload, mergedStart, mergedEnd: mergedCursor, streamStart, streamEnd: streamStart + len });
-          if (stop === false) return;
-          progressed = true;
         }
       }
     } finally {
       await handle.close().catch(() => undefined);
     }
-  }
-
-  private frameOffset(frame: { id: number; mergedStart: number; streamStart: number }, stream: RemoteLogStream): number {
-    return stream === 'merged' ? frame.mergedStart : frame.streamStart;
   }
 
   private async readOffset(job: JobRecord, stream: RemoteLogStream, query: RemoteJobLogQuery, stripAnsiEnabled: boolean): Promise<RemoteJobLogResult> {
@@ -1062,14 +1074,10 @@ export class RemoteJobManager {
     const parts: Buffer[] = [];
     let rawBytes = 0;
 
-    await this.scanFrames(job, frame => {
-      if (stream !== 'merged' && frame.id !== (stream === 'stdout' ? STREAM_STDOUT : STREAM_STDERR)) return;
-      const start = this.frameOffset(frame, stream);
-      const frameEnd = start + frame.payload.length;
-      if (frameEnd <= offset || start >= end) return;
-      const lo = Math.max(start, offset);
-      const hi = Math.min(frameEnd, end);
-      parts.push(frame.payload.subarray(lo - start, hi - start));
+    await this.scanFrames(job, stream, offset, (payload, start) => {
+      const lo = Math.max(0, offset - start);
+      const hi = Math.min(payload.length, end - start);
+      parts.push(payload.subarray(lo, hi));
       rawBytes += hi - lo;
       return rawBytes >= limit ? false : undefined;
     });
@@ -1098,13 +1106,15 @@ export class RemoteJobManager {
     const ring = new TailLines(tailLines, byteCap);
     const splitter = new LineSplitter();
 
-    // When the on-disk spool hit its cap, the rolling in-memory merged tail holds the latest output.
-    if (job.logTruncated && stream === 'merged') {
+    // Allow for CRLF normalization and one partial first line before the retained suffix.
+    const needed = byteCap + tailLines + 2;
+    if (stream === 'merged' && (job.logTruncated || job.tailBytes === totalBytes || job.tailBytes >= needed)) {
       splitter.push(Buffer.concat(job.tailParts, job.tailBytes), line => ring.add(line));
     } else {
-      await this.scanFrames(job, frame => {
-        if (stream !== 'merged' && frame.id !== (stream === 'stdout' ? STREAM_STDOUT : STREAM_STDERR)) return;
-        splitter.push(frame.payload, line => ring.add(line));
+      // Past the spool cap, logical counters keep advancing. Only seek from a known on-disk position.
+      const end = job.logTruncated ? job.logIndex.at(-1)?.[stream] ?? 0 : totalBytes;
+      await this.scanFrames(job, stream, Math.max(0, end - needed), payload => {
+        splitter.push(payload, line => ring.add(line));
       });
     }
     splitter.finish(line => ring.add(line));
@@ -1177,7 +1187,7 @@ export class RemoteJobManager {
     };
 
     const handleLine = (line: Buffer) => {
-      if (stopped) return;
+      if (stopped) return false;
       const index = lineIndex++;
       const text = line.toString('utf8');
       const matchText = stripAnsiEnabled ? stripAnsi(text) : text;
@@ -1209,14 +1219,15 @@ export class RemoteJobManager {
       }
 
       // Maintain the before-context ring for the next match.
-      beforeRing.push({ index, line });
-      if (beforeRing.length > contextLines) beforeRing.shift();
+      if (contextLines) {
+        beforeRing.push({ index, line });
+        if (beforeRing.length > contextLines) beforeRing.shift();
+      }
     };
 
     const splitter = new LineSplitter();
-    await this.scanFrames(job, frame => {
-      if (stream !== 'merged' && frame.id !== (stream === 'stdout' ? STREAM_STDOUT : STREAM_STDERR)) return;
-      splitter.push(frame.payload, handleLine);
+    await this.scanFrames(job, stream, 0, payload => {
+      splitter.push(payload, handleLine);
       if (stopped) return false;
     });
     if (!stopped) splitter.finish(handleLine);

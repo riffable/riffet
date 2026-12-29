@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, readdir, readlink, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Checkpoint, CheckpointChange } from '../../../../packages/contracts/src/index.js';
+import { readGitBlobs } from '../changes/git-blobs.js';
 import { AppError } from '../errors.js';
 import { assertWithin, isWithin, resolveScopedPath, type ProjectRef } from '../workspace/scope.js';
 import {
@@ -137,12 +138,8 @@ async function objectImage(host: GitHost, repo: Repo, oid: string, mode: string,
 }
 
 /**
- * The index side of many paths, from their `indexRecords`, with two more Git processes rather than
- * two per path: `cat-file --batch-check` for sizes, one `cat-file --batch` for the blobs. Per path a
- * worktree with a hundred changes took seconds, and a turn's checkpoint, taken while the turn runs,
- * has to be done before the turn reaches the files. A path this cannot settle (unmerged, not a blob,
- * over the per-file limit, a failed batch) is left out, and the caller reads it with `indexImage`,
- * which reports it the way it always has.
+ * Read staged blobs in batches. Leave unresolved or oversized entries to indexImage,
+ * which reports the per-path error and applies the checkpoint's exclusion policy.
  */
 async function indexImages(host: GitHost, repo: Repo, gitPaths: string[], records: Map<string, string[]>, folder: string): Promise<Map<string, Image>> {
   const images = new Map<string, Image>();
@@ -157,32 +154,14 @@ async function indexImages(host: GitHost, repo: Repo, gitPaths: string[], record
   }
   // Paths under a directory pathspec would list as other paths; only an exact match counts as missing.
   for (const [gitPath, image] of images) if (!image.exists && gitPaths.some(other => other !== gitPath && other.startsWith(`${gitPath}/`))) images.delete(gitPath);
-  const oids = [...new Set([...entries.values()].map(entry => entry.oid))];
-  if (!oids.length) return images;
-  const checked = await host.git(repo, ['cat-file', '--batch-check'], { input: Buffer.from(`${oids.join('\n')}\n`), maxOutputBytes: oids.length * 128 });
-  if (checked.code !== 0 || checked.truncated) return images;
-  const sizes = new Map<string, number>();
-  for (const line of checked.stdout.split('\n')) {
-    const [oid, type, size] = line.split(' ');
-    if (oid && type === 'blob' && Number(size) <= MAX_CHECKPOINT_FILE_BYTES) sizes.set(oid, Number(size));
-  }
-  const wanted = oids.filter(oid => sizes.has(oid));
-  const total = wanted.reduce((sum, oid) => sum + sizes.get(oid)!, 0);
-  if (!wanted.length || total > MAX_CHECKPOINT_TOTAL_BYTES) return images;
-  const read = await host.git(repo, ['cat-file', '--batch'], { input: Buffer.from(`${wanted.join('\n')}\n`), maxOutputBytes: total + wanted.length * 128, timeoutMs: 60_000 });
-  if (read.code !== 0 || read.truncated) return images;
-  const blobs = new Map<string, Buffer>();
-  let offset = 0;
-  const out = read.stdoutData;
-  for (const oid of wanted) {
-    const end = out.indexOf(0x0a, offset);
-    if (end < 0) break;
-    const [headOid, type, size] = out.subarray(offset, end).toString('utf8').split(' ');
-    const length = Number(size);
-    if (headOid !== oid || type !== 'blob' || length !== sizes.get(oid)) break;
-    blobs.set(oid, out.subarray(end + 1, end + 1 + length));
-    offset = end + 1 + length + 1;
-  }
+  const blobs = await readGitBlobs([...entries.values()].map(entry => entry.oid), {
+    fileBytes: MAX_CHECKPOINT_FILE_BYTES,
+    batchBytes: MAX_CHECKPOINT_TOTAL_BYTES,
+    totalBytes: MAX_CHECKPOINT_TOTAL_BYTES,
+  }, async (args, input, maxOutputBytes) => {
+    const result = await host.git(repo, args, { input, maxOutputBytes, ...(args[1] === '--batch' ? { timeoutMs: 60_000 } : {}) });
+    return result.code === 0 && !result.truncated ? result.stdoutData : undefined;
+  });
   for (const [gitPath, entry] of entries) {
     const data = blobs.get(entry.oid);
     if (data) images.set(gitPath, await blobImage(data, entry.mode, folder));

@@ -539,3 +539,9 @@ pnpm exec tsx scripts/bench-changes.ts
 4. P3 通过对拍后移除按编辑输入猜路径和跨段取首尾的逻辑。按平台验证采集完整性后，收掉 [WorkspaceObserver](../apps/server/src/backends/shared/workspace-observer.ts) 每次命令全仓拍照的分支，保留[并发归属规则](design/DECISIONS.md)。旧历史只读按需导入，不长期双写。
 
 产物缺失、协议不兼容或宿主故障时，保留现有会话记录与普通 Git 操作。依赖固定版本的审核、合并和撤销明确不可用。回滚前停止新版本写入，保留数据及引用供恢复。
+
+### 命令前后的工作树快照
+
+同一工作树的观察窗口共用 WorkspaceObserver 队列，只有队列内的 Git 操作写影子索引。Index 会合并多次写入的通知，命令开始和结束时仍由 Git 核对工作树。影子索引未变时复用上一棵树，清理对象或写入失败时丢弃这份记录。
+
+命令改动和检查点共用 [Git 对象批量读取](../apps/server/src/changes/git-blobs.ts)。先按对象 ID 核对大小，再按原始字节读取。命令窗口在读取前判定文件归属，批量读取失败时仍保留 Git 报告的增删行数。

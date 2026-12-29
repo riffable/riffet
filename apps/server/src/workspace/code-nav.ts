@@ -12,10 +12,22 @@ import { resolveScopedPath, toProjectRelative } from './scope.js';
 import type { SymbolLookup } from './symbols/indexes.js';
 import type { Declaration as IndexedDeclaration } from './symbols/store.js';
 
+export interface ReferenceScan {
+  from: string;
+  extensions: readonly string[];
+  limit: number;
+  maxLineLength: number;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/** A fresh native index can verify matches directly. Older daemons and the JVM index return candidates. */
+export type IndexedReferences = string[] | CodeReferences | undefined;
+
 /** Extended `SymbolLookup` carrying the target language family so multi-language lookups never fall back to JVM-only stores for non-JVM files. */
-export interface NavSymbolLookup extends SymbolLookup {
+export interface NavSymbolLookup extends Omit<SymbolLookup, 'wordFiles'> {
   declarations(root: string, name: string, family?: string): IndexedDeclaration[] | undefined | Promise<IndexedDeclaration[] | undefined>;
-  wordFiles(root: string, word: string, within: string, family?: string): string[] | undefined | Promise<string[] | undefined>;
+  wordFiles(root: string, word: string, within: string, family?: string, scan?: ReferenceScan): IndexedReferences | Promise<IndexedReferences>;
   changedSince(root: string, family?: string): Promise<string[] | undefined>;
 }
 
@@ -918,8 +930,15 @@ async function listedScan(nav: CodeNav, base: string, family: Family | undefined
  * index cannot narrow: not ready, the word too short or a keyword, or more candidates than `referenceFiles`.
  */
 async function indexedWordScan(nav: CodeNav, file: string, family: Family | undefined, word: string, within: string, changed: readonly string[], accept: (file: string, line: number, text: string) => CodeLocation | undefined, limit: number, deadline: number): Promise<Scan | undefined> {
-  const files = await nav.symbols?.wordFiles(nav.root, word, within, family);
+  const files = await nav.symbols?.wordFiles(nav.root, word, within, family, {
+    from: file, extensions: family ? EXTENSIONS[family].exts : [],
+    limit: MAX_REFERENCES, maxLineLength: MAX_LINE_LENGTH,
+    timeoutMs: Math.max(0, deadline - Date.now()), signal: nav.signal,
+  });
   if (!files) return undefined;
+  if (!Array.isArray(files)) {
+    return { hits: files.locations.map(hit => ({ ...hit, text: clip(hit.text) })), complete: files.complete };
+  }
   const all = new Set<string>();
   for (const item of files) if (!family || FAMILY_OF.get(extOf(item)) === family) all.add(item);
   for (const item of changed) if ((!family || FAMILY_OF.get(extOf(item)) === family) && (!within || item.startsWith(`${within}/`))) all.add(item);

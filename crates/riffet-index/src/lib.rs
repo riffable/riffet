@@ -9,6 +9,7 @@ mod change_log;
 pub mod cli;
 pub mod paths;
 pub mod protocol;
+mod references;
 pub mod scope;
 pub mod search;
 pub mod server;

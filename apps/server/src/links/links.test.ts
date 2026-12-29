@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { FILE_BUDGET, LINK_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { AgentMember, LinkedTeamMember, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import http from 'node:http';
@@ -687,6 +687,8 @@ describe('server links', () => {
       server: 'mac-mini',
       argv: [process.execPath, '-e', [
         'console.log("HEAD_MARKER");',
+        'process.stderr.write("different stream\\n");',
+        'process.stdout.write("pad\\r\\n".repeat(60000));',
         'for (let i = 0; i < 600; i++) console.log("pad line " + i + " " + "x".repeat(40));',
         'console.log("\\x1b[31mERROR: Build failed at SwiftFile.swift:42\\x1b[0m");',
         'console.log("TAIL_MARKER");',
@@ -712,6 +714,14 @@ describe('server links', () => {
     expect(paged.isError).not.toBe(true);
     expect(String(paged.structuredContent?.content)).toContain('HEAD_MARKER');
     expect(paged.structuredContent?.eof).toBe(false);
+
+    // Seek across multiple spool checkpoints. Stderr and frame headers never count as stdout bytes.
+    const last = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, stream: 'stdout', tailLines: 1 });
+    expect(last.structuredContent?.content).toBe('TAIL_MARKER\n');
+    const suffix = await mcpA('remote_read', {
+      server: 'mac-mini', jobId: bigJobId, stream: 'stdout', offset: Number(last.structuredContent?.totalBytes) - 'TAIL_MARKER\n'.length,
+    });
+    expect(suffix.structuredContent).toMatchObject({ content: 'TAIL_MARKER\n', eof: true });
 
     // Cross-session isolation: Session B cannot read or stop Session A's job.
     const foreign = await mcpB('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'tail' });
@@ -844,7 +854,8 @@ describe('server links', () => {
       await expect(readFile(join(remoteDst, 'stale.txt'), 'utf8')).rejects.toThrow();
       await expect(readFile(join(remoteDst, 'debug.log'), 'utf8')).rejects.toThrow();
 
-      // 3. Re-syncing untouched tree transfers 0 files; editing 1 file transfers exactly 1 file.
+      // 3. Changed timestamps force source and target hashes without resending identical content.
+      for (const rel of ['hello.txt', deepRel]) await utimes(join(remoteDst, rel), 1, 1);
       const syncNoop = await callTool('remote_sync', { server: b.serverId, direction: 'push', localDir: localSrc, remoteDir: remoteDst });
       expect(syncNoop.isError).not.toBe(true);
       expect(syncNoop.structuredContent?.filesTransferred).toBe(0);

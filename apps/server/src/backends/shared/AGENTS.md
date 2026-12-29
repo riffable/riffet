@@ -57,6 +57,7 @@ verify:
 
 ## 排障
 
+- 命令快照按影子索引身份复用 Git 树。只有同一工作树的队列能写索引，清理 Git 对象时一起清除复用记录。
 - Agent 被标记为未安装：`packages/plugin-api/src/kit/cli-resolve.ts#isCliMissing` 会逐个核对已搜索的路径，文件权限或损坏的符号链接会保留为运行故障。
 - 预热命中率低，服务日志持续出现 `prewarm: a new session did not match`：比较两侧的键，看 `launch-input.ts#sessionLaunchInput` 与各后端的 `warmKey` 派生。
 - 等待在服务繁忙时偶发超时：先确认调用走的是 `wait-for.ts#waitFor` 而不是裸 `setTimeout`。

@@ -15,6 +15,8 @@ export interface ExecOptions {
   /** Milliseconds before the command is killed; `execFile`'s own default (none) when absent. */
   timeout?: number;
   maxBuffer?: number;
+  /** latin1 preserves arbitrary bytes through the worker's string reply. */
+  encoding?: 'utf8' | 'latin1';
   /** The server's current environment when absent. */
   env?: NodeJS.ProcessEnv;
   /** Written to the command's stdin, which is then closed. */
@@ -53,7 +55,7 @@ const { execFile } = require('node:child_process');
 parentPort.on('message', ({ id, command, args, options, input }) => {
   const fail = error => ({ message: String(error && error.message || error), code: error && error.code, killed: Boolean(error && error.killed), signal: error && error.signal || undefined });
   try {
-    const child = execFile(command, args, { ...options, encoding: 'utf8' }, (error, stdout, stderr) => {
+    const child = execFile(command, args, { encoding: 'utf8', ...options }, (error, stdout, stderr) => {
       parentPort.postMessage({ id, stdout, stderr, failure: error ? fail(error) : undefined });
     });
     if (input !== undefined && child.stdin) {
@@ -147,7 +149,7 @@ function ensureWorker(): Worker | undefined {
 function onCallingThread(command: string, args: string[], options: ExecOptions): Promise<{ stdout: string; stderr: string }> {
   const { input, ...rest } = options;
   return new Promise((resolve, reject) => {
-    const child = execFile(command, args, { ...rest, encoding: 'utf8' }, (error, stdout, stderr) => {
+    const child = execFile(command, args, { encoding: 'utf8', ...rest }, (error, stdout, stderr) => {
       if (error) reject(new ExecError({ message: error.message, code: error.code ?? undefined, killed: Boolean(error.killed), signal: error.signal ?? undefined }, stdout, stderr));
       else resolve({ stdout, stderr });
     });

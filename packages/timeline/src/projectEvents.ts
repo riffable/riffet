@@ -312,6 +312,23 @@ export function projectEvents(events: WorkbenchEvent[]): ProjectedEvent[] {
   return result;
 }
 
+/** Replace the last raw event's own card when its joining rules and projection indexes stay unchanged. */
+export function reviseProjectedTail(result: ProjectedEvent[], before: WorkbenchEvent, after: WorkbenchEvent): boolean {
+  const tail = result.at(-1);
+  if (!tail || tail.sourceEvents.length !== 1 || tail.sourceEvents[0] !== before
+    || before.type !== after.type || before.runId !== after.runId || activityOf(before) || activityOf(after)) return false;
+  if (toolCallTypes.has(before.type)) {
+    if (!toolCallId(before) || toolCallId(before) !== toolCallId(after)) return false;
+  } else {
+    // Empty text can update the phase of a much earlier answer. Anonymous chunks may join by phase.
+    if (!textChunkTypes.has(before.type) || !chunkText(before) || !chunkText(after)
+      || !nativeMessageIdentity(before) || eventIdentity(before) !== eventIdentity(after)
+      || !canJoinTextChunk(before, after)) return false;
+  }
+  result[result.length - 1] = projected(after, tail.projectionKey);
+  return true;
+}
+
 /**
  * Incrementally projects an ordered batch appended to an existing native transcript. The output
  * array is updated in place: unchanged historical entries retain both their position and object

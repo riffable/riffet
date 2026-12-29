@@ -48,7 +48,7 @@
 | `search` | 全文搜索 | 优先走 Trigram + Delta/Tombstone 缩窄并由 `grep-searcher` 精确核验，不可收窄时无缝退回并行扫描；无效正则返回 `INVALID_QUERY` |
 | `outline` | 单文件语法大纲 | 原生 `tree-sitter` 按需直解析（Kotlin/Java/TS/TSX/JS/Rust/Python/Go），不依赖建库，亚毫秒返回嵌套树与 `endLine` |
 | `symbol_search` / `declarations` / `resources` | 符号与资源检索 | 基于 `symbols.sidx` v3（含 SHA-256 校验）去重文件表 + 三路排序索引（`by_lower`/`by_initials`/`type_words`）O(log N) 零拷贝 4 级排序与 Android `res/` 查找 |
-| `word_files` | 跨语言引用缩窄 | 基于全语言 Trigram 索引与内置新鲜度核对，为 `code-nav.ts#findReferences` 提供全语言候选文件收窄 |
+| `word_files` | 跨语言引用查找 | 核对 Trigram 索引的新鲜度后返回候选文件。带 `references` 时按语言和路径距离扫描候选，返回位置与完整性。Node 先读当前文件，再校验命中路径 |
 | `ensure_index` / `index_status` / `rebuild_index` | 索引构建与查询 | 支持 `trigram` 与 `symbols` 开关；Git 仓库按 `git-<sha256(common_dir)[0..16]>/` 共享 Base（`base.tidx`、`symbols.sidx`），非 Git 或独立覆盖工作树落盘于 `wt-<sha256(canonical_root)[0..16]>/`，linked worktree 零额外写盘叠加 `DeltaOverlay` |
 | `notify_dirty` | 外部写入即时通知 | 由 `FileWrites.noteWrite` 触发，立即更新路径表、Trigram Delta 与 Symbol Overlay 并向订阅方推送 `workspace_changed` |
 | `subscribe_changes` / `unsubscribe_changes` | 统一工作区变更流 | 经有界通道（512 帧）推送 `KIND_EVT_JSON` `workspace_changed`（单帧至多 256 路径 + `truncated` 标记），供 `GitService` 替代 Linux 短周期轮询，慢消费者自动丢弃防阻塞 |

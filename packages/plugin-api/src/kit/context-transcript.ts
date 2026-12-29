@@ -21,6 +21,17 @@ const URL_PREFIX = /^"data:/i;
 // Even when every character is a JSON Unicode escape, a field larger than this has no projection.
 const MAX_KEY_BYTES = SERVER_BUDGET.transcriptIdChars * 6 + 2;
 
+// A complete, unescaped ASCII string is already decoded. Limit this probe to short tokens.
+function simpleStringEnd(chunk: string, start: number): number {
+  const limit = Math.min(chunk.length, start + MAX_KEY_BYTES - 1);
+  for (let i = start; i < limit; i++) {
+    const byte = chunk.charCodeAt(i);
+    if (byte === 34) return i;
+    if (byte === 92 || byte < 32 || byte > 127) break;
+  }
+  return -1;
+}
+
 /** Retain the selected JSON shape while scanning past unselected values in the original bytes. */
 class ProjectedLine {
   private root?: Row;
@@ -108,22 +119,39 @@ class ProjectedLine {
     frame.state = 'separator';
   }
 
-  private startValue(byte: string, projection?: Projection): void {
+  private startValue(chunk: string, index: number, projection?: Projection): number {
+    const byte = chunk[index - 1]!;
     const fields = typeof projection === 'object' ? projection : undefined;
     if (byte === '[' || byte === '{') {
       const selected = byte === '[' ? fields?.['*'] : fields;
       const value = byte === '[' ? [] : {};
       this.store(value, selected !== undefined);
-      if (!selected) { this.ignoredDepth = 1; return; }
+      if (!selected) { this.ignoredDepth = 1; return index; }
       this.charge(24);
       if (Array.isArray(value)) this.frames.push({ value, field: selected, state: 'value-or-end' });
       else this.frames.push({ value, fields: fields ?? EMPTY, state: 'key-or-end' });
-      return;
+      return index;
     }
     const scalar = fields ? fields[''] : projection;
+    // Complete scalars need no token or parts array. Parse from the source to preserve number
+    // syntax and avoid retaining an entire input chunk through a slice of a projected string.
+    if (scalar === true) {
+      BARE_END.lastIndex = index;
+      const end = byte === '"' ? simpleStringEnd(chunk, index) + 1 : BARE_END.exec(chunk)?.index;
+      if (end && this.size + end - index + 1 <= this.maxBytes) {
+        const bytes = end - index + 1;
+        this.charge(bytes);
+        let value: unknown;
+        try { value = JSON.parse(chunk.slice(index - 1, end)); }
+        catch { this.invalid = true; return end; }
+        this.store(value, true);
+        return end;
+      }
+    }
     const token: Token = { kind: byte === '"' ? 'string' : 'bare', field: scalar, escaped: false, parts: [] };
     this.token = token;
     this.append(token, byte);
+    return index;
   }
 
   push(chunk: string): void {
@@ -183,16 +211,24 @@ class ProjectedLine {
       if ('fields' in frame) {
         if (frame.state === 'key-or-end' && byte === '}') this.frames.pop();
         else if ((frame.state === 'key-or-end' || frame.state === 'key') && byte === '"') {
+          const end = simpleStringEnd(chunk, index);
+          if (end >= 0) {
+            const key = chunk.slice(index, end);
+            frame.key = Object.hasOwn(frame.fields, key) ? key : undefined;
+            frame.state = 'colon';
+            index = end + 1;
+            continue;
+          }
           const token: Token = { kind: 'key', parts: [], escaped: false };
           this.token = token;
           this.append(token, byte);
         } else if (frame.state === 'colon' && byte === ':') frame.state = 'value';
         else if (frame.state === 'value') {
           const key = frame.key;
-          this.startValue(byte, key !== undefined ? frame.fields[key] : undefined);
+          index = this.startValue(chunk, index, key !== undefined ? frame.fields[key] : undefined);
         } else this.invalid = true;
       } else if (frame.state === 'value-or-end' && byte === ']') this.frames.pop();
-      else this.startValue(byte, frame.field);
+      else index = this.startValue(chunk, index, frame.field);
     }
   }
 

@@ -1783,6 +1783,7 @@ fn dispatch_request(
         }
 
         "word_files" => {
+            let started = Instant::now();
             let root = match s(req, &["root"]) {
                 Some(r) => r,
                 None => return err("INVALID_REQUEST", "missing root"),
@@ -1822,6 +1823,14 @@ fn dispatch_request(
                     return json!({ "ok": true, "ready": false });
                 }
                 files.push(norm.to_string());
+            }
+            if let Some(options) = req.get("references") {
+                let scan: crate::references::ReferenceScan =
+                    match serde_json::from_value(options.clone()) {
+                        Ok(scan) => scan,
+                        Err(_) => return err("INVALID_REQUEST", "invalid reference scan"),
+                    };
+                return scan.run(&ws.root, files, &word, started, cancel_token);
             }
             json!({ "ok": true, "ready": true, "files": files })
         }
