@@ -44,7 +44,7 @@ export interface TranscriptLine {
   terminated: boolean;
 }
 
-const READ_CHUNK = 64 * 1024;
+const READ_CHUNK = SERVER_BUDGET.transcriptChunkBytes;
 const PREFIX_BYTES = 4 * 1024;
 
 function changed(): AppError {

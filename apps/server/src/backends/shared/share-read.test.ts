@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SERVER_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
+import { projectTranscript as sdkProject } from '@riffet/plugin-api/kit';
+import { setTranscriptProjector } from '../../../../../packages/plugin-api/src/kit/context-transcript.js';
+import { nativeProjectJsonLines } from '../../process/index.js';
 import * as claudeFiles from '../claude/transcript-files.js';
 import { readClaudeShare } from '../claude/share-read.js';
 import { ClaudeSubagentDiscovery } from '../claude/subagents.js';
@@ -14,6 +17,44 @@ const directories: string[] = [];
 afterEach(async () => { vi.restoreAllMocks(); for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true }); });
 
 describe('bounded static history', () => {
+  it('agrees with the standalone SDK across batched, split, omitted and oversized records', async () => {
+    const schema = { body: true, image: 'url', list: { '*': { text: true } } } as const;
+    const lines = [
+      '{"body":"第一行"}',
+      '{"body":1.00e2,"body":-0}',
+      '{"list":[{"text":"\\u2605"}],"ignored":{"body":false}}',
+      '{"image":"https://example.com/","image":"DATA:omitted"}',
+      '{"body":false}',
+      '{"body":{"ignored":true}}',
+      '{broken',
+      JSON.stringify({ body: 'x'.repeat(150) }),
+      '{"body":"last"}',
+    ];
+    const chunks = async function* () {
+      yield Buffer.from('{"body":"before');
+      yield Buffer.from('"}\n' + lines.join('\r\n') + '\n{"body":"after');
+      yield Buffer.from('"}');
+    };
+    const options = { maxRowBytes: 100, includeUnterminated: true };
+    const collect = async (project: typeof sdkProject) => {
+      const results = [];
+      for await (const result of project(chunks(), schema, options)) results.push(result);
+      return results;
+    };
+    const native = nativeProjectJsonLines && vi.fn(nativeProjectJsonLines);
+    try {
+      setTranscriptProjector(native);
+      const server = await collect(projectTranscript);
+      expect(await collect(sdkProject)).toEqual(server);
+      if (native) {
+        expect(native).toHaveBeenCalledTimes(2);
+        expect(JSON.parse(native.mock.results[0]!.value)[0]).toEqual([{ body: '第一行' }, 18]);
+      }
+      setTranscriptProjector(undefined);
+      expect(await collect(sdkProject)).toEqual(server);
+    } finally { setTranscriptProjector(nativeProjectJsonLines); }
+  });
+
   it('projects the same saved fields when chunks split UTF-8, escapes, and ignored containers', async () => {
     const source = { unread: [{ message: 'ignored \\" } ]' }], body: '转写 📷\n "结束"', image: 'data:image/png;base64,large' };
     const bytes = Buffer.from(JSON.stringify(source) + '\n');

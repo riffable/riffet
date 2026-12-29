@@ -14,6 +14,7 @@ pub mod scope;
 pub mod search;
 pub mod server;
 pub mod symbols;
+pub mod sync;
 pub mod trigram;
 pub mod watcher;
 

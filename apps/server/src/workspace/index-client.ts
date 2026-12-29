@@ -8,7 +8,7 @@ import type { CodeLocation, CodeIndexStatus, CodeModule, CodeOutline, CodeSymbol
 import { CHANGES_BUDGET, CODE_INDEX_BUDGET, WORKSPACE_INDEX_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { supportedChangesFormat } from '../changes/client.js';
 import { AppError } from '../errors.js';
-import type { IndexedReferences, ReferenceScan } from './code-nav.js';
+import type { DefinitionLines, DefinitionScan, IndexedReferences, ReferenceScan } from './code-nav.js';
 import type { SearchOptions } from './search-options.js';
 import type { Declaration } from './symbols/store.js';
 
@@ -666,6 +666,14 @@ export class IndexDaemonClient {
     const items = Array.isArray(res.items) ? (res.items as CodeSymbol[]) : [];
     const index = normalizeCodeIndexStatus(res.index);
     return { items, index };
+  }
+
+  async definitionLines(root: string, scan: DefinitionScan): Promise<DefinitionLines | undefined> {
+    const { signal, ...options } = scan;
+    const res = await this.rpc({ op: 'definition_lines', root, ...options, limit: CODE_INDEX_BUDGET.candidateRows }, {
+      signal, timeoutMs: WORKSPACE_INDEX_BUDGET.searchTimeoutMs,
+    });
+    return Array.isArray(res.lines) && res.lines.length === scan.files.length ? res.lines as DefinitionLines : undefined;
   }
 
   async declarations(root: string, name: string, limit = CODE_INDEX_BUDGET.definitionRows): Promise<{ ready: boolean; items: Declaration[] }> {

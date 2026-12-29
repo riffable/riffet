@@ -21,6 +21,7 @@ extern void riffet_prose_stream_free(uint64_t handle);
 extern RiffetProseBuf riffet_prose_highlight(const uint8_t *lang_ptr, size_t lang_len, const uint8_t *code_ptr, size_t code_len);
 extern RiffetProseBuf riffet_prose_math_layout(const uint8_t *tex_ptr, size_t tex_len, uint32_t display_mode);
 extern RiffetProseBuf riffet_prose_visible_text(const uint8_t *ptr, size_t len);
+extern RiffetProseBuf riffet_prose_preview(const uint8_t *ptr, size_t len, const uint8_t *request, size_t request_len);
 extern RiffetProseBuf riffet_prose_excerpt(const uint8_t *ptr, size_t len, uint32_t max_visible, uint32_t max_raw);
 extern RiffetProseBuf riffet_prose_slice_selection(const uint8_t *ptr, size_t len, uint32_t vis_start, uint32_t vis_end);
 
@@ -138,6 +139,24 @@ static napi_value js_math_layout(napi_env env, napi_callback_info info) {
     RiffetProseBuf res = riffet_prose_math_layout((const uint8_t *)tex, t_len, display ? 1 : 0);
     free(tex);
     return to_node_buffer(env, res);
+}
+
+static napi_value js_preview(napi_env env, napi_callback_info info) {
+    size_t argc = 2, len = 0, request_len = 0;
+    napi_value args[2];
+    void *data = NULL;
+    bool is_buffer = false;
+    if (napi_get_cb_info(env, info, &argc, args, NULL, NULL) != napi_ok || argc < 2 ||
+        napi_is_buffer(env, args[0], &is_buffer) != napi_ok || !is_buffer ||
+        napi_get_buffer_info(env, args[0], &data, &len) != napi_ok) {
+        napi_throw_type_error(env, "ERR_INVALID_ARG_TYPE", "Expected preview buffer and request");
+        return NULL;
+    }
+    char *request = read_utf8(env, args[1], &request_len);
+    if (!request) return NULL;
+    RiffetProseBuf res = riffet_prose_preview(data, len, (const uint8_t *)request, request_len);
+    free(request);
+    return to_node_string(env, res);
 }
 
 static napi_value js_visible_text(napi_env env, napi_callback_info info) {
@@ -308,6 +327,7 @@ NAPI_MODULE_INIT() {
     export_fn(env, exports, "highlight", js_highlight);
     export_fn(env, exports, "mathLayout", js_math_layout);
     export_fn(env, exports, "visibleText", js_visible_text);
+    export_fn(env, exports, "preview", js_preview);
     export_fn(env, exports, "excerpt", js_excerpt);
     export_fn(env, exports, "sliceSelection", js_slice_selection);
     export_fn(env, exports, "streamNew", js_stream_new);

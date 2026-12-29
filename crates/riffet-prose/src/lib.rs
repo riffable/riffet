@@ -11,6 +11,8 @@ pub mod jni;
 pub mod math_layout;
 pub mod parser;
 pub mod preprocess;
+#[cfg(feature = "node-preview")]
+mod preview;
 pub mod stream;
 pub mod wire;
 
@@ -113,6 +115,30 @@ pub unsafe extern "C" fn riffet_prose_free_buf(ptr: *mut u8, len: usize, cap: us
 }
 
 // ── Native C-ABI (Node-API / Swift XCFramework) ───────────────────────────────
+
+/// # Safety
+/// Both inputs must remain readable for their respective byte lengths during this call.
+#[cfg(feature = "node-preview")]
+#[no_mangle]
+pub unsafe extern "C" fn riffet_prose_preview(
+    ptr: *const u8,
+    len: usize,
+    request_ptr: *const u8,
+    request_len: usize,
+) -> RiffetProseBuf {
+    catch_unwind(|| {
+        let data = if len == 0 {
+            &[]
+        } else {
+            slice::from_raw_parts(ptr, len)
+        };
+        let request = slice_str(request_ptr, request_len);
+        preview::project(data, &request).map(RiffetProseBuf::from_vec)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_else(RiffetProseBuf::empty)
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn riffet_prose_parse(

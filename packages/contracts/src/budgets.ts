@@ -536,6 +536,8 @@ export const SERVER_BUDGET = {
   backgroundReadBytes: 32 * MIB,
   /** Retained native history records in one complete read or in each shared parsed-history cache. */
   parsedTranscriptBytes: 64 * MIB,
+  /** Input block shared by the streaming reader and native JSONL projection. */
+  transcriptChunkBytes: 64 * KIB,
   /** Largest native record decoded as a single JSON value. Larger records need a field projection. */
   transcriptLineBytes: 32 * MIB,
   /** Time available for a complete on-demand native history read (ms). */

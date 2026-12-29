@@ -183,7 +183,7 @@ impl ScanRoot {
     }
 
     #[cfg(unix)]
-    fn open_relative(&self, norm: &str) -> io::Result<fs::File> {
+    pub(crate) fn open_relative(&self, norm: &str) -> io::Result<fs::File> {
         use std::ffi::CString;
         use std::os::fd::{AsRawFd, FromRawFd};
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;

@@ -1,6 +1,7 @@
 //! Durable workspace revisions and bounded comparisons for the Changes host.
 
 mod capture;
+pub mod command;
 mod diff;
 mod recovery;
 mod scope;

@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, closeSync, copyFileSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, writeFileSync } from 'node:fs';
-import { lstat, readdir, readFile, realpath, rm } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { canonicalPathSync } from '@riffet/plugin-api/kit';
 import { OUTPUT_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import type { FileChangeStatus, FileSnapshotRecord } from '../../../../../packages/contracts/src/sync.js';
+import { changesExecutable } from '../../changes/client.js';
+import { runChangesCommand } from '../../changes/command.js';
 import { readGitBlobs } from '../../changes/git-blobs.js';
 import { exec, ExecError, type ExecOptions } from '../../exec.js';
 import { isBinaryBuffer, sessionFileSnapshots, type SessionFileSnapshots } from './file-snapshots.js';
@@ -29,7 +31,8 @@ import { splitUnifiedDiff, type DiffHunk } from './unified-diff.js';
  * counted twice, a short command does not take what a longer one beside it wrote, and a write no
  * command can be told apart for is reported nowhere rather than somewhere wrong.
  *
- * Snapshots live in a shadow repository per working tree under the server's state directory: its own
+ * Changes keeps only dirty bytes in a private folder shared by overlapping windows.
+ * The compatibility path uses a shadow repository under the server's state directory: its own
  * index and objects, the project's objects borrowed read-only through `objects/info/alternates`, and
  * the project's index copied once so the first snapshot hashes only what is uncommitted. The project's
  * `.git` is never written. Snapshots are trees, never commits or refs, and are pruned when no window
@@ -88,6 +91,7 @@ export type ObservedDiff = {
 interface Repo {
   root: string;
   dir: string;
+  index: string;
   /** The newest snapshot's number; snapshot `n` and `n + 1` bound interval `n`. */
   seq: number;
   /** Snapshots an open window may still diff from. */
@@ -99,6 +103,8 @@ interface Repo {
   open: Map<string, Window>;
   tail: Promise<unknown>;
   ready?: Promise<boolean>;
+  /** Only the serial queue may create or remove the current group's scratch space. */
+  scratch?: string;
   sincePrune: number;
   /** Tree matching the last successfully written shadow index. */
   indexTree?: { stamp: string; tree: string };
@@ -268,7 +274,8 @@ export class WorkspaceObserver {
   private activeEditSeq = 0;
   private snapshotStore?: SessionFileSnapshots;
 
-  constructor(private readonly dir: string) {}
+  private nativeReady?: Promise<boolean>;
+  constructor(private readonly dir: string, private readonly changesBin: string | null = changesExecutable() ?? null) {}
 
   /** Connects the per-session snapshot ledger so shell-observed changes also persist exact snapshots. */
   attachSnapshots(store: SessionFileSnapshots): void {
@@ -303,7 +310,10 @@ export class WorkspaceObserver {
         // Resolved before the snapshot, so the `gaveUp` check below stays the last thing awaited before the window opens.
         const shown = await spelled(cwd, repo.root);
         const tree = await this.snapshot(repo);
-        if (!tree || gaveUp) return undefined;
+        if (!tree || gaveUp) {
+          await this.releaseScratch(repo);
+          return undefined;
+        }
         const taken: Window = {
           key, repo, seq: repo.seq, shown, cwd,
           ...(command !== undefined ? { command } : {}),
@@ -502,6 +512,7 @@ export class WorkspaceObserver {
     liveSessionIds: ReadonlySet<string>,
     options: { minAgeMs?: number; nowMs?: number } = {},
   ): Promise<{ prunedChanges: number; prunedRepos: number; prunedShadowRepos: number }> {
+    this.sweep();
     const minAgeMs = options.minAgeMs ?? 24 * 60 * 60_000;
     const cutoff = (options.nowMs ?? Date.now()) - minAgeMs;
     const result = { prunedChanges: 0, prunedRepos: 0, prunedShadowRepos: 0 };
@@ -522,6 +533,16 @@ export class WorkspaceObserver {
       result.prunedChanges += await this.snapshotStore.maintain(liveSessionIds, options);
     }
 
+    // A crash may leave an unpublished group. Do not remove a live group's objects.
+    const scratchDir = join(this.dir, 'commands');
+    for (const name of await readdir(scratchDir).catch(() => [] as string[])) {
+      if (!/^[0-9a-f]{24}-[A-Za-z0-9]{6}$/.test(name)) continue;
+      const folder = join(scratchDir, name);
+      const info = await lstat(folder).catch(() => undefined);
+      if (info?.isDirectory() && info.mtimeMs <= cutoff && ![...this.repos.values()].some(repo => repo.scratch === folder)) {
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
     const reposDir = join(this.dir, 'repos');
     for (const name of await readdir(reposDir).catch(() => [] as string[])) {
       if (!/^[0-9a-f]{24}$/.test(name)) continue;
@@ -584,7 +605,18 @@ export class WorkspaceObserver {
     const oldest = Math.min(repo.seq, ...[...repo.open.values()].map(open => open.seq));
     for (const seq of repo.trees.keys()) if (seq < oldest) { repo.trees.delete(seq); repo.takenAt.delete(seq); }
     for (const interval of repo.settled) if (interval < oldest) repo.settled.delete(interval);
+    if (!repo.open.size && repo.scratch) void this.queue(repo, () => this.releaseScratch(repo));
     if (!repo.open.size && repo.sincePrune >= PRUNE_EVERY) void this.queue(repo, () => this.prune(repo));
+  }
+
+  private async releaseScratch(repo: Repo): Promise<void> {
+    if (repo.open.size || !repo.scratch) return;
+    const folder = repo.scratch;
+    repo.scratch = undefined;
+    repo.trees.clear();
+    repo.takenAt.clear();
+    repo.settled.clear();
+    await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
 
   /** Windows whose command never reported back stop holding snapshots. */
@@ -627,10 +659,15 @@ export class WorkspaceObserver {
     let repo = this.repos.get(found.root);
     if (!repo) {
       repo = {
-        root: found.root, dir: join(this.dir, 'repos', hash(found.root)), seq: 0, trees: new Map(), takenAt: new Map(), settled: new Set(), open: new Map(),
+        root: found.root, index: found.index, dir: join(this.dir, 'repos', hash(found.root)), seq: 0, trees: new Map(), takenAt: new Map(), settled: new Set(), open: new Map(),
         tail: Promise.resolve(), sincePrune: 0, timeouts: 0, pausedUntil: 0, reseeded: false,
       };
       this.repos.set(found.root, repo);
+    }
+    if (this.changesBin) {
+      this.nativeReady ??= exec(this.changesBin, ['version'], { timeout: SNAPSHOT_MS })
+        .then(({ stdout }) => JSON.parse(stdout).commandSnapshots === 1).catch(() => false);
+      if (await this.nativeReady) return repo;
     }
     const current = repo;
     current.ready ??= this.queue(current, () => this.prepare(current, found.common, found.index)).then(ok => {
@@ -672,6 +709,30 @@ export class WorkspaceObserver {
 
   /** The working tree as a tree object, kept as the next snapshot; undefined when it could not be taken in time. */
   private async snapshot(repo: Repo, timeout = SNAPSHOT_MS): Promise<string | undefined> {
+    if (this.changesBin && !repo.ready) {
+      const startedAt = Date.now();
+      try {
+        const first = !repo.scratch;
+        if (!repo.scratch) {
+          const parent = join(this.dir, 'commands');
+          await mkdir(parent, { recursive: true, mode: 0o700 });
+          repo.scratch = await mkdtemp(join(parent, hash(repo.root) + '-'));
+        }
+        const { tree } = await runChangesCommand<{ tree: string }>(this.changesBin, 'command-snapshot',
+          { root: repo.root, folder: repo.scratch, state: dirname(this.dir), index: first ? repo.index : undefined }, timeout, gitEnv({}));
+        if (!/^[a-f0-9]{64}$/.test(tree)) return undefined;
+        repo.trees.set(++repo.seq, tree);
+        repo.takenAt.set(repo.seq, startedAt);
+        repo.timeouts = 0;
+        return tree;
+      } catch (error) {
+        if (error instanceof ExecError && error.killed && ++repo.timeouts >= MAX_TIMEOUTS) {
+          repo.pausedUntil = Date.now() + PAUSE_MS;
+          repo.timeouts = 0;
+        }
+        return undefined;
+      }
+    }
     // Only this queue writes the shadow index; a lock is what a killed snapshot left.
     rmSync(join(repo.dir, 'index.lock'), { force: true });
     const startedAt = Date.now();
@@ -715,6 +776,19 @@ export class WorkspaceObserver {
   }
 
   private async readGitBlobs(repo: Repo, oids: string[], deadline: number): Promise<Map<string, Buffer>> {
+    const folder = repo.scratch;
+    if (folder) {
+      const blobs = new Map<string, Buffer>();
+      for (const oid of new Set(oids)) {
+        if (Date.now() >= deadline || !/^[a-f0-9]{64}$/.test(oid)) continue;
+        const file = join(folder, oid);
+        const info = await lstat(file).catch(() => undefined);
+        if (!info?.isFile() || info.size > OUTPUT_BUDGET.snapshotMaxFileBytes) continue;
+        const data = await readFile(file).catch(() => undefined);
+        if (data && data.length <= OUTPUT_BUDGET.snapshotMaxFileBytes && createHash('sha256').update(data).digest('hex') === oid) blobs.set(oid, data);
+      }
+      return blobs;
+    }
     return readGitBlobs(oids, {
       fileBytes: OUTPUT_BUDGET.snapshotMaxFileBytes,
       batchBytes: SERVER_BUDGET.observedPatchBufferBytes,
@@ -768,6 +842,13 @@ export class WorkspaceObserver {
 
   private async diff(repo: Repo, base: string, after: string): Promise<Changed[] | undefined> {
     try {
+      if (this.changesBin && repo.scratch) {
+        const { changes } = await runChangesCommand<{ changes: Changed[] }>(this.changesBin, 'command-diff', {
+          root: repo.root, folder: repo.scratch, before: base, after, maxChanges: MAX_FILES, filePatchBytes: MAX_FILE_PATCH,
+          patchBytes: MAX_PATCH, blobBytes: OUTPUT_BUDGET.snapshotMaxFileBytes,
+        }, SNAPSHOT_MS, gitEnv({}));
+        return changes;
+      }
       const [rawOut, numstatOut] = await Promise.all([
         this.git(repo, ['diff-tree', '-r', '-z', '--raw', '--no-renames', base, after]),
         this.git(repo, ['diff-tree', '-r', '-z', '--numstat', '--no-renames', base, after]),

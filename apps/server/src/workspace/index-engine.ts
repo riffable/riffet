@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { CodeIndexStatus, CodeModule, CodeOutline, CodeSymbolResults, SearchResults } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { ServerResourcePolicy } from '../memory/resource-policy.js';
-import type { IndexedReferences, NavSymbolLookup, ReferenceScan } from './code-nav.js';
+import type { DefinitionLines, DefinitionScan, IndexedReferences, NavSymbolLookup, ReferenceScan } from './code-nav.js';
 import { indexExecutable, preferredIndexBackend } from './index-bin.js';
 import { IndexDaemonClient, type NativeIndexStatus, type RankedPathItem, type WorkspaceChangeEvent } from './index-client.js';
 import type { SearchOptions } from './search-options.js';
@@ -292,6 +292,14 @@ export class WorkspaceIndexEngine {
       },
       supportsFamily(family: string): boolean {
         return engine.active ? NATIVE_SYMBOL_FAMILIES.has(family) : family === 'jvm';
+      },
+      async definitionLines(root: string, scan: DefinitionScan): Promise<DefinitionLines | undefined> {
+        if (!engine.active || !engine.client || scan.signal?.aborted) return undefined;
+        try { return await engine.client.definitionLines(root, scan); }
+        catch (error) {
+          if (scan.signal?.aborted || (error instanceof AppError && error.code === 'UNKNOWN_OP')) return undefined;
+          return engine.handleFailure(error);
+        }
       },
       async declarations(root: string, name: string, family?: string): Promise<Declaration[] | undefined> {
         const native = await engine.declarations(root, name);

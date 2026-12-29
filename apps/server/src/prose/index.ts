@@ -37,6 +37,7 @@ interface NativeProseBinding {
   mathLayout?: (tex: string, display?: boolean) => NativeBytesResult;
   layoutMath?: (tex: string, display?: boolean) => NativeBytesResult;
   visibleText?: (markdown: string) => NativeTextResult;
+  preview?: (data: Buffer, request: string) => NativeTextResult;
   extractVisibleText?: (markdown: string) => NativeTextResult;
   excerpt?: (markdown: string, maxVisibleChars?: number, maxRawChars?: number) => NativeTextResult | ExcerptResult;
   makeExcerpt?: (markdown: string, maxVisibleChars?: number, maxRawChars?: number) => NativeTextResult | ExcerptResult;
@@ -188,6 +189,29 @@ function parseJsonOrObject<T extends object>(value: NativeTextResult | T): T | u
 
 function withinInputBudget(text: string): boolean {
   return Buffer.byteLength(text, 'utf8') <= PROSE_BUDGET.maxInputBytes;
+}
+
+/** Only used by the isolated preview worker, with its own input and output budgets. */
+export function previewNative<T extends object>(data: string | Uint8Array, request:
+  | { kind: 'table'; separator: string; rows: number; columns: number; cell: number; characters: number }
+  | { kind: 'tar'; entries: number }
+  | { kind: 'json' | 'jsonl'; items: number },
+): T | undefined {
+  if (!binding?.preview) return undefined;
+  try {
+    const bytes = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+    return parseJsonOrObject<T>(binding.preview(bytes, JSON.stringify(request)));
+  } catch { return undefined; }
+}
+
+/** Select the portion that could fit before V8 allocates every row. The prefix remains JSON
+ * source, preserving JS number conversion, property order and per-line parse diagnostics. */
+export function jsonPrefixNative(text: string, kind: 'json' | 'jsonl', items: number): { text: string; totalLines?: number } | undefined {
+  if (!binding?.preview) return undefined;
+  const bytes = Buffer.from(text);
+  const result = previewNative<{ end: number; totalLines?: number }>(bytes, { kind, items });
+  if (!result || !Number.isSafeInteger(result.end) || result.end <= 0 || result.end >= bytes.length) return undefined;
+  return { text: bytes.toString('utf8', 0, result.end) + (kind === 'json' ? ']' : ''), totalLines: result.totalLines };
 }
 
 /** Parses Markdown into a canonical `ProseDocument` using the native `riffet-prose` N-API addon. */

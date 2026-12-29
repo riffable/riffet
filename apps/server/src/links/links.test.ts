@@ -709,6 +709,11 @@ describe('server links', () => {
     const grepText = String(grepped.structuredContent?.content);
     expect(grepText).toContain('ERROR: Build failed at SwiftFile.swift:42\nTAIL_MARKER\n');
     expect(grepText).not.toContain('\x1b[31m');
+    // Lookbehind needs ECMAScript matching. Context, line endings and ANSI stripping must agree.
+    const lookbehind = await mcpA('remote_read', {
+      server: 'mac-mini', jobId: bigJobId, mode: 'grep', pattern: '(?<=at )SwiftFile\\.swift:\\d+', contextLines: 1,
+    });
+    expect(lookbehind.structuredContent).toEqual(grepped.structuredContent);
 
     const paged = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'offset', offset: 0, limitBytes: 64 });
     expect(paged.isError).not.toBe(true);

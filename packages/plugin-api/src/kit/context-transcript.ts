@@ -243,9 +243,37 @@ class ProjectedLine {
 export type ProjectedRow = { row: Row; line: number; bytes: number; overflow?: never }
   | { row?: never; line: number; start: number; end: number; bytes: number; overflow: true };
 
+// Internal to the server's reader. A null slot leaves that exact record to ProjectedLine.
+export type ProjectJsonLines = (chunk: Buffer, schema: Buffer, maxBytes: number, maxEntries: number, maxKeyBytes: number) => string | undefined;
+let nativeProject: ProjectJsonLines | undefined;
+
+/** Only a server loading the native module installs this. An isolated SDK remains self-contained. */
+export function setTranscriptProjector(project?: ProjectJsonLines): void {
+  nativeProject = project;
+}
+
+type ProjectedBatch = Array<[Row, number] | null>;
+// Below eight complete records per file chunk the extra encoding costs more than streaming.
+const MIN_BATCH_ROWS = 8;
+
+function batchRows(project: ProjectJsonLines, chunk: Buffer, config: Buffer, maxBytes: number): ProjectedBatch | undefined {
+  let end = -1;
+  for (let i = 0; i < MIN_BATCH_ROWS; i++) {
+    end = chunk.indexOf(10, end + 1);
+    if (end < 0) return undefined;
+  }
+  try {
+    const result = project(chunk, config, maxBytes, SERVER_BUDGET.transcriptIndexEntries, MAX_KEY_BYTES);
+    return result ? JSON.parse(result) as ProjectedBatch : undefined;
+  } catch { return undefined; }
+}
+
 /** Retained fields alone occupy the row buffer. Chunk boundaries can fall inside UTF-8 or JSON escapes. */
 export async function* projectTranscript(chunks: AsyncIterable<Buffer>, schema: LineProjection, options: { includeUnterminated?: boolean; maxRowBytes?: number } = {}): AsyncGenerator<ProjectedRow> {
+  const batch = nativeProject;
   const maxBytes = options.maxRowBytes ?? SESSION_REFERENCE_BUDGET.snapshotBytes;
+  const config = batch && typeof schema !== 'function' && Number.isSafeInteger(maxBytes) && maxBytes >= 0 && maxBytes <= 0xffff_ffff
+    ? Buffer.from(JSON.stringify(schema)) : undefined;
   const projectLine = (line: number) => {
     const fields = typeof schema === 'function' ? schema(line) : schema;
     return fields && new ProjectedLine(fields, maxBytes);
@@ -253,11 +281,18 @@ export async function* projectTranscript(chunks: AsyncIterable<Buffer>, schema: 
   let line = 0, offset = 0, lineStart = 0, projected = projectLine(0);
   for await (const buffer of chunks) {
     const chunk = buffer.toString('latin1');
-    let start = 0, end: number;
+    // The leading partial line and the trailing unterminated one stay on the same streaming parser.
+    const first = lineStart < offset ? chunk.indexOf('\n') + 1 : 0;
+    const last = config ? chunk.lastIndexOf('\n') : -1;
+    const rows = batch && config && last >= first && buffer.length <= SERVER_BUDGET.transcriptChunkBytes
+      && buffer.buffer instanceof ArrayBuffer
+      ? batchRows(batch, buffer.subarray(first, last + 1), config, maxBytes) : undefined;
+    let start = 0, end: number, slot = 0;
     while ((end = chunk.indexOf('\n', start)) >= 0) {
-      projected?.push(chunk.slice(start, end));
+      const selected = start >= first ? rows?.[slot++] : undefined;
       const lineEnd = offset + end + 1;
-      const result = projected?.end(line, lineStart, lineEnd);
+      if (!selected) projected?.push(chunk.slice(start, end));
+      const result = selected ? { row: selected[0], bytes: selected[1], line } : projected?.end(line, lineStart, lineEnd);
       lineStart = lineEnd;
       projected = projectLine(++line);
       if (result) yield result;

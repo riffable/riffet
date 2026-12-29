@@ -12,11 +12,14 @@ const BUILD_HASH: &str = match option_env!("RIFFET_CHANGES_HASH") {
     None => "development",
 };
 fn version() -> Value {
-    json!({"ok":true,"service":"riffet-changes","version":env!("CARGO_PKG_VERSION"),"protocolVersion":protocol::PROTOCOL_VERSION,"buildHash":BUILD_HASH,"formatVersion":riffet_changes::FORMAT_VERSION})
+    json!({"ok":true,"service":"riffet-changes","commandSnapshots":1,"version":env!("CARGO_PKG_VERSION"),"protocolVersion":protocol::PROTOCOL_VERSION,"buildHash":BUILD_HASH,"formatVersion":riffet_changes::FORMAT_VERSION})
 }
 fn main() -> io::Result<()> {
     let args: Vec<_> = env::args().collect();
     match args.get(1).map(String::as_str) {
+        Some(op @ ("command-snapshot" | "command-diff" | "checkpoint-files")) => {
+            riffet_changes::command::run(op)
+        }
         Some("version") => {
             println!("{}", version());
             Ok(())

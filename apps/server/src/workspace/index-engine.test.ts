@@ -712,6 +712,22 @@ describeNative('riffet-index native daemon parity, security and trigram index', 
         expect((await nativeWs.search(root, { q: 'SECRET_ENV_TOKEN' })).hits).toEqual([]);
         expect((await nativeWs.search(root, { q: 'SECRET_PEM_TOKEN' })).hits).toEqual([]);
 
+        // Direct candidate reads are scoped and do not require an index. Keep numeric line
+        // positions when a file mixes exact indexed lines with unindexed neighbours.
+        expect(await client.definitionLines(root, {
+          files: [
+            { path: 'app/feed/FeedFragment.kt', lines: [1, 3] },
+            { path: 'app/feed/Base.java' },
+            { path: 'app/feed/escape.txt' },
+            { path: '.env', lines: [1] },
+          ],
+          needle: 'RegexAnchor42', maxLineLength: 2000,
+        })).toEqual([
+          [[1, 'package a.feed'], [3, '  val UniqueNeedleToken = 1']],
+          [[2, 'public class Base { String s = "RegexAnchor42"; }']],
+          null, [],
+        ]);
+
         // Build persistent mmap trigram index
         const built = await client.ensureIndex(root, { trigram: true, watch: true });
         expect(built.state).toBe('ready');
@@ -765,7 +781,9 @@ describeNative('riffet-index native daemon parity, security and trigram index', 
       '📍中$bar + $bar',
       ' '.repeat(1996) + '$bar',
       ' '.repeat(1997) + '$bar',
+      'formatSession("near");',
     ].join('\n'));
+    writeFileSync(path.join(root, 'web/Remote.ts'), 'formatSession("indexed");\n');
     writeFileSync(path.join(root, 'tools/foreign.py'), '# $bar\n');
     writeFileSync(path.join(root, 'crates/core/src/engine.rs'), 'pub struct IndexEngine { pub count: usize }\nimpl IndexEngine {\n  pub fn query_symbols(&self) -> usize { self.count }\n}\npub fn boot_engine() {}\n');
     writeFileSync(path.join(root, 'tools/helper.py'), 'class RepoScanner:\n    def scan_all(self):\n        return []\n');
@@ -818,6 +836,13 @@ describeNative('riffet-index native daemon parity, security and trigram index', 
       expect((await ws.symbolSearch(root, 'SessionPanel', { types: true, limit: 10 })).items[0]?.path).toBe('web/src/SessionPanel.ts');
       expect((await ws.symbolSearch(root, 'query_symbols', { types: false, limit: 10 })).items[0]?.path).toBe('crates/core/src/engine.rs');
 
+      const near = { path: 'web/src/Use.tsx', line: 5, word: 'formatSession' };
+      const indexed = { path: 'web/Remote.ts', line: 1, word: 'formatSession' };
+      for (const query of [near, indexed]) {
+        const defs = await ws.definition(root, query);
+        expect(defs.locations).toMatchObject([{ path: 'web/src/SessionPanel.ts', line: 5, text: 'export function formatSession(id: string) { return id; }' }]);
+      }
+
       // Android resources & multi-language references via native word_files
       const resLookup = await client.resources(root, 'string', 'app_name');
       expect(resLookup.ready).toBe(true);
@@ -825,7 +850,7 @@ describeNative('riffet-index native daemon parity, security and trigram index', 
 
       const tsRefs = await ws.references(root, { path: 'web/src/SessionPanel.ts', word: 'formatSession', scope: 'project' });
       expect(tsRefs.complete).toBe(true);
-      expect(tsRefs.locations.map(l => `${l.path}:${l.line}`).sort()).toEqual(['web/src/Caller.ts:1', 'web/src/Caller.ts:3', 'web/src/SessionPanel.ts:5']);
+      expect(tsRefs.locations.map(l => `${l.path}:${l.line}`).sort()).toEqual(['web/Remote.ts:1', 'web/src/Caller.ts:1', 'web/src/Caller.ts:3', 'web/src/SessionPanel.ts:5', 'web/src/Use.tsx:5']);
 
       // The native scan checks the whole line before clipping the snippet. JS positions count UTF-16 units.
       const query = { path: 'web/src/SessionPanel.ts', word: '$bar', scope: 'project' } as const;

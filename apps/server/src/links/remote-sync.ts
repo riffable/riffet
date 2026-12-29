@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { chmod, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, unlink, utimes } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { lstat, mkdir, open, readdir, readFile, readlink, realpath, rename, rm, symlink, unlink } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
+import { finished, pipeline } from 'node:stream/promises';
 import {
   LINK_BUDGET,
   type RemoteSyncApplyResult,
@@ -12,6 +13,7 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import { isWithinPath } from '../../../../packages/plugin-api/src/kit/paths.js';
 import { AppError } from '../errors.js';
+import { nativePack, nativeSync, nativeUnpack } from './remote-sync-native.js';
 import { computeFileSha256, createCompressor, createDecompressor, resolveRemotePath, supportsZstd, type TransferEncoding } from './remote-files.js';
 
 /**
@@ -162,12 +164,19 @@ export async function scanSyncManifest(
   rawRoot: string,
   options: ScanManifestOptions = {},
 ): Promise<{ root: string; entries: RemoteSyncManifestEntry[]; skippedSymlinks: string[] }> {
+  const realRoot = await scanRoot(rawRoot);
+  const exclude = [...(options.includeDefaultExcludes === false ? [] : DEFAULT_SYNC_EXCLUDES), ...(options.exclude ?? [])];
+  const manifest = await nativeSync('scan', realRoot, { exclude, useGitignore: options.useGitignore === true }, options.signal);
+  if (manifest) return { root: realRoot, ...manifest };
+  return scanFiles(realRoot, exclude, options);
+}
+
+async function scanRoot(rawRoot: string): Promise<string> {
   const root = resolveRemotePath(rawRoot);
-  let realRoot: string;
   try {
     const st = await lstat(root);
     if (!st.isDirectory()) throw new AppError('INVALID_PATH', `Not a directory: ${root}`, 400);
-    realRoot = await realpath(root);
+    return await realpath(root);
   } catch (error) {
     if (error instanceof AppError) throw error;
     if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
@@ -175,15 +184,11 @@ export async function scanSyncManifest(
     }
     throw new AppError('INVALID_PATH', `Cannot inspect directory: ${root}`, 400);
   }
+}
 
+async function scanFiles(realRoot: string, exclude: readonly string[], options: ScanManifestOptions) {
   const baseRules: IgnoreRule[] = [];
-  if (options.includeDefaultExcludes !== false) {
-    for (const pat of DEFAULT_SYNC_EXCLUDES) {
-      const rule = compileRule(pat);
-      if (rule) baseRules.push(rule);
-    }
-  }
-  for (const pat of options.exclude ?? []) {
+  for (const pat of exclude) {
     const rule = compileRule(pat);
     if (rule) baseRules.push(rule);
   }
@@ -196,7 +201,8 @@ export async function scanSyncManifest(
     let rules = inheritedRules;
     if (options.useGitignore) {
       try {
-        const text = await readFile(join(absDir, '.gitignore'), 'utf8');
+        const ignoreFile = await realpath(join(absDir, '.gitignore'));
+        const text = isInsideRoot(realRoot, ignoreFile) ? await readFile(ignoreFile, 'utf8') : '';
         const local: IgnoreRule[] = [];
         for (const line of text.split(/\r?\n/)) {
           const compiled = compileRule(line, relDir);
@@ -273,6 +279,8 @@ export async function computeManifestHashes(rootDir: string, paths: readonly str
   const realRoot = await realpath(resolveRemotePath(rootDir));
   const files = paths.map(validateSyncRelPath);
   const out: Record<string, string> = Object.create(null);
+  const hashes = await nativeSync('hash', realRoot, { paths: files });
+  if (hashes) return Object.assign(out, hashes);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(files.length, LINK_BUDGET.syncHashConcurrency) }, async () => {
     while (next < files.length) {
@@ -281,7 +289,7 @@ export async function computeManifestHashes(rootDir: string, paths: readonly str
       if (!isInsideRoot(realRoot, full)) continue;
       try {
         const st = await lstat(full);
-        if (st.isFile()) out[rel] = await computeFileSha256(full);
+        if (st.isFile() && await realpath(full) === full) out[rel] = await computeFileSha256(full);
       } catch { /* missing */ }
     }
   }));
@@ -300,14 +308,9 @@ export async function planRemoteSync(req: RemoteSyncPlanRequest): Promise<Remote
     sourceMap.set(rel, { ...entry, path: rel });
   }
 
-  const resolvedRemote = resolveRemotePath(req.remoteDir);
-  let targetScan: { root: string; entries: RemoteSyncManifestEntry[]; skippedSymlinks: string[] } | undefined;
+  let targetRoot: string;
   try {
-    targetScan = await scanSyncManifest(resolvedRemote, {
-      exclude: req.exclude,
-      useGitignore: false,
-      includeDefaultExcludes: true,
-    });
+    targetRoot = await scanRoot(req.remoteDir);
   } catch (error) {
     if (error instanceof AppError && error.code === 'FILE_NOT_FOUND') {
       return {
@@ -320,6 +323,10 @@ export async function planRemoteSync(req: RemoteSyncPlanRequest): Promise<Remote
     throw error;
   }
 
+  const exclude = [...DEFAULT_SYNC_EXCLUDES, ...(req.exclude ?? [])];
+  const plan = await nativeSync('plan', targetRoot, { entries: [...sourceMap.values()], exclude, delete: req.delete === true });
+  if (plan) return plan;
+  const targetScan = await scanFiles(targetRoot, exclude, {});
   const targetMap = new Map<string, RemoteSyncManifestEntry>();
   for (const entry of targetScan.entries) targetMap.set(entry.path, entry);
 
@@ -493,6 +500,9 @@ export function packSyncArchive(
   const tarStream = new PassThrough();
   const comp = createCompressor(encoding);
   const out = new PassThrough();
+  out.once('close', () => {
+    if (!out.writableFinished) tarStream.destroy(new AppError('ABORTED', 'Sync pack cancelled', 499));
+  });
   let wireBytes = 0;
 
   if (comp) {
@@ -507,6 +517,12 @@ export function packSyncArchive(
     tarStream.on('error', err => out.destroy(err));
   }
 
+  const onAbort = () => {
+    const error = new AppError('ABORTED', 'Sync pack cancelled', 499);
+    tarStream.destroy(error);
+    out.destroy(error);
+  };
+  options?.signal?.addEventListener('abort', onAbort, { once: true });
   const stats = (async () => {
     const realRoot = await realpath(resolveRemotePath(rawRoot));
     let filesPacked = 0;
@@ -516,14 +532,16 @@ export function packSyncArchive(
       throw new AppError('SYNC_TOO_MANY_FILES', `Sync exceeds ${LINK_BUDGET.syncMaxFiles} files`, 413);
     }
 
-    for (const rawPath of paths) {
+    const files = paths.map(validateSyncRelPath);
+    const native = await nativePack(realRoot, files, tarStream, options?.signal);
+    for (const rel of native ? [] : files) {
       if (options?.signal?.aborted) throw new AppError('ABORTED', 'Sync pack cancelled', 499);
-      const rel = validateSyncRelPath(rawPath);
       const abs = resolve(realRoot, rel);
       if (!isInsideRoot(realRoot, abs)) throw new AppError('PATH_ESCAPE', `Path escapes sync root: ${rel}`, 400);
 
       let st;
       try { st = await lstat(abs); } catch { continue; }
+      if (await realpath(dirname(abs)) !== dirname(abs)) throw new AppError('PATH_ESCAPE', 'Invalid sync parent directory', 400);
 
       if (st.isSymbolicLink()) {
         const target = await readlink(abs);
@@ -601,15 +619,11 @@ export function packSyncArchive(
     }
 
     // Two 512-byte zero blocks mark end-of-archive.
-    await writeChunk(tarStream, Buffer.alloc(TAR_BLOCK * 2, 0));
+    if (!native) await writeChunk(tarStream, Buffer.alloc(TAR_BLOCK * 2, 0));
     tarStream.end();
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      if (out.writableEnded) { resolveEnd(); return; }
-      out.once('finish', resolveEnd);
-      out.once('error', rejectEnd);
-    });
-    return { filesPacked, rawBytes, wireBytes };
-  })();
+    await finished(out, { readable: false, cleanup: true });
+    return { ...(native ?? { filesPacked, rawBytes }), wireBytes };
+  })().finally(() => options?.signal?.removeEventListener('abort', onAbort));
 
   stats.catch(err => {
     tarStream.destroy(err);
@@ -669,16 +683,10 @@ export async function applySyncArchive(
   const skippedSymlinks: string[] = [];
 
   const decomp = createDecompressor(options?.encoding ?? (supportsZstd() ? 'zstd' : 'gzip'));
-  let source: Readable;
-  if (decomp) {
-    archiveStream.on('data', (chunk: Buffer) => { wireBytes += chunk.length; });
-    archiveStream.pipe(decomp);
-    archiveStream.on('error', err => decomp.destroy(err));
-    source = decomp;
-  } else {
-    archiveStream.on('data', (chunk: Buffer) => { wireBytes += chunk.length; });
-    source = archiveStream;
-  }
+  const input = decomp ?? new PassThrough();
+  archiveStream.on('data', (chunk: Buffer) => { wireBytes += chunk.length; });
+  // Keep decoder errors until both stages finish. No deletion is allowed on partial input.
+  const decoded = pipeline(archiveStream, input, { signal: options?.signal }).catch((error: unknown) => error);
 
   let pending = Buffer.alloc(0);
   let state: 'header' | 'pax' | 'file' | 'skip' | 'pad' = 'header';
@@ -691,91 +699,95 @@ export async function applySyncArchive(
     destPath: string;
     mode: number;
     mtimeSec: number;
-    out: ReturnType<typeof createWriteStream>;
+    out: Awaited<ReturnType<typeof open>>;
   } | undefined;
 
   const abortCurrentFile = async () => {
     if (!currentFile) return;
     const f = currentFile;
     currentFile = undefined;
-    try { f.out.destroy(); } catch { /* noop */ }
+    await f.out.close().catch(() => undefined);
     await unlink(f.tmpPath).catch(() => undefined);
   };
 
   const finishCurrentFile = async () => {
     if (!currentFile) return;
     const f = currentFile;
-    currentFile = undefined;
-    await new Promise<void>((resolveEnd, rejectEnd) => {
-      f.out.once('finish', resolveEnd);
-      f.out.once('error', rejectEnd);
-      f.out.end();
-    });
-    await chmod(f.tmpPath, f.mode & 0o777);
+    await f.out.chmod(f.mode & 0o777);
     if (f.mtimeSec > 0) {
       const mtime = new Date(f.mtimeSec * 1000);
-      await utimes(f.tmpPath, mtime, mtime).catch(() => undefined);
+      await f.out.utimes(mtime, mtime).catch(() => undefined);
     }
+    await f.out.close();
+    if (options?.signal?.aborted) throw new AppError('ABORTED', 'Sync apply cancelled', 499);
     await rename(f.tmpPath, f.destPath);
+    currentFile = undefined;
     filesTransferred++;
   };
 
-  const writeFileChunk = async (out: ReturnType<typeof createWriteStream>, chunk: Buffer) => {
-    if (!out.write(chunk)) {
-      await new Promise<void>((resolveDrain, rejectDrain) => {
-        const onDrain = () => { out.off('error', onErr); resolveDrain(); };
-        const onErr = (err: Error) => { out.off('drain', onDrain); rejectDrain(err); };
-        out.once('drain', onDrain);
-        out.once('error', onErr);
-      });
-    }
-  };
-
   try {
+    const native = await nativeUnpack(input, options?.signal);
+    const source = native ?? input;
     let doneArchive = false;
     for await (const rawChunk of source) {
       if (options?.signal?.aborted) throw new AppError('ABORTED', 'Sync apply cancelled', 499);
       const buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+      if (doneArchive) continue;
       pending = pending.length ? Buffer.concat([pending, buf]) : buf;
 
       while (!doneArchive) {
         if (state === 'header') {
-          if (pending.length < TAR_BLOCK) break;
-          const header = pending.subarray(0, TAR_BLOCK);
-          pending = pending.subarray(TAR_BLOCK);
+          let typeflag: string, entryPath: string, linkTarget: string;
+          let entrySize: number, entryPad: number, mode: number, mtimeSec: number;
+          if (native) {
+            // One little-endian JSON length and the metadata, then exactly entrySize bytes.
+            if (pending.length < 4) break;
+            const length = pending.readUInt32LE(0);
+            if (!length) { doneArchive = true; break; }
+            if (length > LINK_BUDGET.controlResponseBytes) throw new AppError('INVALID_INPUT', 'Invalid sync header', 400);
+            if (pending.length < 4 + length) break;
+            ({ typeflag, entryPath, linkTarget, entrySize, mode, mtimeSec } = JSON.parse(pending.toString('utf8', 4, 4 + length)));
+            pending = pending.subarray(4 + length);
+            entryPad = 0;
+          } else {
+            if (pending.length < TAR_BLOCK) break;
+            const header = pending.subarray(0, TAR_BLOCK);
+            pending = pending.subarray(TAR_BLOCK);
 
-          // All-zero block signals end of archive.
-          let zero = true;
-          for (let i = 0; i < TAR_BLOCK; i++) {
-            if (header[i] !== 0) { zero = false; break; }
+            // All-zero block signals end of archive.
+            let zero = true;
+            for (let i = 0; i < TAR_BLOCK; i++) {
+              if (header[i] !== 0) { zero = false; break; }
+            }
+            if (zero) { doneArchive = true; break; }
+
+            typeflag = String.fromCharCode(header[156] || 0x30);
+            const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+            const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+            const ustarName = prefix ? `${prefix}/${rawName}` : rawName;
+            const rawLink = header.subarray(157, 257).toString('utf8').replace(/\0.*$/, '');
+            const size = parseOctal(header, 124, 12);
+            mode = parseOctal(header, 100, 8);
+            mtimeSec = parseOctal(header, 136, 12);
+            const pad = (TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK;
+
+            if (typeflag === 'x') {
+              if (size === 0 || size > 64 * 1024) throw new AppError('INVALID_INPUT', 'PAX header too large', 400);
+              paxChunks = [];
+              remaining = size;
+              padAfter = pad;
+              state = 'pax';
+              continue;
+            }
+
+            const pax = nextPax;
+            nextPax = undefined;
+            entryPath = pax?.path ?? ustarName;
+            linkTarget = pax?.linkpath ?? rawLink;
+            entrySize = pax?.size ? Number(pax.size) : size;
+            entryPad = (TAR_BLOCK - (entrySize % TAR_BLOCK)) % TAR_BLOCK;
           }
-          if (zero) { doneArchive = true; break; }
-
-          const typeflag = String.fromCharCode(header[156] || 0x30);
-          const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
-          const prefix = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
-          const ustarName = prefix ? `${prefix}/${rawName}` : rawName;
-          const rawLink = header.subarray(157, 257).toString('utf8').replace(/\0.*$/, '');
-          const size = parseOctal(header, 124, 12);
-          const mode = parseOctal(header, 100, 8) || 0o644;
-          const mtimeSec = parseOctal(header, 136, 12);
-          const pad = (TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK;
-
-          if (typeflag === 'x') {
-            if (size > 64 * 1024) throw new AppError('INVALID_INPUT', 'PAX header too large', 400);
-            paxChunks = [];
-            remaining = size;
-            padAfter = pad;
-            state = 'pax';
-            continue;
-          }
-
-          const pax = nextPax;
-          nextPax = undefined;
-          const entryPath = pax?.path ?? ustarName;
-          const linkTarget = pax?.linkpath ?? rawLink;
-          const entrySize = pax?.size ? Number(pax.size) : size;
-          const entryPad = (TAR_BLOCK - (entrySize % TAR_BLOCK)) % TAR_BLOCK;
+          if (!Number.isSafeInteger(entrySize) || entrySize < 0) throw new AppError('INVALID_INPUT', 'Invalid sync entry size', 400);
 
           if (typeflag === '5') {
             // Directory entry — ignore body (size 0).
@@ -813,7 +825,7 @@ export async function applySyncArchive(
               throw new AppError('SYNC_TOO_LARGE', `Sync archive exceeds ${LINK_BUDGET.syncMaxTransferBytes} bytes`, 413);
             }
             const tmpPath = `${destPath}.riffet-sync-tmp-${randomUUID()}`;
-            const out = createWriteStream(tmpPath, { flags: 'wx', mode: 0o600 });
+            const out = await open(tmpPath, 'wx', 0o600);
             currentFile = { tmpPath, destPath, mode, mtimeSec, out };
             if (entrySize === 0) {
               await finishCurrentFile();
@@ -852,7 +864,7 @@ export async function applySyncArchive(
           const slice = pending.subarray(0, take);
           pending = pending.subarray(take);
           remaining -= take;
-          await writeFileChunk(currentFile!.out, slice);
+          await currentFile!.out.writeFile(slice);
           if (remaining === 0) {
             await finishCurrentFile();
             if (padAfter > 0) { remaining = padAfter; state = 'pad'; }
@@ -883,9 +895,10 @@ export async function applySyncArchive(
       }
     }
 
-    if (currentFile) {
-      throw new AppError('INVALID_INPUT', 'Truncated sync archive', 400);
-    }
+    const decodeError = await decoded;
+    if (decodeError) throw decodeError;
+    if (options?.signal?.aborted) throw new AppError('ABORTED', 'Sync apply cancelled', 499);
+    if (!doneArchive || currentFile) throw new AppError('INVALID_INPUT', 'Truncated sync archive', 400);
 
     const filesDeleted = options?.deletePaths?.length
       ? await deleteContainedPaths(realRoot, options.deletePaths)
@@ -900,7 +913,9 @@ export async function applySyncArchive(
       ...(skippedSymlinks.length ? { skippedSymlinks } : {}),
     };
   } catch (error) {
+    input.destroy();
     await abortCurrentFile();
+    if (options?.signal?.aborted) throw new AppError('ABORTED', 'Sync apply cancelled', 499);
     if (error instanceof AppError) throw error;
     throw new AppError('SYNC_FAILED', error instanceof Error ? error.message : String(error), 500);
   }

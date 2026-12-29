@@ -33,6 +33,6 @@ verify:
 
 ## 排障
 
-- 检查点与命令快照共用 `git-blobs.ts`。批量读取只接受完整的对象 ID，按原始字节核对 Git 返回的边界和大小。
+- `command.ts` 单次调用 Changes 采集命令和检查点，独立于文件历史。旧宿主的命令快照和检查点暂存区仍经 `git-blobs.ts` 按完整对象 ID 读取。
 
 用 `riffet doctor` 查看安装状态。原生联调前先运行 `pnpm build:changes` 和 `pnpm build:index`，再运行本模块验证。资源限制、备份和平台差异见 [Riffet Changes](../../../../docs/RIFFET-CHANGES.md)。

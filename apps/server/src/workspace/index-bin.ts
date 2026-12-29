@@ -1,11 +1,9 @@
 import { createHash } from 'node:crypto';
-import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, relative } from 'node:path';
 import { exec } from '../exec.js';
-import * as versionModule from '../version.js';
-
-export type IndexBinaryOrigin = 'env' | 'bundled' | 'prebuilt' | 'source' | 'local-build';
+import { packageRoots, readStagedMeta, resolveIndexBinary, type IndexBinaryOrigin } from '../process/index-bin.js';
+export { indexExecutable, preferredIndexBackend, resolveIndexBinary, type IndexBinaryOrigin } from '../process/index-bin.js';
 
 export interface MachineIndexInfo {
   status: 'ok' | 'missing' | 'unsupported';
@@ -21,30 +19,6 @@ const PROBE_TTL_MS = 10_000;
 const PROBE_TIMEOUT_MS = 5_000;
 
 let cachedProbe: { at: number; bin: string | undefined; info: MachineIndexInfo } | undefined;
-
-function isExecutableFile(candidate: string | undefined): candidate is string {
-  if (!candidate || !existsSync(candidate)) return false;
-  try {
-    if (!statSync(candidate).isFile()) return false;
-    accessSync(candidate, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function packageRoots(): string[] {
-  const roots: string[] = [];
-  if (versionModule.SOURCE_ROOT) roots.push(versionModule.SOURCE_ROOT);
-  try {
-    const here = dirname(fileURLToPath(import.meta.url));
-    for (const rel of ['..', '../..', '../../../..']) {
-      const candidate = resolve(here, rel);
-      if (!roots.includes(candidate)) roots.push(candidate);
-    }
-  } catch { /* ignore */ }
-  return roots;
-}
 
 export function indexSourceCheckoutRoot(): string | undefined {
   for (const root of packageRoots()) {
@@ -95,14 +69,6 @@ function computeCrateSourceHash(crateDir: string): string {
   return hash.digest('hex');
 }
 
-function readStagedMeta(binPath: string): { origin?: string; sourceHash?: string } | undefined {
-  try {
-    return JSON.parse(readFileSync(`${binPath}.meta.json`, 'utf8')) as { origin?: string; sourceHash?: string };
-  } catch {
-    return undefined;
-  }
-}
-
 function isBinaryStale(binPath: string, origin: IndexBinaryOrigin, embeddedBuildHash?: string): boolean {
   if (origin === 'env') return false;
   const checkout = indexSourceCheckoutRoot();
@@ -122,43 +88,6 @@ function isBinaryStale(binPath: string, origin: IndexBinaryOrigin, embeddedBuild
     return false;
   }
   return false;
-}
-
-export function resolveIndexBinary(env: NodeJS.ProcessEnv = process.env): { path: string; origin: IndexBinaryOrigin } | undefined {
-  const fromEnv = env.RIFFET_INDEX?.trim();
-  if (fromEnv) return isExecutableFile(fromEnv) ? { path: fromEnv, origin: 'env' } : undefined;
-  const bundled = env.RIFFET_BUNDLED_INDEX?.trim() || (versionModule as { BUNDLED_INDEX?: string }).BUNDLED_INDEX?.trim();
-  if (bundled && isExecutableFile(bundled)) return { path: bundled, origin: 'bundled' };
-
-  const platformName = `riffet-index-${process.platform}-${process.arch}`;
-  for (const root of packageRoots()) {
-    for (const candidate of [join(root, 'bin', 'index', platformName), join(root, 'bin', platformName), join(root, 'bin', 'riffet-index')]) {
-      if (!isExecutableFile(candidate)) continue;
-      const meta = readStagedMeta(candidate);
-      const origin: IndexBinaryOrigin = meta?.origin === 'source'
-        ? 'source'
-        : meta?.origin === 'prebuilt'
-          ? 'prebuilt'
-          : 'bundled';
-      return { path: candidate, origin };
-    }
-  }
-  for (const root of packageRoots()) {
-    const local = join(root, 'crates', 'riffet-index', 'target', 'release', 'riffet-index');
-    if (isExecutableFile(local)) return { path: local, origin: 'local-build' };
-  }
-  return undefined;
-}
-
-export function indexExecutable(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  return resolveIndexBinary(env)?.path;
-}
-
-export function preferredIndexBackend(env: NodeJS.ProcessEnv = process.env): 'native' | 'legacy' {
-  const override = env.RIFFET_INDEX_BACKEND?.trim().toLowerCase();
-  if (override === 'legacy') return 'legacy';
-  if (override === 'native') return 'native';
-  return indexExecutable(env) ? 'native' : 'legacy';
 }
 
 export async function probeIndex(options: { fresh?: boolean; cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<MachineIndexInfo> {

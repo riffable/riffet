@@ -642,6 +642,15 @@ impl Root {
     }
 
     pub(crate) fn read(&self, path: &str, limit: usize) -> Result<(Vec<u8>, &'static str)> {
+        self.read_image(path, limit)
+            .map(|(bytes, mode, _)| (bytes, mode))
+    }
+
+    pub(crate) fn read_image(
+        &self,
+        path: &str,
+        limit: usize,
+    ) -> Result<(Vec<u8>, &'static str, u32)> {
         let (parent, name) = self.parent(path)?;
         let initial = stat_at(&parent, &name)?;
         let mode = initial.st_mode & libc::S_IFMT;
@@ -698,7 +707,7 @@ impl Root {
                 "File path changed during capture",
             ));
         }
-        Ok((bytes, file_mode))
+        Ok((bytes, file_mode, initial.st_mode as u32 & 0o777))
     }
 }
 

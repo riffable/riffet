@@ -6,6 +6,32 @@
 extern char *riffet_query(const char *);
 extern void riffet_release(char *);
 extern const char *riffet_build_hash(void);
+extern char *riffet_project_json_lines(const void *, size_t, const void *, size_t, uint32_t, uint32_t, uint32_t);
+
+// Only in-memory work on a bounded transcript chunk. The buffers stay rooted for this call.
+static napi_value project_json_lines(napi_env env, napi_callback_info info) {
+    napi_value args[5], value, undef;
+    size_t count = 5, lengths[2];
+    void *buffers[2];
+    uint32_t limits[3];
+    napi_get_undefined(env, &undef);
+    if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok || count != 5) return undef;
+    for (size_t i = 0; i < 2; ++i) {
+        bool is_buffer;
+        if (napi_is_buffer(env, args[i], &is_buffer) != napi_ok || !is_buffer ||
+            napi_get_buffer_info(env, args[i], &buffers[i], &lengths[i]) != napi_ok ||
+            !buffers[i] || !lengths[i]) return undef;
+    }
+    for (size_t i = 0; i < 3; ++i) {
+        if (napi_get_value_uint32(env, args[i + 2], &limits[i]) != napi_ok) return undef;
+    }
+    char *result = riffet_project_json_lines(buffers[0], lengths[0], buffers[1], lengths[1],
+                                             limits[0], limits[1], limits[2]);
+    if (!result) return undef;
+    napi_status status = napi_create_string_utf8(env, result, NAPI_AUTO_LENGTH, &value);
+    riffet_release(result);
+    return status == napi_ok ? value : undef;
+}
 
 struct request {
     napi_async_work work;
@@ -79,6 +105,9 @@ NAPI_MODULE_INIT() {
     napi_get_boolean(env, support && strcmp(support, "true") == 0, &available);
     if (support) riffet_release(support);
     napi_set_named_property(env, fn, "canSignal", available);
+    napi_value project;
+    if (napi_create_function(env, "projectJsonLines", NAPI_AUTO_LENGTH, project_json_lines, NULL, &project) == napi_ok)
+        napi_set_named_property(env, fn, "projectJsonLines", project);
     napi_value build_hash;
     if (napi_create_string_utf8(env, riffet_build_hash(), NAPI_AUTO_LENGTH, &build_hash) == napi_ok) {
         napi_set_named_property(env, fn, "buildHash", build_hash);

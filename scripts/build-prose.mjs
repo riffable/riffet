@@ -309,7 +309,7 @@ function main() {
       : '';
     const release = join(targetDir, target, 'release');
 
-    run(resolvedCargo.bin, ['build', ...lockArgs, '--release', '--lib', '--target-dir', targetDir, ...(target ? ['--target', target] : [])]);
+    run(resolvedCargo.bin, ['build', ...lockArgs, '--release', '--lib', '--features', 'node-preview', '--target-dir', targetDir, ...(target ? ['--target', target] : [])]);
 
     mkdirSync(dest, { recursive: true });
     const includeDir = join(CRATE_DIR, 'include');

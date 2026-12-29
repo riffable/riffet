@@ -13,6 +13,8 @@ mod os;
 #[path = "darwin.rs"]
 mod os;
 
+mod transcript;
+
 pub const PROCESS_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const PROCESS_BUILD_HASH: &str = env!("RIFFET_PROCESS_BUILD_HASH");
 

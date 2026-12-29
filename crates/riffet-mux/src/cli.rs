@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::{Duration, Instant};
 
+mod log_grep;
 mod pty_stdio;
 
 static CLI_SIGWINCH_PIPE_WR: AtomicI32 = AtomicI32::new(-1);
@@ -186,6 +187,13 @@ pub fn run_cli<I: IntoIterator<Item = String>>(args: I) -> i32 {
             }
             0
         }
+        "log-grep" => match log_grep::run(&args[2..]) {
+            Ok(()) => 0,
+            Err(error) => {
+                eprintln!("riffet-mux log-grep: {error}");
+                1
+            }
+        },
         "pty-stdio" => match pty_stdio::run(&args[2..]) {
             Ok(code) => code,
             Err(error) => {
@@ -220,6 +228,7 @@ fn print_usage() {
     eprintln!(
         "Usage:\n\
          \x20 riffet-mux version\n\
+         \x20 riffet-mux log-grep <stream.bin>  (JSON query on stdin)\n\
          \x20 riffet-mux serve --socket <sockPath> --state-dir <stateDir> --terminal-id <id> [--dead-retention-ms 300000] [--uncreated-ttl-ms 30000] [--cgroup-root <dir>] [--no-detach]\n\
          \x20 riffet-mux pty-stdio <shell> <cols> <rows>  (fd 3: cols, rows as u16le)\n\
          \x20 riffet-mux list --socket-dir <dir>\n\

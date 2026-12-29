@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { link, lstat, mkdir, open, readFile, readdir, readlink, realpath, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Checkpoint, CheckpointChange } from '../../../../packages/contracts/src/index.js';
+import { changesExecutable } from '../changes/client.js';
+import { runChangesCommand } from '../changes/command.js';
 import { readGitBlobs } from '../changes/git-blobs.js';
 import { AppError } from '../errors.js';
 import { assertWithin, isWithin, resolveScopedPath, type ProjectRef } from '../workspace/scope.js';
@@ -85,6 +87,16 @@ export async function pruneOrphanCheckpointObjects(host: GitHost, repo: Repo): P
     const info = await lstat(entry).catch(() => undefined);
     if (info?.isFile() && info.mtimeMs < cutoff && (isStaleTmp || info.nlink <= 1)) await unlink(entry).catch(() => undefined);
   }
+}
+
+async function checkpointFiles(repo: Repo, folder: string, gitPaths: string[]): Promise<Map<string, Image>> {
+  const bin = changesExecutable();
+  if (!bin || !gitPaths.length) return new Map();
+  const paths = gitPaths.map(file => asRelativePath(repo.root, repo.projectRoot, file)).filter((file): file is string => !!file);
+  const result = await runChangesCommand<{ entries: Array<[string, Image]> }>(bin, 'checkpoint-files', {
+    root: repo.projectRoot, folder, paths, maxFiles: MAX_CHECKPOINT_FILES, fileBytes: MAX_CHECKPOINT_FILE_BYTES, totalBytes: MAX_CHECKPOINT_TOTAL_BYTES,
+  }, 60_000).catch(() => undefined);
+  return new Map(result?.entries);
 }
 
 async function readWorktreeImage(repo: Repo, projectRelative: string, folder?: string): Promise<Image> {
@@ -269,7 +281,10 @@ export async function createCheckpointRecord(host: GitHost, repo: Repo, options:
   let totalBytes = 0;
   const kept = dirty.slice(0, MAX_CHECKPOINT_FILES);
   const records = await indexRecords(host, repo, kept);
-  const staged = await indexImages(host, repo, kept, records, folder);
+  const [staged, captured] = await Promise.all([
+    indexImages(host, repo, kept, records, folder),
+    checkpointFiles(repo, folder, kept),
+  ]);
   const gitPaths = new Map<string, string>();
   const { since } = options;
   for (const gitPath of kept) {
@@ -277,7 +292,7 @@ export async function createCheckpointRecord(host: GitHost, repo: Repo, options:
     if (relative === undefined) continue;
     try {
       const index = staged.get(gitPath) ?? await indexImage(host, repo, gitPath, folder);
-      const worktree = await readWorktreeImage(repo, relative, folder);
+      const worktree = captured.get(relative) ?? await readWorktreeImage(repo, relative, folder);
       // Checked after the read: unchanged since `since` until now, what was read is from before it.
       if (since !== undefined && await touchedSince(repo, path.join(repo.root, gitPath), since)) { manifest.checkpoint.excluded.push(relative); continue; }
       totalBytes += (index.size ?? 0) + (worktree.size ?? 0);

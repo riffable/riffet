@@ -106,19 +106,25 @@
 - 落盘目录：`<stateDir>/remote-jobs/<jobId>/`（`0700`），主文件 `stream.bin`。
 - 帧格式：每块 `[1B stream: 1=stdout|2=stderr][4B uint32LE byteLen][payload]`，顺序追加；另记 `stdoutBytes`、`stderrBytes`、`mergedBytes` 与最后增量时间戳。
 - 每写满 `execReadMaxBytes` 后，在下一帧记录文件位置和三个输出流的字节偏移。按偏移或末尾读取时，从对应流最近的定位点开始读。定位点随作业释放。
+- `grep` 先由 JavaScript 校验正则。日志达到 `execReadMaxBytes` 且表达式可等价转换时，`riffet-mux log-grep` 读取本次查询开始前的完整帧，按流拼行，匹配时按需去掉 ANSI 控制序列，合并重叠的上下文。旧版 mux、短日志及含回溯引用等表达式沿用 JavaScript。
 - `stream.bin` 达到 `execJobMaxLogBytes` 时停止落盘，继续消费子进程输出。此后合并流的 `tail` 读取内存中的最新 64 KiB，单独查询 stdout 或 stderr 只能读到已落盘的内容。
 - **整组清理与防 PID 复用**：启动时 `detached: true` 并用 `apps/server/src/process/index.ts` 的 `probe(pid)` 记录 `(pid, start)` 指纹；终止时经 `signalOwnedGroup` 按组发信号并升级 `SIGKILL`。服务启动时清理遗留目录。
 
-### 6.2 原始隧道流式传输与安全 Containment
+### 6.2 流式传输和目录同步
 
-- `wire.ts` 新增 `requestStreamOver(tunnel, method, path, headers, bodyStream, options)`：直接基于 `LinkService.open(serverId)` 的双工流跑 HTTP/1.1 分块流式收发，受 `signal`（含 `auth.onRevoke`）即时中止。
-- `remote-sync.ts` 只对需要核实内容的文件计算 SHA-256。单次请求的并发数受 `LINK_BUDGET.syncHashConcurrency` 限制，发送列表仍按源清单排序。
-- `remote-sync.ts` 路径安全不变量：
-  - 拒绝任何绝对路径、`..` 段、NUL 字节或非法控制字符；
-  - 写入与删除前对目标路径逐级 `lstat` / `realpath` 验证，保证最终目标严格位于 `remoteDir` 之内；
-  - 符号链接若指向根目录之外默认拒绝（在 `skippedSymlinks` 中回报），永不跟随外部符号链接覆盖宿主机文件；
-  - 写入采用同目录 `.riffet-tmp-<rand>` 写完后 `rename` 原子替换，防止半写损坏构建树。
-- `remote-transfer` 入口侧本机路径边界：相对路径基于当前会话项目目录解析（无项目时拒绝相对路径），绝对路径按会话可读/写范围与临时目录校验。
+[`requestStreamOver`](../apps/server/src/links/wire.ts) 通过 `LinkService.open(serverId)` 建立双工流，用 HTTP/1.1 分块收发。取消请求或撤销权限时，`signal` 中止传输。单文件传输在入口服务器上按会话工作区和临时目录校验本地路径。相对路径要求有当前项目。
+
+两端分别使用本机的 [`riffet-index sync`](../crates/riffet-index/src/sync.rs) 扫描目录、计算 SHA-256、比较清单和打包。每次请求结束后进程退出。同步不启动索引守护进程，也不把文件名、正文或摘要写入搜索索引。
+
+源端按同步参数应用默认排除项、自定义规则和各级 `.gitignore`。目标端比较时保留同一组排除项，忽略目标自己的 `.gitignore`。只对同大小、同权限且修改时间相差超过一秒的普通文件核对摘要。并发数受 `LINK_BUDGET.syncHashConcurrency` 限制，发送顺序按源清单确定。
+
+[Node](../apps/server/src/links/remote-sync.ts) 负责 zstd 或 gzip 压缩和解压。[原生解包](../crates/riffet-index/src/sync/unpack.rs)校验 PAX、USTAR 头、正文长度和结束块，按文件把元数据和正文送回 Node。两端各自选用本机可用版本，线上仍为 `dir-sync-v1`。
+
+未安装二进制、显式设置 `RIFFET_INDEX_BACKEND=legacy` 或本机版本缺少对应命令时，沿用 Node 实现。解包进程确认支持后才开始接收归档。归档已开始传输或写入后，失败直接报错，避免重复写文件。
+
+- 收到的相对路径拒绝绝对路径、`..`、NUL 和控制字符。写入前逐级检查父目录，删除前检查父目录真实路径。
+- 指向根目录外的符号链接记入 `skippedSymlinks`。写入拒绝经过符号链接的父目录。
+- 每个文件写入同目录的 `.riffet-sync-tmp-<uuid>` 临时文件，设置权限和修改时间后再原子替换。中断时清理在写文件，保留已完成的替换。带归档的请求等解压、解包、文件写入全部成功后才执行删除列表。
 
 ### 6.3 异步完成回投（`RemoteJobDelivery`）
 

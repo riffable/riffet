@@ -1,6 +1,7 @@
 import { parseAllDocuments } from 'yaml';
 import { DOMParser, type Node as XmlNode, type Element as XmlElement } from '@xmldom/xmldom';
 import { parse as parseToml } from 'smol-toml';
+import { jsonPrefixNative } from '../prose/index.js';
 import { escapeHtml } from './document.js';
 import { decodePreviewText, extensionOf } from './formats.js';
 import type { PreviewFragment, PreviewParseInput } from './parse.js';
@@ -212,7 +213,7 @@ export async function structuredPreview({ data, name, theme }: PreviewParseInput
   }
 
   let rawValue: unknown;
-  let lineClipped = false;
+  let inputClipped = false;
   let totalLines: number | undefined;
   if (extension === 'yaml' || extension === 'yml') {
     const documents = parseAllDocuments(text, { uniqueKeys: true });
@@ -224,12 +225,16 @@ export async function structuredPreview({ data, name, theme }: PreviewParseInput
   } else if (extension === 'toml') {
     rawValue = parseToml(text);
   } else if (extension === 'jsonl' || extension === 'ndjson') {
-    const lines = parseJsonLines(text);
+    const prefix = text.length > MAX_SOURCE_CHARS ? jsonPrefixNative(text, 'jsonl', ITEMS) : undefined;
+    const lines = parseJsonLines(prefix?.text ?? text);
     rawValue = lines.value;
-    lineClipped = lines.clipped;
-    totalLines = lines.totalLines;
+    inputClipped = !!prefix || lines.clipped;
+    totalLines = prefix?.totalLines ?? lines.totalLines;
   } else {
-    rawValue = JSON.parse(text);
+    // Only large arrays of records benefit. V8 already parses flat numeric arrays cheaply.
+    const prefix = text.length > MAX_SOURCE_CHARS && /^\s*\[\s*\{/.test(text) ? jsonPrefixNative(text, 'json', ITEMS) : undefined;
+    rawValue = JSON.parse(prefix?.text ?? text);
+    inputClipped = !!prefix;
   }
 
   const sanitized = sanitizeStructured(rawValue);
@@ -242,7 +247,7 @@ export async function structuredPreview({ data, name, theme }: PreviewParseInput
       format: extension,
       name,
       theme,
-      clipped: lineClipped || sanitized.clipped,
+      clipped: inputClipped || sanitized.clipped,
       ...(totalLines !== undefined ? { totalLines } : {}),
       value: sanitized.value,
       ...(keepSource ? { source: text.slice(0, MAX_SOURCE_CHARS), sourceClipped: text.length > MAX_SOURCE_CHARS } : {}),

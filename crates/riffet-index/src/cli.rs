@@ -11,6 +11,8 @@ pub fn run(args: Vec<String>) -> i32 {
     let rest: Vec<String> = args.iter().skip(2).cloned().collect();
     match command {
         "version" => cmd_version(&rest),
+        "sync" => crate::sync::run(),
+        "sync-unpack" => crate::sync::unpack(&rest),
         "serve" => cmd_serve(&rest),
         "find" => cmd_find(&rest),
         "search" => cmd_search(&rest),

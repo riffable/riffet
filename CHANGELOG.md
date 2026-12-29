@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Agents capture multi-file command changes faster, including edits staged during a command. Finding definitions and loading long histories also take less time.
+- Directory sync, searches in remote task logs and previews of large tables and JSON arrays are faster.
 - Finding references in large projects and searching long conversations are faster. Long conversations also update faster while an Agent is working.
 - Reading the end of remote task logs and checking file contents during directory sync are faster.
 - The Web and Mac sidebars show a bot icon for conversations started through a bot when no status indicator is needed.

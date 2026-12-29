@@ -301,3 +301,78 @@ pub(crate) fn preview_file(
         }
     }
 }
+
+/// Match the three context lines and zero-based offsets of the command log.
+pub(crate) fn command_hunks(
+    before: &[u8],
+    after: &[u8],
+    budget: &mut usize,
+) -> (usize, usize, Vec<Value>) {
+    let before = String::from_utf8_lossy(before);
+    let after = String::from_utf8_lossy(after);
+    let left = lines(&before);
+    let right = lines(&after);
+    // Keep the file and both snapshots even when a large replacement hits
+    // the diff deadline. Count the changed middle as in textLineDelta.
+    let Ok(ops) = line_diff(&left, &right) else {
+        let prefix = left.iter().zip(&right).take_while(|(a, b)| a == b).count();
+        let suffix = left[prefix..]
+            .iter()
+            .rev()
+            .zip(right[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        return (
+            right.len() - prefix - suffix,
+            left.len() - prefix - suffix,
+            vec![],
+        );
+    };
+    let mut added = 0;
+    let mut removed = 0;
+    for op in &ops {
+        if !matches!(op, DiffOp::Equal { .. }) {
+            added += op.new_range().len();
+            removed += op.old_range().len();
+        }
+    }
+    let mut hunks = vec![];
+    for group in similar::group_diff_ops(ops, 3) {
+        let (Some(start), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
+        let old = start.old_range().start;
+        let new = start.new_range().start;
+        let mut take = |lines: &[&str]| {
+            let mut text = String::new();
+            for line in lines {
+                if line.len() > *budget {
+                    *budget = 0;
+                    break;
+                }
+                *budget -= line.len();
+                let line = line.strip_suffix('\n').unwrap_or(line);
+                text.push_str(line.strip_suffix('\r').unwrap_or(line));
+                text.push('\n');
+            }
+            text.pop();
+            text
+        };
+        let old_text = take(&left[old..last.old_range().end]);
+        let new_text = take(&right[new..last.new_range().end]);
+        if !old_text.is_empty() || !new_text.is_empty() {
+            let mut h = json!({"oldText":old_text,"newText":new_text});
+            if old > 0 {
+                h["lineOffset"] = json!(old)
+            }
+            if old != new {
+                h["newLineOffset"] = json!(new)
+            }
+            hunks.push(h);
+        }
+        if *budget == 0 {
+            break;
+        }
+    }
+    (added, removed, hunks)
+}

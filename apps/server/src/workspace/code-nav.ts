@@ -12,6 +12,16 @@ import { resolveScopedPath, toProjectRelative } from './scope.js';
 import type { SymbolLookup } from './symbols/indexes.js';
 import type { Declaration as IndexedDeclaration } from './symbols/store.js';
 
+export interface DefinitionScan {
+  files: Array<{ path: string; lines?: number[] }>;
+  needle: string;
+  maxLineLength: number;
+  signal?: AbortSignal;
+}
+
+/** In request order. Null leaves that file to the normal scoped reader. */
+export type DefinitionLines = Array<Array<[line: number, text: string]> | null>;
+
 export interface ReferenceScan {
   from: string;
   extensions: readonly string[];
@@ -26,6 +36,7 @@ export type IndexedReferences = string[] | CodeReferences | undefined;
 
 /** Extended `SymbolLookup` carrying the target language family so multi-language lookups never fall back to JVM-only stores for non-JVM files. */
 export interface NavSymbolLookup extends Omit<SymbolLookup, 'wordFiles'> {
+  definitionLines?(root: string, scan: DefinitionScan): Promise<DefinitionLines | undefined>;
   declarations(root: string, name: string, family?: string): IndexedDeclaration[] | undefined | Promise<IndexedDeclaration[] | undefined>;
   wordFiles(root: string, word: string, within: string, family?: string, scan?: ReferenceScan): IndexedReferences | Promise<IndexedReferences>;
   changedSince(root: string, family?: string): Promise<string[] | undefined>;
@@ -253,16 +264,17 @@ function matcher(group: Group, word: string): Matcher {
 interface Declaration { location: CodeLocation; rule: number }
 
 /** Declarations of the matcher's word in `text`, in file order; `rule` is the index of the pattern that matched, the primary kind of declaration first. */
-function declarationsOf(text: string, file: string, m: Matcher): Declaration[] {
-  if (!text.includes(m.bare)) return [];
+function declarationsOf(text: string | Array<[number, string]>, file: string, m: Matcher): Declaration[] {
+  if (typeof text === 'string' && !text.includes(m.bare)) return [];
   const found: Declaration[] = [];
-  const lines = text.split('\n');
+  const lines = typeof text === 'string' ? text.split('\n') : text;
   for (let index = 0; index < lines.length; index++) {
-    const line = lines[index]!;
+    const entry = lines[index]!;
+    const line = typeof entry === 'string' ? entry : entry[1];
     if (line.length > MAX_LINE_LENGTH || !line.includes(m.bare) || m.comment.test(line)) continue;
     const rule = m.rules.findIndex(candidate => candidate.re.test(line) && !candidate.reject?.test(line));
     if (rule < 0) continue;
-    found.push({ location: { path: file, line: index + 1, column: (m.column.exec(line)?.index ?? 0) + 1, text: clip(line) }, rule });
+    found.push({ location: { path: file, line: typeof entry === 'string' ? index + 1 : entry[0], column: (m.column.exec(line)?.index ?? 0) + 1, text: clip(line) }, rule });
   }
   return found;
 }
@@ -285,11 +297,11 @@ function commonDirs(a: string, b: string): number {
 /** Closer to `from` first (more leading directories in common), then the shorter path. */
 const nearest = (from: string) => (a: string, b: string) => commonDirs(b, from) - commonDirs(a, from) || a.length - b.length || (a < b ? -1 : 1);
 
-async function pool<T, R>(items: readonly T[], size: number, work: (item: T) => Promise<R>): Promise<R[]> {
+async function pool<T, R>(items: readonly T[], size: number, work: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
-    while (next < items.length) { const at = next++; results[at] = await work(items[at]!); }
+    while (next < items.length) { const at = next++; results[at] = await work(items[at]!, at); }
   }));
   return results;
 }
@@ -595,6 +607,48 @@ async function indexedResources(nav: CodeNav, file: string, { type, name }: Reso
   return found;
 }
 
+/** Scan changed files or neighbours for the literal name. Keep one set of language rules in matcher(). */
+async function candidateDeclarations(nav: CodeNav, paths: string[], word: string, changed = false): Promise<Declaration[][]> {
+  if (!paths.length || nav.signal?.aborted) return [];
+  const needle = matcher(groupOf(paths[0]!), word).bare;
+  // The legacy changed-file filter requires the PHP sigil somewhere in the file, even when
+  // the declaration itself is bare. That check needs the whole file.
+  const native = changed && needle !== word ? undefined : await nav.symbols?.definitionLines?.(nav.root, {
+    files: paths.map(path => ({ path })), needle, maxLineLength: MAX_LINE_LENGTH, signal: nav.signal,
+  });
+  return pool(paths, READ_CONCURRENCY, async (path, index) => {
+    if (nav.signal?.aborted) return [];
+    const content = native?.[index] ?? await nav.text(path);
+    if (content === undefined || (changed && typeof content === 'string' && !content.includes(word))) return [];
+    return declarationsOf(content, path, matcher(groupOf(path), word));
+  });
+}
+
+/** Repeated declarations in one file share one scoped read, even on the legacy path. */
+async function indexedLines(nav: CodeNav, rows: IndexedDeclaration[]): Promise<CodeLocation[]> {
+  if (!rows.length || nav.signal?.aborted) return [];
+  const byPath = new Map<string, number[]>();
+  for (const { path, line } of rows) {
+    const lines = byPath.get(path);
+    if (lines) lines.push(line);
+    else byPath.set(path, [line]);
+  }
+  const files = [...byPath].map(([path, lines]) => ({ path, lines: lines.sort((a, b) => a - b) }));
+  const native = await nav.symbols?.definitionLines?.(nav.root, { files, needle: '', maxLineLength: MAX_LINE_LENGTH, signal: nav.signal });
+  const snippets = new Map<string, Map<number, string>>();
+  await pool(files, READ_CONCURRENCY, async ({ path, lines }, index) => {
+    if (nav.signal?.aborted) return;
+    const selected = native?.[index];
+    if (selected) { snippets.set(path, new Map(selected)); return; }
+    const text = (await nav.text(path))?.split('\n');
+    if (text) snippets.set(path, new Map(lines.map(line => [line, text[line - 1]!])));
+  });
+  return rows.flatMap(({ path, line, column }) => {
+    const text = snippets.get(path)?.get(line);
+    return text === undefined ? [] : [{ path, line, column, text: clip(text) }];
+  });
+}
+
 /** Declarations of `word` the index knows, nearest to `file` first, overrides after the declaration they restate; `undefined` while there is no ready index. */
 async function indexedDefinitions(nav: CodeNav, file: string, family: Family, word: string, restated: CodeLocation[], changed: readonly string[]): Promise<CodeLocation[] | undefined> {
   const found = await nav.symbols?.declarations(nav.root, word, family);
@@ -604,17 +658,9 @@ async function indexedDefinitions(nav: CodeNav, file: string, family: Family, wo
   const stale = new Set(fresh);
   const order = nearest(file);
   const rows = found.filter(row => row.path !== file && FAMILY_OF.get(extOf(row.path)) === family && !stale.has(row.path)).sort((a, b) => order(a.path, b.path) || a.line - b.line).slice(0, MAX_DEFINITIONS * 2);
-  const locations: CodeLocation[] = [];
-  const read = await pool(fresh, READ_CONCURRENCY, async (item) => {
-    const content = await nav.text(item);
-    return content?.includes(word) ? declarationsOf(content, item, matcher(groupOf(item), word)).map(entry => entry.location) : [];
-  });
-  locations.push(...read.flat().sort((a, b) => order(a.path, b.path) || a.line - b.line));
-  for (const row of rows) {
-    const line = (await nav.text(row.path))?.split('\n')[row.line - 1];
-    if (line === undefined) continue;
-    locations.push({ path: row.path, line: row.line, column: row.column, text: clip(line) });
-  }
+  const read = await candidateDeclarations(nav, fresh, word, true);
+  const locations = read.flat().map(entry => entry.location).sort((a, b) => order(a.path, b.path) || a.line - b.line);
+  locations.push(...await indexedLines(nav, rows));
   const own = locations.filter(item => !overrides(item));
   // Overrides alone only restate a declaration made elsewhere: keep them for when nothing better turns up.
   if (!own.length) { if (!restated.length) restated.push(...locations); return []; }
@@ -885,10 +931,8 @@ async function neighbourhood(nav: CodeNav, file: string, text: string, family: F
   const exts = new Set(EXTENSIONS[family].exts);
   const known = new Set(imported);
   const siblings = (await nav.files(dirOf(file))).filter(item => item !== file && !known.has(item) && exts.has(extOf(item))).slice(0, NEIGHBOUR_SIBLINGS);
-  const found = await pool([...imported, ...siblings], READ_CONCURRENCY, async (other) => {
-    const content = await nav.text(other);
-    return content === undefined ? [] : declarationsOf(content, other, matcher(groupOf(other), word)).sort((a, b) => a.rule - b.rule || a.location.line - b.location.line).slice(0, 5).map(item => item.location);
-  });
+  const candidates = await candidateDeclarations(nav, [...imported, ...siblings], word);
+  const found = candidates.map(items => items.sort((a, b) => a.rule - b.rule || a.location.line - b.location.line).slice(0, 5).map(item => item.location));
   // What the file imports is where a member it calls most likely lives, before its neighbours.
   const rank = (location: CodeLocation) => (known.has(location.path) ? 0 : 1);
   return found.flat().sort((a, b) => overrides(a) - overrides(b) || rank(a) - rank(b) || nearest(file)(a.path, b.path) || a.line - b.line);

@@ -1,5 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 import { unzipSync } from 'fflate';
+import { previewNative } from '../prose/index.js';
 import { escapeHtml } from './document.js';
 import { decodePreviewText, extensionOf, MAX_PREVIEW_FILE_BYTES } from './formats.js';
 import type { PreviewFragment, PreviewParseInput } from './parse.js';
@@ -14,10 +15,9 @@ function columnLabel(index: number): string {
   return label;
 }
 
-export function tablePreview({ data, name }: PreviewParseInput): PreviewFragment {
-  const source = decodePreviewText(data);
-  if (source === undefined) throw new Error('无法读取表格文本编码');
-  const separator = extensionOf(name) === 'tsv' ? '\t' : ',';
+interface Table { rows: string[][]; columns: number; clipped: boolean }
+
+function parseTable(source: string, separator: string): Table {
   const rows: string[][] = [];
   let row: string[] = [];
   let columns = 0;
@@ -30,7 +30,7 @@ export function tablePreview({ data, name }: PreviewParseInput): PreviewFragment
 
   const finishField = () => {
     if (row.length < COLS) {
-      row.push(escapeHtml(field) + (fieldClipped ? '…' : ''));
+      row.push(field + (fieldClipped ? '…' : ''));
       remaining -= field.length;
     } else clipped = true;
     clipped ||= fieldClipped;
@@ -82,16 +82,32 @@ export function tablePreview({ data, name }: PreviewParseInput): PreviewFragment
     }
   }
   if (row.length || !fieldStart) finishRow();
+  return { rows, columns, clipped };
+}
+
+export function tablePreview({ data, name }: PreviewParseInput): PreviewFragment {
+  const source = decodePreviewText(data);
+  if (source === undefined) throw new Error('无法读取表格文本编码');
+  const separator = extensionOf(name) === 'tsv' ? '\t' : ',';
+  const { rows, columns, clipped } = previewNative<Table>(source, {
+    kind: 'table', separator, rows: ROWS, columns: COLS, cell: CELL_CHARACTERS, characters: CHARACTERS,
+  }) ?? parseTable(source, separator);
 
   const header = Array.from({ length: columns }, (_, index) => `<th>${columnLabel(index)}</th>`).join('');
-  const body = rows.map((cells, index) => `<tr><th>${index + 1}</th>${Array.from({ length: columns }, (_, column) => `<td>${cells[column] ?? ''}</td>`).join('')}</tr>`).join('');
+  const body = rows.map((cells, index) => `<tr><th>${index + 1}</th>${Array.from({ length: columns }, (_, column) => `<td>${escapeHtml(cells[column])}</td>`).join('')}</tr>`).join('');
   const table = columns ? `<div class="table-scroll delimited-table"><table><thead><tr><th></th>${header}</tr></thead><tbody>${body}</tbody></table></div>` : '';
   return { body: `<main>${table}${clipped ? `<p class="muted">预览已截断，最多显示 ${ROWS} 行、${COLS} 列及 ${CHARACTERS.toLocaleString('en-US')} 个字符</p>` : ''}</main>`, styles: '.delimited-table td{white-space:pre-wrap}' };
 }
 
 interface ArchiveEntry { name: string; size: number; compressed?: number; type?: string }
 
+function tarEntry(name: string, size: number, type: string): ArchiveEntry {
+  return { name, size, type: type === '5' ? '目录' : type === '2' || type === '1' ? '链接' : '文件' };
+}
+
 function tarEntries(data: Uint8Array): ArchiveEntry[] {
+  const parsed = previewNative<{ entries: Array<[string, number, number]> }>(data, { kind: 'tar', entries: ENTRIES });
+  if (parsed) return parsed.entries.map(([name, size, flag]) => tarEntry(name, size, String.fromCharCode(flag)));
   const entries: ArchiveEntry[] = [];
   let offset = 0;
   let nextName: string | undefined;
@@ -109,7 +125,7 @@ function tarEntries(data: Uint8Array): ArchiveEntry[] {
     nextName = undefined;
     // GNU long paths are metadata only; nothing is ever extracted onto the filesystem.
     if (type === 'L') nextName = text(start, Math.min(size, 4096));
-    else if (type !== 'x' && type !== 'g') entries.push({ name, size, type: type === '5' ? '目录' : type === '2' || type === '1' ? '链接' : '文件' });
+    else if (type !== 'x' && type !== 'g') entries.push(tarEntry(name, size, type));
     offset = start + Math.ceil(size / 512) * 512;
   }
   return entries;

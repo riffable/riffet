@@ -1782,6 +1782,24 @@ fn dispatch_request(
             json!({ "ok": true, "ready": ready, "items": items })
         }
 
+        "definition_lines" => {
+            let Some(root) = s(req, &["root"]) else {
+                return err("INVALID_REQUEST", "missing root");
+            };
+            let Ok(files) = serde_json::from_value(req["files"].clone()) else {
+                return err("INVALID_REQUEST", "invalid definition files");
+            };
+            let lines = crate::references::definition_lines(
+                Path::new(root),
+                files,
+                s(req, &["needle"]).unwrap_or(""),
+                num(req, &["maxLineLength"], 2000),
+                num(req, &["limit"], 0),
+                cancel_token,
+            );
+            json!({"ok": true, "lines": lines})
+        }
+
         "word_files" => {
             let started = Instant::now();
             let root = match s(req, &["root"]) {

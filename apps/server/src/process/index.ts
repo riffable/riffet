@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { constants as osConstants } from 'node:os';
 import { setProcessTableProvider, type ProcessEntry } from '@riffet/plugin-api/kit';
 import { SERVER_BUDGET as budget } from '../../../../packages/contracts/src/budgets.js';
+import { setTranscriptProjector, type ProjectJsonLines } from '../../../../packages/plugin-api/src/kit/context-transcript.js';
 
 export interface ProcessRow {
   pid: number; ppid: number; pgid: number; uid: number;
@@ -55,7 +56,7 @@ export interface TaskHostProcess {
   treeMode: boolean;
 }
 
-type Binding = { (input: string): Promise<string | undefined>; canSignal: boolean; buildHash?: string };
+type Binding = { (input: string): Promise<string | undefined>; canSignal: boolean; buildHash?: string; projectJsonLines?: ProjectJsonLines };
 const here = dirname(fileURLToPath(import.meta.url));
 // The installed CLI is in dist/, the development module in apps/server/src/process/.
 const base = resolve(here, here.endsWith('/src/process') ? '../../../..' : '..', 'bin/process');
@@ -73,6 +74,8 @@ function load(): Binding | undefined {
   catch { return undefined; }
 }
 const binding = load();
+export const nativeProjectJsonLines = binding?.projectJsonLines;
+if (nativeProjectJsonLines) setTranscriptProjector(nativeProjectJsonLines);
 export const canTerminateInstance = binding?.canSignal === true;
 export const nativeProcessAvailable = Boolean(binding);
 export const processBuildHash: string | undefined =

@@ -26,6 +26,7 @@ import {
 import { signalOwnedGroup } from '../../../../packages/plugin-api/src/kit/child-process.js';
 import { AppError } from '../errors.js';
 import { probe } from '../process/index.js';
+import { exec } from '../exec.js';
 
 /**
  * Target-side managed remote jobs (docs/REMOTE-EXEC.md §6.1): detached process groups, framed
@@ -131,6 +132,36 @@ const ANSI_OSC_RE = /\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 function stripAnsi(text: string): string {
   if (!text.includes('\x1b')) return text;
   return text.replace(ANSI_OSC_RE, '').replace(ANSI_CSI_RE, '');
+}
+
+/** ECMAScript without flags uses UTF-16 code units. Translate only the shared subset;
+ * lone dots, non-BMP patterns, assertions with lookaround, backreferences and complex
+ * character classes stay on the JS engine. A dot-star can span whole scalar values. */
+function nativeLogPattern(pattern: string): string | undefined {
+  if (/[\ud800-\udfff]/.test(pattern)) return undefined;
+  let out = '';
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i]!;
+    if (ch === '\\') {
+      const escaped = pattern[++i]!;
+      if (escaped === 'd') out += '[0-9]';
+      else if (escaped === 'w') out += '[A-Za-z0-9_]';
+      else if (escaped === 'b') out += '(?-u:\\b)';
+      else if (escaped === 's') out += '[\\x09-\\x0d \\x{a0}\\x{1680}\\x{2000}-\\x{200a}\\x{2028}\\x{2029}\\x{202f}\\x{205f}\\x{3000}\\x{feff}]';
+      else if ('^$\\.*+?()[]{}|'.includes(escaped)) out += '\\' + escaped;
+      else return undefined;
+    } else if (ch === '.') {
+      if (pattern[++i] !== '*') return undefined;
+      out += '[^\\r\\n\\x{2028}\\x{2029}]*';
+    } else if (ch === '[') {
+      const simple = /^\[[a-zA-Z0-9_ -]+\]/.exec(pattern.slice(i))?.[0];
+      if (!simple || simple.includes('--')) return undefined;
+      out += simple;
+      i += simple.length - 1;
+    } else if (ch === '(' && pattern[i + 1] === '?') return undefined;
+    else out += ch;
+  }
+  return out;
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -1155,6 +1186,32 @@ export class RemoteJobManager {
     const maxMatches = clampInt(query.maxMatches, 1, MAX_MATCHES_MAX, MAX_MATCHES_DEFAULT);
     const byteCap = clampInt(query.limit, 1, LINK_BUDGET.execReadMaxBytes, LINK_BUDGET.execReadMaxBytes);
     const totalBytes = this.projectionTotal(job, stream);
+
+    const native = this.muxBin && job.fileBytes >= LINK_BUDGET.execReadMaxBytes ? nativeLogPattern(pattern) : undefined;
+    if (native && this.muxBin) {
+      const fileBytes = job.fileBytes;
+      await this.flushWrites(job);
+      try {
+        const { stdout } = await exec(this.muxBin, ['log-grep', join(job.dir, 'stream.bin')], {
+          input: JSON.stringify({
+            fileBytes, stream: stream === 'stdout' ? STREAM_STDOUT : stream === 'stderr' ? STREAM_STDERR : 0,
+            pattern: native, contextLines, maxMatches, byteCap, stripAnsi: stripAnsiEnabled,
+          }),
+          timeout: LINK_BUDGET.execTimeoutDefaultMs,
+          // JSON can escape a control byte as six characters. Leave room for the envelope.
+          maxBuffer: LINK_BUDGET.execReadMaxBytes * 6 + LINK_BUDGET.execInlinePreviewBytes,
+        });
+        const result = JSON.parse(stdout) as { content: string; matches: number; truncated: boolean };
+        if (typeof result.content === 'string' && Number.isInteger(result.matches) && typeof result.truncated === 'boolean') {
+          return {
+            jobId: job.id, status: job.status, stream, mode: 'grep',
+            content: stripAnsiEnabled ? stripAnsi(result.content) : result.content,
+            offset: 0, nextOffset: totalBytes, totalBytes, eof: true,
+            truncated: job.logTruncated || result.truncated, matches: result.matches,
+          };
+        }
+      } catch { /* Older mux binaries and unsupported expressions use the JS reader. */ }
+    }
 
     const NEWLINE = Buffer.from('\n');
     const SEPARATOR = Buffer.from('--\n');

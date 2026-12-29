@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, realpath, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { changesExecutable } from '../../changes/client.js';
+import { CHANGES_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { canonicalAppServerAddress } from './app-server-daemons.js';
 import { SessionFileSnapshots } from './file-snapshots.js';
 import { readsOnly, WorkspaceObserver } from './workspace-observer.js';
@@ -104,8 +106,51 @@ describe('WorkspaceObserver', () => {
     expect(await observer.end('plain')).toBeUndefined();
   });
 
-  it('prunes orphaned change logs and shadow repos of deleted git repositories while keeping active ones', async () => {
+  it.skipIf(!changesExecutable())('pins the original index through git add, commit and deletion without persisting a shadow repo', async () => {
     const observer = new WorkspaceObserver(state);
+    const file = join(project, 'a.txt');
+    const tracked = join(project, 'a\n中.txt');
+    await writeFile(tracked, 'initial\n');
+    git(project, 'add', '-A');
+    await writeFile(join(project, 'large.dat'), '');
+    await truncate(join(project, 'large.dat'), CHANGES_BUDGET.fileBytes + 1);
+    await observer.begin('edit', project);
+    expect(await readdir(join(state, 'commands'))).toHaveLength(1);
+    await writeFile(file, 'updated\n');
+    await rm(tracked);
+    git(project, 'add', '-u');
+    git(project, 'commit', '-qm', 'staged changes');
+    expect((await observer.end('edit'))?.map(change => [change.path, change.status, change.oldText, change.newText])).toEqual([
+      [tracked, 'deleted', 'initial', ''],
+      [file, 'modified', 'one\ntwo\nthree', 'updated'],
+    ]);
+    await observer.begin('noop', project);
+    expect(await observer.end('noop')).toEqual([]);
+    await expect(readdir(join(state, 'repos'))).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  it.skipIf(!changesExecutable())('keeps checkout line endings and changed paths when a large patch exceeds its budget', async () => {
+    const observer = new WorkspaceObserver(state);
+    const snaps = new SessionFileSnapshots(join(state, 'snapshots'));
+    const digest = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+    snaps.configure({ putBlob: (_, bytes) => digest(bytes) });
+    observer.attachSnapshots(snaps);
+    const file = join(project, 'dos.txt');
+    await writeFile(join(project, '.gitattributes'), 'dos.txt text eol=crlf\n');
+    await writeFile(file, 'first\r\n');
+    git(project, 'add', '.gitattributes', 'dos.txt');
+    await observer.begin('rewrite', project, 'pnpm gen', 'session');
+    await writeFile(file, 'first\r\nsecond\r\n');
+    await writeFile(join(project, 'a.txt'), 'replacement\n'.repeat(100_000));
+    await observer.end('rewrite');
+    expect(observer.snapshots('session', 'rewrite')).toMatchObject([
+      { path: join(project, 'a.txt'), status: 'modified', added: 100_000, removed: 3 },
+      { path: file, added: 1, removed: 0, preHash: digest(Buffer.from('first\r\n')) },
+    ]);
+  });
+
+  it('prunes orphaned change logs and shadow repos of deleted git repositories while keeping active ones', async () => {
+    const observer = new WorkspaceObserver(state, null);
     await observer.begin('c1', project);
     await writeFile(join(project, 'a.txt'), 'changed\n');
     const diffs = await observer.end('c1');

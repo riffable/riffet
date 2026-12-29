@@ -12,7 +12,7 @@ export * from './cli-check.js';
 export * from './cli-resolve.js';
 export * from './cli-version.js';
 export * from './config-documents.js';
-export * from './context-transcript.js';
+export { projectTranscript, contextTranscriptRows, type Projection, type ProjectedRow, type ContextScanBudget } from './context-transcript.js';
 export * from './deferred-steer.js';
 export * from './discussion.js';
 export * from './environment.js';

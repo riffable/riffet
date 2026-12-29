@@ -13,7 +13,7 @@ verify:
 - `launch-input.ts#SessionLaunchInput`：影响启动或工具列表的会话字段，只在这里列一次。
 - `wait-for.ts#waitFor`：等另一个进程做完某件事的统一原语，约定见 docs/DELIVERY.md。
 - `codex-app-server.ts#CodexAppServer`：App Server 的 socket 与 JSON-RPC。启动和按实例停止由 `child-process.ts#spawnAppServer`、`stopAppServerChild` 和 `stopVerifiedGroup` 负责。
-- `workspace-observer.ts#WorkspaceObserver`：shell 命令改了哪些文件（`--raw -z` 与 `--numstat -z` 解耦统计与 patch，覆盖二进制与超长文件）。
+- `workspace-observer.ts#WorkspaceObserver`：shell 命令改了哪些文件（重叠命令共用固定的 Git 索引）。
 - `file-snapshots.ts#SessionFileSnapshots`：编辑工具与观测命令的单文件前后快照账本，正文复用 `journal` 的 `session_blobs` 并受 `OUTPUT_BUDGET` 约束（docs/SESSION-OUTPUTS.md）。
 - `command-actions.ts#commandActions`：只读的 shell 命令读了、搜了什么，形状同 Codex 的 `commandActions`；词法在 `shell-words.ts#shellSegments`，与 `readsOnly` 共用。
 - `model-source.ts#prepareSource`：把已存的模型源名称加上配置覆盖解析成启动所需的事实。
@@ -34,6 +34,8 @@ verify:
 - `terminal-dialogs.ts#TerminalDialogObserver.select` 统一决定状态推送、主动查询和提交使用哪张卡。默认保留驱动请求，只有驱动通过 `screenDialogHandoff` 核对为同一请求时才交给完整的终端菜单。只在有订阅时轮询，驱动可在发布前主动刷新。
 
 ## 外部行为
+
+- `context-transcript.ts` 只把块内完整、字段固定的 JSONL 行交给 Rust 批量投影。跨块、超预算、复杂行和缺少原生模块时走插件 SDK 的流式解析，行号、预算和报错沿用同一份逻辑。
 
 - `terminal-dialogs.ts#TerminalDialogObserver` 按终端的 epoch 和帧号过滤迟到画面。换代后不再复用旧交互，同一代中短暂读屏失败仍保留有效确认。
 
@@ -57,7 +59,7 @@ verify:
 
 ## 排障
 
-- 命令快照按影子索引身份复用 Git 树。只有同一工作树的队列能写索引，清理 Git 对象时一起清除复用记录。
+- `riffet-changes version` 缺 `commandSnapshots` 时才用影子 Git。原生采集的临时文件在最后一个窗口关闭时清理。
 - Agent 被标记为未安装：`packages/plugin-api/src/kit/cli-resolve.ts#isCliMissing` 会逐个核对已搜索的路径，文件权限或损坏的符号链接会保留为运行故障。
 - 预热命中率低，服务日志持续出现 `prewarm: a new session did not match`：比较两侧的键，看 `launch-input.ts#sessionLaunchInput` 与各后端的 `warmKey` 派生。
 - 等待在服务繁忙时偶发超时：先确认调用走的是 `wait-for.ts#waitFor` 而不是裸 `setTimeout`。
