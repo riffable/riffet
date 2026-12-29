@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeInteraction, NativeStatus, NativeWorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import type { SyncLane, TimelineRow } from '../../../../packages/contracts/src/sync.js';
@@ -563,6 +564,35 @@ describe('sync v3 stream', () => {
     await waitFor(() => expect(finalPart(stream.frames)).toBeDefined());
     app.auth.revokeDevice(device.device.id);
     await waitFor(() => expect(stream.ended).toBe(true));
+  });
+
+  it('resumes the same timeline over WebSocket and closes it when the device is revoked', async () => {
+    const dir = await stateDir();
+    const native = new NativeTranscript();
+    native.type(...turn('t1'));
+    const app = await boot(dir, native);
+    const sessionId = newSession(app, dir);
+    const initial = app.open(sessionId);
+    await waitFor(() => expect(holds(apply(initial.frames), 'answer t1')).toBe(true));
+    const { generation, headSeq } = app.timeline.head(sessionId, 'main')!;
+    initial.close();
+
+    const url = `ws://127.0.0.1:${app.port}/api/v3/sessions/${sessionId}/sync?generation=${encodeURIComponent(generation)}&after=${headSeq}`;
+    const device = app.auth.issueDevice('Phone');
+    const socket = new WebSocket(url, { headers: { host, authorization: `Bearer ${device.token}` } });
+    cleanups.push(() => socket.terminate());
+    const frames: Frame[] = [];
+    socket.on('message', data => {
+      const { frame, id } = JSON.parse(data.toString());
+      frames.push({ event: frame.type, data: frame, id });
+    });
+    await waitFor(() => expect(of(frames, 'hello')[0]?.data).toMatchObject({ generation, headSeq, mode: 'delta' }));
+
+    native.push(...turn('t2'));
+    await waitFor(() => expect(holds(apply(frames), 'answer t2')).toBe(true));
+    expect(expectContiguous(frames, headSeq)).toBeGreaterThan(headSeq);
+    app.auth.revokeDevice(device.device.id);
+    await waitFor(() => expect(socket.readyState).toBe(socket.CLOSED));
   });
 
   it('lets a transcript source settle external turn ends atomically so in-flight drafts never blank on stop', async () => {

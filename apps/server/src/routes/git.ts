@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod/v4';
@@ -9,6 +9,8 @@ import { isWithin } from '../workspace/scope.js';
 import { paths } from './params.js';
 import type { RouteDeps } from './deps.js';
 import type { GitDeliveryMerge, GitLineChange } from '../../../../packages/contracts/src/index.js';
+import { SYNC_BUDGET } from '../../../../packages/contracts/src/sync.js';
+import { guardWebSocket } from '../safe-boundary.js';
 import type { WorkflowService } from '../workflows/service.js';
 import { checkLocal } from './workflows.js';
 import { projectVisibleToClient } from '../native/client-features.js';
@@ -43,30 +45,81 @@ export function registerGitRoutes(app: FastifyInstance, deps: RouteDeps, hosting
   });
   /** `fresh=true` reads again even when the project is being followed and nothing is known to have changed. */
   app.get<{Params:{id:string};Querystring:{fresh?:string}}>('/api/projects/:id/git/status',async(request)=>git.status(store.getProject(request.params.id),request.query.fresh==='true'));
-  /**
-   * The project's status now and each time it changes, as `status` events carrying the whole status.
-   * While any client holds this stream open the project's files are watched (see `followStatus`).
-   */
-  app.get<{Params:{id:string}}>('/api/projects/:id/git/stream',async(request,reply)=>{
-    const project=store.getProject(request.params.id);
-    const unwatch=deps.auth.onRevoke(request,()=>reply.raw.destroy());
-    reply.raw.once('close',unwatch);
-    reply.hijack(); deps.streams.add(reply.raw);
-    reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
-    reply.raw.write(': connected\n\n');
-    const open=()=>!reply.raw.destroyed&&!reply.raw.writableEnded;
-    const heartbeat=setInterval(()=>{if(open())reply.raw.write(': heartbeat\n\n');},15_000);
-    let unfollow:(()=>void)|undefined;
-    reply.raw.on('close',()=>{clearInterval(heartbeat);unfollow?.();deps.streams.delete(reply.raw);});
-    try{
-      const stop=await git.followStatus(project,status=>{if(open())reply.raw.write(`event: status\ndata: ${JSON.stringify(status)}\n\n`);});
-      if(open())unfollow=stop;else stop();
-    }catch(error){
-      // Not a repository: the client is told once and reads status the ordinary way if it wants the reason.
-      // Any other failure just ends the stream, and the client dials again.
-      if(open()&&error instanceof AppError&&error.code==='NOT_A_GIT_REPOSITORY')reply.raw.write(`event: unavailable\ndata: ${JSON.stringify({code:error.code})}\n\n`);
-      if(open())reply.raw.end();
+  type GitStreamRequest = FastifyRequest<{Params:{id:string}}>;
+  const followGitStatus = async (request: GitStreamRequest, project: ReturnType<typeof store.getProject>, stream: {
+    open(): boolean;
+    send(event: 'status'|'unavailable', data: unknown): void;
+    close(): void;
+    destroy(): void;
+    onClose(listener: () => void): void;
+  }) => {
+    const unwatch = deps.auth.onRevoke(request, stream.destroy);
+    let unfollow: (() => void) | undefined;
+    stream.onClose(() => { unwatch(); unfollow?.(); });
+    try {
+      const stop = await git.followStatus(project, status => {
+        if (stream.open()) stream.send('status', status);
+      });
+      if (stream.open()) unfollow = stop;
+      else stop();
+    } catch (error) {
+      if (!stream.open()) return;
+      // The ordinary read carries the localized reason. Other failures let the client reconnect.
+      if (error instanceof AppError && error.code === 'NOT_A_GIT_REPOSITORY') {
+        stream.send('unavailable', { code: error.code });
+      }
+      stream.close();
     }
+  };
+  /** Send the full status now and on changes. Both transports share the project's file watch. */
+  app.route<{Params:{id:string}}>({
+    method: 'GET',
+    url: '/api/projects/:id/git/stream',
+    handler: async (request, reply) => {
+      // Preserve the ordinary HTTP error response when the project is missing.
+      const project = store.getProject(request.params.id);
+      const response = reply.raw;
+      const open = () => !response.destroyed && !response.writableEnded;
+      reply.hijack();
+      deps.streams.add(response);
+      response.writeHead(200, {'Content-Type':'text/event-stream','Cache-Control':'no-cache, no-transform','Connection':'keep-alive','X-Accel-Buffering':'no'});
+      response.write(': connected\n\n');
+      const heartbeat = setInterval(() => { if (open()) response.write(': heartbeat\n\n'); }, SYNC_BUDGET.pingMs);
+      response.once('close', () => { clearInterval(heartbeat); deps.streams.delete(response); });
+      await followGitStatus(request, project, {
+        open,
+        send: (event, data) => { response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`); },
+        close: () => response.end(),
+        destroy: () => response.destroy(),
+        onClose: listener => response.once('close', listener),
+      });
+    },
+    wsHandler: guardWebSocket('git-status-ws', async (socket, request) => {
+      const project = store.getProject(request.params.id);
+      deps.streams.add(socket);
+      const open = () => socket.readyState === socket.OPEN;
+      let awaitingPong = false;
+      const heartbeat = setInterval(() => {
+        if (!open()) return;
+        if (awaitingPong) { socket.terminate(); return; }
+        awaitingPong = true;
+        socket.ping();
+      }, SYNC_BUDGET.pingMs);
+      socket.on('pong', () => { awaitingPong = false; });
+      socket.on('error', () => socket.terminate());
+      socket.once('close', () => { clearInterval(heartbeat); deps.streams.delete(socket); });
+      await followGitStatus(request, project, {
+        open,
+        send: (event, data) => {
+          // A Git snapshot can be larger than a sync frame. Let it drain before queuing another one.
+          if (socket.bufferedAmount > SYNC_BUDGET.frameBytes) { socket.terminate(); return; }
+          socket.send(JSON.stringify({ event, data }));
+        },
+        close: () => socket.close(),
+        destroy: () => socket.terminate(),
+        onClose: listener => socket.once('close', listener),
+      });
+    }),
   });
   /** `base` compares the working tree with `checkpoint:<id>` or a commit instead of the index. */
   app.get<{Params:{id:string};Querystring:{path:string;staged?:string;base?:string;commit?:string;from?:string}}>('/api/projects/:id/git/diff',async(request)=>{

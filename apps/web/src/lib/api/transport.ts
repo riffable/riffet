@@ -38,14 +38,16 @@ const STATUS_TIMEOUT_MS = 15_000;
 const responseDeadlines = new WeakMap<AbortSignal, () => void>();
 /** Signals their deadline aborted: an engine may reject with a plain AbortError rather than the reason. */
 const expired = new WeakSet<AbortSignal>();
-export function timeout(ms = STATUS_TIMEOUT_MS): AbortSignal {
+export function timeout(ms = STATUS_TIMEOUT_MS, cancellation?: AbortSignal): AbortSignal {
   const controller = new AbortController();
+  const signal = cancellation ? AbortSignal.any([controller.signal, cancellation]) : controller.signal;
   const timer = setTimeout(() => {
-    expired.add(controller.signal);
+    if (signal.aborted) return;
+    expired.add(signal);
     controller.abort(new DOMException('The server did not answer in time', 'TimeoutError'));
   }, ms);
-  responseDeadlines.set(controller.signal, () => clearTimeout(timer));
-  return controller.signal;
+  responseDeadlines.set(signal, () => clearTimeout(timer));
+  return signal;
 }
 
 let unauthenticatedHandler: (() => void) | undefined;
@@ -69,7 +71,7 @@ async function responsePayload(response: Response): Promise<unknown> {
 
 const LINKED_API_PATH = /^\/api\/servers\/([^/?#]+)\//;
 
-function routedServerId(path: string): string | undefined {
+export function routedServerId(path: string): string | undefined {
   const match = LINKED_API_PATH.exec(path);
   return match ? decodeURIComponent(match[1]!) : undefined;
 }
@@ -101,17 +103,20 @@ export async function requestResponse(path: string, init: RequestInit = {}): Pro
   let response: Response;
   try {
     response = await fetch(path, { ...init, headers, credentials: 'same-origin' });
-    if (init.signal) responseDeadlines.get(init.signal)?.();
+    init.signal?.throwIfAborted();
   } catch (error) {
     // A timed read that went quiet is a lost connection; only the caller's own abort is passed through.
     if (init.signal?.aborted && !expired.has(init.signal)) throw error;
     // Best-effort keepalive beacons (e.g. tab-hide metrics/jank uploads) are subject to browser
     // 64 KB quotas and lifecycle aborts; their failure must not mark the workbench offline.
-    if (!init.keepalive) reportRequestFailed(targetServerId, Boolean(init.signal && expired.has(init.signal)));
+    if (!init.keepalive) reportRequestFailed(targetServerId);
     throw new HttpError(0, error instanceof Error ? error.message : 'Network request failed');
+  } finally {
+    if (init.signal) responseDeadlines.get(init.signal)?.();
   }
   if (!response.ok && !(response.status === 304 && headers.has('If-None-Match'))) {
     const payload = await responsePayload(response);
+    init.signal?.throwIfAborted();
     const apiError = payload as ApiError | undefined;
     const code = apiError?.error?.code;
     if (response.status === 401 && code === 'UNAUTHENTICATED') unauthenticatedHandler?.();

@@ -47,5 +47,7 @@ Web 工作台根模块：承载壳层装配、多服务器请求层、全局状�
 
 ## 排障
 
+- 侧栏反复显示离线时，检查同一服务器的会话列表请求。后台请求的网络错误和网关错误触发复查；收到应用错误码时按该错误处理。手动重连会取消上一轮列表读取。
+
 - 跨窗格打开文件或引用写回落错会话：核对 `app/workbenchSession.tsx#renderWorkbenchSession` 传入的 `target`（`session`/`project`/`references`/`onOpenPath`）。
 - 依赖越界或 `/api/` 路径报错：分别运行 `pnpm check:layers`、`pnpm check:servers`。

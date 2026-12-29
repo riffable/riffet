@@ -1,6 +1,7 @@
 import type { ExternalSessions } from '../native/external-sessions.js';
 import type { TerminalHolds } from '../native/terminal-hold.js';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
+import type WebSocket from 'ws';
 import type { FastifyRequest } from 'fastify';
 import type { AppSettings, ClientAccess, NativeRunInput, Run, SecurityEvent, SecurityEventKind, Session } from '../../../../packages/contracts/src/index.js';
 import type { Auth } from '../auth.js';
@@ -120,7 +121,7 @@ export interface RouteDeps {
   /** Questions conversations ask the owner (`ask_user`), the inbox's 要你回答 next to task questions. */
   questions: SessionQuestions;
   /** Open SSE responses; the server's `preClose` hook ends them. */
-  streams: Set<ServerResponse>;
+  streams: Set<ServerResponse | WebSocket>;
   monitor: ServiceMonitor;
   /** Admission of new commands and the archive/configuration fences that refuse them. */
   sessionCommands: SessionCommands;

@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import type { ServerResponse } from 'node:http';
+import type { RouteDeps } from './deps.js';
 import type { RoomSendRequest, RoomStreamEvent } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
 import { agentMentionInputs } from '../native/agent-mentions.js';
@@ -17,7 +18,7 @@ function writeSse(res: ServerResponse, event: RoomStreamEvent): void {
 
 export function registerRoomRoutes(
   app: FastifyInstance,
-  deps: { auth: Auth; store: Store; room: RoomService; streams: Set<ServerResponse> },
+  deps: { auth: Auth; store: Store; room: RoomService; streams: RouteDeps['streams'] },
 ): void {
   app.get<{ Params: { id: string } }>('/api/sessions/:id/room', async request => {
     const session = deps.store.getSession(request.params.id);

@@ -1,17 +1,17 @@
 import type { SyncFrame, SyncLane } from '@contracts';
 
 /*
- * Sync protocol v3 on the wire (docs/SYNC-V3.md, 传输): one SSE stream per (session, lane) and plain
+ * Sync protocol v3 on the wire (docs/SYNC-V3.md, 传输): one stream per (session, lane) and plain
  * JSON reads for pages, the outline and blobs. The engine only sees this interface; `browser.ts`
- * implements it with `EventSource` and the app's request helper, the tests with a fake server.
+ * implements it with browser transports and the app's request helper, the tests with a fake server.
  */
 
 export const SYNC_PROTOCOL = 3;
 
 export interface StreamListener {
   open(): void;
-  /** One SSE event: `type` is its `event:` name, `id` its `id:` when it had one. */
-  frame(type: string, data: string, id: string | undefined): void;
+  /** One frame named by `type`, with its resume cursor when the transport exposes one. */
+  frame(type: string, data: string | object, id: string | undefined): void;
   /** `closed`: the stream gave up for good (an HTTP error, an answer that is not SSE); otherwise it redials on its own. */
   error(closed: boolean): void;
 }
@@ -34,10 +34,10 @@ const isSeq = (value: unknown): value is number => typeof value === 'number' && 
  * transcript frame missing the fields its ordering depends on. Loose by design, like the Kotlin
  * decoder: one bad frame must not end the stream.
  */
-export function parseFrame(type: string, data: string): SyncFrame | undefined {
+export function parseFrame(type: string, data: string | object): SyncFrame | undefined {
   if (!KNOWN.has(type) || type === 'ping') return undefined;
   let value: unknown;
-  try { value = JSON.parse(data); } catch { return undefined; }
+  try { value = typeof data === 'string' ? JSON.parse(data) : data; } catch { return undefined; }
   if (!isRecord(value)) return undefined;
   const frame = { ...value, type } as Record<string, unknown>;
   switch (type) {

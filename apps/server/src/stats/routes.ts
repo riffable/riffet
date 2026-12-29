@@ -21,7 +21,7 @@ export interface StatsRouteDeps {
   profileLabel?(backendId: string, profileId: string): string | undefined;
   backendLabel?(backendId: string): string | undefined;
   /** Open SSE responses, so the server can end them on shutdown. */
-  streams?: Set<ServerResponse>;
+  streams?: { add(response: ServerResponse): void; delete(response: ServerResponse): void };
   now?(): number;
 }
 

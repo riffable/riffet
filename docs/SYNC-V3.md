@@ -8,13 +8,13 @@
 
 ## 传输
 
-保留 SSE（服务端 → 客户端）加 HTTP 请求，不改 WebSocket：SSE 的 gzip 已在三端验证，WebSocket 压缩在 Apple 端未验证；翻页与 blob 走 HTTP 可并行、取消、缓存，并沿用现有错误处理。
+Web 在会话所属服务器支持 `sync-v3-ws` 时通过 WebSocket 接收同步帧。浏览器同时打开多个会话时，正文和 Git 状态的实时更新给普通 HTTP 请求留出连接。原生客户端、旧服务以及无法升级的连接沿用 SSE 和 gzip。翻页与 blob 继续走可并行、取消和缓存的 HTTP 请求。
 
 - 连接数：每个标签页只开 lists 流、1 条 sync 和已打开的子 Agent 车道；页面隐藏 60s 关闭 sync，回来续传。局域网 TLS 落地后开 HTTP/2。
 - 控制通道独立：单连接内双队列写入，控制帧优先；转写帧每帧 ≤256KB，快照分块惰性生成，状态帧最多等一块。订阅与取快照在同一同步 tick 内完成（SQLite 同步读），不需要缓冲去重。
 
 ```
-GET /api/v3/sessions/:id/sync?lane=main|sub:<toolCallId>&generation=&after=&budget=&rows=   SSE；也认 Last-Event-ID: <generation>:<seq>
+GET /api/v3/sessions/:id/sync?lane=main|sub:<toolCallId>&generation=&after=&budget=&rows=   WebSocket 或 SSE，SSE 也认 Last-Event-ID: <generation>:<seq>
 GET /api/v3/sessions/:id/timeline?lane&generation&(before|from|around)=<pos>&budget&rows   → TimelinePage
 GET /api/v3/sessions/:id/timeline/changes?lane&generation&after&budget                    → TimelineChanges（预取、补洞）
 GET /api/v3/sessions/:id/outline?lane&generation
@@ -23,6 +23,8 @@ GET /api/v3/sessions/:id/find?lane&generation&q=<查询>                        
 GET /api/sessions/:id/blobs/:hash                                                          不变
 GET /api/sessions/:id/media?snapshot=<工具结果引用>                                          该次工具调用返回的图片字节
 ```
+
+WebSocket 每条文本消息为 `{"frame": <SyncFrame>, "id"?: "<generation>:<seq>"}`，其中 `id` 与 SSE 的事件游标相同。重连时两种传输都可以通过 `generation` 和 `after` 查询参数续传。
 
 发送、引导、交互、停止活动等控制请求不变。
 

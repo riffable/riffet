@@ -14,15 +14,19 @@
 // perf-rules: allow bounded by the objects of the linked servers' lists, released per server by forgetServer
 const located = new Map<string, string>();
 
-// perf-rules: allow one negotiated flag per active link, released by forgetServer
-const referenceSupport = new Map<string, boolean>();
+// perf-rules: allow one negotiated feature list per active link, released by forgetServer
+const linkedFeatures = new Map<string, readonly string[]>();
 
-export function setLinkedReferenceSupport(server: string, supported: boolean) {
-  referenceSupport.set(server, supported);
+export function setLinkedFeatures(server: string, features: readonly string[]) {
+  linkedFeatures.set(server, features);
+}
+
+export function linkedSupports(server: string, feature: string) {
+  return linkedFeatures.get(server)?.includes(feature);
 }
 
 export function linkedReferenceSupport(server: string) {
-  return referenceSupport.get(server);
+  return linkedSupports(server, 'session-references-v1');
 }
 
 /** Records that these objects live on `serverId`; `undefined` is the entry server. */
@@ -35,7 +39,7 @@ export function locate(ids: Iterable<string>, serverId: string | undefined): voi
 
 /** Drops where `serverId`'s objects are, when its lists are closed (unlinked, or no longer operable from here). */
 export function forgetServer(serverId: string): void {
-  referenceSupport.delete(serverId);
+  linkedFeatures.delete(serverId);
   for (const [id, server] of located) if (server === serverId) located.delete(id);
 }
 

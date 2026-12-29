@@ -1,5 +1,4 @@
 import { cpus, freemem, hostname, loadavg, totalmem, uptime } from 'node:os';
-import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { AppError } from './errors.js';
 import { canTerminateInstance, details, mapProcesses, ProcessControls, snapshot, type ProcessRow } from './process/index.js';
@@ -41,7 +40,7 @@ interface RouteTally { method: string; route: string; count: number; errors: num
 interface OwnedProcess { row: ProcessRow; info: ServiceProcess }
 
 export interface ServiceMonitorDeps {
-  store: Store; terminal: TerminalService; streams: Set<ServerResponse>;
+  store: Store; terminal: TerminalService; streams: ReadonlySet<unknown>;
   /** Active server memory profile (`full` or `lite`). */
   profile?: 'full' | 'lite';
   /** Resolved two-axis server resource governance summary (`docs/guide/performance.md` §3.9). */

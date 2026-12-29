@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WEB_STORAGE_BUDGET, type LinkedTeamMember, type ServerInfo, type Session } from '@contracts';
-import { api, apiFor, linkedTeamAvatarUrl, requestResponse, subscribeServerReachability, type Bootstrap, type ProjectRecord, type ServerReachabilityEvent } from '@/lib/api';
+import { api, apiFor, isUnreachable, linkedTeamAvatarUrl, requestResponse, subscribeServerReachability, type Bootstrap, type ProjectRecord, type ServerReachabilityEvent } from '@/lib/api';
 import { HttpError } from '@/lib/errors';
 import { forgetServer, locate } from '@/lib/server-routing';
 import { isUncertainRequest } from '../session/nativeOutbox';
+import { watchGitStatus } from './gitStatusStore';
 import { createListsStore } from './listsStore';
 import { createServerLists } from './serverLists';
 import { readServerAvailability } from './serverAvailability';
@@ -19,6 +20,31 @@ describe('server availability', () => {
   afterEach(() => {
     forgetServer('peer-1');
     forgetServer('peer-2');
+  });
+
+  it('falls back to SSE when a relay accepts the Git socket but the peer rejects the upgrade', () => {
+    vi.useFakeTimers();
+    const socket = { onopen: () => {}, onclose: () => {}, close: vi.fn() };
+    const ws = vi.fn(function () { return socket; });
+    const sse = vi.fn(function () { return Object.assign(new EventTarget(), { close() {} }); });
+    vi.stubGlobal('WebSocket', ws);
+    vi.stubGlobal('EventSource', sse);
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout, location: { href: 'http://localhost/' } }));
+    vi.stubGlobal('document', new EventTarget());
+    locate(['project'], 'peer-1');
+    const stop = watchGitStatus('project');
+    try {
+      socket.onopen();
+      socket.onclose();
+      expect(ws).toHaveBeenCalledOnce();
+      expect(sse).toHaveBeenCalledOnce();
+      expect(sse).toHaveBeenCalledWith(expect.stringContaining('/api/servers/peer-1/projects/project/git/stream'));
+    } finally {
+      stop();
+      vi.runAllTimers();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
   });
 
   it('marks everything offline when the entry server is offline', () => {
@@ -75,14 +101,16 @@ describe('server availability', () => {
     try {
       // Healthy server returning an application-level 503 stays reachable.
       fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'NATIVE_PROFILE_UNAVAILABLE', message: 'No profile' } }), { status: 503, headers: { 'content-type': 'application/json' } }));
-      await expect(requestResponse('/api/models')).rejects.toThrow();
+      const error = await requestResponse('/api/models').catch((reason: unknown) => reason);
+      expect(error).toBeInstanceOf(HttpError);
+      expect(isUnreachable(error)).toBe(false);
       expect(events).toEqual([{ reachable: true }]);
 
-      // Opaque proxy 503 marks entry unreachable.
+      // The gateway and a failed fetch both need a list probe.
       events.length = 0;
       fetchSpy.mockResolvedValueOnce(new Response('Service Unavailable', { status: 503 }));
       await expect(requestResponse('/api/models')).rejects.toThrow();
-      expect(events).toEqual([{ reachable: false }]);
+      expect(events).toEqual([{ reachable: false, probe: true }]);
 
       // Linked peer restarting marks entry reachable and only that peer unreachable.
       events.length = 0;
@@ -94,7 +122,7 @@ describe('server availability', () => {
       events.length = 0;
       fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
       await expect(requestResponse('/api/servers/peer-1/sessions')).rejects.toThrow();
-      expect(events).toEqual([{ serverId: 'peer-1', reachable: false }]);
+      expect(events).toEqual([{ serverId: 'peer-1', reachable: false, probe: true }]);
 
       // Best-effort keepalive beacons never flip the workbench offline on rejection.
       events.length = 0;
@@ -171,8 +199,17 @@ describe('server availability', () => {
         cache: { load: () => cached, save: () => {}, refresh: () => {}, clear: () => {}, retire: () => {} },
       });
       disconnect = lists.connect();
-      lists.fail('无法连接 Riffet 服务器', true);
-      expect(lists.get().status).toBe('offline');
+      // A failed background request first checks sessions. A healthy list stays online.
+      fetchSpy.mockRejectedValueOnce(new TypeError('Network request failed'));
+      await expect(requestResponse('/api/models')).rejects.toThrow();
+      await vi.waitFor(() => expect(lists.get().status).toBe('fresh'));
+      expect(reloadCount).toBe(0);
+
+      // An unavailable list confirms the outage.
+      fetchSpy.mockRejectedValueOnce(new TypeError('Network request failed'))
+        .mockRejectedValueOnce(new TypeError('Network request failed'));
+      await expect(requestResponse('/api/models')).rejects.toThrow();
+      await vi.waitFor(() => expect(lists.get().status).toBe('offline'));
 
       // Any reachable answer triggers a single sessions check -> single bootstrap reload.
       await requestResponse('/api/models');
@@ -361,6 +398,60 @@ describe('server availability', () => {
     } finally {
       disconnect?.();
       vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('replaces stalled list reads on retry and ignores their late results', async () => {
+    class FakeEventSource extends EventTarget { close() {} }
+    vi.stubGlobal('EventSource', FakeEventSource);
+    vi.stubGlobal('window', Object.assign(new EventTarget(), { setTimeout, clearTimeout, setInterval, clearInterval }));
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }));
+    const pending = new Map<string, { signal: AbortSignal; finish: () => void }>();
+    let stalled = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (!stalled) return Response.json([{ id: `${path}-fresh` }]);
+      const isTerminals = path === '/api/terminals';
+      const oldBody = isTerminals
+        ? { error: { code: 'SERVICE_CLOSED', message: 'Shutting down' } }
+        : [{ id: `${path}-old` }];
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          pending.set(path, { signal: init!.signal!, finish: () => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify(oldBody)));
+            controller.close();
+          } });
+        },
+      }), { status: isTerminals ? 503 : 200, headers: { 'content-type': 'application/json' } });
+    });
+    const lists = createListsStore({
+      settings: createSettingsStore({}), selectedSessionId: () => '',
+      handlers: { selectSession() {}, reload() {} },
+    });
+    const disconnect = lists.connect();
+    try {
+      lists.retryConnection();
+      // Fetch has returned the headers, but neither response body has finished.
+      await Promise.resolve();
+      expect(pending.size).toBe(2);
+      lists.fail('无法连接 Riffet 服务器', true);
+      stalled = false;
+      lists.retryConnection();
+      expect([...pending.values()].every(({ signal }) => signal.aborted)).toBe(true);
+      await vi.waitFor(() => {
+        expect(lists.get().status).toBe('fresh');
+        expect(lists.get().sessions.map(({ id }) => id)).toEqual(['/api/sessions-fresh']);
+        expect(lists.get().terminals.map(({ id }) => id)).toEqual(['/api/terminals-fresh']);
+      });
+
+      const recovered = lists.get();
+      for (const { finish } of pending.values()) finish();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(lists.get()).toBe(recovered);
+    } finally {
+      disconnect();
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }

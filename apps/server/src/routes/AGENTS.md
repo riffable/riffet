@@ -65,5 +65,6 @@ HTTP 与 WebSocket 路由只做协议转换、参数校验和客户端能力过�
 - 自动化页「最近运行」出现无名记录：`/api/automation-runs` 与 `/api/automations` 共用 `orchestration.ts` 的 `listedAutomations` 过滤；已执行唤醒和稍后发送不入列表，其运行记录也不返回。
 - 浏览器崩溃报告：服务日志 `[riffet] browser crash report received`（`browser-diagnostics.ts`）。
 - 终端交互归因：日志 `[riffet] native interaction` / `native interaction failed` 记录会话、交互 id、动作、来源与设备（`native.ts`）。
+- Web 打开多个会话后报离线且服务端没有 5xx 时，检查会话同步和项目 Git 状态是否升级为 WebSocket。多条 SSE 会占满浏览器对同一 HTTP/1.1 站点的连接。
 - 列表滞后：`sessions.ts` 的 SSE 与 WS 发同一组 revision，先确认客户端协商哪条。
 - `/api/bootstrap` 或 `/api/terminals` 报 `404 PROJECT_NOT_FOUND`：能力过滤（`visibleProjectItemsForClient`、`visibleSessionsForClient`）须传非抛出查表（`projectsById.get` / `store.findProject`），缺失项目的孤立记录直接跳过，勿让单条残留打挂整页。

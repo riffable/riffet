@@ -1,7 +1,7 @@
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import type { GitStatus } from '@contracts';
-import { api, gitStatusStreamUrl, HttpError, openEventSource } from '@/lib/api';
+import { SYNC_BUDGET, type GitStatus } from '@contracts';
+import { api, gitStatusStreamUrl, HttpError, openEventSource, openWebSocket, streamSocketUrl } from '@/lib/api';
 import { registerCache } from '@/lib/cache-registry';
 import { createStore, useStore } from '@/lib/store';
 import { errorMessage, reconnectDelay } from '@/lib/utils';
@@ -85,46 +85,84 @@ export function refreshGitStatus(projectId: string, fresh = false): Promise<void
  * status is read on focus and when the page comes back into view instead.
  */
 function openStream(projectId: string): () => void {
-  let source: EventSource | undefined;
+  let disconnect: (() => void) | undefined;
   let retryTimer: number | undefined;
   let retries = 0;
   let live = false;
   let closed = false;
+  let useSse = false;
+
+  const drop = () => {
+    const stop = disconnect;
+    disconnect = undefined;
+    live = false;
+    stop?.();
+  };
+  const receive = (status: GitStatus) => {
+    live = true;
+    retries = 0;
+    supersedeReads(projectId);
+    put(projectId, { status });
+  };
+  const unavailable = () => {
+    drop();
+    // The ordinary read carries the reason and the stream has nothing more to send.
+    const pending = reads.get(`${projectId}:false`);
+    supersedeReads(projectId);
+    if (pending) void pending.promise.then(() => { if (!closed) void refreshGitStatus(projectId); });
+    else void refreshGitStatus(projectId);
+  };
+  const retry = () => {
+    drop();
+    if (retryTimer !== undefined) return;
+    void refreshGitStatus(projectId);
+    retryTimer = window.setTimeout(connect, reconnectDelay(++retries));
+  };
+  const openSse = (url: string) => {
+    const source = openEventSource(url);
+    const stop = () => source.close();
+    disconnect = stop;
+    source.addEventListener('status', (event) => {
+      if (disconnect !== stop) return;
+      try { receive(JSON.parse((event as MessageEvent<string>).data) as GitStatus); }
+      catch { /* A frame cut short; the next one replaces it. */ }
+    });
+    source.addEventListener('unavailable', () => { if (disconnect === stop) unavailable(); });
+    source.onerror = () => {
+      if (disconnect !== stop) return;
+      live = false;
+      if (source.readyState === EventSource.CLOSED) retry();
+    };
+  };
   const connect = () => {
     retryTimer = undefined;
     if (closed) return;
-    const current = openEventSource(gitStatusStreamUrl(projectId));
-    source = current;
-    current.addEventListener('status', (event) => {
-      if (closed || source !== current) return;
-      try {
-        const status = JSON.parse((event as MessageEvent<string>).data) as GitStatus;
-        live = true;
-        retries = 0;
-        supersedeReads(projectId);
-        put(projectId, { status });
-      } catch { /* A frame cut short; the next one replaces it. */ }
-    });
-    // Not a repository, say: the ordinary read carries the reason, and nothing more will come from here.
-    current.addEventListener('unavailable', () => {
-      if (closed || source !== current) return;
-      source = undefined;
-      live = false;
-      current.close();
-      const pending = reads.get(`${projectId}:false`);
-      supersedeReads(projectId);
-      if (pending) void pending.promise.then(() => { if (!closed) void refreshGitStatus(projectId); });
-      else void refreshGitStatus(projectId);
-    });
-    current.onerror = () => {
-      if (closed || source !== current) return;
-      live = false;
-      if (current.readyState !== EventSource.CLOSED || retryTimer !== undefined) return;
-      source = undefined;
-      current.close();
-      retries += 1;
-      void refreshGitStatus(projectId);
-      retryTimer = window.setTimeout(connect, reconnectDelay(retries));
+    const url = gitStatusStreamUrl(projectId);
+    const socketUrl = useSse ? undefined : streamSocketUrl(url, 'git-status-ws');
+    if (!socketUrl) { openSse(url); return; }
+
+    let socket: WebSocket;
+    try { socket = openWebSocket(socketUrl); }
+    catch { useSse = true; openSse(url); return; }
+    const onClose = () => {
+      if (disconnect !== stop) return;
+      // A relay can accept the upgrade before the peer does. Its first status confirms the subscription.
+      if (live) { retry(); return; }
+      useSse = true;
+      drop();
+      connect();
+    };
+    const handshake = window.setTimeout(onClose, SYNC_BUDGET.pingMs);
+    const stop = () => { window.clearTimeout(handshake); socket.close(); };
+    disconnect = stop;
+    socket.onopen = () => window.clearTimeout(handshake);
+    socket.onclose = onClose;
+    socket.onmessage = ({ data }) => {
+      if (disconnect !== stop || typeof data !== 'string') return;
+      let frame: { event?: string; data?: GitStatus } | undefined;
+      try { frame = JSON.parse(data); } catch { return; }
+      if (frame?.event === 'status' && frame.data) receive(frame.data);
+      if (frame?.event === 'unavailable') unavailable();
     };
   };
   connect();
@@ -133,7 +171,7 @@ function openStream(projectId: string): () => void {
   document.addEventListener('visibilitychange', refresh);
   return () => {
     closed = true;
-    source?.close();
+    drop();
     if (retryTimer !== undefined) window.clearTimeout(retryTimer);
     window.removeEventListener('focus', refresh);
     document.removeEventListener('visibilitychange', refresh);

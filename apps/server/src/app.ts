@@ -693,7 +693,7 @@ export async function createApp(options: AppOptions = {}) {
   listening=()=>app.server.address();
   // VS2 H.264 IDR frames can exceed the old 256 KiB cap, so the WebSocket ceiling is video-sized.
   await app.register(websocket,{options:{maxPayload:VIRTUAL_SCREEN_BUDGET.wsMaxMessageBytes}});
-  const streams=new Set<import('node:http').ServerResponse>();
+  const streams:RouteDeps['streams']=new Set();
   // Exact matches on the matched route pattern, so a shaped or encoded path stays guarded.
   // WEBHOOK_ROUTE: the endpoint's signature or token is the credential (docs/WEBHOOKS.md).
   const PUBLIC_API=new Set(['/api/auth/status','/api/auth/login','/api/devices/pair','/api/devices/prove','/api/client-reports',LINK_TUNNEL_ROUTE,WEBHOOK_ROUTE]);
@@ -1026,7 +1026,7 @@ export async function createApp(options: AppOptions = {}) {
   registerDiagramAssets(app,diagrams,!lite);
   registerContentPreview(app);
   registerPluginViewFrame(app);
-  app.addHook('preClose',async()=>{for(const stream of streams)stream.end();});
+  app.addHook('preClose',async()=>{for(const stream of streams){if('terminate' in stream)stream.terminate();else stream.end();}});
   registerStatsRoutes(app,{store,auth,subscribe:listener=>stats.subscribe(listener),streams,
     profileLabel:(backendId,profileId)=>isNativeBackendId(backendId)?settings.getNativeBackendProfiles(backendId).profiles.find(profile=>profile.id===profileId)?.name:undefined,
     backendLabel:backendId=>isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined});

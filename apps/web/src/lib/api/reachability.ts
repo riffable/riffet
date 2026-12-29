@@ -8,7 +8,7 @@ export interface ServerReachabilityEvent {
   /** The linked server id, or undefined for the entry server. */
   serverId?: string;
   reachable: boolean;
-  /** True when a single timed-out read should trigger a probe instead of flipping an open stream offline at once. */
+  /** A failed request or gateway response needs confirmation from the session list. */
   probe?: boolean;
 }
 
@@ -36,23 +36,21 @@ export const SERVER_UNAVAILABLE_CODES = new Set([
   'LINK_OFFLINE',
 ]);
 
-/**
- * The server could not be reached, a gateway in front of it answered for it (a restart behind a
- * proxy's 502/503/504), or a timed read never started. None of these say anything about the sign-in;
- * the app's own 500 does say something, and is shown as the error it is.
- */
+function gatewayUnavailable(status: number, code?: string): boolean {
+  return !code && (status === 502 || status === 503 || status === 504);
+}
+
 export function isUnreachable(error: unknown): boolean {
-  if (error instanceof HttpError) return error.status === 0 || error.status === 502 || error.status === 503 || error.status === 504;
+  if (error instanceof HttpError) {
+    return error.status === 0 || gatewayUnavailable(error.status, error.code)
+      || SERVER_UNAVAILABLE_CODES.has(error.code ?? '');
+  }
   return (error as { name?: unknown } | undefined)?.name === 'TimeoutError';
 }
 
-/** No response arrived. `serverId` is the linked server the request was routed to, if any. */
-export function reportRequestFailed(serverId: string | undefined, timedOut: boolean): void {
-  emitServerReachability({
-    ...(serverId ? { serverId } : {}),
-    reachable: false,
-    ...(timedOut ? { probe: true } : {}),
-  });
+/** A single failed fetch can be specific to that request. Check the affected server's list. */
+export function reportRequestFailed(serverId?: string): void {
+  emitServerReachability({ ...(serverId ? { serverId } : {}), reachable: false, probe: true });
 }
 
 /**
@@ -63,14 +61,11 @@ export function reportResponse(serverId: string | undefined, status: number, ok:
   if (ok) {
     emitServerReachability({ reachable: true });
     if (serverId) emitServerReachability({ serverId, reachable: true });
-  } else if (code === 'LINK_OFFLINE' && serverId) {
-    emitServerReachability({ reachable: true });
-    emitServerReachability({ serverId, reachable: false });
   } else if (code && SERVER_UNAVAILABLE_CODES.has(code)) {
     if (serverId) emitServerReachability({ reachable: true });
     emitServerReachability({ ...(serverId ? { serverId } : {}), reachable: false });
-  } else if (!code && (status === 502 || status === 503 || status === 504)) {
-    emitServerReachability({ ...(serverId ? { serverId } : {}), reachable: false });
+  } else if (gatewayUnavailable(status, code)) {
+    reportRequestFailed(serverId);
   } else {
     emitServerReachability({ reachable: true });
     if (serverId) emitServerReachability({ serverId, reachable: true });

@@ -23,6 +23,7 @@
  *   `terminals` (docs/LIST-SYNC.md).
  * - `list-stream-ws`: `GET /api/lists/stream` also accepts a WebSocket upgrade, carrying each lists
  *   event as a JSON text message with `event` and `data` fields.
+ * - `sync-v3-ws` and `git-status-ws`: the session sync and project Git status streams accept WebSocket upgrades.
  * - `server-links-v1`: the server links with others (docs/SERVER-LINKS.md). `GET /api/servers` lists them,
  *   `/api/servers/<serverId>/<path>` reaches a linked server's `/api/<path>`, `GET /api/bootstrap` carries `serverId`
  *   and `servers`, and the lists stream sends `servers` when one is added, removed, or comes up or down.
@@ -33,9 +34,9 @@
  * - `transport-tls-v1`: the server also speaks TLS on its port, with the certificate whose fingerprint the pairing code
  *   carries as `fp`; a device paired over TLS with a client certificate is bound to it (docs/TRANSPORT-SECURITY.md §2–§5).
  */
-export type ProtocolFeature = 'list-etag' | 'sync-v3' | 'integrations-v1' | 'quick-chat' | 'pi-agent' | 'antigravity-agent' | 'projectless-tasks' | 'plugin-agents' | 'session-references-v1' | 'session-delete-v1' | 'list-delta' | 'list-stream-ws' | 'file-write-v1' | 'server-links-v1' | 'team-members' | 'linked-team-v1' | 'transport-tls-v1' | 'link-web-v1' | 'link-web-login-v1' | 'link-push-v1';
+export type ProtocolFeature = 'list-etag' | 'sync-v3' | 'integrations-v1' | 'quick-chat' | 'pi-agent' | 'antigravity-agent' | 'projectless-tasks' | 'plugin-agents' | 'session-references-v1' | 'session-delete-v1' | 'list-delta' | 'list-stream-ws' | 'sync-v3-ws' | 'git-status-ws' | 'file-write-v1' | 'server-links-v1' | 'team-members' | 'linked-team-v1' | 'transport-tls-v1' | 'link-web-v1' | 'link-web-login-v1' | 'link-push-v1';
 export interface ProtocolInfo { version: number; features: ProtocolFeature[]; }
-export const PROTOCOL_INFO: ProtocolInfo = { version: 3, features: ['list-etag', 'sync-v3', 'integrations-v1', 'quick-chat', 'pi-agent', 'antigravity-agent', 'projectless-tasks', 'plugin-agents', 'session-references-v1', 'session-delete-v1', 'list-delta', 'list-stream-ws', 'file-write-v1', 'server-links-v1', 'team-members', 'linked-team-v1', 'transport-tls-v1', 'link-web-v1', 'link-web-login-v1', 'link-push-v1'] };
+export const PROTOCOL_INFO: ProtocolInfo = { version: 3, features: ['list-etag', 'sync-v3', 'integrations-v1', 'quick-chat', 'pi-agent', 'antigravity-agent', 'projectless-tasks', 'plugin-agents', 'session-references-v1', 'session-delete-v1', 'list-delta', 'list-stream-ws', 'sync-v3-ws', 'git-status-ws', 'file-write-v1', 'server-links-v1', 'team-members', 'linked-team-v1', 'transport-tls-v1', 'link-web-v1', 'link-web-login-v1', 'link-push-v1'] };
 /** Request header naming the features a client understands, comma-separated. */
 export const CLIENT_FEATURES_HEADER = 'x-riffet-features';
 /** Request header naming the client's active UI locale (`'zh-Hans'` or `'en'`). */
