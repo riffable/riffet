@@ -6,6 +6,7 @@ import { closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, rea
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { nativeProcessAvailable } from '../process/index.js';
 import { Store } from '../store.js';
 import { SettingsService } from '../settings/index.js';
 import { muxExecutable } from './mux-bin.js';
@@ -596,6 +597,29 @@ describe.skipIf(!muxAvailable)('TerminalService CLI lifecycle and streaming', ()
     await vi.waitFor(() => expect(reattached.some(message => message.type === 'snapshot')).toBe(true), { timeout: 5000 });
     expect(store.getTerminal(terminal.id).state).toBe('running');
   }, 20_000);
+
+  it.skipIf(!nativeProcessAvailable || !existsSync('/bin/zsh'))('recognizes an idle exec zsh without marking a running shell builtin idle', async () => {
+    const { service, terminal, store } = await shell();
+    const { id } = terminal;
+    await service.paste(id, 'exec /bin/zsh -f', true);
+    await vi.waitFor(async () => {
+      expect(await service.inspectProcesses(id)).toMatchObject({ commandRunning: false, processCount: 1, processes: [{ name: 'zsh' }] });
+    }, { timeout: 6000 });
+    expect(store.getTerminal(id).commandRunning).toBeUndefined();
+
+    // read runs in the foreground shell itself, with no child process.
+    await service.paste(id, "read 'answer?waiting-for-input> '", true);
+    await vi.waitFor(async () => expect((await service.screen(id))?.trimEnd()).toMatch(/waiting-for-input>$/));
+    expect((await service.inspectProcesses(id)).commandRunning).not.toBe(false);
+    await service.sendKeys(id, ['Enter']);
+    await vi.waitFor(async () => expect((await service.inspectProcesses(id)).commandRunning).toBe(false));
+    await service.paste(id, 'sleep 60 &', true);
+    await vi.waitFor(async () => {
+      const summary = await service.inspectProcesses(id);
+      expect(summary.processCount).toBeGreaterThan(1);
+      expect(summary.commandRunning).not.toBe(false);
+    });
+  }, 15_000);
 
   it('injects non-invasive OSC 133/7 shell integration for zsh/bash and launches configured shell profiles', async () => {
     const shellBin = existsSync('/bin/zsh') ? '/bin/zsh' : existsSync('/bin/bash') ? '/bin/bash' : undefined;

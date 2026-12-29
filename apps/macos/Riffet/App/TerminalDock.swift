@@ -277,10 +277,9 @@ final class TerminalDock {
                 return
             }
             let processes = try? await self.workbench?.host.api?.terminalProcesses(id: id)
-            let hasRunningCommand = info.commandRunning?.boolValue != false || processes?.commandRunning?.boolValue == true
-            let hasChildren = (processes?.processCount ?? 0) > 1
             let activePorts = processes?.listeningPorts ?? info.listeningPorts ?? []
-            if !hasRunningCommand && !hasChildren && activePorts.isEmpty {
+            if let processes, processes.complete, processes.commandRunning?.boolValue == false,
+               processes.processCount == 1, activePorts.isEmpty {
                 endShell(id, projectId: projectId, panelKey: key)
                 return
             }

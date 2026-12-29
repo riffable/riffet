@@ -664,14 +664,17 @@ export class MuxHost {
     }
   }
 
+  async readGridState(terminalId: string) {
+    type GridState = {
+      cols: number; rows: number; cursorRow?: number; cursorY?: number; lastContentRow?: number | null;
+      scrollbackRows?: number; activeScreen?: string; bracketedPaste?: boolean;
+    };
+    const raw = await this.request<{ diagnostics: GridState } | GridState>(terminalId, 'grid_diagnostics');
+    return 'diagnostics' in raw ? raw.diagnostics : raw;
+  }
+
   async gridDiagnostics(terminalId: string): Promise<TerminalGridDiagnostics> {
-    const raw = await this.request<
-      | { diagnostics?: { cols: number; rows: number; cursorRow?: number; cursorY?: number; lastContentRow?: number | null } }
-      | { cols: number; rows: number; cursorRow?: number; cursorY?: number; lastContentRow?: number | null }
-    >(terminalId, 'grid_diagnostics', {}, 5_000);
-    const res = raw && typeof raw === 'object' && 'diagnostics' in raw && raw.diagnostics
-      ? raw.diagnostics
-      : (raw as { cols: number; rows: number; cursorRow?: number; cursorY?: number; lastContentRow?: number | null });
+    const res = await this.readGridState(terminalId);
     const cursorRow = res.cursorRow ?? (typeof res.cursorY === 'number' ? res.cursorY + 1 : 1);
     let lastContentRow = res.lastContentRow;
     if (lastContentRow === undefined) {
@@ -694,11 +697,7 @@ export class MuxHost {
 
   async scrollbackStats(terminalId: string): Promise<{ cols: number; rows: number; scrollbackRows: number } | undefined> {
     try {
-      const raw = await this.request<
-        | { diagnostics?: { cols?: number; rows?: number; scrollbackRows?: number } }
-        | { cols?: number; rows?: number; scrollbackRows?: number }
-      >(terminalId, 'grid_diagnostics', {}, 5_000);
-      const res = raw && typeof raw === 'object' && 'diagnostics' in raw && raw.diagnostics ? raw.diagnostics : (raw as { cols?: number; rows?: number; scrollbackRows?: number });
+      const res = await this.readGridState(terminalId);
       if (typeof res.cols !== 'number' || typeof res.rows !== 'number') return undefined;
       return { cols: res.cols, rows: res.rows, scrollbackRows: Math.max(0, res.scrollbackRows ?? 0) };
     } catch {

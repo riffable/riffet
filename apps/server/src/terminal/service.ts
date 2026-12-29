@@ -360,7 +360,7 @@ export class TerminalService {
     this.publicTerminal(id);
     const info = await this.get(id);
     const status = info.state === 'exited' ? { alive: false, cols: info.cols, rows: info.rows } : await this.requireMuxStatus(id);
-    return inspectTerminalProcesses({ terminalId: id, status, commandRunning: info.commandRunning });
+    return inspectTerminalProcesses(info, status, this.muxHost);
   }
 
   async signalProcesses(id: string, input: { signal: TerminalSignalName; target: TerminalSignalTarget }) {

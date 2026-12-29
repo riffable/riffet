@@ -1,11 +1,12 @@
 import { basename } from 'node:path';
 import {
   TERMINAL_BUDGET,
-  type TerminalListeningPort, type TerminalProcessSummary, type TerminalSignalName, type TerminalSignalTarget,
+  type TerminalInfo, type TerminalListeningPort, type TerminalProcessSummary, type TerminalSignalName, type TerminalSignalTarget,
 } from '../../../../packages/contracts/src/index.js';
 import { redactSensitiveText } from '@riffet/plugin-api/kit';
 import { details, loopbackPorts, mapProcesses, ProcessControls, snapshot, type ProcessRow } from '../process/index.js';
-import type { MuxStatus } from './mux-host.js';
+import type { MuxHost, MuxStatus } from './mux-host.js';
+import { detectShellKind } from './shell-integration.js';
 
 async function terminalTree(status: MuxStatus) {
   const rows: ProcessRow[] = [];
@@ -89,25 +90,40 @@ function displayCommand(argv: string[] | undefined): string | undefined {
   return redactSensitiveText(visible.join(' ')).replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').slice(0, TERMINAL_BUDGET.processCommandMaxChars);
 }
 
-export async function inspectTerminalProcesses({ terminalId, status, commandRunning }: {
-  terminalId: string; status: MuxStatus; commandRunning?: boolean;
-}): Promise<TerminalProcessSummary> {
+export async function inspectTerminalProcesses(
+  info: TerminalInfo, status: MuxStatus, mux: Pick<MuxHost, 'readGridState'>,
+): Promise<TerminalProcessSummary> {
+  let commandRunning = status.commandRunning ?? info.commandRunning;
   const { rows, table } = await terminalTree(status);
   const foreground = new Set(foregroundRows(rows, status, commandRunning).map(row => row.pid));
-  const [argv, { ports, complete }] = await Promise.all([
+  const [argv, { ports, complete: portsComplete }] = await Promise.all([
     status.passwordInput ? [] : mapProcesses(rows.slice(0, TERMINAL_BUDGET.processDetailMaxRows), async row => (await details(row, ['argv']))?.argv),
     collectPorts(rows),
   ]);
+  const foregroundCommand = status.foregroundCommand || status.fgCommand || undefined;
+  // Older hosts omit the PTY group. Only match by name when the root is the entire tree.
+  const root = rows[0];
+  const rootForeground = status.foregroundPgid !== undefined
+    ? status.foregroundPgid === root?.pgid
+    : table?.complete === true && rows.length === 1 && foregroundCommand === root?.name;
+  const complete = status.alive === false || Boolean(table?.complete && root && portsComplete);
+  // A startup file can exec another shell before the OSC 133 hooks load. A builtin
+  // like read also leaves a lone shell, so require evidence of line editing too.
+  if (info.kind === 'shell' && commandRunning === undefined && complete && rootForeground
+    && root && rows.length === 1 && detectShellKind(root.name) && !ports.length && status.passwordInput === false) {
+    const grid = await mux.readGridState(info.id).catch(() => undefined);
+    if (grid?.activeScreen === 'primary' && grid.bracketedPaste === true) commandRunning = false;
+  }
   return {
-    terminalId, alive: status.alive === true, rootPid: rows[0]?.pid,
-    foregroundCommand: status.foregroundCommand || status.fgCommand || undefined, commandRunning,
+    terminalId: info.id, alive: status.alive === true, rootPid: root?.pid,
+    foregroundCommand, commandRunning,
     totalRssBytes: rows.reduce((total, row) => total + row.rssBytes, 0), processCount: rows.length,
     processes: rows.map(({ pid, ppid, pgid, start, name, rssBytes, elapsedSec }, index) => ({
       pid, ppid, pgid, start, name, rssBytes, elapsedSec, command: displayCommand(argv[index]),
-      isForeground: foreground.has(pid) || (index === 0 && foreground.size === 0 && status.foregroundPgid === pgid),
+      isForeground: foreground.has(pid) || (index === 0 && foreground.size === 0 && rootForeground),
     })),
     listeningPorts: ports, cgroupMemoryBytes: status.cgroupMemoryBytes, cgroupOomKills: status.cgroupOomKills,
-    complete: status.alive === false || (Boolean(table?.complete && rows.length) && complete),
+    complete,
     sampledAt: table?.sampledAt ?? Date.now(),
   };
 }

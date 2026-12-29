@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Web and Mac can now close idle terminals without asking for confirmation when Bash switches to zsh at startup.
 - iPhone has a taller glass tab bar that shares a surface with the new session and team composers. The selection slides even on the first switch after launch and follows your finger when you drag across the bar. On iPhone Duo, tabs appear as separate glass buttons along the side. The session list stays beside the conversation when you unfold the phone in landscape.
 - Web videos open in the built-in player, fit the preview, and pause when you switch away. If playback fails, you can retry or download the file.
 - On the web, a diagonal wave of light moves across nine dots while a reply is in progress. Conversation spacing, sidebar headings and floating panel tabs are easier to follow, and service metrics fill complete rows.

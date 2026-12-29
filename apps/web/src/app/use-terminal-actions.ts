@@ -81,20 +81,14 @@ export function useTerminalActions() {
   }, [createShell, lastShellTab, ui]);
 
   /**
-   * An idle shell with no children or listening ports closes at once. A running command or a
-   * shell that never reported its prompt asks first. An off-screen shell needs a fresh state read.
+   * The process summary checks the live shell even for off-screen tabs. Only a known idle
+   * shell with no children or listening ports closes at once.
    * The shell leaves the list (and its tab the panel) before the server has stopped it; if stopping
    * fails it comes back, shown.
    */
   const closeTerminal = useCallback(async (terminal: TerminalInfo, options?: { embedded?: boolean; onClosing?: () => void }) => {
-    const { panelOpen, panelTab } = ui.get();
-    const live = panelOpen && panelTab === terminalTab(terminal.id) && terminal.commandRunning === false;
-    const [current, processes] = await Promise.all([
-      live ? terminal : api.getTerminal(terminal.id).catch(() => terminal),
-      isShellTerminal(terminal) ? api.getTerminalProcesses(terminal.id).catch(() => undefined) : undefined,
-    ]);
-    if (current.commandRunning !== false || processes?.commandRunning === true
-      || (processes?.processCount ?? 0) > 1 || Boolean(processes?.listeningPorts.length)) {
+    const processes = isShellTerminal(terminal) ? await api.getTerminalProcesses(terminal.id).catch(() => undefined) : undefined;
+    if (!processes?.complete || processes.commandRunning !== false || processes.processCount !== 1 || processes.listeningPorts.length) {
       const children = processes?.processes.filter((process) => process.pid !== processes.rootPid) ?? [];
       const names = [...new Set(children.map((process) => process.name || String(process.pid)))];
       const ports = processes?.listeningPorts.map(({ port, processName }) => `:${port} (${processName})`);
@@ -115,7 +109,7 @@ export function useTerminalActions() {
       await api.deleteTerminal(terminal.id);
       lists.settleTerminalClose(terminal.id);
     } catch (error) {
-      lists.settleTerminalClose(terminal.id, current);
+      lists.settleTerminalClose(terminal.id, terminal);
       if (!options?.embedded) ui.openPanelTab(terminalTab(terminal.id));
       toast.error(errorMessage(error, t`无法关闭终端`));
     }

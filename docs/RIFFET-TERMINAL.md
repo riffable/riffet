@@ -102,7 +102,8 @@
   - 有 `listeningPorts` 时在 `headerSlot` 出现紧凑端口预览入口（优先切到/打开项目预览或本机地址）；
   - `headerSlot` 聚合轻量 Shell 动作菜单：重命名页签（`promptDialog`）、复制最近命令输出（去软换行）、引用最近命令到会话、进程与信号查看弹窗（树/RSS/端口/精准 `SIGINT`/`SIGTERM`/`SIGKILL`）、切换「允许 Agent 写入」、开始/停止脱敏录制与下载 `.cast`、以及已有预设启动项。
 - 终端到对话的引用流程：`ContextPanel.tsx` 将已有 `onReference` 传入 `TerminalPane` / `TerminalView`；选中文本时复用 [surfaces.md](design/system/surfaces.md) §3.4 的选区浮钮形态呈现「引用」，连同菜单「引用最近命令」一键把去折行后的结构化终端输出送入当前会话输入框。
-- 进程级防误关：`use-terminal-actions.ts` 关闭 Shell 前结合 `GET /api/terminals/:id/processes`，即使无 OSC 133 集成也能识别运行中子进程与监听端口并在确认弹窗中列出。
+- Web 和 Mac 关闭 Shell 前用 `GET /api/terminals/:id/processes` 核对命令、子进程和监听端口。Mac：W，原生同步。
+- Bash 启动文件执行 `exec zsh -l` 时可能跳过 OSC 133。缺少命令标记时，只有完整采样确认前台仅剩 Bash、zsh 或 fish，无监听端口、无密码输入，且主屏开启括号粘贴模式，才推断 Shell 正在等输入。结果只用于本次进程摘要，不更新 `TerminalInfo`。
 
 ---
 
