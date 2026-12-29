@@ -11,7 +11,7 @@ import {
 import { GROK_ENV_MANAGED, hasAuth, open } from './launch.js';
 import { GROK_KEY_ENV, GROK_PROTOCOLS, GROK_TESTED_VERSION, grokContinuationKey, grokHome, grokLaunchConfig, isBuiltinProvider, parseGrokProfile, sharedGrokData } from './config.js';
 import { interrupt } from './control.js';
-import { attach, checkInputRelease, detach, exited, requestInterrupt, turnLog, type Hub } from './runtime.js';
+import { attach, checkInputRelease, detach, dispatchHold, exited, requestInterrupt, turnLog, type Hub } from './runtime.js';
 import { grokReady, grokStartupError } from './screen.js';
 import { send } from './send.js';
 import { GrokTranscriptSource, readGrokHistory } from './transcript.js';
@@ -184,11 +184,7 @@ export class GrokBackend implements AgentBackend {
 
   dispatchHold(_host: AgentHost, context: AgentContext): AgentDispatchHold {
     const runtime = this.hub.runtimes.get(context.session.id);
-    if (!runtime || runtime.stopped) return undefined;
-    const { phase, connection } = runtime.status;
-    if (phase === 'attention') return 'attention';
-    if (phase === 'busy' || phase === 'starting') return 'turn_running';
-    return phase === 'idle' && connection?.state === 'connected' ? null : undefined;
+    return runtime ? dispatchHold(runtime) : undefined;
   }
 
   configWait(_host: AgentHost, context: AgentContext) {
@@ -196,13 +192,14 @@ export class GrokBackend implements AgentBackend {
     const runtime = this.hub.runtimes.get(context.session.id);
     if (!runtime || runtime.stopped || runtime.status.phase === 'offline') return undefined;
     const { phase, requiredAction } = runtime.status;
-    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
     if (requiredAction?.reason === 'trust') return { cause: 'interaction', needsTerminal: true };
-    const reading = runtime.lastSurface?.reading;
-    if (reading?.escalationReady || requiredAction?.reason === 'terminal') {
+    const hold = dispatchHold(runtime);
+    if (hold === 'attention') {
       return { cause: 'surface_unknown', needsTerminal: true };
     }
+    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
+    if (hold === 'turn_running') return { cause: 'surface_unknown', needsTerminal: false };
     return { cause: 'foreground_busy', needsTerminal: false };
   }
 

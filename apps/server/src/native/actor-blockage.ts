@@ -10,7 +10,7 @@ import type { Store } from '../store.js';
 import type { NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter } from './execution-adapter.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
-import { holdsUnconfirmed, type Admission } from './lane.js';
+import { holdsUnconfirmed, turnEndEvidence, type Admission } from './lane.js';
 import { recoverableStreamedStops } from './stop-receipt.js';
 import { withinStopStage } from './actor-interrupt.js';
 
@@ -83,8 +83,9 @@ export function buildInputReleaseBlockage(
   const hold = session.terminalHold;
   const unfinished = hold ? [] : deps.store.listActiveRuns(session.id);
   const stopUnconfirmed = hold ? undefined : unfinished.find(run => stopUnconfirmedOf(run));
+  const providerHold = status?.phase === 'idle' && unfinished.length ? deps.native.dispatchHold?.(session) : undefined;
   const unconfirmed = hold || stopUnconfirmed ? undefined : unfinished.find(run =>
-    holdsUnconfirmed(run, status, item => deps.store.isSteerTargetTurnEnded(item)));
+    holdsUnconfirmed(run, turnEndEvidence(status, providerHold), item => deps.store.isSteerTargetTurnEnded(item)));
   const run = hold
     ? deps.store.listRecentNativeRuns(session.id).find(item => item.native?.diagnostic?.code === 'SESSION_IN_TERMINAL'
       && item.native.diagnostic.at >= hold.since)
@@ -101,7 +102,7 @@ export function buildInputReleaseBlockage(
   const liveTerminal = terminal && terminal.state !== 'exited' ? terminal : undefined;
   const terminalDraft = !hold && !stopUnconfirmed && run?.native?.diagnostic?.code === 'NATIVE_INPUT_PARTIAL';
   const terminalAttention = liveTerminal && status?.phase === 'idle' && !status.interaction && !status.requiredAction
-    && deps.native.dispatchHold?.(session) === 'attention';
+    && providerHold === 'attention';
   const needsRuntimeEnd = Boolean(canRetire && (stopUnconfirmed || terminalDraft
     || status?.phase === 'busy' || status?.phase === 'attention' || status?.phase === 'starting'
     || (status?.phase === 'offline' && Boolean(session.nativeRuntime))));
@@ -225,8 +226,10 @@ export function buildAttentionBlockage(deps: ActorBlockageDeps, session: Session
   const runId = admitted.next?.id;
   const terminalRequired = status.requiredAction?.reason === 'terminal'
     && (status.phase === 'attention' || Boolean(runId));
-  const queuedAttention = status.phase === 'idle' && Boolean(runId) && !status.requiredAction
-    && deps.native.dispatchHold?.(session) === 'attention';
+  // An unreadable prompt holds writes, including during startup. Only the send actually
+  // waiting on that hold needs help. Use the admission above, without probing the driver twice.
+  const queuedAttention = (status.phase === 'idle' || status.phase === 'starting') && Boolean(runId)
+    && !status.requiredAction && admitted.held?.reason === 'attention';
   if (!terminalRequired && !queuedAttention) {
     deps.setAttentionBlockageIdentity(undefined);
     return null;

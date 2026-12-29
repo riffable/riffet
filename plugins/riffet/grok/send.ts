@@ -1,10 +1,10 @@
 import { GROK_RUNTIME_BUDGET, TERMINAL_BUDGET } from '@contracts';
 import {
-  confirmSubmittedComposer, inputAttachment, materializeAttachment, stageAndSubmitComposer, waitFor,
+  confirmSubmittedComposer, inputAttachment, materializeAttachment, stageAndSubmitComposer, surfaceNeedsTerminalAction, waitFor,
   type ComposerTxControl,
 } from '@riffet/plugin-api/kit';
 import type { AgentDelivery, AgentHost, AgentSendRequest } from '@riffet/plugin-api/experimental/agent';
-import { attach, changed, drain, watch, type Hub, type Runtime } from './runtime.js';
+import { attach, changed, dispatchHold, drain, watch, type Hub, type Runtime } from './runtime.js';
 import { grokComposerEmpty, type GrokSurface } from './screen.js';
 
 /** Commands that change the conversation or leave the CLI; they run in the terminal. */
@@ -41,8 +41,8 @@ async function ready(hub: Hub, host: AgentHost, request: AgentSendRequest): Prom
       return 'stop';
     }
     const { phase } = runtime.status;
-    if (phase === 'idle') return { runtime, stopSeq: initialStopSeq };
-    if (phase === 'starting') return false;
+    if (dispatchHold(runtime) === null) return { runtime, stopSeq: initialStopSeq };
+    if (phase === 'starting' || phase === 'idle') return false;
     terminalError = host.error(phase === 'attention' ? 'CLI_INTERACTION_REQUIRED' : 'CLI_BUSY',
       phase === 'attention' ? 'The Grok Build terminal has an open dialog' : 'Grok Build is waiting for the current operation', 409);
     return 'stop';
@@ -189,7 +189,7 @@ export async function send(hub: Hub, host: AgentHost, request: AgentSendRequest)
         }
         const surface = result.state;
         const interactionRequired = result.reason === 'password_input'
-          || result.reading.keyboard === 'dialog' || Boolean(surface?.state.approval || surface?.state.trust);
+          || surfaceNeedsTerminalAction(result.reading) || Boolean(surface?.state.approval || surface?.state.trust);
         if (!interactionRequired && (result.reason === 'foreign_draft' || result.reading.draft === 'foreignDraft')) {
           throw host.error('NATIVE_INPUT_NOT_TAKEN', 'The Grok Build terminal contains unsent input', 409);
         }

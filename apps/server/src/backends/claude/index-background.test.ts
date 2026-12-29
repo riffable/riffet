@@ -150,7 +150,8 @@ describe('Claude sending while background work is tracked', () => {
     await h.deliver({ hook_event_name: 'Stop', session_id: h.getSession().nativeSessionId, prompt_id: 'p-busy' });
     h.control.screens = [BARE_SCREEN];
     await expect(h.adapter.send(h.host, request(h, '没有输入框'))).rejects.toMatchObject({ code: 'CLI_INTERACTION_REQUIRED' });
-    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('attention');
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('idle');
+    expect(h.adapter.status(h.host, h.getSession()).requiredAction).toBeUndefined();
     expect(h.adapter.interaction(h.host, h.getSession())).toBeUndefined();
     expect(h.control.pastes).toEqual([]);
   });

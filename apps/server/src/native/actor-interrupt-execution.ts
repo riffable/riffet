@@ -7,6 +7,7 @@ import { redactSensitiveText } from '../settings/config-documents.js';
 import { assertStopBinding, needsStopJournal, saveStopReceipt, type StopReceipt } from './stop-receipt.js';
 import { isSlashCommand, matchingTerminal, outcomeRevision, turnChain, turnKey, turnOutcomeScope } from './actor-observations.js';
 import type { ActorControlDeps } from './actor-interrupt.js';
+import { turnEndEvidence } from './lane.js';
 import type { RunEvent } from '../store/run-machine.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
 import {
@@ -458,6 +459,12 @@ export async function performInterrupt(
   const currentEnd = () => fallbackTurnId && deps.native.turnEndEvents?.(sessionId, [fallbackTurnId]).find(event =>
     ['run_completed', 'run_failed', 'run_cancelled'].includes(event.type) && event.nativeTurnId === fallbackTurnId
     && turnOutcomeScope(deps.store, sessionId, event)?.nativeSessionId === target.nativeSessionId);
+  const idleOrExited = (current = deps.store.getSession(sessionId)) => {
+    const status = deps.native.status(sessionId);
+    const idle = status.phase === 'idle' && !status.activeTurn && !status.activeTurnId
+      && turnEndEvidence(status, deps.native.dispatchHold?.(current)) !== undefined;
+    return idle || terminal && deps.store.findTerminal(terminal.id)?.state === 'exited' && !current.nativeRuntime;
+  };
   const release = async (): Promise<Run | undefined> => {
     const [original] = foreground;
     const current = deps.store.getRun(original.id);
@@ -472,11 +479,8 @@ export async function performInterrupt(
       return deps.store.getRun(original.id);
     }
     if (!ownedStopTarget(deps, sessionId, target, runId, true)) throw runStopChanged();
-    const status = deps.native.status(sessionId);
     const session = deps.store.getSession(sessionId);
-    const idle = status.phase === 'idle' && !status.activeTurn && !status.activeTurnId;
-    const exited = terminal && deps.store.findTerminal(terminal.id)?.state === 'exited' && !session.nativeRuntime;
-    if (idle || exited) {
+    if (idleOrExited(session)) {
       const settled = settleInterrupted(deps, targets, {});
       await saveJournal(deps.adapter.endInterruptedTurns(sessionId, targets, stop, fallbackTurnId))
         .then(() => onConfirmed?.({ kind: 'interrupted', turnId: fallbackTurnId, journaled: true }), () => undefined);
@@ -523,11 +527,6 @@ export async function performInterrupt(
     const current = deps.store.getRun(run.id);
     return endedBeforeStop(current, false);
   });
-  const idleOrExited = () => {
-    const status = deps.native.status(sessionId);
-    return status.phase === 'idle' && !status.activeTurn && !status.activeTurnId
-      || terminal && deps.store.findTerminal(terminal.id)?.state === 'exited' && !session.nativeRuntime;
-  };
   const confirmSoftStop = async (): Promise<NativeInterruptOutcome | void> => {
     let outcome: NativeInterruptOutcome | void;
     for (;;) {

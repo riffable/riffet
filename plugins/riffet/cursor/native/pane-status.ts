@@ -1,6 +1,6 @@
 import type { ApprovalMode, NativeStatus } from '@contracts';
 import type { AgentDispatchHold, AgentSessionView } from '@riffet/plugin-api/experimental/agent';
-import { awakeClock, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { surfaceNeedsTerminalAction, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import type { CursorPort } from '../host-port.js';
 import type { CursorConfigSwitch } from './config-switch.js';
 import { adoptableApproval, approvalFromFooter } from './configure-gate.js';
@@ -11,10 +11,8 @@ import { liveStoreTurn, cursorTurns, type CursorTurnEvidence, type IdlePane } fr
 import type { NativeTurnObserver } from './turn-observer.js';
 import { subviewPhase, transcriptWorking, type Watch } from './watch.js';
 
-const UNRECOGNIZED_PANE_NOTICE_MS = 2_000;
 /** `Model unavailable on Free … Switch to an included model to continue.` */
 const MODEL_NOT_IN_PLAN = /\bmodel unavailable\b|\bswitch to an included model\b/i;
-const UNRECOGNIZED_PANE_NOTICE = '暂时无法识别 CLI 终端画面，正在等待它恢复；如长时间无变化，请打开终端查看。';
 /**
  * How long a CLI may boot without drawing its footer before the session asks for the terminal.
  * Behind a remote gateway a healthy cursor-agent takes 20–30 s to its first prompt, so a shorter
@@ -124,37 +122,33 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
   const storeWorking = !protocolKnowsTurn && watch.chat !== undefined
     && transcriptWorking({ awaitingReply: watch.chat.awaitingReply(), lastActivityAt: watch.chat.lastActivityAt, paneBusyAt: watch.paneBusyAt })
     && context.turns.storeAwaitsReply(session, watch.chat);
-  const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting) && !currentError
-    && (protocolOpen || (!outcomeKnown && !runFinished && (liveStreaming || storeWorking)));
   const feedback = surface?.feedback;
-  let phase: NativeStatus['phase'] = interaction || login || feedback ? 'attention'
-    : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: context.turns.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
-    : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy' : booting && !stalled ? 'starting' : effectiveParsedPhase;
   const explained = Boolean(interaction || login || feedback || subview);
   const unresolved = reading.foreground === 'unknown' && !explained;
+  const hiddenTurn = !configBoot && (effectiveParsedPhase === 'idle' || booting || unresolved) && !currentError
+    && (protocolOpen || (unresolved && !!context.observer()?.activeTurn(session))
+      || (!outcomeKnown && !runFinished && (liveStreaming || storeWorking)));
+  const terminalAttention = unresolved && surfaceNeedsTerminalAction(reading);
   // Only a tracked config relaunch has the longer startup deadline. A terminal mode that
   // intercepts keys still uses the shared deadline while the relaunched CLI is coming up.
   const monitorUnknown = unresolved && (!(configBoot && booting)
-    || reading.reason === 'terminal_blocker' || reading.reason === 'alt_screen');
+    || terminalAttention || reading.reason === 'terminal_blocker' || reading.reason === 'alt_screen');
   watch.surfaceUnknownSince = monitorUnknown ? reading.unknownSince : undefined;
-  const terminalAttention = monitorUnknown && reading.escalationReady;
+  const surfaceEscalated = monitorUnknown && reading.escalationReady;
+  // A missing input box can hold the send queue without claiming that a user action is pending.
+  const phase: NativeStatus['phase'] = interaction || login || feedback || terminalAttention ? 'attention'
+    : subview ? subviewPhase({ working: subview.working, previous: watch.status.phase, ...(watch.chat ? { transcript: { awaitingReply: context.turns.storeAwaitsReply(session, watch.chat), lastActivityAt: watch.chat.lastActivityAt } } : {}) })
+    : effectiveParsedPhase === 'busy' || hiddenTurn ? 'busy'
+    : booting && !stalled ? 'starting'
+    : unresolved ? 'idle' : effectiveParsedPhase;
   if (!monitorUnknown) watch.surfaceDriftReported = false;
   if (explained) watch.surface.reset();
-  if (terminalAttention) {
-    phase = 'attention';
-    if (frame && !watch.surfaceDriftReported) {
-      watch.surfaceDriftReported = true;
-      const zones = Object.entries(reading.zones).filter(([, value]) => value)
-        .map(([name, value]) => `${name}=[${value.left},${value.top},${value.right},${value.bottom}]`).join(' ');
-      console.warn(`[riffet] Cursor surface unknown: ${reading.reason ?? 'foreground_unknown'} ${frame.cols}x${frame.rows}${zones ? ` ${zones}` : ''}`);
-      context.port.reportSurfaceDrift?.(frame, reading);
-    }
-  } else if (monitorUnknown && phase === 'attention') {
-    phase = watch.status.phase === 'busy' ? 'busy' : watch.status.phase === 'idle' ? 'idle' : 'starting';
-    if (reading.unknownSince !== undefined && awakeClock().elapsedSince(reading.unknownSince, frame?.capturedAt ?? Date.now()) >= UNRECOGNIZED_PANE_NOTICE_MS) {
-      startupNotice = UNRECOGNIZED_PANE_NOTICE;
-      startupNoticeLevel = 'info';
-    }
+  if (surfaceEscalated && frame && !watch.surfaceDriftReported) {
+    watch.surfaceDriftReported = true;
+    const zones = Object.entries(reading.zones).filter(([, value]) => value)
+      .map(([name, value]) => `${name}=[${value.left},${value.top},${value.right},${value.bottom}]`).join(' ');
+    console.warn(`[riffet] Cursor surface unknown: ${reading.reason ?? 'foreground_unknown'} ${frame.cols}x${frame.rows}${zones ? ` ${zones}` : ''}`);
+    context.port.reportSurfaceDrift?.(frame, reading);
   }
   if (booting && stalled && !interaction && !login) startupNotice = 'CLI 尚未出现可输入的提示栏，请查看终端中的登录、提示或错误。就绪后会自动恢复。';
   else if (currentError && phase === 'idle' && !turnRun) {
@@ -181,7 +175,9 @@ export function readPane(watch: Watch & { booting: NonNullable<Watch['booting']>
     && watch.chat === chat && chat?.rootId === root;
   const dispatchHold = status.phase === 'attention' || interaction || login || feedback || (info.ownerId && subview)
     ? 'attention'
-    : monitorUnknown || status.phase === 'busy' || surface?.controls.followUps ? 'turn_running'
+    : status.phase === 'busy' || surface?.controls.followUps ? 'turn_running'
+    : surfaceEscalated ? 'attention'
+    : monitorUnknown ? 'turn_running'
     : status.phase === 'idle' && context.turns.hasOpenTurn(session, liveStep && context.turns.activeLiveTurn(session, liveStep)) ? 'turn_running'
     : cursorIdleComposer(surface) && status.phase === 'idle' ? null : undefined;
   return {

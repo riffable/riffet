@@ -322,7 +322,7 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     } finally { soft.resolve(); teardown.resolve(); vi.useRealTimers(); await dispatcher.close(); store.close(); }
   });
 
-  it.each(['pending', 'acknowledged'])('retires the stopped runtime before dispatching to a new one (%s soft stop)', async softStop => {
+  it.each(['pending', 'acknowledged', 'unreadable'] as const)('retires the stopped runtime before dispatching to a new one (%s)', async mode => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const session = store.updateSession(createSession().id, { nativeSessionId: 'chat' });
     const run = accept(session.id, 'original', 'work');
@@ -331,14 +331,20 @@ describe('Targeted stop lifecycle and durable recovery', () => {
     const oldSoft = deferred();
     const teardown = deferred();
     const backend = new FakeNative(store);
-    backend.currentStatus = { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
+    let unreadable = mode === 'unreadable';
+    backend.currentStatus = unreadable ? { phase: 'idle' } : { phase: 'busy', activeTurn: { nativeSessionId: 'chat', turnId: 'turn' } };
     backend.argvInitialPrompt = false;
-    backend.interruptOperation = () => softStop === 'pending' ? oldSoft.promise : Promise.resolve();
+    backend.interruptOperation = () => mode === 'pending' ? oldSoft.promise : Promise.resolve();
     const terminateRuntime = vi.fn(async () => {
       await teardown.promise;
+      unreadable = false;
       backend.setStatus(session.id, { phase: 'idle' });
     });
-    const dispatcher = new NativeDispatcher(store, Object.assign(backend, { terminateRuntime }), makeRuntime(), workspace as never);
+    const native = Object.assign(backend, {
+      terminateRuntime,
+      dispatchHold: () => unreadable ? 'attention' as const : undefined,
+    });
+    const dispatcher = new NativeDispatcher(store, native, makeRuntime(), workspace as never);
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     try {
       const stop = dispatcher.interrupt(session.id, { requestId: 'stop', commandId: run.commandId }, () => {});

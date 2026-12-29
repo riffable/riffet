@@ -242,43 +242,55 @@ it('surfaces terminal attention when an idle composer is blocked by a feedback s
   clearTimeout(f.runtime.timer);
 });
 
-it('holds a pane in tmux copy mode, escalates unknown once at eight seconds and wakes the queue on clear', async () => {
+it.each([
+  { paneInMode: true, reason: 'terminal_blocker' },
+  { paneInMode: false, reason: 'missing_composer' },
+])('holds input before and after surface escalation for $reason, then wakes the queue on recovery', async ({ paneInMode, reason }) => {
   const f = await fixture();
   const h = hub(f.backend);
   h.runtimes.set(f.session.id, f.runtime);
   const drift = vi.fn();
   f.host.reportSurfaceDrift = drift;
-  let paneInMode = true;
+  let blocked = true;
+  const idle = '────────\n> \n────────';
   let capturedAt = Date.now();
   let frameId = 0;
-  f.host.terminals.surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString('────────\n> \n────────', {
+  f.host.terminals.surfaceFrame = vi.fn(async () => kit.surfaceFrameFromString(blocked && !paneInMode ? 'Unknown' : idle, {
     styleAvailable: false, terminalId: 'terminal', paneId: '%1', epoch: 1,
-    frameId: ++frameId, capturedAt, cols: 8, cursorX: 2, cursorY: 1, cursorVisible: true, paneInMode,
+    frameId: ++frameId, capturedAt, cols: 8, cursorX: 2, cursorY: 1, cursorVisible: true, paneInMode: blocked && paneInMode,
   }));
   await poll(h, f.runtime);
+  expect(f.runtime.status.phase).toBe('idle');
   expect(f.backend.dispatchHold(f.host, f.context)).toBe('turn_running');
   capturedAt += 7_999;
   await poll(h, f.runtime);
   expect(drift).not.toHaveBeenCalled();
   capturedAt += 1;
   await poll(h, f.runtime);
-  expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+  if (paneInMode) {
+    expect(f.runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+  } else {
+    expect(f.runtime.status.phase).toBe('idle');
+    expect(f.runtime.status.requiredAction).toBeUndefined();
+  }
   expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
   expect(drift).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ paneInMode: true, terminalId: 'terminal', epoch: 1 }),
-    expect.objectContaining({ reason: 'terminal_blocker', escalationReady: true }),
+    expect.objectContaining({ paneInMode, terminalId: 'terminal', epoch: 1 }),
+    expect.objectContaining({ reason, escalationReady: true }),
   );
   await poll(h, f.runtime);
   expect(drift).toHaveBeenCalledTimes(1);
 
   const wake = vi.fn();
+  vi.mocked(f.host.emit).mockClear();
   h.watchers.set(f.session.id, new Set([wake]));
-  paneInMode = false;
+  blocked = false;
   await poll(h, f.runtime);
   expect(f.runtime.status.phase).toBe('idle');
   expect(f.runtime.status.requiredAction).toBeUndefined();
   expect(f.backend.dispatchHold(f.host, f.context)).toBeNull();
   expect(wake).toHaveBeenCalled();
+  expect(f.host.emit).toHaveBeenCalledWith(f.session.id, { type: 'status', status: f.runtime.status });
 });
 
 it('wakes polling via watchSurface without re-pressing Enter on rapid redraws', async () => {

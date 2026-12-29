@@ -40,6 +40,8 @@ co-change:
 
 ## 外部行为
 
+- `kit/surface.ts#surfaceNeedsTerminalAction` 判断当前画面是否要求用户操作。`escalationReady` 只说明画面持续无法识别，可用于报告诊断和提示受阻的操作。
+
 - `actKeys` 和 `actPaste` 按调用方传入的 `expectOutputRevision` 核对输出版本并交由宿主写入时再次核对。普通输出可能只改变该版本，画面 epoch 保持不变。
 
 - 成员自定义技能用 `kit/skill-files.ts#memberSkillDirectories` 获取，菜单用 `scanSkillDirectories` 读取同一批目录。群聊传入 `publicStateRoot` 隔离私人资料。

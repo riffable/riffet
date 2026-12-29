@@ -2,10 +2,10 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { GROK_RUNTIME_BUDGET } from '@contracts';
 import type { NativeStatus } from '@contracts';
-import type { AgentContext, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
-import { samePathSync, verifyTerminalInputRelease, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import type { AgentContext, AgentDispatchHold, AgentHost, AgentRunRef } from '@riffet/plugin-api/experimental/agent';
+import { samePathSync, surfaceNeedsTerminalAction, verifyTerminalInputRelease, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { readHookDrops, TurnLog, type HookEvent } from './bridge.js';
-import { GROK_SURFACE_PROFILE, grokComposerEmpty, GrokSurfaceReader, type GrokScreen, type GrokSurface } from './screen.js';
+import { GROK_SURFACE_PROFILE, grokComposerEmpty, GrokSurfaceReader, type GrokSurface } from './screen.js';
 import { userRowNativeId } from './turns.js';
 
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -32,7 +32,6 @@ export interface Runtime {
   stopped: boolean;
   /** The CLI has drawn its composer at least once. */
   started: boolean;
-  screen?: GrokScreen;
   lastSurface?: GrokSurface;
   surfaceDriftReported?: boolean;
   retrying?: boolean;
@@ -150,21 +149,19 @@ export function detach(hub: Hub, sessionId: string): void {
 export function computeStatus(runtime: Runtime, nativeSessionId: string): NativeStatus {
   const connection = { state: 'connected' as const };
   const base = { ...(runtime.launch.model ? { model: runtime.launch.model } : {}) };
-  const screen = runtime.screen;
-  const reading = runtime.lastSurface?.reading;
+  const { state: screen, reading } = runtime.lastSurface ?? {};
   if (runtime.stopped) return { phase: 'offline', connection: { state: 'disconnected' } };
-  if (!screen || (!runtime.started && !screen.ready)) {
-    if (screen?.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
-    if (reading?.escalationReady) return { phase: 'attention', connection, requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
-    return { phase: 'starting', connection: { state: 'reconnecting' }, ...base };
-  }
+  if (screen?.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
+  const terminalAction = { reason: 'terminal', target: 'terminal' } as const;
   const pending = runtime.pending && runtime.pending.prompts === runtime.prompts && Date.now() - runtime.pending.at < GROK_RUNTIME_BUDGET.pendingInputMs;
   const openTurn = runtime.log.open().filter(turn => turn.nativeSessionId === nativeSessionId).at(-1);
   const turnOpen = Boolean(openTurn);
   const activeTurn = openTurn ? { nativeSessionId, turnId: openTurn.promptId } : undefined;
-  const permission = screen.approval || (runtime.permissionAt !== undefined && turnOpen);
-  if (permission) return { phase: 'attention', connection, ...(activeTurn ? { activeTurnId: activeTurn.turnId, activeTurn } : {}), requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
-  if (turnOpen || screen.busy || screen.queued || pending) {
+  const permission = screen?.approval || (runtime.permissionAt !== undefined && turnOpen);
+  if (permission || reading?.reason === 'password_input') {
+    return { phase: 'attention', connection, ...(activeTurn ? { activeTurnId: activeTurn.turnId, activeTurn } : {}), requiredAction: terminalAction, ...base };
+  }
+  if (turnOpen || screen?.busy || screen?.queued || pending) {
     return {
       phase: 'busy', connection,
       ...(activeTurn ? { activeTurnId: activeTurn.turnId, activeTurn } : {}),
@@ -172,17 +169,31 @@ export function computeStatus(runtime: Runtime, nativeSessionId: string): Native
       ...base,
     };
   }
-  if (screen.trust) return { phase: 'attention', connection, requiredAction: { reason: 'trust', target: 'terminal' }, ...base };
-  if (reading?.escalationReady || !screen.ready) {
-    return { phase: 'attention', connection, requiredAction: { reason: 'terminal', target: 'terminal' }, ...base };
+  if (reading && surfaceNeedsTerminalAction(reading)) {
+    return { phase: 'attention', connection, requiredAction: terminalAction, ...base };
   }
-  return { phase: 'idle', connection, ...base };
+  return runtime.started || screen?.ready
+    ? { phase: 'idle', connection, ...base }
+    : { phase: 'starting', connection: { state: 'reconnecting' }, ...base };
+}
+
+/** The dispatch queue and send guard both need a usable composer for a fresh message. */
+export function dispatchHold(runtime: Runtime): AgentDispatchHold {
+  if (runtime.stopped || runtime.status.phase === 'offline') return undefined;
+  const { phase, connection } = runtime.status;
+  if (phase === 'attention') return 'attention';
+  if (phase === 'busy') return 'turn_running';
+  const reading = runtime.lastSurface?.reading;
+  if (reading?.keyboard !== 'main_composer' || reading.foreground !== 'ready') {
+    return reading?.escalationReady ? 'attention' : 'turn_running';
+  }
+  return phase === 'idle' && connection?.state === 'connected' ? null : 'turn_running';
 }
 
 function publish(hub: Hub, runtime: Runtime): void {
   const nativeSessionId = runtime.host.view.session(runtime.sessionId)?.nativeSessionId ?? runtime.launch.nativeSessionId;
   runtime.status = computeStatus(runtime, nativeSessionId);
-  const json = JSON.stringify(runtime.status);
+  const json = JSON.stringify([runtime.status, dispatchHold(runtime)]);
   if (json !== runtime.lastStatus) {
     runtime.lastStatus = json;
     runtime.host.emit(runtime.sessionId, { type: 'status', status: runtime.status });
@@ -301,7 +312,6 @@ export async function poll(hub: Hub, runtime: Runtime): Promise<void> {
   }
   if (runtime.stopped || hub.closed || runtime.surface.isInteracting) return;
   runtime.lastSurface = surface;
-  runtime.screen = surface.state;
   runtime.retrying = surface.retrying;
   if (surface.state.ready) {
     runtime.started = true;
@@ -391,7 +401,7 @@ export function schedule(hub: Hub, runtime: Runtime): void {
   clearTimeout(runtime.timer);
   runtime.timer = undefined;
   if (runtime.stopped || hub.closed) return;
-  const quiet = runtime.status.phase === 'idle';
+  const quiet = dispatchHold(runtime) === null;
   runtime.timer = setTimeout(() => {
     runtime.timer = undefined;
     wakePoll(hub, runtime);

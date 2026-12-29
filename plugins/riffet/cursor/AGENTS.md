@@ -42,7 +42,7 @@ Riffet 官方 Cursor Agent 后端插件：负责终端/原生会话接入、SQLi
 
 ## 排障
 
-- 转录漏行/乱序查 `native/chat-store.ts` 与 `backend/transcript-source.ts`；长期「等待终端操作」跑 `riffet doctor`；插件边界报错跑 `pnpm check:plugins`。
+- 转录漏行/乱序查 `native/chat-store.ts` 与 `backend/transcript-source.ts`。终端画面持续无法识别时，`native/pane-status.ts#readPane` 暂停派发并记录诊断。有待发消息或待应用配置时，宿主提示具体受阻操作。识别到对话框、密码输入或 tmux 复制模式后，驱动可以发布终端操作提示。插件边界报错跑 `pnpm check:plugins`。
 - 标题转圈但排队发不出：多为 CLI 自发回合（`task_notification`），靠 `backend/steer.ts#activeTurn`、`native/turn-evidence.ts#protocolTurn` 与 `native/service.ts#followState` 对齐。
 - 底栏报错先于 store 出现查 `native/pane-status.ts#readPane`。错误归采帧时的回合，首请求零输出断流由 live tap 补齐。旧稿留在终端，下一条主动发送时替换。
 - 停止后每 1.5 s 退回 `CLI_BUSY`：被停回合停在工具结果使 `awaitingReply` 为真，`native/turn-evidence.ts#storeAwaitsReply` 须认用户停止与 `runtime_exit`；仅用户行误显「已完成」查 `backend/transcript-source.ts` 的 `owes`。

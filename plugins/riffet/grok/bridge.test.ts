@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AppError, surfaceFrameFromString, type SurfaceWatchOptions, type TerminalSurfaceFrame, type TerminalWriteReceipt } from '@riffet/plugin-api/kit';
 import { HOOK_SCRIPT, TurnLog, installHookScript, readHookDrops } from './bridge.js';
 import { interrupt } from './control.js';
-import { attach, detach, drain, requestInterrupt, type Hub } from './runtime.js';
+import { attach, detach, dispatchHold, drain, requestInterrupt, type Hub } from './runtime.js';
 import { send } from './send.js';
 import { userRowNativeId } from './turns.js';
 
@@ -140,7 +140,10 @@ describe('turn outcomes and receipts', () => {
     clearTimeout(runtime!.timer);
   });
 
-  it('wakes polling via watchSurface, reports surface drift, and unsubscribes on detach', async () => {
+  it.each([
+    { paneInMode: true, reason: 'terminal_blocker' },
+    { paneInMode: false, reason: 'missing_composer' },
+  ])('holds input on $reason and recovers via watchSurface', async ({ paneInMode, reason }) => {
     const root = await temp();
     const dir = join(root, 'sessions', 's1', 'hooks');
     await mkdir(dir, { recursive: true });
@@ -149,7 +152,7 @@ describe('turn outcomes and receipts', () => {
     }));
     const idle = '  ╭──╮\n  │ ❯                      │\n  ╰── claude-opus-5-5 ─╯\n\n  Shift+Tab:mode  │  Ctrl+x:shortcuts      [unified]';
     let screen = idle;
-    let paneInMode = false;
+    let blocked = false;
     let capturedAt = 10_000;
     let frameId = 0;
     const listeners = new Set<(frame: TerminalSurfaceFrame, reason?: string) => void>();
@@ -157,14 +160,14 @@ describe('turn outcomes and receipts', () => {
     const unwatchSpy = vi.fn();
     const reportSurfaceDrift = vi.fn();
     const mkFrame = () => surfaceFrameFromString(screen, {
-      styleAvailable: false, terminalId: 't1', paneId: '%1', epoch: 1, frameId: ++frameId, capturedAt, paneInMode,
+      styleAvailable: false, terminalId: 't1', paneId: '%1', epoch: 1, frameId: ++frameId, capturedAt, paneInMode: blocked && paneInMode,
     });
     const surfaceFrame = vi.fn(async () => mkFrame());
     const host = {
       view: { session: () => ({ id: 's1', nativeSessionId: SID, terminalId: 't1' }), terminal: () => ({ state: 'running' }) },
       runs: { find: async () => [] },
       emitEvent: () => {},
-      emit: () => {},
+      emit: vi.fn(),
       reportSurfaceDrift,
       transcript: { wake: () => {}, endTurn: async () => {} },
       terminals: {
@@ -186,18 +189,42 @@ describe('turn outcomes and receipts', () => {
     expect(surfaceFrame).toHaveBeenCalledTimes(1);
 
     // Push a surface event: poll consumes the pushed frame directly via observePushed (no redundant surfaceFrame RPC), then escalates drift after 8s.
-    paneInMode = true;
+    blocked = true;
+    if (!paneInMode) screen = 'Unknown layout';
     for (const listener of listeners) listener(mkFrame(), 'quiet');
     await new Promise(resolve => setTimeout(resolve, 25));
     expect(reportSurfaceDrift).not.toHaveBeenCalled();
+    expect(runtime.status.phase).toBe('idle');
+    expect(dispatchHold(runtime)).toBe('turn_running');
+    host.emit.mockClear();
     expect(surfaceFrame).toHaveBeenCalledTimes(1);
 
     capturedAt += 8_000;
     for (const listener of listeners) listener(mkFrame(), 'quiet');
     await new Promise(resolve => setTimeout(resolve, 25));
-    expect(reportSurfaceDrift).toHaveBeenCalledTimes(1);
+    expect(reportSurfaceDrift).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ terminalId: 't1', epoch: 1 }),
+      expect.objectContaining({ reason, escalationReady: true }),
+    );
+    expect(host.emit).toHaveBeenCalledWith('s1', { type: 'status', status: runtime.status });
     expect(surfaceFrame).toHaveBeenCalledTimes(1);
-    expect(runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+    if (paneInMode) {
+      expect(runtime.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+    } else {
+      expect(runtime.status.phase).toBe('idle');
+      expect(runtime.status.requiredAction).toBeUndefined();
+    }
+    expect(dispatchHold(runtime)).toBe('attention');
+
+    blocked = false;
+    screen = idle;
+    capturedAt += 100;
+    host.emit.mockClear();
+    for (const listener of listeners) listener(mkFrame(), 'quiet');
+    await new Promise(resolve => setTimeout(resolve, 25));
+    expect(dispatchHold(runtime)).toBeNull();
+    expect(runtime.status.requiredAction).toBeUndefined();
+    expect(host.emit).toHaveBeenCalledWith('s1', { type: 'status', status: runtime.status });
 
     detach(hub, 's1');
     expect(unwatchSpy).toHaveBeenCalledTimes(1);

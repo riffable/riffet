@@ -1,5 +1,5 @@
 import { SERVER_BUDGET, type NativeStatus } from '@contracts';
-import type { TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
+import { surfaceNeedsTerminalAction, type TerminalSurfaceFrame } from '@riffet/plugin-api/kit';
 import { launchRejectedAuto } from './bridge.js';
 import type { AgentHost } from '@riffet/plugin-api/experimental/agent';
 import { agyToolPermission } from './config.js';
@@ -38,29 +38,26 @@ type Surface = Awaited<ReturnType<Runtime['surface']['read']>>;
 const TERMINAL_ACTION = { reason: 'terminal', target: 'terminal' } as const;
 
 function resetTerminalSurface(runtime: Runtime, preserveBarrier = false): void {
-  const hadEscalation = Boolean(runtime.terminalBlocked || runtime.surfaceEscalationSince !== undefined);
-  runtime.terminalBlocked = false;
+  const hadEscalation = Boolean(runtime.surfaceHold === 'attention' || runtime.surfaceEscalationSince !== undefined);
+  runtime.surfaceHold = undefined;
   runtime.surfaceEscalationSince = undefined;
   if (!preserveBarrier || hadEscalation) runtime.surface.reset();
 }
 
-/** Only a continuing unknown reading can produce a structural drift report. */
-function terminalWait(runtime: Runtime, { frame, reading }: Surface): Pick<NativeStatus, 'phase' | 'requiredAction'> {
-  const dialogBlocker = reading.keyboard === 'dialog';
+function observeTerminal(runtime: Runtime, { frame, reading }: Surface): NativeStatus['requiredAction'] {
+  const action = surfaceNeedsTerminalAction(reading);
   const ready = editableComposer(reading) && reading.foreground === 'ready';
-  if (ready) runtime.terminalBlocked = false;
-  else if (dialogBlocker || reading.escalationReady) runtime.terminalBlocked = true;
+  runtime.surfaceHold = ready ? undefined : (action || reading.escalationReady ? 'attention' : 'turn_running');
 
-  if (dialogBlocker) runtime.surface.reset();
-  if (!reading.escalationReady || dialogBlocker) runtime.surfaceEscalationSince = undefined;
+  const dialog = action && reading.keyboard === 'dialog';
+  if (dialog) runtime.surface.reset();
+  if (!reading.escalationReady || dialog) runtime.surfaceEscalationSince = undefined;
   else if (frame && runtime.surfaceEscalationSince !== reading.unknownSince) {
     runtime.surfaceEscalationSince = reading.unknownSince;
     runtime.host.reportSurfaceDrift?.(frame, reading);
   }
 
-  if (runtime.terminalBlocked) return { phase: 'attention', requiredAction: TERMINAL_ACTION };
-  if (!frame && runtime.status.phase === 'idle') return { phase: 'idle' };
-  return { phase: ready ? 'idle' : 'starting' };
+  return action ? TERMINAL_ACTION : undefined;
 }
 
 function awaitingSetup(hub: Hub, runtime: Runtime, { frame, reading }: Surface): boolean {
@@ -183,6 +180,7 @@ export function schedule(hub: Hub, runtime: Runtime): void {
   clearTimeout(runtime.timer);
   const quiet =
     runtime.status.phase === 'idle' &&
+    !runtime.surfaceHold &&
     !(runtime.status.activity?.background) &&
     runtime.status.connection?.state === 'connected' &&
     Boolean(runtime.stream && !runtime.stream.signal.aborted) &&
@@ -196,7 +194,7 @@ export function schedule(hub: Hub, runtime: Runtime): void {
 
 /** Surfaces a modal-occupied idle terminal so the dispatcher holds the queue instead of retrying every 1.5 s. */
 export function blockOnTerminal(hub: Hub, runtime: Runtime): void {
-  runtime.terminalBlocked = true;
+  runtime.surfaceHold = 'attention';
   runtime.status = {
     ...runtime.status,
     phase: 'attention',
@@ -241,7 +239,7 @@ async function pollFailed(hub: Hub, runtime: Runtime, surface?: Surface): Promis
   const { requiredAction: previousAction, ...previousStatus } = runtime.status;
   const currentSurface = surface && (!surface.frame || surface.frame.epoch === terminal?.epoch) ? surface : undefined;
   const requiredAction = !exited && !runtime.failure
-    ? (currentSurface ? terminalWait(runtime, currentSurface).requiredAction : previousAction)
+    ? (currentSurface ? observeTerminal(runtime, currentSurface) : previousAction)
     : undefined;
   runtime.status = runtime.failure
     ? { phase: 'offline', notice: runtime.failure, noticeLevel: 'error', connection: { state: 'failed', message: runtime.failure } }
@@ -563,7 +561,7 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
       const current = surface ?? await readObservedSurface();
       if (runtime.stopped || hub.closed || runtime.cancelling || runtime.surface.isInteracting) return;
       if (awaitingSetup(hub, runtime, current)) return;
-      const { requiredAction } = terminalWait(runtime, current);
+      const requiredAction = observeTerminal(runtime, current);
       const previous = runtime.status;
       if (requiredAction || previous.requiredAction?.reason === 'terminal' || previous.phase === 'starting' || previous.phase === 'idle') {
         runtime.status = {
@@ -630,7 +628,8 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
     const current = surface ?? await readObservedSurface();
     if (runtime.stopped || hub.closed || runtime.cancelling || runtime.surface.isInteracting) return;
     if (awaitingSetup(hub, runtime, current)) return;
-    ({ phase, requiredAction } = terminalWait(runtime, current));
+    requiredAction = observeTerminal(runtime, current);
+    if (requiredAction) phase = 'attention';
   } else {
     resetTerminalSurface(runtime);
   }
@@ -661,7 +660,7 @@ export async function poll(hub: Hub, runtime: Runtime, pushedFrame?: TerminalSur
     ...(runtime.modelFallback ? { notice: runtime.modelFallback, noticeLevel: 'warning' as const } : {}),
   };
   if (runtime.snapshot) syncSteering(runtime, await receipts(runtime));
-  if (phase === 'idle' && idle(runtime, status)) {
+  if (phase === 'idle' && !runtime.surfaceHold && idle(runtime, status)) {
     if (session.configPending) await settleConfiguration(hub, runtime, session);
     else if (runtime.appearancePending) queueConfiguration(hub, runtime);
   }

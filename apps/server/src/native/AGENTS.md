@@ -22,7 +22,7 @@ verify:
 - 非活跃回合下被拒（含非 `busy`/`attention` 时的 `CLI_INTERACTION_REQUIRED`）受 `session-actor.ts#CLI_BUSY_LIMIT_MS` 约束；仅待应用配置重启暂停计时，进 `attention` 清零 `blockedAt`。
 - `session-machine.ts` 保持纯函数：不写存储、不调 `Date.now()`、不碰 actor Map；读走 `DurableView`/`Ledger`（复用 `apps/server/src/store/run-step.ts`），时间走传入 `clock`，写以 `Effect` 返回并校验 `expect`。
 - 画面空闲不结算 Run，终态只认带 `commandId` 或回合 ID 的结束事件（T4）；证据按回合归属（`session-machine.ts#ownTurn`、`session-machine.ts#earlierTurn`，T5）；`turnNamedAt` 须持久化。
-- 空闲收敛仅一档 `session-machine.ts#IDLE_RECONCILE_MS`（60 s）记「结果未确认」；持久绑定 App Server 的已回执 Run 重启后继续等原生结局。
+- 派发受阻时空闲不结算。确认空闲 `session-machine.ts#IDLE_RECONCILE_MS`（60 s）记「结果未确认」；持久绑定 App Server 的已回执 Run 重启后继续等原生结局。
 - 回合链（T7）：`native_turn_continued` 换新 `nativeTurnId`、旧 ID 进 `previousTurnIds`（`session-machine.ts#continueTurn`）；推断/驱动结局随接续重开并标 `observed`，用户停止、非本 Run 停止中或已有更晚写入（`overtaken`）不重开。
 - 判定窗口一律用 `options.clock.elapsedSince` 防墙钟跳变（T9）；`SessionActor.wake()` 将同次 `now()` 快照共传 `watchDeliveries` 与 `scheduleTimer` 防跨毫秒推迟。
 - checkpoint 与消息并行，`dispatch.ts#NativeDispatcher` 的 `beforeTurn` 只留早于认领的内容；`SessionActor` 处理不嵌套，内部即时观测调 `apply` 不调 `observe`。
@@ -32,6 +32,8 @@ verify:
 - 回收依持久化 `reclaim.ts#UsageRecord`（agent-usage.json）与 `reclaim.ts#settledScreen`，无抓屏或拿不到锁均保留；终端接管期间单写入方，进程按 pid+启动时间识别（`terminal-hold.ts#TerminalHolds`）。
 
 ## 外部行为
+
+- `actor-blockage.ts#buildAttentionBlockage` 仅为真实交互或被终端挡住的队首消息提供终端入口。
 
 - `agent_call` 按服务器容量排队，见 `call-capacity.ts#CallCapacity`。等待确认让出容量，恢复时重新计入。重启按活跃 Run 恢复。
 

@@ -132,6 +132,47 @@ describe('TerminalDialogObserver', () => {
     expect(archived.current(session())).toBeUndefined();
   });
 
+  it('drops a previous terminal owner’s card even if the new capture fails, and ignores reads after release', async () => {
+    let epoch = 1;
+    let finish: ((value: string) => void) | undefined;
+    const observer = new TerminalDialogObserver({
+      get: async () => ({ id: 'terminal-a', epoch, state: 'running' }),
+      screen: async () => epoch === 1 ? TRUST_SCREEN : epoch === 2 ? undefined
+        : new Promise<string>(resolve => { finish = resolve; }),
+    } as unknown as TerminalService);
+    expect(await observer.refresh(session())).toBeDefined();
+    epoch++;
+    expect(await observer.refresh(session())).toBeUndefined();
+    epoch++;
+    const changed = vi.fn();
+    observer.watch(session().id, () => session(), changed);
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    observer.release(session().id);
+    finish!(TRUST_SCREEN);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(observer.current(session())).toBeUndefined();
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('discards a one-shot read when another terminal has taken over the session', async () => {
+    let finish: ((screen: string) => void) | undefined;
+    const observer = new TerminalDialogObserver({
+      get: async (id: string) => ({ id, epoch: 1, state: 'running' }),
+      screen: async (id: string) => {
+        if (id === 'terminal-b') return TRUST_SCREEN;
+        return new Promise<string>(resolve => { finish = resolve; });
+      },
+    } as unknown as TerminalService);
+    const pending = observer.refresh(session());
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    const replacement = session({ terminalId: 'terminal-b' });
+    const dialog = await observer.refresh(replacement);
+    expect(dialog?.terminalId).toBe('terminal-b');
+    finish!(PLAIN_SCREEN);
+    await pending;
+    expect(observer.current(replacement)).toBe(dialog);
+  });
+
   it('reports the dialog appearing and going away while someone watches, and stops on release', async () => {
     vi.useFakeTimers();
     let screen = PLAIN_SCREEN;

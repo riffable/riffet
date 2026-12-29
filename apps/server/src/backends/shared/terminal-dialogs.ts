@@ -32,7 +32,7 @@ interface DialogWatchEntry {
 export class TerminalDialogObserver {
   private readonly interactions: NativeInteractions;
   private readonly dialogs = new Map<string, NativeInteraction>();
-  private readonly frameIds = new Map<string, { terminalId: string; epoch: number; frameId: number }>();
+  private readonly bindings = new Map<string, { terminalId: string; epoch?: number; frameId?: number }>();
   private readonly pumps = new Map<string, DialogWatchEntry>();
 
   /**
@@ -59,27 +59,45 @@ export class TerminalDialogObserver {
     return this.interactions.replay(session, response);
   }
 
+  /** Capture ownership before awaiting a terminal read. Direct API reads can outlive
+   * their binding even when nobody has subscribed to this session. */
+  private bindingFor(sessionId: string, terminalId: string) {
+    let binding = this.bindings.get(sessionId);
+    if (binding?.terminalId !== terminalId) {
+      this.dialogs.delete(sessionId);
+      binding = { terminalId };
+      this.bindings.set(sessionId, binding);
+    }
+    return binding;
+  }
+
+  /** A takeover invalidates old keys even when the first capture fails. Frame numbers
+   * are ordered only within an epoch. */
+  private acceptBinding(sessionId: string, terminalId: string, epoch: number, frameId?: number): boolean {
+    const binding = this.bindingFor(sessionId, terminalId);
+    if (binding.epoch !== undefined && epoch < binding.epoch) return false;
+    if (epoch !== binding.epoch) {
+      this.dialogs.delete(sessionId);
+      binding.epoch = epoch;
+      binding.frameId = undefined;
+    }
+    if (frameId === undefined) return true;
+    if (binding.frameId !== undefined && frameId < binding.frameId) return false;
+    binding.frameId = frameId;
+    return true;
+  }
+
   private observeFrame(session: Session, frame: TerminalSurfaceFrame): NativeInteraction | undefined {
-    if (!session.terminalId || session.archivedAt || frame.terminalId !== session.terminalId) return this.cachedDialog(session);
-    if (frame.paneDead) {
+    if (!session.terminalId || session.archivedAt || frame.terminalId !== session.terminalId
+      || !this.acceptBinding(session.id, frame.terminalId, frame.epoch, frame.frameId)) return this.cachedDialog(session);
+    if (frame.paneDead || frame.passwordInput) {
       this.dialogs.delete(session.id);
-      this.frameIds.delete(session.id);
-      return undefined;
-    }
-    const seen = this.frameIds.get(session.id);
-    if (seen && seen.terminalId === frame.terminalId && seen.epoch === frame.epoch && frame.frameId < seen.frameId) {
-      return this.cachedDialog(session);
-    }
-    if (frame.passwordInput) {
-      this.frameIds.set(session.id, { terminalId: frame.terminalId, epoch: frame.epoch, frameId: frame.frameId });
-      this.dialogs.delete(session.id);
-      this.interactions.observeFrame(frame, { id: frame.terminalId, epoch: frame.epoch });
+      if (!frame.paneDead) this.interactions.observeFrame(frame, { id: frame.terminalId, epoch: frame.epoch });
       return undefined;
     }
     if (frame.paneInMode || frame.truncated || frame.grid.truncated || frame.cols !== frame.grid.cols || frame.rows !== frame.grid.rows) {
       return this.cachedDialog(session);
     }
-    this.frameIds.set(session.id, { terminalId: frame.terminalId, epoch: frame.epoch, frameId: frame.frameId });
     const observed = this.interactions.observeFrame(frame, { id: frame.terminalId, epoch: frame.epoch })?.interaction;
     const dialog = observed && (this.endorses?.(session, observed) ?? true) ? observed : undefined;
     if (dialog) this.dialogs.set(session.id, dialog);
@@ -94,27 +112,33 @@ export class TerminalDialogObserver {
   async refresh(session: Session): Promise<NativeInteraction | undefined> {
     if (!session.terminalId || session.archivedAt) {
       this.dialogs.delete(session.id);
-      this.frameIds.delete(session.id);
+      this.bindings.delete(session.id);
       return undefined;
     }
+    const owner = this.pumps.get(session.id);
+    const binding = this.bindingFor(session.id, session.terminalId);
+    const current = () => this.bindings.get(session.id) === binding
+      && (!owner?.watchedTerminalId || owner.watchedTerminalId === session.terminalId);
     const info = await this.terminal.get(session.terminalId).catch(() => undefined);
+    if (!current()) return undefined;
     // A failed lookup is not evidence either: only a terminal that is known to be gone drops the
     // dialog, so a transient error cannot flicker a live card away mid-answer.
-    if (!info) return this.cachedDialog(session);
+    if (!info || !this.acceptBinding(session.id, info.id, info.epoch)) return this.cachedDialog(session);
     if (info.state !== 'running' || info.passwordInput) {
       this.dialogs.delete(session.id);
-      this.frameIds.delete(session.id);
       return undefined;
     }
     if (this.terminal.surfaceFrame) {
       const frame = await this.terminal.surfaceFrame(info.id, { fresh: true }).catch(() => undefined);
+      if (!current()) return undefined;
       if (!frame || frame.terminalId !== info.id || frame.epoch !== info.epoch) {
         return this.cachedDialog(session);
       }
       return this.observeFrame(session, frame);
     }
     const screen = await this.terminal.screen(info.id).catch(() => undefined);
-    if (screen === undefined) return this.cachedDialog(session);
+    if (!current()) return undefined;
+    if (screen === undefined || !this.acceptBinding(session.id, info.id, info.epoch)) return this.cachedDialog(session);
     const observed = this.interactions.observe(screen, info)?.interaction;
     const dialog = observed && (this.endorses?.(session, observed) ?? true) ? observed : undefined;
     if (dialog) this.dialogs.set(session.id, dialog);
@@ -176,7 +200,7 @@ export class TerminalDialogObserver {
       const startGen = entry.pushGeneration;
       void this.refresh(read())
         .then(dialog => {
-          if (entry.pushGeneration === startGen && previous !== dialog?.id) onChange();
+          if (this.pumps.get(sessionId) === entry && entry.pushGeneration === startGen && previous !== dialog?.id) onChange();
         })
         .catch(() => undefined)
         .finally(() => { reading = false; });
@@ -189,7 +213,7 @@ export class TerminalDialogObserver {
         entry.unwatch?.();
         entry.unwatch = undefined;
         entry.watchedTerminalId = undefined;
-        this.frameIds.delete(sessionId);
+        this.bindings.delete(sessionId);
         if (this.dialogs.delete(sessionId)) onChange();
         return false;
       }
@@ -206,7 +230,6 @@ export class TerminalDialogObserver {
       entry.unwatch = undefined;
       entry.watchedTerminalId = targetId;
       entry.idleTicks = 0;
-      this.frameIds.delete(sessionId);
       entry.unwatch = this.terminal.watchSurface(targetId, frame => {
         if (this.pumps.get(sessionId) !== entry) return;
         const previous = this.dialogs.get(sessionId)?.id;
@@ -262,12 +285,12 @@ export class TerminalDialogObserver {
       this.pumps.delete(sessionId);
     }
     this.dialogs.delete(sessionId);
-    this.frameIds.delete(sessionId);
+    this.bindings.delete(sessionId);
   }
 
   releaseAll(): void {
     for (const sessionId of [...this.pumps.keys()]) this.release(sessionId);
     this.dialogs.clear();
-    this.frameIds.clear();
+    this.bindings.clear();
   }
 }

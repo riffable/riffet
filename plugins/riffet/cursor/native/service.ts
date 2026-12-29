@@ -433,8 +433,9 @@ export class NativeService {
     const watch = this.watches.get(session.id);
     if (!watch || watch.closed || watch.status.phase === 'offline') return undefined;
     const { status, paneDispatch } = watch;
+    // An idle reading from the previous owner cannot release the queue on this binding.
     if (paneDispatch?.terminalId !== terminal.id || paneDispatch.epoch !== terminal.epoch
-      || paneDispatch.nativeSessionId !== session.nativeSessionId) return undefined;
+      || paneDispatch.nativeSessionId !== session.nativeSessionId) return status.phase === 'idle' ? 'turn_running' : undefined;
     const { hold } = paneDispatch;
     if (status.phase === 'attention' || status.interaction || status.requiredAction || hold === 'attention') return 'attention';
     if (status.phase === 'busy' || status.activeTurn || hold === 'turn_running') return 'turn_running';

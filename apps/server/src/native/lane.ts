@@ -144,6 +144,12 @@ export function queuedIngress(run: Run): Extract<IngressState, { kind: 'queued' 
 /** An active run whose input is still owed or in flight, excluding a merely queued one. */
 const inFlight = (life: RunLifecycle | undefined): boolean => Boolean(life) && bucketOf(life!) === 'active' && life!.ingress.kind !== 'queued';
 
+/** An idle session with input held is not proof the CLI returned to its prompt.
+ * Named turns and durable outcomes remain authoritative while the screen is unreadable. */
+export function turnEndEvidence(status: NativeStatus | undefined, hold: LaneFacts['providerHold']): NativeStatus | undefined {
+  return status?.phase === 'idle' && !status.activeTurn && hold ? undefined : status;
+}
+
 /**
  * Whether the turn a steer was addressed to is over. A steer reaches only its own turn (a hook's
  * context at that turn's tool boundary, or a provider call naming the turn), so once the CLI is no
@@ -186,7 +192,8 @@ function nextQueued(runs: readonly Run[]): Run | undefined {
 }
 
 export function admission(facts: LaneFacts): Admission {
-  const { runs, status, steerTurnSettled } = facts;
+  const { runs, steerTurnSettled } = facts;
+  const status = turnEndEvidence(facts.status, facts.providerHold);
   const next = nextQueued(runs);
   const held = (reason: QueueHold['reason'], runId?: string, waitsForConfig?: boolean): Admission => ({ ...(next ? { next } : {}), held: { reason, ...(runId ? { runId } : {}) }, ...(waitsForConfig ? { waitsForConfig: true } : {}) });
   // An unknown delivery is named before anything else: it is the one hold the user has to settle, and

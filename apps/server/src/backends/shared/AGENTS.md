@@ -35,6 +35,8 @@ verify:
 
 ## 外部行为
 
+- `terminal-dialogs.ts#TerminalDialogObserver` 按终端的 epoch 和帧号过滤迟到画面。换代后不再复用旧交互，同一代中短暂读屏失败仍保留有效确认。
+
 - 服务关闭时按原回调身份解绑模型源和文件快照写入，保留后启动实例的注册。
 
 - 额度查询由 `sourceUsageCacheKey` 按实际连接区分。只有同一插件、无地址和密钥覆盖且 `usageKey()` 相同的来源能跨来源合并。

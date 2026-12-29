@@ -418,10 +418,11 @@ describe('Claude sending into the composer', () => {
       const heard = h.listen();
       queue(h, request(h, prompt));
       await vi.advanceTimersByTimeAsync(750);
-      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('turn_running');
       expect(status()).toMatchObject({ phase: 'idle', notice: expect.stringMatching(/queued.*input prompt/), noticeLevel: 'warning' });
       expect(status().requiredAction).toBeUndefined();
       await vi.advanceTimersByTimeAsync(8_250);
+      expect(h.adapter.dispatchHold(h.getSession())).toBe('attention');
       expect(status().requiredAction).toEqual({ reason: 'terminal', target: 'terminal' });
 
       heard.length = 0;

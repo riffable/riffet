@@ -69,6 +69,17 @@ export interface SurfaceReading {
   readonly escalationReady: boolean;
 }
 
+/**
+ * Positive evidence that the terminal owns a user action. Unknown layout or focus can
+ * hold a send and warrant diagnostics, but elapsed time alone cannot create a prompt.
+ * Drivers still resolve their own protocol requests and known dialogs first.
+ */
+export function surfaceNeedsTerminalAction(reading: SurfaceReading): boolean {
+  return reading.reason === 'password_input'
+    || (reading.keyboard === 'dialog' && reading.overlayDisposition !== 'dismissible')
+    || (reading.reason === 'terminal_blocker' && reading.escalationReady);
+}
+
 export type SurfaceOverlayRegion =
   | 'below_composer'
   | 'above_composer_card'

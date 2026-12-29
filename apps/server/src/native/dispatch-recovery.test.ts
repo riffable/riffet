@@ -834,6 +834,36 @@ describe('NativeDispatcher recovery, observation and delivery blockages', () => 
     } finally { await send.close(); store.close(); }
   });
 
+  it.each(['idle', 'starting'] as const)('only surfaces an unreadable %s terminal for the queued send and wakes without a user action', async phase => {
+    const { store, createSession, accept, workspace, makeRuntime } = setup();
+    const created = createSession();
+    const session = store.updateSession(created.id, { terminalId: `terminal-${created.id}` });
+    saveNativeTerminal(store, session, 'running', 1, 'native');
+    let hold: 'attention' | 'turn_running' | null = 'attention';
+    const native = Object.assign(new FakeNative(store), { dispatchHold: () => hold });
+    native.currentStatus = { phase };
+    const send = dispatcher(store, native, makeRuntime(), workspace);
+    const off = send.watchPhase(session.id, () => undefined);
+    cleanups.push(() => store.close(), () => send.close(), off);
+    const blockage = () => send.blockage(store.getSession(session.id), native.status(session.id));
+    expect(blockage()).toBeNull();
+    hold = 'turn_running';
+    const queued = accept(session.id, 'waiting-for-input', 'hello');
+    send.kick();
+    await until(() => native.listeners.has(session.id), 'watching the held queue');
+    expect(blockage()).toBeNull();
+    hold = 'attention';
+    expect(blockage()).toMatchObject({
+      reason: 'send_waiting_for_terminal', target: { runId: queued.id }, actions: [{ kind: 'open-terminal' }],
+    });
+    expect(native.writes).toEqual([]);
+    hold = null;
+    native.emit(session.id, { type: 'status', status: { phase: 'idle' } });
+    await until(() => native.writes.length === 1, 'sent after terminal recovery');
+    expect(blockage()).toBeNull();
+    expect(native.writes).toEqual([{ sessionId: session.id, text: 'hello' }]);
+  });
+
   it('publishes config and terminal-attention blockages across non-relaunching and terminal backends', async () => {
     const { store, createSession, accept, workspace, makeRuntime } = setup();
     const created = createSession();

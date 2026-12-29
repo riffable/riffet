@@ -148,7 +148,7 @@ it('attaches saved launches when stateDir sits under a symlinked host ancestor',
   backend.detach(host, sessionId);
 });
 
-it('escalates an unknown startup pane across connection retries and recovers when native status arrives', async () => {
+it('holds the queue for an unknown startup pane across connection retries and recovers when native status arrives', async () => {
   const f = await fixture();
   const h = hub(f.backend);
   h.runtimes.set(f.session.id, f.runtime);
@@ -173,11 +173,12 @@ it('escalates an unknown startup pane across connection retries and recovers whe
   await sampleAfter(0);
   await sampleAfter(7_999);
   expect(f.runtime.status.phase).toBe('starting');
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('turn_running');
   expect(drift).not.toHaveBeenCalled();
   await sampleAfter(1);
-  expect(f.runtime.status).toMatchObject({
-    phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' }, connection: { state: 'reconnecting' },
-  });
+  expect(f.runtime.status).toMatchObject({ phase: 'starting', connection: { state: 'reconnecting' } });
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
   expect(drift).toHaveBeenCalledTimes(1);
   await sampleAfter(1);
   expect(connect).toHaveBeenCalledTimes(4);
@@ -185,7 +186,9 @@ it('escalates an unknown startup pane across connection retries and recovers whe
 
   f.runtime.rpc = readyRpc;
   await sampleAfter(1);
-  expect(f.runtime.status).toMatchObject({ phase: 'attention', connection: { state: 'connected' } });
+  expect(f.runtime.status).toMatchObject({ phase: 'starting', connection: { state: 'connected' } });
+  expect(f.runtime.status.requiredAction).toBeUndefined();
+  expect(f.backend.dispatchHold(f.host, f.context)).toBe('attention');
   expect(drift).toHaveBeenCalledTimes(1);
   screen = " How's the CLI experience so far? Help us improve:\n [0] Skip";
   await sampleAfter(60_000);
