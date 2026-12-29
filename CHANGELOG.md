@@ -15,6 +15,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Web and Mac browsers now group page tabs beside the address bar. The plus button in the panel header always opens a workbench tab. Organize bookmarks and see the five most recent pages on the start page.
 - Floating panels and browser bookmarks now use distinct corner sizes. Browser tabs and suggestions follow the selected Web corner style.
 - Web and Mac can now close idle terminals without asking for confirmation when Bash switches to zsh at startup.
+- With the updated Local speech recognition plugin, a model on this server or an authorized linked computer can refine dictation. If it fails, the local transcript is kept.
 - The browser start page in Web and Mac shares bookmarks and recent visits across conversations on the same server. Search from the address bar, reopen closed tabs, or jump back to a page’s source conversation.
 - The Riffet browser can now try IPv4 and IPv6 in parallel when one network path stalls.
 - iPhone has a taller glass tab bar that shares a surface with the new session and team composers. The selection slides even on the first switch after launch and follows your finger when you drag across the bar. On iPhone Duo, tabs appear as separate glass buttons along the side. The session list stays beside the conversation when you unfold the phone in landscape.
