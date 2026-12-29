@@ -1,0 +1,445 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1170" width="1200" height="1170" role="img" aria-label="Riffet 分层架构与五端现状" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', sans-serif">
+<style>.m{font-family:ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace}</style>
+<rect width="1200" height="1170" fill="#ffffff"/>
+<svg x="22" y="19" width="22.080000000000002" height="22.080000000000002" viewBox="0 0 24 24"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0.6 -0.2 24 24"><g><path d="M8.77 6.2Q6.51 6.56 5.15 8.55L7.76 8.17Q5.43 9.17 4.26 11.65L6.94 10.68Q4.72 12.24 3.82 15.1L6.42 13.42Z" fill="#3867f0" stroke="#3867f0" stroke-width="0.6" stroke-linejoin="round"/><path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8ZM11.5 8.2a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z" fill="#15171a" fill-rule="evenodd"/><path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8Z" fill="none" stroke="#15171a" stroke-width="1" stroke-linejoin="round"/></g></svg></svg>
+<text x="50" y="37" font-size="14" fill="#2a2c2e"><tspan font-weight="600">Riffet</tspan><tspan dx="8" fill="#50555d">分层架构与五端现状</tspan></text>
+<text x="1176" y="37" font-size="10" font-weight="400" fill="#60666e" text-anchor="end" class="m">SYSTEM MAP</text>
+<path d="M24 54L1176 54" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="24" y="86" font-size="14" font-weight="600" fill="#4968b4" text-anchor="start" class="m">01</text>
+<text x="55" y="86" font-size="17" font-weight="600" fill="#2a2c2e" text-anchor="start">客户端</text>
+<text x="1176" y="86" font-size="13" font-weight="400" fill="#50555d" text-anchor="end">Web 使用 TypeScript    /    Mac、iOS、Android、Windows 共用 Kotlin 客户端核心</text>
+<rect x="24" y="98" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="134.4" y="123" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">Web</text>
+<text x="134.4" y="144" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">React · PWA</text>
+<rect x="256.8" y="98" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="367.20000000000005" y="123" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">Mac</text>
+<text x="367.20000000000005" y="144" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">SwiftUI · AppKit</text>
+<rect x="489.6" y="98" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="600" y="123" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">iOS</text>
+<text x="600" y="144" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">SwiftUI · UIKit</text>
+<rect x="722.4000000000001" y="98" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="832.8000000000001" y="123" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">Android</text>
+<text x="832.8000000000001" y="144" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">Compose</text>
+<rect x="955.2" y="98" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="1065.6000000000001" y="123" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">Windows</text>
+<text x="1065.6000000000001" y="144" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">WinUI 3 · .NET</text>
+<text x="24" y="192" font-size="14" font-weight="600" fill="#4968b4" text-anchor="start" class="m">02</text>
+<text x="55" y="192" font-size="17" font-weight="600" fill="#2a2c2e" text-anchor="start">接入与路由</text>
+<text x="1176" y="192" font-size="13" font-weight="400" fill="#50555d" text-anchor="end">客户端 → 入口服务器 → 对象所在服务器     ·     每台服务器独立鉴权</text>
+<rect x="24" y="204" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="163.5" y="229" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">身份与配对</text>
+<text x="163.5" y="250" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">发现 · TLS · 凭据</text>
+<rect x="315" y="204" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="454.5" y="229" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">接口与契约</text>
+<text x="454.5" y="250" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">HTTP · SSE · WS</text>
+<rect x="606" y="204" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="745.5" y="229" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">服务器互联</text>
+<text x="745.5" y="250" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">直连 · 隧道 · 转发</text>
+<rect x="897" y="204" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="1036.5" y="229" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">其他入口</text>
+<text x="1036.5" y="250" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">CLI · IM · Webhook</text>
+<text x="24" y="298" font-size="14" font-weight="600" fill="#4968b4" text-anchor="start" class="m">03</text>
+<text x="55" y="298" font-size="17" font-weight="600" fill="#2a2c2e" text-anchor="start">工作台</text>
+<text x="732" y="298" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="746" y="298" font-size="13" font-weight="400" fill="#50555d" text-anchor="start">已有</text>
+<text x="808" y="298" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="822" y="298" font-size="13" font-weight="400" fill="#50555d" text-anchor="start">部分</text>
+<text x="884" y="298" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="898" y="298" font-size="13" font-weight="400" fill="#50555d" text-anchor="start">网页</text>
+<text x="960" y="298" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="974" y="298" font-size="13" font-weight="400" fill="#50555d" text-anchor="start">待补</text>
+<text x="1036" y="298" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1050" y="298" font-size="13" font-weight="400" fill="#50555d" text-anchor="start">未见</text>
+<text x="1112" y="298" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="1126" y="298" font-size="13" font-weight="400" fill="#50555d" text-anchor="start">无关</text>
+<rect x="24" y="312" width="376" height="252" rx="9" fill="#ffffff" stroke="#0f172a21" stroke-width="1"/>
+<text x="38" y="337" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="start">会话与输入</text>
+<text x="172" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Web</text>
+<text x="219" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Mac</text>
+<text x="266" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">iOS</text>
+<text x="313" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Android</text>
+<text x="360" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Win</text>
+<path d="M38 349h348" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="38" y="369" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">项目与新会话</text>
+<text x="172" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="38" y="394" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">列表与搜索</text>
+<text x="172" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="38" y="419" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">草稿与发送</text>
+<text x="172" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="38" y="444" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">上下文引用</text>
+<text x="172" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="38" y="469" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">模型与命令</text>
+<text x="172" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="313" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="360" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="38" y="494" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">时间线与审批</text>
+<text x="172" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="38" y="519" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">导入与交还</text>
+<text x="172" y="519" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="519" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="519" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="519" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="38" y="544" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">模型对话</text>
+<text x="172" y="544" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="266" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="313" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="360" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<rect x="412" y="312" width="376" height="252" rx="9" fill="#ffffff" stroke="#0f172a21" stroke-width="1"/>
+<text x="426" y="337" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="start">团队与任务</text>
+<text x="560" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Web</text>
+<text x="607" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Mac</text>
+<text x="654" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">iOS</text>
+<text x="701" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Android</text>
+<text x="748" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Win</text>
+<path d="M426 349h348" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="426" y="369" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">个人助理</text>
+<text x="560" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="701" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="748" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="426" y="394" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">团队成员</text>
+<text x="560" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="701" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="748" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="426" y="419" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">记忆与成员包</text>
+<text x="560" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="654" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="701" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="748" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="444" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">成员后台运行</text>
+<text x="560" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="701" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="748" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="469" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">收件箱</text>
+<text x="560" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="701" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="748" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="426" y="494" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">任务看板</text>
+<text x="560" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="654" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="701" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="748" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="426" y="519" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">自动化与唤醒</text>
+<text x="560" y="519" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="654" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="701" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="748" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="544" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">项目任务</text>
+<text x="560" y="544" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="544" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="701" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="748" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<rect x="800" y="312" width="376" height="252" rx="9" fill="#ffffff" stroke="#0f172a21" stroke-width="1"/>
+<text x="814" y="337" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="start">多方协作</text>
+<text x="948" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Web</text>
+<text x="995" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Mac</text>
+<text x="1042" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">iOS</text>
+<text x="1089" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Android</text>
+<text x="1136" y="337" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Win</text>
+<path d="M814 349h348" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="814" y="369" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">分叉与交接</text>
+<text x="948" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1089" y="369" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1136" y="369" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="814" y="394" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">并行尝试</text>
+<text x="948" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="394" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1089" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1136" y="394" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="814" y="419" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">Agent 互调</text>
+<text x="948" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="419" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1089" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1136" y="419" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="814" y="444" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">跨会话消息</text>
+<text x="948" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="444" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="1089" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="1136" y="444" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="814" y="469" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">多人聊天室</text>
+<text x="948" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="469" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="1089" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="1136" y="469" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="814" y="494" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">模型协作</text>
+<text x="948" y="494" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="1042" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1089" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1136" y="494" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="814" y="519" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">工作流</text>
+<text x="948" y="519" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1042" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1089" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1136" y="519" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="814" y="544" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">侧边聊天</text>
+<text x="948" y="544" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1042" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1089" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="1136" y="544" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<rect x="24" y="576" width="376" height="252" rx="9" fill="#ffffff" stroke="#0f172a21" stroke-width="1"/>
+<text x="38" y="601" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="start">项目与工作区</text>
+<text x="172" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Web</text>
+<text x="219" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Mac</text>
+<text x="266" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">iOS</text>
+<text x="313" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Android</text>
+<text x="360" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Win</text>
+<path d="M38 613h348" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="38" y="633" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">标签与分栏</text>
+<text x="172" y="633" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="266" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="313" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="360" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="38" y="658" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">文件与预览</text>
+<text x="172" y="658" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="658" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="313" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="360" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="38" y="683" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">Git 与审阅</text>
+<text x="172" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="683" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="38" y="708" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">产出与撤销</text>
+<text x="172" y="708" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="708" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="313" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="360" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="38" y="733" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">终端</text>
+<text x="172" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="313" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="360" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="38" y="758" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">工作室</text>
+<text x="172" y="758" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="266" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="313" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="360" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="38" y="783" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">托管浏览器</text>
+<text x="172" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="266" y="783" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="313" y="783" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="360" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="38" y="808" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">统一代码托管</text>
+<text x="172" y="808" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="219" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="266" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="313" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="360" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<rect x="412" y="576" width="376" height="252" rx="9" fill="#ffffff" stroke="#0f172a21" stroke-width="1"/>
+<text x="426" y="601" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="start">内容与外部服务</text>
+<text x="560" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Web</text>
+<text x="607" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Mac</text>
+<text x="654" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">iOS</text>
+<text x="701" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Android</text>
+<text x="748" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Win</text>
+<path d="M426 613h348" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="426" y="633" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">收藏与高亮</text>
+<text x="560" y="633" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="633" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="701" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="748" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="426" y="658" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">会话分享</text>
+<text x="560" y="658" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="658" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="701" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="748" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="683" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">画布</text>
+<text x="560" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="683" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="701" y="683" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="748" y="683" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="708" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">追踪</text>
+<text x="560" y="708" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="654" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="701" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="748" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="733" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">语音输入</text>
+<text x="560" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="701" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="748" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="426" y="758" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">统一邮箱</text>
+<text x="560" y="758" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="654" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="701" y="758" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="748" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="426" y="783" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">机器人规则</text>
+<text x="560" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="607" y="783" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="654" y="783" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="701" y="783" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">＋</text>
+<text x="748" y="783" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="426" y="808" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">设备执行</text>
+<text x="560" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">–</text>
+<text x="607" y="808" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="654" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">?</text>
+<text x="701" y="808" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="748" y="808" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<rect x="800" y="576" width="376" height="252" rx="9" fill="#ffffff" stroke="#0f172a21" stroke-width="1"/>
+<text x="814" y="601" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="start">配置与管理</text>
+<text x="948" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Web</text>
+<text x="995" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Mac</text>
+<text x="1042" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">iOS</text>
+<text x="1089" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Android</text>
+<text x="1136" y="601" font-size="11.5" font-weight="400" fill="#50555d" text-anchor="middle">Win</text>
+<path d="M814 613h348" stroke="#0f172a21" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="814" y="633" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">提供商与档案</text>
+<text x="948" y="633" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1042" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1089" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1136" y="633" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="814" y="658" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">规则与辅助模型</text>
+<text x="948" y="658" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="1042" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1089" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1136" y="658" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="814" y="683" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">Agent 扩展</text>
+<text x="948" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="683" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1042" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1089" y="683" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1136" y="683" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="814" y="708" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">Riffet 插件</text>
+<text x="948" y="708" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1042" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1089" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1136" y="708" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="814" y="733" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">外观与操作</text>
+<text x="948" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1089" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1136" y="733" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="814" y="758" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">统计与用量</text>
+<text x="948" y="758" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1042" y="758" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1089" y="758" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1136" y="758" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">↗</text>
+<text x="814" y="783" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">设备与连接</text>
+<text x="948" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1042" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1089" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="1136" y="783" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="814" y="808" font-size="13.5" font-weight="400" fill="#2a2c2e" text-anchor="start">服务与维护</text>
+<text x="948" y="808" font-size="15" font-weight="600" fill="#4968b4" text-anchor="middle">●</text>
+<text x="995" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1042" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1089" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="1136" y="808" font-size="15" font-weight="600" fill="#50555d" text-anchor="middle">◐</text>
+<text x="24" y="862" font-size="14" font-weight="600" fill="#4968b4" text-anchor="start" class="m">04</text>
+<text x="55" y="862" font-size="17" font-weight="600" fill="#2a2c2e" text-anchor="start">会话核心</text>
+<text x="1176" y="862" font-size="13" font-weight="400" fill="#50555d" text-anchor="end">发送 → 排队 → 驱动     /     驱动 → 日志 → 时间线 → 客户端     /     日志 → 投递回执</text>
+<rect x="24" y="874" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="134.4" y="899" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">命令</text>
+<text x="134.4" y="920" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">commandId · Run</text>
+<rect x="256.8" y="874" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="367.20000000000005" y="899" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">投递</text>
+<text x="367.20000000000005" y="920" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">排队 · 写入栅栏</text>
+<rect x="489.6" y="874" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="600" y="899" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">观测</text>
+<text x="600" y="920" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">Ingest · Journal</text>
+<rect x="722.4000000000001" y="874" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="832.8000000000001" y="899" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">时间线</text>
+<text x="832.8000000000001" y="920" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">事件与运行记录</text>
+<rect x="955.2" y="874" width="220.8" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="1065.6000000000001" y="899" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">增量同步</text>
+<text x="1065.6000000000001" y="920" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">游标 · 断线续传</text>
+<text x="24" y="968" font-size="14" font-weight="600" fill="#4968b4" text-anchor="start" class="m">05</text>
+<text x="55" y="968" font-size="17" font-weight="600" fill="#2a2c2e" text-anchor="start">执行与扩展</text>
+<text x="1176" y="968" font-size="13" font-weight="400" fill="#50555d" text-anchor="end">驱动连接 Agent 与模型     ·     Agent 通过 MCP 调用工具     ·     插件按授权扩展工作台</text>
+<rect x="24" y="980" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="163.5" y="1005" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">Agent 驱动</text>
+<text x="163.5" y="1026" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">TUI · RPC · 进程内</text>
+<rect x="315" y="980" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="454.5" y="1005" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">终端交互</text>
+<text x="454.5" y="1026" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">屏幕 · 输入 · 审批</text>
+<rect x="606" y="980" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="745.5" y="1005" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">Agent 工具</text>
+<text x="745.5" y="1026" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">MCP · 设备 · 远端</text>
+<rect x="897" y="980" width="279" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="1036.5" y="1005" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">插件宿主</text>
+<text x="1036.5" y="1026" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">SDK · 进程隔离</text>
+<text x="24" y="1074" font-size="14" font-weight="600" fill="#4968b4" text-anchor="start" class="m">06</text>
+<text x="55" y="1074" font-size="17" font-weight="600" fill="#2a2c2e" text-anchor="start">数据与运行</text>
+<text x="1176" y="1074" font-size="13" font-weight="400" fill="#50555d" text-anchor="end">每台服务器独立存储     ·     终端和项目任务由独立进程托管</text>
+<rect x="24" y="1086" width="182" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="115" y="1111" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">工作台状态</text>
+<text x="115" y="1132" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">L0 · workbench.db</text>
+<rect x="218" y="1086" width="182" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="309" y="1111" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">事件与派生数据</text>
+<text x="309" y="1132" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">L1 日志 · L2 索引</text>
+<rect x="412" y="1086" width="182" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="503" y="1111" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">文件与版本</text>
+<text x="503" y="1132" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">Index · Changes</text>
+<rect x="606" y="1086" width="182" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="697" y="1111" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">进程与终端</text>
+<text x="697" y="1132" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">Process · Mux · Task</text>
+<rect x="800" y="1086" width="182" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="891" y="1111" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">端侧运行库</text>
+<text x="891" y="1132" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">Prose · 网络通道</text>
+<rect x="994" y="1086" width="182" height="62" rx="8" fill="#f5f6f8" stroke="none" stroke-width="1"/>
+<text x="1085" y="1111" font-size="15" font-weight="600" fill="#2a2c2e" text-anchor="middle">运维与分发</text>
+<text x="1085" y="1132" font-size="13" font-weight="400" fill="#50555d" text-anchor="middle">诊断 · 备份 · 更新</text>
+</svg>

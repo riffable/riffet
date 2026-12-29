@@ -1,21 +1,30 @@
 #!/usr/bin/env node
 // Draws the architecture figures in docs/assets/architecture/ (README and docs/guide/architecture.md embed them).
 //   node scripts/gen-architecture.mjs                  write <figure>-{light,dark}.svg
-//   node scripts/gen-architecture.mjs --preview <dir>  also write an HTML page per figure into <dir>, for screenshots
+//   node scripts/gen-architecture.mjs --preview <dir>  also write the offline guide and preview pages into <dir>
 // The figures state facts about the code: when a module, protocol or table named here changes, change it here and
 // regenerate. Every box is a subsystem, module, process, file or remote system under its real name.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BUILTIN_THEME_PALETTES } from '../packages/contracts/src/theme-builtins.generated.ts';
+import { drawMap } from './architecture-map.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = join(root, 'docs/assets/architecture');
 const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 
-const PALETTES = {
-  light: { page: '#ffffff', host: '#f4f2ee', card: '#ffffff', cell: '#f4f2ee', hair: 'rgb(21 23 26 / 0.14)', bound: 'rgb(21 23 26 / 0.34)', ink: '#15171a', fg2: '#4c5158', fg3: '#6e737b', blue: '#3867f0' },
-  dark: { page: '#0d1117', host: '#17181b', card: '#212226', cell: '#2b2c31', hair: 'rgb(255 255 255 / 0.12)', bound: 'rgb(255 255 255 / 0.30)', ink: '#f4f2ee', fg2: '#bfc2c8', fg3: '#8d929a', blue: '#5b8cff' },
-};
+function palette(mode) {
+  const t = BUILTIN_THEME_PALETTES.riffet[mode];
+  const logo = mode === 'dark' ? 'mark-dark.svg' : 'mark.svg';
+  return {
+    page: t.bg, host: t['bg-subtle'], card: t['bg-elevated'], cell: t['bg-muted'],
+    hair: t['line-strong'], bound: t['fg-3'], ink: t.fg, fg2: t['fg-2'], fg3: t['fg-3'],
+    blue: t['chart-1'], logo: readFileSync(join(root, 'docs/brand', logo), 'utf8').trim(),
+  };
+}
+
+const PALETTES = { light: palette('light'), dark: palette('dark') };
 
 const SANS = `-apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, 'Segoe UI', sans-serif`;
 const MONO = `ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace`;
@@ -65,10 +74,7 @@ function pen(c) {
     text(x + 9, y + h / 2 - 2.5, name, { size: 10.5, weight: 500, mono: true });
     text(x + 9, y + h / 2 + 10.5, layer, { size: 9.5, fill: c.fg3 });
   };
-  const mark = (x, y, scale) => add(`<g transform="translate(${x} ${y}) scale(${scale})">`
-    + `<path d="M8.77 6.2Q6.51 6.56 5.15 8.55L7.76 8.17Q5.43 9.17 4.26 11.65L6.94 10.68Q4.72 12.24 3.82 15.1L6.42 13.42Z" fill="${c.blue}" stroke="${c.blue}" stroke-width="0.6" stroke-linejoin="round"/>`
-    + `<path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8ZM11.5 8.2a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z" fill="${c.ink}" fill-rule="evenodd"/>`
-    + `<path d="M6 21C5.6 14.4 6.6 9 8.8 5.8L9.4 2.6L11.2 5.4C14.4 6.6 17.4 8.4 20 10.8c1.3 1.2 0.7 3.4 -1 3.4c-1.4 0 -3 -0.3 -4.4 -0.6c-1.4 -0.3 -2.3 0.3 -2.4 1.6c-0.1 2 0.2 4 0.8 5.8Z" fill="none" stroke="${c.ink}" stroke-width="1" stroke-linejoin="round"/></g>`);
+  const mark = (x, y, scale) => add(`<svg x="${x}" y="${y}" width="${24 * scale}" height="${24 * scale}" viewBox="0 0 24 24">${c.logo}</svg>`);
   const tag = (x, y, id) => {
     rect(x, y - 10, 22, 14, { stroke: c.blue, r: 7 });
     text(x + 11, y + 0.5, id, { size: 9, weight: 600, fill: c.blue, anchor: 'middle', mono: true });
@@ -99,7 +105,7 @@ ${parts.join('\n')}
 
 const RELEASE = `riffet ${manifest.version} · Node.js ${manifest.engines.node.replace('>=', '≥ ').replace(/\.\d+$/, '')}`;
 
-/** Figure 1: the processes, files and remote systems of one deployment, and the interface on every edge. */
+/** Figure 7: the processes, files and remote systems of one deployment, and the interface on every edge. */
 function runtime(mode) {
   const c = PALETTES[mode];
   const p = pen(c);
@@ -132,7 +138,7 @@ function runtime(mode) {
   [[0, 'routes/*', 'surfaces'], [1, 'routes/sync.ts', 'surfaces'], [2, 'routes/terminals.ts', 'surfaces'], [3, 'discovery.ts', 'base'],
     [5, 'channel-feishu', 'channel · built-in plugin'], [6, 'push/apns.ts', 'features'], [7, 'auxiliary/gateway', 'kernel-wire'], [8, 'update', 'features']]
     .forEach(([at, name, layer]) => cellAt(SERVER.x, at, name, layer));
-  [[0, 'backends/claude', 'driver'], [1, 'riffet/cursor · agy', 'drivers · built-in plugins'], [2, 'backends/codex', 'driver · flavor traex'], [3, 'riffet/droid', 'driver · built-in plugin'],
+  [[0, 'backends/claude', 'driver'], [1, 'cursor · agy · grok', 'drivers · built-in plugins'], [2, 'backends/codex', 'driver · flavor traex'], [3, 'riffet/droid', 'driver · built-in plugin'],
     [4, 'backends/pi', 'driver'], [5, 'backends/dsh', 'driver'], [6, 'backends/chat', 'driver'], [7, 'plugins-host/', 'kit'],
     [8, 'riffet-mcp/', 'features'], [9, 'hook-server.ts', 'plugin-api kit'], [10, 'tasks/process.ts', 'features']]
     .forEach(([at, name, layer]) => cellAt(CORE_R, at, name, layer));
@@ -141,7 +147,7 @@ function runtime(mode) {
   const cx = CORE_L + 12;
   let y = 174;
   for (const [name, role] of [['native/', 'run queue · admission · dispatch'], ['journal/', 'append-only event log'], ['timeline/', 'fold of events into rows'],
-    ['sync/', 'transcript ingest · SSE fan-out'], ['terminal/', 'riffet-mux & tmux dual host'], ['store.ts', 'node:sqlite DatabaseSync']]) {
+    ['sync/', 'transcript ingest · SSE / WS'], ['terminal/', 'riffet-mux host'], ['store.ts', 'node:sqlite DatabaseSync']]) {
     p.text(cx, y, name, { size: 10.5, weight: 500, mono: true });
     p.text(cx, y + 13, role, { size: 9.5, fill: c.fg3 });
     y += 32;
@@ -155,7 +161,7 @@ function runtime(mode) {
   section(464, 'KIT · BASE', ['backends/shared/ adapters/', 'process/ (N-API) · exec', 'auth · pairing · access']);
   p.path(`M${CORE_L} 544L${CORE_R} 544`, c.hair);
   p.label(cx, 561.5, 'WORKER THREADS');
-  [['riffet-exec', 'tmux, git & legacy fallbacks'], ['riffet-wal', 'WAL checkpoint']].forEach(([name, role], at) => {
+  [['riffet-exec', 'git & other commands'], ['riffet-wal', 'WAL checkpoint']].forEach(([name, role], at) => {
     p.text(cx, 581 + at * 33, name, { size: 10.5, weight: 500, mono: true });
     p.text(cx, 594 + at * 33, role, { size: 9.5, fill: c.fg3 });
   });
@@ -163,8 +169,8 @@ function runtime(mode) {
   // Clients.
   p.rect(16, 110, LEFT.w + 16, 252, { stroke: c.bound, r: 10, dash: true });
   p.label(LEFT.x + 2, 127, 'CLIENTS');
-  [['Web', 'React 19 · apps/web/src/sync'], ['macOS', 'SwiftUI + AppKit · RiffetKit'], ['iOS', 'SwiftUI · RiffetKit'], ['Android', 'Compose :shared · :client']]
-    .forEach(([name, stack], at) => p.node(LEFT.x, 138 + at * 55, LEFT.w, 44, name, stack, { mono: false }));
+  [['Web', 'React 19 · apps/web/src/sync'], ['macOS', 'SwiftUI + AppKit · RiffetKit'], ['iOS', 'SwiftUI · RiffetKit'], ['Android', 'Compose :shared · :client'], ['Windows', 'WinUI 3 · RiffetKit.dll']]
+    .forEach(([name, stack], at) => p.node(LEFT.x, 136 + at * 45, LEFT.w, 40, name, stack, { mono: false }));
   const GAP_L = [LEFT.x + LEFT.w + 8, SERVER.x];
   const leftEdge = (at, stroke, ends, proto, upper, lower, dash) => {
     const y = row(at);
@@ -174,7 +180,7 @@ function runtime(mode) {
     if (lower) p.text(GAP_L[0] + 10, y + 15, lower, { size: 10, fill: c.fg3, mono: true });
   };
   leftEdge(0, c.ink, 'in', 'HTTP', 'JSON /api/*', 'cookie + CSRF | Bearer wkn_…');
-  leftEdge(1, c.blue, 'out', 'SSE', '/api/v3/sessions/:id/sync', 'Last-Event-ID <gen>:<seq>');
+  leftEdge(1, c.blue, 'out', 'SSE/WS', '/api/v3/sessions/:id/sync', 'cursor <gen>:<seq>');
   leftEdge(2, c.ink, 'both', 'WS', '/api/terminals/:id/ws', 'pane bytes · ≤ 256 KiB a message');
   leftEdge(3, c.blue, 'out', 'mDNS', '_riffet._tcp', 'wildcard bind only', true);
 
@@ -192,7 +198,7 @@ function runtime(mode) {
   const GAP_R = [SERVER.x + SERVER.w, PROC.x];
   p.label(PROC.x - 8, 106, 'AGENT CLI PROCESSES');
   p.rect(PROC.x - 8, 116, PROC.w + 16, row(1) + 27 - 116, { stroke: c.bound, r: 10, dash: true });
-  p.text(PROC.x + 2, 137, 'riffet-mux (default) | tmux fallback', { size: 10, fill: c.fg3, mono: true });
+  p.text(PROC.x + 2, 137, 'riffet-mux', { size: 10, fill: c.fg3, mono: true });
   const proc = (at, title, sub) => p.node(PROC.x, row(at) - 19, PROC.w, 38, title, sub);
   /** A driver's two channels: what it writes to the process and what it reads back. */
   const duplex = (at, write, read) => {
@@ -214,8 +220,8 @@ function runtime(mode) {
   proc(3, 'droid exec', 'child · one per conversation');
   proc(4, 'pi -e <bridge>', 'TUI in a terminal pane');
   proc(5, 'dsh', 'child · bridge dials back with a token');
-  duplex(0, ['mux/tmux', 'paste & send_keys'], ['file', '<id>.jsonl by byte offset']);
-  duplex(1, ['mux/tmux', 'paste & send_keys'], ['file', 'store.db (ro), live tap']);
+  duplex(0, ['mux', 'paste & send_keys'], ['file', '<id>.jsonl by byte offset']);
+  duplex(1, ['mux', 'paste & send_keys'], ['file', 'store.db (ro), live tap']);
   duplex(2, ['JSON-RPC', 'turn/start, turn/steer'], ['JSON-RPC', 'notifications']);
   duplex(3, ['stdin', 'JSON-RPC lines'], ['stdout', 'session_notification']);
   duplex(4, ['tcp', 'loopback · JSONL commands'], ['tcp', 'extension events']);
@@ -258,7 +264,7 @@ function runtime(mode) {
   [
     'riffet serve multiplexes HTTP/1.1 and TLS on one port (127.0.0.1 by default); a reverse proxy can also terminate TLS.',
     'Imports inside the server go one way: surfaces → features | drivers → kit → kernel (wire→engine→fact) → base.',
-    'RiffetKit is the KMP :client module built as a static framework: session state, cache, Ktor transport, SSE.',
+    'KMP :client provides state, cache and transport on Android and ships as RiffetKit on Apple platforms and RiffetKit.dll on Windows.',
   ].forEach((note, at) => p.text(24, BELOW + 54 + at * 16, note, { size: 10.5, fill: c.fg3 }));
 
   return p.svg(W, H, 'Riffet runtime view');
@@ -306,7 +312,7 @@ function dataPath(mode) {
   node(3, ROW.c, 'TranscriptIngest', 'sync/ingest.ts');
   node(2, ROW.c, 'Journal', 'seq · generation');
   node(1, ROW.c, 'TimelineService', 'LaneFold → rows');
-  node(0, ROW.c, 'SyncConnection', 'SSE frames · gzip');
+  node(0, ROW.c, 'SyncConnection', 'SSE or WebSocket');
   for (let at = 4; at > 0; at -= 1) p.edge(col(at), ROW.c + 22, col(at - 1) + NODE, ROW.c + 22, c.blue);
   const BUS = 273;
   p.path(`M${col(2) + MID} ${ROW.c}L${col(2) + MID} ${BUS}L${col(4) + MID} ${BUS}`, c.blue);
@@ -331,9 +337,9 @@ function dataPath(mode) {
   p.text(GAP[0] + 10, ROW.a + 15, 'POST /api/sessions/:id/native/send', { size: 10, fill: c.fg2, mono: true });
   p.text(GAP[0] + 10, ROW.a + 37, '{ commandId, … } → 202 Run', { size: 10, fill: c.fg3, mono: true });
   p.edge(GAP[1], ROW.c + 22, GAP[0], ROW.c + 22, c.blue);
-  p.wire(GAP[0] + 10, ROW.c + 15, 'SSE', '/api/v3/sessions/:id/sync');
+  p.wire(GAP[0] + 10, ROW.c + 15, 'SSE/WS', '/api/v3/sessions/:id/sync');
   p.text(GAP[0] + 10, ROW.c + 37, 'hello · rows · control · caughtUp', { size: 10, fill: c.fg3, mono: true });
-  p.text(GAP[0] + 10, ROW.c + 51, 'resume: Last-Event-ID <gen>:<seq>', { size: 10, fill: c.fg3, mono: true });
+  p.text(GAP[0] + 10, ROW.c + 51, 'resume: cursor <gen>:<seq>', { size: 10, fill: c.fg3, mono: true });
 
   // Agent CLI.
   p.rect(CLI.x, ROW.a, CLI.w, ROW.c + 44 - ROW.a, { fill: c.card, stroke: c.hair });
@@ -400,13 +406,13 @@ function system(mode) {
   const [CMD, OBS] = [420, 742];
 
   // Clients.
-  unit(SPINE.x, 72, SPINE.w, 58, { title: 'Clients', path: 'Web · macOS · iOS · Android', does: ['Render rows, keep a replica and a cache of them, send commands.'] });
+  unit(SPINE.x, 72, SPINE.w, 58, { title: 'Clients', path: 'Web · macOS · iOS · Android · Windows', does: ['Render rows, keep a replica and a cache of them, send commands.'] });
   flow(CMD, 130, 204, c.ink, 'commands', 'idempotent by command id');
   flow(OBS, 204, 130, c.blue, 'rows', 'resumable from a cursor');
 
   // Server.
   p.rect(24, 152, 1152, 542, { stroke: c.bound, r: 12, dash: true });
-  p.label(SIDE.left, 174, 'RIFFET SERVER', 'one process · one user');
+  p.label(SIDE.left, 174, 'RIFFET SERVER', 'one node · one user');
   tag(SIDE.left + 248, 174, 'P6');
   p.rect(SIDE.left, 204, 1120, 58, { fill: c.host, stroke: c.hair, r: 7 });
   unit(SIDE.left, 204, 1120, 58, { title: 'Access', path: 'auth · pairing · routes/ · channels/', fill: 'none', stroke: 'none',
@@ -422,7 +428,7 @@ function system(mode) {
   p.text(SPINE.x + SPINE.w - 16, 308, 'the same model for every agent', { size: 10, fill: c.fg3, anchor: 'end' });
   unit(276, 322, 224, 200, { title: 'Delivery', id: 'P3', path: 'native/', does: ['Carries one message into the', 'agent and tracks it to a receipt.'], has: ['Run · queue · admission', 'dispatch fence · receipt', '', 'at most one write per message', 'one turn at a time', 'a held queue states its reason'] });
   unit(560, 322, 364, 56, { title: 'Sync', id: 'P5', path: 'sync/', does: ['Streams rows to each client from its cursor.'], has: [] });
-  unit(560, 394, 364, 56, { title: 'Timeline', id: 'P5', path: 'timeline/', does: ['Folds events into the rows every client renders.'], has: [] });
+  unit(560, 394, 364, 56, { title: 'Timeline', id: 'P5', path: 'timeline/', does: ['Folds events and run records into rows for every client.'], has: [] });
   unit(560, 466, 364, 56, { title: 'Journal', id: 'P4', path: 'journal/', does: ['Records what the agent did: append-only, ordered per session.'], has: [] });
   p.edge(OBS, 466, OBS, 450, c.blue);
   p.edge(OBS, 394, OBS, 378, c.blue);
@@ -430,7 +436,7 @@ function system(mode) {
   p.text(530, 487, 'receipt', { size: 10, fill: c.blue, anchor: 'middle', weight: 600 });
 
   // Around the core.
-  unit(SIDE.left, 286, SIDE.w, 118, { title: 'Automation', path: 'orchestration/', does: ['Issues commands without a person:', 'schedules, tasks, hand-offs.'], has: ['Task · Automation', 'wake-up · handoff · review'] });
+  unit(SIDE.left, 286, SIDE.w, 118, { title: 'Coordination', does: ['People, agents and schedules', 'can initiate work.'], has: ['work-items · workflows', 'assistant · orchestration', 'agent-calls · room · council'] });
   p.edge(SIDE.left + SIDE.w, 345, 276, 345, c.ink);
   unit(SIDE.left, 420, SIDE.w, 262, { title: 'Platform', path: 'store.ts · process/', does: ['Runs the server on one machine', 'with no external service.'], has: ['Store: 3 SQLite DBs + blobs', 'settings', 'riffet-process · riffet-task', 'worker threads', 'service lifecycle', 'diagnostics · update'] });
   unit(SIDE.right, 286, SIDE.w, 118, { title: 'Workspace', path: 'workspace/ · git/', does: ['Serves the directories agents', 'work in.'], has: ['Project · files · git', 'working tree · preview'] });
@@ -451,7 +457,7 @@ function system(mode) {
   // Agent CLI.
   flow(CMD, 666, 752, c.ink, 'input', 'through the CLI’s own interface');
   flow(OBS, 752, 666, c.blue, 'events', 'transcript, protocol stream, hooks');
-  unit(SPINE.x, 752, SPINE.w, 58, { title: 'Agent CLI', id: 'P1', path: 'terminal-driven · protocol-driven · in-process', does: ['A vendor program on the same host. It keeps its own credentials and calls its model provider itself.'] });
+  unit(SPINE.x, 752, SPINE.w, 58, { title: 'Agent CLI or model gateway', id: 'P1', path: 'terminal-driven · protocol-driven · in-process', does: ['A local CLI calls its own provider. Model Chat calls the gateway directly.'] });
 
   // Legend.
   let lx = 24;
@@ -469,9 +475,9 @@ function system(mode) {
     ['P1', 'Drive native CLIs directly.', 'Drive each installed CLI through its first-class interface without reimplementing the agent.'],
     ['P2', 'One session model.', 'Differences between agents end at the driver contract; nothing above it names a vendor.'],
     ['P3', 'Commands and observations are separate paths.', 'A message is delivered when its receipt is observed, not when it was written.'],
-    ['P4', 'The journal is the source of truth.', 'Timeline, status, usage and search are projections of it.'],
+    ['P4', 'The journal is the source of truth.', 'Events feed timeline, usage and search. Run records also contribute to live state.'],
     ['P5', 'The server folds, clients render.', 'Every client resumes from a cursor and receives the same rows.'],
-    ['P6', 'Single node.', 'One process, embedded SQLite (L0/L1/L2) + blobs, one user; no external service is required.'],
+    ['P6', 'Single node.', 'One user per server, local SQLite (L0/L1/L2) + blobs. Linked servers keep independent stores.'],
     ['P7', 'Dependencies point inward.', 'Surfaces and drivers depend on the core, never the reverse; optional capability arrives as a plugin.'],
   ].forEach(([id, rule, detail], at) => {
     const y = 899 + at * 14.5;
@@ -516,7 +522,7 @@ function agentIntegration(mode) {
   const MODE = { y: 332, w: 370, h: 156 };
   const modeX = at => 24 + at * 391;
   [
-    ['Terminal-driven', 'The CLI runs as a TUI in a terminal pane.', [['transport', 'riffet-mux (libghostty-vt) or tmux'], ['input', 'paste, then Enter once prompt shows text'], ['observe', 'transcript file by offset · hooks · screen'], ['agents', 'Claude Code · Cursor · Antigravity · Grok']]],
+    ['Terminal-driven', 'The CLI runs as a TUI in a terminal pane.', [['transport', 'riffet-mux (libghostty-vt)'], ['input', 'paste, then Enter once prompt shows text'], ['observe', 'transcript file by offset · hooks · screen'], ['agents', 'Claude Code · Cursor · Antigravity · Grok']]],
     ['Protocol-driven', 'The CLI exposes a machine interface.', [['transport', 'unix socket | stdio | loopback TCP'], ['input', 'request: start turn, steer, interrupt'], ['observe', 'notifications on the same connection'], ['agents', 'Codex · TRAE · Droid · pi · DeepSeek Harness']]],
     ['In-process', 'No CLI: the server holds the conversation.', [['transport', 'HTTPS to a configured model gateway'], ['input', 'gateway request'], ['observe', 'transcript file the server writes'], ['agents', 'chat']]],
   ].forEach(([title, summary, rows], at) => {
@@ -537,7 +543,7 @@ function agentIntegration(mode) {
   p.rect(24, 526, 1152, 116, { fill: c.host, stroke: c.hair, r: 9 });
   p.label(40, 548, 'SHARED MECHANISMS', 'backends/shared · terminal/ · process/ · agent-host/ · riffet-mcp/');
   [
-    ['Terminal host', ['riffet-mux or tmux: panes', 'for TUIs and for user shells']],
+    ['Terminal host', ['riffet-mux: panes', 'for TUIs and for user shells']],
     ['Process and RPC', ['riffet-process identity/control;', 'JSON-RPC and JSONL framing']],
     ['Hook bridge', ['CLI hooks posted to a loopback', 'listener; fails open']],
     ['Tool bridge', ['MCP server the CLI spawns; tools', 'call back with a per-session key']],
@@ -575,22 +581,22 @@ function accessClients(mode) {
   const [WEB, KMP] = [{ x: 246, w: 274 }, { x: 536, w: 624 }];
   p.text(WEB.x, 116, 'Web', { size: 12, weight: 600 });
   p.text(KMP.x, 116, 'Kotlin Multiplatform', { size: 12, weight: 600 });
-  p.text(KMP.x + KMP.w, 116, 'Android · iOS · macOS (RiffetKit framework through SKIE)', { size: 10, fill: c.fg3, anchor: 'end', mono: true });
+  p.text(KMP.x + KMP.w, 116, 'Android · Apple (SKIE) · Windows (C ABI)', { size: 10, fill: c.fg3, anchor: 'end', mono: true });
   const slot = (x, y, w, value) => { p.rect(x, y, w, 36, { fill: c.card, stroke: c.hair, r: 5 }); p.text(x + 10, y + 22, value, { size: 10, fill: c.fg2, mono: true }); };
   [
-    ['UI', 'platform-native presentation', 'React 19 · apps/web', ['Compose · :shared', 'SwiftUI · iosApp', 'SwiftUI + AppKit · apps/macos']],
+    ['UI', 'platform-native presentation', 'React 19 · apps/web', ['Compose · :shared', 'SwiftUI · iosApp', 'SwiftUI + AppKit', 'WinUI 3 · C#']],
     ['Session state', 'what a screen shows of a session', 'stores · useSyncExternalStore', ':client · SessionStore · SessionComposer'],
     ['Sync engine', 'replica of rows, resumed from a cursor', 'sync/session.ts · lane.ts · rows.ts', ':client · SessionSync.kt'],
     ['Timeline rules', 'row identity, order and merge', 'packages/timeline, shared with the server', ':core · SyncRows.kt, a second implementation'],
     ['Cache', 'rows kept across launches', 'IndexedDB · sync/cache.ts', ':client · files'],
-    ['Transport', 'requests, streams, sockets', 'fetch · EventSource · WebSocket', 'Ktor · OkHttp on Android, Darwin on Apple'],
+    ['Transport', 'requests, streams, sockets', 'fetch · EventSource · WebSocket', 'Ktor · OkHttp on Android, Darwin on Apple, WinHttp on Windows'],
     ['Wire types', 'the contract in each language', 'packages/contracts · TypeScript', ':contracts · Kotlin DTOs checked against generated fixtures'],
   ].forEach(([name, role, web, kmp], at) => {
     const y = 128 + at * 44;
     p.text(40, y + 15, name, { size: 11.5, weight: 600 });
     p.text(40, y + 29, role, { size: 10, fill: c.fg3 });
     slot(WEB.x, y, WEB.w, web);
-    if (Array.isArray(kmp)) kmp.forEach((value, part) => slot(KMP.x + part * 213.5, y, 197, value));
+    if (Array.isArray(kmp)) kmp.forEach((value, part) => slot(KMP.x + part * 158, y, 150, value));
     else slot(KMP.x, y, KMP.w, kmp);
   });
 
@@ -601,7 +607,7 @@ function accessClients(mode) {
     p.text(x + 10, 502, note, { size: 10, fill: c.fg3, mono: true });
   };
   wire(120, c.ink, 'down', 'commands and queries', 'HTTP JSON · idempotent by commandId');
-  wire(500, c.blue, 'up', 'rows and live state', 'SSE · cursor <generation>:<seq>');
+  wire(500, c.blue, 'up', 'rows and live state', 'SSE / WebSocket · cursor <generation>:<seq>');
   wire(880, c.ink, 'both', 'terminal bytes', 'WebSocket');
 
   // Access.
@@ -612,7 +618,7 @@ function accessClients(mode) {
     ['Identity', 'auth.ts', ['browser: signed cookie + CSRF', 'device: revocable bearer token', 'revocation closes open streams']],
     ['Pairing', 'pairing.ts', ['one-time code with a short TTL', 'pair, then prove possession', 'devices stored in devices.json']],
     ['Discovery', 'discovery.ts', ['mDNS service _riffet._tcp', 'only on a wildcard bind', 'off with --no-mdns']],
-    ['Transports', 'routes/', ['HTTP JSON: commands, queries', 'SSE: rows, lists, device events', 'WebSocket: terminals, channels']],
+    ['Transports', 'routes/', ['HTTP JSON: commands, queries', 'SSE: rows, lists, device events', 'WS: rows, terminals, channels']],
     ['Channels', 'channels/', ['a chat platform as a client', 'binding: chat to session', 'rows projected to messages']],
   ].forEach(([title, path, does], at) => unit(cellX(at), 570, 212, 98, { title, path, does }));
   p.edge(540, 684, 540, 726, c.ink);
@@ -671,7 +677,7 @@ function extension(mode) {
   const colX = at => 40 + at * 283;
   [
     ['Agent integration', [['agentBackends', 'a driver for another agent (experimental)'], ['modelSources', 'endpoints, credentials, model catalog'], ['runtimeHooks · approvals', 'runtime hooks and approval gates'], ['agentTools  ◆', 'tools served to agents over Riffet MCP']]],
-    ['Automation · Derived views', [['taskProviders', 'detect, list and describe project tasks'], ['sharePublisher', 'where a shared session is published'], ['queries · services', 'read queries and background services'], ['speechRecognizer', 'dictation recognition provider']]],
+    ['Automation · Derived views', [['taskProviders', 'detect, list and describe project tasks'], ['sharePublisher', 'where a shared session is published'], ['queries · services', 'read queries and background services'], ['speechRecognizer', 'dictation recognition provider'], ['mailProviders · codeHostingProviders ◆', 'mail and code hosting workbenches']]],
     ['Clients · Access', [['contributes.views', 'web views added to the workbench'], ['commands', 'commands, with optional key bindings'], ['channels · imChannels  ◆', 'session WebSockets and IM bots'], ['page · actions', 'the plugin’s own page and settings actions'], ['avatarStyles', 'deterministic SVG avatars']]],
     ['Platform', [['settings', 'declared in the manifest, stored by the host'], ['status', 'state shown in settings'], ['doctorChecks', 'rows in riffet doctor']]],
   ].forEach(([target, points], at) => {
@@ -709,7 +715,7 @@ function layers(mode) {
   p.label(STACK.x, 84, 'APPS/SERVER/SRC', 'scripts/check-layers.mjs');
   const top = at => 94 + at * 60;
   band(STACK.x, top(0), STACK.w, 'root', 'open', 'the only place that knows every module', 'app.ts · app-wiring.ts · index.ts · cli*.ts · doctor.ts');
-  band(STACK.x, top(1), STACK.w, 'surfaces', 'closed', 'protocol translation', 'routes/ · channels/');
+  band(STACK.x, top(1), STACK.w, 'surfaces', 'closed', 'protocol translation', 'routes/ · channels/ · mail/ · code-hosting/');
   band(STACK.x, top(2), 250, 'drivers', 'closed', 'one agent each', 'backends/<name>/');
   band(STACK.x + 262, top(2), STACK.w - 262, 'features', 'closed', 'one capability each', 'git · workspace · orchestration · assistant · tasks · plugins · …');
   band(STACK.x, top(3), STACK.w, 'kit', 'open', 'mechanisms drivers share: subprocess, hooks, waiting', 'backends/shared/ · adapters/ · plugins-host/');
@@ -756,12 +762,12 @@ function layers(mode) {
     });
   });
   const NOTES = 24 + GRID.label + 4 * GRID.col + 36;
-  ['apps/server and apps/web do not import each other.', 'apps/mobile :contracts: hand-written Kotlin DTOs,', 'checked against fixtures from packages/contracts.', 'apps/macos links apps/mobile :client as RiffetKit.', 'Plugins reach the server through packages/plugin-api.']
+  ['apps/server and apps/web do not import each other.', 'apps/mobile :contracts: hand-written Kotlin DTOs,', 'checked against fixtures from packages/contracts.', 'Apple and Windows link :client as RiffetKit.', 'Plugins reach the server through packages/plugin-api.']
     .forEach((line, at) => p.text(NOTES, GRID.y + 22 + at * 16, line, { size: 10.5, fill: c.fg3 }));
   return p.svg(W, H, 'Riffet layering');
 }
 
-const FIGURES = { system, 'session-core': dataPath, 'agent-integration': agentIntegration, 'access-clients': accessClients, extension, layers, runtime };
+const FIGURES = { map: mode => drawMap(pen(PALETTES[mode]), PALETTES[mode]), system, 'session-core': dataPath, 'agent-integration': agentIntegration, 'access-clients': accessClients, extension, layers, runtime };
 mkdirSync(out, { recursive: true });
 const preview = process.argv.includes('--preview') ? resolve(process.argv[process.argv.indexOf('--preview') + 1] ?? '.') : undefined;
 if (preview) mkdirSync(preview, { recursive: true });
@@ -771,5 +777,10 @@ for (const [name, draw] of Object.entries(FIGURES)) {
     writeFileSync(file, draw(mode));
     if (preview) writeFileSync(join(preview, `${name}-${mode}.html`), `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:${PALETTES[mode].page}}img{display:block}</style><img src="${relative(preview, file)}">`);
   }
+}
+if (preview) {
+  const { offlineGuide } = await import('./architecture-preview.mjs');
+  const map = drawMap(pen(PALETTES.light), PALETTES.light, true);
+  writeFileSync(join(preview, 'Riffet-architecture.html'), offlineGuide(map, FIGURES));
 }
 console.log(`wrote ${Object.keys(FIGURES).length * 2} figures to ${relative(root, out)}`);

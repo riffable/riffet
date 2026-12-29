@@ -223,11 +223,12 @@ Scope and known trade-offs:
 
 ## Client scope and differences
 
-The web client carries the full feature set and installs as a PWA; standing team members are available on web, iPhone, and Android; linked servers, agent calls, multi-model collaboration, the task board, trace, and Studio are currently web-only.
+The web client is an installable PWA with the full workbench and server management pages. The [system map and five-client comparison](docs/guide/system-map.md) (Chinese) covers native features, web handoffs, and gaps.
 
 - **macOS**: Native SwiftUI + AppKit app with a bundled server runtime, focused on system capabilities and daily session workflows (menu bar approvals, global quick prompt, Shortcuts, widgets, Spotlight, and authorized window capture, clipboard, and notifications); bulk server settings and analytics hand off directly to web instead of duplicating screens ([macOS scope](docs/guide/mac-scope.md)).
 - **iPhone & iPad**: Native SwiftUI app sharing the Kotlin Multiplatform client core, supporting permission approvals and replies from push notifications (bring your own APNs key), widgets, and a terminal; available on [TestFlight](https://testflight.apple.com/join/36v3hkpB) or as a source build.
 - **Android**: Kotlin Multiplatform + Compose app with a touch terminal; with per-session authorization and biometric confirmation, agents can operate the phone (preview).
+- **Windows** uses WinUI 3 and the shared Kotlin client core. It connects to remote servers or a local server in WSL 2. See [Windows implementation and validation](docs/WINDOWS.md).
 
 ---
 
@@ -239,7 +240,7 @@ Riffet is a single-node server sitting between its clients and the native agent 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture/system-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture/system-light.svg">
-    <img alt="Riffet system architecture: clients, the server's Access, Session core (Delivery, Journal, Timeline, Sync) and Agent integration subsystems with Automation, Workspace, Derived views, Extension and Platform around them, and the agent CLI below; commands flow down, events and rows flow up" src="docs/assets/architecture/system-light.svg" width="100%">
+    <img alt="Riffet system architecture: clients, the server's Access, Session core (Delivery, Journal, Timeline, Sync) and Agent integration subsystems with Coordination, Workspace, Derived views, Extension and Platform around them, and the agent CLI or model gateway below; commands flow down, events and rows flow up" src="docs/assets/architecture/system-light.svg" width="100%">
   </picture>
 </p>
 
@@ -247,12 +248,12 @@ Core architecture and design principles:
 
 1. **Unified driver contract with native integration**: Each driver uses its CLI's fullest first-class interface without reimplementing the agent loop or dropping to a lowest-common-denominator subset. `NativeBackendDriver` isolates backend differences behind declarative traits and optional capability groups so core and feature layers never branch on backend IDs.
 2. **Separate command and observation paths**: Writes flow serially through a per-session actor and dispatch fence to the CLI; reads flow from `TranscriptIngest` into the append-only `Journal`. A message is delivered only when its receipt is observed, never when bytes are written.
-3. **Journal as the single source of truth**: Session events are append-only; timeline rows, session status, usage ledgers, and full-text search are projections fed from the journal via `JournalFeed`.
-4. **Server folds, clients render**: Timeline folding runs on the server; Web (TypeScript) and macOS / iOS / Android (sharing the Kotlin Multiplatform core `RiffetKit`) resume incrementally and render the same rows.
-5. **Single-node three-tier embedded storage**: One process, one user, and zero external services, backed by embedded SQLite — `workbench.db` (control plane), `journal.db` + content-addressed `blobs/` (event log), and `derived.db` (rebuildable timeline and FTS5 index). Linked servers remain peers and share no database.
+3. The **append-only journal** records session events. The timeline combines events with run records. `JournalFeed` distributes updates to delivery, usage accounting, and full-text search.
+4. **Server folds, clients render**: Timeline folding runs on the server; Web (TypeScript) and macOS / iOS / Android / Windows (sharing the Kotlin Multiplatform client core) resume incrementally and render the same rows.
+5. Each server has one user and **three tiers of embedded storage** in SQLite — `workbench.db` (control plane), `journal.db` + content-addressed `blobs/` (event log), and `derived.db` (rebuildable timeline and FTS5 index). Linked servers remain peers and share no database.
 6. **Inward layering and isolated extensions**: Server modules follow an 8-rank inward dependency hierarchy enforced by `pnpm check:layers` in CI; optional capabilities arrive through plugins, with installed third-party packages isolated in OS sandboxes and sandboxed web views.
 
-Subsystem diagrams, import layering, and runtime process topology are detailed in [docs/guide/architecture.md](docs/guide/architecture.md).
+See the [system map and client matrix](docs/guide/system-map.md) for feature ownership. Subsystem diagrams, import layering, and runtime process topology are detailed in [docs/guide/architecture.md](docs/guide/architecture.md).
 
 ---
 

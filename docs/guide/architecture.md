@@ -4,7 +4,9 @@
 
 ## 架构视图
 
-七张图由 `scripts/gen-architecture.mjs` 生成，输出在 `docs/assets/architecture/`，浅色与深色各一份。图中的模块、协议或表发生变化时，改脚本后运行 `node scripts/gen-architecture.mjs` 重新生成。图内文字是英文标识符，与代码一致。
+先看[分层架构与五端现状](system-map.md)。总图按职责定位模块，逐项比较 Web、Mac、iOS、Android 和 Windows 的入口。[新需求放哪里](system-map.md#新需求放哪里)列出从功能到代码和验证的例子。
+
+总图和下列七张详图由 `scripts/gen-architecture.mjs` 生成，输出在 `docs/assets/architecture/`，浅色与深色各一份。总图读取分层文档的表格，详图在脚本里维护。修改后运行 `node scripts/gen-architecture.mjs` 重新生成。
 
 | 图 | 视图 | 内容 |
 | --- | --- | --- |
@@ -22,7 +24,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture/system-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="../assets/architecture/system-light.svg">
-    <img alt="Riffet system architecture: clients, the server's Access, Session core (Delivery, Journal, Timeline, Sync) and Agent integration subsystems with Automation, Workspace, Derived views, Extension and Platform around them, and the agent CLI below; commands flow down, events and rows flow up" src="../assets/architecture/system-light.svg" width="100%">
+    <img alt="Riffet system architecture: clients, the server's Access, Session core (Delivery, Journal, Timeline, Sync) and Agent integration subsystems with Coordination, Workspace, Derived views, Extension and Platform around them, and the agent CLI or model gateway below; commands flow down, events and rows flow up" src="../assets/architecture/system-light.svg" width="100%">
   </picture>
 </p>
 
@@ -33,9 +35,9 @@
 | P1 直接驱动原生 CLI | 通过各 CLI 自身的一等接口驱动已安装程序，不重新实现 Agent 循环，也不退回功能缩水的公共子集 | `apps/server/src/backends` 下的各驱动 |
 | P2 单一会话模型 | agent 之间的差异止于驱动契约，契约之上不出现厂商名 | `apps/server/src/backends/types.ts` 的 `NativeBackendDriver` |
 | P3 命令与观测分离 | 消息以观测到回执为送达，不以写入为准 | [DELIVERY.md](../DELIVERY.md) |
-| P4 Journal 是唯一事实来源 | 时间线、状态、用量与搜索都是它的投影 | [SESSION-JOURNAL.md](../SESSION-JOURNAL.md) |
+| P4 Journal 保存会话事件 | 时间线还合并 Run 记录，日志增量也供用量与搜索消费 | [SESSION-JOURNAL.md](../SESSION-JOURNAL.md) |
 | P5 服务端折叠，客户端渲染 | 客户端从游标续传，得到同一份行 | [SYNC-V3.md](../SYNC-V3.md) |
-| P6 单节点 | 一个进程、本地嵌入式 SQLite（L0 `workbench.db` / L1 `journal.db`+`blobs/` / L2 `derived.db`）、一个用户，不依赖外部服务；多台之间对等链接，不共享数据 | `apps/server/src/store.ts`、[SERVER-LINKS.md](../SERVER-LINKS.md) |
+| P6 单节点 | 每台服务器供一位用户使用，数据存入本地 SQLite（L0 `workbench.db` / L1 `journal.db`+`blobs/` / L2 `derived.db`）。多台服务器对等互联，各自持有数据库 | `apps/server/src/store.ts`、[SERVER-LINKS.md](../SERVER-LINKS.md) |
 | P7 依赖向内 | 表面与驱动依赖核心，反向不成立；可选能力以插件提供 | `pnpm check:layers`、[PLUGIN_ARCHITECTURE.md](../PLUGIN_ARCHITECTURE.md) |
 
 ### 2. Session core
@@ -49,7 +51,7 @@
 </p>
 
 - 写路径：`POST /api/sessions/:id/native/send` 以 `commandId` 去重并写入 `runs`，`NativeDispatcher` 经 `admission()` 放行，驱动在写入正文或提交原生请求前登记投递栅栏。
-- 读路径：驱动的 `TranscriptSource` 由 `TranscriptIngest` 拉取并追加到 `Journal`，`TimelineService` 折叠成行，`SyncConnection` 以 SSE 推送。
+- 读路径：驱动的 `TranscriptSource` 由 `TranscriptIngest` 拉取并追加到 `Journal`，`TimelineService` 折叠成行，`SyncConnection` 通过 SSE 或 WebSocket 推送。
 - `JournalFeed` 把 journal 的增量分发给 `DispatchFeed`（回执与回合结束）、用量统计和搜索索引。
 - 投递状态与不变量见 [DELIVERY.md](../DELIVERY.md)，journal 见 [SESSION-JOURNAL.md](../SESSION-JOURNAL.md)，同步协议见 [SYNC-V3.md](../SYNC-V3.md)，侧栏列表的同步见 [LIST-SYNC.md](../LIST-SYNC.md)。
 
@@ -78,7 +80,7 @@
   </picture>
 </p>
 
-- 客户端的组成相同：界面、会话状态、同步引擎、时间线规则、缓存、传输、线上类型；Web 一套实现，Android、iOS、macOS 共用 KMP 的 `:client`。
+- 客户端的组成相同：界面、会话状态、同步引擎、时间线规则、缓存、传输、线上类型；Web 一套实现，Android、iOS、macOS 和 Windows 共用 KMP 的 `:client`。
 - 线上契约由 `packages/contracts` 定义，生成 JSON Schema 快照与 Kotlin、Swift 的 fixture，`pnpm gen:contracts:check` 在 CI 运行。
 - 设备与配对见 [DEVICES.md](../DEVICES.md)，安全模型见 [SECURITY.md](../SECURITY.md)。
 
@@ -101,7 +103,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture/layers-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="../assets/architecture/layers-light.svg">
-    <img alt="Layering: the six layers of apps/server/src with their modules and import rules, and which apps import which shared packages" src="../assets/architecture/layers-light.svg" width="100%">
+    <img alt="Layering: the eight layers of apps/server/src with their modules and import rules, and which apps import which shared packages" src="../assets/architecture/layers-light.svg" width="100%">
   </picture>
 </p>
 
@@ -139,7 +141,7 @@
 | `kernel-wire` (3) | `sync`、`native`（投递）、`auxiliary` | 基于事实与引擎的编排、投递与同步接线 |
 | `kit` (4) | `backends/shared`、`adapters`、`plugins-host` | 驱动与插件共用的机制：子进程、hook、等待，以及插件包的无状态检验与进程宿主 |
 | `drivers` / `features` (5) | `backends/<name>`；`git`、`workspace`、`orchestration`、`shares`、`stats`、`plugins` 等 | 同属一层，互不导入 |
-| `surfaces` (6) | `routes`、`channels` | 协议翻译，同层互不导入 |
+| `surfaces` (6) | `routes`、`channels`、`mail`、`code-hosting` | 协议翻译，同层互不导入 |
 | `root` (7) | `app.ts`、`app-wiring.ts`、`index.ts`、`cli*.ts`、`doctor.ts` | 唯一认识所有模块的地方 |
 
 `base`、`kernel-fact`、`kernel-engine`、`kernel-wire`、`kit`、`root` 各层内部模块可以互相导入；`drivers`、`features` 和 `surfaces` 不导入同层的其他模块，彼此需要的东西由 `app.ts` / `app-wiring.ts` 传入。服务端与 `apps/web` 不互相导入，公共代码放 `packages/`。
@@ -154,7 +156,9 @@
 
 `apps/macos` 是 macOS 原生客户端（SwiftUI + AppKit，macOS 15+、Apple Silicon），`docs/MACOS.md` 是它的设计契约与实现记录：界面原生实现，会话状态、缓存、网络与时间线规则经 SKIE 复用 `apps/mobile/client`；打开即免配对连上本机服务，本机没有服务时可由 App 用自带的 LaunchAgent 托管。另有菜单栏、可操作通知、全局快速对话（默认 `⌥Space`；旧版 `⌃⌥Space` 在首次启动时自动迁移，直接打开 App 页面）、⌘K、Spotlight、快捷指令与 `riffet://` 链接。`apps/macos/scripts/build.sh` 构建 Debug，`build.sh release` 构建带内置服务的 Release，`release.sh` 打 DMG（设置签名身份后公证）。
 
-前端是自有的 React 组件，视觉上参考 [ZCode](https://github.com/zai-org/ZCode) 与 [DeepSeek harness](https://github.com/deepseek-ai/deepseek-harness)。DSH 后端桥接复用其 MIT 许可的原生接口；相应来源和许可随桥接代码保留。基础控件基于 Radix，设计变量集中在 `apps/web/src/styles/index.css`。内置 6 套主题（Riffet / Kiln / Sepia / Moss / Slate / Pencil），在设置 → 外观与显示或侧栏的「主题」菜单里切换；`.dark` 决定明暗、`data-theme` 决定配色，两者独立，所以「跟随系统」在任何主题下都成立。**加主题或改主题前先读 `docs/THEMES.md`**：它列出必须保持的不变量、加一套主题的步骤，以及所有已知取舍。对话事件的处理只依赖 CLI 实际返回的内容。
+`apps/windows` 是 WinUI 3 原生客户端。C# 经 WinHostClient 调用 KMP 的 RiffetKit.dll，连接远端服务器或本机 WSL 2 内的服务。构建和验收范围见 [Windows 客户端](../WINDOWS.md)。
+
+Web 前端是自有的 React 组件，视觉上参考 [ZCode](https://github.com/zai-org/ZCode) 与 [DeepSeek harness](https://github.com/deepseek-ai/deepseek-harness)。DSH 后端桥接复用其 MIT 许可的原生接口；相应来源和许可随桥接代码保留。基础控件基于 Radix，设计变量集中在 `apps/web/src/styles/index.css`。内置 6 套主题（Riffet / Kiln / Sepia / Moss / Slate / Pencil），在设置 → 外观与显示或侧栏的「主题」菜单里切换；`.dark` 决定明暗、`data-theme` 决定配色，两者独立，所以「跟随系统」在任何主题下都成立。**加主题或改主题前先读 `docs/THEMES.md`**：它列出必须保持的不变量、加一套主题的步骤，以及所有已知取舍。对话事件的处理只依赖 CLI 实际返回的内容。
 
 图标统一从 `apps/web/src/components/icons.tsx` 导入（`Icon*` 命名，默认线宽 1.75，尺寸仍由调用处的 Tailwind 类决定），源码中不再直接引用 `lucide-react`，将来整体换图标只需改这一个文件。
 

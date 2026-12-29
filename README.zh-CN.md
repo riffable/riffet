@@ -223,11 +223,12 @@ Riffet 重点聚焦 **Claude Code** 与 **Codex** 的原生适配，前述全部
 
 ## 各端完成度与分工
 
-Web 端是完整功能主工作台，可安装为 PWA；团队成员已在 Web、iPhone 与 Android 端提供；服务器互联、Agent 互调、多模型协作、任务看板、追踪与工作室目前集中在 Web 端提供。
+Web 提供完整工作台和服务器管理页，可安装为 PWA。[分层架构与五端现状](docs/guide/system-map.md)逐项列出各端已有入口、转到 Web 处理的功能和待补项。
 
 - **macOS**：SwiftUI + AppKit 原生应用，内置服务端运行时，侧重系统级能力与日常会话工作流（菜单栏权限确认、全局快速提问、快捷指令、小组件与聚焦搜索；经授权后 Agent 可截取窗口、读写剪贴板与发送通知）；服务端批量配置与统计页直接跳转 Web 处理，不在原生端重复实现（分工见 [Mac 范围规范](docs/guide/mac-scope.md)）。
 - **iPhone / iPad**：SwiftUI 原生应用，共用 Kotlin Multiplatform 客户端核心，支持在推送通知中直接审批或回复（自备 APNs 密钥）、小组件与终端；可通过 [TestFlight](https://testflight.apple.com/join/36v3hkpB) 安装或自行源码构建。
 - **Android**：Kotlin Multiplatform + Compose 原生应用，提供触控终端；经逐会话授权与生物识别确认后，支持 Agent 操作本机（预览）。
+- **Windows** 使用 WinUI 3 和共享 Kotlin 客户端核心，可连接远端服务器或 WSL 2 中的本机服务。见 [Windows 实现与验证范围](docs/WINDOWS.md)。
 
 ---
 
@@ -239,7 +240,7 @@ Riffet 是单节点服务，位于多端客户端与同一主机上的原生 Age
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture/system-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture/system-light.svg">
-    <img alt="Riffet system architecture: clients, the server's Access, Session core (Delivery, Journal, Timeline, Sync) and Agent integration subsystems with Automation, Workspace, Derived views, Extension and Platform around them, and the agent CLI below; commands flow down, events and rows flow up" src="docs/assets/architecture/system-light.svg" width="100%">
+    <img alt="Riffet system architecture: clients, the server's Access, Session core (Delivery, Journal, Timeline, Sync) and Agent integration subsystems with Coordination, Workspace, Derived views, Extension and Platform around them, and the agent CLI or model gateway below; commands flow down, events and rows flow up" src="docs/assets/architecture/system-light.svg" width="100%">
   </picture>
 </p>
 
@@ -247,12 +248,12 @@ Riffet 是单节点服务，位于多端客户端与同一主机上的原生 Age
 
 1. **统一驱动契约与原生接入**：在驱动层按各 CLI 最完整的一等接口接入，不重新实现 Agent 循环，也不退回至功能缩水的公共子集；`NativeBackendDriver` 通过声明式能力标志与可选能力分组隔离后端差异，核心层与上层功能不包含具体后端分支。
 2. **命令与观测分离**：写路径经每会话串行 Actor 与写入栅栏下发至 CLI，读路径由 `TranscriptIngest` 拉取并原子追加至 `Journal`；以观测到回执为送达，写入本身不计为送达。
-3. **Journal 唯一事实源**：会话事件日志只追加写入，时间线、会话状态、用量统计与全文检索均由其投影生成，经 `JournalFeed` 分发给下游消费者。
-4. **服务端折叠，客户端渲染**：时间线折叠在服务端完成，Web（TypeScript）与 macOS / iOS / Android（共用 Kotlin Multiplatform 核心 `RiffetKit`）仅负责增量续传与原生渲染，保证多端看到一致的行数据。
-5. **单节点三层嵌入式存储**：单进程、单用户、无外部服务依赖，本地内嵌 `workbench.db`（控制面）、`journal.db` + 内容寻址 `blobs/`（事实日志）与 `derived.db`（可重建的时间线与 FTS5 索引）；多机互联保持对等，不共享数据库。
+3. **会话事件日志**按顺序追加。时间线合并日志与运行记录，`JournalFeed` 将增量分发给投递、用量统计与全文检索。
+4. **服务端折叠，客户端渲染**：时间线折叠在服务端完成，Web（TypeScript）与 macOS / iOS / Android / Windows（共用 Kotlin Multiplatform 客户端核心）仅负责增量续传与原生渲染，保证多端看到一致的行数据。
+5. 每台服务器供一位用户使用，采用**三层嵌入式存储**。本机保存 `workbench.db`（控制面）、`journal.db` + 内容寻址 `blobs/`（事实日志）与 `derived.db`（可重建的时间线与 FTS5 索引）；多机互联保持对等，不共享数据库。
 6. **单向分层与隔离扩展**：服务端按 8 级单向依赖分层，由 `pnpm check:layers` 在 CI 持续校验，接入层与驱动依赖核心、反向禁止；可选能力以插件注入，第三方插件运行于 OS 沙箱隔离进程与隔离前端视图中。
 
-各子系统图、导入分层与运行时进程拓扑见 [docs/guide/architecture.md](docs/guide/architecture.md)。
+[分层总图与模块对照](docs/guide/system-map.md)展示各端分工。各子系统图、导入分层与运行时进程拓扑见 [docs/guide/architecture.md](docs/guide/architecture.md)。
 
 ---
 
