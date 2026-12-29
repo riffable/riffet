@@ -215,6 +215,14 @@ iOS 会挂起后台 App，设备流和前台服务都靠不住。Riffet 发布�
 
 **实时活动**：每台设备一个摘要活动，`content-state` 只有 `{waiting, running, unseen}`（`needsYou`、`isRunningSession`、`isDoneUnseen`，不含标题）。计数由全零变为非零且设备有 `activityStartToken`、没有在用的 `activityToken` 时推 `event: start`（`attributes-type: RiffetSummaryAttributes`，`attributes: {}`）；之后计数变化向 `activityToken` 推 `event: update`（同一设备至少间隔 5 秒，带 `timestamp`）；全零持续 10 分钟推 `event: end`（`dismissal-date` 为当时）。结束过的 `activityToken` 不再更新，下一次由全零变为非零时重新 push-to-start。
 
+### 多服务器
+
+- 推送属于 D 类。iPhone 只配对入口服务器也应收到已授权对端的会话提醒。入口用自己的 APNs 密钥，设备注册和实时活动仍由入口管理。会话列表与搜索仍由客户端合并，通知携带会话所在服务器，按钮也经同一条链接去操作它。Android 沿用设备流和前台通知。
+- 会话所属服务器识别状态变化并生成提醒，同时协调直推与代推。去掉这项协调会让同时配对多台的手机收到同一条提醒多次。入口查询当前会话时复用已认证的链接，链接撤销后关闭提醒流。
+- `GET /api/push/linked` 提供本机提醒事件，`POST /api/push/linked` 为入口选出尚未送达的目标。两条路由都仅供已授权的链接使用。选择目标时只传本次提醒专用的 APNs 地址摘要。原始地址、令牌和设备身份留在登记它们的服务器上。
+- APNs 明确拒绝投递时，只有领取该地址的入口可以退回，其他入口可继续尝试。结果未知时保留原分配，避免重复提醒。
+- 每台入口按对端身份持有一条流。所在服务器在短期内保留一个有界的待发记录，按提醒与投递地址去重。链接撤销或对端离线时释放连接，离线期间的提醒靠恢复后的会话列表发现。旧对端和旧客户端沿用直推。没有新增工作对象、插件扩展点或个人助理工具。
+
 | 文件 | 作用 |
 | --- | --- |
 | `apps/server/src/push/apns.ts` | 密钥存取与校验、JWT、HTTP/2 发送、重试与载荷截短 |

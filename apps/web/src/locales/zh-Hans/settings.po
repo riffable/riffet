@@ -1021,10 +1021,19 @@ msgstr "不需要处理的状态。"
 msgid "与 {0} 上显示的相同才可信"
 msgstr "与 {0} 上显示的相同才可信"
 
+#. placeholder {0}: peer.name
+#: src/app/settings/BrowserLink.tsx
+msgid "与 {0} 建立互联"
+msgstr "与 {0} 建立互联"
+
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
 msgid "与 {0} 断开互联？"
 msgstr "与 {0} 断开互联？"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "与 {sourceName} 建立互联"
+msgstr "与 {sourceName} 建立互联"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "与 {subject} 互联"
@@ -1262,6 +1271,7 @@ msgstr "事件流连接"
 msgid "二维码"
 msgstr "二维码"
 
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "互联"
 msgstr "互联"
@@ -1936,9 +1946,18 @@ msgstr "允许"
 msgid "允许 {0} 操作本机"
 msgstr "允许 {0} 操作本机"
 
+#. placeholder {0}: link.name
+#: src/app/settings/LinksSection.tsx
+msgid "允许 {0} 自动登录本机网页"
+msgstr "允许 {0} 自动登录本机网页"
+
 #: src/app/settings/SecurityLog.tsx
 msgid "允许 {subject} 操作这台电脑"
 msgstr "允许 {subject} 操作这台电脑"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "允许 {subject} 自动登录本机网页"
+msgstr "允许 {subject} 自动登录本机网页"
 
 #: src/app/settings/DevicesSection.tsx
 msgid "允许 Agent 操作"
@@ -1948,7 +1967,7 @@ msgstr "允许 Agent 操作"
 msgid "允许一次"
 msgstr "允许一次"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/BrowserLink.tsx
 msgid "允许对方操作本机"
 msgstr "允许对方操作本机"
 
@@ -2684,6 +2703,10 @@ msgstr "前一个命令已占用"
 msgid "前往开启"
 msgstr "前往开启"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "前往授权"
+msgstr "前往授权"
+
 #: src/app/settings/channels/RouteRules.tsx
 msgid "前缀 {prefix} 已存在"
 msgstr "前缀 {prefix} 已存在"
@@ -2975,6 +2998,10 @@ msgstr "发言中"
 msgid "发起会话交接时生成"
 msgstr "发起会话交接时生成"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "发起端比对码"
+msgstr "发起端比对码"
+
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/KeyboardChapter.tsx
@@ -3047,6 +3074,7 @@ msgstr "取得一个值的控件。字段共用 fieldClass 的外观，聚焦时
 #: src/app/design/patterns/ConfirmChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/ShortcutSettings.tsx
@@ -3188,7 +3216,7 @@ msgstr "可浏览对方目录并新建会话"
 msgid "可浏览本机目录并新建会话；{0} 被他人控制时也会波及本机"
 msgstr "可浏览本机目录并新建会话；{0} 被他人控制时也会波及本机"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/BrowserLink.tsx
 msgid "可浏览本机目录并新建会话；对方被他人控制时也会波及本机"
 msgstr "可浏览本机目录并新建会话；对方被他人控制时也会波及本机"
 
@@ -3735,6 +3763,10 @@ msgstr "在服务器电脑上执行恢复命令，指定备份目录和空的目
 msgid "在服务器电脑上运行。"
 msgstr "在服务器电脑上运行。"
 
+#: src/app/settings/LinksSection.tsx
+msgid "在本机打开"
+msgstr "在本机打开"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "在浏览器中打开"
 msgstr "在浏览器中打开"
@@ -4085,6 +4117,10 @@ msgstr "安装到当前连接的服务器"
 msgid "完成"
 msgstr "完成"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "完成互联"
+msgstr "完成互联"
+
 #: src/app/settings/channels/CardSettings.tsx
 msgid "完成时 @ 发送人"
 msgstr "完成时 @ 发送人"
@@ -4188,6 +4224,14 @@ msgstr "密钥只保存在这台服务器上"
 #: src/app/design/android/OverlayChapter.tsx
 msgid "对一项内容执行操作"
 msgstr "对一项内容执行操作"
+
+#: src/app/settings/LinksSection.tsx
+msgid "对方可修改本机设置，关闭后自动登录的会话会失效"
+msgstr "对方可修改本机设置，关闭后自动登录的会话会失效"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "对方服务器地址"
+msgstr "对方服务器地址"
 
 #: src/app/settings/LinksSection.tsx
 msgid "对方生成链接串后，在这里粘贴"
@@ -4926,6 +4970,10 @@ msgstr "延迟"
 msgid "建好后，让团队成员建一项委托来接收它的投递"
 msgstr "建好后，让团队成员建一项委托来接收它的投递"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "建立互联"
+msgstr "建立互联"
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "开"
 msgstr "开"
@@ -5424,6 +5472,10 @@ msgstr "打开了远程终端"
 msgid "打开会话时"
 msgstr "打开会话时"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "打开多机互联设置"
+msgstr "打开多机互联设置"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
 msgid "打开开发者后台"
@@ -5723,6 +5775,10 @@ msgstr "换行"
 msgid "授权与流程"
 msgstr "授权与流程"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "授权互联"
+msgstr "授权互联"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "授权失败"
 msgstr "授权失败"
@@ -5980,6 +6036,10 @@ msgstr "撑满设置行，再加一项就放不下。"
 #: src/app/settings/TitleRulesSection.tsx
 msgid "撤销"
 msgstr "撤销"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "撤销了 {subject} 的网页自动登录权限"
+msgstr "撤销了 {subject} 的网页自动登录权限"
 
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "撤销这类操作放在 toast 上。"
@@ -6383,6 +6443,7 @@ msgstr "无提供商栏时"
 msgid "无气泡，占满阅读列"
 msgstr "无气泡，占满阅读列"
 
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "无法互联"
 msgstr "无法互联"
@@ -6523,6 +6584,10 @@ msgstr "无法加载权限模式，请重试"
 msgid "无法加载模型提供商"
 msgstr "无法加载模型提供商"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "无法发起网页授权"
+msgstr "无法发起网页授权"
+
 #: src/app/settings/StorageSection.tsx
 msgid "无法取消释放空间"
 msgstr "无法取消释放空间"
@@ -6542,6 +6607,10 @@ msgstr "无法复制链接"
 #: src/app/settings/StorageSection.tsx
 msgid "无法安排释放空间"
 msgstr "无法安排释放空间"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "无法完成网页授权"
+msgstr "无法完成网页授权"
 
 #: src/app/settings/VoiceInputSection.tsx
 msgid "无法开启插件"
@@ -7302,6 +7371,10 @@ msgstr "查看"
 msgid "查看会话"
 msgstr "查看会话"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "查看发起端比对码"
+msgstr "查看发起端比对码"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "查看各辅助用途的触发时机、系统 Prompt 与最近实际调用结果。"
 msgstr "查看各辅助用途的触发时机、系统 Prompt 与最近实际调用结果。"
@@ -7748,6 +7821,10 @@ msgstr "正文排版"
 msgid "正文行高"
 msgstr "正文行高"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "此服务器版本不支持网页授权，可使用 SSH 或链接串"
+msgstr "此服务器版本不支持网页授权，可使用 SSH 或链接串"
+
 #: src/app/settings/FileHistorySettings.tsx
 msgid "此服务器目前无法保存新版本。"
 msgstr "此服务器目前无法保存新版本。"
@@ -7837,6 +7914,7 @@ msgstr "每类组件的形态"
 msgid "比例"
 msgstr "比例"
 
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "比对码"
 msgstr "比对码"
@@ -8973,6 +9051,10 @@ msgstr "简体中文"
 msgid "简洁直接回复"
 msgstr "简洁直接回复"
 
+#: src/app/settings/LinksSection.tsx
+msgid "管理互联需要在这台服务器上单独登录"
+msgstr "管理互联需要在这台服务器上单独登录"
+
 #: src/app/settings/AssistantSettingsSection.tsx
 msgid "管理对话规则"
 msgstr "管理对话规则"
@@ -9176,6 +9258,11 @@ msgstr "终端颜色（16 色）"
 msgid "经 SSH 互联"
 msgstr "经 SSH 互联"
 
+#: src/app/settings/BrowserLink.tsx
+#: src/app/settings/LinksSection.tsx
+msgid "经网页授权互联"
+msgstr "经网页授权互联"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
 msgid "绑定你的 {platform} 账号"
@@ -9342,6 +9429,10 @@ msgstr "网格"
 #: src/app/settings/SupportSections.tsx
 msgid "网页交互诊断"
 msgstr "网页交互诊断"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "网页授权需要加密连接，可使用 HTTPS、SSH 或链接串"
+msgstr "网页授权需要加密连接，可使用 HTTPS、SSH 或链接串"
 
 #: src/app/design/components/ActionsChapter.tsx
 msgid "置顶"
@@ -9998,6 +10089,10 @@ msgstr "说明为什么空，给出下一步。"
 msgid "说明文字"
 msgstr "说明文字"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "请在本机打开有效的互联邀请"
+msgstr "请在本机打开有效的互联邀请"
+
 #: src/app/settings/ServiceCharts.tsx
 msgid "请求"
 msgstr "请求"
@@ -10021,6 +10116,10 @@ msgstr "请求被拒绝"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "请求速率"
 msgstr "请求速率"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "请返回本机的多机互联设置，重新发起授权"
+msgstr "请返回本机的多机互联设置，重新发起授权"
 
 #: src/app/settings/channels/RouteRules.tsx
 msgid "请选择执行者"
@@ -10678,6 +10777,10 @@ msgstr "连接失败"
 msgid "连接已断开"
 msgstr "连接已断开"
 
+#: src/app/settings/LinksSection.tsx
+msgid "连接服务器"
+msgstr "连接服务器"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "连续合并"
 msgstr "连续合并"
@@ -10826,6 +10929,10 @@ msgstr "通用设置"
 #: src/app/settings/settingsSections.ts
 msgid "通知"
 msgstr "通知"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "通过 {subject} 自动登录了本机网页"
+msgstr "通过 {subject} 自动登录了本机网页"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "速度"
@@ -11245,6 +11352,10 @@ msgstr "需要"
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "需要 {0} 或更高版本，当前版本可能无法正常运行"
 msgstr "需要 {0} 或更高版本，当前版本可能无法正常运行"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "需要加密连接。明文 HTTP 可改用 SSH 或链接串。"
+msgstr "需要加密连接。明文 HTTP 可改用 SSH 或链接串。"
 
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "需要并排比较各对象的状态"

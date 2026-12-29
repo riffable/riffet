@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import http2 from 'node:http2';
 import net from 'node:net';
@@ -8,7 +9,7 @@ import type { LinkAuditEntry, LinkInfo, LinkInviteResult, LinkJoinRequest, LinkS
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { emitSafe, guardCallback } from '../safe-boundary.js';
-import { linkVerificationCode, loadLinkIdentity, type LinkIdentity } from './identity.js';
+import { linkVerificationCode, loadLinkIdentity, sameFingerprint, type LinkIdentity } from './identity.js';
 import { decodeInvite, encodeInvite, inviteProof, newInviteSecret, proofMatches, type LinkInvite } from './invite.js';
 import { LINK_SOCKET, LINK_WEB_SOCKET } from './socket.js';
 import { ALIAS_PATTERN, LinkStore, relaysWeb, slugifyAlias, type StoredLink } from './store.js';
@@ -31,7 +32,7 @@ import { LOOPBACK_AUTHORITY_PREFIX, STALE, WEB_AUTHORITY, answerControl, control
 
 export { slugifyAlias, type StoredLink };
 
-interface PendingInvite { inviteId: string; key: string; inbound: boolean; expiresAt: number }
+interface PendingInvite { peerFingerprint?: string; inviteId: string; key: string; inbound: boolean; expiresAt: number }
 
 interface Live {
   /** Where this side sends its requests. */
@@ -62,6 +63,7 @@ export interface LinkServiceOptions {
   httpServer: () => http.Server;
   /** The `riffet` command the SSH transport runs on the other machine when none was given. */
   remoteCommand?: string;
+  onWebLoginRevoked?: (serverId: string) => void;
   log?: (message: string) => void;
   /** What a peer did, or what went wrong with one, that belongs in the security record (docs/TRANSPORT-SECURITY.md §7). */
   onSecurityEvent?: (event: { kind: 'link-added' | 'link-removed' | 'link-mismatch'; serverId: string; name: string; detail?: string }) => void;
@@ -76,6 +78,7 @@ export class LinkService {
   private readonly records: Map<string, StoredLink>;
   private readonly live = new Map<string, Live>();
   private readonly invites = new Map<string, PendingInvite>();
+  private readonly webCodes = new Map<string, Map<string, number>>();
   private readonly listeners = new Set<Listener>();
   private readonly revokers = new Set<(serverId: string) => void>();
   private closed = false;
@@ -142,12 +145,13 @@ export class LinkService {
     return [...this.records.values()].map(record => this.info(record)).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   }
 
-  servers(): ServerInfo[] {
+  servers(selfOnly = false): ServerInfo[] {
     const selfName = this.selfName();
     const self: ServerInfo = {
       id: this.options.serverId, name: selfName, alias: slugifyAlias(selfName), platform: this.selfPlatform(),
       self: true, online: true, version: this.options.version, protocol: this.options.protocol, compatible: true, inbound: true, outbound: true,
     };
+    if (selfOnly) return [self];
     return [self, ...[...this.records.values()].filter(record => !record.removedByPeer).map(record => {
       const info = this.info(record);
       return {
@@ -178,12 +182,48 @@ export class LinkService {
     return !!record && !record.removedByPeer && record.inbound;
   }
 
-  createInvite(input: { url?: string; inbound: boolean }): LinkInviteResult {
+  webLoginGrant(serverId: string): string | undefined {
+    return this.admits(serverId) ? this.records.get(serverId)?.webLoginGrant : undefined;
+  }
+
+  /** Only the entry's own authenticated local browser may request a code. Never use the direct address. */
+  async webLoginCode(serverId: string): Promise<{ code?: string }> {
+    const record = this.require(serverId);
+    const client = this.live.get(serverId)?.client;
+    if (!relaysWeb(record) || !this.webPorts.port(serverId) || !record.protocol?.features.includes('link-web-login-v1')
+      || !client || client.closed || client.destroyed) return {};
+    const reply = await control<{ code?: string }>(client, '/_link/web-login', {});
+    return typeof reply.code === 'string' && reply.code.length === 43 ? { code: reply.code } : {};
+  }
+
+  private issueWebLogin(serverId: string) {
+    if (!this.webLoginGrant(serverId)) return {};
+    const pending = this.webCodes.get(serverId) ?? new Map<string, number>();
+    const now = Date.now();
+    for (const [code, until] of pending) if (until <= now) pending.delete(code);
+    while (pending.size >= LINK_BUDGET.pendingWebLogins) pending.delete(pending.keys().next().value!);
+    const code = randomBytes(32).toString('base64url');
+    pending.set(code, now + LINK_BUDGET.webLoginTtlMs);
+    this.webCodes.set(serverId, pending);
+    return { code };
+  }
+
+  redeemWebLogin(serverId: string, code: unknown): boolean {
+    if (typeof code !== 'string' || !this.webLoginGrant(serverId)) return false;
+    const pending = this.webCodes.get(serverId);
+    const until = pending?.get(code);
+    if (!pending || until === undefined) return false;
+    pending.delete(code);
+    if (!pending.size) this.webCodes.delete(serverId);
+    return until > Date.now();
+  }
+
+  createInvite(input: { url?: string; inbound: boolean; peerFingerprint?: string }): LinkInviteResult {
     const { inviteId, key } = newInviteSecret();
     const expiresAt = Date.now() + LINK_BUDGET.inviteTtlMs;
     this.pruneInvites();
     while (this.invites.size >= LINK_BUDGET.pendingInvites) this.invites.delete(this.invites.keys().next().value!);
-    this.invites.set(inviteId, { inviteId, key, inbound: input.inbound, expiresAt });
+    this.invites.set(inviteId, { inviteId, key, inbound: input.inbound, expiresAt, ...(input.peerFingerprint ? { peerFingerprint: input.peerFingerprint } : {}) });
     const url = input.url ? normalUrl(input.url) : '';
     const invite: LinkInvite = { url, serverId: this.options.serverId, name: this.selfName(), fingerprint: this.identity.fingerprint, inviteId, key, expiresAt };
     return { link: encodeInvite(invite), expiresAt };
@@ -245,6 +285,15 @@ export class LinkService {
   update(serverId: string, change: LinkUpdateRequest): LinkInfo {
     const record = this.require(serverId);
     let dirty = false;
+    if (change.webLogin && (!(change.inbound ?? record.inbound) || record.removedByPeer)) {
+      throw new AppError('LINK_INBOUND_DISABLED', 'Allow this server to operate here before granting web access', 403);
+    }
+    const alias = change.alias?.trim().toLowerCase();
+    if (alias !== undefined) {
+      if (!ALIAS_PATTERN.test(alias)) throw new AppError('INVALID_LINK_ALIAS', 'Alias may only contain lowercase letters, digits, and . _ -, starting with a letter or digit', 400);
+      if (this.aliasTaken(alias, serverId)) throw new AppError('LINK_ALIAS_TAKEN', `Alias ${alias} is already used by another linked server`, 409, undefined, { alias });
+      if (alias !== record.alias) { record.alias = alias; dirty = true; }
+    }
     if (change.inbound !== undefined && change.inbound !== record.inbound) {
       record.inbound = change.inbound;
       dirty = true;
@@ -257,19 +306,18 @@ export class LinkService {
       const next = trimmed && trimmed !== record.name ? trimmed : undefined;
       if (next !== record.customName) { record.customName = next; dirty = true; }
     }
-    if (change.alias !== undefined) {
-      const next = change.alias.trim().toLowerCase();
-      if (!ALIAS_PATTERN.test(next)) {
-        throw new AppError('INVALID_LINK_ALIAS', 'Alias may only contain lowercase letters, digits, and . _ -, starting with a letter or digit', 400);
-      }
-      if (this.aliasTaken(next, serverId)) {
-        throw new AppError('LINK_ALIAS_TAKEN', `Alias ${next} is already used by another linked server`, 409, undefined, { alias: next });
-      }
-      if (next !== record.alias) { record.alias = next; dirty = true; }
-    }
     if (change.note !== undefined) {
       const next = change.note.trim().slice(0, LINK_BUDGET.noteChars) || undefined;
       if (next !== record.note) { record.note = next; dirty = true; }
+    }
+    if (change.webLogin && !record.webLoginGrant) {
+      record.webLoginGrant = randomBytes(24).toString('base64url');
+      dirty = true;
+    } else if (record.webLoginGrant && (!record.inbound || change.webLogin === false)) {
+      delete record.webLoginGrant;
+      this.webCodes.delete(serverId);
+      this.options.onWebLoginRevoked?.(serverId);
+      dirty = true;
     }
     if (dirty) { this.save(); this.changed(); }
     return this.info(record);
@@ -444,6 +492,7 @@ export class LinkService {
 
   close() {
     this.closed = true;
+    this.webCodes.clear();
     this.webPorts.closeAll();
     this.store.flushAudit();
     for (const serverId of [...this.live.keys()]) this.teardown(serverId);
@@ -472,7 +521,7 @@ export class LinkService {
       ...(record.note ? { note: record.note } : {}),
       ...(record.platform ? { platform: record.platform } : {}),
       transport: record.transport, address: record.address, dialer: record.dialer,
-      inbound: record.inbound, outbound: record.outbound, state,
+      inbound: record.inbound, outbound: record.outbound, webLogin: !!record.webLoginGrant, state,
       ...(record.version ? { version: record.version } : {}), ...(record.protocol ? { protocol: record.protocol } : {}),
       ...(record.transport === 'direct' && record.dialer && record.address ? { webUrl: record.address } : {}),
       ...(webPort ? { localWebUrl: `http://${webHost(alias, record.serverId)}:${webPort}/` } : {}),
@@ -728,6 +777,9 @@ export class LinkService {
     this.pruneInvites();
     const invite = inviteId ? this.invites.get(inviteId) : undefined;
     if (!invite || body.inviteId !== inviteId) throw new AppError('LINK_EXPIRED', 'The link string has expired or was already used; make a new one', 410);
+    if (invite.peerFingerprint && !sameFingerprint(invite.peerFingerprint, fingerprint)) {
+      throw new AppError('LINK_MISMATCH', 'The joining server does not match the approved fingerprint', 403);
+    }
     if (!proofMatches(inviteProof(invite.key, invite.inviteId, this.identity.fingerprint, fingerprint), body.proof)) {
       throw new AppError('LINK_PROOF_INVALID', 'The link string does not match', 403);
     }
@@ -757,6 +809,7 @@ export class LinkService {
   private handleControl(serverId: string, path: string, body: Record<string, unknown>): unknown {
     const record = this.records.get(serverId);
     if (!record || record.removedByPeer) throw new AppError('LINK_REMOVED', 'This server is no longer linked with yours', 410);
+    if (path === '/_link/web-login') return this.issueWebLogin(serverId);
     if (path === '/_link/hello') {
       const hello = parseHello(body);
       if (hello.serverId !== serverId) throw new AppError('LINK_MISMATCH', 'Identity does not match the paired certificate', 403);
@@ -819,6 +872,7 @@ export class LinkService {
   }
 
   private teardown(serverId: string) {
+    this.webCodes.delete(serverId);
     const live = this.live.get(serverId);
     if (live) clearTimeout(live.retry);
     this.teardownTunnels(serverId);

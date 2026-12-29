@@ -22,7 +22,7 @@ export interface ApnsResponse { status: number; reason?: string }
 /** One HTTP/2 request to APNs. Throws when the request never got an answer (network, TLS, timeout). */
 export type ApnsTransport = (request: { environment: ApnsTarget['environment']; token: string; headers: Record<string, string>; body: string }) => Promise<ApnsResponse>;
 /** `gone`: APNs says the token no longer reaches an app; the caller forgets it. */
-export type ApnsOutcome = { ok: true } | { ok: false; gone: boolean; reason: string };
+export type ApnsOutcome = { ok: true } | { ok: false; gone: boolean; reason: string; uncertain?: true };
 
 interface StoredKey { keyId: string; teamId: string; key: string }
 
@@ -112,9 +112,11 @@ export class ApnsClient {
     if (!this.key) return { ok: false, gone: false, reason: 'NoKey' };
     const body = fitPayload(message.payload);
     let refreshed = false;
+    // An unanswered attempt may already have reached Apple. Do not send it via another entry.
+    let uncertain = false;
     for (let attempt = 0; ; attempt += 1) {
       const key: (StoredKey & { object: KeyObject }) | undefined = this.key;
-      if (!key) return { ok: false, gone: false, reason: 'NoKey' };
+      if (!key) return { ok: false, gone: false, reason: 'NoKey', ...(uncertain ? { uncertain: true } : {}) };
       const headers: Record<string, string> = {
         authorization: `bearer ${this.providerToken()}`,
         'apns-topic': message.pushType === 'liveactivity' ? `${message.topic}.push-type.liveactivity` : message.topic,
@@ -126,14 +128,14 @@ export class ApnsClient {
       let response: ApnsResponse | undefined;
       let failure = 'NetworkError';
       try { response = await this.transport({ environment: target.environment, token: target.token, headers, body }); }
-      catch (error) { failure = error instanceof Error && error.message ? `NetworkError: ${error.message.slice(0, 200)}` : 'NetworkError'; }
+      catch (error) { uncertain = true; failure = error instanceof Error && error.message ? `NetworkError: ${error.message.slice(0, 200)}` : 'NetworkError'; }
       if (response && response.status >= 200 && response.status < 300) return { ok: true };
       const reason = response ? response.reason ?? `HTTP ${response.status}` : failure;
-      if (response?.status === 410 || (response && GONE_REASONS.has(reason))) return { ok: false, gone: true, reason };
+      if (response?.status === 410 || (response && GONE_REASONS.has(reason))) return { ok: false, gone: true, reason, ...(uncertain ? { uncertain: true } : {}) };
       if (response?.status === 403 && reason === 'ExpiredProviderToken' && !refreshed) { refreshed = true; this.jwt = undefined; attempt -= 1; continue; }
       if (response && KEY_REASONS.has(reason) && this.key === key) this.rejected = reason;
       const retryable = !response || response.status === 429 || response.status >= 500;
-      if (!retryable || attempt >= this.retryDelaysMs.length) return { ok: false, gone: false, reason };
+      if (!retryable || attempt >= this.retryDelaysMs.length) return { ok: false, gone: false, reason, ...(uncertain ? { uncertain: true } : {}) };
       await new Promise(resolve => setTimeout(resolve, this.retryDelaysMs[attempt]).unref());
     }
   }

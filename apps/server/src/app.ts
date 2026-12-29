@@ -180,6 +180,7 @@ import { registerDeviceRoutes } from './routes/devices.js';
 import { registerDeviceMediaRoutes } from './routes/devices-media.js';
 import { ApnsClient, type ApnsTransport } from './push/apns.js';
 import { PushService, type PushTiming } from './push/service.js';
+import { LINKED_PUSH_ROUTE, LinkedPush } from './push/linked.js';
 import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
@@ -302,7 +303,7 @@ export async function createApp(options: AppOptions = {}) {
   const stats=new StatsLedger(store);
   const auxiliaryStats=new AuxiliaryStats(store.db,{onChanged:()=>stats.notifyChanged()});
   const recordAuxiliaryCall=(entry:import('./auxiliary/telemetry.js').AuxiliaryCallRecord)=>auxiliaryStats.record(entry);
-  const auth=new Auth(stateDir,options);
+  const auth=new Auth(stateDir,options,id=>linksRef?.webLoginGrant(id));
   const securityAudit=new SecurityAudit(stateDir);
   // This server's TLS identity (docs/TRANSPORT-SECURITY.md §2); apps pin its fingerprint from the pairing code.
   const serverTls=loadServerTlsIdentity(stateDir,hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet');
@@ -747,7 +748,7 @@ export async function createApp(options: AppOptions = {}) {
     }
   });
   // What a linked server changed here, for this server's record of it (reads and streams it opened are not kept).
-  const READ_ONLY_POSTS = new Set(['/api/projects/:id/file/ocr', '/api/sessions/:id/media/ocr', '/api/attachments/:id/ocr']);
+  const READ_ONLY_POSTS = new Set(['/api/projects/:id/file/ocr', '/api/sessions/:id/media/ocr', '/api/attachments/:id/ocr', LINKED_PUSH_ROUTE]);
   app.addHook('onResponse',async(request,reply)=>{
     const from=linkOfRequest(request.raw);
     if(!from||['GET','HEAD','OPTIONS'].includes(request.method)||READ_ONLY_POSTS.has(request.routeOptions.url??''))return;
@@ -933,7 +934,7 @@ export async function createApp(options: AppOptions = {}) {
   });
   roomRef=room;
   app.addHook('onClose',async()=>room.close());
-  registerRoomRoutes(app,{store,room,streams});
+  registerRoomRoutes(app,{store,room,streams,auth});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
   const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},workflows,agentCalls,room,conversationRules,riffetMcp,planFiles,
@@ -981,6 +982,7 @@ export async function createApp(options: AppOptions = {}) {
   registerCodeHostingRoutes(app,{codeHosting,getProject:id=>store.getProject(id)});
   // Links to other servers (docs/SERVER-LINKS.md). Dialing starts once the server can take forwarded connections.
   const links=new LinkService({stateDir,serverId,name:()=>hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet',version:SERVER_VERSION,protocol:PROTOCOL_INFO,httpServer:()=>app.server,log:message=>console.warn(message),
+    onWebLoginRevoked:id=>auth.revokeWebLogin(id),
     onSecurityEvent:event=>{
       const actor:SecurityActor={kind:'link',id:event.serverId,name:event.name};
       // A pinned certificate that does not match is retried with backoff; once a minute in the record is enough.
@@ -1005,7 +1007,8 @@ export async function createApp(options: AppOptions = {}) {
     if(event.kind==='device-paired'||event.kind==='link-added')void push.security({kind:event.kind,name:event.subject??'',...(event.subjectId?{except:event.subjectId}:{})}).catch(()=>undefined);
   });
   app.addHook('onClose',async()=>{stopSecurityPush();});
-  registerPushRoutes(app,{apns,push});
+  const linkedPush=new LinkedPush(links,push,()=>apns.configured());
+  registerPushRoutes(app,{apns,push,linked:linkedPush,auth});
   // The shim reads the server's address from its credential file; it moves on every start.
   app.addHook('onListen',async()=>{
     const address=app.server.address();

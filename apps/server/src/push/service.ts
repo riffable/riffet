@@ -8,8 +8,7 @@ import { sessionVisibleToClient } from '../native/client-features.js';
 import type { DeviceChannel } from '../riffet-mcp/devices.js';
 import type { Store } from '../store.js';
 import type { ApnsClient, ApnsMessage } from './apns.js';
-
-export type SessionAlertKind = 'finished' | 'waiting' | 'failed' | 'interrupted' | 'notice';
+import { alertAddress, sessionMessage, type SessionAlertKind, type SessionPushAlert } from './session-alert.js';
 
 const ACTIVE: ReadonlySet<SessionState> = new Set(['running', 'starting', 'cancelling', 'waiting']);
 
@@ -61,7 +60,7 @@ const selectsOptions = (interaction: NativeInteraction) => (interaction.options.
  * offered only when they can answer honestly (the clients' `interactionChoices`): a dialog whose allow and
  * deny cannot both be told apart, a multi-select or a question group opens the app instead.
  */
-export function interactionCategory(interaction: NativeInteraction | undefined): { category: string; answers?: Record<string, PushAnswer> } {
+export function interactionCategory(interaction: NativeInteraction | undefined): { category: NonNullable<SessionPushAlert['category']>; answers?: SessionPushAlert['info']['answers'] } {
   if (!interaction) return { category: 'riffet.question' };
   const selecting = selectsOptions(interaction);
   const submit = interaction.actions.find(action => SELECTING.has(action.id));
@@ -138,6 +137,9 @@ interface DeviceActivity {
   ended?: string;
 }
 
+interface PushDevice { id: string; push: DevicePushRegistration }
+export type LocalSessionAlert = (session: Session, alert: SessionPushAlert, covered: readonly DevicePushRegistration[]) => boolean;
+
 /** At most this many waiting pushes are remembered for de-duplication. */
 const SENT_LIMIT = 500;
 /** A waiting push that reached no device is tried again no sooner than this. */
@@ -158,6 +160,7 @@ export class PushService {
   private scanSignature?: string;
   private readonly activities = new Map<string, DeviceActivity>();
   private readonly failures = new Map<string, string>();
+  private readonly localAlerts = new Set<LocalSessionAlert>();
   private scanTimer?: NodeJS.Timeout;
   private readonly unsubscribe: Array<() => void> = [];
   private readonly timing: Required<PushTiming>;
@@ -193,6 +196,39 @@ export class PushService {
     this.deps.devices.pushRouteChanged();
   }
 
+  onLocalAlert(listener: LocalSessionAlert): () => void {
+    this.localAlerts.add(listener);
+    return () => { this.localAlerts.delete(listener); };
+  }
+
+  /** Source-side session visibility and freshness still apply when a linked server asks to relay. */
+  canRelay(session: Session, kind: SessionAlertKind, features?: readonly string[]): boolean {
+    const current = this.session(session.id);
+    if (!current || current.archivedAt || current.state !== session.state || current.lastActivityAt !== session.lastActivityAt ||
+      kind !== 'waiting' && seenSinceActivity(current)) return false;
+    try {
+      // Peer lists exclude server-specific system projects. Advertise only what can be opened from an entry.
+      return !this.deps.store.getProject(current.projectId).system && this.listedWith(features, [current]).length > 0;
+    } catch { return false; }
+  }
+
+  linkedRecipients(): PushDevice[] {
+    if (this.closed || this.deps.apns.status().status !== 'ok') return [];
+    return this.background().filter(device => this.deps.auth.deviceFeatures(device.id)?.includes('link-push-v1'));
+  }
+
+  linkedFeatures(deviceId: string): readonly string[] { return this.deps.auth.deviceFeatures(deviceId) ?? []; }
+
+  /** A claim can return after this device was revoked, changed tokens, or came online. */
+  async sendLinked(peer: string, id: string, address: string, deviceId: string, alert: SessionPushAlert): Promise<boolean | undefined> {
+    if (this.closed || this.deps.apns.status().status !== 'ok' ||
+      !this.deps.auth.deviceFeatures(deviceId)?.includes('link-push-v1') || alert.expiration <= Date.now() / 1000) return false;
+    const push = this.deps.auth.devicePush(deviceId);
+    if (!push || alertAddress(id, push) !== address) return false;
+    if (this.deps.devices.online(deviceId)) return true;
+    return this.deliver({ id: deviceId, push }, 'token', sessionMessage(alert, push.topic, this.deps.serverId, peer));
+  }
+
   private schedule(): void {
     if (this.closed || this.scanTimer) return;
     this.scanTimer = setTimeout(() => { this.scanTimer = undefined; this.scan(); }, this.timing.debounceMs);
@@ -208,7 +244,7 @@ export class PushService {
     this.scanSignature = signature;
     const alerts = sessionAlerts(this.previous, sessions);
     this.previous = new Map(sessions.map(session => [session.id, session.state]));
-    if (this.deps.apns.configured()) {
+    if (this.deps.apns.configured() || this.localAlerts.size) {
       for (const { session, kind } of alerts) {
         if (kind === 'waiting') void this.sendWaiting(session.id);
         else this.scheduleDone(session, kind);
@@ -233,27 +269,48 @@ export class PushService {
    * A device that never reported them is an old client and sees neither quick chats nor negotiated backends.
    */
   private listedFor(deviceId: string, sessions: readonly Session[]): Session[] {
-    const request = { headers: { [CLIENT_FEATURES_HEADER]: (this.deps.auth.deviceFeatures(deviceId) ?? []).join(',') } };
+    return this.listedWith(this.deps.auth.deviceFeatures(deviceId) ?? [], sessions);
+  }
+
+  private listedWith(features: readonly string[] | undefined, sessions: readonly Session[]): Session[] {
+    const headers = features === undefined ? undefined : { [CLIENT_FEATURES_HEADER]: features.join(',') };
     const getProject = (id: string) => this.deps.store.getProject(id);
+    const offered = headers ? withoutQuickChats(sessions, { headers }, id => this.deps.isModelChat(id)) : sessions;
     // The 助理's background runs are its own work, not the owner's conversations (docs/ASSISTANT.md §7.1).
-    return withoutQuickChats(sessions, request, id => this.deps.isModelChat(id)).filter(session => {
+    return offered.filter(session => {
       if (isUnlistedPluginSession(session) || session.origin?.kind === 'assistant' || session.origin?.kind === 'council' || session.origin?.kind === 'room') return false;
-      try { return sessionVisibleToClient(request.headers, session, getProject); } catch { return false; }
+      try { return sessionVisibleToClient(headers, session, getProject); } catch { return false; }
     });
   }
 
   /** Registered devices that are not in the foreground right now. */
-  private background(): Array<{ id: string; push: DevicePushRegistration }> {
+  private registered(): PushDevice[] {
     return this.deps.auth.listDevices().flatMap(device => {
       const push = this.deps.auth.devicePush(device.id);
-      return push && !this.deps.devices.online(device.id) ? [{ id: device.id, push }] : [];
+      return push ? [{ id: device.id, push }] : [];
     });
   }
+
+  private background(): PushDevice[] { return this.registered().filter(device => !this.deps.devices.online(device.id)); }
 
   private session(id: string): Session | undefined { try { return this.deps.store.getSession(id); } catch { return undefined; } }
   private projectName(session: Session): string | undefined { try { return this.deps.store.getProject(session.projectId).name; } catch { return undefined; } }
 
   // ---- Alerts ------------------------------------------------------------------------------
+
+  /** Only an accepted delivery suppresses subsequent redraws of the same question. */
+  acceptedWaiting(alert: SessionPushAlert): void {
+    const { interactionId, revision } = alert.info;
+    if (alert.kind === 'waiting' && interactionId && revision !== undefined) {
+      this.rememberWaiting(`${alert.sessionId}\n${interactionId}\n${revision}`);
+    }
+  }
+
+  private rememberWaiting(key: string): void {
+    this.waitingBlockedUntil.delete(key);
+    this.sentWaiting.add(key);
+    if (this.sentWaiting.size > SENT_LIMIT) this.sentWaiting.delete(this.sentWaiting.values().next().value!);
+  }
 
   private async sendWaiting(sessionId: string): Promise<void> {
     const read = async () => {
@@ -281,12 +338,9 @@ export class PushService {
       info: { ...(interaction ? { interactionId: interaction.id, revision: interaction.revision, interactionKind: interaction.kind } : {}), ...(answers ? { answers } : {}) },
     });
     if (!key) return;
-    // Recorded as sent only once a device took it. A total failure retries on the next redraw, not sooner than a backoff;
-    // with no device to send to nothing is recorded, so a device registered later can still get the question.
+    // An unclaimed offer is eligible again on a later redraw, like a failed direct delivery.
     if (outcome.delivered) {
-      this.waitingBlockedUntil.delete(key);
-      this.sentWaiting.add(key);
-      if (this.sentWaiting.size > SENT_LIMIT) this.sentWaiting.delete(this.sentWaiting.values().next().value!);
+      this.rememberWaiting(key);
     } else if (outcome.attempted) {
       this.waitingBlockedUntil.set(key, Date.now() + WAITING_RETRY_MS);
       if (this.waitingBlockedUntil.size > SENT_LIMIT) this.waitingBlockedUntil.delete(this.waitingBlockedUntil.keys().next().value!);
@@ -379,31 +433,27 @@ export class PushService {
 
   private dayAhead(): number { return Math.floor(Date.now() / 1000) + 24 * 60 * 60; }
 
-  private async alert(session: Session, kind: SessionAlertKind, options: { category?: string; body?: string; timeSensitive?: boolean; expiration: number; info: Record<string, unknown> }): Promise<{ attempted: number; delivered: boolean }> {
+  private async alert(session: Session, kind: SessionAlertKind, options: Pick<SessionPushAlert, 'category' | 'body' | 'timeSensitive' | 'expiration' | 'info'>): Promise<{ attempted: number; delivered: boolean }> {
     const subtitle = this.projectName(session);
-    const results = await Promise.all(this.background().filter(device => this.listedFor(device.id, [session]).length).map(async device => {
-      const payload: Record<string, unknown> = {
-        aps: {
-          alert: {
-            title: session.displayTitle || session.title || 'Riffet',
-            ...(subtitle ? { subtitle } : {}),
-            // Without text of its own, the app words the kind (`push.waiting`, `push.finished`, …).
-            ...(options.body ? { body: options.body } : { 'loc-key': `push.${kind}` }),
-          },
-          sound: 'default',
-          'thread-id': session.id,
-          ...(options.category ? { category: options.category } : {}),
-          ...(options.timeSensitive ? { 'interruption-level': 'time-sensitive' } : {}),
-        },
-        server: this.deps.serverId, sessionId: session.id, kind, ...options.info,
-      };
-      return await this.deliver(device, 'token', { topic: device.push.topic, pushType: 'alert', priority: 10, collapseId: `${session.id}:${kind}`, expiration: options.expiration, payload });
-    }));
-    return { attempted: results.length, delivered: results.some(Boolean) };
+    const alert: SessionPushAlert = { sessionId: session.id, kind, title: session.displayTitle || session.title || 'Riffet', subtitle, ...options };
+    const covered: DevicePushRegistration[] = [];
+    const targets = this.registered().filter(device => {
+      if (!this.listedFor(device.id, [session]).length) return false;
+      if (!this.deps.devices.online(device.id)) return this.deps.apns.configured();
+      covered.push(device.push);
+      return false;
+    });
+    const results = await Promise.all(targets.map(device => this.deliver(device, 'token', sessionMessage(alert, device.push.topic, this.deps.serverId))));
+    for (const [index, device] of targets.entries()) if (results[index] !== false) covered.push(device.push);
+    let offered = false;
+    if (!this.closed && kind !== 'notice') {
+      for (const listener of this.localAlerts) if (listener(session, alert, covered)) offered = true;
+    }
+    return { attempted: results.length + Number(offered), delivered: results.some(Boolean) };
   }
 
-  /** Sends one push and keeps the device's route current: a gone token is forgotten, a failure remembered. */
-  private async deliver(device: { id: string; push: DevicePushRegistration }, field: 'token' | 'activityStartToken' | 'activityToken', message: ApnsMessage): Promise<boolean> {
+  /** True if accepted, false if rejected, undefined if an attempt may have been delivered. */
+  private async deliver(device: { id: string; push: DevicePushRegistration }, field: 'token' | 'activityStartToken' | 'activityToken', message: ApnsMessage): Promise<boolean | undefined> {
     const token = device.push[field];
     if (!token) return false;
     const outcome = await this.deps.apns.send({ environment: device.push.environment, token }, message);
@@ -413,7 +463,7 @@ export class PushService {
       if (this.deps.auth.clearDevicePush(device.id, field, token) && field === 'token') this.failures.delete(device.id);
     } else this.failures.set(device.id, outcome.reason);
     if (before !== this.failures.get(device.id) || (!outcome.ok && outcome.gone)) this.deps.devices.pushRouteChanged();
-    return outcome.ok;
+    return !outcome.ok && outcome.uncertain ? undefined : outcome.ok;
   }
 
   // ---- Live Activity -----------------------------------------------------------------------

@@ -2374,3 +2374,9 @@ Mac 保留窗口按钮的位置，右侧依次放服务器范围、全局搜索�
 - **原因**：仓库内 Android、iOS、macOS 均坚持「逻辑放 KMP，界面跟平台原生」，且 `:client` 仅依赖 3 个 JetBrains 官方库（`ktor-client-core`、`kotlinx-coroutines-core`、`kotlinx-serialization-json`），无第三方 `mingwX64` 阻塞；WinUI 3 对 Mica 材质、ClearType、中文 IME、Toast 通知、Windows Hello、`Windows.Graphics.Capture`、UI Automation 与系统自带 WebView2 均有原生一等支持。沿用 S/W/L/M 划分可直接跳过 macOS 历史遗留的 M 类冻结页。
 - **否决**：Compose Multiplatform Desktop（JVM 自绘难以原生融合 Windows 11 且手机布局仍需桌面重写）；Tauri / Electron 套壳 Web（违背原生桌面体验与 KMP 离线/原生流路线）；纯 C# 重写客户端逻辑（时间线投影和多服务器规则将出现第三份实现）。
 - **规则**：[WINDOWS.md](../WINDOWS.md)、[Windows 设计规范](system/windows.md)。
+
+## 2026-12-29 · 多机互联增加网页授权和独立的自动登录权限
+
+原有的操作权限只控制会话和目录等工作内容。网页还能修改服务器配置，已建立的互联保持原权限。延续 2026-11-30 的服务器卡片，在允许对方操作本机后，增加一个默认关闭的自动登录开关，说明授权和撤销的影响。
+
+本机浏览器可从「添加服务器」发起网页授权。比对码只在发起端显示，在被请求的服务器上输入并确认方向。Mac 在已保存的服务器旁提供「与本机互联」，由用户分别确认两个方向。

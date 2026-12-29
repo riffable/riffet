@@ -63,16 +63,25 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
   app.get('/api/auth/status',async(request,reply)=>{
     try { if(auth.authenticate(request).kind==='device')return {authenticated:true,tokenRequired:auth.tokenRequired,kind:'device'}; } catch {}
     const cookie=auth.cookie(request);
-    if(!auth.tokenRequired&&!cookie)return {authenticated:true,tokenRequired:false,csrfToken:auth.login(reply,request)};
-    return {authenticated:Boolean(cookie),tokenRequired:auth.tokenRequired,csrfToken:cookie?auth.csrf(cookie):undefined};
+    const tokenRequired=auth.tokenRequired || !!linkWebOfRequest(request.raw);
+    if(!tokenRequired&&!cookie)return {authenticated:true,tokenRequired:false,csrfToken:auth.login(reply,request)};
+    return {authenticated:Boolean(cookie),tokenRequired,csrfToken:cookie?auth.csrf(cookie):undefined};
   });
-  app.post<{Body:{token?:unknown;code?:unknown;name?:unknown}}>('/api/auth/login',{bodyLimit:PUBLIC_BODY_LIMIT},async(request,reply)=>{
+  app.post<{Body:{token?:unknown;code?:unknown;name?:unknown;webLogin?:unknown}}>('/api/auth/login',{bodyLimit:PUBLIC_BODY_LIMIT},async(request,reply)=>{
+    const peer=linkWebOfRequest(request.raw);
+    if (request.body&&Object.hasOwn(request.body,'webLogin')) {
+      const links=deps.links?.();
+      if (!peer || !links?.redeemWebLogin(peer,request.body.webLogin)) throw new AppError('UNAUTHENTICATED','Web login expired or was revoked',401);
+      const csrfToken=auth.login(reply,request,undefined,peer);
+      deps.recordSecurity(request,'link-web-login',{subjectId:peer,subject:links.list().find(link=>link.serverId===peer)?.name ?? peer});
+      return {authenticated:true,tokenRequired:true,csrfToken};
+    }
     if (request.body&&Object.hasOwn(request.body,'code')) {
       const {device}=pairDevice(request,request.body.code,request.body.name??'Web 浏览器');
       // The browser receives only an HttpOnly cookie, never a bearer credential.
       return {authenticated:true,tokenRequired:auth.tokenRequired,device,csrfToken:auth.login(reply,request,device.id)};
     }
-    if(!auth.tokenRequired)return {authenticated:true,tokenRequired:false,csrfToken:auth.login(reply,request)};
+    if(!auth.tokenRequired&&!peer)return {authenticated:true,tokenRequired:false,csrfToken:auth.login(reply,request)};
     const key=clientKey(request);
     if (countAttempt(attempts,key)>10) throw new AppError('LOGIN_RATE_LIMIT','Too many login attempts; retry in one minute',429);
     if (!auth.verifyToken(request.body?.token)) {
@@ -140,7 +149,7 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
       ? clientSupportsFeature(request.headers,'linked-team-v1') ? {linkedTeamMembers:team?.linkedMembers(deps.settings.getSettings().teamMemberOrder)??[]} : {}
       : {teamMembers:team?.list()};
     const chatVisible: ModelChatPredicate = id => deps.nativeBackends.isModelChat(id);
-    return {diagrams:deps.diagrams.availability(),projects:visibleProjectsForClient(request.headers,withoutQuickChats(projects,request,chatVisible)),sessions:visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request,chatVisible),id=>projectsById.get(id)),terminals:visibleProjectItemsForClient(request.headers,terminal.listSnapshot(),id=>projectsById.get(id)),workItemSummaries,...members,...linkedServers(request,deps),revisions:{sessions:store.listRevision,terminals:store.terminalsRevision,projects:store.projectRevision,workItems:store.workItemsRevision},settings:await effectiveSettings(request.headers),owner:deps.owner.get(),access:deps.clientAccess(request),protocol:PROTOCOL_INFO,csrfToken:context.kind==='cookie'&&context.cookie?auth.csrf(context.cookie):''};
+    return {diagrams:deps.diagrams.availability(),projects:visibleProjectsForClient(request.headers,withoutQuickChats(projects,request,chatVisible)),sessions:visibleSessionsForClient(request.headers,withoutQuickChats(store.listSessions(),request,chatVisible),id=>projectsById.get(id)),terminals:visibleProjectItemsForClient(request.headers,terminal.listSnapshot(),id=>projectsById.get(id)),workItemSummaries,...members,...linkedServers(request,deps,context.webPeer),revisions:{sessions:store.listRevision,terminals:store.terminalsRevision,projects:store.projectRevision,workItems:store.workItemsRevision},settings:await effectiveSettings(request.headers),owner:deps.owner.get(),access:deps.clientAccess(request),protocol:PROTOCOL_INFO,csrfToken:context.kind==='cookie'&&context.cookie?auth.csrf(context.cookie):''};
   });
 }
 /**
@@ -158,10 +167,10 @@ export function registerAuthRoutes(app: FastifyInstance, deps: RouteDeps): void 
  * This server's id and the servers linked with it, so a workbench paints every server's lists from its first frame
  * (docs/SERVER-LINKS.md §4). A request that came through a link is never told this server's links.
  */
-function linkedServers(request: FastifyRequest, deps: RouteDeps): { serverId?: string; servers?: ServerInfo[] } {
+function linkedServers(request: FastifyRequest, deps: RouteDeps, webPeer?: string): { serverId?: string; servers?: ServerInfo[] } {
   const links = deps.links?.();
   if (!links || request.headers['x-riffet-link']) return {};
-  const servers = links.servers();
+  const servers = links.servers(!!webPeer);
   return { serverId: servers[0]!.id, servers };
 }
 

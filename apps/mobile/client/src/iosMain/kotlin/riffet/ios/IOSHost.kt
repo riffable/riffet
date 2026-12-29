@@ -69,7 +69,7 @@ class IOSHost {
     internal val tokens = createDeviceTokenStore()
     internal val appearance = ForegroundAppearance(scope, "ios")
     internal val clientConfig = RiffetClientConfig(
-        features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE, AgentIds.PLUGIN_AGENTS_FEATURE),
+        features = listOf("quick-chat", "pi-agent", "antigravity-agent", "projectless-tasks", riffet.contracts.SERVER_LINKS_FEATURE, "link-push-v1", AgentIds.PLUGIN_AGENTS_FEATURE),
         pluginCapabilities = PluginCapabilities.IOS,
     )
 

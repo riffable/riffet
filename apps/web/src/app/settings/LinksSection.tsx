@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { LINK_BUDGET, type LinkAuditEntry, type LinkInfo, type LinkInviteResult, type LinkSelfInfo, type LinkUpdateRequest } from '@contracts';
+import { LINK_BROWSER_PAGES, LINK_BUDGET, type LinkAuditEntry, type LinkInfo, type LinkInviteResult, type LinkSelfInfo, type LinkUpdateRequest } from '@contracts';
 import { IconCircleAlert, IconEllipsis, IconExternalLink, IconHistory, IconLink, IconPencilLine, IconRefreshCw, IconTerminal, IconUnlink } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/ui/copy-button';
@@ -9,12 +9,14 @@ import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTi
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { FeedbackNotice } from '@/components/ui/feedback-notice';
 import { Tip } from '@/components/ui/tooltip';
-import { api } from '@/lib/api';
+import { api, HttpError } from '@/lib/api';
+import { openLinkedPage } from '../openLinkedPage';
 import { confirmDialog } from '@/lib/dialogs';
 import { hostInfo } from '@/lib/platform';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { cn, errorMessage, timeAgo } from '@/lib/utils';
 import { formatServerPlatform } from '../useServerLabel';
+import { BrowserLinkDialog, InboundChoice } from './BrowserLink';
 import { SettingsGroup, SettingsRow } from './SettingsLayout';
 
 /**
@@ -31,7 +33,7 @@ export function LinksSection() {
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState<string>();
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<'ssh' | 'invite' | 'join'>();
+  const [dialog, setDialog] = useState<'browser' | 'ssh' | 'invite' | 'join'>();
   const [editing, setEditing] = useState<LinkInfo>();
   const [auditing, setAuditing] = useState<LinkInfo>();
   const readRef = useRef<() => void>(() => {});
@@ -40,7 +42,11 @@ export function LinksSection() {
     const controller = new AbortController();
     const read = () => api.links(controller.signal)
       .then(({ links: list, self: selfInfo }) => { setLinks(list); if (selfInfo) setSelf(selfInfo); setError(''); })
-      .catch((reason) => { if (!controller.signal.aborted) setError(errorMessage(reason, t`无法读取互联的服务器`)); });
+      .catch((reason) => {
+        if (controller.signal.aborted) return;
+        setError(reason instanceof HttpError && reason.code === 'LINK_FORBIDDEN'
+          ? t`管理互联需要在这台服务器上单独登录` : errorMessage(reason, t`无法读取互联的服务器`));
+      });
     readRef.current = read;
     void read();
     return () => { controller.abort(); readRef.current = () => {}; };
@@ -71,10 +77,14 @@ export function LinksSection() {
     {links.length === 0 && <EmptyState icon={<IconLink />} title={t`还没有互联的服务器`} />}
     {links.map((link) => <LinkGroup key={link.serverId} link={link} busy={busy === link.serverId}
       onInbound={(inbound) => void run(link.serverId, () => api.updateLink(link.serverId, { inbound }), t`无法保存`)}
+      onWebLogin={(webLogin) => void run(link.serverId, () => api.updateLink(link.serverId, { webLogin }), t`无法保存`)}
       onEdit={() => setEditing(link)}
       onAudit={() => setAuditing(link)}
       onRemove={() => void remove(link)} />)}
     <SettingsGroup title={t`添加服务器`}>
+      {hostInfo().local && <SettingsRow title={t`经网页授权互联`}>
+        <Button size="sm" onClick={() => setDialog('browser')}><Trans>连接服务器</Trans></Button>
+      </SettingsRow>}
       <SettingsRow title={t`经 SSH 互联`} description={t`无需开放端口；在能 SSH 到对方的机器上运行`}>
         <Button size="sm" onClick={() => setDialog('ssh')}><IconTerminal /><Trans>生成命令</Trans></Button>
       </SettingsRow>
@@ -85,6 +95,7 @@ export function LinksSection() {
         <Button size="sm" onClick={() => setDialog('join')}><Trans context="link-join">粘贴</Trans></Button>
       </SettingsRow>
     </SettingsGroup>
+    {dialog === 'browser' && <BrowserLinkDialog open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
     <SshLinkDialog open={dialog === 'ssh'} onOpenChange={(open) => setDialog(open ? 'ssh' : undefined)} />
     <InviteDialog open={dialog === 'invite'} onOpenChange={(open) => setDialog(open ? 'invite' : undefined)} />
     <JoinDialog open={dialog === 'join'} onOpenChange={(open) => setDialog(open ? 'join' : undefined)} onJoined={refresh} />
@@ -137,10 +148,9 @@ function SelfServerGroup({ self, busy, onSave }: { self: LinkSelfInfo; busy: boo
 }
 
 /**
- * One linked server: its state, then the two permission directions as two rows. Only the inbound one is
- * this server's to change; the outbound one is the peer's switch, so it shows where to turn it on.
+ * Only the receiving server grants inbound access and automatic web sign-in.
  */
-function LinkGroup({ link, busy, onInbound, onEdit, onAudit, onRemove }: { link: LinkInfo; busy: boolean; onInbound: (inbound: boolean) => void; onEdit: () => void; onAudit: () => void; onRemove: () => void }) {
+function LinkGroup({ link, busy, onInbound, onWebLogin, onEdit, onAudit, onRemove }: { link: LinkInfo; busy: boolean; onInbound: (inbound: boolean) => void; onWebLogin: (enabled: boolean) => void; onEdit: () => void; onAudit: () => void; onRemove: () => void }) {
   const { t } = useLingui();
   const removed = link.state === 'removed';
   const state = link.state === 'online' ? t`在线` : link.state === 'connecting' ? t`连接中` : removed ? t`${link.name} 已断开互联` : t`离线`;
@@ -153,11 +163,17 @@ function LinkGroup({ link, busy, onInbound, onEdit, onAudit, onRemove }: { link:
     link.state !== 'online' && !removed && link.lastError ? link.lastError : '',
   ].filter(Boolean).join(' · ');
   // The relayed port is on this server's machine, so only a browser there can open it; it is encrypted up to the peer.
-  const webUrl = (hostInfo().local && link.localWebUrl) || link.webUrl;
+  const relay = hostInfo().local ? link.localWebUrl : undefined;
+  const webUrl = relay || link.webUrl;
+  const openPeer = (event: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!relay || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    void openLinkedPage(link);
+  };
 
   const actions = <div className="flex items-center gap-0.5">
     {webUrl && <Tip label={t`打开 ${link.name} 的网页`}>
-      <Button size="icon-sm" variant="quiet" asChild><a href={webUrl} target="_blank" rel="noreferrer" aria-label={t`打开 ${link.name} 的网页`}><IconExternalLink /></a></Button>
+      <Button size="icon-sm" variant="quiet" asChild><a href={webUrl} onClick={openPeer} target="_blank" rel="noreferrer" aria-label={t`打开 ${link.name} 的网页`}><IconExternalLink /></a></Button>
     </Tip>}
     <DropdownMenu>
       <DropdownMenuTrigger asChild><Button size="icon-sm" variant="quiet" disabled={busy} aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger>
@@ -199,6 +215,12 @@ function LinkGroup({ link, busy, onInbound, onEdit, onAudit, onRemove }: { link:
     >
       <Switch checked={link.inbound} disabled={busy} onCheckedChange={onInbound} aria-label={t`允许 ${link.name} 操作本机`} />
     </SettingsRow>}
+    {!removed && link.inbound && link.webLogin !== undefined && <SettingsRow
+      title={t`允许 ${link.name} 自动登录本机网页`}
+      description={t`对方可修改本机设置，关闭后自动登录的会话会失效`}
+    >
+      <Switch checked={link.webLogin} disabled={busy} onCheckedChange={onWebLogin} aria-label={t`允许 ${link.name} 自动登录本机网页`} />
+    </SettingsRow>}
   </SettingsGroup>;
 }
 
@@ -228,17 +250,6 @@ function LinkAuditDialog({ link, onOpenChange }: { link?: LinkInfo; onOpenChange
       </DialogBody>
     </DialogContent>
   </Dialog>;
-}
-
-function InboundChoice({ inbound, onChange }: { inbound: boolean; onChange: (inbound: boolean) => void }) {
-  const { t } = useLingui();
-  return <label className="flex items-start justify-between gap-4">
-    <span className="flex flex-col gap-0.5">
-      <span className="text-sm font-medium text-fg"><Trans>允许对方操作本机</Trans></span>
-      <span className="text-xs text-fg-3"><Trans>可浏览本机目录并新建会话；对方被他人控制时也会波及本机</Trans></span>
-    </span>
-    <Switch checked={inbound} onCheckedChange={onChange} aria-label={t`允许对方操作本机`} />
-  </label>;
 }
 
 /** Formats one shell token safely when generating a copyable `riffet link ssh` command. */
@@ -335,7 +346,13 @@ function InviteDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
         <FeedbackNotice scope="link-invite" message={error} tone="danger" />
       </DialogBody>
       <DialogFooter>
-        {invite ? <Button onClick={() => onOpenChange(false)}><Trans>完成</Trans></Button>
+        {invite ? <>
+          {!hostInfo().local && url.trim() && !loopbackWarning && <Button variant="ghost" asChild>
+            <a href={`http://127.0.0.1:4337${LINK_BROWSER_PAGES.join}#${new URLSearchParams({ invite: invite.link })}`}
+              target="_blank" rel="noreferrer"><Trans>在本机打开</Trans> · 127.0.0.1:4337</a>
+          </Button>}
+          <Button onClick={() => onOpenChange(false)}><Trans>完成</Trans></Button>
+        </>
           : <Button variant="primary" busy={busy} disabled={!url.trim()} onClick={() => void generate()}><Trans>生成链接串</Trans></Button>}
       </DialogFooter>
     </DialogContent>

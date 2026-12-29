@@ -1,6 +1,96 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "本机设备配对未生效": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing with the local server did not take effect"
+          }
+        }
+      }
+    },
+    "无法验证对端身份，请检查连接和配对。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not verify the other server’s identity. Check the connection and pairing."
+          }
+        }
+      }
+    },
+    "与本机互联…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link to This Mac…"
+          }
+        }
+      }
+    },
+    "与 %@ 互联": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link to %@"
+          }
+        }
+      }
+    },
+    "建立互联": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Link Servers"
+          }
+        }
+      }
+    },
+    "允许本机操作 %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this Mac to operate %@"
+          }
+        }
+      }
+    },
+    "允许 %@ 操作本机": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow %@ to operate this Mac"
+          }
+        }
+      }
+    },
+    "请先启动本机服务器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start the local server first."
+          }
+        }
+      }
+    },
+    "已与 %@ 互联": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Linked to %@"
+          }
+        }
+      }
+    },
     "共 %lld 个文件，仅显示前 %lld 个": {
       "localizations": {
         "en": {

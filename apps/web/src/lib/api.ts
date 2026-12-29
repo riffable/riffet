@@ -46,6 +46,7 @@ import { currentServer, linkedReferenceSupport, locate, serverOfObject, serverPa
 import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures } from './api/transport';
 import { changesApi } from './api/changes';
 import { codeHostingApi } from './api/code-hosting';
+import { browserLinkApi } from './api/link-browser-pair';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { createNativeSendApi, isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry } from './api/native-outbox';
@@ -271,7 +272,7 @@ export type AutomationInput = {
 } & Pick<NativeMessageInput, 'attachments' | 'context' | 'references'>;
 
 export interface AuthStatus { authenticated: boolean; tokenRequired: boolean; csrfToken?: string; }
-export type AuthLogin = { code: string; name?: string } | { token: string };
+export type AuthLogin = { code: string; name?: string } | { token: string } | { webLogin: string };
 
 const OCR_NEGATIVE_TTL_MS = 60_000;
 const ocrServers = boundedCache<string, { promise: Promise<ImageOcrCapabilities>; expiresAt?: number }>({ limit: IMAGE_OCR_BUDGET.cacheEntries });
@@ -691,14 +692,14 @@ export const api = {
   devices: (signal?: AbortSignal) => request<{ devices: DeviceInfo[]; currentId?: string }>('/api/devices', { signal }),
   /** The device must pair again to come back. */
   revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  /** Servers linked with this one (docs/SERVER-LINKS.md). */
   /** This server first, then the servers linked with it (`server-links-v1`). */
   servers: (signal?: AbortSignal) => request<{ servers: ServerInfo[] }>('/api/servers', { signal: signal ?? timeout() }),
   links: (signal?: AbortSignal) => request<{ links: LinkInfo[]; self?: LinkSelfInfo }>('/api/links', { signal }),
   updateSelfLinkName: (name: string) => request<{ self: LinkSelfInfo }>('/api/links/self', json('PATCH', { name })),
   createLinkInvite: (input: LinkInviteRequest) => request<LinkInviteResult>('/api/links/invites', json('POST', input)),
   joinLink: (input: LinkJoinRequest) => request<{ link: LinkInfo }>('/api/links/join', json('POST', input)),
-  /** Updates a link's inbound permission or local display name / alias / note. */
+  ...browserLinkApi('/api/links/browser'),
+  linkWebLogin: (serverId: string) => request<{ code?: string }>(`/api/links/${encodeURIComponent(serverId)}/web-login`, json('POST', {})),
   updateLink: (serverId: string, change: LinkUpdateRequest) => request<{ link: LinkInfo }>(`/api/links/${encodeURIComponent(serverId)}`, json('PATCH', change)),
   /** Ends the link on both servers. */
   removeLink: (serverId: string) => request<{ removed: true }>(`/api/links/${encodeURIComponent(serverId)}`, { method: 'DELETE' }),

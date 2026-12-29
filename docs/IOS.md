@@ -172,15 +172,15 @@ iOS host façade + Swift 状态订阅（薄适配层）
 
 常驻 SSE 不作为锁屏实时提醒的保证。iOS 会暂停一般后台应用，短期后台执行只用于完成必要工作；系统提供的后台任务也不是持续连接替代品。参见 [Preparing your UI to run in the background](https://developer.apple.com/documentation/uikit/preparing-your-ui-to-run-in-the-background)。
 
-App 在前台时，`Workbench` 观察真实任务变化，在用户授权后发送本地通知，并按服务器/会话/事件去重；点击通知只在对应服务器源匹配时打开目标会话。
+App 在前台时，`Workbench` 观察真实任务变化，在用户授权后发送本地通知，并按服务器、会话和事件去重。
 
-App 挂起或退出后的提醒走 APNs，由服务器直接发给 Apple，不经中继，内容不另加密，因此没有 Notification Service Extension。只有主人配置了 APNs 密钥的服务器会推送，其余服务器照旧只在前台提醒。APNs 不保证送达，也不用 BGTask 或静默推送模拟常驻连接。参见 [User Notifications](https://developer.apple.com/documentation/usernotifications)。
+App 挂起或退出后的提醒走 APNs。配置了 APNs 密钥的入口服务器可以推送本机和已授权对端的会话提醒。入口用自己的密钥向 Apple 发送，载荷不另加密，App 无需 Notification Service Extension。APNs 不保证送达。参见 [User Notifications](https://developer.apple.com/documentation/usernotifications)。
 
 - **注册**：允许通知后注册远程通知（`aps-environment`：Debug 为 development，Release 为 production）。`RiffetPush` 把 `push: {token, topic, environment, activityStartToken?, activityToken?}` 随 `PUT /api/devices/me` 报给每台已配对的服务器；topic 是 bundle ID，environment 按签名描述文件判断（无描述文件的 App Store/TestFlight 包为 production）。实时活动的两个令牌只报给当前打开的服务器，其余服务器收到的报告不带它们；切换服务器或活动结束后重报。未允许通知时报 `push: null` 注销。令牌或授权变化、配对新服务器、回到前台时重报，内容未变的不重复发送。服务器回 `DeviceInfo.push`（`direct` / `none` 与原因），显示在「设置 → 通知」。
 - **助理外观设置**：用户可以在「设置 → 已授权设备」开启本机外观权限。权限绑定配对记录，随当前已登录的 Riffet 连接在前台提供 `riffet.appearance`。客户端用同一套主题设置读写内置主题和显示模式，读回保存值后才回执。切换服务器、进入后台或关闭权限会结束设备调用流。iOS 提供主题和显示模式两项。
-- **识别服务器**：推送的 `userInfo.server` 是服务器持久的 `serverId`；每次上报同时读取 `/health` 记下 `serverId`（旧服务器为 `instanceId`）对应的源。找不到时，只有一台已配对服务器才用它，否则提示到对应设备查看。
+- **识别服务器**。推送的 `userInfo.server` 标识配对入口，代推还带 `targetServer` 标识会话所在服务器。App 在注册时读取 `/health`，记下入口的 `serverId`。如果没有记录，处理通知时通过已配对连接查询 `/health`，只在代推入口的 `serverId` 精确匹配后打开或操作会话。旧版直推继续兼容 `instanceId` 和单一配对入口。
 - **通知按钮**：分类在启动时注册——`riffet.permission`（`riffet.allow` / `riffet.deny`）、`riffet.plan`（`riffet.approve` / 打开）、`riffet.question`（打开）、`riffet.question.reply`（`riffet.reply` / 打开）、`riffet.finished`（`riffet.reply`）。允许、批准、回复要求设备解锁。按钮在后台用一个只为这台服务器开的短连接处理，不切换当前服务器。请求类推送带 `interactionId`、`revision`、`interactionKind` 和按按钮 ID 列出的 `answers`（`{action, selectedIds?, text?: true}`）：先读当前对话框，ID 与修订号都与通知一致、且对话框确有该动作时，才提交 `POST /api/sessions/:id/native/interaction`（新的 `requestId`；`text: true` 时输入作为 `otherText`）。完成通知的回复按推送带的 `configRevision` 发送为下一条消息。结果未确认、对话框已变化或请求失败时，另发一条本地通知，点开即进入该会话。开启「确认操作前验证本人」时，权限、计划与确认不在通知里提交。没有正文的推送用 App 内的 `push.waiting`、`push.finished`、`push.failed`、`push.interrupted` 文案，开始实时活动的提醒用 `push.activity.title` / `push.activity.body`。设备令牌存在 Keychain，首次解锁后后台可读。
-- **去重与撤回**：App 在前台时，当前服务器的推送不显示，由本地通知负责；其他服务器的照常显示。打开会话即撤回该会话（`thread-id`）的通知；会话列表刷新后，不再等待的会话的请求类推送也会撤回。
+- **去重与撤回**。会话所在服务器协调直推和代推，每个事件向同一个 APNs 地址最多安排一次投递。App 在前台时，已在跟踪的会话由本地提醒处理。打开会话即撤回它的通知。刷新列表后，也会撤回已经处理的请求类推送。
 - **实时活动**：Widget Extension `RiffetWidgets` 提供 `RiffetSummaryAttributes`（无属性字段，ContentState 为 `waiting`、`running`、`unseen` 三个整数），锁屏与灵动岛只显示三个计数和静态符号，点按回到任务列表。App 取得 `pushToStartTokenUpdates` 与每个活动的 `pushTokenUpdates`，作为 `activityStartToken` / `activityToken` 上报；活动由服务器推送开始、更新和结束。不需要 App Group。
 
 ## 5. 正式版功能矩阵与验收

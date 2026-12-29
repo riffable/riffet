@@ -12,6 +12,8 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
     private(set) var authorization: UNAuthorizationStatus = .notDetermined
     private(set) var openedSessionID: String?
     private(set) var openedServerOrigin: String?
+    @ObservationIgnored private var openedSessionOrigin: String?
+    @ObservationIgnored private var openedSessionTarget: String?
     /// A plugin approval's push was opened: its key (`pluginId/id`); the detail opens on its server.
     private(set) var openedApprovalKey: String?
     /// The id of the server the opened approval's push names.
@@ -118,10 +120,10 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
         return (key, openedServerOrigin, openedApprovalServer)
     }
 
-    func consumeOpenedSession() -> (id: String, origin: String?)? {
+    func consumeOpenedSession() -> (id: String, origin: String?, target: String?)? {
         guard let id = openedSessionID else { return nil }
-        defer { openedSessionID = nil; openedServerOrigin = nil }
-        return (id, openedServerOrigin)
+        defer { openedSessionID = nil; openedSessionOrigin = nil; openedSessionTarget = nil }
+        return (id, openedSessionOrigin, openedSessionTarget)
     }
 
     func openSettings() async {
@@ -130,7 +132,11 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        let server = notification.request.content.userInfo["server"] as? String
+        let info = notification.request.content.userInfo
+        let server = info["server"] as? String
+        let target = info["targetServer"] as? String
+        let source = target ?? server
+        let sessionID = info["sessionId"] as? String
         guard notification.request.trigger is UNPushNotificationTrigger else { return [.banner, .list, .sound] }
         // A new device or linked server is shown even from the open server: the app posts nothing of its own for it.
         if notification.request.content.userInfo["kind"] as? String == "security" { return [.banner, .list, .sound] }
@@ -139,11 +145,14 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
             let visible = await MainActor.run { RiffetNotifications.shared.approvalsOnScreen > 0 }
             return visible ? [] : [.banner, .list, .sound]
         }
-        // The open server's events already reach the app, which posts its own; only another server's push shows.
-        let fromOpenServer = await MainActor.run {
-            AppModel.shared.workbench.map { RiffetPush.shared.isOpen(server: server, baseURL: $0.baseURL) } ?? false
+        // The open workbench posts alerts for sessions it follows, including sessions on its peers.
+        let followed = await MainActor.run {
+            guard let workbench = AppModel.shared.workbench else { return false }
+            if target == nil, RiffetPush.shared.isOpen(server: server, baseURL: workbench.baseURL) { return true }
+            guard let source, let sessionID, workbench.serverOf(sessionID) == source else { return false }
+            return workbench.homeServerOptions.contains { $0.id == source && $0.usable }
         }
-        return fromOpenServer ? [] : [.banner, .list, .sound]
+        return followed ? [] : [.banner, .list, .sound]
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
@@ -154,6 +163,7 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
             category: content.categoryIdentifier,
             typed: (response as? UNTextInputNotificationResponse)?.userText,
             server: info["server"] as? String,
+            targetServer: info["targetServer"] as? String,
             sessionID: info["sessionId"] as? String ?? info["sessionID"] as? String,
             localOrigin: info["serverOrigin"] as? String,
             interactionID: info["interactionId"] as? String,
@@ -176,20 +186,23 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         guard let sessionID = response.sessionID, response.action != UNNotificationDismissActionIdentifier else { return }
-        let origin: String? = if response.server == nil { response.localOrigin } else { await RiffetPush.shared.origin(forServer: response.server) }
+        let origin: String? = if response.server == nil { response.localOrigin } else {
+            await RiffetPush.shared.origin(forServer: response.server, allowUnmatched: response.targetServer == nil)
+        }
         switch response.action {
         case "riffet.allow", "riffet.deny", "riffet.approve", "riffet.reply":
             guard let origin else {
-                problem(sessionID: sessionID, origin: nil, body: String(localized: "这条提醒来自其他 Mac，请连接对应设备后查看", bundle: .riffet))
+                problem(sessionID: sessionID, origin: nil, targetServer: response.targetServer, body: String(localized: "这条提醒来自其他 Mac，请连接对应设备后查看", bundle: .riffet))
                 return
             }
             if response.category == "riffet.finished" {
-                await reply(sessionID: sessionID, origin: origin, text: response.typed ?? "", configRevision: response.configRevision)
+                await reply(sessionID: sessionID, origin: origin, targetServer: response.targetServer, text: response.typed ?? "", configRevision: response.configRevision)
             } else {
                 await answer(response, sessionID: sessionID, origin: origin)
             }
         default:
-            openedServerOrigin = origin
+            openedSessionOrigin = origin
+            openedSessionTarget = response.targetServer
             openedSessionID = sessionID
         }
     }
@@ -198,44 +211,45 @@ final class RiffetNotifications: NSObject, UNUserNotificationCenterDelegate {
         // With 确认操作前验证本人 on, an approval waits for the check, which only the app can show.
         let verified = ["permission", "plan", "confirmation"].contains(response.interactionKind ?? "")
         if verified, UserDefaults.standard.bool(forKey: "riffet.ios.biometricApprovals") {
-            problem(sessionID: sessionID, origin: origin, body: String(localized: "设备验证未完成，操作尚未提交。", bundle: .riffet))
+            problem(sessionID: sessionID, origin: origin, targetServer: response.targetServer, body: String(localized: "设备验证未完成，操作尚未提交。", bundle: .riffet))
             return
         }
         guard let interactionID = response.interactionID, let revision = response.revision, let answer = response.answer else {
-            problem(sessionID: sessionID, origin: origin, body: String(localized: "结果未确认，请打开会话查看", bundle: .riffet))
+            problem(sessionID: sessionID, origin: origin, targetServer: response.targetServer, body: String(localized: "结果未确认，请打开会话查看", bundle: .riffet))
             return
         }
         do {
-            let done = try await RiffetPush.shared.client.respond(origin: origin, sessionId: sessionID, interactionId: interactionID,
+            let done = try await RiffetPush.shared.client.respond(origin: origin, targetServer: response.targetServer, sessionId: sessionID, interactionId: interactionID,
                                                                   revision: revision, action: answer.action, selectedIds: answer.selectedIDs,
                                                                   text: answer.text ? response.typed : nil)
             if done.boolValue { withdraw(sessionID: sessionID) }
-            else { problem(sessionID: sessionID, origin: origin, body: String(localized: "结果未确认，请打开会话查看", bundle: .riffet)) }
+            else { problem(sessionID: sessionID, origin: origin, targetServer: response.targetServer, body: String(localized: "结果未确认，请打开会话查看", bundle: .riffet)) }
         } catch {
-            problem(sessionID: sessionID, origin: origin, body: error.riffetMessage)
+            problem(sessionID: sessionID, origin: origin, targetServer: response.targetServer, body: error.riffetMessage)
         }
     }
 
-    private func reply(sessionID: String, origin: String, text: String, configRevision: Int64?) async {
+    private func reply(sessionID: String, origin: String, targetServer: String?, text: String, configRevision: Int64?) async {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         do {
-            try await RiffetPush.shared.client.reply(origin: origin, sessionId: sessionID, text: text,
+            try await RiffetPush.shared.client.reply(origin: origin, targetServer: targetServer, sessionId: sessionID, text: text,
                                                      configRevision: configRevision.map { KotlinLong(value: $0) })
             withdraw(sessionID: sessionID)
         } catch {
-            problem(sessionID: sessionID, origin: origin, title: String(localized: "回复没有发出", bundle: .riffet), body: error.riffetMessage)
+            problem(sessionID: sessionID, origin: origin, targetServer: targetServer, title: String(localized: "回复没有发出", bundle: .riffet), body: error.riffetMessage)
         }
     }
 
     /// A button pressed in a notification has nowhere to show an error: another notification says
     /// so, and opens the conversation when tapped.
-    private func problem(sessionID: String, origin: String?, title: String? = nil, body: String) {
+    private func problem(sessionID: String, origin: String?, targetServer: String?, title: String? = nil, body: String) {
         let content = UNMutableNotificationContent()
         content.title = title ?? String(localized: "操作未完成", bundle: .riffet)
         content.body = body
         content.sound = .default
         content.threadIdentifier = sessionID
         content.userInfo = ["sessionID": sessionID, "serverOrigin": origin ?? ""]
+        if let targetServer { content.userInfo["targetServer"] = targetServer }
         Task { try? await center.add(UNNotificationRequest(identifier: "riffet.problem.\(sessionID)", content: content, trigger: nil)) }
     }
 }
@@ -247,6 +261,7 @@ private struct PushResponse: Sendable {
     let typed: String?
     /// The push's `server` (its server's `serverId`); nil for a local notification.
     let server: String?
+    let targetServer: String?
     let sessionID: String?
     let localOrigin: String?
     let interactionID: String?

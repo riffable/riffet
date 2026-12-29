@@ -71,6 +71,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/devices', prefix: true, access: 'admin' },
   { path: '/api/links', prefix: true, methods: READ, access: 'read' },
   { path: '/api/links', prefix: true, access: 'admin' },
+  { path: '/api/push/linked', methods: ['GET', 'POST'], access: 'admin' },
   { path: '/api/servers', methods: READ, access: 'read' },
   // `/api/servers/:serverId/*` is judged by the path it forwards to (`app.ts`); this is only its fallback.
   { path: '/api/servers', prefix: true, access: 'admin' },

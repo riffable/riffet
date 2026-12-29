@@ -27,13 +27,14 @@ HTTP 与 WebSocket 路由只做协议转换、参数校验和客户端能力过�
 - 预热路由按内存压力放行；压力读数最多 5 s 取一次（每个打开页面每 30 s 请求，`native.ts#prewarmPressure`）。
 - 停止是一个请求：活动先变 `stopping`，只有驱动证据到达才变 `stopped`（`native.ts` 的 stop 路由）；不要在路由里直接写 `stopped`。
 - 重启前的暂停派发由调用方各自持有租约（`service.ts#registerServiceRoutes`），解除只撤销自己的。
-- 新路由要在 `apps/server/src/access/capabilities.ts` 登记能力（`read`/`chat`/`exec`/`admin`），未登记要求 `admin`，`apps/server/src/app.test.ts` 对漏登记报错。只改调用方自己视图的写操作（已读、置顶、客户端日志）记 `read`；经 `/api/servers/:serverId/*` 转发的请求按对端到达路由判断。
+- 新路由在 `../access/capabilities.ts` 登记能力，未登记要求 `admin`，由 `../app.test.ts` 检查。只改调用方视图（已读、置顶、客户端日志）用 `read`。转发按对端路由判断。
 
 ## 外部行为
 
 - 互联续发沿用原会话的成员和授权。`origin` 仅记来源。
+- 网页互联授权绑定发起端的回环浏览器源和登录态。邀请绑定发起服务器的证书指纹。
 - 重试「转为任务」沿用已有的 `workItemId`。
-- 文件历史设置只经 `/api/settings/file-history` 读写，沿用本机管理员权限。历史查看和手动保存仍按项目路由。
+- 文件历史设置只经 `/api/settings/file-history` 读写，需本机管理员权限。查看和手动保存按项目路由。
 
 - `watch-delegation` 限本机，任务与触发源都须在成员范围内。
 - 会话首条消息、主动发送和打断后发送由服务端授予 `replaceInput`，受理时随 Run 保存；请求体和重复请求都不能给已存在 Run 追加权限。

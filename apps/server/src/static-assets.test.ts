@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import { expect, test, vi } from 'vitest';
 import { WORKBENCH_APPEARANCE_BUDGET } from '../../../packages/contracts/src/budgets.js';
+import { LINK_BROWSER_PAGES } from '../../../packages/contracts/src/servers.js';
 import { LINK_WEB_SOCKET, type LinkedSocket } from './links/socket.js';
 import { registerWebAssets, WorkbenchDocumentProofs } from './static-assets.js';
 import { Store } from './store.js';
@@ -51,6 +52,12 @@ test('keeps one-use workbench proofs in top-level shell navigations, outside sha
     expect(proofs.consume(firstProof)).toBe(true);
     expect(proofs.consume(firstProof)).toBe(false);
     expect(proofs.consume(secondProof)).toBe(true);
+    for (const url of Object.values(LINK_BROWSER_PAGES)) {
+      const linkingPage = await app.inject({ url, headers: { ...navigation, 'sec-fetch-site': 'cross-site' } });
+      expect(linkingPage.statusCode).toBe(200);
+      expect(linkingPage.headers['content-type']).toContain('text/html');
+      expect(linkingPage.body).toContain('<title>Riffet</title>');
+    }
     const throughTlsProxy = await app.inject({ url: '/', headers: { ...navigation, host: 'dev.example:443', 'x-forwarded-proto': 'https' } });
     expect(proofs.consume(proofMeta.exec(throughTlsProxy.body)?.[1])).toBe(true);
 

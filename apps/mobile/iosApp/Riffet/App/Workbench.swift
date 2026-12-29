@@ -390,8 +390,10 @@ final class Workbench {
     func open(_ session: Session) { store.select(session: session) }
     func open(sessionID: String) async {
         if let session = listedSession(sessionID) { open(session); return }
+        if let selected, selected.id == sessionID { open(selected); return }
         await perform {
-            guard let session = try await api?.session(id: sessionID) else { throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet)) }
+            let target = store.serverOf(objectId: sessionID) ?? ""
+            guard let session = try await apiForServer(target)?.session(id: sessionID) else { throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet)) }
             open(session)
         }
     }

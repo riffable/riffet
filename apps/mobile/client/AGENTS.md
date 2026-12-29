@@ -21,6 +21,7 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 新增面向原生 UI 的展示模型 → `src/commonMain/kotlin/riffet/ui/` 下对应子目录。
 
 ## 不变量
+- iOS 通知操作通过 `server` 找配对入口，再按 `targetServer` 找到会话所在服务器（`src/iosMain/kotlin/riffet/ios/IOSPush.kt`）。
 
 - 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定。设备令牌只发给签发它的源，入口拒绝设备后停止订阅与轮询。HTTP 与会话 SSE 的 401 依据实际请求路径标记是否经过链接，转发状态码无法判定哪端拒绝了请求。
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。

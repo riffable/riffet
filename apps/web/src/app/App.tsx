@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNod
 import { i18n, type MessageDescriptor } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
+import { LINK_BROWSER_PAGES } from '@contracts';
 import { IconQrCode } from '@/components/icons-base';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/controls';
@@ -31,6 +32,11 @@ import { connectWorkbenchAppearance, needsWorkbenchDocumentReload } from '@/lib/
 const workbenchChunk = import('./Workbench');
 workbenchChunk.catch(() => undefined);
 const Workbench = lazy(() => workbenchChunk.then((module) => ({ default: module.Workbench })));
+const BrowserLinkPage = lazy(() => import('./settings/BrowserLink').then((module) => ({ default: module.BrowserLinkPage })));
+
+function isBrowserLinkPage(path: string): boolean {
+  return Object.values(LINK_BROWSER_PAGES).some(page => page === path);
+}
 
 /** What a page shows while the workbench is not there yet; the workbench's own loading state looks the same. */
 function Splash() {
@@ -209,7 +215,7 @@ export function App() {
       const hash = cleanFragment.toString();
       window.history.replaceState(window.history.state, '', `${window.location.pathname}${search ? `?${search}` : ''}${hash ? `#${hash}` : ''}`);
     }
-    startOverlayNavigation();
+    if (!isBrowserLinkPage(window.location.pathname)) startOverlayNavigation();
     /** Set once a code is being redeemed, so a failure of the redemption is reported like a failed pairing. */
     let redeeming = Boolean(token || pairingCode);
     void (async () => {
@@ -231,8 +237,11 @@ export function App() {
           if (!status.authenticated) {
             forgetLocalData();
             redeeming = true;
-            // Not signed in: the code is a pairing code, redeemed once even when the effect replays.
-            pairingAttempt.current ??= { code: handoffCode, login: api.login({ code: handoffCode, name: browserDeviceName() }) };
+            // A linked browser gets a revocable session, never a paired device.
+            const credential = handoffCode.startsWith('link.')
+              ? { webLogin: handoffCode.slice('link.'.length) }
+              : { code: handoffCode, name: browserDeviceName() };
+            pairingAttempt.current ??= { code: handoffCode, login: api.login(credential) };
             const paired = await pairingAttempt.current.login;
             if (active) { setTokenRequired(paired.tokenRequired); setState('authenticated'); }
             return;
@@ -325,7 +334,11 @@ export function App() {
       {state === 'checking' && <Splash />}
       {state === 'unreachable' && <Unreachable retrying={retrying} onRetry={() => void recheck()} />}
       {state === 'anonymous' && <Login onLogin={(credential) => void login(credential)} error={error} busy={busy} />}
-      {state === 'authenticated' && <Suspense fallback={<Splash />}><Workbench onLogout={tokenRequired ? () => void logout() : undefined} /></Suspense>}
+      {state === 'authenticated' && <Suspense fallback={<Splash />}>
+        {isBrowserLinkPage(window.location.pathname)
+          ? <SignInPage><BrowserLinkPage /></SignInPage>
+          : <Workbench onLogout={tokenRequired ? () => void logout() : undefined} />}
+      </Suspense>}
       <Toaster />
       <DialogHost />
     </TooltipProvider>

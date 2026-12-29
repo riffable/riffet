@@ -35,7 +35,7 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 - 确认发送失败且转录中没有对应的失败记录时，消息下面直接显示原因，原始错误可展开复制。创建请求按草稿、项目和目标服务器恢复。结果未知时重试沿用原请求；找不到原请求时保留草稿，避免重复创建。
 - 最低 iOS 18.0；设备令牌存 Keychain，只发给签发源。
 - 扫码配对把完整二维码交给共享客户端选地址和校验证书，随后打开成功配对的地址。编辑地址或配对码后走手输流程。
-- 后台通知由服务端直接经 APNs 发送，不经中继；未配置密钥时只有前台提醒。
+- 配置了 APNs 密钥的入口可以代推对端会话提醒。处理代推前，先按 `serverId` 定位已配对的入口，再按 `targetServer` 转发操作。
 - 构建、真机安装与验收见 `README.md` 与 `docs/IOS.md`。
 
 ## 排障
@@ -53,7 +53,7 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 - 切换服务器后出现旧数据：检查是否有操作持有了旧的 `Workbench.api`。
 - 切换标签时选中动画播两次、目标页 `onAppear` → `onDisappear` → `onAppear`：`TabView` 的选中值不能只放在 `@SceneStorage`，同一次更新里读回的是旧值，标签栏会先退回原标签。选中值用 `@State`，`@SceneStorage` 只做恢复（`Riffet/Features/Home/HomeView.swift`）。真机上用 `devicectl device process launch --console` 加 `OS_ACTIVITY_DT_MODE=1` 读日志和 `StallMonitor`（启动参数 `-riffet.perf.stallMs 17`）。
 - 头像、附件、图片在 iPhone 上都不显示，Android 正常，`devicectl --console` 里请求发往配对时的地址并超时：原生加载资源（`Riffet/App/ResourceClient.swift`）不经共享客户端的 `ServerRouting`，地址要用 `transportUrl` 换成服务器当前的路由（`ServerRoutes`），凭据仍按配对的源取。项目 HTML 站点（`siteURL`）载入 WebView 的地址还没走路由。
-- 推送不到：确认 `Riffet/Platform/RiffetPush.swift` 的注册与服务端密钥配置。
+- 推送未到或无法打开时，检查 `Riffet/Platform/RiffetPush.swift` 的注册、密钥配置和入口的 `/health`。
 - 展开或收起后某一行停在原处、动画结束才跳走：`TranscriptLayout` 为原地变高（`adopt`）时移进、移出可视区的行给出起止位置（`reflowedFrames`），不能退回 `super` 的默认值。用 `simctl io recordVideo` 录屏逐帧看，不只看最终截图。
 - 行内代码前的全角标点被挤成半角、代码后空出一截：文字系统挤压与代码相邻的全角标点，把省下的宽度加给代码末字。`ConversationFormulaText.attributed` 给这些标点单独设 `.kern: 0`，不要给整段正文设字距。
 - 首次按住说话授权后加载圈转不停且全屏点不动：未定麦克风权限（`.undetermined`）须在开浮层前单独请求；`ComposerVoice.scenePhaseChanged` 只在 `.background` 收尾录音（系统授权弹窗只会触发 `.inactive`）；`RiffetVoiceHold.finishing` 仅匹配 `.finishing`，`release()` 不得隐藏 `.failed` 浮层且 `window.isUserInteractionEnabled` 只在失败浮层可见时为真。

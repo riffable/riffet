@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FILE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
+import { FILE_BUDGET, LINK_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { AgentMember, LinkedTeamMember, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -23,7 +23,7 @@ import { plain, secure } from './tunnel.js';
 type Booted = Awaited<ReturnType<typeof boot>>;
 const cleanups: Array<() => Promise<void>> = [];
 
-async function boot() {
+async function boot(host = '127.0.0.1') {
   const stateDir = await mkdtemp(join(tmpdir(), 'riffet-link-'));
   const previous = { claude: process.env.CLAUDE_CONFIG_DIR, codex: process.env.CODEX_HOME };
   process.env.CLAUDE_CONFIG_DIR = join(stateDir, 'claude'); process.env.CODEX_HOME = join(stateDir, 'codex');
@@ -31,7 +31,7 @@ async function boot() {
   process.env.CLAUDE_CONFIG_DIR = previous.claude; process.env.CODEX_HOME = previous.codex;
   await created.app.listen({ host: '127.0.0.1', port: 0 });
   const port = (created.app.server.address() as AddressInfo).port;
-  const base = `http://127.0.0.1:${port}`;
+  const base = `http://${host}:${port}`;
   const token = (await readFile(join(stateDir, 'access-token'), 'utf8')).trim();
   const login = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
   const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).find(value => value?.startsWith('cw_session='))!;
@@ -219,6 +219,45 @@ describe('server links', () => {
     // Not the link's identity: B asks for its own sign-in, and a page that rebound its own name to the port is refused.
     expect((await send('/api/projects')).body.error?.code).toBe('UNAUTHENTICATED');
     expect((await send('/api/projects', { host: `evil.example:${url.port}` })).body.error?.code).toBe('INVALID_HOST');
+    const issue = () => a.call<{ code?: string }>('POST', `/api/links/${b.serverId}/web-login`, {});
+    const grant = (webLogin: boolean) => b.call('PATCH', `/api/links/${a.serverId}`, { webLogin });
+    const redeem = (webLogin: string) => send('/api/auth/login', { method: 'POST', body: { webLogin } });
+    expect((await issue()).body.code).toBeUndefined();
+    expect((await grant(true)).status).toBe(200);
+    const expired = (await issue()).body.code!;
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + LINK_BUDGET.webLoginTtlMs);
+    try { expect((await redeem(expired)).status).toBe(401); } finally { clock.mockRestore(); }
+    const code = (await issue()).body.code!;
+    expect(code).toHaveLength(43);
+    expect((await b.call('POST', '/api/auth/login', { webLogin: code })).status).toBe(401);
+    const delegated = await redeem(code);
+    expect(delegated.status).toBe(200);
+    expect((await redeem(code)).status).toBe(401);
+    const headers = { cookie: delegated.headers['set-cookie']![0]!.split(';')[0]!, 'x-csrf-token': delegated.body.csrfToken! };
+    expect((await send('/api/projects', { headers })).status).toBe(200);
+    expect((await send('/api/servers', { headers })).body).toMatchObject({ servers: [{ id: b.serverId, self: true }] });
+    expect((await send('/api/bootstrap', { headers })).body).toMatchObject({ servers: [{ id: b.serverId, self: true }] });
+    expect((await b.call('GET', '/api/projects', undefined, headers)).status).toBe(401);
+    expect((await send('/api/links', { headers })).status).toBe(403);
+    expect((await send('/api/settings/secrets/reveal', { method: 'POST', headers, body: { kind: 'voice' } })).status).toBe(403);
+    expect((await send('/api/pairing/code', { method: 'POST', headers, body: {} })).status).toBe(403);
+    expect((await send(`/api/servers/${a.serverId}/projects`, { headers })).body.error?.code).toBe('LINK_FORBIDDEN');
+    expect((await send(`/api/links/${a.serverId}`, { method: 'PATCH', headers, body: { webLogin: true } })).status).toBe(403);
+    const pending = (await issue()).body.code!;
+    const project = b.store.createProject(b.stateDir, 'stream');
+    const room = b.store.createSession({ projectId: project.id, kind: 'native', title: 'Room' });
+    const stream = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port: Number(url.port), path: `/api/sessions/${room.id}/room/stream`, headers: { host: url.host, ...headers } },
+        response => { response.on('error', () => undefined); response.resume(); resolve(response); }).on('error', reject);
+    });
+    expect(stream.statusCode).toBe(200);
+    expect((await grant(false)).status).toBe(200);
+    await until(() => stream.destroyed);
+    expect((await send('/api/projects', { headers })).status).toBe(401);
+    expect((await grant(true)).status).toBe(200);
+    expect((await redeem(pending)).status).toBe(401);
+    expect((await send('/api/projects', { headers })).status).toBe(401);
+    expect((await grant(false)).status).toBe(200);
     const token = (await readFile(join(b.stateDir, 'access-token'), 'utf8')).trim();
     const login = await send('/api/auth/login', { method: 'POST', body: { token } });
     expect(login.status).toBe(200);
@@ -779,7 +818,10 @@ describe('server links', () => {
   });
 
   it('stops serving at once when inbound is switched off', async () => {
+    expect((await b.call('PATCH', `/api/links/${a.serverId}`, { webLogin: true })).status).toBe(200);
     const off = await b.call('PATCH', `/api/links/${a.serverId}`, { inbound: false });
+    expect(off.body).toMatchObject({ link: { webLogin: false } });
+    expect((await b.call('PATCH', `/api/links/${a.serverId}`, { webLogin: true })).status).toBe(403);
     expect(off.status).toBe(200);
     const denied = await a.call('GET', `/api/servers/${b.serverId}/projects`);
     expect(denied.status).toBe(403);
@@ -893,5 +935,51 @@ describe('server links', () => {
     await until(async () => (await b.call<{ links: Array<{ state: string }> }>('GET', '/api/links')).body.links[0]?.state === 'removed');
     await relink();
     expect((await a.call('GET', `/api/servers/${b.serverId}/projects`)).status).toBe(200);
+  }, 30_000);
+});
+
+describe('browser link pairing', () => {
+  afterAll(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
+
+  it('completes only the verified request from its initiating browser and server', async () => {
+    const source = await boot(), peer = await boot('localhost'), unrelated = await boot();
+    const browser = (server: Booted) => ({ origin: server.base });
+    const params = (url: string) => Object.fromEntries(new URLSearchParams(new URL(url).hash.slice(1)));
+    const path = '/api/links/browser';
+    expect((await source.call('POST', path + '/start', { peerOrigin: 'http://192.0.2.2:4337', inbound: false }, browser(source))).body.error?.code).toBe('LINK_INSECURE_TRANSPORT');
+    expect((await source.call('POST', path + '/start', { peerOrigin: `http://127.0.0.1:${peer.port}`, inbound: false }, browser(source))).body.error?.code).toBe('INVALID_LINK_URL');
+    const start = await source.call<{ url: string }>('POST', path + '/start', { peerOrigin: peer.base, inbound: false }, browser(source));
+    expect(start.status).toBe(200);
+    const intent = params(start.body.url);
+    expect(new URL(start.body.url).pathname).toBe('/link/authorize');
+    expect(new URL(start.body.url).search).toBe('');
+    expect((await peer.call('POST', path + '/challenge', { ...intent, kind: 'authorize', returnOrigin: 'https://example.org' }, browser(peer))).body.error?.code).toBe('INVALID_LINK_URL');
+    const authorize = await peer.call<{ compareUrl: string }>('POST', path + '/challenge', { ...intent, kind: 'authorize' }, browser(peer));
+    expect(authorize.status).toBe(200);
+    const challenge = params(authorize.body.compareUrl);
+    expect((await source.call('POST', path + '/challenge', { ...challenge, kind: 'compare', peerOrigin: unrelated.base }, browser(source))).body.error?.code).toBe('LINK_MISMATCH');
+    const compared = await source.call<{ verificationCode: string }>('POST', path + '/challenge', { ...challenge, kind: 'compare' }, browser(source));
+    expect(compared.status).toBe(200);
+
+    expect((await peer.call('POST', path + '/approve', { ...intent, verificationCode: `x${compared.body.verificationCode}`, inbound: true }, browser(peer))).body.error?.code).toBe('LINK_MISMATCH');
+    const approved = await peer.call<{ url: string }>('POST', path + '/approve', { ...intent, verificationCode: compared.body.verificationCode, inbound: true }, browser(peer));
+    expect(approved.status).toBe(200);
+    const finish = params(approved.body.url);
+    expect(new URL(approved.body.url).origin).toBe(source.base);
+    expect(new URL(approved.body.url).search).toBe('');
+    const rejected = await unrelated.call('POST', '/api/links/join', { link: finish.invite, inbound: false });
+    expect(rejected.body.error?.code).toBe('LINK_MISMATCH');
+
+    const token = (await readFile(join(source.stateDir, 'access-token'), 'utf8')).trim();
+    const other = await fetch(source.base + '/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token }) });
+    const cookie = other.headers.getSetCookie().map(value => value.split(';')[0]).find(value => value?.startsWith('cw_session='))!;
+    const { csrfToken } = await other.json() as { csrfToken: string };
+    const wrongBrowser = await source.call('POST', path + '/finish', finish, { ...browser(source), cookie, 'x-csrf-token': csrfToken });
+    expect(wrongBrowser.body.error?.code).toBe('LINK_EXPIRED');
+    const joined = await source.call<{ link: { serverId: string; inbound: boolean; outbound: boolean } }>('POST', path + '/finish', finish, browser(source));
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    expect(joined.body.link).toMatchObject({ serverId: peer.serverId, inbound: false, outbound: true });
+    expect((await source.call('POST', path + '/finish', finish, browser(source))).body.error?.code).toBe('LINK_EXPIRED');
+    expect((await source.call('POST', `/api/servers/${peer.serverId}/links/browser/approve`, {}, browser(source))).body.error?.code).toBe('LINK_FORBIDDEN');
   }, 30_000);
 });

@@ -49,6 +49,8 @@ export function registerCouncilRoutes(app: FastifyInstance, deps: RouteDeps): vo
 
   app.get<{ Params: { id: string } }>('/api/council/:id/stream', async (request, reply) => {
     const initial = council.get(request.params.id);
+    const unwatch = deps.auth.onRevoke(request, () => reply.raw.destroy());
+    reply.raw.once('close', unwatch);
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {

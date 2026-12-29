@@ -236,7 +236,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     // Opaque-origin fetches and module scripts are CORS requests; they carry no credentials.
     reply.header('Access-Control-Allow-Origin','*').header('Content-Security-Policy',`sandbox ${FILE_SITE_SANDBOX}; frame-ancestors 'self'`);
     try{
-      const scope=split>0?auth.fileSite(request.params['*'].slice(0,split)):undefined;
+      const scope=split>0?auth.fileSite(request.params['*'].slice(0,split),request):undefined;
       if(!scope)throw new AppError('UNAUTHENTICATED','This preview has expired; reopen the file',401);
       const file=await workspace.siteFile(store.getProject(scope.projectId),scope.root,relative,{...readOptions(request, scope.projectId),only:scope.only});
       // Revalidated rather than refetched: a page's shared assets come back on every link followed.

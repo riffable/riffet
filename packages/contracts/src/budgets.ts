@@ -51,6 +51,15 @@ export const DEVICE_BUDGET = {
   photoMaxBytes: 12 * MIB,
 } as const;
 
+/** Session alerts announced to a linked server (docs/DEVICES.md). */
+export const LINK_PUSH_BUDGET = {
+  pendingAlerts: 256,
+  claimMaxAgeMs: 30_000,
+  addressesPerClaim: 32,
+  addressesPerAlert: 256,
+  eventLineBytes: 256,
+} as const;
+
 /** Android virtual-screen / T2 bridge: loopback frame framing and captured-image decode ceilings. */
 export const VIRTUAL_SCREEN_BUDGET = {
   /** Largest declared VS2 frame the incremental framer accepts before it resyncs (64 MiB). */
@@ -1176,6 +1185,9 @@ export const PLUGIN_VIEW_ICON_BUDGET = {
 export const LINK_BUDGET = {
   /** A link string is accepted this long after it was made, once. */
   inviteTtlMs: 5 * 60_000,
+  /** Single-use browser sign-ins per peer, held in memory only. */
+  webLoginTtlMs: 60_000,
+  pendingWebLogins: 8,
   /** Link strings waiting to be used at once; the oldest is dropped beyond this. */
   pendingInvites: 8,
   /** A tunnel's TLS handshake and its first control exchange must finish within this. */

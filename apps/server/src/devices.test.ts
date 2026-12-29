@@ -10,6 +10,7 @@ import { Auth } from './auth.js';
 import { createPairingCode } from './pairing.js';
 import { createApp } from './app.js';
 import { request as httpRequest } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import type { AdbRunner } from './riffet-mcp/adb.js';
 import type { ApnsTransport } from './push/apns.js';
 import { seedRun } from './store/testing.js';
@@ -593,4 +594,100 @@ describe('background push',()=>{
       expect(booted.sent[0]!.payload).toMatchObject({server:serverId,sessionId:session.id,kind:'finished',configRevision:0,aps:{category:'riffet.finished','thread-id':session.id,alert:{title:'Refactor 3',subtitle:'push'}}});
     } finally { await booted.close();await rm(booted.dir,{recursive:true,force:true}); }
   });
+
+  it('relays a peer conversation once per APNs address and preserves direct delivery after revocation', async () => {
+    // Whichever entry claims the shared address first gets a definite rejection.
+    let rejected = false;
+    const answer = (sent: Sent) => {
+      if (sent.payload.aps.alert.title === 'Reassign' && sent.token === registration.token && !rejected) {
+        rejected = true;
+        return { status: 400, reason: 'BadTopic' };
+      }
+      return { status: 200 };
+    };
+    const entry = await bootPush(answer);
+    const second = await bootPush(answer);
+    const source = await bootPush(() => ({ status: 200 }));
+    const hosts = [entry, second, source];
+    const phone = async (host: typeof entry, token: string, supportsRelay: boolean) => {
+      const paired = host.auth.issueDevice('iPhone');
+      const response = await host.app.inject({
+        method: 'PUT', url: '/api/devices/me', headers: {
+          authorization: `Bearer ${paired.token}`,
+          ...(supportsRelay ? { 'x-riffet-features': 'link-push-v1,server-links-v1' } : {}),
+        },
+        payload: report({ ...registration, token }),
+      });
+      expect(response.statusCode).toBe(200);
+    };
+    const configure = async (host: typeof entry) => {
+      const saved = await host.app.inject({ method: 'PUT', url: '/api/settings/push', headers: host.cookie, payload: { keyId: KEY_ID, teamId: TEAM_ID, key: pem() } });
+      expect(saved.statusCode).toBe(200);
+    };
+    const event = (host: typeof entry, id: string) => host.sent.filter(sent => sent.payload.sessionId === id);
+    try {
+      await Promise.all(hosts.map(host => host.app.listen({ host: '127.0.0.1', port: 0 })));
+      const url = `http://127.0.0.1:${(source.app.server.address() as AddressInfo).port}`;
+      const sourceId = source.links.selfInfo().serverId;
+      for (const host of [entry, second]) {
+        const invite = source.links.createInvite({ inbound: true, url });
+        await host.links.join({ link: invite.link, inbound: false });
+        await until(() => host.links.servers().some(peer => peer.id === sourceId && peer.online && peer.outbound));
+      }
+      const entryStream = vi.spyOn(entry.links, 'requestStream');
+      const secondStream = vi.spyOn(second.links, 'requestStream');
+      await Promise.all([configure(entry), configure(second)]);
+      await vi.waitFor(async () => {
+        expect((await entryStream.mock.results[0]?.value)?.status).toBe(200);
+        expect((await secondStream.mock.results[0]?.value)?.status).toBe(200);
+      });
+      await phone(entry, registration.token, true);
+      await phone(second, registration.token, true);
+      await phone(entry, 'cd'.repeat(32), false);
+      await phone(entry, 'de'.repeat(32), true);
+      const bare = await entry.app.inject({ url: '/api/push/linked', headers: { ...entry.cookie, 'x-riffet-link': sourceId } });
+      expect(bare.statusCode).toBe(403);
+      const forwarded = await entry.app.inject({ url: `/api/servers/${sourceId}/push/linked`, headers: entry.cookie });
+      expect(forwarded.statusCode).toBe(403);
+
+      const project = source.store.createProject(source.dir, 'linked push');
+      const done = source.store.createSession({ projectId: project.id, kind: 'native', title: 'Relayed' });
+      await finish(source, done.id);
+      await until(() => event(entry, done.id).length + event(second, done.id).length === 2);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      const relayed = [...event(entry, done.id), ...event(second, done.id)];
+      expect(relayed.map(sent => sent.token).sort()).toEqual([registration.token, 'de'.repeat(32)].sort());
+      expect(relayed.every(sent => sent.payload.targetServer === sourceId && sent.payload.kind === 'finished')).toBe(true);
+      expect(event(entry, done.id).every(sent => sent.payload.server === entry.links.selfInfo().serverId)).toBe(true);
+      expect(event(second, done.id).every(sent => sent.payload.server === second.links.selfInfo().serverId)).toBe(true);
+      expect(relayed[0]!.headers['apns-collapse-id']).toBe(relayed[1]!.headers['apns-collapse-id']);
+
+      const reassigned = source.store.createSession({ projectId: project.id, kind: 'native', title: 'Reassign' });
+      await finish(source, reassigned.id);
+      const shared = (host: typeof entry) => event(host, reassigned.id).filter(item => item.token === registration.token);
+      await until(() => shared(entry).length === 1 && shared(second).length === 1);
+      expect(rejected).toBe(true);
+      expect(event(entry, reassigned.id).filter(item => item.token === 'de'.repeat(32))).toHaveLength(1);
+
+      await configure(source);
+      await phone(source, registration.token, false);
+      const direct = source.store.createSession({ projectId: project.id, kind: 'native', title: 'Direct and relayed' });
+      await finish(source, direct.id);
+      await until(() => event(source, direct.id).length === 1 && event(entry, direct.id).length === 1);
+      expect(event(source, direct.id)[0]!.token).toBe(registration.token);
+      expect(event(entry, direct.id)[0]!.token).toBe('de'.repeat(32));
+      expect(event(second, direct.id)).toHaveLength(0);
+
+      source.links.update(entry.links.selfInfo().serverId, { inbound: false });
+      await until(() => entry.links.servers().some(peer => peer.id === sourceId && !peer.outbound));
+      const revoked = source.store.createSession({ projectId: project.id, kind: 'native', title: 'After revocation' });
+      await finish(source, revoked.id);
+      await until(() => event(source, revoked.id).length === 1);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      expect(event(entry, revoked.id)).toHaveLength(0);
+      expect(event(second, revoked.id)).toHaveLength(0);
+    } finally {
+      for (const host of hosts) { await host.close(); await rm(host.dir, { recursive: true, force: true }); }
+    }
+  }, 30_000);
 });
