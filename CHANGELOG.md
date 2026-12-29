@@ -26,7 +26,6 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On Mac, videos start playing automatically in the native player and fit the file panel. You can seek while streaming, retry a failed preview, and switch tabs to pause playback.
 - Mac search fields keep focus when cleared. Small buttons and switches are easier to click, tabs stay in place on hover, and long tags wrap in narrow panels.
 - On Mac, a diagonal wave of light moves across nine dots while a reply is in progress and settles when it ends. Tool activity sits closer to its commentary, and inline code keeps its padding at the start of a line. Chapter dots are closer together and floating panels have a shorter header. Team, session, and project headings share the same spacing and stand out from group labels. Completed tasks have a larger, circled checkmark.
-- With the updated Local speech recognition plugin, a model on this server or an authorized linked computer can refine dictation. If it fails, the local transcript is kept.
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
 - Pasting and editing a very long line of text in the web composer takes less time.

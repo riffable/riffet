@@ -379,7 +379,8 @@ describe('RiffetMcpService realtime-canvas integration', () => {
       expect(stopOut.isError).toBeUndefined();
 
       // Persisted SQLite calls must contain ONLY start & stop (summary & intent were ephemeral!)
-      const persisted = Object.values(booted.store.getSetting<Record<string, StoredDeviceCall>>('riffet-mcp:device-calls', {}));
+      const rows = booted.store.db.prepare('SELECT data FROM device_calls').all();
+      const persisted = rows.map(row => JSON.parse(String(row.data)) as StoredDeviceCall);
       const persistedOps = persisted.map(c => c.args.op).sort();
       expect(persistedOps).toEqual(['start', 'stop']);
 
