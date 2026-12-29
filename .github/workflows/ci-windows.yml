@@ -25,10 +25,12 @@ on:
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
       - '.node-version'
+      - '.gitattributes'
       - '.github/workflows/ci-windows.yml'
       - 'global.json'
   pull_request:
     paths: *windows-paths
+  workflow_dispatch:
 
 concurrency:
   group: ci-windows-${{ github.ref }}
