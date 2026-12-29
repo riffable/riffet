@@ -4,6 +4,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+## 0.18.0 - 2026-12-29
+
 ### Workbench
 
 - The browser can extract tables, reuse actions, compare screenshots and trace slow pages. Take over to pause the Agent or run the browser on an authorized linked computer.
