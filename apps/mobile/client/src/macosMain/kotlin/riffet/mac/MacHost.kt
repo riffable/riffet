@@ -1,5 +1,9 @@
 package riffet.mac
 
+import io.ktor.http.URLBuilder
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
+import io.ktor.http.isSecure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import riffet.cache.TimelineCache
 import riffet.cache.ListCache
@@ -35,6 +40,14 @@ import riffet.shared.TerminalConnection
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
+import riffet.shared.RiffetUnauthenticatedException
+import riffet.shared.TransportPins
+import riffet.shared.checkLinkManagementAccess
+import riffet.shared.createLinkInvite
+import riffet.shared.installRiffetClient
+import riffet.shared.joinServerLink
+import riffet.shared.platformHttpClient
+import riffet.shared.proveDevice
 import riffet.shared.serverOrigin
 import riffet.ui.composer.DictationController
 import riffet.ui.composer.DictationMicrophone
@@ -87,6 +100,8 @@ class ServerTokenStore(private val secrets: SecretStore, private val baseUrl: St
 }
 
 fun tokenAccount(baseUrl: String): String = "device-token:" + baseUrl.trimEnd('/').lowercase()
+
+enum class LinkSavedServerResult { Linked, LocalPairingRequired, PeerUnverified }
 
 /**
  * One extra window's conversation state: its own stream, transcript and presentation, on the host's
@@ -234,6 +249,57 @@ class MacHost(private val secrets: SecretStore) {
     fun saveToken(baseUrl: String, token: String) = secrets.write(tokenAccount(baseUrl), token)
 
     fun forgetToken(baseUrl: String) = secrets.write(tokenAccount(baseUrl), null)
+
+    /** Uses the two saved device credentials without changing the installed workbench. */
+    @Throws(Exception::class)
+    suspend fun linkSavedServer(
+        localUrl: String, peerUrl: String, localInbound: Boolean, peerInbound: Boolean,
+    ): LinkSavedServerResult = withContext(Dispatchers.Default) {
+        val local = Url(localUrl)
+        val peer = Url(peerUrl)
+        require(local.protocol == URLProtocol.HTTP && local.host == "127.0.0.1")
+        require(peer.protocol == URLProtocol.HTTP || peer.protocol == URLProtocol.HTTPS)
+        val localTokens = ServerTokenStore(secrets, localUrl)
+        val localToken = localTokens.load()?.takeIf { it.isNotBlank() }
+            ?: return@withContext LinkSavedServerResult.LocalPairingRequired
+        val client = platformHttpClient {
+            installRiffetClient()
+            followRedirects = false
+        }
+        try {
+            val entry = RiffetApi(client, localUrl, tokenProvider = { localToken }, direct = true)
+            try {
+                entry.checkLinkManagementAccess()
+            } catch (_: RiffetUnauthenticatedException) {
+                return@withContext LinkSavedServerResult.LocalPairingRequired
+            }
+            val peerTokens = ServerTokenStore(secrets, peerUrl)
+            val peerToken = peerTokens.load()?.takeIf { it.isNotBlank() }
+                ?: return@withContext LinkSavedServerResult.PeerUnverified
+            val pin = TransportPins.fingerprintFor(serverOrigin(peerUrl))
+                ?: if (peer.protocol.isSecure()) null else client.proveDevice(peerUrl, peerToken)?.tlsFingerprint
+            if (!peer.protocol.isSecure() && pin == null) {
+                return@withContext LinkSavedServerResult.PeerUnverified
+            }
+            val secureUrl = URLBuilder(peer).apply { protocol = URLProtocol.HTTPS; port = peer.port }.buildString().trimEnd('/')
+            val peerClient = if (pin == null) client else platformHttpClient(pin) {
+                installRiffetClient()
+                followRedirects = false
+            }
+            val invite = try {
+                val remote = RiffetApi(peerClient, secureUrl, tokenProvider = {
+                    peerTokens.load()?.takeIf { it == peerToken } ?: throw RiffetUnauthenticatedException(null, "")
+                }, direct = true)
+                remote.createLinkInvite(peerUrl, peerInbound)
+            } finally {
+                if (peerClient !== client) peerClient.close()
+            }
+            entry.joinServerLink(invite, localInbound)
+            LinkSavedServerResult.Linked
+        } finally {
+            client.close()
+        }
+    }
 
     /** Redeems a pairing code against [baseUrl] and stores the device token it returns. */
     @Throws(Exception::class)

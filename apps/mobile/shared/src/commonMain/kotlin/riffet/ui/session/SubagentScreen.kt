@@ -1,8 +1,7 @@
 package riffet.ui.session
 
 import riffet.ui.design.JumpToLatest
-import riffet.ui.design.LocalInterfaceStyle
-import riffet.ui.design.RiffetProgressIndicator
+import riffet.ui.design.TranscriptLoading
 import riffet.ui.design.rememberScrollSnapshot
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
@@ -27,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -44,6 +43,7 @@ import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.prepareTranscriptMarkdown
 import riffet.ui.timeline.ProcessFolds
+import riffet.ui.timeline.rememberPreparedTimeline
 import riffet.ui.timeline.FileAccess
 import riffet.ui.timeline.LocalFileAccess
 import riffet.ui.timeline.resolveFileMention
@@ -94,19 +94,22 @@ internal fun SubagentScreen(
     val interaction by store.interaction.collectAsState()
     val openSession by store.openSession.collectAsState()
     var retryNonce by remember(target.toolCallId) { mutableIntStateOf(0) }
-    // The child's projection and grouping run off the main thread, as on iOS (`subagentPresentation`).
-    // Keying on session/epoch ensures the child lane attaches cleanly if the parent session was still
-    // opening, and bumping retryNonce re-dials a failed child stream from scratch.
-    val stream = remember(store, target.toolCallId, openSession.sessionId, openSession.epoch, retryNonce) {
-        subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown)
+    // Keep the child window through a stopped Activity. Navigation and retry release the old lane.
+    val stream = key(store, target.toolCallId, openSession.sessionId, openSession.epoch, retryNonce) {
+        val visit = rememberCoroutineScope()
+        remember(visit) {
+            subagentPresentation(store, target.toolCallId, prepare = ::prepareTranscriptMarkdown, visitScope = visit)
+        }
     }
-    val feed = key(stream) { stream.collectAsState(initial = null) }
+    val feed = rememberPreparedTimeline(stream, target.toolCallId, project?.cwd) { it.grouping }
     val listState = key(target.toolCallId) { rememberLazyListState() }
-    val page by rememberScrollSnapshot(
+    val prepared by rememberScrollSnapshot(
         listState = listState,
         scopeKey = stream,
         latest = { feed.value },
-        publishWhileScrolling = { shown, next ->
+        publishWhileScrolling = { old, new ->
+            val shown = old?.content
+            val next = new?.content
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
                 shown?.loadingOlder != next?.loadingOlder || shown?.loadingNewer != next?.loadingNewer ||
@@ -114,6 +117,7 @@ internal fun SubagentScreen(
                 (shown?.items.isNullOrEmpty() && !next?.items.isNullOrEmpty())
         },
     )
+    val page = prepared?.content
     val transcript = page?.transcript
     val loaded = page?.loaded == true
     val streamError = page?.error
@@ -125,6 +129,7 @@ internal fun SubagentScreen(
     // Keyed by the child: opening another subagent must not inherit this one's folds or scroll.
     val previous = remember(target.toolCallId) { PreviousTimeline() }
     val items = page?.items.orEmpty()
+    val entering = !riffet.ui.page.LocalPageContentReady.current
     val running = page?.running == true
     val failed = !running && transcript?.status == TurnOutlineV3.Status.FAILED
     val title = page?.info?.title ?: target.name
@@ -136,7 +141,6 @@ internal fun SubagentScreen(
         else -> stringResource(Res.string.session_subagent_finished)
     }
     val subtitle = listOfNotNull(type, stateLabel).joinToString(" · ").ifEmpty { null }
-    val entering = !riffet.ui.page.LocalPageContentReady.current
     val hasOlderHistory = page?.hasBefore == true
     val hasNewerHistory = page?.hasAfter == true
     val loadingOlderHistory = page?.loadingOlder == true
@@ -144,11 +148,11 @@ internal fun SubagentScreen(
     val grouping = page?.grouping.takeUnless { entering }
     // The gaps are baked into the entries, so a new 会话间距 lays the transcript out again.
     val spacing = TimelineRhythm.scale
-    val layout = remember(grouping, entering, folds, folds.version, spacing, hasOlderHistory) {
+    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entering, folds, folds.version, spacing, hasOlderHistory) {
         if (entering) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
-            layoutTimeline(rows, previous.layout, folds::isOpen, hasOlderHistory = hasOlderHistory).also { previous.layout = it }
+            layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory).also { previous.layout = it }
         }
     }
 
@@ -173,6 +177,7 @@ internal fun SubagentScreen(
     CompositionLocalProvider(LocalFileAccess provides fileAccess) {
         RiffetPageScaffold(
             modifier = modifier.fillMaxSize().blurOnTap(),
+            deferBody = false, // Like the main transcript, defer only the rows.
             topBar = {
                 PageTopBar(
                     title = title,
@@ -199,12 +204,13 @@ internal fun SubagentScreen(
                 // scrolled out of the main lane window (`transcript == null`). Drive visibility from
                 // the child lane's own `items`, `loaded`, and `error` instead of gating on `transcript`.
                 when {
-                    entering -> Box(Modifier.fillMaxSize())
+                    entering || (items.isEmpty() && !loaded && streamError == null) ->
+                        TranscriptLoading(Modifier.fillMaxSize().padding(chromePadding))
                     items.isNotEmpty() -> Timeline(
                         contentPadding = chromePadding,
                         layout = layout,
                         tail = items.lastOrNull(),
-                        onToggleProcess = folds::toggle,
+                        folds = folds,
                         modifier = Modifier.fillMaxSize(),
                         root = project?.cwd,
                         onOpenFile = { path, line -> onOpenFile?.invoke(path, line) },
@@ -226,12 +232,6 @@ internal fun SubagentScreen(
                         body = streamError,
                         action = stringResource(Res.string.session_retry) to { retryNonce++ },
                     )
-                    !loaded -> Box(
-                        modifier = Modifier.fillMaxSize().padding(chromePadding),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        RiffetProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
-                    }
                     else -> Box(Modifier.fillMaxSize().padding(chromePadding)) { EmptySubagent() }
                 }
                 val olderError = page?.olderError ?: error

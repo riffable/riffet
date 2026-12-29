@@ -97,7 +97,7 @@ internal fun LocalSettingsScreen(
             is LocalSettingsRoute.NetworkChannel -> {
                 val channel = riffet.netcap.NetworkChannels.find(route.channelId)
                 if (channel != null) {
-                    SettingsPage(channel.title, back) { channel.Content(onBack = back) }
+                    NetworkChannelPage(channel, back)
                 } else {
                     androidx.compose.runtime.LaunchedEffect(route.channelId) { back() }
                 }

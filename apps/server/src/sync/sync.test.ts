@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 import { SERVER_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { NativeInteraction, NativeStatus, NativeWorkbenchEvent } from '../../../../packages/contracts/src/index.js';
 import type { SyncLane, TimelineRow } from '../../../../packages/contracts/src/sync.js';
@@ -318,6 +319,20 @@ describe('sync v3 stream', () => {
     expect(current.frames.filter(frame => ['rows', 'snapshot', 'reset'].includes(frame.event))).toEqual([]);
   });
 
+  it('does not retain a closed server when the last stream releases its transcript late', async () => {
+    const dir = await stateDir();
+    const app = await boot(dir, new NativeTranscript());
+    const id = newSession(app, dir);
+    const release = app.ingest.follow(id);
+    await app.ingest.read(id);
+    await app.close();
+    vi.useFakeTimers();
+    try {
+      release();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('resumes across a restart with only the delta, the lane seq unchanged', async () => {
     const dir = await stateDir();
     const native = new NativeTranscript();
@@ -540,7 +555,20 @@ describe('sync v3 stream', () => {
     const changes = (await get(`/api/v3/sessions/${sessionId}/timeline/changes?generation=${generation}&after=${headSeq - 1}`)).json();
     expect(changes).toMatchObject({ generation, headSeq, mode: 'delta', from: headSeq, to: headSeq });
     expect((await get(`/api/v3/sessions/${sessionId}/timeline/changes`)).json()).toMatchObject({ mode: 'snapshot', hasBefore: false });
-    expect((await get(`/api/v3/sessions/${sessionId}/outline?generation=${generation}`)).json()).toMatchObject({ generation, turnCount: 2 });
+    const outline = (await get(`/api/v3/sessions/${sessionId}/outline?generation=${generation}`)).json();
+    expect(outline).toMatchObject({ generation, turnCount: 2 });
+    const activity = app.store.getSession(sessionId).lastActivityAt;
+    const csrf = (await get('/api/auth/status')).json().csrfToken;
+    const save = (readingTurn: string) => app.app.inject({
+      method: 'PATCH', url: `/api/sessions/${sessionId}`, payload: { readingTurn },
+      headers: { host, cookie: app.cookie, origin: `http://${host}`, 'x-csrf-token': csrf },
+    });
+    const first = outline.turns[0].turn;
+    expect((await save(first)).json().readingTurn).toBe(first);
+    expect((await save('missing-turn')).statusCode).toBe(400);
+    expect(app.store.getSession(sessionId)).toMatchObject({ readingTurn: first, lastActivityAt: activity });
+    expect((await save('')).statusCode).toBe(200);
+    expect(app.store.getSession(sessionId).readingTurn).toBeUndefined();
     expect((await get(`/api/v3/sessions/${sessionId}/timeline?from=0&generation=stale`)).statusCode).toBe(409);
     expect((await get(`/api/v3/sessions/${sessionId}/timeline?from=0&before=4`)).statusCode).toBe(400);
     expect((await get(`/api/v3/sessions/${sessionId}/sync?lane=side`)).statusCode).toBe(400);
@@ -563,6 +591,35 @@ describe('sync v3 stream', () => {
     await waitFor(() => expect(finalPart(stream.frames)).toBeDefined());
     app.auth.revokeDevice(device.device.id);
     await waitFor(() => expect(stream.ended).toBe(true));
+  });
+
+  it('resumes the same timeline over WebSocket and closes it when the device is revoked', async () => {
+    const dir = await stateDir();
+    const native = new NativeTranscript();
+    native.type(...turn('t1'));
+    const app = await boot(dir, native);
+    const sessionId = newSession(app, dir);
+    const initial = app.open(sessionId);
+    await waitFor(() => expect(holds(apply(initial.frames), 'answer t1')).toBe(true));
+    const { generation, headSeq } = app.timeline.head(sessionId, 'main')!;
+    initial.close();
+
+    const url = `ws://127.0.0.1:${app.port}/api/v3/sessions/${sessionId}/sync?generation=${encodeURIComponent(generation)}&after=${headSeq}`;
+    const device = app.auth.issueDevice('Phone');
+    const socket = new WebSocket(url, { headers: { host, authorization: `Bearer ${device.token}` } });
+    cleanups.push(() => socket.terminate());
+    const frames: Frame[] = [];
+    socket.on('message', data => {
+      const { frame, id } = JSON.parse(data.toString());
+      frames.push({ event: frame.type, data: frame, id });
+    });
+    await waitFor(() => expect(of(frames, 'hello')[0]?.data).toMatchObject({ generation, headSeq, mode: 'delta' }));
+
+    native.push(...turn('t2'));
+    await waitFor(() => expect(holds(apply(frames), 'answer t2')).toBe(true));
+    expect(expectContiguous(frames, headSeq)).toBeGreaterThan(headSeq);
+    app.auth.revokeDevice(device.device.id);
+    await waitFor(() => expect(socket.readyState).toBe(socket.CLOSED));
   });
 
   it('lets a transcript source settle external turn ends atomically so in-flight drafts never blank on stop', async () => {

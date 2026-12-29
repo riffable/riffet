@@ -138,6 +138,8 @@
 
 通过 `className` 改尺寸与颜色；在按钮、`StatusPill` 里用 `text-current`。减少动态时全局规则把旋转换成缓慢淡入淡出。
 
+Android 会话的 `TranscriptLoading` 用 `Spinner`，大小取 `iconSize`，在顶栏和输入框之间居中显示。列表的 `ListPlaceholder` 留出行高，居中放一个小转圈。两者都沿用 `RiffetProgressIndicator` 的限频和减弱动效处理。
+
 ### 键盘与无障碍
 
 `aria-hidden`；进行中的状态由所在控件说明（`aria-busy`、`StatusPill` 的 `busy`）。
@@ -217,9 +219,11 @@
 
 没有变体：尺寸与圆角全由 `className` 给（`h-[132px] rounded-card`），写成与真实内容同高，窄屏与宽屏各写各的高。底色是 `bg-active` 到 `bg-hover` 的流光，两者半透明，放在页面上和 `bg-subtle` 面板里都看得出。
 
+[Android](../android.md) 的统计页用 `SkeletonBlock` 画卡片轮廓，整组只报告一次加载状态。图片用 `Modifier.imagePlaceholder`，沿用原框尺寸和裁剪。两者静置时都不运行动画。
+
 ### 状态
 
-流光 1.4 s 循环；`prefers-reduced-motion` 下静止为纯色块（`index.css` 的 `.ui-skeleton`）。
+Web 流光 1.4 s 循环；`prefers-reduced-motion` 下静止为纯色块（`index.css` 的 `.ui-skeleton`）。
 
 ### 键盘与无障碍
 

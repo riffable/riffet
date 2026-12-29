@@ -12,7 +12,8 @@ public sealed partial class OnboardingView : UserControl
     private Action? _onCompleted;
 
     public Thickness PagePadding => new(Space.Xxl);
-    public double PageWidth => InterfaceStyles.Riffet.SidebarWidth * 2;
+    public double PageWidth => InterfaceStyles.Riffet.RightPanel + Space.Xxl * 2;
+    public double MarkSize => InterfaceStyles.Riffet.Header + Space.Sm;
 
     public OnboardingView()
     {
@@ -55,7 +56,7 @@ public sealed partial class OnboardingView : UserControl
         ConnectedServer.Text = server?.Name ?? string.Empty;
         ConnectedServer.Visibility = server is null ? Visibility.Collapsed : Visibility.Visible;
         ServerConnection.Visibility = server is null ? Visibility.Visible : Visibility.Collapsed;
-        NextButton.IsEnabled = server is not null;
+        NextButton.Visibility = ConnectedServer.Visibility;
     }
 
     private void OnNext(object sender, RoutedEventArgs e)

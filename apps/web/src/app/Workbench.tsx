@@ -52,7 +52,7 @@ import { SettingsSidebar } from './settings/SettingsSidebar';
 import { runSettingsTransition } from '@/lib/view-transition';
 import { createWorkbenchStores, StoresProvider, useCatalog, useLists, useNav, useSettings, useStores, useCouncil, useUi, useWorkItems, WorkbenchEffects } from './state/stores';
 import { countWorkItemInbox } from './work-items/model';
-import { NO_PAGE, STORAGE_KEYS, type NavPage } from './state/navStore';
+import { NO_PAGE, STORAGE_KEYS, type NavPage, type SettingsDetail } from './state/navStore';
 import { paintPaneWidth, panelDockMinWidth, SIDEBAR_DEFAULT, SIDEBAR_MIN, sidebarMaxWidth } from './state/uiStore';
 import { WorkbenchHeader } from './WorkbenchHeader';
 import { useSessionViews, setViewVisible } from './session/viewPrefs';
@@ -472,12 +472,12 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     if (page === 'extensions' && nav.get().extensionsOpen && !nav.get().settingsOpen || page === 'plugins' && nav.get().pluginsOpen && !nav.get().settingsOpen) { ui.setMobileSidebar(false); return; }
     void nav.navigate(() => { nav.openPage(page); ui.setMobileSidebar(false); }, { history: drill || !anyPageOpen ? 'push' : 'replace' });
   }, [nav, ui, anyPageOpen]);
-  const openSettingsAt = useCallback((section?: SettingsSection) => {
+  const openSettingsAt = useCallback((section?: SettingsSection, detail?: SettingsDetail) => {
     if (section === 'integrations') { openPage('plugins', true); return; }
     if (section === 'design') { openPage('design', true); return; }
     if (section?.includes('/')) { void nav.navigate(() => nav.openPlugins(section.split('/')[0], section), { history: 'push' }); return; }
-    if (nav.get().settingsOpen && section && section === nav.get().settingsSection) { ui.setMobileSidebar(false); return; }
-    void nav.navigate(() => { ui.clearProviderTarget(); nav.openSettings(section); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: nav.get().settingsOpen ? 'replace' : 'push' });
+    if (!detail && nav.get().settingsOpen && section && section === nav.get().settingsSection) { ui.setMobileSidebar(false); return; }
+    void nav.navigate(() => { ui.clearProviderTarget(); nav.openSettings(section, detail); ui.setMobileSidebar(false); }, { keepUnderlying: true, history: nav.get().settingsOpen && !detail ? 'replace' : 'push' });
   }, [nav, ui, openPage]);
   useSecurityAlerts(openSettingsAt);
   const selectSettingsSection = useCallback(async (next: SettingsSection) => {

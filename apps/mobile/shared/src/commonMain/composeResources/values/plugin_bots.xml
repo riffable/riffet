@@ -1,0 +1,7 @@
+<resources>
+    <string name="plugin_bot_add">添加机器人</string>
+    <string name="plugin_bot_all">全部机器人</string>
+    <string name="plugin_bot_connected">已连接</string>
+    <string name="plugin_bot_connecting">连接中</string>
+    <string name="plugin_bot_failed">连接失败</string>
+</resources>

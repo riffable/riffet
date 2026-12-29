@@ -652,8 +652,8 @@ msgid "Shell 预设"
 msgstr "Shell profiles"
 
 #: src/app/design/android/OverlayChapter.tsx
-msgid "Snackbar 整个应用一个队列，不压在底栏上"
-msgstr "One Snackbar queue for the whole app, kept above the tab bar"
+msgid "Snackbar 在底栏上方显示 5 秒，继续操作时收起。撤销保留 8 秒"
+msgstr "Snackbars appear above the bottom bar for 5 seconds or until you interact. Undo stays for 8 seconds."
 
 #: src/app/settings/LinksSection.tsx
 msgid "SSH 目标"
@@ -1021,10 +1021,19 @@ msgstr "A status that needs no action."
 msgid "与 {0} 上显示的相同才可信"
 msgstr "Trust the link only if {0} shows the same code"
 
+#. placeholder {0}: peer.name
+#: src/app/settings/BrowserLink.tsx
+msgid "与 {0} 建立互联"
+msgstr "Link with {0}"
+
 #. placeholder {0}: link.name
 #: src/app/settings/LinksSection.tsx
 msgid "与 {0} 断开互联？"
 msgstr "End the link with {0}?"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "与 {sourceName} 建立互联"
+msgstr "Link with {sourceName}"
 
 #: src/app/settings/SecurityLog.tsx
 msgid "与 {subject} 互联"
@@ -1262,6 +1271,7 @@ msgstr "Event stream connections"
 msgid "二维码"
 msgstr "QR code"
 
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "互联"
 msgstr "Server links"
@@ -1936,9 +1946,18 @@ msgstr "Allow"
 msgid "允许 {0} 操作本机"
 msgstr "Allow {0} to operate this server"
 
+#. placeholder {0}: link.name
+#: src/app/settings/LinksSection.tsx
+msgid "允许 {0} 自动登录本机网页"
+msgstr "Allow {0} to sign in to this web app automatically"
+
 #: src/app/settings/SecurityLog.tsx
 msgid "允许 {subject} 操作这台电脑"
 msgstr "Let {subject} operate this computer"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "允许 {subject} 自动登录本机网页"
+msgstr "Allowed {subject} to sign in to this web app automatically"
 
 #: src/app/settings/DevicesSection.tsx
 msgid "允许 Agent 操作"
@@ -1948,7 +1967,7 @@ msgstr "Agent control allowed"
 msgid "允许一次"
 msgstr "Allow once"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/BrowserLink.tsx
 msgid "允许对方操作本机"
 msgstr "Allow the other server to operate this one"
 
@@ -2684,6 +2703,10 @@ msgstr "Already taken by the previous command"
 msgid "前往开启"
 msgstr "Turn on there"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "前往授权"
+msgstr "Continue to authorization"
+
 #: src/app/settings/channels/RouteRules.tsx
 msgid "前缀 {prefix} 已存在"
 msgstr "Prefix {prefix} already exists"
@@ -2975,6 +2998,10 @@ msgstr "Speaking"
 msgid "发起会话交接时生成"
 msgstr "Runs when creating a handoff draft"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "发起端比对码"
+msgstr "Verification code from the requesting server"
+
 #: src/app/design/foundations/ContentChapter.tsx
 #: src/app/design/patterns/FeedbackChapter.tsx
 #: src/app/design/patterns/KeyboardChapter.tsx
@@ -3047,6 +3074,7 @@ msgstr "A control that obtains a value. Fields share the look of fieldClass; on 
 #: src/app/design/patterns/ConfirmChapter.tsx
 #: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/AppearanceSections.tsx
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/LinksSection.tsx
 #: src/app/settings/ShortcutSettings.tsx
@@ -3188,7 +3216,7 @@ msgstr "Can browse its folders and start sessions"
 msgid "可浏览本机目录并新建会话；{0} 被他人控制时也会波及本机"
 msgstr "Can browse folders here and start sessions. If someone takes over {0}, this server is exposed too"
 
-#: src/app/settings/LinksSection.tsx
+#: src/app/settings/BrowserLink.tsx
 msgid "可浏览本机目录并新建会话；对方被他人控制时也会波及本机"
 msgstr "Can browse folders here and start sessions. If someone takes over the other server, this one is exposed too"
 
@@ -3311,6 +3339,10 @@ msgstr "The same action switches between two paths depending on whether it can b
 #: src/app/design/patterns/NavigationChapter.tsx
 msgid "同一个浮层，两个入口；列表高度在切换范围时不变。"
 msgstr "One overlay, two entries; the list height stays the same when the scope switches."
+
+#: src/app/design/android/ComponentChapter.tsx
+msgid "同一时间只显示一条，撤销优先"
+msgstr "One message at a time. Undo takes priority."
 
 #: src/app/settings/DevicesSection.tsx
 msgid "同一网络上的人可以冒充这个浏览器，并借 Agent 执行命令。"
@@ -3735,6 +3767,10 @@ msgstr "Run the restore command on the server computer, specifying the backup fo
 msgid "在服务器电脑上运行。"
 msgstr "Runs on the server computer."
 
+#: src/app/settings/LinksSection.tsx
+msgid "在本机打开"
+msgstr "Open on this computer"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "在浏览器中打开"
 msgstr "Open in browser"
@@ -4085,6 +4121,10 @@ msgstr "Install on the connected server"
 msgid "完成"
 msgstr "Done"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "完成互联"
+msgstr "Finish linking"
+
 #: src/app/settings/channels/CardSettings.tsx
 msgid "完成时 @ 发送人"
 msgstr "Mention the sender on completion"
@@ -4188,6 +4228,14 @@ msgstr "The key stays on this server"
 #: src/app/design/android/OverlayChapter.tsx
 msgid "对一项内容执行操作"
 msgstr "Act on an item"
+
+#: src/app/settings/LinksSection.tsx
+msgid "对方可修改本机设置，关闭后自动登录的会话会失效"
+msgstr "The other server can change settings here. Turning this off ends its automatic sign-ins."
+
+#: src/app/settings/BrowserLink.tsx
+msgid "对方服务器地址"
+msgstr "Other server address"
 
 #: src/app/settings/LinksSection.tsx
 msgid "对方生成链接串后，在这里粘贴"
@@ -4926,6 +4974,10 @@ msgstr "Latency"
 msgid "建好后，让团队成员建一项委托来接收它的投递"
 msgstr "Once it exists, ask a team member to create a delegation that receives its deliveries"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "建立互联"
+msgstr "Link servers"
+
 #: src/app/design/components/InputsChapter.tsx
 msgid "开"
 msgstr "On"
@@ -5424,6 +5476,10 @@ msgstr "Opened a remote shell"
 msgid "打开会话时"
 msgstr "When opening a session"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "打开多机互联设置"
+msgstr "Open server link settings"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
 msgid "打开开发者后台"
@@ -5723,6 +5779,10 @@ msgstr "Newline"
 msgid "授权与流程"
 msgstr "Authorization and flows"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "授权互联"
+msgstr "Authorize link"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 msgid "授权失败"
 msgstr "Authorization failed"
@@ -5981,6 +6041,10 @@ msgstr "Fills the settings row; one more item will not fit."
 msgid "撤销"
 msgstr "Undo"
 
+#: src/app/settings/SecurityLog.tsx
+msgid "撤销了 {subject} 的网页自动登录权限"
+msgstr "Revoked automatic web sign-in for {subject}"
+
 #: src/app/design/components/FeedbackChapter.tsx
 msgid "撤销这类操作放在 toast 上。"
 msgstr "Undo for this kind of action goes on a toast."
@@ -6121,10 +6185,6 @@ msgstr "Database"
 #: src/app/settings/StorageSection.tsx
 msgid "数据库 · {0}"
 msgstr "Database · {0}"
-
-#: src/app/design/android/ComponentChapter.tsx
-msgid "整个应用一个队列"
-msgstr "One queue for the whole app"
 
 #: src/app/settings/channels/RulesFields.tsx
 msgid "整个聊天一个会话"
@@ -6383,6 +6443,7 @@ msgstr "Without a provider bar"
 msgid "无气泡，占满阅读列"
 msgstr "No bubble, fills the reading column"
 
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "无法互联"
 msgstr "Couldn't link"
@@ -6523,6 +6584,10 @@ msgstr "Couldn't load permission modes, try again"
 msgid "无法加载模型提供商"
 msgstr "Couldn't load model providers"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "无法发起网页授权"
+msgstr "Could not start browser authorization"
+
 #: src/app/settings/StorageSection.tsx
 msgid "无法取消释放空间"
 msgstr "Could not cancel freeing up space"
@@ -6542,6 +6607,10 @@ msgstr "Couldn't copy the link"
 #: src/app/settings/StorageSection.tsx
 msgid "无法安排释放空间"
 msgstr "Could not schedule freeing up space"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "无法完成网页授权"
+msgstr "Could not complete browser authorization"
 
 #: src/app/settings/VoiceInputSection.tsx
 msgid "无法开启插件"
@@ -7302,6 +7371,10 @@ msgstr "View"
 msgid "查看会话"
 msgstr "View conversation"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "查看发起端比对码"
+msgstr "View code on the requesting server"
+
 #: src/app/settings/AuxiliaryInspectDialog.tsx
 msgid "查看各辅助用途的触发时机、系统 Prompt 与最近实际调用结果。"
 msgstr "Inspect trigger timing, system prompts, and recent calls for auxiliary tasks."
@@ -7748,6 +7821,10 @@ msgstr "Body typesetting"
 msgid "正文行高"
 msgstr "Body line height"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "此服务器版本不支持网页授权，可使用 SSH 或链接串"
+msgstr "This server version does not support browser authorization. Use SSH or a link string."
+
 #: src/app/settings/FileHistorySettings.tsx
 msgid "此服务器目前无法保存新版本。"
 msgstr "This server cannot save new versions right now."
@@ -7837,6 +7914,7 @@ msgstr "Each kind of component's form"
 msgid "比例"
 msgstr "Scale"
 
+#: src/app/settings/BrowserLink.tsx
 #: src/app/settings/LinksSection.tsx
 msgid "比对码"
 msgstr "Verification code"
@@ -8327,6 +8405,10 @@ msgstr "Generate AGENTS.md"
 #: src/app/design/engineering/ArchitectureChapter.tsx
 msgid "生成与检查"
 msgstr "Generators and checks"
+
+#: src/app/settings/channels/AddBotDialog.tsx
+msgid "生成二维码"
+msgstr "Generate QR code"
 
 #: src/app/design/android/PlatformChapter.tsx
 msgid "生成到 Android"
@@ -8973,6 +9055,10 @@ msgstr "Simplified Chinese"
 msgid "简洁直接回复"
 msgstr "Concise and direct replies"
 
+#: src/app/settings/LinksSection.tsx
+msgid "管理互联需要在这台服务器上单独登录"
+msgstr "Sign in to this server separately to manage server links"
+
 #: src/app/settings/AssistantSettingsSection.tsx
 msgid "管理对话规则"
 msgstr "Manage conversation rules"
@@ -9176,6 +9262,11 @@ msgstr "Terminal colors (16)"
 msgid "经 SSH 互联"
 msgstr "Link over SSH"
 
+#: src/app/settings/BrowserLink.tsx
+#: src/app/settings/LinksSection.tsx
+msgid "经网页授权互联"
+msgstr "Link via browser"
+
 #: src/app/settings/channels/AddBotDialog.tsx
 #: src/app/settings/channels/BotDetail.tsx
 msgid "绑定你的 {platform} 账号"
@@ -9342,6 +9433,10 @@ msgstr "Grid"
 #: src/app/settings/SupportSections.tsx
 msgid "网页交互诊断"
 msgstr "Browser interaction diagnostics"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "网页授权需要加密连接，可使用 HTTPS、SSH 或链接串"
+msgstr "Browser authorization requires an encrypted connection. Use HTTPS, SSH, or a link string."
 
 #: src/app/design/components/ActionsChapter.tsx
 msgid "置顶"
@@ -9998,6 +10093,10 @@ msgstr "Say why it is empty and give a next step."
 msgid "说明文字"
 msgstr "Description text"
 
+#: src/app/settings/BrowserLink.tsx
+msgid "请在本机打开有效的互联邀请"
+msgstr "Open a valid link invitation on this computer"
+
 #: src/app/settings/ServiceCharts.tsx
 msgid "请求"
 msgstr "Requests"
@@ -10021,6 +10120,10 @@ msgstr "Request denied"
 #: src/app/settings/ServiceStatusSection.tsx
 msgid "请求速率"
 msgstr "Request rate"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "请返回本机的多机互联设置，重新发起授权"
+msgstr "Restart authorization from server link settings on this computer"
 
 #: src/app/settings/channels/RouteRules.tsx
 msgid "请选择执行者"
@@ -10678,6 +10781,10 @@ msgstr "Connection failed"
 msgid "连接已断开"
 msgstr "Disconnected"
 
+#: src/app/settings/LinksSection.tsx
+msgid "连接服务器"
+msgstr "Connect to server"
+
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "连续合并"
 msgstr "Merged repeats"
@@ -10826,6 +10933,10 @@ msgstr "General"
 #: src/app/settings/settingsSections.ts
 msgid "通知"
 msgstr "Notifications"
+
+#: src/app/settings/SecurityLog.tsx
+msgid "通过 {subject} 自动登录了本机网页"
+msgstr "Signed in to this web app automatically via {subject}"
 
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "速度"
@@ -11245,6 +11356,10 @@ msgstr "Need"
 #: src/app/settings/AgentSettingsSection.tsx
 msgid "需要 {0} 或更高版本，当前版本可能无法正常运行"
 msgstr "Requires {0} or newer; this version may not work correctly"
+
+#: src/app/settings/BrowserLink.tsx
+msgid "需要加密连接。明文 HTTP 可改用 SSH 或链接串。"
+msgstr "Requires an encrypted connection. For plain HTTP, use SSH or a link string instead."
 
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "需要并排比较各对象的状态"

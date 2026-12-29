@@ -610,13 +610,21 @@ struct PluginsPage: View {
                 Button("模型提供商") { UserDefaults.standard.set(SettingsSection.modelProviders.rawValue, forKey: PreferenceKey.settingsSection); openSettings() }.buttonStyle(SolidButtonStyle(kind: .secondary))
             }
         }
-        if !views.isEmpty {
+        let webViews = item.webMainViews ?? []
+        if !views.isEmpty || !webViews.isEmpty {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("视图").font(RiffetFont.barTitle)
+                ForEach(webViews, id: \.id) { target in
+                    HStack {
+                        Text(localizedText(target.title, fallback: target.id)); Spacer()
+                        WebHandoffButton(page: .mainView(id: target.id), workbench: workbench)
+                            .disabled(!item.enabled || item.stopping != nil || item.rejected)
+                    }
+                }
                 ForEach(views, id: \.id) { view in
                     HStack {
                         Text(localizedText(view.title, fallback: view.id)); Spacer()
-                        if view.locations.contains("main") && view.clients.contains("web") {
+                        if view.locations.contains("main") && view.clients.contains("web") && view.instances == "single" {
                             WebHandoffButton(page: .mainView(id: view.id), workbench: workbench)
                                 .disabled(!item.enabled || item.stopping != nil || item.rejected)
                         } else if view.locations.contains("sidebar") {
@@ -639,9 +647,12 @@ struct PluginsPage: View {
                                 .opacity(rejected ? 0.5 : 1).strikethrough(rejected)
                                 .tip(rejected ? "快捷键未生效" : "")
                         }
-                        Button("运行") {
-                            if let command = workbench.pluginCommandList.first(where: { $0.id == command.id }) { workbench.pluginCommands.run(command, in: workbench) }
-                        }.buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(!workbench.pluginCommandList.contains { $0.id == command.id } || store.busy)
+                        if command.menus?.contains("message") == true {
+                            Text("回答的更多菜单").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                        } else if let runnable = workbench.pluginCommandList.first(where: { $0.id == command.id }) {
+                            Button("运行") { workbench.pluginCommands.run(runnable, in: workbench) }
+                                .buttonStyle(SolidButtonStyle(kind: .secondary)).disabled(store.busy)
+                        }
                     }
                 }
             }

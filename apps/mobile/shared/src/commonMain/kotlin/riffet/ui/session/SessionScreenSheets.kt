@@ -356,18 +356,20 @@ internal fun SessionAuxiliarySheets(
             onDismiss = onDismissSlashQuery,
         )
     }
-    if (workflowSheetOpen) {
-        workflowState?.activeRun?.let { activeRun ->
+    if (workflowSheetOpen && workflowState != null) {
+        androidx.compose.runtime.key(workflowState) {
             WorkflowRunSheet(
-                run = activeRun,
-                busy = activeRun.id in workflowState.busyRunIds,
-                error = workflowState.error,
-                onAction = { action -> workflowState.perform(activeRun, action) },
+                state = workflowState,
                 onOpenSession = { targetId ->
-                    onDismissWorkflowSheet()
-                    store.list.value.sessions.firstOrNull { it.id == targetId }?.let { target ->
-                        onOpenSession?.invoke(target)
-                    }
+                    val list = store.list.value
+                    val target = list.sessions.firstOrNull { it.id == targetId }
+                    if (target != null && onOpenSession != null &&
+                        list.objectServers[target.id].orEmpty() == ownerId.orEmpty()
+                    ) {
+                        onDismissWorkflowSheet()
+                        onOpenSession(target)
+                        true
+                    } else false
                 },
                 onDismiss = onDismissWorkflowSheet,
             )

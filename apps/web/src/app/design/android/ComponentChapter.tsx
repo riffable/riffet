@@ -1,6 +1,9 @@
 import { useLingui } from '@lingui/react/macro';
+import { IconPlay, IconVolume2 } from '@/components/icons';
+import { Slider } from '@/components/ui/slider';
+import { Spinner } from '@/components/ui/controls';
 import { PairTable, type ComponentPair } from '../platform';
-import { Chapter, Plate } from '../specimen';
+import { Chapter, Frame, Plate } from '../specimen';
 
 export function ComponentChapter() {
   const { t } = useLingui();
@@ -35,7 +38,7 @@ export function ComponentChapter() {
         { web: 'StatusDot', native: 'StatusDot', note: t`在 timeline 目录，未进组件层` },
         { web: 'CopyButton', native: 'CopyTextButton', note: t`在 timeline 目录，未进组件层` },
         { web: 'EmptyState', native: 'EmptyState' },
-        { web: 'Skeleton', native: 'SkeletonBlock · SkeletonRows' },
+        { web: 'Skeleton', native: 'SkeletonBlock · Modifier.imagePlaceholder' },
         { web: 'Avatar', native: 'OwnerAvatar · AgentAvatar' },
         { web: 'StatusIcon', native: 'TaskStatusIcon' },
       ],
@@ -47,9 +50,9 @@ export function ComponentChapter() {
         { web: 'DropdownMenu', native: 'RiffetDropdownMenu' },
         { web: 'Popover', native: '—', note: t`触摸屏上改用菜单或底部面板` },
         { web: 'Tip', native: 'contentDescription', note: t`只有图标的按钮靠无障碍名称` },
-        { web: 'toast', native: 'RiffetSnackbar', note: t`整个应用一个队列` },
+        { web: 'toast', native: 'RiffetSnackbar', note: t`同一时间只显示一条，撤销优先` },
         { web: 'Notice', native: 'Notice', note: t`一件事只在一处说` },
-        { web: 'Spinner', native: 'RiffetProgressIndicator' },
+        { web: 'Spinner', native: 'RiffetProgressIndicator · TranscriptLoading · ListPlaceholder' },
       ],
     },
     {
@@ -63,6 +66,25 @@ export function ComponentChapter() {
     <Chapter title={t`组件对照`} lede={t`每种组件每端只有一个实现。Android 的组件在 ui/design，业务代码只经它们画界面，不直接调用 Material 控件。`} tone="canvas" source="apps/mobile/shared/src/commonMain/kotlin/riffet/ui/design/">
       <Plate number={1} title={t`Web 与 Android`} note={t`标为新增的组件还没有 Android 实现，迁移时先建组件，再改调用点。`}>
         <PairTable platform="Android" families={families} addedLabel={t`新增`} />
+      </Plate>
+      <Plate number={2} title="TranscriptLoading · Modifier.imagePlaceholder">
+        <Frame className="grid grid-cols-2 items-center gap-6 p-6">
+          <Spinner className="size-6 justify-self-center text-fg-3" />
+          <div aria-hidden className="aspect-video rounded-2xl bg-linear-to-br from-accent/[0.12] via-fg/[0.045] to-accent/[0.055]" />
+        </Frame>
+      </Plate>
+      <Plate number={3} title="AndroidPreviewMedia">
+        <Frame className="mx-auto max-w-sm bg-black px-3 text-white">
+          <div aria-hidden className="px-3 [--primary:white]">
+            <Slider aria-label="0:04 / 0:10" disabled value={4} max={10} onValueChange={() => {}} className="h-12 [&>span:first-child]:bg-white/30" />
+          </div>
+          <div aria-hidden className="flex h-12 items-center text-xs tabular-nums">
+            <IconPlay className="mx-4 size-4" />
+            <span className="flex-1 text-white/80">0:04 / 0:10</span>
+            <span className="w-12 text-center">1×</span>
+            <IconVolume2 className="mx-4 size-4" />
+          </div>
+        </Frame>
       </Plate>
     </Chapter>
   );

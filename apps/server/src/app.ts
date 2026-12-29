@@ -180,6 +180,7 @@ import { registerDeviceRoutes } from './routes/devices.js';
 import { registerDeviceMediaRoutes } from './routes/devices-media.js';
 import { ApnsClient, type ApnsTransport } from './push/apns.js';
 import { PushService, type PushTiming } from './push/service.js';
+import { LINKED_PUSH_ROUTE, LinkedPush } from './push/linked.js';
 import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
@@ -302,7 +303,7 @@ export async function createApp(options: AppOptions = {}) {
   const stats=new StatsLedger(store);
   const auxiliaryStats=new AuxiliaryStats(store.db,{onChanged:()=>stats.notifyChanged()});
   const recordAuxiliaryCall=(entry:import('./auxiliary/telemetry.js').AuxiliaryCallRecord)=>auxiliaryStats.record(entry);
-  const auth=new Auth(stateDir,options);
+  const auth=new Auth(stateDir,options,id=>linksRef?.webLoginGrant(id));
   const securityAudit=new SecurityAudit(stateDir);
   // This server's TLS identity (docs/TRANSPORT-SECURITY.md §2); apps pin its fingerprint from the pairing code.
   const serverTls=loadServerTlsIdentity(stateDir,hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet');
@@ -565,7 +566,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopDiagramUpdates=plugins.onChange(()=>diagrams.update(plugins.diagramSources()));
   const stopApprovalSweep=plugins.onChange(()=>{const ids=pluginApprovals.pluginIds();if(ids.length)void plugins.offPlugins(ids).then(off=>{for(const id of off)pluginApprovals.withdrawAll(id);}).catch(()=>undefined);});
   const appearance=new AppearanceService(plugins);
-  provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source),{
+  const releaseSources=provideModelSources(()=>plugins.modelSources(),source=>plugins.ensureContribution('model-source',source),source=>plugins.modelSourceRole(source),{
     declaration:source=>plugins.modelSourceDeclaration(source),
     owner:source=>plugins.modelSourceOwner(source),
     savedConfig:(backendId,id)=>settings.getNativeBackendProfileConfig(backendId,id),
@@ -692,7 +693,7 @@ export async function createApp(options: AppOptions = {}) {
   listening=()=>app.server.address();
   // VS2 H.264 IDR frames can exceed the old 256 KiB cap, so the WebSocket ceiling is video-sized.
   await app.register(websocket,{options:{maxPayload:VIRTUAL_SCREEN_BUDGET.wsMaxMessageBytes}});
-  const streams=new Set<import('node:http').ServerResponse>();
+  const streams:RouteDeps['streams']=new Set();
   // Exact matches on the matched route pattern, so a shaped or encoded path stays guarded.
   // WEBHOOK_ROUTE: the endpoint's signature or token is the credential (docs/WEBHOOKS.md).
   const PUBLIC_API=new Set(['/api/auth/status','/api/auth/login','/api/devices/pair','/api/devices/prove','/api/client-reports',LINK_TUNNEL_ROUTE,WEBHOOK_ROUTE]);
@@ -747,7 +748,7 @@ export async function createApp(options: AppOptions = {}) {
     }
   });
   // What a linked server changed here, for this server's record of it (reads and streams it opened are not kept).
-  const READ_ONLY_POSTS = new Set(['/api/projects/:id/file/ocr', '/api/sessions/:id/media/ocr', '/api/attachments/:id/ocr']);
+  const READ_ONLY_POSTS = new Set(['/api/projects/:id/file/ocr', '/api/sessions/:id/media/ocr', '/api/attachments/:id/ocr', LINKED_PUSH_ROUTE]);
   app.addHook('onResponse',async(request,reply)=>{
     const from=linkOfRequest(request.raw);
     if(!from||['GET','HEAD','OPTIONS'].includes(request.method)||READ_ONLY_POSTS.has(request.routeOptions.url??''))return;
@@ -772,7 +773,7 @@ export async function createApp(options: AppOptions = {}) {
   });
   const readNativeInput=createNativeInputReader(workspace);
   const nativeRuns=(id:string)=>[...new Map([...store.listRecentNativeRuns(id).reverse(),...store.listActiveRuns(id),...store.listReconcilableRuns(id)].map(run=>[run.id,run])).values()].sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
-  sessionFileSnapshots(stateDir).configure({
+  const releaseSnapshots=sessionFileSnapshots(stateDir).configure({
     putBlob: (id, bytes, mime) => store.journal.putSessionBlob(id, bytes, mime),
     maxSessionBytes: lite ? OUTPUT_BUDGET.liteSessionSnapshotTotalBytes : OUTPUT_BUDGET.sessionSnapshotTotalBytes,
   });
@@ -878,7 +879,7 @@ export async function createApp(options: AppOptions = {}) {
   registerUpdateRoutes(app,stateDir);
   registerServiceRoutes(app,deps);
   registerProjectRoutes(app,deps);
-  registerSessionRoutes(app,{...deps,chat:chatAdapter});
+  registerSessionRoutes(app,{...deps,chat:chatAdapter,timeline});
   registerChatRoutes(app,{...deps,chat:chatAdapter});
   registerExternalSessionRoutes(app,deps);
   registerMarkRoutes(app,deps);
@@ -928,12 +929,13 @@ export async function createApp(options: AppOptions = {}) {
     agents:async()=>(await nativeBackends.catalog.listBackends({installation:'cached',staleOk:true})).filter(entry=>entry.backendId!==chatAdapter.id),
     capabilities:(backendId,profileId)=>nativeBackends.catalog.capabilitiesFor(backendId,profileId),
     cancel:(sessionId,runId)=>{dispatch.cancel(sessionId,runId);},
+    interruptRun:(sessionId,runId)=>dispatch.interruptRun(sessionId,runId),
     label:backendId=>backendRegistry.get(backendId)?.label??backendId,
     log:(message,fields)=>app.log.warn(fields,message),
   });
   roomRef=room;
   app.addHook('onClose',async()=>room.close());
-  registerRoomRoutes(app,{store,room,streams});
+  registerRoomRoutes(app,{store,room,streams,auth});
   // One conversation's Agent messaging another that is already running (docs/SESSION-MESSAGES.md).
   sessionMessagesRef=new SessionMessageService({store,directory:()=>assistantRef,deliver:(sessionId,text,commandId)=>orchestration.deliver(sessionId,text,commandId),takesTools:async session=>Boolean((await nativeBackends.capabilities(session)).supportsRiffetTools)});
   const deletion=new SessionDeletion({store,stateDir,sessionCommands,sessionLock,dispatch,nativeBackends,terminal,ingest,liveIndex,timeline,turnSummaries,shares,orchestration,notices:{forget:ids=>{notices.forget(ids);for(const id of ids){questions.forget(id);remoteDelivery.cancelForSession(id);}}},workflows,agentCalls,room,conversationRules,riffetMcp,planFiles,
@@ -981,6 +983,7 @@ export async function createApp(options: AppOptions = {}) {
   registerCodeHostingRoutes(app,{codeHosting,getProject:id=>store.getProject(id)});
   // Links to other servers (docs/SERVER-LINKS.md). Dialing starts once the server can take forwarded connections.
   const links=new LinkService({stateDir,serverId,name:()=>hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet',version:SERVER_VERSION,protocol:PROTOCOL_INFO,httpServer:()=>app.server,log:message=>console.warn(message),
+    onWebLoginRevoked:id=>auth.revokeWebLogin(id),
     onSecurityEvent:event=>{
       const actor:SecurityActor={kind:'link',id:event.serverId,name:event.name};
       // A pinned certificate that does not match is retried with backoff; once a minute in the record is enough.
@@ -1005,7 +1008,8 @@ export async function createApp(options: AppOptions = {}) {
     if(event.kind==='device-paired'||event.kind==='link-added')void push.security({kind:event.kind,name:event.subject??'',...(event.subjectId?{except:event.subjectId}:{})}).catch(()=>undefined);
   });
   app.addHook('onClose',async()=>{stopSecurityPush();});
-  registerPushRoutes(app,{apns,push});
+  const linkedPush=new LinkedPush(links,push,()=>apns.configured());
+  registerPushRoutes(app,{apns,push,linked:linkedPush,auth});
   // The shim reads the server's address from its credential file; it moves on every start.
   app.addHook('onListen',async()=>{
     const address=app.server.address();
@@ -1023,7 +1027,7 @@ export async function createApp(options: AppOptions = {}) {
   registerDiagramAssets(app,diagrams,!lite);
   registerContentPreview(app);
   registerPluginViewFrame(app);
-  app.addHook('preClose',async()=>{for(const stream of streams)stream.end();});
+  app.addHook('preClose',async()=>{for(const stream of streams){if('terminate' in stream)stream.terminate();else stream.end();}});
   registerStatsRoutes(app,{store,auth,subscribe:listener=>stats.subscribe(listener),streams,
     profileLabel:(backendId,profileId)=>isNativeBackendId(backendId)?settings.getNativeBackendProfiles(backendId).profiles.find(profile=>profile.id===profileId)?.name:undefined,
     backendLabel:backendId=>isNativeBackendId(backendId)?backendRegistry.get(backendId)?.label:undefined});
@@ -1243,7 +1247,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['pressure-monitor',()=>stopPressureMonitor()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['pressure-monitor',()=>stopPressureMonitor()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['model-sources',releaseSources],['file-snapshots',releaseSnapshots],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

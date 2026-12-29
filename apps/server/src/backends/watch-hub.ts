@@ -139,6 +139,15 @@ export class WatchHub {
     if (current.archivedAt || (current.state === targetState && (targetState === 'failed' || !current.error))) return undefined;
     const updated = this.deps.store.updateSession(sessionId, this.deps.sessionStatePatch(current, targetState));
     this.deps.store.appendEvent(sessionId, 'session', { session: updated });
+    if (current.state !== targetState && (targetState === 'waiting' || current.state === 'waiting')) {
+      // Never log prompt contents, action labels, request payloads or terminal output.
+      console.info(`[attention] ${JSON.stringify({
+        session: sessionId, backend: backendIdOf(current), from: current.state, to: targetState,
+        phase: status.phase, reason: status.requiredAction?.reason, interaction: status.interaction?.kind,
+        transport: status.interaction?.transport, epoch: status.interaction?.epoch,
+        turn: status.activeTurn?.turnId,
+      })}`);
+    }
     this.follow(sessionId);
     return updated;
   }

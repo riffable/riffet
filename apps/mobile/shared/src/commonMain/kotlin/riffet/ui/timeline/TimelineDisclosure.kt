@@ -141,6 +141,8 @@ internal fun TimelineDisclosure(
     }
 }
 
+internal val NESTED_DETAIL_BOTTOM = 6.dp
+
 /**
  * A second-level body: the web's `ml-[7px] edge-l pl-4` — a hairline under the centre of the row's
  * 16dp icon, and the content a full 16dp to its right, so the rule never touches a code block's
@@ -156,6 +158,8 @@ internal fun NestedDetail(
     danger: Boolean = false,
     /** Between the body's blocks; a tool run's rows sit flush, as they do outside it. */
     spacing: Dp = TimelineRhythm.block,
+    first: Boolean = true,
+    last: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val rule = if (danger) TimelineTheme.colors.dangerSoft else TimelineTheme.colors.line
@@ -163,7 +167,7 @@ internal fun NestedDetail(
         verticalArrangement = Arrangement.spacedBy(spacing),
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 7.dp, top = 2.dp, bottom = 6.dp)
+            .padding(start = 7.dp, top = if (first) 2.dp else 0.dp, bottom = if (last) NESTED_DETAIL_BOTTOM else 0.dp)
             .drawBehind {
                 drawRect(
                     color = rule,
@@ -171,7 +175,7 @@ internal fun NestedDetail(
                     size = Size(width = 1.dp.toPx(), height = size.height),
                 )
             }
-            .padding(start = 16.dp, top = 2.dp),
+            .padding(start = 16.dp, top = if (first) 2.dp else 0.dp),
     ) {
         content()
     }

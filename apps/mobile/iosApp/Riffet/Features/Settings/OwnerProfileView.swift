@@ -5,6 +5,7 @@ import RiffetKit
 /// The owner's name and avatar, shared by every device paired with this server.
 struct OwnerProfileView: View {
     let workbench: Workbench
+    var avatarPluginID: String? = nil
     @Environment(\.palette) private var palette
     @State private var picked: PhotosPickerItem?
     @State private var pickingPhoto = false
@@ -40,7 +41,16 @@ struct OwnerProfileView: View {
             RiffetNotice.section(.error, error)
         }
         .navigationTitle(String(localized: "个人资料", bundle: .riffet)).navigationBarTitleDisplayMode(.inline)
-        .task { styles = await workbench.ownerAvatarStyles() }
+        .task {
+            let styles = await workbench.ownerAvatarStyles()
+            guard !Task.isCancelled else { return }
+            if let avatarPluginID {
+                self.styles = styles.filter { $0.pluginId == avatarPluginID }
+                if canRandomize { randomizing = true }
+            } else {
+                self.styles = styles
+            }
+        }
         .photosPicker(isPresented: $pickingPhoto, selection: $picked, matching: .images)
         .sheet(isPresented: $randomizing) {
             RandomAvatarSheet(workbench: workbench, styles: styles) { style, seed, ink, paper in
@@ -69,11 +79,13 @@ struct OwnerProfileView: View {
         }
     }
 
+    private var canRandomize: Bool { styles.contains { !name.isEmpty || !$0.needsName } }
+
     private var header: some View {
         VStack(spacing: 12) {
             Menu {
                 Button("从相册选择", systemImage: "photo") { pickingPhoto = true }
-                if !styles.isEmpty { Button("随机", systemImage: "dice") { randomizing = true } }
+                if canRandomize { Button("随机", systemImage: "dice") { randomizing = true } }
                 if workbench.owner?.avatar != nil {
                     Button("移除", systemImage: "trash", role: .destructive) { Task { await run { try await workbench.removeOwnerAvatar() } } }
                 }

@@ -394,8 +394,8 @@ export interface ChannelConnection {
   updatePanel(sent: SentRef, view: PanelView): Promise<void>;
   /** A short markdown notice (command results, errors, bind confirmations). */
   send(address: ChannelAddress, markdown: string, anchor?: ReplyAnchor): Promise<SentRef>;
-  /** Marks the user's message as received / done (Feishu: a reaction). Best effort. */
-  acknowledge(anchor: ReplyAnchor, state: 'received' | 'done' | 'failed'): Promise<void>;
+  /** Marks the user's message as received / queued / done / failed (Feishu: a reaction). Best effort. */
+  acknowledge(anchor: ReplyAnchor, state: 'received' | 'queued' | 'done' | 'failed'): Promise<void>;
   /**
    * Reads one message of `chatId` with its nested content expanded; fails with a `ChannelReadFailure`
    * (`absent` when it belongs to another chat). Optional, as is `readMessages`: a platform without
@@ -445,6 +445,11 @@ export interface ImChannelProvider {
      * (e.g. user-scoped or shared-chat proxies).
      */
     mirrorOtherClients?: boolean;
+    /**
+     * Whether `acknowledge(anchor, 'queued')` is understood distinctly from `'received'`.
+     * Absent or false keeps core calling `'received'` so older plugins never mistake `'queued'` for `'failed'`.
+     */
+    queuedAck?: boolean;
   };
   /** Describes manual fields, card options and platform hints for the settings UI. */
   meta?: ChannelProviderMeta;

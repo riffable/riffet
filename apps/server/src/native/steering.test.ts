@@ -379,6 +379,30 @@ describe('native steering through HTTP and durable dispatch', () => {
     expect(h.store.getRun(run.id)).toMatchObject({ state: 'running', native: { delivery: 'observed', nativeMessageId: 'steer:receipt' } });
   });
 
+  it('does not infer a turn end or release a steer from idle while the terminal cannot confirm its prompt', async () => {
+    const h = harness({ idleReconcileMs: 0 });
+    h.setMode('unknown');
+    const steer = (await h.submit()).json<Run>();
+    const queued = h.store.acceptNativeRun(h.session.id, 'blocked', input('next task'), config);
+    const driver = Object.assign(h.native, { dispatchHold: vi.fn<() => 'turn_running' | 'attention' | null>() });
+    for (const hold of ['turn_running', 'attention'] as const) {
+      driver.dispatchHold.mockReturnValue(hold);
+      h.setStatus({ phase: 'idle' });
+      h.dispatch.kick();
+      expect(h.store.getRun(h.owner.id).state).toBe('running');
+      expect(h.store.getRun(steer.id).native?.queueReleasedAt).toBeUndefined();
+      expect(h.dispatch.queue(h.session.id, h.native.status())).toMatchObject({
+        next: queued.id, held: { reason: 'unconfirmed', runId: steer.id },
+      });
+    }
+    h.finish();
+    expect(h.store.getRun(steer.id).native?.queueReleasedAt).toBeDefined();
+    expect(h.native.sendRun).not.toHaveBeenCalled();
+    driver.dispatchHold.mockReturnValue(null);
+    h.setStatus({ phase: 'idle' });
+    await vi.waitFor(() => expect(h.native.sendRun).toHaveBeenCalledTimes(1));
+  });
+
   it('holds the next message behind an unconfirmed steer only while its turn runs, even after the CLI goes offline', async () => {
     const h = harness(); h.setMode('unknown');
     const steer = (await h.submit()).json<Run>();

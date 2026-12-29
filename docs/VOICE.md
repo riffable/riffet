@@ -58,7 +58,7 @@ interface SpeechSegment { text: string; final: boolean }
 | 本机，只装 SenseVoice | 用语音活动检测（Silero VAD，0.6 MB，随引擎下载）切句，每句说完出现；`streaming` 为 false，但每句仍经 `onPartial` 送出 | 最后一句转写完成 |
 | 本机，两个都装 | Zipformer 逐字出现；每句说完由 SenseVoice 重写该句 | 最后一句重写完成 |
 
-两个都装时自动走两遍识别，不另设选项：装了哪个模型就决定了行为。
+两个都装时自动走两遍本机识别。可选的增强模型独立于这两个模型，见 §5.1。
 
 ## 4. 协议
 
@@ -79,7 +79,7 @@ interface SpeechSegment { text: string; final: boolean }
 
 ## 5. 本机识别插件
 
-插件页（[插件界面](design/system/plugins.md)）分两组，下载期间页面带 `refreshMs` 刷新进度：
+插件页（[插件界面](design/system/plugins.md)）中，模型和引擎各一组，下载期间页面带 `refreshMs` 刷新进度：
 
 - **引擎**：sherpa-onnx 运行时。状态、版本、占用空间；「安装」「删除」。
 - **模型**：Zipformer 约 190 MB、SenseVoice 约 228 MB，各一行；「下载」「删除」，下载中显示进度，可取消。
@@ -94,6 +94,16 @@ interface SpeechSegment { text: string; final: boolean }
   - 拉起：第一次听写时；同一时刻只有一个 worker，多次听写在其中并行。
   - 回收：空闲超过 `DICTATION_BUDGET` 的时长后退出；插件停用、删除引擎或模型、服务关闭时立即结束。
 - 下载源：模型来自 Hugging Face，运行时来自 npm registry。国内网络可能需要镜像，见 §9。
+
+### 5.1 增强识别与多服务器
+
+从 `riffet.speech-local` 1.1.0 起，入口的「模型」页可以另选一个增强模型，默认关闭。录音时仍由入口的 sherpa-onnx 提供预览。增强模型收到的是音频，只在结束时替换全文。任一分段失败、为空、超时或模型重启时，保留整段本机结果。取消会停止后续传输，之前发出的音频可能已被处理。
+
+- 入口可直接选同机扩展。跨机时，先在模型所在机器开启互联入站并在「共享增强模型」里允许入口，再到入口「查找模型」并确认录音去向。目标机需支持 `PluginQueryContext.linkedServerId`。删除互联再配对需要重新授权和选择。
+- 已安装的 SenseVoice 自动参与本机识别，也能供获准的入口调用。可选的 `riffet.speech-qwen` 在运行模型的机器上部署 Qwen3-ASR，目标机只提供增强时无需再下载 Zipformer 或 SenseVoice。
+- 扩展在清单中依赖 `riffet.speech-local`，通过 `host.services.get` 获取其 `enhancement` 服务并注册已部署的模型，在停用时注销。模型只实现预热和单段转写。入口用 Silero VAD 在停顿处分段，连续语音最长 28 秒一段。停用扩展只取消增强。
+- 听写属于入口服务（D 类），由入口保存选择。模型部署、删除和授权属于目标机器配置（B 类），只在该机器的插件页更改。入口只查直连对端上已部署的增强模型，不合并配置，不转发到第三台机器。
+- 复用互联上的插件查询。接收端按认证连接、互联建立时间和本机授权校验调用方，按来源与分段 ID 隔离暂存，模型重新注册后拒绝旧请求。重组中的音频只放内存，撤权、取消、插件退出或空闲超时时释放。客户端协议和草稿所有权不变。
 
 ## 6. 设置
 
@@ -142,13 +152,17 @@ interface SpeechSegment { text: string; final: boolean }
 
 ## 7.1 手机 App
 
-Android 与 iPhone 按 §7 的触屏交互做（语音模式、按住说话、轻点进录音栏），录音栏的布局与 Web 相同（手机宽度：16 根波形）。按住的浮层：Android 是不抢焦点的 `Popup`（`HoldToTalk.kt`），iPhone 是单独一层不接收触摸的 `UIWindow`（`RiffetVoiceHold.swift`），失败时才接收触摸，好点「重试」「放弃」。语音模式存在 `AppPreferences`（`ComposerVoiceMode`）。录音与界面之外的部分在 `:client` 里共用一份：`DictationController`（`apps/mobile/client/.../ui/composer/Dictation.kt`）管连接、状态、写入草稿、重试和 5 分钟上限，各端只实现 `DictationMicrophone`。
+Android 与 iPhone 沿用 §7 的按住说话和轻点免按住。语音模式由 `ComposerVoiceMode` 保存在本机。两端共用 `:client` 的 `DictationController` 管理连接、草稿、重试和 5 分钟上限，各端用 `DictationMicrophone` 录音。
+
+Android 按住时显示不抢焦点的 `Popup`（`HoldToTalk.kt`），气泡始终显示末尾最多 8 行。底部居中显示最近 28 帧音量，计时固定在右侧，出字时位置不变。免按住时，有临时文字就把波形从 16 根缩到 8 根。iPhone 用单独的 `UIWindow`（`RiffetVoiceHold.swift`），失败时才接收触摸。
+
+Android 识别失败时撤掉浮层，长按和轻点都在输入框内显示错误。关闭或系统返回保留最后的预览，放弃恢复原稿。插件在 `ready` 后停用时可以重试，重发期间保留原预览，收到最终结果再替换。
 
 - **入口**：设置里选了识别方式才出现语音模式开关（读 `AppSettings.voiceInput`）。手机上不能改语音设置，要在 Web 里设。
 - **录音**：Android 用 `AudioRecord`（`VOICE_RECOGNITION` 音源，直接 16 kHz）；iPhone 用 `AVAudioEngine` 加 `AVAudioConverter` 转成 16 kHz。音量都取每帧 RMS，和 Web 同一刻度。
-- **权限**：第一次录音时由系统询问；拒绝后录音栏写明要在系统设置里允许。App 录音不要求 HTTPS。
+- **权限**：首次录音由系统询问。Android 授权后再按一次开始录音。收到首帧音频才建立听写连接。拒绝后录音栏提示在系统设置里允许麦克风。App 录音不要求 HTTPS。
 - **中断**：App 进入后台、来电或别的 App 占用麦克风时，按「完成」收尾（`DictationSink.interrupted`）。
-- 硬件键盘：Enter 完成、Esc 取消，与 Web 相同。
+- 硬件键盘：录音中 Enter 完成、Esc 取消。Android 失败后 Esc 保留文字并关闭提示。
 
 ## 8. 预算
 

@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.WorkItemSummary
+import riffet.ui.page.PaneRow
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.TaskStatusIcon
@@ -24,10 +25,8 @@ import riffet.ui.design.WorkItemStatuses
 import riffet.ui.design.taskStatusLabel
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
-import riffet.ui.pickers.LocalPickerHost
 import riffet.ui.pickers.OptionRow
 import riffet.ui.pickers.PickerPage
-import riffet.ui.pickers.PickerSheetFrame
 import riffet.ui.pickers.SheetActionRow
 import riffet.ui.pickers.sheetRowsFilled
 import riffet.ui.theme.LocalRiffetColors
@@ -35,6 +34,7 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_task_status
 import riffet_mobile.shared.generated.resources.timeline_task_number
+import riffet_mobile.shared.generated.resources.submission_title
 
 /** One sheet row showing the task's current status and opening the status picker. */
 @Composable
@@ -71,6 +71,7 @@ internal fun TaskStatusPickerPage(
     task: WorkItemSummary,
     onSelect: (String) -> Unit,
     onBack: (() -> Unit)? = null,
+    onDelivery: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val surfaces = LocalRiffetSurfaces.current
@@ -97,26 +98,8 @@ internal fun TaskStatusPickerPage(
                     onClick = { onSelect(status) },
                 )
             }
+            if (onDelivery != null) PaneRow(title = stringResource(Res.string.submission_title), chevron = true, onClick = onDelivery)
             Spacer(Modifier.height(metrics.controlInset / 2))
         }
-    }
-}
-
-/** Standalone bottom sheet for changing a conversation's linked task status. */
-@Composable
-internal fun TaskStatusSheet(
-    task: WorkItemSummary,
-    onSelect: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    PickerSheetFrame(onDismiss = onDismiss) {
-        val host = LocalPickerHost.current
-        TaskStatusPickerPage(
-            task = task,
-            onSelect = { status ->
-                onSelect(status)
-                host?.dismiss?.invoke()
-            },
-        )
     }
 }

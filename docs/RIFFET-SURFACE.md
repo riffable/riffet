@@ -24,8 +24,8 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
 
 ```text
   [Agent 驱动 & 仓外插件]       [agent-host (rank 2)]       [riffet-mcp/terminal-tools]    [cli-compat TCK]
-   声明 Profile / Widgets       加盐 ID / Revision 复核      同项目权限 / 密码移交           失败自动留证与
-   DraftCodec / NavGraph        与防重放回执（中性契约）      通用语义快照 / terminal_act     离线确定性回放
+   声明 Profile / Widgets       加盐 ID / Revision 复核      同项目权限 / 密码移交           受控操作前及失败时读屏
+   DraftCodec / NavGraph        与防重放回执（中性契约）      通用语义快照 / terminal_act     脱敏后回放读屏
               │                          │                              │                         │
               └──────────────────────────┴──────────────┬───────────────┴─────────────────────────┘
                                                         ▼
@@ -84,7 +84,10 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
 - **彻底清退 `tmux` 与有损纯文本录制**：
   - `scripts/record-claude-frame-io.ts` 在 `frame.grid.styleAvailable` 时改用 `serializeGridRowsWithSgr(frame.grid)` 无损保留 SGR 样式与原生帧元数据；
   - `scripts/record-cursor-frames.ts` 彻底移除 `tmux` 调用（0 处残留），改为直连 `riffet-mux` Unix socket `surface_frame` RPC 或通过 `--trace <file.cast>` 经 `riffet-mux replay --at-actions` 生成脱敏夹具。
-- **`cli-compat` 失败留证与离线复现**：新增 [surface-trace-capture.ts](../scripts/cli-compat/surface-trace-capture.ts) 并从 [drift.ts](../scripts/cli-compat/drift.ts) 导出 `exportSurfaceFailureTrace`，输出 `0700`/`0600` 权限、受字节预算约束、零明文凭据的 `.cast + 'd'` Trace，并通过 `replayTraceWithMux` 直连 `riffet-mux replay` 100% 逐格逐决策离线复现。
+- 隔离模拟测试启用 `--export-drift` 时，Claude、Cursor、Antigravity 和 Grok 在同一次 `withInteraction` 中复用粘贴或按键前最近的读屏。只记录操作类型，跳过按键和粘贴参数。真实账号和密码态跳过采集。
+- 每个场景在内存中最多保留 `TERMINAL_BUDGET.surfaceCachedFrames` 次操作前的画面。粘贴批次首次失败时在归档前取对应终端末帧。其他场景仅在会话唯一时取末帧。只导出失败终端，`trace.actions` 为保留的操作数，零表示仅有末帧。
+- [drift.ts](../scripts/cli-compat/drift.ts) 写入有字节上限的脱敏 `.cast`，用 `riffet-mux replay --trace <文件> --at-actions` 逐帧核对。缺帧、写入前版本不符、截断或读屏差异都无法判定匹配。匹配只说明这些画面的读屏结果一致，场景仍记失败。
+- `replaySurfaceTrace` 只比较显式的读屏断言。缺少目标帧、没有断言或只有动作与结果标签时，`allMatched` 为假。动作与结果标签仅供排查，回放不执行操作。
 
 ### 2.5 S4 · `riffet-mcp` 通用终端语义快照与受守卫交互
 - `apps/server/src/riffet-mcp/terminal-tools.ts` 在 `terminal_read` 新增 `mode: 'surface'`，直接返回 `extractSurfaceScene` + `formatSurfaceSceneForAgent` 脱敏语义快照（`passwordInput` 时故障关闭并返回 `handoffRequired: true`）。
@@ -115,5 +118,5 @@ Riffet 的每块基础设施都独占一类事实的唯一权威并向全栈多�
 | **S1 · 接缝与直消费** | `TerminalWriteReceipt` 全链路贯通、`overscanBelowRows` 保留、Grok/Cursor options 透传修复、四大驱动推送帧直消费与 `watchRowsFromBottom` 节流 | 已完成 |
 | **S2a · v2 引擎内核** | `GenericSurfaceScene` IR、Widget Locators、`serializeGridRowsWithSgr`、`SurfaceActuator`、`runInterruptTransaction`、泛型 `stageAndSubmitComposer<TState>`（含 `stageRetries` 与锁外 `confirmSubmittedComposer`）、`navigateSurface` 回执守卫 | 已完成 |
 | **S2b · 全栈收口** | Claude / Cursor / Antigravity / Grok 四大驱动与 `agent-host/interactions.ts` + `terminal-dialogs.ts` 全面接入写回执守卫、事件唤醒与 `overscanAboveRows` | 已完成 |
-| **S3 · 统一 Trace 闭环** | `.cast` 对齐 `'m'` + 新增 `'d'` 决策轨、`record-cursor-frames.ts` 彻底去 `tmux`、`record-claude-frame-io.ts` 无损 SGR、`cli-compat` 失败留证与 `riffet-mux replay` 确定性回归 | 已完成 |
+| **S3 · 统一 Trace 闭环** | `.cast` 对齐 `'m'` + 新增 `'d'` 决策轨、`record-cursor-frames.ts` 彻底去 `tmux`、`record-claude-frame-io.ts` 无损 SGR、模拟模型失败场景留存可核对的画面及读屏断言 | 已完成 |
 | **S4 · 通用终端 MCP** | `terminal_read({ mode: 'surface' })` 脱敏语义快照 + 受守卫的 `terminal_act` 交互式 TUI 动作原语 | 已完成 |

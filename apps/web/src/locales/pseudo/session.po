@@ -26,8 +26,10 @@ msgid "{0} 个提交"
 msgstr ""
 
 #. placeholder {0}: diff.files.length
+#. placeholder {0}: stats.changedFileCount
 #. placeholder {0}: stats.files
 #: src/app/session/Attempts.tsx
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/TimelineTools.tsx
 msgid "{0} 个文件"
 msgstr ""
@@ -61,6 +63,11 @@ msgstr ""
 #. placeholder {0}: formatTime(expiresAt)
 #: src/app/session/NativeInteractionCard.tsx
 msgid "{0} 自动拒绝"
+msgstr ""
+
+#. placeholder {0}: stats.turnCount
+#: src/app/session/RoomParticipants.tsx
+msgid "{0} 轮"
 msgstr ""
 
 #. placeholder {0}: label(source)
@@ -717,12 +724,15 @@ msgstr ""
 #: src/app/session/agentCalls.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/ComposerControls.tsx
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "停止"
 msgstr ""
 
 #: src/app/session/Activities.tsx
 #: src/app/session/EmbeddedConversation.tsx
+#: src/app/session/RoomParticipants.tsx
+#: src/app/session/RoomTurnView.tsx
 msgid "停止中"
 msgstr ""
 
@@ -968,12 +978,13 @@ msgstr ""
 msgid "原消息不可用，无法重试"
 msgstr ""
 
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "去审批"
 msgstr ""
 
 #: src/app/session/ComposerCollaborationMenu.tsx
-#: src/app/session/RoomTurnView.tsx
+#: src/app/session/RoomParticipants.tsx
 msgid "参与者"
 msgstr ""
 
@@ -1180,12 +1191,8 @@ msgid "回到底部"
 msgstr ""
 
 #: src/app/session/ComposerPickers.tsx
+#: src/app/session/RoomParticipants.tsx
 msgid "回复"
-msgstr ""
-
-#. placeholder {0}: participant.label
-#: src/app/session/RoomTurnView.tsx
-msgid "回复 @{0}"
 msgstr ""
 
 #: src/app/session/RoomTurnView.tsx
@@ -1551,6 +1558,7 @@ msgid "已保存"
 msgstr ""
 
 #: src/app/session/agentCalls.tsx
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/Timeline.tsx
 #: src/app/session/TurnProcess.tsx
 msgid "已停止"
@@ -1794,6 +1802,7 @@ msgid "当前主线"
 msgstr ""
 
 #: src/app/session/ComposerCollaborationMenu.tsx
+#: src/app/session/RoomParticipants.tsx
 msgid "当前会话"
 msgstr ""
 
@@ -1827,7 +1836,7 @@ msgstr ""
 msgid "待处理"
 msgstr ""
 
-#: src/app/session/RoomTurnView.tsx
+#: src/app/session/RoomParticipants.tsx
 msgid "待确认"
 msgstr ""
 
@@ -1879,6 +1888,7 @@ msgstr ""
 
 #: src/app/session/agentCalls.tsx
 #: src/app/session/EmbeddedConversation.tsx
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "打开会话"
 msgstr ""
@@ -2426,6 +2436,7 @@ msgstr ""
 
 #: src/app/session/Activities.tsx
 #: src/app/session/Attempts.tsx
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/RoomTurnView.tsx
 msgid "未完成"
 msgstr ""
@@ -2762,6 +2773,7 @@ msgid "添加到协作"
 msgstr ""
 
 #: src/app/session/ComposerCollaborationMenu.tsx
+#: src/app/session/RoomParticipants.tsx
 msgid "添加参与者"
 msgstr ""
 
@@ -3403,6 +3415,7 @@ msgstr ""
 #: src/app/session/agentCalls.tsx
 #: src/app/session/Attempts.tsx
 #: src/app/session/MemberBackgroundRuns.tsx
+#: src/app/session/RoomParticipants.tsx
 #: src/app/session/SubagentSession.tsx
 msgid "运行中"
 msgstr ""

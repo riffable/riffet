@@ -167,13 +167,18 @@ describe('Claude configure against a CLI this process did not launch', () => {
   describe('with a menu drawn on its screen', () => {
     const rule = '─'.repeat(100);
     const menu = [rule, ' ☐ Check', '', 'Shall I verify the long session from the logs?', '', '❯ 1. Yes, verify', '     Read the logs now.', '  2. Later', '     Ask again afterwards.', '  3. Type something.', rule, '  4. Chat about this', '', 'Enter to select · ↑/↓ to navigate · Esc to cancel'].join('\n');
-    const call = (input: Record<string, unknown>) => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'ask-1', name: 'AskUserQuestion', input }], stop_reason: 'tool_use' } });
+    const call = (input: Record<string, unknown>, id = 'ask-1') => ({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'AskUserQuestion', input }], stop_reason: 'tool_use' } });
     const asked = { questions: [{ header: 'Check', question: 'Shall I verify the long session from the logs?', options: [{ label: 'Yes, verify' }, { label: 'Later' }] }] };
+
+    const wizard = { questions: [
+      { header: 'Colors', question: 'Which colors should we include?', multiSelect: true, options: [{ label: 'Red' }, { label: 'Blue' }] },
+      { header: 'Size', question: 'Which size?', options: [{ label: 'Small' }, { label: 'Large' }] },
+    ] };
 
     it('holds a reattached multi-question terminal at attention until its composer returns', async () => {
       const screen = await readFile(new URL('./fixtures/screens/2.1.332/question-multi.txt', import.meta.url), 'utf8');
       const h = await makeHarness({ screen });
-      await appendRows(h, humanRow('p-open'), call(asked));
+      await appendRows(h, humanRow('p-open'), call(wizard));
       await h.attachColdRuntime('attention');
       expect(h.adapter.interaction(h.host, h.getSession())).toBeUndefined();
       const terminalId = h.savedTerminalId;
@@ -184,6 +189,42 @@ describe('Claude configure against a CLI this process did not launch', () => {
       h.terminals.screens.set(terminalId, IDLE_SCREEN);
       await runtime.refreshTerminalStatus(true);
       expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
+      expect(h.control.keys).toEqual([]);
+    });
+
+    it('retires a multi-question wait once its tool returns even while the terminal is redrawing', async () => {
+      const screen = await readFile(new URL('./fixtures/screens/2.1.332/question-multi.txt', import.meta.url), 'utf8');
+      const h = await makeHarness({ screen });
+      await appendRows(h, humanRow('p-open'), call(wizard));
+      await h.attachColdRuntime('attention');
+      const runtime = (h.adapter as unknown as {
+        runtimes: Map<string, { refreshTerminalStatus(force: boolean): Promise<void>; refreshTranscript(): Promise<void> }>;
+      }).runtimes.get(h.getSession().id)!;
+      const status = () => h.adapter.status(h.host, h.getSession());
+      const result = (id: string) => ({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'answered' }] } });
+      expect(status().requiredAction?.reason).toBe('terminal');
+
+      h.terminals.screens.set(h.savedTerminalId, 'Redrawing');
+      await runtime.refreshTerminalStatus(true);
+      expect(status().phase).toBe('attention');
+      await appendRows(h, result('ask-1'));
+      await runtime.refreshTranscript();
+      expect(status().phase).toBe('busy');
+      expect(status().requiredAction).toBeUndefined();
+
+      h.terminals.screens.set(h.savedTerminalId, screen);
+      await runtime.refreshTerminalStatus(true);
+      expect(status().phase).toBe('busy');
+      expect(status().requiredAction).toBeUndefined();
+
+      // A fresh call can draw the very same questions.
+      await appendRows(h, call(wizard, 'ask-2'));
+      await runtime.refreshTranscript();
+      await runtime.refreshTerminalStatus(true);
+      expect(status()).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal' } });
+      await appendRows(h, result('ask-2'), durationRow());
+      await runtime.refreshTranscript();
+      expect(status().phase).toBe('idle');
       expect(h.control.keys).toEqual([]);
     });
 
@@ -206,8 +247,10 @@ describe('Claude configure against a CLI this process did not launch', () => {
       await appendRows(h, humanRow('p-open'), call(asked));
       await h.attachColdRuntime('attention');
       expect(h.adapter.status(h.host, h.getSession()).interaction).toMatchObject({ kind: 'question', title: 'Check', options: [{ label: 'Yes, verify' }, { label: 'Later' }] });
+      h.terminals.screens.set(h.savedTerminalId, 'Redrawing');
       await appendRows(h, { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'ask-1', content: 'answered' }] } });
       await waitFor(() => (h.adapter.status(h.host, h.getSession()).interaction === undefined ? true : undefined));
+      expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
     });
   });
 

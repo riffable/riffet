@@ -6,7 +6,7 @@ import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
 import { AppError, isNativeOperationDeferred, errorRefOf, runFailure } from '../errors.js';
 import { safeDiagnostic } from '../../../../packages/plugin-api/src/kit/error-diagnostics.js';
-import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, runtimeAdmissionHold, steerTurnEnded, type Admission } from './lane.js';
+import { admission, heldByProvider, holdsUnconfirmed, nextLook, queueOf, runtimeAdmissionHold, steerTurnEnded, turnEndEvidence, type Admission } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import { ExecutionAdapter, type TurnDeliveryResult } from './execution-adapter.js';
 import type { CallCapacity } from './call-capacity.js';
@@ -384,7 +384,7 @@ export class SessionActor {
       this.watchDeliveries(runs, watchedAt);
       const afterWatch = this.store.listActiveRuns(this.sessionId);
       if (!this.stopping() && afterWatch.some(run => lifecycleOf(run)?.role === 'steer' && lifecycleOf(run)!.ingress.kind === 'unconfirmed_blocking')) {
-        releaseEndedSteers(this.store, afterWatch, this.readStatus(this.sessionId));
+        releaseEndedSteers(this.store, afterWatch, this.recoveryStatus());
       }
     } finally {
       this.finish(startedIdle, 'wake', watchedAt);
@@ -446,9 +446,10 @@ export class SessionActor {
 
   private maybeReleaseFencedSteer(runs: readonly Run[]): void {
     if (!this.native.canReleaseInput || this.releaseCheck || this.worker || this.steerTasks.size || this.stopping()
-      || this.interruptionTask || this.recoveryActive || !idleForRecovery(this.readStatus(this.sessionId))) return;
+      || this.interruptionTask || this.recoveryActive) return;
     const run = runs.find(awaitingFencedSteer);
     if (!run) { this.fencedSteerProbe = undefined; return; }
+    if (!idleForRecovery(this.recoveryStatus())) return;
     const version = this.steerEvidenceVersion;
     if (this.fencedSteerProbe?.runId === run.id && this.fencedSteerProbe.version === version) return;
     this.fencedSteerProbe = { runId: run.id, version };
@@ -468,7 +469,7 @@ export class SessionActor {
     try { session = this.store.getSession(this.sessionId); } catch { return; }
     if (session.archivedAt || session.terminalHold || !session.nativeSessionId
       || this.host.workspaceReserved(session) || this.native.pending?.(session.backendId ?? '')) return;
-    const status = this.readStatus(this.sessionId);
+    const status = this.recoveryStatus();
     if (!eligibleForLaterTurnRelease(status)) return;
     const latestQueued = runs.findLast(run => queuedMessage(run, 'native/session-actor.laterTurn.latestQueued'));
     const terminal = session.terminalId ? this.store.findTerminal(session.terminalId) : undefined;
@@ -638,10 +639,15 @@ export class SessionActor {
     try { return this.native.status(sessionId); } catch { return undefined; }
   }
 
+  /** A held idle screen cannot spend a recovery retry or signal a return to the prompt. */
+  private recoveryStatus(status = this.readStatus(this.sessionId)): NativeStatus | undefined {
+    return status?.phase === 'idle' ? turnEndEvidence(status, this.native.dispatchHold?.(this.store.getSession(this.sessionId))) : status;
+  }
+
   private sendOrphanedSteers(sessionId: string, runs: readonly Run[]): boolean {
     const orphaned = runs.filter(run => lifecycleOf(run)?.role === 'steer' && ['queued', 'preparing'].includes(lifecycleOf(run)!.ingress.kind) && !this.steerTasks.has(run.id));
     if (!orphaned.length) return false;
-    const status = this.readStatus(sessionId);
+    const status = this.recoveryStatus(this.readStatus(sessionId));
     let moved = false;
     for (const run of orphaned) if (steerTurnEnded(run, status, item => this.store.isSteerTargetTurnEnded(item))) moved = this.requeueSteer(run.id) || moved;
     return moved;
@@ -886,7 +892,7 @@ export class SessionActor {
       }
     } else if (message.type === 'status') {
       if (pendingStopWrite(this.store, sessionId)) return;
-      const idle = idleForRecovery(message.status);
+      const idle = idleForRecovery(this.recoveryStatus(message.status));
       if (message.recheckDelivery || (idle && !this.lastStatusIdle)) this.lastReleaseProbe = undefined;
       this.lastStatusIdle = idle;
       // A startup can first look busy and then reveal a setup prompt. Time spent waiting for

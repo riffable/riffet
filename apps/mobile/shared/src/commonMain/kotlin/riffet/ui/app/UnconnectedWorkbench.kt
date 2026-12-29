@@ -103,7 +103,7 @@ internal fun UnconnectedWorkbench(
                         navigation.drawerOpen = false
                         navigation.downloadsOpen = true
                     },
-                    onStats = {},
+                    onUsage = {},
                     onTerminalSessions = {},
                     onPlugins = {},
                     operationScope = scope,

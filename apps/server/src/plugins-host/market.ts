@@ -11,6 +11,7 @@ import { AppError } from '../errors.js';
 import { grantExecutables, grantModelSources } from './declarations.js';
 import { serverIncompatibility } from './compat.js';
 import { MAX_ARCHIVE_BYTES } from './archive.js';
+import { fetchMarket } from './market-http.js';
 import { isLoopbackOrUnspecified } from './addresses.js';
 
 // A plugin index (the public one is site/plugins, built by scripts/build-site.ts; anyone can build one
@@ -104,7 +105,7 @@ async function fetchBytes(url: URL, limit: number, timeout: number, signal?: Abo
   let response: Response;
   for (let hops = 0; ; hops++) {
     guard?.(target);
-    response = await fetch(target, { signal: requestSignal, redirect: 'manual' })
+    response = await fetchMarket(target, requestSignal)
       .catch((error: unknown) => { throw failed(`could not reach ${target.host || target.pathname}: ${error instanceof Error ? error.message : String(error)}`); });
     const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get('location') : null;
     if (!location) break;

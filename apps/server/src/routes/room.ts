@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify';
 import type { ServerResponse } from 'node:http';
+import type { RouteDeps } from './deps.js';
 import type { RoomSendRequest, RoomStreamEvent } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
 import { agentMentionInputs } from '../native/agent-mentions.js';
 import { requireSessionVisibleToClient } from '../native/client-features.js';
+import type { Auth } from '../auth.js';
 import type { RoomService } from '../room/service.js';
 import type { Store } from '../store.js';
 
@@ -16,7 +18,7 @@ function writeSse(res: ServerResponse, event: RoomStreamEvent): void {
 
 export function registerRoomRoutes(
   app: FastifyInstance,
-  deps: { store: Store; room: RoomService; streams: Set<ServerResponse> },
+  deps: { auth: Auth; store: Store; room: RoomService; streams: RouteDeps['streams'] },
 ): void {
   app.get<{ Params: { id: string } }>('/api/sessions/:id/room', async request => {
     const session = deps.store.getSession(request.params.id);
@@ -52,12 +54,14 @@ export function registerRoomRoutes(
   app.post<{ Params: { id: string; turnId: string } }>('/api/sessions/:id/room/turns/:turnId/cancel', async request => {
     const session = deps.store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers, session, id => deps.store.getProject(id));
-    return { turn: deps.room.cancelTurn(session.id, request.params.turnId) };
+    return { turn: await deps.room.cancelTurn(session.id, request.params.turnId) };
   });
 
   app.get<{ Params: { id: string } }>('/api/sessions/:id/room/stream', async (request, reply) => {
     const session = deps.store.getSession(request.params.id);
     requireSessionVisibleToClient(request.headers, session, id => deps.store.getProject(id));
+    const unwatch = deps.auth.onRevoke(request, () => reply.raw.destroy());
+    reply.raw.once('close', unwatch);
     reply.hijack();
     const res = reply.raw;
     res.writeHead(200, {

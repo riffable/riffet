@@ -339,8 +339,18 @@ describe('terminal dialogs in the backend service', () => {
     expect(observer.current(currentSession)).toBeUndefined();
     expect(changes).toBe(2);
 
+    // Reattaching can reset frame numbers. Old pushes must neither restore a resolved question
+    // nor remove a genuine prompt in the new terminal epoch.
+    const push = (epoch: number, frameId: number, text: string, paneDead = false) =>
+      pushFrame!({ ...surfaceFrameFromString(text, { terminalId: terminalInfo.id, epoch, frameId, styleAvailable: false }), paneDead });
+    push(2, 1, '❯ ');
+    push(1, 9, TRUST_SCREEN);
+    expect(observer.merge(currentSession, { phase: 'idle' })).toEqual({ phase: 'idle' });
+    push(2, 2, TRUST_SCREEN);
+    push(1, 10, '', true);
+    expect(observer.current(currentSession)?.epoch).toBe(2);
+
     // A cached dialog must never hijack an offline session back into attention after terminal exit.
-    pushFrame!(surfaceFrameFromString(TRUST_SCREEN, { terminalId: terminalInfo.id, epoch: terminalInfo.epoch, frameId: 4, styleAvailable: false }));
     expect(observer.current(currentSession)?.title).toBe('Accessing workspace:');
     expect(observer.merge(currentSession, { phase: 'offline' })).toEqual({ phase: 'offline' });
     observer.releaseAll();

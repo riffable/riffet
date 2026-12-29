@@ -9,8 +9,7 @@ import type {
   AssistantFile, AssistantPack, AssistantRunSummary, AssistantRunUsage, AssistantInstructions, AssistantMemory, MemberMemoryChangeDetail, MemberMemoryEdit, MemberMemoryStatus, InboxNoticeList, SessionQuestion, SessionQuestionList,
   NorthStarReport, PluginApprovalDecision, PluginApprovalList, PluginApprovalResult, RiffetNotice, WorkItem, WorkItemAnswer, WorkItemBrief,
   WorkItemCreate, WorkItemEvent, WorkItemList, WorkItemPatch, WorkItemRework, WorkItemStartResult, WorkItemSummary, SessionWorkItemRequest,
-  CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, LinkAuditEntry, LinkInfo, LinkInviteRequest,
-  LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkUpdateRequest, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
+  CommandObservation, ActionStep, BuildInfo, DeviceInfo, PushKeyInput, PushKeyStatus, ServerInfo, SecurityEventsResponse, SecretRef, SecretRevealResponse,
   CouncilContinueRequest, CouncilCreateRequest, CouncilDiscussion, CouncilExportRequest, CouncilExportResult, CouncilPatchRequest,
   CouncilPrompts, CouncilSpeechRows, CouncilSummary, CouncilSupplementRequest, ChannelAccountInfo, ChannelAccountInput, ChannelBindCandidateDecision, ChannelBindCode,
   ChannelAccessDecision, ChannelChat, ChannelChatInput, ChannelHealth, ChannelRegistration, ChannelRegistrationInput, ChannelRegistrationState, ChannelsState, UpdateCheck,
@@ -42,10 +41,11 @@ import { registerBounded } from './cache-registry';
 import { API, IMAGE_DISPLAY_EDGE_PX, IMAGE_OCR_BUDGET, CLIENT_FEATURES_HEADER, PLUGIN_CAPABILITIES_HEADER, PLUGIN_CHANNEL_ROUTE, PLUGIN_CLIENT_CAPABILITIES, pageCapabilitiesOf, pluginCapabilitiesValue, type PluginClientName, PLUGIN_PAGE_EXTRA_KINDS, PLUGIN_PAGE_KINDS_PARAM, PLUGIN_PAGE_PATH_PARAM, TERMINAL_NO_REPLIES_PROTOCOL } from '@contracts';
 import { HttpError } from './errors';
 import { newId } from './utils';
-import { currentServer, linkedReferenceSupport, locate, serverOfObject, serverPath, withServer } from './server-routing';
-import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, setCsrfToken, timeout, withClientFeatures } from './api/transport';
+import { currentServer, linkedReferenceSupport, linkedSupports, locate, serverOfObject, serverPath, withServer } from './server-routing';
+import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList, requestResponse, routedServerId, setCsrfToken, timeout, withClientFeatures } from './api/transport';
 import { changesApi } from './api/changes';
 import { codeHostingApi } from './api/code-hosting';
+import { linksApi } from './api/links';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { createNativeSendApi, isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry } from './api/native-outbox';
@@ -235,7 +235,7 @@ export interface PickDirectoryResult { supported: boolean; cancelled: boolean; p
 export interface NativeSessionCreateResult { session: Session; run: Run; project?: ProjectRecord; }
 export interface ForkSessionResult { session: Session; run?: Run; project?: ProjectRecord; }
 
-let sessionReferencesSupported: boolean | undefined;
+let entryFeatures: readonly string[] | undefined;
 
 /** Replays the persisted action exactly, including after a reload or a lost HTTP response. */
 export function submitNativeSendRequest(entry: NativeSendOutboxEntry, workbenchConnectionId?: string, streamedStop = false): Promise<Run> {
@@ -271,7 +271,7 @@ export type AutomationInput = {
 } & Pick<NativeMessageInput, 'attachments' | 'context' | 'references'>;
 
 export interface AuthStatus { authenticated: boolean; tokenRequired: boolean; csrfToken?: string; }
-export type AuthLogin = { code: string; name?: string } | { token: string };
+export type AuthLogin = { code: string; name?: string } | { token: string } | { webLogin: string };
 
 const OCR_NEGATIVE_TTL_MS = 60_000;
 const ocrServers = boundedCache<string, { promise: Promise<ImageOcrCapabilities>; expiresAt?: number }>({ limit: IMAGE_OCR_BUDGET.cacheEntries });
@@ -336,7 +336,7 @@ export const api = {
   },
   /** A one-use code for pairing another device with this server; `qr` is server-made SVG and `localOnly` means no other device can reach it. */
   pairingCode: () => request<{ code: string; expiresAt: number; qr: string; baseUrl: string; localOnly: boolean }>('/api/pairing/code', json('POST', {})),
-  logout: () => { sessionReferencesSupported = undefined; return request<void>('/api/auth/logout', json('POST')); },
+  logout: () => { entryFeatures = undefined; return request<void>('/api/auth/logout', json('POST')); },
   bootstrap: async () => {
     const linked = currentServer();
     // Longer than a poll: it carries every list in full.
@@ -344,7 +344,7 @@ export const api = {
     // A linked server's answer carries no sign-in of this browser's, and its features are its own.
     if (linked) return data;
     setCsrfToken(data.csrfToken);
-    sessionReferencesSupported = data.protocol?.features.includes('session-references-v1') ?? false;
+    entryFeatures = data.protocol?.features ?? [];
     return data;
   },
   projects: () => request<ProjectRecord[]>('/api/projects', { signal: timeout() }),
@@ -366,7 +366,7 @@ export const api = {
   createSession: (body: { clientSessionId?: string; agentMemberId?: string | null; toolGroups?: string[]; extensionsOff?: string[]; projectId: string; kind: 'native'; backendId?: NativeBackendId; backendProfileId?: string; nativeSessionId?: string; title?: string; model?: string; mode?: string; approval?: string; resumePicker?: boolean }) => request<Session>(serverPath('/api/sessions', currentServer() ?? serverOfObject(body.projectId)), json('POST', body)),
   sessionDeletion: (id: string) => request<SessionDeletionPreview>(`/api/sessions/${encodeURIComponent(id)}/deletion`),
   deleteSession: (id: string, sessionIds: string[]) => request<SessionDeletionReceipt>(`/api/sessions/${encodeURIComponent(id)}`, json('DELETE', { sessionIds })),
-  updateSession: (id: string, body: { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
+  updateSession: (id: string, body: { readingTurn?: string; title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: ToolGroupId[]; extensionsOff?: string[] }) => request<Session>(`/api/sessions/${encodeURIComponent(id)}`, json('PATCH', body)),
   /** The conversation was on screen up to `activityAt`; the server keeps the latest such time for every device. */
   markSessionSeen: (id: string, activityAt: string) => request<Session>(`/api/sessions/${encodeURIComponent(id)}/seen`, json('POST', { activityAt })),
   markAllSessionsSeen: () => request<{ sessionIds: string[] }>('/api/sessions/seen', json('POST', { all: true })),
@@ -385,9 +385,9 @@ export const api = {
   /** Takes the conversation back from a terminal; `force` first stops the CLI still running there. */
   releaseTerminalHold: async (sessionId: string, force = false, releaseToken?: string) => (await request<{ session: Session }>(`/api/sessions/${encodeURIComponent(sessionId)}/terminal-hold${queryString({ force: force ? '1' : undefined, releaseToken })}`, json('DELETE'))).session,
   sessions: () => request<Session[]>('/api/sessions'),
-  sessionsIfChanged: (etag?: string) => requestList<Session[]>('/api/sessions', etag, timeout()),
+  sessionsIfChanged: (etag?: string, signal?: AbortSignal) => requestList<Session[]>('/api/sessions', etag, timeout(undefined, signal)),
   /** Only the sessions changed after [since] (docs/LIST-SYNC.md); [etag] still turns an unchanged list into a 304. */
-  sessionsSince: (since: number, etag?: string) => requestList<SessionListDelta>(`/api/sessions?since=${since}`, etag, timeout()),
+  sessionsSince: (since: number, etag?: string, signal?: AbortSignal) => requestList<SessionListDelta>(`/api/sessions?since=${since}`, etag, timeout(undefined, signal)),
   startSession: <T = unknown>(id: string) => request<T>(`/api/sessions/${encodeURIComponent(id)}/start`, json('POST')),
   restartSession: <T = unknown>(id: string, restartFingerprint: string, restartAddress: string) => request<T>(`/api/sessions/${encodeURIComponent(id)}/start`, json('POST', { restartFingerprint, restartAddress })),
   steerQueuedNativeRun: (id: string, sourceRunId: string, body: { commandId: string; target: NativeTurnTarget }) => request<Run>(`/api/sessions/${encodeURIComponent(id)}/native/runs/${encodeURIComponent(sourceRunId)}/steer`, json('POST', body)),
@@ -439,15 +439,15 @@ export const api = {
   exportSession: (id: string) => request<unknown>(`/api/sessions/${encodeURIComponent(id)}/export`),
   createTerminal: (body: { projectId: string; sessionId?: string; kind?: 'shell' | 'login'; title?: string; args?: string[]; profileId?: string; cwd?: string }) => request<TerminalInfo>(serverPath('/api/terminals', serverOfObject(body.projectId)), json('POST', body)),
   terminals: () => request<TerminalInfo[]>('/api/terminals'),
-  terminalsIfChanged: (etag?: string) => requestList<TerminalInfo[]>('/api/terminals', etag, timeout()),
+  terminalsIfChanged: (etag?: string, signal?: AbortSignal) => requestList<TerminalInfo[]>('/api/terminals', etag, timeout(undefined, signal)),
   getTerminal: (id: string) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}`),
   patchTerminal: (id: string, input: TerminalPatchInput) => request<TerminalInfo>(`/api/terminals/${encodeURIComponent(id)}`, json('PATCH', input)),
   searchTerminal: (id: string, q: string, maxMatches?: number, signal?: AbortSignal) =>
     request<TerminalSearchResult>(`/api/terminals/${encodeURIComponent(id)}/search${queryString({ q, maxMatches })}`, { signal }),
-  readTerminalScrollback: (id: string, options: TerminalScrollbackOptions = {}) =>
+  readTerminalScrollback: (id: string, options: TerminalScrollbackOptions = {}, signal?: AbortSignal) =>
     request<TerminalScrollbackResult>(`/api/terminals/${encodeURIComponent(id)}/scrollback${queryString({
       ...options, unwrap: options.unwrap?.toString(), trim: options.trim?.toString(),
-    })}`),
+    })}`, { signal }),
   listTerminalCommands: (id: string, limit?: number) =>
     request<{ blocks: TerminalCommandBlock[] }>(`/api/terminals/${encodeURIComponent(id)}/commands${queryString({ limit })}`),
   getTerminalProcesses: (id: string, signal: AbortSignal = timeout()) =>
@@ -691,18 +691,9 @@ export const api = {
   devices: (signal?: AbortSignal) => request<{ devices: DeviceInfo[]; currentId?: string }>('/api/devices', { signal }),
   /** The device must pair again to come back. */
   revokeDevice: (id: string) => request<void>(`/api/devices/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  /** Servers linked with this one (docs/SERVER-LINKS.md). */
   /** This server first, then the servers linked with it (`server-links-v1`). */
   servers: (signal?: AbortSignal) => request<{ servers: ServerInfo[] }>('/api/servers', { signal: signal ?? timeout() }),
-  links: (signal?: AbortSignal) => request<{ links: LinkInfo[]; self?: LinkSelfInfo }>('/api/links', { signal }),
-  updateSelfLinkName: (name: string) => request<{ self: LinkSelfInfo }>('/api/links/self', json('PATCH', { name })),
-  createLinkInvite: (input: LinkInviteRequest) => request<LinkInviteResult>('/api/links/invites', json('POST', input)),
-  joinLink: (input: LinkJoinRequest) => request<{ link: LinkInfo }>('/api/links/join', json('POST', input)),
-  /** Updates a link's inbound permission or local display name / alias / note. */
-  updateLink: (serverId: string, change: LinkUpdateRequest) => request<{ link: LinkInfo }>(`/api/links/${encodeURIComponent(serverId)}`, json('PATCH', change)),
-  /** Ends the link on both servers. */
-  removeLink: (serverId: string) => request<{ removed: true }>(`/api/links/${encodeURIComponent(serverId)}`, { method: 'DELETE' }),
-  linkAudit: (serverId: string, signal?: AbortSignal) => request<{ entries: LinkAuditEntry[] }>(`/api/links/${encodeURIComponent(serverId)}/audit`, { signal }),
+  ...linksApi('/api/links'),
   /** The security record (docs/TRANSPORT-SECURITY.md §7), newest first. */
   securityEvents: (signal?: AbortSignal) => request<SecurityEventsResponse>('/api/security/events', { signal }),
   /** The APNs key this server pushes to iPhones with; the key text is accepted, never returned. */
@@ -1189,11 +1180,23 @@ export const sessionTurnSummaryUrl = (id: string, turn: string): string =>
 export const sessionMediaUrl = (id: string, path: string): string =>
   withClientFeatures(`/api/sessions/${encodeURIComponent(id)}/media?path=${encodeURIComponent(path)}`);
 
-/** The lists stream over WebSocket, the upgrade form of `listsStreamUrl`. */
-export function listsSocketUrl(serverId?: string): string {
-  const url = new URL(listsStreamUrl(serverId), window.location.href);
+/** The same routed stream over a WebSocket. A cached workbench can open before fresh negotiation. */
+export function streamSocketUrl(path: string, feature: 'sync-v3-ws' | 'git-status-ws'): string | undefined {
+  const server = routedServerId(path);
+  const supported = server ? linkedSupports(server, feature) : entryFeatures?.includes(feature);
+  if (supported === false) return undefined;
+  return socketUrl(path);
+}
+
+function socketUrl(path: string): string {
+  const url = new URL(path, window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   return url.toString();
+}
+
+/** The lists stream over WebSocket, the upgrade form of `listsStreamUrl`. */
+export function listsSocketUrl(serverId?: string): string {
+  return socketUrl(listsStreamUrl(serverId));
 }
 
 /** The entry workbench appearance command channel (C-class, entry-local). */
@@ -1223,7 +1226,7 @@ export function openWebSocket(url: string | URL, protocols?: string | string[]):
 
 async function requireReferenceProtocol(input: Pick<NativeMessageInput, 'references'>, server?: string): Promise<void> {
   if (!input.references?.length) return;
-  let supported = server ? linkedReferenceSupport(server) : sessionReferencesSupported;
+  let supported = server ? linkedReferenceSupport(server) : entryFeatures?.includes('session-references-v1');
   if (supported === undefined) {
     try {
       const data = await apiFor(server).bootstrap();

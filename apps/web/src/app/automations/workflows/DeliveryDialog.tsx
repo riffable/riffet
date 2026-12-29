@@ -1,46 +1,86 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { WorkflowDelivery, WorkflowDeliveryDiff, WorkflowDeliveryList, WorkflowWorktreeEntry } from '@contracts';
+import type { WorkflowDeliveryDiff, WorkflowDeliveryList } from '@contracts';
+import { IconMessageSquareText } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Select, Spinner } from '@/components/ui/controls';
+import { Badge, Select, Spinner } from '@/components/ui/controls';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ListRow } from '@/components/ui/list-row';
 import { Notice } from '@/components/ui/notice';
 import { api } from '@/lib/api';
 import { errorMessage, formatDateTime } from '@/lib/utils';
+import { CommandLine } from '../../work-items/parts';
 import { RevisionFile, RevisionRow } from '../../panels/RevisionFile';
+import { comparisonBases, type DeliveryRecord } from './deliveryHistory';
+import { Status, useVerdicts } from './shared';
 
-type Props = { projectId: string; runId: string; entry: WorkflowWorktreeEntry; prior?: WorkflowDelivery; close: () => void };
-type Selection = { complete: boolean; projectId: string; runId: string; attemptId: string; versionId: string; baseId?: string };
+export type DeliverySelection = { attemptId: string; versionId: string; baseId?: string };
+type Selection = DeliverySelection & { complete: boolean; projectId: string; runId: string };
+type Props = {
+  projectId: string; runId: string; versions?: DeliveryRecord[];
+  selection: DeliverySelection; select: (next: DeliverySelection) => void; close: () => void;
+  titleOf: (stepId: string) => string; openSession: (id: string) => void;
+};
 
-export function DeliveryDialog({ projectId, runId, entry, prior, close }: Props) {
+export function DeliveryDialog({ projectId, runId, versions, selection, select, titleOf, openSession, close }: Props) {
   const { t } = useLingui();
-  const versions = useMemo(() => [entry.delivery, ...(entry.deliveries ?? [])].filter((d): d is WorkflowDelivery => Boolean(d)), [entry]);
-  const options = useMemo(() => versions.map((v, i) => ({
-    value: String(i), label: formatDateTime(v.createdAt), detail: v.versionId.slice(0, 8),
-  })), [versions]);
-  const [selected, setSelected] = useState(0);
-  const [compare, setCompare] = useState<'start' | 'previous'>('start');
-  const version = versions[selected];
-  if (!version) return null;
-  const previous = versions.slice(selected + 1).find(v => v.base === version.base) ?? (prior?.base === version.base ? prior : undefined);
-  const baseId = compare === 'previous' ? previous?.versionId : undefined;
+  const { attemptId, versionId, baseId } = selection;
+  const record = versions?.find(item => item.version.versionId === versionId);
+  const version = record?.version;
+  const options = useMemo(() => (versions ?? []).map(({ version, readers }) => ({
+    value: version.versionId, label: formatDateTime(version.createdAt),
+    detail: [version.versionId.slice(0, 8), readers.length ? t`有读取记录` : ''].filter(Boolean).join(' · '),
+  })), [versions, t]);
+  const bases = useMemo(() => comparisonBases(record), [record]);
+  const ranges = useMemo(() => [
+    { value: '', label: t`从起点`, description: version?.base.slice(0, 8) },
+    ...bases.map(item => ({
+      value: item.version.versionId,
+      label: item === record?.previous ? t`与上一版比较` : t`对比已读版本`,
+      description: [item.version.versionId.slice(0, 8), ...item.readers.map(reader => titleOf(reader.stepId))].join(' · '),
+    })),
+  ], [bases, record, version, titleOf, t]);
+  // Never substitute a newer read or a different target when the live run refreshes.
+  const base = bases.find(item => item.version.versionId === baseId);
+  const visible = base ? [base, record] : [record];
+  const verdicts = useVerdicts();
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent size="content" mobileFullscreen aria-describedby={undefined}>
       <DialogHeader><DialogTitle className="flex items-baseline gap-2">
         <span className="shrink-0">{t`Worktree 交付`}</span>
-        <span className="truncate font-mono text-xs font-normal text-fg-3">{version.branch}</span>
+        <span className="truncate font-mono text-xs font-normal text-fg-3">{version?.branch}</span>
       </DialogTitle></DialogHeader>
       <DialogBody className="flex min-h-0 flex-col gap-3">
         <div className="-mx-1.5 flex shrink-0 flex-wrap items-center gap-1 edge-b pb-2">
           {options.length > 1 ? <Select appearance="inline" className="text-fg-2" label={t`交付版本`}
-            value={String(selected)} onChange={key => setSelected(Number(key))} options={options} />
-            : <span className="px-1.5 text-xs text-fg-3">{formatDateTime(version.createdAt)}</span>}
-          {previous && <Select appearance="inline" value={compare} onChange={setCompare} label={t`比较范围`} options={[
-            { value: 'start', label: t`从起点` }, { value: 'previous', label: t`与上一版比较` },
-          ]} />}
-          <span className="ml-auto px-1.5 font-mono text-xs text-fg-3 select-text">{version.versionId.slice(0, 8)}</span>
+            value={versionId} onChange={id => select({ attemptId, versionId: id })} options={options} />
+            : version && <span className="px-1.5 text-xs text-fg-3">{formatDateTime(version.createdAt)}</span>}
+          {(bases.length > 0 || baseId) && <Select appearance="inline" value={baseId ?? ''}
+            onChange={id => select({ attemptId, versionId, baseId: id || undefined })} label={t`比较范围`} options={ranges} />}
+          <span className="ml-auto px-1.5 font-mono text-xs text-fg-3 select-text" dir="ltr">
+            {baseId && <>{baseId.slice(0, 8)} → </>}{versionId.slice(0, 8)}
+          </span>
         </div>
-        <DeliveryFiles complete={version.complete && (!baseId || !!previous?.complete)} key={version.versionId + (baseId ?? '')} projectId={projectId} runId={runId} attemptId={entry.attemptId} versionId={version.versionId} baseId={baseId} />
+        {record && (!baseId || base) ? <>
+          {visible.some(item => item?.readers.length) && <div className="max-h-28 shrink-0 overflow-y-auto">
+            {visible.map(item => item?.readers.map(reader => {
+              const session = reader.sessionId || reader.sourceSessionId;
+              const verdict = reader.status === 'completed' && verdicts.find(v => v.value === reader.verdict);
+              return <ListRow key={item.version.versionId + reader.id} leading={<IconMessageSquareText />}
+                className="text-xs" disabled={!session} onClick={() => session && openSession(session)}
+                meta={<span className="inline-flex items-center gap-1.5">
+                  {reader.supersededAt && <Badge>{t`已替代`}</Badge>}
+                  {reader.reusedFrom && <Badge>{t`已复用`}</Badge>}
+                  {verdict ? verdict.label : <Status status={reader.status} />}
+                </span>}>
+                {t`已读取`} <span className="font-mono">{item.version.versionId.slice(0, 8)}</span>
+                {' · '}{[titleOf(reader.stepId), reader.agent, reader.model].filter(Boolean).join(' · ')}
+              </ListRow>;
+            }))}
+          </div>}
+          <DeliveryFiles complete={record.version.complete && (!base || base.version.complete)} key={JSON.stringify([attemptId, versionId, baseId])}
+            projectId={projectId} runId={runId} {...selection} />
+        </> : <Notice tone="warning">{t`无法读取交付版本`}</Notice>}
       </DialogBody>
     </DialogContent>
   </Dialog>;
@@ -64,6 +104,10 @@ function DeliveryFiles(selection: Selection) {
   if (!page) return <Spinner />;
   const complete = selection.complete && page.complete !== false;
   return <div className="min-h-0 overflow-auto">
+    {page.commands?.length ? <div className="mb-3">
+      <h3 className="px-1 pb-1 text-xs text-fg-3">{t`交付回合执行的命令`}</h3>
+      {page.commands.map(command => <CommandLine key={command.command} command={command} />)}
+    </div> : null}
     {!complete && <Notice tone="warning">{t`比较范围内有文件缺少快照`}</Notice>}
     {complete && !page.total && <Notice>{t`没有文件改动`}</Notice>}
     {page.files.map(file => <div key={file.path}>

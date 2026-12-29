@@ -1,8 +1,8 @@
 using System.ComponentModel;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Riffet.Shell;
 using Riffet.Core.State;
 using Riffet.Theme;
@@ -14,27 +14,85 @@ namespace Riffet.Features.Inspector;
 public sealed partial class InspectorView : UserControl
 {
     private AppModel? _model;
-    private Border? _dock;
-    private ColumnDefinition? _column;
     private InspectorFloatWindow? _window;
     private Window? _owner;
     private InspectorPlacement _lastPlacement;
     private InspectorPlacement _beforeFullscreen;
-    private readonly IReadOnlyList<Border> _indicators;
+    private readonly List<(TextBlock Label, Border Indicator)> _tabs = [];
+
+    internal bool ShowCloseButton
+    {
+        set => CloseButton.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    internal FrameworkElement TitleBarDragArea => HeaderDragArea;
+
+    public double HeaderInset
+    {
+        set => Header.Margin = new Thickness(0, 0, value, 0);
+    }
 
     public InspectorView()
     {
         InitializeComponent();
-        _indicators = [ChangesIndicator, FilesIndicator, BrowserIndicator, PluginsIndicator];
-        Loaded += (_, _) => LocateDock();
+        Header.Padding = new Thickness(Space.Xs, 0, Space.Xs, 0);
+        AddTab("GitCompare", "变更");
+        AddTab("Files", "文件");
+        AddTab("Globe", "浏览器");
+        AddTab("Blocks", "插件");
+        Header.SizeChanged += (_, _) => UpdateHeader();
+        Loaded += (_, _) => AttachOwner();
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
         escape.Invoked += (_, e) =>
         {
-            if (_window is null) return;
+            if (_window is null && CloseButton.Visibility != Visibility.Visible) return;
             e.Handled = true;
             ExitDetached();
         };
         InspectorContent.KeyboardAccelerators.Add(escape);
+    }
+
+    private void AddTab(string icon, string title)
+    {
+        var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center };
+        RiffetFont.BarTitle().ApplyTo(label);
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = Space.Xs,
+            Margin = new Thickness(Space.Xs, 0, Space.Xs, 0),
+            Children = { new RiffetIcon { NameKey = icon }, label },
+        };
+        var indicator = new Border
+        {
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Background = ThemeManager.Brush("RiffetFgBrush"),
+            Height = Space.Xxs,
+        };
+        _tabs.Add((label, indicator));
+        var item = new ListViewItem
+        {
+            Content = new Grid { Height = InterfaceStyles.Riffet.Header, Children = { row, indicator } },
+            CornerRadius = new CornerRadius(InterfaceStyles.Riffet.ControlRadius),
+        };
+        AutomationProperties.SetName(item, title);
+        ToolTipService.SetToolTip(item, title);
+        Tabs.Items.Add(item);
+    }
+
+    private void UpdateHeader()
+    {
+        // Leave room for all four icons and the placement menu beside the caption buttons.
+        var showTitle = Header.ActualWidth >= Space.Xxl * 5 + Space.Sm;
+        for (var i = 0; i < _tabs.Count; i++)
+        {
+            var (label, indicator) = _tabs[i];
+            var active = i == Tabs.SelectedIndex;
+            label.Visibility = active && showTitle ? Visibility.Visible : Visibility.Collapsed;
+            indicator.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+            ((ListViewItem)Tabs.Items[i]).Foreground = ThemeManager.Brush(active ? "RiffetFgBrush" : "RiffetFg3Brush");
+        }
     }
 
     public void Bind(AppModel model)
@@ -53,17 +111,12 @@ public sealed partial class InspectorView : UserControl
         Changes.Bind(model);
         Files.Bind(model);
         Browser.Bind(model);
-        LocateDock();
+        AttachOwner();
         UpdateLayoutState();
     }
 
-    private void LocateDock()
+    private void AttachOwner()
     {
-        _dock ??= Parent as Border ?? VisualTreeHelper.GetParent(this) as Border;
-        if (_dock is null) return;
-        if (VisualTreeHelper.GetParent(_dock) is Grid grid)
-            _column = grid.ColumnDefinitions[Grid.GetColumn(_dock)];
-
         // WindowRouter assigns MainWindow after its constructor has bound the views.
         if (_owner is null && global::Riffet.App.Router?.MainWindow is { } owner)
         {
@@ -80,7 +133,6 @@ public sealed partial class InspectorView : UserControl
                 root.KeyboardAccelerators.Add(accelerator);
             }
         }
-        UpdateLayoutState();
     }
 
     private void OwnerClosed(object sender, WindowEventArgs e)
@@ -125,8 +177,6 @@ public sealed partial class InspectorView : UserControl
         var docked = open && placement == InspectorPlacement.Docked;
         var tab = state.ActiveInspectorTab;
         Tabs.SelectedIndex = (int)tab;
-        for (var i = 0; i < _indicators.Count; i++)
-            _indicators[i].Visibility = i == (int)tab ? Visibility.Visible : Visibility.Collapsed;
 
         Changes.Visibility = Show(InspectorTab.Changes);
         Files.Visibility = Show(InspectorTab.Files);
@@ -136,10 +186,10 @@ public sealed partial class InspectorView : UserControl
         Files.SetActive(open && tab == InspectorTab.Files);
         Browser.SetActive(open && tab == InspectorTab.Browser);
 
+        FullscreenButton.Text = placement == InspectorPlacement.Fullscreen ? "退出全屏" : "全屏";
         DockButton.IsEnabled = placement != InspectorPlacement.Docked;
         FloatButton.IsEnabled = placement != InspectorPlacement.Floating;
-        if (_dock is not null) _dock.Visibility = docked ? Visibility.Visible : Visibility.Collapsed;
-        if (_column is not null) _column.Width = new GridLength(docked ? model.Preferences.RightPanelWidth : 0);
+        UpdateHeader();
 
         if (!open || docked)
         {

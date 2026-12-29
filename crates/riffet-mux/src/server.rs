@@ -1962,6 +1962,7 @@ impl MuxHost {
                     "command_blocks",
                     "modern_events",
                     "sync_paced_stream",
+                    "preserve_output_on_seed",
                     "capability_profiles",
                     "snapshot",
                     "recording",
@@ -2465,18 +2466,24 @@ impl MuxHost {
                     (Vec::new(), in_ground, false)
                 };
 
-                // Mark subscribed in the exact same single-threaded event boundary as `seq`.
-                // When sending a fresh seed, drop any stale queued Output frames so the
-                // client sees strictly RES_BYTES(seq = N) followed by EVT_OUTPUT(seq > N).
-                if want_seed {
-                    self.clients[client_idx].drop_queued_output_frames();
+                // A shared subscriber can request a seed for just one viewer. Keep the
+                // existing viewers' output through N ahead of RES_BYTES(N) in the FIFO.
+                let client = &mut self.clients[client_idx];
+                if req.get("preserveOutput").and_then(Value::as_bool) == Some(true) {
+                    if client.flush_paced_output() {
+                        self.total_output_drops = self.total_output_drops.saturating_add(1);
+                    }
+                } else {
+                    if want_seed {
+                        client.drop_queued_output_frames();
+                    }
+                    client.paced_output.clear();
+                    client.paced_since = None;
                 }
-                self.clients[client_idx].subscribed = true;
-                self.clients[client_idx].stream_mode = stream_mode;
-                self.clients[client_idx].pace_ms = pace_ms;
-                self.clients[client_idx].pace_max_hold_ms = pace_max_hold_ms;
-                self.clients[client_idx].paced_output.clear();
-                self.clients[client_idx].paced_since = None;
+                client.subscribed = true;
+                client.stream_mode = stream_mode;
+                client.pace_ms = pace_ms;
+                client.pace_max_hold_ms = pace_max_hold_ms;
                 let cols = self.vt.as_ref().map(|v| v.cols()).unwrap_or(0);
                 let rows = self.vt.as_ref().map(|v| v.rows()).unwrap_or(0);
                 let alt = self

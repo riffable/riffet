@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -179,7 +180,7 @@ internal fun IconTile(icon: ImageVector, tint: Color, modifier: Modifier = Modif
  * value, a control or a chevron. A row with [onClick] is pressable across its whole width.
  */
 @Composable
-internal fun GroupRow(
+fun GroupRow(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
@@ -208,6 +209,8 @@ internal fun GroupRow(
     /** A second action on a long press (a running subagent's 停止), named by [onLongClickLabel] for accessibility. */
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
+    /** Short metadata beside the title, independent of the right-aligned value. */
+    annotation: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
@@ -217,7 +220,7 @@ internal fun GroupRow(
     ) else Modifier
     if (!LocalInterfaceStyle.current.components.lists.grouped) {
         ListItem(
-            headlineContent = { Text(title, style = LocalRiffetTypography.current.body, maxLines = titleLines, overflow = TextOverflow.Ellipsis) },
+            headlineContent = { GroupRowTitle(title, titleLines, LocalRiffetTypography.current.body, annotation) },
             supportingContent = subtitle?.let { { Text(it, style = LocalRiffetTypography.current.bodySmall, color = subtitleColor ?: Color.Unspecified, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) } },
             leadingContent = leading,
             trailingContent = if (value != null || trailing != null || chevron) ({
@@ -254,7 +257,8 @@ internal fun GroupRow(
     ) {
         if (leading != null) Box(Modifier.width(metrics.iconSlot), contentAlignment = Alignment.Center) { leading() }
         Column(Modifier.weight(1f).padding(vertical = (metrics.rowPadding / 2))) {
-            Text(title, style = type.row, color = if (enabled) titleColor ?: colors.fg else surfaces.disabledContent, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+            GroupRowTitle(title, titleLines, type.row, annotation,
+                color = if (enabled) titleColor ?: colors.fg else surfaces.disabledContent)
             if (subtitle != null) Text(subtitle, style = if (subtitleMono) type.monoSmall else type.bodySmall, color = subtitleColor ?: colors.fg3, maxLines = subtitleLines,
                 overflow = if (subtitleMono) TextOverflow.StartEllipsis else TextOverflow.Ellipsis, modifier = Modifier.padding(top = metrics.hairlineWidth * 2))
         }
@@ -262,6 +266,26 @@ internal fun GroupRow(
         if (value != null) Text(value, style = type.bodySmall.copy(fontFeatureSettings = "tnum"), color = colors.fg3, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = metrics.menuMaxWidth * 0.4f))
         trailing?.invoke()
         if (chevron) Icon(chevronIcon, contentDescription = null, tint = colors.fg4, modifier = Modifier.size(metrics.smallIconSize))
+    }
+}
+
+@Composable
+private fun GroupRowTitle(
+    title: String,
+    lines: Int,
+    style: TextStyle,
+    annotation: (@Composable () -> Unit)?,
+    color: Color = Color.Unspecified,
+) {
+    if (annotation == null) {
+        Text(title, style = style, color = color, maxLines = lines, overflow = TextOverflow.Ellipsis)
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(LocalInterfaceStyle.current.metrics.controlInset / 2)) {
+            Text(title, Modifier.weight(1f, fill = false), style = style, color = color,
+                maxLines = lines, overflow = TextOverflow.Ellipsis)
+            annotation()
+        }
     }
 }
 

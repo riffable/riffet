@@ -10,7 +10,6 @@ import riffet.ui.page.PaneSection
 import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.PageBarAction
 
-import riffet.ui.design.SkeletonBlock
 import androidx.compose.foundation.layout.ColumnScope
 import riffet.ui.design.AdaptiveSwitcherWidth
 import riffet.ui.pickers.PickerAnchor
@@ -69,8 +68,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import riffet.contracts.AccountUsageDetails
 import riffet.contracts.AgentIds
 import riffet.contracts.FolderFavorite
 import riffet.contracts.MODEL_PICKER_BUDGET_STORED_MAX_AGE_MS
@@ -157,7 +158,7 @@ internal fun WorkbenchDrawer(
     onRepair: (String) -> Unit,
     onFavorite: (FolderFavorite) -> Unit,
     onDownloads: () -> Unit,
-    onStats: () -> Unit,
+    onUsage: (AccountUsageDetails?) -> Unit,
     onTerminalSessions: () -> Unit,
     onPlugins: () -> Unit,
     operationScope: CoroutineScope,
@@ -179,9 +180,9 @@ internal fun WorkbenchDrawer(
             Spacer(Modifier.height(topInset))
             ServerRow(api, selfName, connection, status, onPaired, onRepair, operationScope, connectionOperation,
                 onAddServer = onAddServer, linkedPeers = linkedPeers, linkedStatus = linkedStatus, usage = { close ->
-                    if (figures != null) Usage(figures) {
+                    if (figures != null) Usage(figures) { details ->
                         close()
-                        onStats()
+                        onUsage(details)
                     }
                 })
             tabletContent()
@@ -223,7 +224,7 @@ internal fun WorkbenchDrawer(
             Spacer(Modifier.height(SidePaneTilesTop.dp))
             inboxContent?.invoke()
             if (api != null) Favorites(api, onFavorite)
-            if (figures != null) Usage(figures, onStats)
+            if (figures != null) Usage(figures, onUsage)
             PaneEnd()
             Spacer(Modifier.height(metrics.controlInset))
         }
@@ -289,11 +290,11 @@ private fun FavoriteRows(favorites: List<FolderFavorite>, onFavorite: (FolderFav
 
 /**
  * 用量: one row per Agent that reports a quota, then 统计. The last read for this server shows at once and the fresh one
- * replaces its figures in place; with nothing read yet the section is there from the start, 统计's value a skeleton
+ * replaces its figures in place; with nothing read yet the section is there from the start, 统计's value a spinner
  * until the first read lands, so the sections under it do not move down. Gone when neither could be read.
  */
 @Composable
-private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
+private fun Usage(figures: DrawerFigures, onUsage: (AccountUsageDetails?) -> Unit) {
     LaunchedEffect(figures) { figures.refresh() }
     val colors = LocalRiffetColors.current
     val metrics = LocalInterfaceStyle.current.metrics
@@ -314,18 +315,20 @@ private fun Usage(figures: DrawerFigures, onStats: () -> Unit) {
                 listOfNotNull(agent, quota.plan).joinToString(" · "),
                 leading = { AgentGlyph(quota.agent, metrics.iconSize) },
                 trailing = { DrawerValue(windowLeftLabel(quota.window), phrase = true, color = tone, strong = tone != null) },
-                onClick = onStats,
+                // Disk snapshots predate this login. Never send an early tap to the wrong page.
+                enabled = figures.quotaTargetsReady,
+                onClick = { onUsage(quota.details) },
             )
         }
         PaneRow(
             stringResource(Res.string.session_stats), leading = { PaneIcon(RiffetIcons.Chart) },
             trailing = when {
                 sessions != null -> ({ DrawerValue(stringResource(Res.string.drawer_stats_sessions, groupDigits(sessions)), phrase = true) })
-                loadingSessions -> ({ SkeletonBlock(Modifier.width(metrics.controlHeight * 2).height(metrics.iconSize * 2 / 3)) })
+                loadingSessions -> ({ Spinner(size = metrics.smallIconSize) })
                 else -> null
             },
             chevron = sessions == null && !loadingSessions,
-            onClick = onStats,
+            onClick = { onUsage(null) },
         )
     }
 }
@@ -335,7 +338,14 @@ private fun groupDigits(value: Long): String = value.toString().reversed().chunk
 
 /** An Agent's quota as the drawer shows it: its tightest window. */
 @Serializable
-internal data class DrawerQuota(val agent: String, val label: String, val plan: String? = null, val window: UsageWindow)
+internal data class DrawerQuota(
+    val agent: String,
+    val label: String,
+    val plan: String? = null,
+    val window: UsageWindow,
+    // Like the model picker, cache only the reading. The server binds the page to the active profile.
+    @Transient val details: AccountUsageDetails? = null,
+)
 
 /**
  * What 用量 shows for one server. The last successful read is kept on this device ([preferences]), so the drawer shows it
@@ -353,6 +363,8 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
     private val server = api.baseUrl
     private val saved = stored().firstOrNull { it.server == server }
     var quotas by mutableStateOf(saved?.quotas.orEmpty())
+        private set
+    var quotaTargetsReady by mutableStateOf(false)
         private set
     /** Sessions in the last 30 days, as the stats page's default range counts them. */
     var sessions by mutableStateOf(saved?.sessions)
@@ -378,17 +390,24 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
                     }
                 }
                 launch {
-                    withTimeoutOrNull(QUOTAS_READ_TIMEOUT_MS) { quietly { readQuotas() } }?.let {
-                        if (it != quotas) {
-                            quotas = it
-                            save()
-                        }
+                    val updated = withTimeoutOrNull(QUOTAS_READ_TIMEOUT_MS) { quietly { readQuotas() } }
+                    if (updated != null && updated != quotas) {
+                        quotas = updated
+                        save()
                     }
+                    quotaTargetsReady = true
                 }
             }
         } finally {
             sessionsLoading = false
         }
+    }
+
+    fun invalidate(details: AccountUsageDetails) {
+        val kept = quotas.filterNot { it.details == details }
+        if (kept.size == quotas.size) return
+        quotas = kept
+        save()
     }
 
     private suspend fun readSessions(): Long {
@@ -403,8 +422,9 @@ internal class DrawerFigures(private val api: RiffetApi, private val preferences
             .filter { it.available && it.needsLogin != true && it.agent != "chat" }
             .map { entry ->
                 async {
-                    val account = quietly { api.agentUsage(entry.agent, global = true) }?.account ?: return@async null
-                    tightestWindow(account)?.let { DrawerQuota(entry.agent, entry.label, planName(account), it) }
+                    val usage = quietly { api.agentUsage(entry.agent, global = true) } ?: return@async null
+                    val account = usage.account ?: return@async null
+                    tightestWindow(account)?.let { DrawerQuota(entry.agent, entry.label, planName(account), it, usage.summary?.details) }
                 }
             }
             .awaitAll()

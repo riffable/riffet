@@ -8,9 +8,7 @@ final class ResourceClient {
     private let host: IOSHost
     private let redirects = ResourceRedirectPolicy()
     private lazy var session = URLSession(configuration: .ephemeral, delegate: redirects, delegateQueue: nil)
-    /// Attachments only: an attachment's bytes never change, so they are read from disk after the
-    /// first download, across launches (docs/guide/ios-performance.md §2.9). Project files can change
-    /// under the same address and keep going to the server.
+    /// General attachment downloads. Transcript images have their own loading policy below.
     private lazy var attachmentSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = Self.attachmentCache
@@ -47,7 +45,7 @@ final class ResourceClient {
             if immutable { Self.attachmentCache.removeCachedResponse(for: request) }
             throw error
         }
-        guard body.count <= 32 * 1024 * 1024 else { throw ClientFailure(String(localized: "资源过大，请下载后预览", bundle: .riffet)) }
+        try validateSize(body)
         return body
     }
 
@@ -76,6 +74,84 @@ final class ResourceClient {
             return true
         }
         return false
+    }
+    /// Transcript previews and viewer originals share a bounded, installation-scoped loader.
+    /// They never consult the general download cache, which can survive a pairing change.
+    let transcriptImages = ConversationImageLoader()
+    private var transcriptSession: URLSession?
+    private func transcriptTransport() -> URLSession {
+        if let transcriptSession { return transcriptSession }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        let transport = URLSession(configuration: configuration, delegate: redirects, delegateQueue: nil)
+        transcriptSession = transport
+        return transport
+    }
+
+    func invalidateTranscriptImages(removed: [String]? = nil) {
+        transcriptImages.invalidate(removed: removed)
+        if removed == nil { transcriptSession?.invalidateAndCancel() }
+    }
+
+    func readTranscriptImage(_ url: URL) async throws -> (data: Data, expires: Date?) {
+        let request = try await request(for: url)
+        try Task.checkCancellation()
+        let (body, response) = try await transcriptTransport().data(for: request)
+        try validate(response)
+        try validateSize(body)
+        guard request.value(forHTTPHeaderField: "Authorization") != nil,
+              let http = response as? HTTPURLResponse, http.url == request.url,
+              http.statusCode == 200, http.value(forHTTPHeaderField: "Content-Range") == nil,
+              let control = http.value(forHTTPHeaderField: "Cache-Control") else { return (body, nil) }
+        // Only explicit freshness can grant reuse, for encoded and decoded bytes alike.
+        var lifetime: Int?
+        for field in control.lowercased().split(separator: ",") {
+            let parts = field.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            switch parts.first {
+            case "no-store", "no-cache": return (body, nil)
+            case "max-age":
+                guard parts.count == 2, lifetime == nil, let seconds = Int(parts[1]), seconds > 0 else { return (body, nil) }
+                lifetime = seconds
+            default: break
+            }
+        }
+        let age = max(0, Int(http.value(forHTTPHeaderField: "Age") ?? "") ?? 0)
+        guard let lifetime, lifetime > age else { return (body, nil) }
+        return (body, Date().addingTimeInterval(TimeInterval(lifetime - age)))
+    }
+
+    /// Only these first-party endpoints accept maxEdge. Preserve the routed peer and snapshot.
+    static func imageRoute(_ url: URL, baseURL: URL) -> (original: URL, preview: URL, immutable: Bool)? {
+        guard ServerAddress.sameOrigin(url, baseURL), url.user == nil, url.password == nil, url.fragment == nil,
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        let segments = url.path.split(separator: "/")
+        guard segments.first == "api" else { return nil }
+        var tail = segments.dropFirst()
+        if tail.first == "servers" { tail = tail.dropFirst(2) }
+        let route = Array(tail)
+        var items = parts.queryItems ?? []
+        items.removeAll { $0.name == "maxEdge" }
+        let immutable: Bool
+        if route.count == 2, route[0] == "attachments", UUID(uuidString: String(route[1])) != nil, items.isEmpty {
+            immutable = true
+        } else if route.count == 3, route[0] == "sessions", route[2] == "media",
+                  items.count == 1, let source = items.first, let value = source.value, !value.isEmpty,
+                  source.name == "snapshot" || source.name == "path" {
+            // Driver references and file paths can be resized but are not content-addressed.
+            immutable = source.name == "snapshot" && value.hasPrefix("blob:") &&
+                value.utf8.count == 69 && value.dropFirst(5).allSatisfy(\.isHexDigit)
+        } else if route.count == 4, route[0] == "projects", route[2] == "file", route[3] == "image",
+                  items.count == 1, items[0].name == "path" {
+            immutable = false
+        } else { return nil }
+        // URLComponents leaves literal plus signs intact, but the server decodes them as spaces.
+        parts.queryItems = items.isEmpty ? nil : items
+        let encoded = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
+        parts.percentEncodedQuery = encoded
+        guard let original = parts.url else { return nil }
+        parts.percentEncodedQuery = (encoded.map { $0 + "&" } ?? "") + "maxEdge=\(ConversationImageDecoder.displayEdge)"
+        guard let preview = parts.url else { return nil }
+        return (original, preview, immutable)
     }
     func file(for url: URL, name: String) async throws -> URL {
         let (temporary, response) = try await session.download(for: request(for: url))
@@ -126,6 +202,9 @@ final class ResourceClient {
         value?.path = resolved
         value?.queryItems = query.isEmpty ? nil : query
         return value?.url
+    }
+    private func validateSize(_ body: Data) throws {
+        guard body.count <= Int(BudgetsKt.FILE_BUDGET_PREVIEW_READ_BYTES) else { throw ClientFailure(String(localized: "资源过大，请下载后预览", bundle: .riffet)) }
     }
     private func validate(_ response: URLResponse) throws {
         guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {

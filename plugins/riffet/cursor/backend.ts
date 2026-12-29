@@ -985,15 +985,15 @@ export class CursorBackend implements AgentBackend {
       if (hold === 'turn_running') return { cause: 'applying', needsTerminal: false };
       return context.session.terminalId ? { cause: 'next_launch', needsTerminal: false } : undefined;
     }
-    if (status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (status.interaction || status.requiredAction?.reason === 'login') {
       return { cause: 'interaction', needsTerminal: status.requiredAction?.target === 'terminal' };
     }
     if (status.requiredAction?.reason === 'terminal') {
       return { cause: status.notice?.includes('草稿') || status.notice?.toLowerCase().includes('draft') ? 'composer_draft' : 'surface_unknown', needsTerminal: true };
     }
-    if (hold === 'attention') return { cause: 'composer_draft', needsTerminal: true };
     if (status.phase === 'busy') return { cause: 'foreground_busy', needsTerminal: false };
+    if (hold === 'attention') return { cause: status.phase === 'attention' ? 'composer_draft' : 'surface_unknown', needsTerminal: true };
+    if (status.phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (status.activity?.background) return { cause: 'live_background_work', needsTerminal: false };
     return { cause: 'applying', needsTerminal: false };
   }

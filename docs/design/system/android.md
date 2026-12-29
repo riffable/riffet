@@ -91,20 +91,20 @@ riffet 的字阶见 §10。
 |---|---|---|
 | 手机底栏 | 新会话、助理、任务、设置四个目的地，只有图标；启动时停在「设置 → 通用 → 启动时打开」选的一项（默认新会话，仅存本机）；有底栏时，tab 根页上左右滑动切到相邻 tab，只有新会话上右滑打开侧栏；助理页在 tab 里直接画主对话，没有主对话时是新会话页的输入框加 记忆 / 规则 / 能力 三张卡片。`variants.navigation` 决定平铺（贴底、表面延伸到手势区）或浮动（胶囊外壳、四周留白）。页面底部是会话输入框的 tab（助理的主对话）里，底栏收成一个圆钮，只留当前目的地的图标，停在输入框左侧同一行（`TabComposerDock`）；点圆钮展开成完整底栏，盖住输入框，选一个目的地、点别处或返回都会收回；键盘弹出后输入框恢复整行宽；被收起的目的地上的未读数画在圆钮右上角。新会话和团队（有团队成员时）的根页不收圆钮，输入框（新会话首次使用时是设置卡片）与底栏合成一块底座（[移动端页面](mobile.md) §1.1，`HomeShell(mergedTabs)`）。往后读时底栏和输入框一起滑出屏幕下沿，往回拉时回来（[移动端页面](mobile.md) §1.1「往下读时让开」，`ScrollAway`） | `ui/app/HomeTabs.kt`、`ui/design/TabBar.kt` |
 | 页面栈 | 统计、下载、Git、文件、终端等压栈打开，二级页隐藏手机底栏。手机上从会话内钻取关联会话（`agent_call` / `agent_wait`、详情「调用」、协作步骤、会话引用）与子 Agent 一律按 [移动端页面](mobile.md) §1.3 **真压栈**在发起会话之上，返回与右滑手势逐层回到上一会话并保留其滚动位置，不得以单槽位覆写或清空调用来源掉回会话列表（现状：`Workbench` 仍为单槽位 `var session: Session?` 且 `openCall()` 仅在 `detailsOpen` 时生效，转录内点 `AgentCallCard` 走 `open()` 清空 `callSource`，待改为真会话栈） | `ui/page/PageStack.kt`、`PageHost`、`ui/app/RiffetNavigation.kt` |
-| 手机左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板）；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，点开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为无渐变的纯色分组页底色（深色抬升一阶），与被推开的页面靠明度差与轻遮罩区分、不画分隔线；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/page/PaneParts.kt` |
+| 手机左侧栏 | 三段（[移动端页面](mobile.md) §2.7）：顶部固定的服务器行（状态圆点、紧跟的服务器自报名字，有其他已配对服务器时名字后一个小 ⌄，整行打开切换面板）；中间独立滚动：收藏的文件夹（有收藏时），「用量」卡（各 Agent 最紧的额度窗口、近 30 天会话数，按服务器存在本机，先显示再刷新，额度行优先打开对应账号的插件详情，统计行打开统计页），「最近项目」卡（最多 7 个，行尾在跑数）；底部钉一张卡：下载、终端会话、扩展。面板底与右侧栏同为无渐变的纯色分组页底色（深色抬升一阶），与被推开的页面靠明度差与轻遮罩区分、不画分隔线；没有关闭键 | `ui/app/SideDrawers.kt`、`WorkbenchDrawer`；部件在 `ui/page/PaneParts.kt` |
 | 手机右侧栏 | 会话详情：居中的身份头部（Agent 标志或成员头像、完整标题、状态 · 模型或职责，无顶部渐变，滚动后收成一行；右上只有 ⋯，没有关闭键），一排四个目的地磁贴，正在进行的子 Agent 与后台任务（行首状态，标题最多两行，长按停止；子 Agent 含已加载窗口之外的），本次变更产物、本会话收藏、事实（含上下文入口）与脚注，低频操作在 ⋯ 的底部面板；宽 `drawerWidth`（304），与屏幕边至少留 `drawerMinGap`；结构见 [移动端页面](mobile.md) §2.7 | `ui/app/SideDrawers.kt`、`session/SessionDetailsPane.kt`、`team/MemberPane.kt` |
 | 平板与折叠屏 | 左栏承载四个目的地，右栏承载会话详情和能并排显示的子 Agent。布局由窗口宽高和半开铰链决定。小窗、折叠姿态和窗口变化按 [移动端页面](mobile.md) §9.10 | `FoldingFeature`、`MOBILE_ADAPTIVE` |
 
 - 返回：系统返回、预测式返回（页面缩到 0.9 并带圆角）和页面右滑返回走同一个分发（`PageBackDispatcher`）。右滑超过屏宽 33%，或超过 5% 且速度超过 500dp/s 时返回；下层页面随之移回。设置里可以关掉右滑或只留边缘。
 - 横向滑动留给侧栏和返回，列表行不做左滑操作。
-- 页面转场由「动效」设置选：淡入、滑动、缩放或无；时长读 `pageEnter` / `pageExit`。
+- 页面转场由「动效」设置选：淡入、滑动、缩放或无；时长读 `pageEnter` / `pageExit`。从列表进入会话或从会话打开关联会话时播放入场动效，同级会话直接替换。
 
 ### 3.2 页面骨架
 
 页面主体都放进 `RiffetPageScaffold`（`ui/page/RiffetPageScaffold.kt`），它对应 Web 的 `PageScaffold`：
 
 - **顶栏**是 `PageTopBar`，在底栏的根页上换成 `TabTopBar`；可展开的页面用 `LargeTitleBar`。顶栏和底栏的表面按 `variants.navigation` 画，滚动后底色不变。
-- **正文**包在 `PageBody` 里：转场结束后再组合，然后淡入。页面不自己写 `LocalPageContentReady` 判断。
+- **正文**包在 `PageBody` 里：转场结束后再组合，然后淡入。主会话和子 Agent 已按转场状态延后消息行，使用 `deferBody = false` 让进度指示随页面入场。其余页面由 `PageBody` 统一处理。
 - **边距**：左右 `pageInset`（16），通用页面内容不超过 `contentMaxWidth`（840），标题与正文之间 `pageTitleGap`。平板转录、输入框与停靠卡片用 §9.10 的阅读宽度。
 - **一页一个滚动区**。只滚动设置项的页面用 `ScrollablePage`（设置里是包了它的 `SettingsPage`）。
 - **顶栏操作**：`ScrollablePage` / `SettingsPage` 的 `actions` 放最多两个 `PageBarAction`，再多的收进 `PageMoreAction`（⋯）；`search` 传 `PageSearch` 后顶栏多一个搜索图标，点开顶栏变成搜索框，返回收起；根页传 `PageSearch(drawer = true)`，搜索框在内容上方，下拉露出（[移动端页面](mobile.md) §4）；`onRefresh` 打开下拉刷新；操作进行中放 `PageBarProgress`。页面里不再放搜索框、刷新按钮和添加按钮（[移动端页面](mobile.md) §4）。
@@ -155,15 +155,19 @@ riffet 的字阶见 §10。
 
 ### 4.4 反馈
 
-- **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，整个应用一个队列，由外壳托管（`ui/page/RiffetSnackbar.kt`）。带操作的停留更久；页面用 `bottomBar()` 报告底部栏高度，Snackbar 不压在底栏上。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
+- 视频预览（`AndroidPreviewMedia`）在黑底上用白色控件。进度条两端各留半个 `controlHeight`，下排为播放、时间、倍速和静音。两行各高 `controlHeight`（至少 48 dp），图标用 `buttonIconSize`。进度条可点按或横拖，拖动时显示目标时间，松手跳转。倍速用 §4.3 的选择面板，当前档右侧打勾，选中即生效并收起。
+
+- **Snackbar**：`LocalRiffetSnackbar` 的 `show()`，应用外壳只显示最新一条（`ui/page/RiffetSnackbar.kt`）。左右留 `pageInset`，距安全区、键盘或当前底部控件顶边 `controlInset`。入场后显示 5 秒，按住暂停，遵循系统无障碍延时。触摸页面、编辑、打开面板时收起，原操作照常执行。带撤销的结果保留 8 秒，期间忽略普通反馈。横滑、执行操作、切页、切服均结束当前提示。Compose 之外（通知回调、安装下载）才用系统 `Toast`。
 - **进行中**：`RiffetProgressIndicator`（`ui/design/Progress.kt`）。material3 与 riffet 都是弧形进度：不定进度是四分之三的开口弧，按 `ANDROID_INDICATOR_STEP_MS` 步进转动，不用 Material 每帧伸缩的不定进度圈（[流畅度规范](../../guide/android-performance.md) §2.9）；确定进度画数据比例。
+- 主会话和子 Agent 在消息区居中显示一个小转圈，随页面入场。只延后消息行，正文、空状态或错误就绪时原位替换。此时顶栏省去同步转圈，离线图标和重试入口照常显示。翻页和重连保留已有消息。
+- 统计页用两块卡片轮廓。列表用 `ListPlaceholder` 保留高度，中间只放一个小转圈。单项数值在原位放小转圈。
+- 图片冷加载时用 `Modifier.imagePlaceholder` 在原框内画静态浅色渐变。缓存命中直接显示。同一装载和地址的不可变图片重新解码时保留旧预览。小图加载失败时在原位放重试图标，资源不可用时显示警告图标。查看原图时保留预览和下载进度。
 - **下拉刷新**：会话列表，以及传了 `onRefresh` 的 `ScrollablePage` / `SettingsPage`。
 
 **现状**：
 
 - 没有共用的空状态和提示条：空状态散在 `HomeEmptyState`、`EmptyDownloads`、`EmptyChart`、`EmptySubagent`、`StatsEmpty`、`EmptyPane`；提示条有 `SettingsMessageBanner`、`PageBanner`、`SheetNotice` 三种，都不在 `ui/design/`。
 - 直接调用 `CircularProgressIndicator` 18 处（`composer/Composer.kt`、`session/SessionScreen.kt`、`pairing/PairingScreen.kt`、`timeline/TimelineImages.kt` 等 11 个文件），`downloads/DownloadsScreen.kt` 直接用 `LinearProgressIndicator`。
-- 没有骨架屏组件，只有 `stats/StatsPages.kt` 的 `StatsSkeleton`。
 
 ## 5. 选择控件
 
@@ -195,8 +199,8 @@ riffet 的字阶见 §10。
 | `Switch` · `Checkbox` · `Slider` · `Segmented` | 见 §5 | |
 | `ListRow` · `SettingsGroup` / `SettingsRow` | `GroupRow` · `Group` | 两个文件仍用 Material 的 `ListItem` |
 | `CopyButton` | `CopyTextButton`（`ui/timeline/TimelinePrimitives.kt`） | 不在 `ui/design/` |
-| `Skeleton` | `SkeletonBlock`、`SkeletonRows`（`design/Feedback.kt`） | |
-| `Spinner` · `Progress` | `RiffetProgressIndicator` | `timeline/TimelinePrimitives.kt` 另有 `Spinner`；下载页手画进度条 |
+| `Skeleton` | `SkeletonBlock`、`Modifier.imagePlaceholder`（`design/Feedback.kt`） | |
+| `Spinner` · `Progress` | `RiffetProgressIndicator`、`TranscriptLoading`、`ListPlaceholder` | `timeline/TimelinePrimitives.kt` 另有 `Spinner`；下载页手画进度条 |
 | `Tip` | 无，用 `contentDescription` | `session/WorkingIndicator.kt` 用了 Material 的 `TooltipBox` |
 | `toast` | `RiffetSnackbar`（`ui/page/RiffetSnackbar.kt`） | |
 | `Notice` | `Notice`（`design/Feedback.kt`）；`PageBanner`、`SettingsMessageBanner`、`SheetNotice` 是它的薄封装 | |

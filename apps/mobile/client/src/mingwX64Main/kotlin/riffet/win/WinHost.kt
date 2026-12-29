@@ -11,9 +11,13 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -22,14 +26,17 @@ import riffet.cache.TimelineCache
 import riffet.cache.createLocalFiles
 import riffet.cache.createTranscriptIndex
 import riffet.contracts.AgentIds
+import riffet.contracts.FILE_BUDGET_PREVIEW_EMBEDDED_IMAGE_BYTES
+import riffet.contracts.SessionState
 import riffet.contracts.LIST_POLL_MS_BACKGROUND
 import riffet.contracts.PluginCapabilities
 import riffet.contracts.RiffetJson
 import riffet.contracts.TERMINAL_KEPT_ROWS_MAC
 import riffet.contracts.TerminalAppearance
 import riffet.contracts.TerminalClipboardWrite
+import riffet.contracts.WORKSPACE_PANE_BUDGET_MAX_PANES
 import riffet.core.TimelineItem
-import riffet.core.toolView
+import riffet.i18n.L10n
 import riffet.shared.AppLog
 import riffet.shared.DeviceTokenStore
 import riffet.shared.IssuedDevice
@@ -37,14 +44,24 @@ import riffet.shared.RiffetApi
 import riffet.shared.RiffetClientConfig
 import riffet.shared.RiffetConnection
 import riffet.shared.TerminalConnection
+import riffet.shared.isAssistant
+import riffet.shared.isQuickChat
 import riffet.shared.serverOrigin
+import riffet.ui.composer.TodoEntry
+import riffet.ui.composer.TodoStatus
+import riffet.ui.composer.todoEntries
 import riffet.ui.plugins.PluginHub
 import riffet.ui.state.InboxStore
 import riffet.ui.state.ListPolling
 import riffet.ui.state.ListsFeed
+import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.SessionStore
 import riffet.ui.state.active
+import riffet.ui.state.sessionAlerts
+import riffet.ui.timeline.ToolBlock
+import riffet.ui.timeline.activityView
+import riffet.ui.timeline.toolPresentation
 import riffet.ui.timeline.TimelinePresenter
 import riffet.ui.timeline.TimelineRow
 
@@ -69,13 +86,13 @@ class WinServerTokenStore(
 
     override suspend fun loadOrigin(): String? = if (load().isNullOrEmpty()) null else serverOrigin(baseUrl)
 
-    override suspend fun save(token: String, origin: String) {
-        secrets.write(account, token)
-        secrets.write("$account:pairings", null)
-    }
+    override suspend fun save(token: String, origin: String) = replace(token)
 
-    override suspend fun clear() {
-        secrets.write(account, null)
+    override suspend fun clear() = replace(null)
+
+    // A serialized pairing takes precedence over the raw token, including after re-pairing.
+    internal fun replace(token: String?) {
+        secrets.write(account, token)
         secrets.write("$account:pairings", null)
     }
 
@@ -96,6 +113,7 @@ fun winTokenAccount(baseUrl: String): String = "device-token:" + baseUrl.trimEnd
 class WinHost(
     private val secrets: WinSecretStore,
     private val onEvent: (eventType: String, payloadJson: String) -> Unit,
+    onBrowserPacket: (Long, ByteArray, Boolean) -> Unit,
     private val onTerminalOutput: (terminalId: String, bytes: ByteArray, fresh: Boolean, cols: Int, rows: Int) -> Unit,
 ) {
     private val failures = CoroutineExceptionHandler { _, error ->
@@ -105,6 +123,7 @@ class WinHost(
     private val hostDispatcher = Dispatchers.Default.limitedParallelism(1)
     internal val scope: CoroutineScope = CoroutineScope(SupervisorJob() + hostDispatcher + failures)
     internal val device = WinDevice(scope)
+    internal val browser = WinBrowser(onBrowserPacket)
 
     private val _store = MutableStateFlow<SessionStore?>(null)
     val store: StateFlow<SessionStore?> = _store.asStateFlow()
@@ -120,6 +139,15 @@ class WinHost(
     private var listsFeed: ListsFeed? = null
     private val pokes = Channel<Unit>(Channel.CONFLATED)
     private val terminals = LinkedHashMap<String, TerminalConnection>()
+    private class ConversationWindow(val key: String, val store: SessionStore, val scope: CoroutineScope) {
+        fun shutdown(): suspend () -> Unit {
+            val write = store.captureFinalFlush()
+            store.clear()
+            scope.cancel()
+            return write
+        }
+    }
+    private val windows = MutableStateFlow<Map<String, ConversationWindow>>(emptyMap())
 
     var connection: RiffetConnection? = null
         private set
@@ -151,6 +179,13 @@ class WinHost(
             if (detached) return
             if (value) {
                 _store.value?.wake()
+                scope.launch {
+                    windows.value.values.forEach { window ->
+                        val state = window.store.connection.value
+                        if (state is RiffetConnectionState.Reconnecting || state is RiffetConnectionState.Failed)
+                            window.store.retry()
+                    }
+                }
                 poke()
             } else {
                 flushAll()
@@ -160,21 +195,21 @@ class WinHost(
     fun flushAll() {
         if (detached) return
         _store.value?.flush()
+        windows.value.values.forEach { it.store.flush() }
     }
 
     fun hasToken(baseUrl: String): Boolean = !secrets.read(winTokenAccount(baseUrl)).isNullOrEmpty()
 
-    fun saveToken(baseUrl: String, token: String) = secrets.write(winTokenAccount(baseUrl), token)
+    fun saveToken(baseUrl: String, token: String) = WinServerTokenStore(secrets, baseUrl).replace(token)
 
-    fun forgetToken(baseUrl: String) = secrets.write(winTokenAccount(baseUrl), null)
+    fun forgetToken(baseUrl: String) = WinServerTokenStore(secrets, baseUrl).replace(null)
 
     suspend fun pair(baseUrl: String, code: String, deviceName: String): IssuedDevice {
         val url = baseUrl.trimEnd('/')
         val pairing = RiffetConnection(WinServerTokenStore(secrets, url))
         try {
-            val issued = pairing.probe(url).pairDevice(code, deviceName)
-            saveToken(url, issued.token)
-            return issued
+            // The UI saves only after confirming this is still the active pairing request.
+            return pairing.probe(url).pairDevice(code, deviceName)
         } finally {
             pairing.close()
         }
@@ -236,6 +271,12 @@ class WinHost(
             scope = child,
             listCache = lists,
             timelineCache = lanes,
+            onPeerUnlinked = { id ->
+                windows.value.forEach { (sessionId, window) ->
+                    window.store.closeUnlinkedSession(id)
+                    if (window.store.openSession.value.sessionId == null) releaseWindow(sessionId, window.key, removed = true)
+                }
+            },
         )
         presenter = TimelinePresenter(created, child, withOutputs = true)
         val savedMarks = SessionMarks(api, child)
@@ -249,6 +290,13 @@ class WinHost(
         AppLog.log("win-host", "store installed for $url")
         device.install(api) { connection === next && !created.unauthenticated.value }
         attachStateObservers(created, inboxStore, child)
+        child.launch {
+            created.removedSessions.collect { ids ->
+                if (_store.value === created) ids.forEach { id ->
+                    windows.value[id]?.let { releaseWindow(id, it.key, removed = true) }
+                }
+            }
+        }
         created.refresh()
 
         val pushed = ListsFeed(
@@ -269,6 +317,7 @@ class WinHost(
     }
 
     fun uninstall() {
+        browser.close()
         device.clear()
         closeAllTerminals()
         poll?.cancel()
@@ -276,7 +325,9 @@ class WinHost(
         feed?.cancel()
         feed = null
         listsFeed = null
-        val finalWrites = listOfNotNull(_store.value?.captureFinalFlush())
+        val closing = windows.value
+        windows.value = emptyMap()
+        val finalWrites = closing.values.map { it.shutdown() } + listOfNotNull(_store.value?.captureFinalFlush())
         _store.value?.clear()
         _store.value = null
         presenter = null
@@ -292,6 +343,75 @@ class WinHost(
         connection = null
         detached = false
         emitConnectionState("disconnected", "")
+    }
+
+    internal fun sessionStore(sessionId: String?): SessionStore? =
+        sessionId?.let { windows.value[it]?.store } ?: _store.value
+
+    /** Called on hostDispatcher. Hand off the stream before the new reader subscribes.
+     * The main store keeps the only list poll, route table, device and notifications. */
+    internal fun openWindow(main: SessionStore, server: RiffetApi, sessionId: String, key: String): Boolean {
+        val session = main.list.value.sessions.firstOrNull { it.id == sessionId } ?: return false
+        val parent = storeScope?.coroutineContext?.get(Job) ?: return false
+        if (key.isBlank() || ':' in key || windows.value.size + 1 >= WORKSPACE_PANE_BUDGET_MAX_PANES ||
+            sessionId in windows.value || windows.value.values.any { it.key == key }) return false
+        val child = CoroutineScope(SupervisorJob(parent) + hostDispatcher + failures)
+        val store = SessionStore(api = server, scope = child, routingOwner = main, timelineCache = timelines)
+        val window = ConversationWindow(key, store, child)
+        if (main.openSession.value.sessionId == sessionId) {
+            val flush = main.captureFinalFlush()
+            main.closeSelected()
+            writeAfterClose(listOf(flush))
+        }
+        windows.value += sessionId to window
+        store.select(session)
+        child.launch {
+            store.connection.collect { state ->
+                if (windows.value[sessionId] === window) {
+                    emitConnectionState(state::class.simpleName.orEmpty().lowercase(), server.baseUrl, "window:$key:connection")
+                }
+            }
+        }
+        observeConversation(store, child, TimelinePresenter(store, child, withOutputs = true), server, _inbox.value) { type, payload ->
+            if (windows.value[sessionId] === window) onEvent("window:$key:$type", payload)
+        }
+        return true
+    }
+
+    internal fun closeWindow(sessionId: String, key: String) = runBlocking(hostDispatcher) {
+        releaseWindow(sessionId, key)
+    }
+
+    private fun releaseWindow(sessionId: String, key: String, removed: Boolean = false) {
+        val window = windows.value[sessionId]?.takeIf { it.key == key } ?: return
+        windows.value -= sessionId
+        val flush = window.shutdown()
+        if (removed) onEvent("window:$key:removed", "{}") else writeAfterClose(listOf(flush))
+    }
+
+    /** Serialize the selection check with select() and the start of send/stop on the store dispatcher. */
+    internal fun <T> storeCommand(
+        baseUrl: String?,
+        sessionId: String? = null,
+        action: suspend (SessionStore, RiffetApi) -> T,
+    ): T {
+        val installed = sessionStore(sessionId)
+        val server = api
+        val opened = installed?.openSession?.value
+        return runBlocking(hostDispatcher) {
+            check(installed != null && server != null && installed === sessionStore(sessionId) && api === server &&
+                server.baseUrl == baseUrl?.trimEnd('/') && _store.value?.unauthenticated?.value == false &&
+                !installed.unauthenticated.value) {
+                L10n.uiText("composer.error.sessionMissing")
+            }
+            if (sessionId != null) {
+                val current = installed.openSession.value
+                check(current.epoch == opened?.epoch && current.selected?.id == sessionId && current.sessionId == sessionId) {
+                    L10n.uiText("composer.error.sessionMissing")
+                }
+            }
+            action(installed, server)
+        }
     }
 
     fun poke() {
@@ -334,8 +454,7 @@ class WinHost(
 
     fun sendTerminalBytes(terminalId: String, bytes: ByteArray): Boolean {
         val conn = terminals[terminalId] ?: return false
-        conn.sendInput(bytes.decodeToString())
-        return true
+        return conn.trySendInput(bytes.decodeToString())
     }
 
     fun resizeTerminal(terminalId: String, cols: Int, rows: Int): Boolean {
@@ -386,15 +505,19 @@ class WinHost(
         inboxStore: InboxStore?,
         child: CoroutineScope,
     ) {
+        val activeApi = api
+        val baseUrl = activeApi?.baseUrl.orEmpty()
         child.launch {
             created.connection.collect { state ->
-                emitConnectionState(state::class.simpleName.orEmpty().lowercase(), api?.baseUrl.orEmpty())
+                if (_store.value === created) emitConnectionState(state::class.simpleName.orEmpty().lowercase(), baseUrl)
             }
         }
         child.launch {
+            var previous = emptyMap<String, SessionState>()
             created.list.collect { listState ->
                 val payload = RiffetJson.instance.encodeToString(
                     buildJsonObject {
+                        put("baseUrl", baseUrl)
                         put("sessionCount", listState.sessions.size)
                         put("projectCount", listState.projects.size)
                         put("sessions", buildJsonArray {
@@ -417,26 +540,71 @@ class WinHost(
                                     put("id", p.id)
                                     put("name", p.name)
                                     put("path", p.cwd)
+                                    put("systemProject", p.system != null || p.isAssistant || p.isQuickChat)
                                     put("archived", p.archivedAt != null)
                                 })
                             }
                         })
                     },
                 )
+                if (_store.value !== created) return@collect
                 onEvent("lists", payload)
+                if (listState.loaded && listState.error == null) {
+                    for ((session, kind) in sessionAlerts(previous, listState.sessions)) {
+                        onEvent("session_alert", buildJsonObject {
+                            put("baseUrl", baseUrl)
+                            put("sessionId", session.id)
+                            put("title", session.displayTitle ?: session.title)
+                            put("kind", kind.name.lowercase())
+                        }.toString())
+                    }
+                    previous = listState.sessions.associate { it.id to it.state }
+                }
             }
         }
+        observeConversation(created, child, presenter, activeApi, inboxStore) { type, payload ->
+            if (_store.value === created) onEvent(type, payload)
+        }
+        if (inboxStore != null) {
+            child.launch {
+                inboxStore.state.collect { state ->
+                    val payload = RiffetJson.instance.encodeToString(
+                        buildJsonObject {
+                            put("baseUrl", baseUrl)
+                            put("count", state.questions.size + state.notices.size)
+                        },
+                    )
+                    if (_store.value === created) onEvent("inbox", payload)
+                }
+            }
+        }
+    }
+
+    private fun observeConversation(
+        created: SessionStore,
+        child: CoroutineScope,
+        presenter: TimelinePresenter?,
+        activeApi: RiffetApi?,
+        inboxStore: InboxStore?,
+        emit: (String, String) -> Unit,
+    ) {
+        val baseUrl = activeApi?.baseUrl.orEmpty()
         child.launch {
-            created.selected.collect { selected ->
-                val payload = RiffetJson.instance.encodeToString(
-                    buildJsonObject {
-                        put("sessionId", selected?.id.orEmpty())
-                        put("working", selected?.state?.active == true)
+            created.openSession.map { Triple(it.selected?.id.orEmpty(), it.working, it.runs.size) }
+                .distinctUntilChanged().collect { (id, working, runs) ->
+                    val payload = buildJsonObject {
+                        put("baseUrl", baseUrl)
+                        put("sessionId", id)
+                        put("working", working)
                         put("eventCount", presenter?.content?.value?.grouping?.rows?.size ?: 0)
-                        put("runCount", created.runs.value.size)
-                    },
-                )
-                onEvent("session_core", payload)
+                        put("runCount", runs)
+                    }
+                    emit("session_core", payload.toString())
+                }
+        }
+        if (activeApi != null) child.launch {
+            created.observeComposer(activeApi) { payload ->
+                emit("composer", payload)
             }
         }
         child.launch {
@@ -444,6 +612,7 @@ class WinHost(
                 if (frame == null) return@collect
                 val payload = RiffetJson.instance.encodeToString(
                     buildJsonObject {
+                        put("baseUrl", baseUrl)
                         put("sessionId", frame.sessionId.orEmpty())
                         put("loaded", frame.loaded)
                         put("showsWorking", frame.showsWorking)
@@ -456,6 +625,8 @@ class WinHost(
                                         put("key", row.key)
                                         put("kind", "process")
                                         put("running", row.running)
+                                        put("expanded", !row.canAutoFold)
+                                        put("stopped", row.stopped)
                                         put("toolCount", row.toolCount)
                                         put("issueCount", row.issueCount)
                                         put("text", row.answerText.orEmpty())
@@ -472,21 +643,21 @@ class WinHost(
                                     })
                                 }
                             }
+                            if (frame.todos.isNotEmpty()) add(buildJsonObject {
+                                put("key", "win:todos")
+                                put("kind", "plan")
+                                put("text", formatTodos(frame.todos))
+                            })
                         })
                     },
                 )
-                onEvent("timeline", payload)
+                emit("timeline", payload)
             }
         }
         if (inboxStore != null) {
             child.launch {
-                inboxStore.state.collect { state ->
-                    val payload = RiffetJson.instance.encodeToString(
-                        buildJsonObject {
-                            put("count", state.questions.size + state.notices.size)
-                        },
-                    )
-                    onEvent("inbox", payload)
+                created.observeInteractions(baseUrl, inboxStore) { payload ->
+                    emit("interaction", payload)
                 }
             }
         }
@@ -542,6 +713,16 @@ class WinHost(
                 put("kind", "user")
                 put("text", item.text)
                 if (!item.senderName.isNullOrBlank()) put("sender", item.senderName)
+                if (item.attachments.isNotEmpty()) put("attachments", buildJsonArray {
+                    for (file in item.attachments) add(buildJsonObject {
+                        put("name", file.name)
+                        file.id?.let { put("id", it) }
+                        file.mimeType?.let { put("mimeType", it) }
+                        file.type?.let { put("type", it) }
+                    })
+                })
+                val references = item.references.map { "@${it.title}" }
+                if (references.isNotEmpty()) put("detail", references.joinToString(" · "))
             }
             is TimelineItem.Assistant -> {
                 put("kind", "assistant")
@@ -552,40 +733,77 @@ class WinHost(
                 put("text", item.text)
             }
             is TimelineItem.Tool -> {
-                val view = toolView(item.event.base)
-                put("kind", "tool")
-                put("title", view?.title ?: item.event.type)
-                put("text", view?.command.orEmpty())
-                put("status", view?.status.orEmpty())
+                val view = toolPresentation(item, root = null, stale = settled)
+                put("kind", if (view.opensSubagent) "agent" else "tool")
+                put("title", view.title)
+                put("running", view.running)
+                if (view.failed) put("status", "failed")
+                val body = buildList {
+                    view.detail?.let { add(it) }
+                    view.command?.takeIf { it != view.title }?.let { add(it) }
+                    if (view.showsDiffStats) add("+${view.added} −${view.removed}")
+                    for (location in view.locations) add(location.path + (location.line?.let { ":$it" } ?: ""))
+                    for (block in view.blocks) when (block) {
+                        is ToolBlock.Text -> add(block.text)
+                        is ToolBlock.QuestionAnswer -> {
+                            block.question?.let { add(it) }
+                            addAll(block.answers.ifEmpty { block.options })
+                        }
+                        is ToolBlock.Diff -> block.path?.let { add(it) }
+                        is ToolBlock.Terminal -> add(block.terminalId)
+                        is ToolBlock.Image -> if (inlineImage(block.image.dataUrl) == null) add(block.image.placeholder)
+                    }
+                }
+                put("text", body.joinToString("\n"))
+                val images = view.images.mapNotNull { inlineImage(it.dataUrl) }
+                if (images.isNotEmpty()) put("images", buildJsonArray { images.forEach { add(it) } })
             }
             is TimelineItem.Status -> {
                 put("kind", "status")
                 put("text", item.text)
+                put("status", item.tone.name.lowercase())
                 if (!item.detail.isNullOrBlank()) put("detail", item.detail)
             }
             is TimelineItem.Image -> {
                 put("kind", "image")
-                put("text", item.src)
+                put("text", inlineImage(item.src).orEmpty())
             }
             is TimelineItem.TaskNotification -> {
                 put("kind", "notification")
                 put("title", item.title)
-                put("text", item.detail.orEmpty())
+                put("status", item.status.name.lowercase())
+                put("text", listOfNotNull(item.command, item.detail).distinct().joinToString("\n"))
             }
             is TimelineItem.Plan -> {
                 put("kind", "plan")
-                put("text", item.entries.joinToString("\n") { it.toString() })
+                put("text", formatTodos(todoEntries(item)))
             }
-            else -> {
-                put("kind", "other")
-                put("text", item.event.type)
+            is TimelineItem.Activity -> {
+                val activity = activityView(item.activity)
+                put("kind", "activity")
+                put("text", activity.summary)
+                put("running", activity.running)
+                put("detail", item.activity.detail)
             }
         }
     }
 
-    private fun emitConnectionState(state: String, url: String) {
+    private fun inlineImage(src: String?) = src?.takeIf {
+        it.startsWith("data:image/") && it.length <= FILE_BUDGET_PREVIEW_EMBEDDED_IMAGE_BYTES * 4 / 3
+    }
+
+    private fun formatTodos(todos: List<TodoEntry>) = todos.joinToString("\n") {
+        val marker = when (it.status) {
+            TodoStatus.PENDING -> "○"
+            TodoStatus.IN_PROGRESS -> "◉"
+            TodoStatus.COMPLETED -> "✓"
+        }
+        "$marker ${it.content}"
+    }
+
+    private fun emitConnectionState(state: String, url: String, type: String = "connection") {
         onEvent(
-            "connection",
+            type,
             RiffetJson.instance.encodeToString(
                 buildJsonObject {
                     put("state", state)

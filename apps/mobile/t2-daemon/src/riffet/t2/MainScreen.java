@@ -47,10 +47,16 @@ final class MainScreen {
     private final Context context;
     private final DisplayManager dm;
 
+    /** Callback invoked when the default display's geometry or rotation changes. */
+    interface DisplayChangeCallback {
+        void onDisplayChanged(int width, int height, int rotation, boolean rotated);
+    }
+
     /** Current default-display real metrics; refreshed at most once per second unless invalidated. */
     private volatile int width;
     private volatile int height;
     private volatile int dpi;
+    private volatile int rotation;
     private volatile long metricsFetchedAtMs;
     private static final long METRICS_TTL_MS = 1000L;
 
@@ -60,10 +66,15 @@ final class MainScreen {
     private Handler readerHandler;
     private ImageReader reader;
     private VirtualDisplay mirror;
-    /** Dedicated AUTO_MIRROR display feeding the H.264 encoder; independent of the JPEG mirror. */
+    private SurfaceControlMirror scMirror;
+    /** Dedicated AUTO_MIRROR (or Tier A2 SurfaceControl) display feeding the H.264 encoder. */
     private VirtualDisplay streamMirror;
-    /** Set once Tier A is proven unavailable; all later captures go straight to screencap. */
+    private SurfaceControlMirror streamScMirror;
+    /** Set once both Tier A1 and Tier A2 are proven unavailable; later captures go to screencap. */
     private boolean mirrorUnavailable;
+
+    private HandlerThread displayListenerThread;
+    private DisplayManager.DisplayListener displayListener;
 
     private Image latestImage;
     private Bitmap scratchRawBitmap;
@@ -82,10 +93,15 @@ final class MainScreen {
         this.width = metrics[0];
         this.height = metrics[1];
         this.dpi = metrics[2];
+        this.rotation = metrics[3];
     }
 
     int displayId() {
         return Display.DEFAULT_DISPLAY;
+    }
+
+    DisplayManager displayManager() {
+        return dm;
     }
 
     int[] size() {
@@ -107,24 +123,81 @@ final class MainScreen {
         return dpi;
     }
 
+    int rotation() {
+        refreshMetrics(false);
+        return rotation;
+    }
+
+    void refreshGeometryNow() {
+        refreshMetrics(true);
+    }
+
+    /** Registers a DisplayListener on the default display for hot rotation/geometry sync. */
+    void registerDisplayListener(DisplayChangeCallback callback) {
+        if (dm == null || displayListener != null) return;
+        try {
+            displayListenerThread = new HandlerThread("riffet-t2-display-listener");
+            displayListenerThread.start();
+            Handler h = new Handler(displayListenerThread.getLooper());
+            displayListener = new DisplayManager.DisplayListener() {
+                @Override public void onDisplayAdded(int displayId) {}
+                @Override public void onDisplayRemoved(int displayId) {}
+                @Override public void onDisplayChanged(int displayId) {
+                    if (displayId != Display.DEFAULT_DISPLAY) return;
+                    int prevRot = rotation;
+                    int prevW = width;
+                    int prevH = height;
+                    refreshMetrics(true);
+                    boolean rotated = (prevRot != rotation) || (prevW != width) || (prevH != height);
+                    if (rotated && (width != readerWidth || height != readerHeight)) {
+                        tearDownMirror();
+                    }
+                    if (callback != null) {
+                        callback.onDisplayChanged(width, height, rotation, prevRot != rotation);
+                    }
+                }
+            };
+            dm.registerDisplayListener(displayListener, h);
+        } catch (Throwable ignored) {
+            // Best-effort hot-sync; metrics still refresh on handshake and capture.
+        }
+    }
+
     /**
-     * Creates a dedicated {@code FLAG_PUBLIC | FLAG_AUTO_MIRROR} VirtualDisplay at the encoder
-     * geometry that mirrors the default display straight into the encoder Surface. This is separate
-     * from the {@link ImageReader} JPEG mirror so streaming and {@code capture()} coexist.
+     * Creates a dedicated {@code FLAG_PUBLIC | FLAG_AUTO_MIRROR} VirtualDisplay (falling back to
+     * Tier A2 {@link SurfaceControlMirror} on OEM ROMs that reject {@code AUTO_MIRROR}) at the
+     * encoder geometry. Separate from the {@link ImageReader} JPEG mirror so streaming and
+     * {@code capture()} coexist.
      */
     void attachEncoderSurface(Surface surface, int encW, int encH) {
         if (surface == null) throw new IllegalArgumentException("encoder surface is null");
-        if (dm == null) throw new IllegalStateException("DisplayManager unavailable");
         synchronized (bitmapUseLock) {
             releaseStreamMirrorLocked();
-            int d = Math.max(120, dpi);
-            VirtualDisplay created = dm.createVirtualDisplay(
-                "RiffetMainStream", encW, encH, d, surface,
-                FLAG_PUBLIC | FLAG_AUTO_MIRROR);
-            if (created == null || created.getDisplay() == null) {
-                throw new IllegalStateException("createVirtualDisplay(main stream) returned null");
+            refreshMetrics(true);
+            VirtualDisplay created = SurfaceControlMirror.tryAutoMirror(
+                dm, "RiffetMainStream", encW, encH, dpi, surface
+            );
+            if (created != null) {
+                streamMirror = created;
+                return;
             }
-            streamMirror = created;
+            try {
+                streamScMirror = SurfaceControlMirror.create(
+                    "RiffetMainStream",
+                    Display.DEFAULT_DISPLAY,
+                    surface,
+                    width,
+                    height,
+                    encW,
+                    encH
+                );
+            } catch (Throwable t) {
+                throw new IllegalStateException(
+                    "attachEncoderSurface failed (AUTO_MIRROR and SurfaceControl unavailable): "
+                        + t.getMessage(),
+                    t
+                );
+            }
         }
     }
 
@@ -140,6 +213,10 @@ final class MainScreen {
             try { streamMirror.release(); } catch (Throwable ignored) {}
             streamMirror = null;
         }
+        if (streamScMirror != null) {
+            try { streamScMirror.close(); } catch (Throwable ignored) {}
+            streamScMirror = null;
+        }
     }
 
     private void refreshMetrics(boolean force) {
@@ -152,11 +229,12 @@ final class MainScreen {
             width = metrics[0];
             height = metrics[1];
             if (metrics[2] > 0) dpi = metrics[2];
+            rotation = metrics[3] & 0x03;
         }
         metricsFetchedAtMs = now;
     }
 
-    /** Returns {@code [width, height, dpi]} for the current default display. */
+    /** Returns {@code [width, height, dpi, rotation]} for the current default display. */
     private int[] resolveMetrics() {
         try {
             Display d = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
@@ -166,11 +244,20 @@ final class MainScreen {
                 DisplayMetrics dm2 = new DisplayMetrics();
                 d.getRealMetrics(dm2);
                 if (size.x > 0 && size.y > 0) {
-                    return new int[] { size.x, size.y, Math.max(120, dm2.densityDpi > 0 ? dm2.densityDpi : 420) };
+                    return new int[] {
+                        size.x,
+                        size.y,
+                        Math.max(120, dm2.densityDpi > 0 ? dm2.densityDpi : 420),
+                        d.getRotation() & 0x03,
+                    };
                 }
             }
         } catch (Throwable ignored) {
-            // Fall through to `wm size`.
+            // Fall through to DisplayManagerGlobal / `wm size`.
+        }
+        int[] dmgInfo = SurfaceControlMirror.queryDisplayInfo(Display.DEFAULT_DISPLAY);
+        if (dmgInfo != null) {
+            return dmgInfo;
         }
         return wmMetrics();
     }
@@ -208,7 +295,7 @@ final class MainScreen {
         } catch (Throwable ignored) {
             // Keep default density.
         }
-        return new int[] { w, h, Math.max(120, density) };
+        return new int[] { w, h, Math.max(120, density), w > h ? 1 : 0 };
     }
 
     Map<String, Object> capture(int maxEdge, int quality, boolean includeLuma, long sinceTimestampMs) {
@@ -217,7 +304,7 @@ final class MainScreen {
                 Map<String, Object> mirrored = captureMirror(maxEdge, quality, includeLuma, sinceTimestampMs);
                 if (mirrored != null) return mirrored;
             } catch (Throwable t) {
-                // createVirtualDisplay threw (OEM restriction) or mirror setup failed.
+                // Both AUTO_MIRROR and SurfaceControl mirror setup failed; fall back to screencap.
                 tearDownMirror();
                 mirrorUnavailable = true;
             }
@@ -225,19 +312,18 @@ final class MainScreen {
         return captureScreencap(maxEdge, quality, includeLuma);
     }
 
-    /** @return response map, or {@code null} when Tier A could not produce a frame (signal fallback). */
+    /** @return response map, or {@code null} when Tier A1+A2 could not produce a frame. */
     private Map<String, Object> captureMirror(int maxEdge, int quality, boolean includeLuma, long sinceTimestampMs)
         throws Exception {
         ensureMirror();
 
-        long deadline = System.currentTimeMillis() + FIRST_FRAME_WAIT_MS;
-        while (!hasFrame() && System.currentTimeMillis() < deadline) {
-            onImageAvailable(reader);
-            if (hasFrame()) break;
-            Thread.sleep(40L);
+        if (!waitForMirrorFrame(FIRST_FRAME_WAIT_MS)) {
+            // If Tier A1 AUTO_MIRROR produced no frame, promote to Tier A2 SurfaceControl before screencap.
+            if (mirror != null && scMirror == null && tryPromoteMirrorToSurfaceControl()) {
+                waitForMirrorFrame(FIRST_FRAME_WAIT_MS);
+            }
         }
         if (!hasFrame()) {
-            // AUTO_MIRROR accepted the display but the OEM never composites into it.
             tearDownMirror();
             mirrorUnavailable = true;
             return null;
@@ -274,10 +360,44 @@ final class MainScreen {
         }
     }
 
-    private void ensureMirror() {
+    private boolean waitForMirrorFrame(long waitMs) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + waitMs;
+        while (!hasFrame() && System.currentTimeMillis() < deadline) {
+            ImageReader r = reader;
+            if (r != null) onImageAvailable(r);
+            if (hasFrame()) return true;
+            Thread.sleep(40L);
+        }
+        return hasFrame();
+    }
+
+    private boolean tryPromoteMirrorToSurfaceControl() {
         synchronized (frameLock) {
-            if (mirror != null) return;
-            if (dm == null) throw new IllegalStateException("DisplayManager unavailable");
+            if (reader == null) return false;
+            if (mirror != null) {
+                try { mirror.release(); } catch (Throwable ignored) {}
+                mirror = null;
+            }
+            try {
+                scMirror = SurfaceControlMirror.create(
+                    "RiffetMainMirror",
+                    Display.DEFAULT_DISPLAY,
+                    reader.getSurface(),
+                    readerWidth,
+                    readerHeight,
+                    readerWidth,
+                    readerHeight
+                );
+                return true;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+    }
+
+    private void ensureMirror() throws Exception {
+        synchronized (frameLock) {
+            if (mirror != null || scMirror != null) return;
             int[] metrics = resolveMetrics();
             int w = Math.max(360, metrics[0]);
             int h = Math.max(360, metrics[1]);
@@ -291,13 +411,22 @@ final class MainScreen {
             reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
             reader.setOnImageAvailableListener(this::onImageAvailable, readerHandler);
 
-            VirtualDisplay created = dm.createVirtualDisplay(
-                "RiffetMainMirror", w, h, d, reader.getSurface(),
-                FLAG_PUBLIC | FLAG_AUTO_MIRROR);
-            if (created == null || created.getDisplay() == null) {
-                throw new IllegalStateException("createVirtualDisplay(AUTO_MIRROR) returned null");
+            VirtualDisplay created = SurfaceControlMirror.tryAutoMirror(
+                dm, "RiffetMainMirror", w, h, d, reader.getSurface()
+            );
+            if (created != null) {
+                mirror = created;
+                return;
             }
-            mirror = created;
+            scMirror = SurfaceControlMirror.create(
+                "RiffetMainMirror",
+                Display.DEFAULT_DISPLAY,
+                reader.getSurface(),
+                w,
+                h,
+                w,
+                h
+            );
         }
     }
 
@@ -469,6 +598,7 @@ final class MainScreen {
         }
         width = metrics[0];
         height = metrics[1];
+        rotation = metrics[3] & 0x03;
         metricsFetchedAtMs = System.currentTimeMillis();
         // Rebuild the mirror surface on next capture if dimensions rotated.
         if (metrics[0] != readerWidth || metrics[1] != readerHeight) {
@@ -482,6 +612,8 @@ final class MainScreen {
             synchronized (frameLock) {
                 try { if (mirror != null) mirror.release(); } catch (Throwable ignored) {}
                 mirror = null;
+                try { if (scMirror != null) scMirror.close(); } catch (Throwable ignored) {}
+                scMirror = null;
                 try { if (reader != null) reader.close(); } catch (Throwable ignored) {}
                 reader = null;
                 readerHandler = null;
@@ -508,6 +640,14 @@ final class MainScreen {
     }
 
     void close() {
+        if (dm != null && displayListener != null) {
+            try { dm.unregisterDisplayListener(displayListener); } catch (Throwable ignored) {}
+            displayListener = null;
+        }
+        if (displayListenerThread != null) {
+            try { displayListenerThread.quitSafely(); } catch (Throwable ignored) {}
+            displayListenerThread = null;
+        }
         synchronized (bitmapUseLock) {
             releaseStreamMirrorLocked();
         }

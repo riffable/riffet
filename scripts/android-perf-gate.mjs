@@ -10,7 +10,7 @@
 //   --runs <n>               Cold-start runs for Gate 1 (default: 5)
 //   --compile <mode>         Pre-gate dexopt compile mode: speed | speed-profile | none (default: speed)
 //   --tabs <coords>          Override 4 bottom-tab centers: x0,y0;x1,y1;x2,y2;x3,y3
-//   --max-startup-ms <ms>    Gate 1 max cold-start median in ms (default: 400)
+//   --max-startup-ms <ms>    Gate 1 max cold-start TotalTime in ms (default: 400)
 //   --max-late-pct <pct>     Gate 3 max late-frame percentage (default: 2)
 //   --max-main-p99-ms <ms>   Gate 3 max main-thread frame p99 in ms (default: 8)
 //   --max-jank-pct <pct>     Gate 3 max dumpsys gfxinfo janky percentage (default: 3)
@@ -46,7 +46,7 @@ Options:
   --runs <n>               Cold-start runs for Gate 1, 1-100 (default: 5)
   --compile <mode>         Compile mode before gates: speed | speed-profile | none (default: speed)
   --tabs <coords>          Explicit 4-tab coordinates: x0,y0;x1,y1;x2,y2;x3,y3
-  --max-startup-ms <ms>    Gate 1 cold-start median budget in ms (default: 400)
+  --max-startup-ms <ms>    Gate 1 cold-start TotalTime budget in ms (default: 400)
   --max-late-pct <pct>     Gate 3 late-frame percentage budget (default: 2)
   --max-main-p99-ms <ms>   Gate 3 main-thread p99 budget in ms (default: 8)
   --max-jank-pct <pct>     Gate 3 gfxinfo janky percentage budget (default: 3)
@@ -373,20 +373,35 @@ function runGate1ColdStart(pkg, runs, maxStartupMs, log) {
     },
   );
   const data = JSON.parse(out.trim());
-  const passed = data.median <= maxStartupMs;
+  if (data.package !== pkg || data.coldStartMs?.length !== runs ||
+      !data.coldStartMs.every(ms => Number.isSafeInteger(ms) && ms > 0) ||
+      data.fullyDrawnMs?.length !== runs) {
+    throw new Error(`Invalid cold start samples for ${pkg}: expected ${runs} launches`);
+  }
+  const overBudget = data.coldStartMs.filter(ms => ms > maxStartupMs).length;
+  const fullyDrawn = data.fullyDrawnMs.filter(ms => ms !== null).sort((a, b) => a - b);
+  const count = fullyDrawn.length;
+  const fullyDrawnMedianMs = count ? (fullyDrawn[Math.floor((count - 1) / 2)] + fullyDrawn[Math.floor(count / 2)]) / 2 : null;
+  const fullyDrawnP95Ms = count ? fullyDrawn[Math.ceil(count * 0.95) - 1] : null;
+  const fullyDrawnSummary = count ? `median=${fullyDrawnMedianMs}ms, p95=${fullyDrawnP95Ms}ms, max=${fullyDrawn.at(-1)}ms` : 'unavailable';
   return {
     id: 'gate1-cold-start',
     name: 'Cold Start',
-    status: passed ? 'PASS' : 'FAIL',
+    status: overBudget === 0 ? 'PASS' : 'FAIL',
     metrics: {
       runs,
+      overBudget,
+      fullyDrawnSamplesMs: data.fullyDrawnMs,
+      fullyDrawnMedianMs,
+      fullyDrawnP95Ms,
+      fullyDrawnMaxMs: fullyDrawn.at(-1) ?? null,
       samplesMs: data.coldStartMs,
       medianMs: data.median,
       p95Ms: data.p95,
       maxMs: data.max,
     },
     thresholds: { maxStartupMs },
-    summary: `median=${data.median}ms (p95=${data.p95}ms, max=${data.max}ms) <= ${maxStartupMs}ms`,
+    summary: `${overBudget}/${runs} over ${maxStartupMs}ms (median=${data.median}ms, p95=${data.p95}ms, max=${data.max}ms); Fully drawn ${count}/${runs} (${fullyDrawnSummary})`,
   };
 }
 

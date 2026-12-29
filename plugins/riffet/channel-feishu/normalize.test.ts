@@ -7,6 +7,7 @@ import { CotRun, type CotEvent } from './cot.js';
 import { FeishuApiError, type FeishuApi } from './openapi.js';
 import { createNames, createReader } from './read.js';
 import { openTurnSurface, resumeTurnSurface } from './surface.js';
+import { createReactions } from './provider.js';
 
 const deps: NormalizeDeps = { account: 'acc', botOpenId: 'ou_bot', download: async () => ({ data: Buffer.from('x'), mimeType: 'image/png' }) };
 
@@ -691,5 +692,47 @@ describe('feishu COT protocol and card footer', () => {
     const overflowJson = JSON.stringify(overflow.body.elements.find(el => el.tag === 'collapsible_panel'));
     expect(overflowJson).not.toContain('done-should-not-leak');
     expect(overflowJson).toContain('其余 2 个已省略');
+  });
+
+  it('transitions reactions cleanly from queued (OneSecond) to received (Typing) to done (DONE) and clears queued markers after restart', async () => {
+    const ops: string[] = [];
+    let seq = 0;
+    const api = {
+      addReaction: async (id: string, emoji: string) => { ops.push(`add:${id}:${emoji}`); return `rx_${++seq}`; },
+      removeReaction: async (id: string, rx: string) => { ops.push(`del:${id}:${rx}`); },
+      call: async (_method: string, path: string, options?: { query?: Record<string, string> }) => {
+        ops.push(`list:${path}:${options?.query?.reaction_type ?? ''}`);
+        if (options?.query?.reaction_type === 'OneSecond') {
+          return { items: [{ reaction_id: 'rx_old_q', operator: { operator_type: 'app' } }] };
+        }
+        return { items: [] };
+      },
+    } as unknown as FeishuApi;
+
+    const reactions = createReactions(api);
+    // Concurrent transitions on the same message must serialize so the earlier reaction is still cleared.
+    await Promise.all([
+      reactions.set('om_q', 'queued'),
+      reactions.set('om_q', 'queued'),
+      reactions.set('om_q', 'received'),
+      reactions.set('om_q', 'done'),
+    ]);
+    expect(ops).toEqual([
+      'add:om_q:OneSecond',
+      'del:om_q:rx_1',
+      'add:om_q:Typing',
+      'del:om_q:rx_2',
+      'add:om_q:DONE',
+    ]);
+
+    ops.length = 0;
+    const restarted = createReactions(api);
+    await restarted.set('om_after_restart', 'done');
+    expect(ops).toEqual([
+      'list:/open-apis/im/v1/messages/om_after_restart/reactions:Typing',
+      'list:/open-apis/im/v1/messages/om_after_restart/reactions:OneSecond',
+      'del:om_after_restart:rx_old_q',
+      'add:om_after_restart:DONE',
+    ]);
   });
 });

@@ -52,7 +52,7 @@ import org.intellij.markdown.flavours.gfm.GFMTokenTypes
  */
 
 /** Nodes the walk still hands to `MarkdownElement` (a link definition is recorded there) but that draw nothing. */
-private val SilentTypes: Set<IElementType> = setOf(
+internal val SilentTypes: Set<IElementType> = setOf(
     MarkdownTokenTypes.EOL,
     MarkdownTokenTypes.WHITE_SPACE,
     MarkdownTokenTypes.LIST_BULLET,
@@ -91,13 +91,14 @@ internal fun ProseBlocks(
     components: MarkdownComponents,
     context: ProseContext,
     listDepth: Int = 0,
+    preceding: ASTNode? = null,
     modifier: Modifier = Modifier,
 ) {
     val prose = TimelineTheme.prose
     val anchor = LocalFindAnchor.current
     val leaves = LocalFindLeaves.current
     Column(modifier) {
-        var previous: ASTNode? = null
+        var previous: ASTNode? = preceding
         nodes.forEach { node ->
             val silent = node.type in SilentTypes || (node.type == MarkdownElementTypes.HTML_BLOCK && safeBreakNewlines(content.substring(node.startOffset, node.endOffset)) != null)
             if (!silent) {
@@ -225,6 +226,11 @@ internal fun ProseQuote(content: String, node: ASTNode, quoteColors: MarkdownCol
 
 /** The top-level column: what `MarkdownSuccess` does, with the `.md` gaps instead of one spacer per child. */
 @Composable
-internal fun ProseDocument(node: ASTNode, content: String, components: MarkdownComponents, modifier: Modifier) {
-    ProseBlocks(nodes = node.children, content = content, components = components, context = ProseContext.DOCUMENT, modifier = modifier)
+internal fun ProseDocument(node: ASTNode, content: String, components: MarkdownComponents, modifier: Modifier, page: ProsePage? = null) {
+    val blocks = node.children
+    val range = page?.slice?.blocks ?: blocks.indices
+    val previous = if ((page?.slice?.rows?.first ?: 0) > 0) null else
+        (range.first - 1 downTo 0).firstOrNull { blocks[it].type !in SilentTypes }?.let { blocks[it] }
+    ProseBlocks(nodes = blocks.subList(range.first, range.last + 1), content = content, components = components,
+        context = ProseContext.DOCUMENT, preceding = previous, modifier = modifier)
 }

@@ -16,6 +16,8 @@ export interface ListWindow {
   measure: (index: number) => (element: HTMLElement | null) => void;
   /** Whether the list is windowed at all. */
   windowed: boolean;
+  /** First real row height available, so an initial reveal can correct its estimate. */
+  measured: boolean;
   /** Scrolls entry `index` into view when it is not mounted, as `scrollIntoView({ block: 'nearest' })` would. */
   reveal: (index: number) => void;
 }
@@ -134,10 +136,10 @@ export function useListWindow({ count, kindOf, estimate, scroller, list }: Optio
     else if (bottom > scroll.scrollTop + scroll.clientHeight) scroll.scrollTop = bottom - scroll.clientHeight;
   }, [windowed, scroller, list, count, offsets]);
 
-  if (!windowed) return { from: 0, to: count, padTop: 0, padBottom: 0, measure, windowed, reveal };
+  if (!windowed) return { from: 0, to: count, padTop: 0, padBottom: 0, measure, windowed, measured: heights.size > 0, reveal };
   const from = Math.min(range[0], count);
   const to = Math.min(Math.max(range[1], from), count);
-  return { from, to, padTop: offsets[from]!, padBottom: offsets[count]! - offsets[to]!, measure, windowed, reveal };
+  return { from, to, padTop: offsets[from]!, padBottom: offsets[count]! - offsets[to]!, measure, windowed, measured: heights.size > 0, reveal };
 }
 
 /** The entry containing [y]: the last one whose top is at or above it. */

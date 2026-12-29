@@ -580,11 +580,12 @@ struct ConversationImage: View {
     var maxWidth: CGFloat? = nil
     /// Non-nil when rendered as a uniform square tile in a multi-image user attachment strip.
     var tileSize: CGFloat? = nil
-    @State private var image: UIImage?
-    @State private var error: String?
+    @Environment(\.transcriptLoadState) private var loads
+    @Environment(\.scenePhase) private var imageScenePhase
+    @State private var started: ConversationImageKey?
+    @State private var loaded: (key: ConversationImageKey, image: UIImage?, error: String?)?
     @State private var retry = 0
     @State private var preview = false
-    private var memoKey: String { ConversationLayoutMemo.imageKey(source: source, attachmentID: attachmentID, projectID: projectID) }
     private var vectorURL: URL? {
         guard attachmentID == nil, ((URL(string: source)?.path ?? source) as NSString).pathExtension.lowercased() == "svg", URL(string: source)?.scheme == nil else { return nil }
         // A server path is served as is; a project file goes through the themed preview renderer.
@@ -593,9 +594,15 @@ struct ConversationImage: View {
         return ConversationPreviewDocument.previewURL(raw, dark: scheme == .dark)
     }
     var body: some View {
-        let key = memoKey
-        // A reused cell starts with the decoded picture instead of a spinner that then resizes.
-        let shown = image ?? ConversationLayoutMemo.shared.image(key)
+        let resources = workbench.resources
+        let request = ConversationImageLoader.Request(resources, source: source, attachment: attachmentID, project: projectID)
+        let key = ConversationImageKey(source: request.key, attachmentID: attachmentID, retry: retry)
+        let result = loaded?.key == key ? loaded : nil
+        // A drag cancels queued work, but a visible image already downloading may finish.
+        let loadAllowed = result == nil && imageScenePhase == .active && (loads?.visible ?? true) && (started == key || (loads?.allowed ?? true))
+        // A cached bitmap is immediately available even during a drag.
+        let shown = result?.image ?? ConversationLayoutMemo.shared.image(request.key)
+        let error = result?.error
         Group {
             if let vectorURL {
                 ConversationWebPage(workbench: workbench, url: vectorURL).frame(height: 320)
@@ -624,7 +631,7 @@ struct ConversationImage: View {
                 .frame(width: tileSize, height: tileSize)
             } else {
                 ConversationImageFrame(
-                    shape: ConversationLayoutMemo.shared.imageShape(key, pixelSize: pixelSize),
+                    shape: ConversationLayoutMemo.shared.imageShape(request.shapeKey, pixelSize: pixelSize),
                     trailing: trailing,
                     alignment: alignment,
                     maxHeight: maxHeight,
@@ -647,44 +654,33 @@ struct ConversationImage: View {
                 }
             }
         }
-        .task(id: ConversationImageKey(source: source, attachmentID: attachmentID, retry: retry)) {
-            guard vectorURL == nil else { return }
-            if retry == 0, let cached = ConversationLayoutMemo.shared.image(key) { image = cached; return }
-            await load(key)
+        .task(id: loadAllowed ? key : nil) {
+            guard loadAllowed, vectorURL == nil else { return }
+            defer { if started == key { started = nil } }
+            if let shown { loaded = (key, shown, nil); return }
+            do {
+                let image = try await resources.transcriptImages.image(request, resources: resources) {
+                    started = key
+                }
+                try Task.checkCancellation()
+                withAnimation(RiffetMotion.release) { loaded = (key, image, nil) }
+            } catch is CancellationError { } catch {
+                if !Task.isCancelled { loaded = (key, nil, error.riffetMessage) }
+            }
         }
         .sheet(isPresented: $preview) {
-            if let shown { ConversationImageViewer(inline: shown, label: label.isEmpty ? String(localized: "图片", bundle: .riffet) : label, load: data, done: { preview = false }) }
+            if let shown {
+                ConversationImageViewer(inline: shown, label: label.isEmpty ? String(localized: "图片", bundle: .riffet) : label, load: {
+                    // A smaller inline bitmap was already the original. An image exactly at
+                    // the cap may be a resized preview unless the producer supplied its size.
+                    let edge = max(shown.size.width, shown.size.height) * shown.scale
+                    if let pixelSize {
+                        if max(pixelSize.width, pixelSize.height) <= edge { return shown }
+                    } else if edge < CGFloat(ConversationImageDecoder.displayEdge) { return shown }
+                    return try await resources.transcriptImages.image(request, viewer: true, resources: resources)
+                }, done: { preview = false }).id(request.key)
+            }
         }
-    }
-    /// The encoded image, read again for the viewer rather than kept: only attachments, which never
-    /// change, come from the disk cache (`ResourceClient`).
-    private func data() async throws -> Data {
-        if source.hasPrefix("data:"), let comma = source.firstIndex(of: ",") {
-            let payload = String(source[source.index(after: comma)...])
-            guard let decoded = await Task.detached(priority: .userInitiated, operation: { Data(base64Encoded: payload) }).value else { throw AttachmentImportError.unreadableImage }
-            return decoded
-        }
-        let url: URL?
-        if let attachmentID { url = workbench.resources.attachmentURL(attachmentID) }
-        else if let candidate = URL(string: source), candidate.scheme != nil { url = candidate }
-        else if let server = ConversationServerPath.url(source, resources: workbench.resources) { url = server }
-        else { url = workbench.resources.fileURL(projectID: projectID, path: source, image: true) }
-        guard let url else { throw URLError(.badURL) }
-        return try await workbench.resources.data(for: url)
-    }
-    private func load(_ key: String) async {
-        error = nil
-        image = nil
-        do {
-            let data = try await data()
-            try Task.checkCancellation()
-            let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data) }.value
-            try Task.checkCancellation()
-            guard let decoded else { throw AttachmentImportError.unreadableImage }
-            ConversationLayoutMemo.shared.store(decoded, for: key)
-            // The frame was reserved up front, so only the picture fades in; nothing moves.
-            withAnimation(RiffetMotion.release) { image = decoded }
-        } catch is CancellationError { } catch { self.error = error.riffetMessage }
     }
 }
 
@@ -693,13 +689,13 @@ struct ConversationImage: View {
 private struct ConversationImageViewer: View {
     let inline: UIImage
     let label: String
-    let load: () async throws -> Data
+    let load: @MainActor () async throws -> UIImage
     let done: () -> Void
     @State private var full: UIImage?
     var body: some View {
         let shown = full ?? inline
         NavigationStack {
-            ProjectImagePreview(image: shown).accessibilityLabel(label)
+            ProjectImagePreview(image: shown, preservesZoomOnUpgrade: true).accessibilityLabel(label)
                 .navigationTitle(label).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("完成", action: done) }
@@ -710,9 +706,8 @@ private struct ConversationImageViewer: View {
                 }
         }
         .task {
-            guard let data = try? await load(), !Task.isCancelled else { return }
-            let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data, maximumPixelSize: ConversationImageDecoder.viewerEdge) }.value
-            guard let decoded, !Task.isCancelled, decoded.size.width * decoded.scale > inline.size.width * inline.scale else { return }
+            guard let decoded = try? await load(), !Task.isCancelled,
+                  max(decoded.size.width, decoded.size.height) * decoded.scale > max(inline.size.width, inline.size.height) * inline.scale else { return }
             full = decoded
         }
     }

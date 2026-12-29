@@ -19,7 +19,8 @@ import { fetchConfiguredGatewayModels } from './local-gateway-catalog.js';
 export { sourceEndpoint };
 export type { ModelSourceBackend, ResolvedSource };
 
-let providers: () => readonly ModelSourceProvider[] = () => [];
+const noProviders = (): readonly ModelSourceProvider[] => [];
+let providers = noProviders;
 let activate: (source: string) => Promise<void> = async () => undefined;
 let declaredRole: (source: string) => ModelSourceProvider['role'] = () => undefined;
 
@@ -41,11 +42,12 @@ let catalogSettings: CatalogSettings | undefined;
  * Where sources come from: the app's plugin registry, consulted on every lookup so a source
  * follows its plugin being turned on or off. Until this is called no source resolves.
  */
-export function provideModelSources(lookup: () => readonly ModelSourceProvider[], ensure?: (source: string) => Promise<void>, role?: (source: string) => ModelSourceProvider['role'], catalog?: CatalogSettings): void {
+export function provideModelSources(lookup: () => readonly ModelSourceProvider[], ensure?: (source: string) => Promise<void>, role?: (source: string) => ModelSourceProvider['role'], catalog?: CatalogSettings): () => void {
   catalogSettings = catalog;
   providers = lookup;
   activate = ensure ?? (async () => undefined);
   declaredRole = role ?? (() => undefined);
+  return () => { if (providers === lookup) provideModelSources(noProviders); };
 }
 
 /** Called from asynchronous launch/catalog boundaries before synchronous credential resolution. */

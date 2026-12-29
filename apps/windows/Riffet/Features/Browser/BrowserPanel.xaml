@@ -2,12 +2,14 @@
     x:Class="Riffet.Features.Browser.BrowserPanel"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:theme="using:Riffet.Theme"
     xmlns:tokens="using:Riffet.Theme.Generated">
-    <Grid Padding="8" RowSpacing="{x:Bind tokens:Space.Sm}">
+    <Grid Padding="{x:Bind PanelPadding}" RowSpacing="{x:Bind tokens:Space.Sm}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <Grid x:Name="Toolbar" ColumnSpacing="{x:Bind tokens:Space.Xs}" IsHitTestVisible="False">
             <Grid.ColumnDefinitions>
@@ -15,32 +17,57 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <Button x:Name="BackButton" Click="Back" Style="{StaticResource RiffetIconButtonStyle}"
                     ToolTipService.ToolTip="后退" AutomationProperties.Name="后退" IsEnabled="False">
-                <FontIcon Glyph="&#xE72B;" FontSize="{x:Bind tokens:FontSize.Sm}" />
+                <theme:RiffetIcon NameKey="ArrowLeft" />
             </Button>
             <Button x:Name="ForwardButton" Grid.Column="1" Click="Forward" Style="{StaticResource RiffetIconButtonStyle}"
                     ToolTipService.ToolTip="前进" AutomationProperties.Name="前进" IsEnabled="False">
-                <FontIcon Glyph="&#xE72A;" FontSize="{x:Bind tokens:FontSize.Sm}" />
+                <theme:RiffetIcon NameKey="ArrowRight" />
             </Button>
             <Button x:Name="ReloadButton" Grid.Column="2" Click="Reload" Style="{StaticResource RiffetIconButtonStyle}"
                     ToolTipService.ToolTip="刷新" AutomationProperties.Name="刷新" IsEnabled="False">
-                <FontIcon Glyph="&#xE72C;" FontSize="{x:Bind tokens:FontSize.Sm}" />
+                <theme:RiffetIcon NameKey="RefreshCw" />
             </Button>
             <TextBox x:Name="Address" Grid.Column="3" PlaceholderText="地址" AutomationProperties.Name="地址"
-                     KeyDown="SubmitAddress" IsEnabled="False" />
+                     Style="{StaticResource RiffetFieldStyle}" MinWidth="0" KeyDown="SubmitAddress" IsEnabled="False" />
+            <Button x:Name="TabsButton" Grid.Column="4" Click="ShowTabs" Style="{StaticResource RiffetIconButtonStyle}"
+                    AutomationProperties.Name="浏览器标签" ToolTipService.ToolTip="浏览器标签">
+                <theme:RiffetIcon NameKey="Ellipsis" />
+            </Button>
         </Grid>
         <StackPanel Grid.Row="1" Spacing="{x:Bind tokens:Space.Sm}">
-            <TextBlock x:Name="Status" TextWrapping="Wrap" />
-            <Button x:Name="WebButton" Click="OpenWeb">
+            <TextBlock x:Name="Status" Foreground="{ThemeResource RiffetFg3Brush}"
+                       FontSize="{x:Bind tokens:FontSize.Xs}" TextWrapping="Wrap" />
+            <StackPanel x:Name="Actions" Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}" Visibility="Collapsed">
+                <Button x:Name="Confirm" Click="Respond" Style="{StaticResource RiffetPrimaryButtonStyle}" />
+                <Button x:Name="Decline" Click="Respond" Style="{StaticResource RiffetChipButtonStyle}" Content="拒绝" />
+            </StackPanel>
+            <Button x:Name="Retry" Click="Reconnect" Content="重新连接" Visibility="Collapsed" Style="{StaticResource RiffetChipButtonStyle}" />
+            <Button x:Name="WebButton" Style="{StaticResource RiffetChipButtonStyle}" Click="OpenWeb">
                 <StackPanel Orientation="Horizontal" Spacing="{x:Bind tokens:Space.Sm}">
                     <TextBlock Text="在 Web 中打开浏览器插件" />
-                    <FontIcon Glyph="&#xE8A7;" FontSize="{x:Bind tokens:FontSize.Xs}" />
+                    <theme:RiffetIcon NameKey="ExternalLink" />
                 </StackPanel>
             </Button>
         </StackPanel>
-        <Image x:Name="Screenshot" Grid.Row="2" Stretch="Uniform" VerticalAlignment="Top"
+        <Image x:Name="Screenshot" Grid.Row="2" Stretch="Uniform" VerticalAlignment="Center"
+               PointerPressed="PointerDown" PointerReleased="PointerUp" PointerMoved="PointerMove"
+               PointerWheelChanged="Wheel" PointerCaptureLost="CaptureLost"
                AutomationProperties.Name="远程浏览器画面" />
+        <Grid x:Name="InputBar" Grid.Row="3" ColumnSpacing="{x:Bind tokens:Space.Xs}" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="PageText" PlaceholderText="网页输入" AutomationProperties.Name="网页输入"
+                     Style="{StaticResource RiffetFieldStyle}" KeyDown="InputKey" />
+            <Button Grid.Column="1" Style="{StaticResource RiffetIconButtonStyle}" Click="SendText"
+                    AutomationProperties.Name="输入到网页" ToolTipService.ToolTip="输入到网页">
+                <theme:RiffetIcon NameKey="ArrowUp" />
+            </Button>
+        </Grid>
     </Grid>
 </UserControl>

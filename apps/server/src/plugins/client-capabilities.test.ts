@@ -39,14 +39,22 @@ describe('what a client says it draws', () => {
 
   it('allows responsive code views on compact phone hosts while keeping desktop-only code views filtered out', () => {
     const desktopDash = view('desktop', { locations: ['main'], clients: ['web'], requires: ['bridge.plugin.query'] });
-    const mobileDash = view('responsive', { locations: ['main'], clients: ['web'], layout: 'responsive', requires: ['bridge.plugin.query', 'bridge.commands.execute'] });
+    const mobileDash = view('responsive', { locations: ['main'], clients: ['web'], layout: 'responsive', requires: ['bridge.plugin.query', 'bridge.commands.execute', 'ui.controls', 'ui.modelPicker', 'ui.progress'] });
     const androidCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.android);
+    const plugin = { declared: { views: [desktopDash, mobileDash] } } as PluginDescriptor;
+    const [phone] = descriptorsForClient([plugin], androidCaps);
+    expect(phone?.declared?.views).toEqual([mobileDash]);
+    expect(phone?.webMainViews).toEqual([{ id: desktopDash.id, title }]);
+    expect(descriptorsForClient([plugin], new Set(PLUGIN_CLIENT_CAPABILITIES.web))[0]?.webMainViews).toBeUndefined();
     const iosCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.ios);
     const webCaps = new Set(PLUGIN_CLIENT_CAPABILITIES.web);
     expect(viewDrawable(desktopDash, androidCaps)).toBe(false);
     expect(viewDrawable(mobileDash, androidCaps)).toBe(true);
     expect(viewDrawable(desktopDash, iosCaps)).toBe(false);
     expect(viewDrawable(mobileDash, iosCaps)).toBe(true);
+    for (const phoneCaps of [androidCaps, iosCaps]) {
+      expect(viewDrawable({ ...mobileDash, requires: [...mobileDash.requires!, 'bridge.files.read'] }, phoneCaps)).toBe(false);
+    }
     expect(viewDrawable(desktopDash, webCaps)).toBe(true);
     expect(viewDrawable(mobileDash, webCaps)).toBe(true);
   });
@@ -64,6 +72,7 @@ describe('what a client says it draws', () => {
     // The group is read from what the plugin declared, before filtering: a phone still files a menu-only plugin under conversations.
     const menuOnly = { id: 'acme.menu', declared: { commands: [{ id: 'acme.menu/t', title, menus: ['message'] }] } } as unknown as PluginDescriptor;
     expect(descriptorsForClient([menuOnly], caps('client.ios'))[0]!.group).toBe(pluginGroupOf(menuOnly.declared));
+    expect(descriptorsForClient([menuOnly], caps('client.ios'))[0]?.webMenuOnly).toBe(true);
     expect(descriptorsForClient([menuOnly], caps('client.ios'))[0]!.group).not.toBe('background');
   });
 

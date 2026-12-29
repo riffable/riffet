@@ -102,9 +102,17 @@ final class RiffetPush {
     }
 
     /// The paired server a push came from, by the `server` its payload names.
-    func origin(forServer id: String?) async -> String? {
-        if let id, let origin = servers[id] { return origin }
-        // Not reported to yet, or an older server restarted since (a new instance id): with one server there is no doubt.
+    func origin(forServer id: String?, allowUnmatched: Bool = true) async -> String? {
+        if let id {
+            if let origin = servers[id] { return origin }
+            // A registration may have succeeded before its health request failed.
+            if let origin = try? await client.findOrigin(serverId: id, allowInstanceId: allowUnmatched) {
+                remember(origin: origin, ids: [id])
+                return origin
+            }
+        }
+        guard allowUnmatched else { return nil }
+        // An older direct push can name a process that has since restarted.
         let paired = (try? await AppModel.shared.host.pairedServers()) ?? []
         return paired.count == 1 ? paired[0].origin : nil
     }
@@ -122,6 +130,14 @@ final class RiffetPush {
     func forget(origin: String) {
         reported.removeValue(forKey: origin)
         routes.removeValue(forKey: origin)
+        remember(origin: origin, ids: [])
+    }
+
+    private func remember(origin: String, ids: [String]) {
+        guard Set(servers.filter { $0.value == origin }.keys) != Set(ids) else { return }
+        servers = servers.filter { $0.value != origin }
+        for id in ids { servers[id] = origin }
+        AppStateDefaults.store.set(servers, forKey: "riffet.ios.push-servers")
     }
 
     /// Reports to every paired server whose last accepted report differs; [force] asks each again.
@@ -159,11 +175,7 @@ final class RiffetPush {
                 reported[server.origin] = fingerprint
                 routes[server.origin] = answer.route
                 let ids = [answer.serverId, answer.instanceId].compactMap { $0 }
-                if !ids.isEmpty, Set(servers.filter { $0.value == server.origin }.keys) != Set(ids) {
-                    servers = servers.filter { $0.value != server.origin }
-                    for id in ids { servers[id] = server.origin }
-                    AppStateDefaults.store.set(servers, forKey: "riffet.ios.push-servers")
-                }
+                if !ids.isEmpty { remember(origin: server.origin, ids: ids) }
             } catch {
                 // Tried again at the next change or return to the foreground.
                 AppLog.shared.log(tag: "push", message: "device report failed: \(error.riffetMessage)")

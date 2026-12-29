@@ -108,10 +108,13 @@ export class SessionFileSnapshots {
   constructor(private readonly dir: string) {}
 
   /** Wires the journal's CAS blob writer and active profile budgets from `createApp`. */
-  configure(options: { putBlob?: SnapshotBlobWriter; maxFileBytes?: number; maxSessionBytes?: number }): void {
+  configure(options: { putBlob?: SnapshotBlobWriter; maxFileBytes?: number; maxSessionBytes?: number }): () => void {
     if (options.putBlob !== undefined) this.putBlob = options.putBlob;
     if (options.maxFileBytes !== undefined) this.maxFileBytes = options.maxFileBytes;
     if (options.maxSessionBytes !== undefined) this.maxSessionBytes = options.maxSessionBytes;
+    // An older app may close after a successor has attached to the same directory.
+    const writer = options.putBlob;
+    return () => { if (this.putBlob === writer) this.putBlob = undefined; };
   }
 
   /** Persists a buffer into `session_blobs` within the per-session byte budget; deduplicates repeated hashes. */

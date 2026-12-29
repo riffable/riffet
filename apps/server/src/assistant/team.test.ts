@@ -16,6 +16,7 @@ import { AgentTeamService } from './team.js';
 import { AssistantStanding } from './standing.js';
 import { claudeWarmKey } from '../backends/claude/warm.js';
 import { WorkspaceService } from '../workspace/index.js';
+import { Store } from '../store.js';
 import { seedRun } from '../store/testing.js';
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -223,6 +224,71 @@ describe('team members (docs/TEAM.md)', () => {
     expect(names).toContain('memory/data.md');
     expect(names).not.toContain('memory/a.md');
     expect((await call('POST', url, { include: [], memory: [save.name] })).statusCode).toBe(400);
+  });
+
+  it('keeps the latest project decision across repeated tasks, a stale checkout and a database restart', async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), 'riffet-memory-history-'));
+    cleanups.push(() => rm(stateDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
+    const connect = () => {
+      const store = new Store(join(stateDir, 'workbench.db'));
+      const team = new AgentTeamService({ store, stateDir, isModelChat: () => false });
+      return { store, team, memory: new MemberMemoryService(store, team, stateDir) };
+    };
+    let { store, team, memory } = connect();
+    cleanups.push(async () => store.close());
+    const a = store.createProject(join(stateDir, 'one'), 'A');
+    const b = store.createProject(join(stateDir, 'two'), 'B');
+    const { id } = await team.create({ name: 'QA', scope: { kind: 'project', projectIds: [a.id, b.id] } }, { commit: false });
+    const name = 'checks.md';
+    const task = (projectId: string, day: number, text: string) => {
+      const session = store.createSession({ projectId, agentMemberId: id, kind: 'native', backendId: 'claude' });
+      const run = store.acceptNativeRun(session.id, 'run-' + day, { text, attachmentIds: [], context: [] }, { mode: 'default' });
+      seedRun(store, run.id, {
+        state: 'running', createdAt: new Date(Date.UTC(2025, 0, day)).toISOString(),
+        native: { ...run.native!, delivery: 'observed', stage: 'executing', nativeMessageId: 'user-' + day, nativeTurnId: 't' },
+      });
+      return {
+        session,
+        save: (body: string, quote?: string, topic = name) =>
+          memory.tool(session.id, { action: 'save', name: topic, text: body, quote, revision: memory.revision(id) }),
+        read: () => memory.tool(session.id, { action: 'read', projectId, name }),
+      };
+    };
+    const earlier = task(a.id, 1, 'Use npm');
+    const later = task(a.id, 2, 'Use pnpm');
+    const another = task(b.id, 3, 'Use yarn');
+    earlier.save('Use pnpm');
+    later.save('Use pnpm', 'Use pnpm');
+    another.save('Use yarn', 'Use yarn');
+    expect(later.read()).toMatchObject({ inferred: false, sources: [{ sessionId: later.session.id }] });
+    // Both callers fetched the latest revision, but only one has newer evidence.
+    expect(() => earlier.save('Use npm', 'Use npm')).toThrow(expect.objectContaining({ code: 'CONFIG_CONFLICT' }));
+    expect(() => task(a.id, 4, 'Another task').save('Use npm')).toThrow();
+    expect(later.read()).toMatchObject({ text: 'Use pnpm' });
+
+    const index = join(memoryFolder(team.memberDir(id), a.id), 'MEMORY.md');
+    const staleIndex = await readFile(index, 'utf8');
+    memory.edit(id, { name, projectId: a.id, text: 'Use bun', revision: memory.revision(id) });
+    await writeFile(index, staleIndex + '- [Notes](notes.md)\n');
+    task(a.id, 5, 'Check tests').save('Check tests', 'Check tests', 'tests.md');
+
+    store.close();
+    ({ store, team, memory } = connect());
+    const next = task(a.id, 6, 'Repeat the checks');
+    expect(next.read()).toMatchObject({ text: 'Use bun', inferred: false });
+    expect(memory.tool(next.session.id, { action: 'search', query: 'yarn' })).toMatchObject({ total: 0 });
+    const launch = new AssistantStanding({ store, team: () => team }).launch(a, next.session)!;
+    expect(launch.instructionFiles).toContain(index);
+    const restored = await readFile(index, 'utf8');
+    expect(restored).toContain('[Use bun](checks.md)');
+    expect(restored).not.toMatch(/Use (?:p?npm|yarn)/);
+    expect(restored).toContain('[Notes](notes.md)');
+    memory.edit(id, { name, projectId: a.id, text: null, revision: memory.revision(id) });
+    store.close();
+    ({ store, team, memory } = connect());
+    expect(() => next.read()).toThrow();
+    expect(() => later.save('Use pnpm', 'Use pnpm', 'renamed.md')).toThrow();
+    expect(another.read()).toMatchObject({ text: 'Use yarn' });
   });
 
   it('launches a member in a shared chat without the owner profile and memory, and never shares its warm process', async () => {

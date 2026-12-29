@@ -23,6 +23,8 @@ export interface StoredLink {
   dialer: boolean;
   peerFingerprint: string;
   inbound: boolean;
+  /** Fresh on every grant. Only the granting server sees this value. */
+  webLoginGrant?: string;
   outbound: boolean;
   createdAt: string;
   lastConnectedAt?: string;

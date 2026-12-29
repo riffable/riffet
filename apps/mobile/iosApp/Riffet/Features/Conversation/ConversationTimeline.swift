@@ -828,9 +828,16 @@ struct ConversationUnresolvedAttachment: View {
     let name: String
     var tileSize: CGFloat? = nil
     var singleLongEdge: CGFloat = 240
-    @State private var metadata: Attachment?
+    @Environment(\.transcriptLoadState) private var loads
+    @Environment(\.scenePhase) private var imageScenePhase
+    @State private var started: String?
+    @State private var metadata: (key: String, value: Attachment)?
     var body: some View {
-        let known = metadata ?? ConversationLayoutMemo.shared.metadata(attachment: id)
+        let resources = workbench.resources
+        let images = resources.transcriptImages
+        let key = images.attachmentKey(resources.attachmentURL(id)?.absoluteString ?? id)
+        let known = metadata?.key == key ? metadata?.value : ConversationLayoutMemo.shared.metadata(attachment: key)
+        let allowed = known == nil && imageScenePhase == .active && (loads?.visible ?? true) && (started == key || (loads?.allowed ?? true))
         Group {
             if let known {
                 if known.mimeType.lowercased().hasPrefix("image/"), known.mimeType.lowercased() != "image/svg+xml" {
@@ -838,12 +845,17 @@ struct ConversationUnresolvedAttachment: View {
                 } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name, mimeType: known.mimeType) }
             } else { ConversationAttachmentLink(workbench: workbench, id: id, name: name) }
         }
-        .task(id: id) {
-            guard known == nil, let api = workbench.api else { return }
-            if let fetched = try? await api.attachmentMetadata(attachmentId: id) {
-                ConversationLayoutMemo.shared.setMetadata(fetched, attachment: id)
-                metadata = fetched
+        .task(id: allowed ? key : nil) {
+            guard allowed, !images.retired, let api = workbench.api else { return }
+            let generation = images.generation
+            started = key
+            defer { if started == key { started = nil } }
+            guard let fetched = try? await api.attachmentMetadata(attachmentId: id),
+                  !Task.isCancelled, !images.retired else { return }
+            if images.generation == generation {
+                ConversationLayoutMemo.shared.setMetadata(fetched, attachment: key)
             }
+            metadata = (key, fetched)
         }
     }
 }

@@ -12,6 +12,8 @@ export type SecurityEventKind =
   | 'link-added'
   | 'link-removed'
   | 'link-inbound-changed'
+  | 'link-web-login-changed'
+  | 'link-web-login'
   | 'link-mismatch'
   | 'setting-changed'
   | 'access-denied'

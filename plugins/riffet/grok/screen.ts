@@ -33,7 +33,7 @@ export interface GrokSurface {
 const BOX_TOP = /^\s*╭─+╮\s*$/;
 const BOX_BOTTOM = /^\s*╰─+.*─+╯\s*$/;
 const COMPOSER = /^\s*│\s*❯(.*?)│?\s*$/;
-const FOOTER = /Ctrl\+x:shortcuts|\bEnter:send\b/;
+const FOOTER = /Ctrl\+[x.]:shortcuts|\bEnter:send\b/;
 const BUSY_FOOTER = /Ctrl\+c:cancel/;
 const BUSY_STATUS = /\[stop\]\s*$/;
 const RETRYING = /Connection failed\s*\|\s*Retrying\b/i;

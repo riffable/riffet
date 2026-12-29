@@ -152,7 +152,12 @@ private fun occurrenceAt(text: String, needle: String, nth: Int): Int {
  * counts, the text a reader sees, so code and link targets are counted or left out the same way;
  * only plain prose leaves can be drawn marked.
  */
-internal fun findMarks(prepared: PreparedMarkdown, highlight: FindHighlight): List<Map<Int, Pair<Int, Int>>?> {
+internal fun findMarks(
+    prepared: PreparedMarkdown,
+    highlight: FindHighlight,
+    // Even unmarkable code has a position in the source. A paged document has one segment.
+    onSourceStart: ((Int) -> Unit)? = null,
+): List<Map<Int, Pair<Int, Int>>?> {
     var rest = highlight.nth
     return prepared.segments.map { segment ->
         if (segment !is PreparedSegment.Text || rest < 0) return@map null
@@ -175,10 +180,13 @@ internal fun findMarks(prepared: PreparedMarkdown, highlight: FindHighlight): Li
         val end = found + highlight.needle.length
         val marks = HashMap<Int, Pair<Int, Int>>()
         var start = 0
+        var locate = onSourceStart
         for (piece in pieces) {
             val stop = start + piece.text.length
-            if (piece.leaf != null && start < end && stop > found) {
-                marks[piece.leaf] = maxOf(found, start) - start to minOf(end, stop) - start
+            if (start < end && stop > found && piece.sourceStart != null) {
+                locate?.invoke(piece.sourceStart)
+                locate = null
+                if (piece.markable) marks[piece.sourceStart] = maxOf(found, start) - start to minOf(end, stop) - start
             }
             start = stop
         }
@@ -186,8 +194,8 @@ internal fun findMarks(prepared: PreparedMarkdown, highlight: FindHighlight): Li
     }
 }
 
-/** A run of the segment's visible text; [leaf] is the source offset of a leaf that can be drawn marked. */
-private class Piece(val text: String, val leaf: Int?)
+/** A visible run with its source node. Only plain leaves can draw a text highlight. */
+private class Piece(val text: String, val sourceStart: Int?, val markable: Boolean = false)
 
 private val VISIBLE_LEAVES: Set<IElementType> = setOf(
     MarkdownTokenTypes.TEXT,
@@ -227,24 +235,24 @@ private fun collect(node: ASTNode, content: String, out: MutableList<Piece>) {
         type in VISIBLE_LEAVES -> {
             val text = node.getTextInNode(content).toString()
             // An escape or an entity is drawn as something other than its source: counted, not marked.
-            out += Piece(text, node.startOffset.takeIf { '\\' !in text && '&' !in text })
+            out += Piece(text, node.startOffset, markable = '\\' !in text && '&' !in text)
         }
         type == MarkdownTokenTypes.EOL -> out += BREAK
         type == MarkdownElementTypes.CODE_SPAN ->
-            out += Piece(node.children.filter { it.type != MarkdownTokenTypes.BACKTICK }.joinToString("") { it.getTextInNode(content) }, null)
+            out += Piece(node.children.filter { it.type != MarkdownTokenTypes.BACKTICK }.joinToString("") { it.getTextInNode(content) }, node.startOffset)
         type == MarkdownElementTypes.CODE_FENCE -> {
             out += BREAK
             val language = node.children.firstOrNull { it.type == MarkdownTokenTypes.FENCE_LANG }?.getTextInNode(content)?.toString()?.trim()
-            out += Piece(language?.ifEmpty { null } ?: "text", null)
+            out += Piece(language?.ifEmpty { null } ?: "text", node.startOffset)
             out += Piece(
                 node.children.filter { it.type == MarkdownTokenTypes.CODE_FENCE_CONTENT || it.type == MarkdownTokenTypes.EOL }
                     .joinToString("") { it.getTextInNode(content) },
-                null,
+                node.startOffset,
             )
         }
         type == MarkdownElementTypes.CODE_BLOCK -> {
             out += BREAK
-            out += Piece(node.getTextInNode(content).toString(), null)
+            out += Piece(node.getTextInNode(content).toString(), node.startOffset)
         }
         else -> {
             if (type in BLOCKS) out += BREAK

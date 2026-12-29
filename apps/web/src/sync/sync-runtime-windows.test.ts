@@ -101,6 +101,28 @@ describe('sync v3 SessionRuntimePool', () => {
   const streamsFor = (sessionId: string) => server.streams.filter((stream) => stream.url.includes(`/sessions/${sessionId}/sync`));
   const liveForSession = (sessionId: string) => streamsFor(sessionId).filter((stream) => !stream.closed).at(-1);
 
+  it('opens only one stream with the restored cursor when switching back during the cache read', async () => {
+    const backend = memoryBackend();
+    backend.records.set('s1', { sessionId: 's1', generation: 'G1', seq: 1, rows: [row('a', 1024, 1)], hasBefore: false, savedAt: Date.now() });
+    const visibility = new FakeVisibility();
+    const pool = new SessionRuntimePool({ transport: server, cache: new SyncCache(backend), visibility, maxLiveStreams: 1 });
+    try {
+      pool.acquire('s1').release();
+      pool.acquire('s2').release();
+      const current = pool.acquire('s1');
+      expect(pool.liveStreamCount).toBe(1);
+      visibility.set(true);
+      visibility.set(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(server.streams).toHaveLength(1);
+      const stream = liveForSession('s1')!;
+      expect([stream.query.get('generation'), stream.query.get('after')]).toEqual(['G1', '1']);
+      current.release();
+    } finally {
+      pool.clear();
+    }
+  });
+
   it('keeps full unclipped window warm across switches, keeps SSE live during grace period, and resumes via delta after idleSuspendMs', async () => {
     const visibility = new FakeVisibility();
     const pool = new SessionRuntimePool({ transport: server, visibility, idleSuspendMs: 30_000, maxLiveStreams: 3, maxEntries: 6 });
@@ -225,11 +247,12 @@ describe('sync v3 SessionRuntimePool', () => {
       const h1 = await load('s1', 'x'.repeat(400));
       h1.release();
       const h2 = await load('s2', 'x'.repeat(400));
-      // Both ~680 bytes each = ~1360 > maxBytes (1200): releasing h2 evicts LRU inactive s1.
-      h2.release();
+      // The new window exceeds the budget while h2 is still leased.
+      await vi.advanceTimersByTimeAsync(0);
       expect(pool.size).toBe(1);
       expect(h1.sync.main.connection).toBe('closed');
       expect(h2.sync.main.connection).not.toBe('closed');
+      h2.release();
 
       // maxEntries=2: acquiring s3 and s4 (small rows) evicts s2 once s4 enters.
       const h3 = await load('s3', 'a');

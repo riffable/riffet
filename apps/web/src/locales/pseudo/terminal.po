@@ -235,10 +235,6 @@ msgstr ""
 msgid "全词匹配"
 msgstr ""
 
-#: src/app/terminal/TerminalSearchBar.tsx
-msgid "共 {serverCount} 个"
-msgstr ""
-
 #: src/app/terminal/ConversationQueries.tsx
 msgid "关闭"
 msgstr ""
@@ -377,6 +373,10 @@ msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
 msgid "回到实时"
+msgstr ""
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "回看记录不可用"
 msgstr ""
 
 #: src/app/terminal/TerminalView.tsx
@@ -524,8 +524,16 @@ msgstr ""
 msgid "已复制命令输出"
 msgstr ""
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "已清除阅读位置"
+msgstr ""
+
 #: src/app/terminal/NativeSession.tsx
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
+msgstr ""
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "已记住当前轮次"
 msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts
@@ -607,6 +615,10 @@ msgstr ""
 
 #: src/app/terminal/TerminalPane.tsx
 msgid "当前没有可用的上一条命令输出"
+msgstr ""
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "当前轮次暂时无法保存"
 msgstr ""
 
 #: src/app/terminal/nativeSessionHeader.tsx
@@ -731,8 +743,16 @@ msgstr ""
 msgid "无法回退代码"
 msgstr ""
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "无法定位已保存的轮次"
+msgstr ""
+
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "无法更新技能与工具"
+msgstr ""
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "无法更新阅读位置"
 msgstr ""
 
 #: src/app/terminal/BlockageNotice.tsx
@@ -901,6 +921,10 @@ msgstr ""
 msgid "消息暂时无法发送"
 msgstr ""
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "清除阅读位置"
+msgstr ""
+
 #: src/app/terminal/ConversationQueries.tsx
 msgid "状态未知"
 msgstr ""
@@ -1041,6 +1065,10 @@ msgstr ""
 msgid "继续对话"
 msgstr ""
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "继续阅读"
+msgstr ""
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "编辑目标"
 msgstr ""
@@ -1060,6 +1088,10 @@ msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
 msgid "补充当前任务…"
+msgstr ""
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "记住当前轮次"
 msgstr ""
 
 #: src/app/terminal/terminal-external-intents.ts
@@ -1092,6 +1124,10 @@ msgstr ""
 
 #: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
+msgstr ""
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "请更新服务器后再保存阅读位置"
 msgstr ""
 
 #: src/app/terminal/useConversationCommands.ts

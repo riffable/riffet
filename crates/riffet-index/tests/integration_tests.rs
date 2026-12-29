@@ -496,6 +496,25 @@ fn search_binary_clip_crlf_and_pagination() {
     };
     assert_eq!(last.hits.len(), 2);
     assert!(!last.more);
+
+    // A sparse first batch and a dense next one must page in path/line order.
+    for path in ["a", "b", "c", "d"] {
+        p.file(path, "other\n");
+    }
+    p.file("e", "alpha\nalpha\n");
+    p.file("f", "alpha\nalpha\n");
+    let table = scan_workspace_paths(p.path(), None).unwrap();
+    let mut q = req("alpha");
+    q.offset = 1;
+    q.limit = 2;
+    let page = search::search_scan(p.path(), &table, &q, &cancel).unwrap();
+    assert!(page.more);
+    let hits: Vec<_> = page
+        .hits
+        .iter()
+        .map(|h| (h.path.as_str(), h.line))
+        .collect();
+    assert_eq!(hits, [("e", 2), ("f", 1)]);
 }
 
 // ── Suffix resolution ────────────────────────────────────────────────────────

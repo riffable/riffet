@@ -81,6 +81,7 @@ public sealed class ThemeManager
         SetBrush("RiffetBgBrush", p.Bg);
         SetBrush("RiffetBgSidebarBrush", p.BgSidebar);
         SetBrush("RiffetSurfaceBrush", p.BgElevated);
+        SetBrush("RiffetPopoverBrush", p.BgPopover);
         SetBrush("RiffetBgElevatedBrush", p.BgElevated);
         SetBrush("RiffetBgSubtleBrush", p.BgSubtle);
         SetBrush("RiffetBgMutedBrush", p.BgMuted);

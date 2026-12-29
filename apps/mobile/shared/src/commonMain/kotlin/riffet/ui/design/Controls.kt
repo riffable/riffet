@@ -100,7 +100,7 @@ import riffet.ui.theme.LocalRiffetTypography
  * owns the toggle (a settings row toggled from anywhere on it).
  */
 @Composable
-internal fun RiffetSwitch(
+fun RiffetSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
@@ -280,14 +280,13 @@ internal fun SegmentedControl(
 }
 
 /**
- * One option of a [ChipRow] or a scope menu. [icon] and [enabled] are read by the menu; [iconTint] `Color.Unspecified` keeps a vector's own colours (an agent mark).
+ * One option of a [ChipRow] or a scope menu. The menu supplies the size for [leading].
  */
 internal class ChipItem(
     val key: String,
     val label: String,
     val count: Int? = null,
-    val icon: ImageVector? = null,
-    val iconTint: Color? = null,
+    val leading: (@Composable (Dp) -> Unit)? = null,
     val enabled: Boolean = true,
 )
 
@@ -428,8 +427,7 @@ internal fun ChipButton(
     trailingIcon: ImageVector? = RiffetIcons.ChevronDown,
     /** A second gesture on the chip (the custom-drawn chip only). */
     onLongClick: (() -> Unit)? = null,
-    /** The leading icon's own colour (an agent mark); `Color.Unspecified` keeps the vector's. Null follows the label. */
-    iconTint: Color? = null,
+    leading: (@Composable (Dp) -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** How wide the label may grow; [Dp.Infinity] takes what the chip's own bounds allow, ellipsised. */
     labelMaxWidth: Dp = ChipLabelMaxWidth,
@@ -438,7 +436,8 @@ internal fun ChipButton(
     /** Its picker is open: the chevron turns up. */
     expanded: Boolean = false,
 ) = ChipFrame(label, selected = active, enabled = enabled, role = Role.Button, onClick = onClick,
-    leadingIcon = icon, trailingIcon = trailingIcon, onLongClick = onLongClick, leadingTint = iconTint,
+    leadingIcon = leading ?: icon?.let { mark -> { size -> Icon(mark, null, Modifier.size(size)) } },
+    trailingIcon = trailingIcon, onLongClick = onLongClick,
     modifier = modifier, labelMaxWidth = labelMaxWidth, strongLabel = strongLabel, expanded = expanded)
 
 /** A chip label's widest by default, so a row of chips stays scannable. */
@@ -495,10 +494,9 @@ private fun ChipFrame(
     enabled: Boolean,
     role: Role,
     onClick: () -> Unit,
-    leadingIcon: ImageVector?,
+    leadingIcon: (@Composable (Dp) -> Unit)?,
     trailingIcon: ImageVector?,
     onLongClick: (() -> Unit)? = null,
-    leadingTint: Color? = null,
     modifier: Modifier = Modifier,
     labelMaxWidth: Dp = ChipLabelMaxWidth,
     strongLabel: Boolean = false,
@@ -513,7 +511,7 @@ private fun ChipFrame(
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             FilterChip(selected = selected, onClick = onClick, enabled = enabled, modifier = modifier,
                 label = { Text(label, style = LocalRiffetTypography.current.buttonSmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = labelMaxWidth)) },
-                leadingIcon = leadingIcon?.let { { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: LocalContentColor.current else LocalContentColor.current, modifier = Modifier.size(glyph)) } },
+                leadingIcon = leadingIcon?.let { { it(glyph) } },
                 trailingIcon = trailingIcon?.let { { Icon(it, contentDescription = null, modifier = trailingModifier) } },
                 shape = RoundedCornerShape(metrics.controlRadius))
         }
@@ -538,7 +536,7 @@ private fun ChipFrame(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
     ) {
-        leadingIcon?.let { Icon(it, contentDescription = null, tint = if (enabled) leadingTint ?: tint else tint, modifier = Modifier.size(glyph)) }
+        if (leadingIcon != null) CompositionLocalProvider(LocalContentColor provides tint) { leadingIcon(glyph) }
         val baseChipStyle = LocalRiffetTypography.current.buttonSmall
         val chipTextStyle = remember(baseChipStyle) {
             if (!baseChipStyle.fontSize.isSp) baseChipStyle
@@ -639,7 +637,7 @@ internal fun RiffetIconButton(
 }
 
 @Composable
-internal fun RiffetTextButton(
+fun RiffetTextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,

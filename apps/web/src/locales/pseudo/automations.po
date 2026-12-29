@@ -160,6 +160,10 @@ msgid "二进制文件"
 msgstr ""
 
 #: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "交付回合执行的命令"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
 msgid "交付版本"
 msgstr ""
 
@@ -169,6 +173,10 @@ msgstr ""
 
 #: src/app/automations/workflows/ProposalChanges.tsx
 msgid "仅我"
+msgstr ""
+
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "仅旧版有读取记录"
 msgstr ""
 
 #: src/app/automations/SendLater.tsx
@@ -605,6 +613,11 @@ msgstr ""
 msgid "审查结果是否通过？"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "对比已读版本"
+msgstr ""
+
 #: src/app/automations/workflows/WorkflowEditor.tsx
 msgid "对照两份报告，给出建议、分歧和待核实项。"
 msgstr ""
@@ -635,6 +648,7 @@ msgstr ""
 msgid "已写入的改动会保留。"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已复用"
 msgstr ""
@@ -652,6 +666,7 @@ msgstr ""
 msgid "已暂停派发，正在执行的步骤会继续。"
 msgstr ""
 
+#: src/app/automations/workflows/DeliveryDialog.tsx
 #: src/app/automations/workflows/RunDetails.tsx
 msgid "已替代"
 msgstr ""
@@ -680,6 +695,10 @@ msgstr ""
 #: src/app/automations/AutomationsPage.tsx
 msgctxt "tasks-schedule-ended"
 msgid "已结束"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+msgid "已读取"
 msgstr ""
 
 #: src/app/automations/workflows/FlowParts.tsx
@@ -1105,6 +1124,11 @@ msgstr ""
 
 #: src/app/automations/workflows/WorkflowGraph.tsx
 msgid "有步骤互相等待，或缺少前置步骤。"
+msgstr ""
+
+#: src/app/automations/workflows/DeliveryDialog.tsx
+#: src/app/automations/workflows/RunDetails.tsx
+msgid "有读取记录"
 msgstr ""
 
 #: src/app/automations/workflows/CollaborationPage.tsx

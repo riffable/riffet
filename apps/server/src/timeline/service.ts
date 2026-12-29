@@ -487,6 +487,10 @@ export class TimelineService {
     return this.finder.find(sessionId, lane, this.head(sessionId, lane) ?? { generation: generationOf(undefined), headSeq: 0 }, query, root);
   }
 
+  hasMainTurn(sessionId: string, turn: string): boolean {
+    return this.tables.turn(sessionId, 'main', turn) !== undefined;
+  }
+
   /** The lane's outline: its newest `limit` turns (all without one), oldest first. */
   outline(sessionId: string, lane: SyncLane, limit?: number): { generation: string; turnCount: number; turns: TurnOutlineV3[] } {
     const head = this.tables.head(sessionId, lane);

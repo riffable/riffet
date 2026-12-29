@@ -706,6 +706,30 @@ export function collectInstalledPackages(names: string[], from: string): Map<str
   return packages;
 }
 
+function packageNotices(packages: Map<string, Shipped>) {
+  const label = ({ manifest }: Shipped) => `${manifest.name} ${manifest.version}`;
+  const shipped = [...packages.values()].sort((a, b) => (label(a) < label(b) ? -1 : 1));
+  const groups = new Map<string, Shipped[]>();
+  for (const entry of shipped) {
+    const text = legalText(entry);
+    groups.set(text, [...groups.get(text) ?? [], entry]);
+  }
+  const sections = [...groups].map(([text, entries]) => `### ${entries.map(label).join(', ')}\n\n${text || 'The package contains no license file; its license is the one listed above.'}`);
+  return { shipped, sections };
+}
+
+/** Native clients carry the notices of just the dependencies bundled into their isolated views. */
+export function bundledNotices(root: string, inputs: string[]): string {
+  const packages = new Map<string, Shipped>();
+  for (const file of inputs) {
+    const directory = packageDirectory(resolve(root, file));
+    if (directory) add(packages, directory, 'controls');
+  }
+  const { shipped, sections } = packageNotices(packages);
+  return ['# Third-party notices', ...shipped.map(({ manifest }) =>
+    `${manifest.name} ${manifest.version} — ${licenseName(manifest) ?? 'See license text'}`), ...sections].join('\n\n') + '\n';
+}
+
 function notices(runtimeManifest: string, bundledDirectory: string): string {
   const runtime = JSON.parse(readFileSync(runtimeManifest, 'utf8')) as { version: string; dependencies: Record<string, string> };
   const packages = collectInstalledPackages(Object.keys(runtime.dependencies), process.cwd());
@@ -719,13 +743,7 @@ function notices(runtimeManifest: string, bundledDirectory: string): string {
       if (directory) add(packages, directory, output);
     }
   }
-  const label = ({ manifest }: Shipped) => `${manifest.name} ${manifest.version}`;
-  const shipped = [...packages.values()].sort((a, b) => (label(a) < label(b) ? -1 : 1));
-  const groups = new Map<string, Shipped[]>();
-  for (const entry of shipped) {
-    const text = legalText(entry);
-    groups.set(text, [...groups.get(text) ?? [], entry]);
-  }
+  const { shipped, sections } = packageNotices(packages);
   for (const lib of NATIVE_BUNDLED_LIBRARIES) {
     if (isProhibitedLicense(lib.license)) {
       throw new Error(`${lib.name}@${lib.version} declares a prohibited license (${lib.license})`);
@@ -743,7 +761,7 @@ function notices(runtimeManifest: string, bundledDirectory: string): string {
     ['| Package | Version | License | Shipped in |', '| --- | --- | --- | --- |', ...shipped.map(({ manifest, outputs }) => `| ${manifest.name} | ${manifest.version} | ${(licenseName(manifest) ?? 'Not declared; see its text').replace(/\|/g, '\\|')} | ${[...outputs].sort().join(', ')} |`), ...nativeRows].join('\n'),
     '## License texts',
     ...nativeLicenseSections,
-    ...[...groups].map(([text, entries]) => `### ${entries.map(label).join(', ')}\n\n${text || 'The package contains no license file; its license is the one listed above.'}`),
+    ...sections,
   ].join('\n\n') + '\n';
 }
 

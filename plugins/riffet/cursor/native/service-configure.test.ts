@@ -732,21 +732,26 @@ describe('NativeService unrecognised panes', () => {
     warn.mockRestore();
   });
 
-  it.each(['unrecognized layout', 'tmux copy mode'])('holds writes through %s, escalates once and recovers', async reason => {
+  it.each(['unrecognized layout', 'tmux copy mode', 'password input'])('holds writes through %s and wakes dispatch on recovery', async reason => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const report = vi.fn();
       const { service, session, host } = watchHarness(idleScreen, report);
       const watch = new Watch(session().id);
+      const messages = vi.fn();
+      watch.listeners.add(messages);
+      const activeTurn = vi.fn<() => NativeStatus['activeTurn']>(() => undefined);
+      service.useTurnObserver({ activeTurn, offline: vi.fn() });
       // The real watcher uses the physical frame when both host methods exist.
       host.terminals.screen = vi.fn(async () => { throw new Error('Unexpected legacy capture'); });
       let raw = idleScreen;
       let paneInMode = false;
+      let passwordInput = false;
       let frameId = 0;
       host.terminals.surfaceFrame = async () => surfaceFrameFromString(raw, {
         styleAvailable: false, terminalId: session().terminalId, paneId: '%1', epoch: 1,
-        capturedAt: Date.now(), frameId: ++frameId, paneInMode,
+        capturedAt: Date.now(), frameId: ++frameId, paneInMode, passwordInput,
       });
       const read = async (clock: number) => {
         vi.setSystemTime(new Date(clock));
@@ -757,28 +762,52 @@ describe('NativeService unrecognised panes', () => {
       try {
         await read(1_000);
         expect(watch.paneDispatch?.hold).toBeNull();
-        raw = reason === 'unrecognized layout' ? unknownScreen : `sk-secret https://private.invalid/token\n${idleScreen}`;
+        const waitsForUser = reason !== 'unrecognized layout';
+        const requiredAction = { reason: 'terminal', target: 'terminal' };
+        raw = waitsForUser ? `sk-secret https://private.invalid/token\n${idleScreen}` : unknownScreen;
         paneInMode = reason === 'tmux copy mode';
+        passwordInput = reason === 'password input';
+        messages.mockClear();
         await read(2_000);
+        expect(messages).toHaveBeenCalledWith({ type: 'status', status: watch.status });
         await read(2_000 + UNKNOWN_ESCALATION_MS - 1);
-        expect(watch.status.requiredAction).toBeUndefined();
-        expect(watch.paneDispatch?.hold).toBe('turn_running');
+        expect(watch.status.requiredAction).toEqual(passwordInput ? requiredAction : undefined);
+        expect(watch.paneDispatch?.hold).toBe(passwordInput ? 'attention' : 'turn_running');
+        messages.mockClear();
         await read(2_000 + UNKNOWN_ESCALATION_MS);
-        expect(watch.status).toMatchObject({ phase: 'attention', requiredAction: { reason: 'terminal', target: 'terminal' } });
+        expect(watch.status.phase).toBe(waitsForUser ? 'attention' : 'idle');
+        expect(watch.status.requiredAction).toEqual(waitsForUser ? requiredAction : undefined);
         expect(watch.paneDispatch?.hold).toBe('attention');
+        if (!passwordInput) expect(messages).toHaveBeenCalledWith({ type: 'status', status: watch.status });
         await read(2_001 + UNKNOWN_ESCALATION_MS);
         expect(warn).toHaveBeenCalledTimes(1);
         expect(report).toHaveBeenCalledTimes(1);
-        expect(String(warn.mock.calls[0]![0])).toMatch(/Cursor surface unknown: (?:missing_composer|terminal_blocker) \d+x\d+/);
+        expect(String(warn.mock.calls[0]![0])).toMatch(/Cursor surface unknown: (?:missing_composer|terminal_blocker|password_input) \d+x\d+/);
         for (const privateText of ['Something the CLI has never asked before', 'sk-secret', 'https://private.invalid/token', '/srv/home/alice/project']) {
           expect(String(warn.mock.calls[0]![0])).not.toContain(privateText);
         }
+        if (!waitsForUser) {
+          // The same unreadable pane holds writes during an active turn and after it ends.
+          activeTurn.mockReturnValue({ nativeSessionId: fakeSession().nativeSessionId!, turnId: 'running-turn' });
+          await read(2_002 + UNKNOWN_ESCALATION_MS);
+          expect(watch.status.phase).toBe('busy');
+          expect(watch.status.requiredAction).toBeUndefined();
+          expect(watch.paneDispatch?.hold).toBe('turn_running');
+          activeTurn.mockReturnValue(undefined);
+          await read(2_003 + UNKNOWN_ESCALATION_MS);
+          expect(watch.status.phase).toBe('idle');
+          expect(watch.status.requiredAction).toBeUndefined();
+          expect(watch.paneDispatch?.hold).toBe('attention');
+        }
         raw = idleScreen;
         paneInMode = false;
+        passwordInput = false;
+        messages.mockClear();
         await read(2_100 + UNKNOWN_ESCALATION_MS);
         expect(watch.status.phase).toBe('idle');
         expect(watch.status.requiredAction).toBeUndefined();
         expect(watch.paneDispatch?.hold).toBeNull();
+        expect(messages).toHaveBeenCalledWith({ type: 'status', status: watch.status });
         expect(host.terminals.screen).not.toHaveBeenCalled();
       } finally {
         watch.close();

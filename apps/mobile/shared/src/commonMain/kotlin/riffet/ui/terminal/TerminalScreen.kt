@@ -13,7 +13,6 @@ import riffet.ui.page.PageBarAction
 import riffet.ui.page.PageTopBar
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.materialBackdropEnabled
-import riffet.ui.page.snackbarBottomBar
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import riffet.contracts.TERMINAL_KEPT_ROWS_PHONE
@@ -579,7 +578,7 @@ internal fun TerminalScreen(
             val style = LocalInterfaceStyle.current
             val surfaces = LocalRiffetSurfaces.current
             val backdropEnabled = materialBackdropEnabled
-            Column(Modifier.fillMaxWidth().snackbarBottomBar()) {
+            Column(Modifier.fillMaxWidth()) {
                 if (!backdropEnabled) {
                     HorizontalDivider(
                         thickness = style.metrics.hairlineWidth,

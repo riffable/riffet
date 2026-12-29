@@ -4,6 +4,72 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Workbench
+
+- With the updated Local speech recognition plugin, a model on this server or an authorized linked computer can refine dictation. If it fails, the local transcript is kept.
+- Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
+- An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
+- Pasting and editing a very long line of text in the web composer takes less time.
+- Typing and completions are faster in long web drafts with multiple references.
+- Web conversations with many screenshots or long replies now render only the messages near your reading position and the end of the conversation.
+- Long conversations on the web stay more responsive as new turns arrive. Pasting many lines of text also takes less time.
+- Save a conversation turn on the web, Mac, Android or iPhone and return to it on another device. Each conversation has one shared reading position.
+- Web workflow deliveries show the commands run during the delivery turn and their results. Reused steps keep their review notes, and a new verdict replaces the previous note.
+- Long web replies update more efficiently as new text arrives.
+- Project search returns the first matches for common terms faster. Searching before the index is ready is also faster on Linux.
+- On the web, see which workflow steps read each delivery, open their conversations, and compare a revision with an earlier version they read.
+- Long web conversations do less work when opening tool-heavy histories and updating the turn list while a reply streams.
+- Checkboxes and list rows now keep their larger tap areas on phones that also support hover.
+- On touchscreens, segmented controls in the workbench and plugin pages look more compact and keep the same tap area.
+- On Windows, open a conversation in its own window, send and save attachments, answer requests, edit files, review Git history and use the terminal. Pairing again requires you to re-enable device control.
+- On Windows, switch between conversation tabs without losing drafts, change the model and approval mode, and stop a running turn. Rejected messages stay in the input field.
+- On Windows, the workbench, conversations, settings, input fields and selection menus now use the same Riffet look as on Mac.
+
+### iPhone
+
+- Review workflow deliveries, compare revisions, see command results and preview merges. From task details, preview and undo submitted file changes.
+- Long replies, tables and grouped tools load in smaller sections. Image previews load first, and reopening a picture reuses cached content when available.
+
+### Android
+
+- Preview and undo a task delivery for a project from conversation details. The preview shows which files will change.
+- Review workflow deliveries, compare revisions, check command results and preview merges on your phone.
+- Switching directly between conversations shows messages without waiting for another page transition.
+- When an Agent asks a question or requests approval, the card expands smoothly at the end of the conversation. If you’re reading earlier messages, your place stays the same.
+- The Agent picker and composer now show full-color plugin icons.
+- Opening a full-resolution image keeps the preview’s zoom and position to reduce flicker.
+- Android bottom messages stay above the controls and dismiss after five seconds or when you continue working. Undo stays available for eight seconds while you scroll.
+- Video previews show the first frame at its original aspect ratio, with smaller controls and a full-width seek bar that is easier to drag. Choose playback speed in the Riffet picker.
+- Conversations and subagent threads show a single small spinner while messages load. Statistics show card placeholders. Lists keep their space with one small spinner, and attachment previews stay visible during resizing.
+- Tapping the Codex quota in the sidebar opens plugin details for that account.
+- Long replies and tool groups load in smaller sections. Scrolling back and reopening images reuse previously loaded content.
+- Open the original image on demand and see loading progress. Long-press a thumbnail or full-screen image to download the original or view and copy image details.
+- Network channels can now show actions in the top bar and labels next to node names.
+- Long-pressing a task or project heading no longer triggers two vibrations.
+
+### Fixes
+
+- Answered Claude questions no longer leave conversations waiting for terminal input. Cursor, Antigravity and Grok can recover from an unreadable prompt without asking you to open the terminal unless a message or settings change is blocked.
+- Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
+- In the web sidebar, the up and down arrow keys move focus between conversations again.
+- Shutting down a server releases its background checks and file snapshot callbacks so repeated restarts in the same process use less memory.
+- Team members now recognize preferences you confirm and keep older conversations or restored indexes from overwriting your corrections.
+- Workflow deliveries include command results even when the CLI sends a completed turn in a single update.
+- Long server names or folder paths no longer hide the reason a linked connection failed.
+- Incompatible linked servers now block conversation requests. You can still open the other server’s web page to update it.
+- Quickly switching back to a web conversation now resumes from the saved position without opening a second stream.
+- On Android and iPhone, open subagent conversations catch up alongside the main conversation after returning to the app or switching networks.
+- Task verification now reports an unclear verdict when the reviewer misses a pinned file version or the delivery is incomplete. Mentioning a passing test alone no longer marks a task as verified.
+- In long streaming Web replies, the renderer reuses paragraphs that have already settled when new text arrives.
+- An Agent review that controls a workflow branch or a retry can only pass after the reviewer has read each complete, current worktree delivery.
+- Agents can tie a terminal action to the screen they read. If the selection or terminal changes before the first write, the action stops.
+- On new terminals, a slow viewer can catch up without resetting other viewers. Web search can show matching lines outside the local scrollback.
+- Web conversations now release idle sessions when incoming messages push cached history over its memory budget.
+- Android and iPhone can now open responsive plugin pages that use workbench controls, including model pickers and progress indicators.
+- On phones, plugins open their main view first, with settings under the puzzle icon at the top right. Android shows selected team members and iPhone keeps edits when saving fails. Web opens the selected bot, Mac offers download cancellation, and device rule totals distinguish missing readings from zero.
+- On Android, hold-to-talk centers the waveform, keeps the timer on the right and shows the latest words during long recordings. If the recognizer restarts, you can keep the text or retry without restarting the app.
+- Plugin index and package downloads now try the next resolved IP when one address fails during connection or TLS, avoiding timeouts on dual-stack networks with a broken IPv6 path.
+
 ## 0.17.0 - 2026-12-24
 
 ### Workbench

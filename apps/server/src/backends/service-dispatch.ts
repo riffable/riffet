@@ -275,11 +275,17 @@ export async function interaction(deps: DispatchDeps, session: Session): Promise
   session = deps.catalog.currentSession(session);
   const { driver, profile } = await deps.resolve(session);
   if (!deps.watches.usesTerminalDialogs(session)) return driver.interaction(deps.host, session, profile);
-  if (driver.screenDialogHandoff) {
-    await deps.terminalDialogs.refresh(session);
-    return deps.terminalDialogs.select(session, await driver.interaction(deps.host, session, profile)).interaction;
-  }
-  return await driver.interaction(deps.host, session, profile) ?? await deps.terminalDialogs.refresh(session);
+  const stillBound = () => {
+    const current = deps.catalog.currentSession(deps.store.getSession(session.id));
+    return !current.archivedAt && current.terminalId === session.terminalId && backendIdOf(current) === driver.id
+      && current.backendProfileId === session.backendProfileId;
+  };
+  if (!stillBound()) return undefined;
+  if (driver.screenDialogHandoff) await deps.terminalDialogs.refresh(session);
+  const request = await driver.interaction(deps.host, session, profile);
+  if (!stillBound()) return undefined;
+  return driver.screenDialogHandoff ? deps.terminalDialogs.select(session, request).interaction
+    : request ?? await deps.terminalDialogs.refresh(session);
 }
 
 export async function respondInteraction(deps: DispatchDeps, session: Session, response: NativeInteractionResponse): Promise<NativeInteractionResult> {

@@ -1,11 +1,5 @@
 import type { TranscriptRow } from './transcriptRows';
 
-/** Below this many rows the transcript renders whole; above it only a window around the reader. */
-export const VIRTUAL_MIN_ROWS = 150;
-/** Once windowed, stay windowed until the list falls this far, so a row count at the edge cannot flap. */
-export const VIRTUAL_RELEASE_ROWS = 100;
-/** What a row not yet measured counts for when no row-specific estimate applies. */
-export const ESTIMATED_ROW_HEIGHT = 88;
 /** Approximate characters per wrapped line used for pre-measurement row height estimates. */
 const ESTIMATE_CHARS_PER_LINE = 72;
 /** Cap scanned text length so height estimation stays O(1) on giant replies (result clamps anyway). */

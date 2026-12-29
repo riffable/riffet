@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { WorkItem, WorkItemAssignee, WorkItemStatus, WorkItemVerification } from '@contracts';
+import type { WorkItem, WorkItemAssignee, WorkItemCommand, WorkItemStatus, WorkItemVerification } from '@contracts';
+import { IconCheck, IconMinus, IconX } from '@/components/icons';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
 import { Spinner, StatusDot, spinnerRef } from '@/components/ui/controls';
@@ -182,4 +183,18 @@ export function useVerificationLabel(): (verification: WorkItemVerification) => 
     if (verification.verdict === 'fail') return { label: t`核验不通过`, against: true };
     return { label: t`无法判断`, against: false };
   };
+}
+
+export function CommandLine({ command }: { command: WorkItemCommand }) {
+  const { t } = useLingui();
+  const failed = command.result === 'failed';
+  return (
+    <div className="flex items-start gap-2 px-1 py-0.5">
+      <span className="mt-0.5 grid size-4 shrink-0 place-items-center">
+        {command.result === 'ok' ? <IconCheck aria-label={t`成功`} className="size-3.5 text-fg-3" /> : failed ? <IconX aria-label={t`失败`} className="size-3.5 text-danger" /> : <IconMinus aria-label={t`结果未知`} className="size-3.5 text-fg-4" />}
+      </span>
+      <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg-2 select-text">{command.command}</code>
+      {failed && command.exitCode !== undefined && <span className="shrink-0 text-2xs tabular-nums text-danger">{t`退出码 ${command.exitCode}`}</span>}
+    </div>
+  );
 }

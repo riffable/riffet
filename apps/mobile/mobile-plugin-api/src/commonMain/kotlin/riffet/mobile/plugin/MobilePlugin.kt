@@ -16,6 +16,7 @@ enum class HostPermission(val wire: String) {
     NOTIFICATIONS_READ("notifications.read"),
     NOTIFICATIONS_REPLY("notifications.reply"),
     EVENT_PUSH("event.push"),
+    REALTIME_CANVAS("realtime.canvas"),
     ;
 
     companion object {
@@ -89,6 +90,7 @@ interface MobilePluginHost {
     val storage: PluginStorage
     val notifications: NotificationPort? get() = null
     val eventPush: EventPushPort? get() = null
+    val realtimeCanvas: RealtimeCanvasPort? get() = null
     val clockMs: () -> Long
     fun log(message: String)
 }

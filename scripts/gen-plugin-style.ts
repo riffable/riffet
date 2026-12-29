@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mobilePluginControls } from './plugin-controls.js';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PLUGIN_BASE_STYLE, PLUGIN_BASE_STYLE_VERSION, PLUGIN_FOCUS_SCRIPT } from '../packages/plugin-web/src/base-style.js';
@@ -7,6 +8,7 @@ import { PLUGIN_BASE_STYLE, PLUGIN_BASE_STYLE_VERSION, PLUGIN_FOCUS_SCRIPT } fro
  * Writes the base stylesheet and the focus-ring script of isolated views (`packages/plugin-web/src/base-style.ts`) into:
  * 1. `apps/macos/Riffet/Features/Inspector/PluginPageDocument.swift` (between markers)
  * 2. `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/plugins/PluginWebStyle.generated.kt`
+ * 3. `apps/mobile/plugin-ui/controls.generated.html` (isolated controls, their CSS and accompanying notices)
  * `--check` fails when either committed file is stale, as `gen:styles` does.
  */
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,27 +51,21 @@ const nextKotlin = [
   '}',
   '',
 ].join('\n');
-const currentKotlin = (() => { try { return readFileSync(kotlinFile, 'utf8'); } catch { return ''; } })();
-
-let stale = false;
-if (check) {
-  if (nextSwift !== currentSwift) {
-    console.error(`gen:plugin-style: ${relative(root, swiftFile)} is stale; run \`pnpm gen:plugin-style\`.`);
-    stale = true;
-  }
-  if (nextKotlin !== currentKotlin) {
-    console.error(`gen:plugin-style: ${relative(root, kotlinFile)} is stale; run \`pnpm gen:plugin-style\`.`);
-    stale = true;
-  }
-  if (stale) process.exit(1);
-} else {
-  if (nextSwift !== currentSwift) {
-    writeFileSync(swiftFile, nextSwift);
-    console.log(`wrote ${relative(root, swiftFile)}`);
-  }
-  if (nextKotlin !== currentKotlin) {
-    mkdirSync(dirname(kotlinFile), { recursive: true });
-    writeFileSync(kotlinFile, nextKotlin);
-    console.log(`wrote ${relative(root, kotlinFile)}`);
+const { html, notices } = await mobilePluginControls(root);
+for (const [file, next] of [
+  [swiftFile, nextSwift],
+  [kotlinFile, nextKotlin],
+  [resolve(root, 'apps/mobile/plugin-ui/controls.generated.html'), html],
+  [resolve(root, 'apps/mobile/plugin-ui/notices.generated.txt'), notices],
+] as const) {
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  if (current === next) continue;
+  if (check) {
+    console.error(`gen:plugin-style: ${relative(root, file)} is stale; run \`pnpm gen:plugin-style\`.`);
+    process.exitCode = 1;
+  } else {
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, next);
+    console.log(`wrote ${relative(root, file)}`);
   }
 }

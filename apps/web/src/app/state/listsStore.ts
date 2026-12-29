@@ -1,4 +1,4 @@
-import { setLinkedReferenceSupport } from '@/lib/server-routing';
+import { setLinkedFeatures } from '@/lib/server-routing';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type LinkedTeamMember, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkflowEvent, type WorkItemSummary } from '@contracts';
@@ -278,7 +278,7 @@ export function createListsStore(deps: ListsDeps) {
         if (pending.supersededBy) return pending.supersededBy;
         if (deps.retired?.()) return data;
         negotiatedProtocol = data.protocol;
-        if (deps.server) setLinkedReferenceSupport(deps.server, data.protocol?.features.includes('session-references-v1') ?? false);
+        if (deps.server) setLinkedFeatures(deps.server, data.protocol?.features ?? []);
         revision += 1;
         bootstrapGeneration += 1;
         terminalsGeneration += 1;
@@ -580,7 +580,14 @@ export function createListsStore(deps: ListsDeps) {
         sessionStates = next;
       };
       const hasDelta = () => negotiatedProtocol?.features.includes('list-delta') === true;
-      let sessionsInFlight = false, sessionsAgain = false, terminalsInFlight = false, terminalsAgain = false;
+      let sessionsInFlight: AbortController | undefined, terminalsInFlight: AbortController | undefined;
+      let sessionsAgain = false, terminalsAgain = false;
+      const cancelListReads = () => {
+        sessionsInFlight?.abort();
+        terminalsInFlight?.abort();
+        sessionsInFlight = terminalsInFlight = undefined;
+        sessionsAgain = terminalsAgain = false;
+      };
       /** A whole list dropped for a local write is read once more at once; a stream writing on every frame must not keep it reading. */
       let fullRetried = false;
       const markOffline = () => {
@@ -592,16 +599,17 @@ export function createListsStore(deps: ListsDeps) {
       };
       const readSessions = () => {
         if (sessionsInFlight) { sessionsAgain = true; return; }
-        sessionsInFlight = true;
+        const controller = new AbortController();
+        sessionsInFlight = controller;
         const startedAt = revision;
         const requestedBootstrapGeneration = bootstrapGeneration;
         const since = hasDelta() ? etagRevision(etags.sessions) : undefined;
         const read: Promise<ConditionalList<Pick<SessionListDelta, 'full' | 'sessions' | 'removed'>>> = since === undefined
-          ? api.sessionsIfChanged(etags.sessions).then((answer) => answer.unchanged ? answer : { ...answer, data: { full: true, sessions: answer.data } })
-          : api.sessionsSince(since, etags.sessions);
+          ? api.sessionsIfChanged(etags.sessions, controller.signal).then((answer) => answer.unchanged ? answer : { ...answer, data: { full: true, sessions: answer.data } })
+          : api.sessionsSince(since, etags.sessions, controller.signal);
         void read
           .then((answer) => {
-            if (!active) return;
+            if (!active || controller.signal.aborted) return;
             if (requestedBootstrapGeneration !== bootstrapGeneration) { sessionsAgain = true; return; }
             lastConfirmedAt = Date.now();
             if (store.get().status === 'offline') {
@@ -632,24 +640,35 @@ export function createListsStore(deps: ListsDeps) {
             const sessions = mergeDelta(current.sessions, incoming.map(withShownTitle), removed);
             if (sessions !== current.sessions) { store.set({ sessions }); saveSoon(); }
           })
-          .catch((error: unknown) => { if (requestedBootstrapGeneration === bootstrapGeneration) onReadError(error); })
-          .finally(() => { sessionsInFlight = false; if (active && sessionsAgain) { sessionsAgain = false; readSessions(); } });
+          .catch((error: unknown) => {
+            if (!controller.signal.aborted && requestedBootstrapGeneration === bootstrapGeneration) onReadError(error);
+          })
+          .finally(() => {
+            if (sessionsInFlight !== controller) return;
+            sessionsInFlight = undefined;
+            if (active && sessionsAgain) { sessionsAgain = false; readSessions(); }
+          });
       };
       const readTerminals = () => {
         if (terminalsInFlight) { terminalsAgain = true; return; }
-        terminalsInFlight = true;
+        const controller = new AbortController();
+        terminalsInFlight = controller;
         const startedAt = terminalsGeneration;
-        void api.terminalsIfChanged(etags.terminals)
+        void api.terminalsIfChanged(etags.terminals, controller.signal)
           .then((answer) => {
-            if (!active || answer.unchanged) return;
+            if (!active || controller.signal.aborted || answer.unchanged) return;
             if (startedAt !== terminalsGeneration) { terminalsAgain = true; return; }
             etags.terminals = answer.etag;
             const current = store.get();
             const terminals = reconcileById(current.terminals, answer.data.filter(notClosing));
             if (terminals !== current.terminals) { store.set({ terminals }); saveSoon(); }
           })
-          .catch(onReadError)
-          .finally(() => { terminalsInFlight = false; if (active && terminalsAgain) { terminalsAgain = false; readTerminals(); } });
+          .catch(() => { /* Reachability changes are reported by the request layer. */ })
+          .finally(() => {
+            if (terminalsInFlight !== controller) return;
+            terminalsInFlight = undefined;
+            if (active && terminalsAgain) { terminalsAgain = false; readTerminals(); }
+          });
       };
       const poll = (lists: { sessions: boolean; terminals: boolean } = { sessions: true, terminals: true }) => {
         if (!active) return;
@@ -898,7 +917,7 @@ export function createListsStore(deps: ListsDeps) {
       const stopReachability = subscribeServerReachability((event) => {
         if (!active || event.serverId !== deps.server) return;
         if (!event.reachable) {
-          if (event.probe && pushed) {
+          if (event.probe) {
             if (!sessionsInFlight && !pendingBootstrap) readSessions();
             return;
           }
@@ -911,6 +930,7 @@ export function createListsStore(deps: ListsDeps) {
         if (!active) return;
         retries = 0;
         lastRefresh = 0;
+        cancelListReads();
         connect();
         readSessions();
         readTerminals();
@@ -943,6 +963,7 @@ export function createListsStore(deps: ListsDeps) {
       document.addEventListener('visibilitychange', onVisibility);
       return () => {
         active = false; reconnectNow = undefined; stopReachability(); dropStream(); window.clearTimeout(saveTimer); window.clearInterval(timer);
+        cancelListReads();
         window.removeEventListener('focus', refresh); window.removeEventListener('online', onOnline);
         document.removeEventListener('visibilitychange', onVisibility);
       };

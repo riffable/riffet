@@ -265,7 +265,6 @@ msgid "在等什么…"
 msgstr "What is it waiting on…"
 
 #: src/app/work-items/parts.tsx
-#: src/app/work-items/WorkItemPanel.tsx
 #: src/app/work-items/WorkItemsPage.tsx
 msgid "失败"
 msgstr "Failed"
@@ -387,7 +386,7 @@ msgstr "In review"
 msgid "忽略"
 msgstr "Dismiss"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/parts.tsx
 msgid "成功"
 msgstr "Success"
 
@@ -762,7 +761,7 @@ msgstr "End this delegation?"
 msgid "结束追踪"
 msgstr "Stop tracking"
 
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/parts.tsx
 msgid "结果未知"
 msgstr "Result unknown"
 
@@ -902,7 +901,7 @@ msgid "追踪目标"
 msgstr "Target"
 
 #. placeholder {0}: command.exitCode
-#: src/app/work-items/WorkItemPanel.tsx
+#: src/app/work-items/parts.tsx
 msgid "退出码 {0}"
 msgstr "Exit code {0}"
 

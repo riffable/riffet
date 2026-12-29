@@ -224,6 +224,19 @@ data class WorkflowAttempt(
     val worktreeProjectId: String? = null,
     val worktreeBranch: String? = null,
     val preparingWorktree: Boolean? = null,
+    val delivery: WorkflowDelivery? = null,
+    val deliveries: List<WorkflowDelivery>? = null,
+    val deliveryError: String? = null,
+    val inputDeliveries: List<WorkflowInputDelivery>? = null,
+    val reviewedVersionIds: List<String>? = null,
+)
+
+@Serializable
+data class WorkflowInputDelivery(
+    val attemptId: String,
+    val workspaceId: String,
+    val sessionId: String,
+    val delivery: WorkflowDelivery,
 )
 
 @Serializable

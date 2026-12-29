@@ -1,7 +1,7 @@
 import type { NativeStatus, NativeWorkbenchEvent, Run, TerminalInfo } from '../../../../packages/contracts/src/index.js';
 import type { Store } from '../store.js';
 import type { NativeBackendTraits } from '../backends/types.js';
-import { steerTurnEnded } from './lane.js';
+import { steerTurnEnded, turnEndEvidence } from './lane.js';
 import type { DispatchObservation, NativeDispatcherBackend } from './dispatch.js';
 import type { ExecutionAdapter } from './execution-adapter.js';
 import { listStopReceipts } from './stop-receipt.js';
@@ -178,5 +178,8 @@ function step(deps: ActorObservationDeps, sessionId: string, event: MachineEvent
 /** Applies one observation to the conversation's runs. Handlers call it directly for what they read themselves. */
 export function applyObservation(deps: ActorObservationDeps, sessionId: string, message: DispatchObservation): void {
   if (deps.isClosed()) return;
-  step(deps, sessionId, message);
+  if (message.type === 'status' && message.status.phase === 'idle'
+    && !turnEndEvidence(message.status, deps.native.dispatchHold?.(deps.store.getSession(sessionId)))) {
+    step(deps, sessionId, { ...message, idleUnverified: true });
+  } else step(deps, sessionId, message);
 }

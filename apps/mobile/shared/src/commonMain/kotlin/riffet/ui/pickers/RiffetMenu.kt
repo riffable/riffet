@@ -439,7 +439,7 @@ internal fun RiffetMenuItem(
  * choice: the current value trails in the third tone, and the row has no icon.
  */
 @Composable
-internal fun RiffetMenuItem(
+fun RiffetMenuItem(
     text: String,
     onClick: () -> Unit,
     icon: ImageVector? = null,

@@ -19,16 +19,25 @@ export function PluginClientPreview({ plugin }: { plugin: PluginDescriptor }) {
   const { t, i18n } = useLingui();
   const [client, setClient] = useState<PluginClientName>('ios');
   // The server filters for the chosen client, so what shows is what that client is sent, including what Web itself would not draw.
-  const [declared, setDeclared] = useState<PluginDescriptor['declared']>();
+  const [preview, setPreview] = useState<PluginDescriptor>();
   useEffect(() => {
     const controller = new AbortController();
-    setDeclared(undefined);
-    api.pluginsAs(client, controller.signal).then(answer => { if (!controller.signal.aborted) setDeclared(answer.integrations.find(item => item.id === plugin.id)?.declared); }).catch(() => undefined);
+    setPreview(undefined);
+    api.pluginsAs(client, controller.signal).then(answer => { if (!controller.signal.aborted) setPreview(answer.integrations.find(item => item.id === plugin.id)); }).catch(() => undefined);
     return () => controller.abort();
   }, [client, plugin.id, plugin.version]);
   const title = (text: Parameters<typeof localizedText>[0], fallback: string) => localizedText(text, [i18n.locale]) ?? fallback;
-  const views = (declared?.views ?? []).map(view => title(view.title, view.id));
+  const declared = preview?.declared;
+  const views = [
+    ...(declared?.views ?? []).map(view => title(view.title, view.id)),
+    ...(preview?.webMainViews ?? []).map(view => title(view.title, view.id) + ' · Web ↗'),
+  ];
   const commands = (declared?.commands ?? []).filter(command => command.menus?.length).map(command => `${title(command.title, command.id)} · ${command.menus!.join(', ')}`);
+  if (preview?.webMenuOnly) {
+    for (const command of plugin.declared?.commands ?? []) {
+      if (command.menus?.length) commands.push(title(command.title, command.id) + ' · Web');
+    }
+  }
   const clientLabel = t({ message: '客户端', context: 'plugin-client-preview' });
   const list = (items: string[]) => items.length ? new Intl.ListFormat(i18n.locale, { type: 'conjunction', style: 'narrow' }).format(items) : '—';
   return <section className="flex min-w-0 flex-col gap-3 border-t border-line pt-4">

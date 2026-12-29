@@ -27,6 +27,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.JsonPrimitive
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -65,6 +66,7 @@ import riffet.shared.NativeStopRequest
 import riffet.ui.state.SERVER_TOO_OLD_REASON
 import riffet.ui.state.SessionStore
 import riffet.ui.timeline.TimelinePresenter
+import riffet.ui.timeline.toolHeaderPresentation
 import riffet.ui.state.RiffetConnectionState
 import riffet.ui.state.SessionInteractions
 import riffet.ui.state.StateStore
@@ -283,6 +285,70 @@ class SessionSyncTest {
             assertEquals(2, server.dials().size)
         } finally {
             release.countDown()
+        }
+    }
+
+    @Test
+    fun lateRecoveryCannotReopenThePausedStore(): Unit = runBlocking {
+        val client = HttpClient(MockEngine { awaitCancellation() }) { installRiffetClient() }
+        val owner = StandardTestDispatcher()
+        val scope = CoroutineScope(SupervisorJob() + owner)
+        val store = SessionStore(RiffetApi(client, "http://localhost"), scope, InMemoryOutboxStore(),
+            background = owner, probe = { awaitCancellation() })
+        try {
+            // A list response enqueues recovery just before the app goes to sleep.
+            store.reachability.failed("list")
+            store.reachability.reached()
+            store.pause()
+            owner.scheduler.runCurrent()
+            assertFalse(store.list.value.loading)
+            store.wake()
+            owner.scheduler.runCurrent()
+            assertTrue(store.list.value.loading)
+        } finally {
+            scope.cancel()
+            owner.scheduler.runCurrent()
+            client.close()
+        }
+    }
+
+    @Test
+    fun aVisibleChildResumesAlongsideItsParentAfterSleepAndNetworkSwitch(): Unit = runBlocking {
+        val server = serve { request ->
+            val g = if (request.query["lane"] == "sub:child") "c" else "m"
+            val after = request.query["after"]?.toLongOrNull()
+            when {
+                !request.path.endsWith("/sync") -> json("{}", 404)
+                after == null -> sseOpen(hello(g), snapshot(g, 1, row(g + 1, 1, 1)))
+                else -> sseOpen(hello(g, mode = "delta", headSeq = after + 1),
+                    rows(g, after + 1, after + 1, row(g + (after + 1), after + 1, after + 1)))
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        val visible = launch(start = CoroutineStart.UNDISPATCHED) { store.lane("child").collect {} }
+        try {
+            withTimeout(5_000) {
+                store.timeline.first { it.isNotEmpty() }
+                store.lane("child").first { it.loaded }
+            }
+            store.pause()
+            assertEquals("m1", store.timeline.value.single().key)
+            assertEquals("c1", store.lane("child").first().items.single().key)
+            store.wake()
+            withTimeout(3_000) {
+                store.timeline.first { it.size == 2 }
+                store.lane("child").first { it.items.size == 2 }
+            }
+            store.wake(networkChanged = true)
+            withTimeout(3_000) {
+                store.timeline.first { it.size == 3 }
+                store.lane("child").first { it.items.size == 3 }
+            }
+            val dials = server.dials().filter { it.query["lane"] == "sub:child" }
+            assertEquals(listOf(null, "1", "2"), dials.map { it.query["after"] })
+        } finally {
+            visible.cancelAndJoin()
         }
     }
 
@@ -973,6 +1039,112 @@ class SessionSyncTest {
     }
 
     @Test
+    fun expandedChildRowsAreScopedToTheOpenLaneEvenWhenMainUsesTheSameKey(): Unit = runBlocking {
+        fun preview(blob: String) = row("same", 1, 1, blob, kind = "tool", extra = ""","truncated":{"blobRef":"$blob","bytes":9000}""")
+            .replace(""""data":{}""", """"data":{"kind":"read","truncated":true}""")
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> {
+                    val blob = if (request.query["lane"] == "sub:child") "child" else "main"
+                    sseOpen(hello("g"), snapshot("g", 1, preview(blob)))
+                }
+                request.path.endsWith("/blobs/child") -> json(row("same", 1, 1, kind = "tool")
+                    .replace(""""data":{}""", """"data":{"kind":"read","output":"child full"}"""))
+                else -> json("{}", 404)
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        withTimeout(5_000) {
+            store.truncatedRows.first { "same" in it }
+            val subscription = launch { store.lane("child").collect {} }
+            val before = store.lane("child").first { it.loaded }
+            val header = toolHeaderPresentation(assertIs<TimelineItem.Tool>(before.items.single()), null, false)
+            assertTrue(header.truncated && header.hasDetails)
+            store.holdExpandedSubagentRow("absent", "same")
+            store.pause()
+            assertFalse(store.expandRow("same"))
+            val detail = launch(start = CoroutineStart.UNDISPATCHED) { store.holdExpandedSubagentRow("child", "same") }
+            assertTrue(server.requests.none { "/blobs/" in it.path })
+            store.wake()
+            store.lane("child").first { it.items.singleOrNull()?.event?.data?.get("output") == JsonPrimitive("child full") }
+            assertEquals(setOf("same"), store.truncatedRows.value.keys)
+            assertEquals(JsonPrimitive(true), store.timeline.value.single().event.data["truncated"])
+            assertEquals(listOf("child"), server.requests.filter { "/blobs/" in it.path }.map { it.path.substringAfterLast('/') })
+            detail.cancelAndJoin()
+            subscription.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun visibleFullRowsShareTheWindowUntilTheReaderLeaves(): Unit = runBlocking {
+        fun preview(key: String, pos: Long) = row(key, pos, pos, extra = ""","truncated":{"blobRef":"$key","bytes":9000}""")
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseOpen(hello("g1"), snapshot("g1", 2, preview("a", 1), preview("b", 2)))
+                request.path.endsWith("/blobs/a") -> json(row("a", 1, 1, "a full"))
+                request.path.endsWith("/blobs/b") -> json(row("b", 2, 2, "b full"))
+                else -> json("{}", 404)
+            }
+        }
+        val cache = TimelineCache(InMemoryLocalFiles(), server.api.baseUrl, window = SyncWindow(8, 12_000))
+        val store = store(server, cache)
+        store.select(session)
+        withTimeout(5_000) {
+            store.truncatedRows.first { it.size == 2 }
+            val first = launch { store.holdExpandedRow("a") }
+            val second = launch { store.holdExpandedRow("b") }
+            store.timeline.first { rows -> rows.map { (it as TimelineItem.Assistant).text } == listOf("a full", "b full") }
+            first.cancelAndJoin()
+            assertEquals(setOf("a"), store.truncatedRows.value.keys)
+            assertEquals(2, server.requests.count { "/blobs/" in it.path })
+            store.clear()
+            second.join()
+        }
+    }
+
+    @Test
+    fun aSharedExpansionCannotOverwriteAResetThatReusesTheRowKeyAndSeq(): Unit = runBlocking {
+        val queue = java.util.concurrent.LinkedBlockingQueue<Pair<String, String>>()
+        val entered = CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        fun preview(blob: String) = row("a", 1, 1, blob, extra = ""","truncated":{"blobRef":"$blob","bytes":9000}""")
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseStream(queue, hello("g1"), snapshot("g1", 1, preview("old")))
+                request.path.endsWith("/blobs/old") -> {
+                    entered.complete(Unit)
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    json(row("a", 1, 1, "old full"))
+                }
+                request.path.endsWith("/blobs/new") -> json(row("a", 1, 1, "new full"))
+                else -> json("{}", 404)
+            }
+        }
+        val store = store(server)
+        store.select(session)
+        withTimeout(5_000) {
+            store.truncatedRows.first { "a" in it }
+            val first = async { store.expandRow("a") }
+            entered.await()
+            val second = async(start = CoroutineStart.UNDISPATCHED) { store.expandRow("a") }
+            try {
+                queue.put(reset("g2"))
+                queue.put(snapshot("g2", 1, preview("new")))
+                store.timeline.first { (it.singleOrNull() as? TimelineItem.Assistant)?.text == "new" }
+                assertTrue(store.expandRow("a"))
+            } finally {
+                release.countDown()
+            }
+            assertFalse(first.await())
+            assertFalse(second.await())
+            assertTrue(store.expandRow("a"))
+            assertEquals("new full", assertIs<TimelineItem.Assistant>(store.timeline.value.single()).text)
+            assertEquals(2, server.requests.count { "/blobs/" in it.path })
+        }
+    }
+
+    @Test
     fun aResetKeepsTheRowsOnScreenUntilItsSnapshotReplacesThem(): Unit = runBlocking {
         val server = serve { request ->
             when (request.path) {
@@ -1498,6 +1670,69 @@ class SessionSyncTest {
             assertEquals("z", store.timeline.value.first().key, "Top row under reader must survive live SSE eviction")
         } finally {
             sseQueue.put("" to "")
+            store.clear()
+        }
+    }
+
+    @Test
+    fun outlineJumpRequiresTheExactTurnAndCancellationKeepsTheOldWindow(): Unit = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val superseded = CompletableDeferred<Unit>()
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val server = serve { request ->
+            when {
+                request.path.endsWith("/sync") -> sseOpen(
+                    hello("g1"), snapshot("g1", 5, row("e", 50, 5), hasBefore = true), ping,
+                )
+                request.query["around"] == "20" -> {
+                    entered.complete(Unit)
+                    release.await()
+                    json("""{"generation":"g1","rows":[${row("b", 20, 2)}],"hasBefore":true,"hasAfter":true}""")
+                }
+                request.query["around"] == "21" -> {
+                    superseded.complete(Unit)
+                    release.await()
+                    json("""{"generation":"g1","rows":[${row("c", 21, 3)}],"hasBefore":true,"hasAfter":true}""")
+                }
+                request.query["around"] == "12" -> if (attempts.incrementAndGet() == 1) json("{}", 503)
+                    else json("""{"generation":"g1","rows":[${row("retry", 12, 2)}],"hasBefore":true,"hasAfter":true}""")
+                request.query["around"] == "30" ->
+                    json("""{"error":{"code":"SYNC_GENERATION_CHANGED","message":"rotated"}}""", 409)
+                else -> json("""{"generation":"g1","rows":[${row("a", 10, 1)}],"hasBefore":false,"hasAfter":true}""")
+            }
+        }
+        val store = store(server)
+        try {
+            store.select(session)
+            withTimeout(5_000) { store.timeline.first { it.singleOrNull()?.key == "e" } }
+            assertFalse(store.jumpToTurn("another", "run:r1", 10))
+            assertFalse(store.jumpToTurn("s1", "different", 10))
+            assertFalse(store.jumpToTurn("s1", "run:r1", 9))
+            assertEquals("e", store.timeline.value.single().key)
+
+            val cancelled = async { store.jumpToTurn("s1", "run:r1", 20) }
+            withTimeout(5_000) { entered.await() }
+            cancelled.cancelAndJoin()
+            withTimeout(5_000) { store.loadingHistory.first { !it } }
+            assertEquals("e", store.timeline.value.single().key)
+
+            val old = assertNotNull(store.startTurnJump("s1", "run:r1", 21))
+            withTimeout(5_000) { superseded.await() }
+            val retry = assertNotNull(store.startTurnJump("s1", "run:r1", 12))
+            release.countDown()
+            assertFalse(old.result())
+            old.cancel()
+            assertTrue(retry.result())
+            assertEquals(2, attempts.get())
+            assertEquals("retry", store.timeline.value.single().key)
+
+            assertTrue(store.jumpToTurn("s1", "run:r1", 10))
+            assertFalse(retry.succeeded)
+            assertFalse(store.jumpToTurn("s1", "run:r1", 30))
+            assertEquals("a", store.timeline.value.single().key)
+        } finally {
+            release.countDown()
             store.clear()
         }
     }

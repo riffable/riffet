@@ -27,9 +27,13 @@ verify:
 
 ## 外部行为
 
+- `web-perf.mjs` 的应用内切换须命中目标路径和正文，流式输入须在打字期间看到新的正文行，避免测到空闲页面。滚动探针按后续移动核对手势重启，缺少可比的移动样本时报错。
+
 - `check:modules`、`check:layers`、`check:docs`（`check-doc-paths.mjs`）及各 `gen:*:check` 在 CI 与 `pnpm verify` 中运行，退出码非 0 即拦截合入。
 - `aif report` 将周报写到仓库外的 `~/.local/share/riffet/aif/`，不向公开仓库写入本地趋势数据。
 - `cli-compat/` 与 `probe-*-e2e.ts` 驱动本机真实 Agent CLI，CI 中的默认检查不依赖外部凭据。
+- `soak-agent.ts` 只跑隔离模拟模型。重启、排队或 CLI 强退任何一项跳过都算失败。中断时等本轮清理后写入 `interrupted`。
+- `cli-compat/` 升级版本要跑全套场景。同版可以补测单项。模拟模型失败时 `--export-drift` 在清理前保存操作前读屏和末帧，见[兼容规则](../docs/guide/cli-compat.md)。
 
 ## 排障
 
@@ -50,6 +54,7 @@ verify:
 - `gen-i18n.ts#collectErrorSites` 对新增静态错误码要求中英文齐备。历史缺项补译后用 `pnpm gen:i18n` 缩减基线，不能把新码加入例外。
 
 - `pnpm build:prose --android --check` 检查各 ABI 已放入打包目录的 JNI 库内嵌哈希。无库或存在旧库时退出码为 1。
+- Windows 桌面版用 `--windows` 静态链接 C 运行库，避免缺少 Visual C++ 运行库时正文退回纯文本。切换 JNI 构建后需重新生成 DLL。
 - `pnpm check:modules` 报锚点失效或文档超预算：按报错路径核对对应 `AGENTS.md` 中的反引号引用、80 行与 2500 token 上限，或确认是否漏建新模块的 `AGENTS.md`。
 - `pnpm check:layers` 提示已有越层数下降：运行 `node scripts/check-layers.mjs --update` 锁定更低的 `layers-baseline.json`；排查具体越界用 `node scripts/check-layers.mjs --list`。
 - `pnpm verify` 漏跑或误跑某项检查：核对 `aif.ts#GLOBAL_CHECKS`、`aif.ts#DELIVERY_CHECKS` 与 `aif.ts#generatorChecks`。

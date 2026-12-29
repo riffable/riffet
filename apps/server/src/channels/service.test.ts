@@ -853,4 +853,43 @@ describe('channel core', () => {
     inbound(p2p('m10', '/ops 新排查'));
     await vi.waitFor(() => expect(store.listSessions()).toHaveLength(4));
   });
+
+  it('acknowledges queued messages with queued reaction and opens their surface only after the prior turn completes', async () => {
+    const { channels, account, store, inbound, bind, useProject, groupMessage, provider, connection, acknowledge } = await boot();
+    await bind();
+    await useProject();
+    provider.capabilities.queuedAck = true;
+    await channels.updateAccount(account.id, { rules: { groupAccess: 'open' } });
+    const opened: string[] = [];
+    const origOpen = connection.openTurn.bind(connection);
+    connection.openTurn = async (addr, view, anchor) => {
+      opened.push(view.runId);
+      return origOpen(addr, view, anchor);
+    };
+
+    const firstMsg = groupMessage('first', 'ou_alice');
+    inbound(firstMsg);
+    await vi.waitFor(() => expect(store.listSessions()).toHaveLength(1));
+    const session = store.listSessions()[0]!;
+    const [first] = store.listRuns(session.id);
+    seedNativeRun(store, first!.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeTurnId: 't1', nativeMessageId: 'p1' }, { state: 'running' });
+    await vi.waitFor(() => expect(opened).toEqual([first!.id]));
+
+    const secondMsg = { ...groupMessage('second', 'ou_bob'), address: firstMsg.address, inThread: true };
+    inbound(secondMsg);
+    await vi.waitFor(() => expect(store.listRuns(session.id)).toHaveLength(2));
+    const [, second] = store.listRuns(session.id);
+    await new Promise(resolve => setTimeout(resolve, 500));
+
+    expect(acknowledge.mock.calls.map(([anchor, state]) => [anchor.messageId, state])).toEqual([
+      [firstMsg.messageId, 'received'],
+      [secondMsg.messageId, 'queued'],
+    ]);
+    expect(opened).toEqual([first!.id]);
+
+    seedNativeRun(store, first!.id, ['observed'], { stage: 'completed' }, { state: 'completed' });
+    seedNativeRun(store, second!.id, ['queued'], { delivery: 'observed', stage: 'executing', nativeTurnId: 't2', nativeMessageId: 'p2' }, { state: 'running' });
+    await vi.waitFor(() => expect(opened).toEqual([first!.id, second!.id]));
+    expect(acknowledge).toHaveBeenCalledWith(secondMsg.anchor, 'received');
+  });
 });

@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -168,7 +169,7 @@ internal fun ProseMathBlockView(block: DisplayBlock.MathBlock, env: ProseRenderE
 // ---------------------------------------------------------------------------
 
 @Composable
-internal fun ProseSmartTable(block: DisplayBlock.Table, env: ProseRenderEnv) {
+internal fun ProseSmartTable(block: DisplayBlock.Table, env: ProseRenderEnv, page: ProsePage? = null) {
     val colCount = block.columns.size
     if (colCount == 0 || block.rows.isEmpty()) return
 
@@ -207,7 +208,7 @@ internal fun ProseSmartTable(block: DisplayBlock.Table, env: ProseRenderEnv) {
         }
     }
     val totalMinWidth = remember(colMinWidths) { colMinWidths.fold(0.dp) { acc, w -> acc + w } }
-    val scrollState = rememberScrollState()
+    val scrollState = page?.horizontal ?: rememberScrollState()
     val fadeWidth = 28.dp
     val fadeColor = surfaces.page
 
@@ -230,7 +231,8 @@ internal fun ProseSmartTable(block: DisplayBlock.Table, env: ProseRenderEnv) {
         ) {
             Box(Modifier.riffetHorizontalScroll(scrollState)) {
                 Column(Modifier.width(tableWidth)) {
-                    block.rows.forEachIndexed { rowIndex, rowCells ->
+                    for (rowIndex in page?.slice?.rows ?: block.rows.indices) {
+                        val rowCells = block.rows[rowIndex]
                         val isHeader = rowIndex == 0
                         if (rowIndex > 1) HorizontalDivider(thickness = designMetrics.hairlineWidth, color = colors.line)
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
@@ -355,12 +357,12 @@ internal fun buildHighlightedCodePiece(
 }
 
 @Composable
-internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
+internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv, page: ProsePage? = null) {
+    val slice = page?.slice
     val colors = TimelineTheme.colors
     val codeColors = TimelineTheme.codeColors
     val designMetrics = LocalInterfaceStyle.current.metrics
     val anchor = LocalFindAnchor.current
-    val shape = RoundedCornerShape(LocalInterfaceStyle.current.controlRadius)
 
     val citePath = block.citePath?.takeIf { it.isNotBlank() }
     val label = if (citePath != null) "$citePath · L${block.citeStart}–${block.citeEnd}" else block.lang.ifBlank { "text" }.uppercase()
@@ -368,15 +370,30 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
         ((block.codeFlags and CodeFlags.HTML_SVG_PREVIEWABLE) != 0 || block.lang.lowercase() in contentPreviewLanguages)
     var preview by remember(block.id) { mutableStateOf(false) }
 
-    val rawLines = remember(block.code) { block.code.split('\n') }
-    val lineVisStarts = remember(rawLines, block.visUtf16Start) { buildLineVisStarts(block.visUtf16Start, rawLines.size) { rawLines[it].length } }
+    val chars = slice?.codeChars
+    val first = chars == null || chars.first == 0
+    val last = chars == null || chars.last == block.code.lastIndex
+    val rawLines = remember(block.code, chars) {
+        (if (chars == null) block.code else block.code.substring(chars)).split('\n')
+    }
+    val highlights = remember(block.highlightLines, slice) {
+        val lines = block.highlightLines
+        val rows = slice?.rows
+        if (rows == null || lines.isEmpty()) lines else lines.subList(min(rows.first, lines.size), min(rows.last + 1, lines.size))
+    }
+    val lineVisStarts = remember(rawLines, block.visUtf16Start, chars) {
+        buildLineVisStarts(block.visUtf16Start + (chars?.first ?: 0), rawLines.size) { rawLines[it].length }
+    }
     val pieceCount = remember(rawLines.size) { ((rawLines.size - 1) / PROSE_CODE_PIECE_LINES) + 1 }
     val progressive = pieceCount > 3 && block.highlightLines.isNotEmpty()
     val visibleFlags = remember(pieceCount, progressive) { if (progressive) List(pieceCount) { mutableStateOf(it < 2) } else emptyList() }
     val lineStyle = if (env.codeStyle.lineHeight.isSpecified) env.codeStyle else env.codeStyle.copy(lineHeight = 20.sp)
 
-    Column(Modifier.fillMaxWidth().clip(shape).background(LocalRiffetSurfaces.current.card)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp, end = 2.dp)) {
+    val edge = LocalInterfaceStyle.current.controlRadius
+    val top = if (first) edge else 0.dp
+    val bottom = if (last) edge else 0.dp
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(LocalRiffetSurfaces.current.card)) {
+        if (first) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().height(36.dp).padding(start = 12.dp, end = 2.dp)) {
             Text(
                 text = label,
                 style = TimelineTheme.type.caption.copy(fontFamily = TimelineTheme.type.monoFamily, letterSpacing = if (citePath != null) 0.sp else 0.5.sp),
@@ -392,11 +409,26 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
             }
             CopyTextButton(block.code, stringResource(Res.string.timeline_copy_code), size = 34.dp)
         }
-        Box(Modifier.fillMaxWidth().height(designMetrics.hairlineWidth).background(colors.lineSoft))
+        if (first) Box(Modifier.fillMaxWidth().height(designMetrics.hairlineWidth).background(colors.lineSoft))
         if (htmlPreviewable && preview) {
             ServerContentPreview("/content-preview", source = block.code, language = block.lang.lowercase(), modifier = Modifier.fillMaxWidth().height(320.dp))
         } else {
-            Column(Modifier.riffetHorizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 12.dp)) {
+            val verticalInset = 12.dp
+            val scroll = page?.horizontal ?: rememberScrollState()
+            val sharedWidth = page?.codeWidth
+            // Every piece uses the widest measured content in this fence. Otherwise a shorter
+            // piece entering the viewport clamps the shared scroll position back to its own end.
+            val width = if (sharedWidth == null) Modifier else Modifier.layout { measurable, constraints ->
+                val content = measurable.measure(constraints)
+                if (content.width > sharedWidth.intValue) sharedWidth.intValue = content.width
+                layout(sharedWidth.intValue, content.height) { content.placeRelative(0, 0) }
+            }
+            Column(
+                Modifier.riffetHorizontalScroll(scroll).then(width).padding(horizontal = 14.dp).padding(
+                    top = if (first) verticalInset else 0.dp,
+                    bottom = if (last) verticalInset else 0.dp,
+                ),
+            ) {
                 for (pieceIndex in 0 until pieceCount) {
                     val startLine = pieceIndex * PROSE_CODE_PIECE_LINES
                     val endLine = min(startLine + PROSE_CODE_PIECE_LINES, rawLines.size)
@@ -408,11 +440,11 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
                         }
                     }
                     val overlaid = remember(
-                        rawLines, block.highlightLines, startLine, endLine, pieceVisStart,
+                        rawLines, highlights, startLine, endLine, pieceVisStart,
                         shouldStyle, colors, codeColors, env.findVisRange, env.markHighlights,
                     ) {
-                        val base = if (shouldStyle && block.highlightLines.isNotEmpty()) {
-                            buildHighlightedCodePiece(rawLines, block.highlightLines, startLine, endLine, colors, codeColors)
+                        val base = if (shouldStyle && highlights.isNotEmpty()) {
+                            buildHighlightedCodePiece(rawLines, highlights, startLine, endLine, colors, codeColors)
                         } else AnnotatedString(rawLines.subList(startLine, endLine).joinToString("\n"))
                         applyBlockOverlays(base, pieceVisStart, env.findVisRange, env.markHighlights, colors)
                     }
@@ -421,7 +453,7 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
                     val findSpan: () -> Pair<Float, Float>? = remember(overlaid.findLocalOffset) { { findLineSpan(pieceLayout, overlaid.findLocalOffset) } }
                     Text(
                         text = overlaid.annotated,
-                        style = lineStyle.prosePieceTrim(pieceIndex, pieceCount),
+                        style = lineStyle.prosePieceTrim(first && pieceIndex == 0, last && pieceIndex == pieceCount - 1),
                         color = colors.fg,
                         softWrap = false,
                         onTextLayout = { pieceLayout = it },
@@ -433,11 +465,11 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv) {
     }
 }
 
-private fun TextStyle.prosePieceTrim(index: Int, count: Int): TextStyle {
-    if (count <= 1) return this
-    val trim = when (index) {
-        0 -> LineHeightStyle.Trim.FirstLineTop
-        count - 1 -> LineHeightStyle.Trim.LastLineBottom
+private fun TextStyle.prosePieceTrim(first: Boolean, last: Boolean): TextStyle {
+    if (first && last) return this
+    val trim = when {
+        first -> LineHeightStyle.Trim.FirstLineTop
+        last -> LineHeightStyle.Trim.LastLineBottom
         else -> LineHeightStyle.Trim.None
     }
     return copy(lineHeightStyle = LineHeightStyle((lineHeightStyle ?: LineHeightStyle.Default).alignment, trim))
@@ -483,52 +515,65 @@ internal fun ProseDiffBlock(block: DisplayBlock.Diff, env: ProseRenderEnv) {
             }
         }
         Box(Modifier.fillMaxWidth().height(designMetrics.hairlineWidth).background(colors.line))
-        // Bounded vertical scroll (`max = 320.dp`) prevents 100+ line diffs from exploding the timeline;
-        // `propagateMinConstraints` + `width(IntrinsicSize.Max)` stretches add/del backgrounds edge to edge.
-        Box(
-            propagateMinConstraints = true,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
-                .verticalScroll(rememberScrollState()).riffetHorizontalScroll(rememberScrollState()),
-        ) {
-            Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 4.dp)) {
-                block.lines.forEachIndexed { idx, line ->
-                    val (rowBg, gutterBg, markerColor, strongBg, marker) = when (line.kind) {
-                        ProseDiffLineKind.Add -> DiffLinePalette(colors.diffAdd, colors.diffAddGutter, colors.diffAddMarker, colors.diffAddStrong, "+")
-                        ProseDiffLineKind.Delete -> DiffLinePalette(colors.diffDel, colors.diffDelGutter, colors.diffDelMarker, colors.diffDelStrong, "−")
-                        ProseDiffLineKind.Hunk -> DiffLinePalette(colors.bgSubtle, colors.bgSubtle, colors.fg3, Color.Transparent, " ")
-                        ProseDiffLineKind.Meta, ProseDiffLineKind.Context -> DiffLinePalette(Color.Transparent, Color.Transparent, colors.fg4, Color.Transparent, " ")
+        val numberWidth = 36.dp
+        val markerWidth = 16.dp
+        val textStart = 4.dp
+        val textEnd = 12.dp
+        val renderLine: @Composable (Int) -> Unit = { idx ->
+            val line = block.lines[idx]
+            val (rowBg, gutterBg, markerColor, strongBg, marker) = when (line.kind) {
+                ProseDiffLineKind.Add -> DiffLinePalette(colors.diffAdd, colors.diffAddGutter, colors.diffAddMarker, colors.diffAddStrong, "+")
+                ProseDiffLineKind.Delete -> DiffLinePalette(colors.diffDel, colors.diffDelGutter, colors.diffDelMarker, colors.diffDelStrong, "−")
+                ProseDiffLineKind.Hunk -> DiffLinePalette(colors.bgSubtle, colors.bgSubtle, colors.fg3, Color.Transparent, " ")
+                ProseDiffLineKind.Meta, ProseDiffLineKind.Context -> DiffLinePalette(Color.Transparent, Color.Transparent, colors.fg4, Color.Transparent, " ")
+            }
+            val lineVisStart = lineVisStarts[idx]
+            val overlaid = remember(line.text, line.wordSpans, strongBg, lineVisStart, env.findVisRange, env.markHighlights, colors) {
+                val base = if (line.wordSpans.isEmpty() || strongBg == Color.Transparent) AnnotatedString(line.text) else buildAnnotatedString {
+                    append(line.text)
+                    for (span in line.wordSpans) {
+                        val s = span.start.coerceIn(0, line.text.length)
+                        val e = span.end.coerceIn(s, line.text.length)
+                        if (e > s) addStyle(SpanStyle(background = strongBg), s, e)
                     }
-                    val lineVisStart = lineVisStarts[idx]
-                    val overlaid = remember(line.text, line.wordSpans, strongBg, lineVisStart, env.findVisRange, env.markHighlights, colors) {
-                        val base = if (line.wordSpans.isEmpty() || strongBg == Color.Transparent) AnnotatedString(line.text) else buildAnnotatedString {
-                            append(line.text)
-                            for (span in line.wordSpans) {
-                                val s = span.start.coerceIn(0, line.text.length)
-                                val e = span.end.coerceIn(s, line.text.length)
-                                if (e > s) addStyle(SpanStyle(background = strongBg), s, e)
-                            }
-                        }
-                        applyBlockOverlays(base, lineVisStart, env.findVisRange, env.markHighlights, colors)
-                    }
-                    val lineNo = when (line.kind) {
-                        ProseDiffLineKind.Delete -> line.oldNo.takeIf { it > 0 }?.toString().orEmpty()
-                        ProseDiffLineKind.Add, ProseDiffLineKind.Context -> line.newNo.takeIf { it > 0 }?.toString().orEmpty()
-                        else -> ""
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().background(rowBg).findAnchor(anchor, overlaid.findLocalOffset >= 0),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(lineNo, style = lineStyle, color = colors.fg4, textAlign = TextAlign.End, softWrap = false,
-                            modifier = Modifier.width(36.dp).background(gutterBg).padding(end = 6.dp))
-                        Text(marker, style = lineStyle, color = markerColor, textAlign = TextAlign.Center, softWrap = false,
-                            modifier = Modifier.width(16.dp).background(gutterBg))
-                        Text(
-                            overlaid.annotated, style = lineStyle,
-                            color = if (line.kind == ProseDiffLineKind.Hunk || line.kind == ProseDiffLineKind.Meta) colors.fg3 else colors.fg,
-                            softWrap = false, modifier = Modifier.padding(start = 4.dp, end = 12.dp),
-                        )
-                    }
+                }
+                applyBlockOverlays(base, lineVisStart, env.findVisRange, env.markHighlights, colors)
+            }
+            val lineNo = when (line.kind) {
+                ProseDiffLineKind.Delete -> line.oldNo.takeIf { it > 0 }?.toString().orEmpty()
+                ProseDiffLineKind.Add, ProseDiffLineKind.Context -> line.newNo.takeIf { it > 0 }?.toString().orEmpty()
+                else -> ""
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().background(rowBg).findAnchor(anchor, overlaid.findLocalOffset >= 0),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(lineNo, style = lineStyle, color = colors.fg4, textAlign = TextAlign.End, softWrap = false,
+                    modifier = Modifier.width(numberWidth).background(gutterBg).padding(end = 6.dp))
+                Text(marker, style = lineStyle, color = markerColor, textAlign = TextAlign.Center, softWrap = false,
+                    modifier = Modifier.width(markerWidth).background(gutterBg))
+                Text(
+                    overlaid.annotated, style = lineStyle,
+                    color = if (line.kind == ProseDiffLineKind.Hunk || line.kind == ProseDiffLineKind.Meta) colors.fg3 else colors.fg,
+                    softWrap = false, modifier = Modifier.padding(start = textStart, end = textEnd),
+                )
+            }
+        }
+        if (block.lines.size > DIFF_EAGER_LINES) {
+            val found = env.findVisRange?.first?.takeIf { it in block.visUtf16Start until block.visUtf16End }
+            val findLine = found?.let { offset -> lineVisStarts.indexOfLast { it <= offset }.takeIf { it >= 0 } }
+            LongDiffLines(
+                lines = block.lines, style = lineStyle, gutter = numberWidth + markerWidth + textStart + textEnd,
+                text = { it.text }, contentType = { it.kind }, findLine = findLine, row = renderLine,
+            )
+        } else {
+            Box(
+                propagateMinConstraints = true,
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()).riffetHorizontalScroll(rememberScrollState()),
+            ) {
+                Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 4.dp)) {
+                    for (index in block.lines.indices) renderLine(index)
                 }
             }
         }

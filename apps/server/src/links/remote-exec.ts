@@ -177,7 +177,7 @@ export function attachRemoteShell(
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unable to start remote shell';
     if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'error', message }));
-    socket.close(1008, message.slice(0, 120));
+    socket.close(1008, error instanceof AppError ? error.code : 'REMOTE_EXEC_FAILED');
     return;
   }
 

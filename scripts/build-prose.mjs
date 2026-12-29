@@ -394,7 +394,9 @@ function main() {
     const features = windowsJni ? ['jni-bridge'] : [];
     const meta = readMeta(dllMetaPath);
     // The C-ABI and JNI builds share the staged filename across architectures.
+    const staticCrt = !windowsJni;
     const fresh = existsSync(dll) && meta?.sourceHash === sourceHash && meta.target === target
+      && meta.staticCrt === staticCrt
       && JSON.stringify(meta.features) === JSON.stringify(features);
     if (checkOnly) {
       console.log(JSON.stringify({ target, fresh, dll, sourceHash, meta: meta ?? null }, null, 2));
@@ -407,7 +409,7 @@ function main() {
     const featureArgs = windowsJni ? ['--features', 'jni-bridge'] : [];
     run(resolvedCargo.bin, [
       'build', ...lockArgs, '--release', '--lib', '--target', target, '--target-dir', targetDir, ...featureArgs,
-    ]);
+    ], staticCrt ? ['-Ctarget-feature=+crt-static'] : []);
     const builtDll = join(targetDir, target, 'release', libName);
     if (!existsSync(builtDll)) throw new Error(`Expected Windows DLL not found at ${builtDll}`);
 
@@ -424,6 +426,7 @@ function main() {
       sourceHash,
       platform: `win32-${windowsArch}`,
       target,
+      staticCrt,
       features,
       updatedAt: new Date().toISOString(),
     }, temp);

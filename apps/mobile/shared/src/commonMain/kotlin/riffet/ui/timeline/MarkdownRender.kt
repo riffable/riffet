@@ -137,7 +137,9 @@ internal class PreparedMarkdown(
     val source: String,
     val segments: List<PreparedSegment>,
     val independentParagraphs: Boolean = false,
-)
+) {
+    val slices = markdownSlices(segments)
+}
 
 internal sealed interface PreparedSegment {
     /** [state] is null when the parser refused [text]; it is then drawn by the plain renderer. */
@@ -193,6 +195,7 @@ internal fun PreparedMarkdownBody(
     codeStyle: TextStyle,
     modifier: Modifier = Modifier,
     streaming: Boolean = false,
+    page: ProsePage? = null,
 ) {
     if (ProseEngine.isAvailable) {
         val rendered = ProseMarkdownBody(
@@ -238,7 +241,7 @@ internal fun PreparedMarkdownBody(
     CompositionLocalProvider(LocalUriHandler provides uriHandler) {
         val only = segments.singleOrNull()
         if (only is PreparedSegment.Text) {
-            MarkdownDocument(only.text, only.state, color, style, codeStyle, modifier, marks?.getOrNull(0))
+            MarkdownDocument(only.text, only.state, color, style, codeStyle, modifier, marks?.getOrNull(0), page)
         } else {
             // The same rhythm the parsed blocks use: these segments are paragraphs that arrived apart.
             Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TimelineTheme.prose.paragraph)) {
@@ -310,6 +313,7 @@ private fun MarkdownDocument(
     modifier: Modifier,
     /** Text leaves (by source offset) to draw with the find mark, as `[start, end)` within the leaf. */
     marks: Map<Int, Pair<Int, Int>>? = null,
+    page: ProsePage? = null,
 ) {
     val colors = TimelineTheme.colors
     val prose = TimelineTheme.prose
@@ -370,8 +374,8 @@ private fun MarkdownDocument(
             true
         }
     }
-    val components = remember(colors, prose, codeStyle, quoteColors, annotator) {
-        transcriptComponents(prose, codeStyle, quoteColors, annotator)
+    val components = remember(colors, prose, codeStyle, quoteColors, annotator, page) {
+        transcriptComponents(prose, codeStyle, quoteColors, annotator, page)
     }
     // The web's inline code chip: rounded, and only as tall as the code, not the whole line box.
     val extendedSpans = markdownExtendedSpans {
@@ -415,7 +419,7 @@ private fun MarkdownDocument(
         success = { success, successComponents, successModifier ->
             settings[0] = annotatorSettings()
             CompositionLocalProvider(LocalFindLeaves provides marks?.keys) {
-                ProseDocument(success.node, success.content, successComponents, successModifier)
+                ProseDocument(success.node, success.content, successComponents, successModifier, page)
             }
         },
         // Unreachable: `state` above is only ever a `State.Success`. Spelled out rather than left
@@ -430,6 +434,7 @@ private fun transcriptComponents(
     codeStyle: TextStyle,
     quoteColors: MarkdownColors,
     annotator: MarkdownAnnotator,
+    page: ProsePage?,
 ) =
     markdownComponents(
         codeFence = { model ->
@@ -452,6 +457,7 @@ private fun transcriptComponents(
                 style = model.typography.table,
                 cellPadding = PaddingValues(horizontal = prose.tableCellHorizontal, vertical = prose.tableCellVertical),
                 annotator = annotator,
+                page = page,
             )
         },
     )

@@ -17,7 +17,7 @@ import {
 import { TERMINAL_BUDGET } from '../../packages/contracts/src/budgets.js';
 import { muxExecutable } from '../../apps/server/src/terminal/mux-bin.js';
 import { buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from '../../apps/server/src/terminal/mux-surface.js';
-import type { TerminalService } from '../../apps/server/src/terminal/service.js';
+import type { TerminalInteractionControl, TerminalService } from '../../apps/server/src/terminal/service.js';
 
 export type SurfaceDecisionInput =
   | (SurfaceDecisionRecord & { readonly ts?: number })
@@ -487,7 +487,106 @@ export function writeRedactedSurfaceTrace(
   };
 }
 
-function serializeSurfaceFrameToVt(frame: TerminalSurfaceFrame): string {
+// Observe the receipt-returning writer without bypassing its epoch/revision guards.
+// Both forms of the public control pass through this same wrapper exactly once.
+type ObservedControl = Pick<TerminalInteractionControl, 'screen' | 'surfaceFrame'> & {
+  paste: NonNullable<TerminalInteractionControl['writePaste']>;
+  keys: NonNullable<TerminalInteractionControl['writeKeys']>;
+};
+type TerminalObserver = {
+  matches(id: string): boolean;
+  wrap(control: ObservedControl, id: string): ObservedControl;
+};
+const terminalObservers = new WeakMap<TerminalService, {
+  original: TerminalService['withInteraction'];
+  observers: Set<TerminalObserver>;
+}>();
+
+export function observeTerminalInteraction(terminal: TerminalService, matches: TerminalObserver['matches'],
+  wrap: TerminalObserver['wrap']): () => void {
+  let watchers = terminalObservers.get(terminal);
+  if (!watchers) {
+    const original = terminal.withInteraction;
+    const observers = new Set<TerminalObserver>();
+    watchers = { original, observers };
+    terminalObservers.set(terminal, watchers);
+    const interact = original.bind(terminal);
+    terminal.withInteraction = (id, task, options) => interact(id, control => {
+      const active = [...observers].filter(observer => observer.matches(id));
+      if (!active.length) return task(control);
+      let current: ObservedControl = {
+        screen: control.screen,
+        surfaceFrame: control.surfaceFrame,
+        paste: control.writePaste ?? (async (...args) => { await control.paste(...args); return undefined; }),
+        keys: control.writeKeys ?? (async (...args) => { await control.keys(...args); return undefined; }),
+      };
+      for (const observer of active) current = observer.wrap(current, id);
+      return task({
+        ...current,
+        paste: async (...args) => { await current.paste(...args); },
+        keys: async (...args) => { await current.keys(...args); },
+        ...(control.writePaste && { writePaste: current.paste }),
+        ...(control.writeKeys && { writeKeys: current.keys }),
+      });
+    }, options);
+  }
+  const observer = { matches, wrap };
+  const { original, observers } = watchers;
+  observers.add(observer);
+  return () => {
+    observers.delete(observer);
+    if (observers.size) return;
+    terminal.withInteraction = original;
+    terminalObservers.delete(terminal);
+  };
+}
+
+type ActionFrame = { kind: 'p' | 'k'; frame: TerminalSurfaceFrame };
+
+/** Keep action preconditions only for this mock scenario. Never request an extra
+ * screen or store the arguments of a write. The final frame is read separately. */
+export class MockSurfaceHistory {
+  private readonly actions: ActionFrame[] = [];
+  private readonly issues = new Map<string, 'password' | 'no-frame' | 'truncated'>();
+
+  observe(id: string, control: ObservedControl): ObservedControl {
+    let last: TerminalSurfaceFrame | undefined;
+    const record = (kind: ActionFrame['kind'], guard?: { expectSurfaceEpoch?: number; expectOutputRevision?: number }) => {
+      const frame = last;
+      last = undefined;
+      if (this.issues.get(id) === 'password') return;
+      if (!frame || frame.terminalId !== id ||
+          (guard?.expectSurfaceEpoch !== undefined && guard.expectSurfaceEpoch !== frame.surfaceEpoch) ||
+          (guard?.expectOutputRevision !== undefined && guard.expectOutputRevision !== frame.outputRevision)) {
+        this.issues.set(id, 'no-frame');
+        return;
+      }
+      this.actions.push({ kind, frame });
+      if (this.actions.length > TERMINAL_BUDGET.surfaceCachedFrames) {
+        const dropped = this.actions.shift()!.frame.terminalId;
+        if (!this.issues.has(dropped)) this.issues.set(dropped, 'truncated');
+      }
+    };
+    return {
+      ...control,
+      surfaceFrame: async options => {
+        last = undefined;
+        const frame = await control.surfaceFrame?.(options);
+        if (frame?.passwordInput) this.issues.set(id, 'password');
+        else last = frame;
+        return frame;
+      },
+      paste: (...args) => { record('p', args[2]); return control.paste(...args); },
+      keys: (...args) => { if (args[0].length) record('k', args[1]); return control.keys(...args); },
+    };
+  }
+
+  forTerminal(id: string) {
+    return { issue: this.issues.get(id), actions: this.actions.filter(step => step.frame.terminalId === id) };
+  }
+}
+
+export function serializeSurfaceFrameToVt(frame: TerminalSurfaceFrame): string {
   const lines = frame.grid.styleAvailable
     ? serializeGridRowsWithSgr(frame.grid)
     : Array.from({ length: frame.rows }, (_, y) => frame.grid.rowText(y) ?? '');

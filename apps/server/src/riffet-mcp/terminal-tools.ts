@@ -9,7 +9,8 @@ import {
 } from '@riffet/plugin-api/kit';
 import { TERMINAL_BUDGET, type TerminalCommandBlock, type TerminalInfo, type TerminalListeningPort } from '../../../../packages/contracts/src/index.js';
 import { toolObject as object, type ToolDefinition } from '../assistant-capability.js';
-import { AppError } from '../errors.js';
+import { z } from 'zod/v4';
+import { AppError, parseInput } from '../errors.js';
 import type { TerminalService } from '../terminal/service.js';
 import { intArg, stringArg } from './tool-catalog.js';
 
@@ -25,6 +26,8 @@ const maxKeysPerStep = 20;
 const maxKeyChars = 64;
 const ACT_ACTIONS = ['keys', 'paste', 'wait_quiet', 'wait_text'] as const;
 const terminalId = { type: 'string' };
+const revision = z.int().nonnegative();
+const expectedSurface = z.strictObject({ terminalId: z.string().min(1), epoch: revision, surfaceEpoch: revision, outputRevision: revision });
 const seconds = { type: 'number', minimum: 0, maximum: maxSeconds };
 
 export const TERMINAL_TOOLS: readonly ToolDefinition[] = [
@@ -57,9 +60,10 @@ export const TERMINAL_TOOLS: readonly ToolDefinition[] = [
   },
   {
     name: 'terminal_act',
-    description: 'Perform guarded interactive TUI actions (keys, paste, wait) in a writable standalone shell and return an updated surface snapshot. Password prompts hand off to the user.',
+    description: 'Perform keys, paste or wait steps in a writable shell. For a decision based on a screen or surface, copy its expected object to guard the first write. On a change, inspect the new surface before acting. Password prompts hand off to the user.',
     inputSchema: object({
       terminalId,
+      expected: z.toJSONSchema(expectedSurface, { target: 'openapi-3.0' }),
       steps: {
         type: 'array',
         minItems: 1,
@@ -143,6 +147,11 @@ async function readTerminal(terminal: TerminalMcpHost, info: TerminalInfo, args:
   }
 }
 
+function observation({ terminalId, epoch, surfaceEpoch, outputRevision }: TerminalSurfaceFrame) {
+  return surfaceEpoch === undefined || outputRevision === undefined ? {} :
+    { expected: { terminalId, epoch, surfaceEpoch, outputRevision } };
+}
+
 async function readContent(terminal: TerminalMcpHost, info: TerminalInfo, args: Record<string, unknown>) {
   const terminalId = info.id;
   const mode = args.mode ?? 'screen';
@@ -153,7 +162,7 @@ async function readContent(terminal: TerminalMcpHost, info: TerminalInfo, args: 
       if (frame?.passwordInput) return handoff(terminalId);
       if (!frame || frame.paneDead) throw new AppError('TERMINAL_NOT_RUNNING', 'Terminal viewport is unavailable', 409);
       const text = viewportText(frame);
-      return { terminalId, mode, text: text.slice(-maxChars), truncated: text.length > maxChars };
+      return { terminalId, mode, ...observation(frame), text: text.slice(-maxChars), truncated: text.length > maxChars };
     }
     case 'surface': {
       const frame = await terminal.surfaceFrame(terminalId, { fresh: true });
@@ -161,7 +170,7 @@ async function readContent(terminal: TerminalMcpHost, info: TerminalInfo, args: 
       if (!frame || frame.paneDead) throw new AppError('TERMINAL_NOT_RUNNING', 'Terminal viewport is unavailable', 409);
       const scene = extractSurfaceScene(frame);
       const snapshot = formatSurfaceSceneForAgent(scene, frame, { maxChars });
-      return { terminalId, mode, ...snapshot };
+      return { terminalId, mode, ...snapshot, ...observation(frame) };
     }
     case 'scrollback': {
       const { data, ...page } = await terminal.readScrollbackRange(terminalId, {
@@ -573,7 +582,7 @@ async function captureSurfaceSnapshot(
     }
     if (!frame || frame.paneDead) return {};
     const scene = extractSurfaceScene(frame, previousFrame);
-    return { surface: formatSurfaceSceneForAgent(scene, frame, { maxChars }) };
+    return { surface: { ...formatSurfaceSceneForAgent(scene, frame, { maxChars }), ...observation(frame) } };
   } finally {
     unsubscribe();
   }
@@ -585,6 +594,7 @@ async function actTerminal(terminal: TerminalMcpHost, info: TerminalInfo, args: 
     throw new AppError('INVALID_ARGUMENT', 'returnSurface must be a boolean');
   }
   const steps = parseActSteps(args.steps);
+  const expected = parseInput(expectedSurface.optional(), args.expected, 'INVALID_ARGUMENT');
   const returnSurface = args.returnSurface !== false;
   const id = info.id;
   const startedAt = Date.now();
@@ -658,12 +668,18 @@ async function actTerminal(terminal: TerminalMcpHost, info: TerminalInfo, args: 
         if (live.passwordInput) return { ok: false, reason: 'password_input' };
         const frame = await control.surfaceFrame?.();
         if (!frame) return { ok: false, reason: 'frame_unavailable' };
+        if (frame.passwordInput) return { ok: false, reason: 'password_input' };
+        if (!baselineFrame && expected && (expected.terminalId !== id || expected.epoch !== frame.epoch
+            || expected.surfaceEpoch !== frame.surfaceEpoch || expected.outputRevision !== frame.outputRevision)) {
+          return { ok: false, reason: 'surface_epoch_changed' };
+        }
         baselineFrame ??= frame;
         if (step.action === 'keys') {
           const acted = await actKeys({
             control,
             keys: step.keys,
             expectSurfaceEpoch: frame.surfaceEpoch,
+            expectOutputRevision: frame.outputRevision,
             readFrame: async () => frame,
             signal: context.signal,
           });
@@ -672,7 +688,6 @@ async function actTerminal(terminal: TerminalMcpHost, info: TerminalInfo, args: 
             : { ok: false, reason: acted.reason, ...(acted.receipt ? { receipt: acted.receipt } : {}) };
         }
         if (frame.paneDead) return { ok: false, reason: 'pane_dead' };
-        if (frame.passwordInput) return { ok: false, reason: 'password_input' };
         if (frame.syncActive === true) return { ok: false, reason: 'sync_active' };
         const multiline = /[\r\n]/.test(step.text);
         if (multiline && !frame.modes?.bracketedPaste) {
@@ -684,6 +699,7 @@ async function actTerminal(terminal: TerminalMcpHost, info: TerminalInfo, args: 
           submit: false,
           requireBracketedPaste: multiline,
           expectSurfaceEpoch: frame.surfaceEpoch,
+          expectOutputRevision: frame.outputRevision,
           readFrame: async () => frame,
           signal: context.signal,
         });
@@ -702,6 +718,7 @@ async function actTerminal(terminal: TerminalMcpHost, info: TerminalInfo, args: 
           control,
           keys: ['Enter'],
           expectSurfaceEpoch: afterPaste.surfaceEpoch,
+          expectOutputRevision: afterPaste.outputRevision,
           readFrame: async () => afterPaste,
           signal: context.signal,
         });

@@ -61,7 +61,7 @@ export interface ClaudeTerminalBindingDeps {
   relaunchAdmission(endingBackground: boolean, surface: ClaudeScreenState): Admission;
   logSurface(op: 'reconfigure', decision: AdmissionRejection, surface?: ClaudeScreenState): void;
   refreshTranscript(follow?: boolean): Promise<void>;
-  setScreenAttention(shown: boolean): void;
+  setScreenAttention(shown: boolean, questionToolUseId?: string): void;
   setSession(session: Session): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>): void;
 }
@@ -255,15 +255,17 @@ export class ClaudeTerminalBinding {
       // A failed capture or an incomplete redraw cannot release a terminal that was waiting.
       const idleLocalOverlay = process === 'alive' && this.deps.state().mainTurn.kind === 'idle' && Boolean(screen && canUnwindLocalOverlay(screen));
       const keepEscalation = idleLocalOverlay && !held && this.deps.status().phase === 'attention';
-      if (held || process === 'exited' || (screen && screen.kind !== 'unknown')) {
-        this.deps.setScreenAttention(keepEscalation || (!held && process !== 'exited' && screen?.kind !== 'composer' && !idleLocalOverlay));
+      const questionClosed = screen?.kind === 'unknown' && screen.questionClosed;
+      if (held || process === 'exited' || (screen && screen.kind !== 'unknown') || questionClosed) {
+        const blocked = !held && process !== 'exited' && screen?.kind !== 'composer' && !questionClosed && !idleLocalOverlay;
+        this.deps.setScreenAttention(keepEscalation || blocked, screen?.questionToolUseId);
       }
       const interaction = held || (!screen && process !== 'exited') ? this.deps.status().interaction
         : screen?.kind === 'dialog' ? screen.interaction : keepInteraction ? this.deps.status().interaction : undefined;
       const requiredAction = held || process === 'exited' ? undefined
         : idleLocalOverlay ? (keepEscalation ? { reason: 'terminal' as const, target: 'terminal' as const } : undefined)
         : screen?.kind === 'terminal' ? screen.requiredAction
-          : !screen || screen.kind === 'unknown' ? this.deps.status().requiredAction : undefined;
+          : !screen || (screen.kind === 'unknown' && !questionClosed) ? this.deps.status().requiredAction : undefined;
       if (process === 'alive') this.terminalExitNotice = undefined;
       const exitNotice = process === 'exited' && inspected.terminal?.id === this.terminalExitNotice?.terminalId
         ? this.terminalExitNotice?.message : undefined;

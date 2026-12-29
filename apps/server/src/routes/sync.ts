@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { ImageOcrMediaInput } from '@riffet/contracts';
 import type { SyncLane } from '../../../../packages/contracts/src/sync.js';
 import { AppError } from '../errors.js';
+import { guardWebSocket } from '../safe-boundary.js';
 import { encodingFor } from '../static-assets.js';
 import { SyncConnection } from '../sync/connection.js';
 import type { SyncService } from '../sync/service.js';
@@ -16,7 +17,7 @@ import { parseImageMaxEdge, resizeImageForDisplay } from '../previews/image-resi
 import { clientSupportsFeature, sessionReferenceRowsForClient } from '../native/client-features.js';
 
 /*
- * Sync protocol v3 (docs/SYNC-V3.md, 传输): one SSE stream per lane, and the timeline read by place, by
+ * Sync protocol v3 (docs/SYNC-V3.md, 传输): one stream per lane, and the timeline read by place, by
  * seq and by turn over plain requests. Auth, host and origin checks are the API's (`createApp`).
  * `budget` is in bytes and `rows` a row count; both are clamped to `SYNC_BUDGET`.
  */
@@ -30,6 +31,7 @@ function outputScope(query: OutputQuery) {
   return { ...(query.lane !== undefined ? { lane: laneOf(query.lane) } : {}), ...(query.turn ? { turn: query.turn } : {}) };
 }
 type BudgetQuery = { budget?: string; rows?: string };
+type StreamRoute = { Params: { id: string }; Querystring: LaneQuery & BudgetQuery & { after?: string } };
 
 /** `main`, or `sub:<toolCallId>` with the id a v2 subagent page accepted. */
 function laneOf(value: string | undefined): SyncLane {
@@ -77,19 +79,36 @@ export function registerSyncRoutes(app: FastifyInstance, deps: RouteDeps & { syn
     if (generation !== undefined && current !== undefined && generation !== current) throw new AppError('SYNC_GENERATION_CHANGED', 'The lane started over under a new generation', 409, { generation: current });
   };
 
-  app.get<{ Params: { id: string }; Querystring: LaneQuery & BudgetQuery & { after?: string } }>('/api/v3/sessions/:id/sync', async (request, reply) => {
+  const open = async (request: FastifyRequest<StreamRoute>, connect: (sessionReferences: boolean) => SyncConnection) => {
     const id = request.params.id;
     const session = store.getSession(id);
     if (session.kind !== 'native') throw new AppError('NOT_NATIVE', 'Only native conversations have a CLI transcript', 409);
     const syncRequest = { lane: laneOf(request.query.lane), budget: budgetOf(request.query), ...resumeOf(request) };
+    const connection = connect(clientSupportsFeature(request.headers, 'session-references-v1'));
     const unwatch = auth.onRevoke(request, () => connection.destroy());
-    reply.hijack();
-    streams.add(reply.raw);
-    const connection = new SyncConnection(reply.raw, { gzip: encodingFor(request.headers['accept-encoding'], ['gzip', 'identity']) === 'gzip', sessionReferences: clientSupportsFeature(request.headers, 'session-references-v1') });
     // A deleted conversation's stream ends; reconnecting answers 410.
     const unwatchDeleted = store.onSessionDeleted(id, () => connection.destroy());
-    connection.onClose(() => { unwatch(); unwatchDeleted(); streams.delete(reply.raw); });
-    await sync.open(connection, id, syncRequest);
+    connection.onClose(() => { unwatch(); unwatchDeleted(); });
+    try { await sync.open(connection, id, syncRequest); }
+    catch (error) { connection.destroy(); throw error; }
+  };
+
+  app.route<StreamRoute>({
+    method: 'GET',
+    url: '/api/v3/sessions/:id/sync',
+    handler: (request, reply) => open(request, (sessionReferences) => {
+      reply.hijack();
+      streams.add(reply.raw);
+      const connection = SyncConnection.sse(reply.raw, { gzip: encodingFor(request.headers['accept-encoding'], ['gzip', 'identity']) === 'gzip', sessionReferences });
+      connection.onClose(() => streams.delete(reply.raw));
+      return connection;
+    }),
+    wsHandler: guardWebSocket('sync-ws', (socket, request) => open(request, (sessionReferences) => {
+      streams.add(socket);
+      const connection = SyncConnection.webSocket(socket, { sessionReferences });
+      connection.onClose(() => streams.delete(socket));
+      return connection;
+    })),
   });
 
   app.get<{ Params: { id: string }; Querystring: LaneQuery & BudgetQuery & { before?: string; from?: string; around?: string } }>('/api/v3/sessions/:id/timeline', async request => {

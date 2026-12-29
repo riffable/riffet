@@ -144,12 +144,15 @@ DSH 可将用户正文和运行时上下文分成不同的文本块。模拟模�
 
 - **PR CI（纯离线）**：继续只跑 `apps/server/src/backends/conformance.test.ts` 与既有 `fixtures/` 回放测试，守住已验证历史版本不退化。
 - **新版预检（`scripts/cli-compat/drift.ts`）**：跑完 TCK 后，比对本次运行采集的输入词汇表（JSON-RPC method / item type、hook event、transcript row type）与清单里该后端的 `vocabulary`。`vocabulary` 是此前前移 `testedThrough` 的各次运行看到的词汇的并集，由 `--write-manifest` 在前移时并入；只有本次出现、基线里没有的词汇算漂移，少了的不算。清单里还没有 `vocabulary` 的后端，退回比对 `apps/server/src/backends/*/fixtures/` 中最新录制，那些录制来自别的场景，即使 CLI 没变也会报出差异：
-  - **全绿且无新增未知签名**：不写入重复录制，直接更新兼容清单与 `testedThrough`；
+  - **满足 §3.5 且无新增未知签名**：不写入重复录制，直接更新兼容清单与 `testedThrough`；
   - **出现未知签名或场景失败**：只针对漂移/失败场景调用 `pnpm record` 或导出脱敏样本入库，修复适配并通过回放测试后再合入。
 
 ### 3.5 兼容凭据与运行时安全降级
 
-1. **兼容清单（`apps/server/src/backends/compat-manifest.json`）**：`--write-manifest` 只更新本次实际执行的场景，失败写入 `fail` 和简短原因。跳过或未选中的场景保留上次证据，可能来自旧版 CLI。至少执行一项、本次执行项全部通过且无残留 `riffet-mux` 宿主时，才前移 `testedThrough`。`pnpm cli:compat check-manifest` 校验源码中的 `cliVersions.testedThrough` 与清单版本严格一致且不含 `fail` 项。
+1. `--write-manifest` 和 `record` 按下列规则更新 [兼容清单](../../apps/server/src/backends/compat-manifest.json)。
+   - 新版本须有全部场景的结果，`probe-basic` 和 `basic-turn` 均通过，其他适用场景通过。曾通过的场景变为不适用时要核对原因。缺旧版二进制时只允许 `cross-version-resume` 报未执行。
+   - 同版本可只更新部分场景。每项新结果记录实际的 `testedVersion`。保留的历史结果可能来自旧版，缺少该字段时版本未知。存在失败、宿主残留或候选版本证据不足时保留原清单，命令返回非零。
+   - `pnpm cli:compat check-manifest` 校验源码与清单的 `testedThrough` 一致且不含失败项。
 2. **能力分级门控（`packages/plugin-api/src/kit/cli-version.ts#cliCapabilityMode`）**：
    - `blocked`：低于 `minimum`，按适配器规则拒绝启动；
    - `full`：处于 `[minimum, testedThrough]` 区间，启用全部能力；
@@ -198,6 +201,26 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
   pnpm cli:compat run droid --scenario probe-basic,basic-turn
 ```
 
+### 4.1 反复重启与异常退出
+
+`scripts/soak-agent.ts` 用已安装的 CLI 和本地模拟模型重复跑三项 TCK 场景。要求后端支持离线模拟和运行中重启接管。默认选 Claude Code，也可以用 `--backend codex`。每轮使用独立的项目、CLI 配置和数据库。
+
+```bash
+pnpm exec tsx scripts/soak-agent.ts --seconds 120 --interval 30 --report /tmp/riffet-agent.json
+```
+
+| 场景 | 每轮核对 |
+|---|---|
+| `busy-queue` | 忙时发送第二条消息。第一回合结束后队列继续推进，时间线上只出现一条对应输入。 |
+| `restart-mid-turn` | 模型暂停输出，在已确认投递后重开同一数据库和服务。原回合完成，时间线代次不变，回答末段可见。 |
+| `cli-sigkill-recovery` | 强制退出本轮 CLI，确认原消息只到达模型一次。后续消息可以安全继续或保持阻塞。 |
+
+默认至少跑一轮。七天取 `--seconds 604800`，间隔按每轮开始时间算。到时只完成已开始的轮次，等待期间到时则直接结束。报告原子替换，只有 `state=passed`、`elapsedSeconds` 达标、三项次数都等于 `rounds` 才算通过。中断、缺样和版本变化都不能通过。
+
+每轮清理后查看验证进程的文件描述符和 RSS。mux 需要强制回收或文件描述符比首轮多两个以上时判失败。RSS 只记录首轮、当前值和峰值，包含验证工具开销。CLI 的独立辅助进程由 TCK 回收。
+
+这项实测覆盖同一 Node 进程中反复创建服务和恢复会话。整机断电、单会话持续运行七天、真实模型的任务完成率需要另测。
+
 ## 5. 兼容闭环
 
 上游发布新版后，按「发现 → 隔离验证 → 结果入库 → 运行时降级与信号」闭环处理。确定性的部分由 CI 执行，需要判断的修复由人或团队成员（[TEAM.md](../TEAM.md)）在 CI 报告失败后处理，不做定时空转。
@@ -219,9 +242,10 @@ sandbox-exec -p '(version 1)(allow default)(deny network-outbound (remote ip "*:
 ### 5.2 P1：发现与定时验证
 
 - `pnpm cli:compat upstream --json` 输出 `UpstreamCheckResult[]`。退出码：`10` 有后端上游领先（其他渠道查询失败时也是 10，先验证能验证的），`1` 有渠道查询失败，`0` 全部在已验证范围内。没有公开发布渠道的后端（Droid、Cursor）以本机已安装的版本作为上游版本。
-- `.github/workflows/cli-compat.yml` 先只手动触发（可指定一个后端与版本，不指定时取全部上游领先的后端）；在 Linux runner 上跑通一次并量出耗时后，再加每天的定时触发。
+- `.github/workflows/cli-compat.yml` 每周在 Linux 运行，也可手动指定后端与版本。
   - `detect`：运行 `upstream --json`，挑出上游领先且能在 CI 安装的后端（npm 与公开清单渠道；Droid、Cursor 没有可安装的发布）。
   - `verify`（矩阵）：`cli:compat fetch <后端> <版本> --into <目录>` 装候选版本（npm 不跑安装脚本；TRAE CLI 与 Antigravity 只发布最新版，按清单里的摘要校验），再运行 `cli:compat run <后端> --bin <候选> --out <报告> --export-drift <目录>`，上传报告。这个 job 执行第三方二进制，只有 `contents: read`，不读取任何 secret，全部可安装后端均在 Linux runner 上运行。
+  - 失败场景的 `trace` 记录模拟模型操作前和失败时的[脱敏读屏回放结果](../RIFFET-SURFACE.md#24-s3--统一-cast--decision-trace-与确定性回放)。`trace.actions` 是保留的操作前画面数。真实账号运行跳过画面采集。
   - `report`：不执行候选版本，只读报告。`cli:compat record <报告> --summary <文件>` 把通过的运行合入清单并前移版本声明；有失败场景或泄漏 `riffet-mux` 宿主的运行不合入，按「后端 + 版本」打开或追加一条 `cli-compat` 标签的 issue，内容只有版本号、场景判定、脱敏后的说明与词表差异。有合入时推一个分支并开 PR，正文列出各版本的判定与词表差异，由人审核合入；词表有新增但场景全部通过的，也走 PR，在审核时判断。这个 job 要推分支，所以有 `contents: write`，另有 `issues: write` 与 `pull-requests: write`。用 `GITHUB_TOKEN` 开的 PR 不会触发其他工作流，合入前要手动跑一次 CI；仓库设置里要允许 Actions 创建 PR。
 - 发版前（[RELEASE.md](../RELEASE.md)），`upstream` 领先且未验证的后端给出警告，不阻断。
 - `pnpm cli:compat weekly [--run] [--state-dir <目录>]` 覆盖 CI 做不到的部分：列出本机已安装且高于 `testedThrough` 的版本，`--run` 时对 A 档后端跑 TCK（每个后端要几分钟）；汇总本机兼容信号（§5.4）。只保留最新一份报告，写在数据目录下 diagnostics 目录的 cli-compat-weekly 子目录，不进仓库，也不改清单：通过的版本在仓库里用 `record <报告>` 记录。退出码同 `upstream`，另在有 TCK 失败时返回 `1`。Cursor 的录制刷新等 P4（§5.5）。

@@ -10,17 +10,20 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -32,6 +35,7 @@ import riffet.ui.page.PageBarProgress
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.design.AlertDialog
 import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalUserEdit
 import riffet.ui.design.RiffetTextButton
 import riffet.ui.design.StyleTopBar
 import riffet.ui.icons.RiffetIcons
@@ -56,6 +60,11 @@ internal fun FileEditPage(project: FileCache.Project, preview: FilePreview, onBa
     val scope = rememberCoroutineScope()
     // Not saveable: a large file would not fit the saved-state Bundle.
     val text = remember { TextFieldState(preview.content) }
+    val onEdit = LocalUserEdit.current
+    // Only the editor writes this state. Skip the initial file and ignore caret movement.
+    LaunchedEffect(text, onEdit) {
+        snapshotFlow { text.text }.drop(1).collect { onEdit() }
+    }
     // The version the text was read from, and the one the next save names.
     var base by remember { mutableStateOf(preview) }
     var busy by remember { mutableStateOf(false) }

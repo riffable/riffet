@@ -30,6 +30,7 @@ import { ClaudeSends } from './sends.js';
 import { ClaudeStops, type WithdrawnTurn } from './stops.js';
 import { ClaudeTerminalBinding } from './binding.js';
 import { ClaudeTranscriptReads } from './transcript-reads.js';
+import { isClaudeScreenInteraction } from './screen-dialog.js';
 import { ClaudeScreenWatch } from './screen-watch.js';
 import { ClaudeHookRoutes } from './hook-routes.js';
 import { ClaudeSurfaceReader } from './surface.js';
@@ -82,8 +83,9 @@ export class ClaudeSessionRuntime {
   private monitorStarted = false;
   /** The most recent named end from a live hook, while its transcript rows catch up. */
   private lastHookEnd?: { turnId: string; status: 'completed' | 'failed' | 'cancelled'; error?: string };
-  /** A dialog the CLI drew itself is on screen. It blocks the CLI, so the phase says so; it is not turn state. */
-  private screenAttention = false;
+  /** The current terminal blocker, with its tool call when a foreground question owns it. */
+  private screenBlocker?: { questionToolUseId?: string; turnId?: string };
+  private get screenAttention(): boolean { return this.screenBlocker !== undefined; }
   private readonly readyGate = new ReadyGate({
     phase: () => this.current.phase,
     process: () => this.state.process,
@@ -192,6 +194,7 @@ export class ClaudeSessionRuntime {
         return id && isVerifiedCliVersion(CLAUDE_CLI_VERSIONS, await cliVersion(id)) ? id : undefined;
       },
       clearQuestionHookDue: toolUseId => { this.watch.questionAsked(toolUseId); },
+      screenQuestionSettled: toolUseId => this.clearScreenQuestion(toolUseId),
       respondScreenDialog: (response, fingerprint) => this.watch.respondScreenDialog(response, fingerprint),
     });
     this.nativeSessionId = session.nativeSessionId ?? randomUUID();
@@ -431,9 +434,11 @@ export class ClaudeSessionRuntime {
   /** Admission reads the same boundary that is checked again under the terminal binding. */
   dispatchHold(pending: boolean): 'attention' | 'turn_running' | null | undefined {
     if (!this.isLive() || this.state.process === 'exited') return pending ? null : undefined;
-    const decision = pending ? this.relaunchAdmission() : this.surfaceObservation.sendSurfaceAdmission(this.surfaceObservation.boundSurface());
+    const surface = this.surfaceObservation.boundSurface();
+    const decision = pending ? this.relaunchAdmission() : this.surfaceObservation.sendSurfaceAdmission(surface);
     if (!decision.allow) {
       if (this.hasQueuedRun() || (!pending && this.current.phase === 'idle' && !this.nativeTurnOpen())) this.watch.wakeForDispatchHold();
+      if (!pending && decision.reason === 'surface_unknown' && !surface?.escalationReady) return 'turn_running';
       return decision.kind === 'interaction' ? 'attention' : 'turn_running';
     }
     return decision.defer ? undefined : null;
@@ -760,9 +765,18 @@ export class ClaudeSessionRuntime {
   private setSession(session: Session): void { this.session = session; }
 
   /** A dialog the CLI drew itself is, or is no longer, on screen. */
-  private setScreenAttention(shown: boolean): void {
-    this.screenAttention = shown;
+  private setScreenAttention(shown: boolean, questionToolUseId?: string): void {
+    const turn = questionToolUseId ? this.reads.turn : undefined;
+    this.screenBlocker = shown ? { questionToolUseId, turnId: turn?.p ?? turn?.k } : undefined;
     if (shown) this.watch.wakePolling(Date.now());
+  }
+
+  private clearScreenQuestion(toolUseId: string): void {
+    if (this.screenBlocker?.questionToolUseId !== toolUseId) return;
+    this.screenBlocker = undefined;
+    const { interaction } = this.current;
+    this.setStatus({ ...this.current, requiredAction: undefined,
+      interaction: isClaudeScreenInteraction(interaction) && interaction?.kind === 'question' ? undefined : interaction }, true);
   }
 
   /** A tool hook of the running prompt arrived: the turn is executing, whatever the rows show yet. */
@@ -818,6 +832,9 @@ export class ClaudeSessionRuntime {
   /** Whatever ended the turn closes everything that hung on it, now, without asking the screen. */
   private onTurnEnded(ended: NonNullable<Transition['ended']>, journaled: boolean): void {
     this.noteActivity();
+    this.interactions.clearSettledQuestions();
+    const question = this.screenBlocker;
+    if (question?.questionToolUseId && question.turnId === ended.promptId) this.clearScreenQuestion(question.questionToolUseId);
     // A compaction that ends any way but its boundary did not finish; the rows may say so later, the hook says so now.
     if (ended.compact && (ended.reason === 'stop_failure' || ended.reason === 'interrupted')) this.reads.settleCompactions(ended.reason === 'interrupted' ? 'stopped' : 'failed');
     const target = this.nativeTurn;
@@ -863,7 +880,7 @@ export class ClaudeSessionRuntime {
       this.turnSeq += 1;
       this.surfaceReader.reset();
       this.surfaceObservation.clearSurface();
-      this.screenAttention = false;
+      this.screenBlocker = undefined;
     }
   }
 

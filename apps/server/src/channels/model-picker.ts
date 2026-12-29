@@ -30,9 +30,9 @@ export class ChannelModelPicker {
     return this.modelEntry(session)?.backendName ?? session.backendId;
   }
 
-  modelName(session: Session): string | undefined {
-    if (!session.model) return undefined;
-    return this.modelEntry(session)?.names.get(parseSelection(session.model).model);
+  modelName(session: Session, selection = session.model): string | undefined {
+    if (!selection) return undefined;
+    return this.modelEntry(session)?.names.get(parseSelection(selection).model);
   }
 
   private loadModelNames(key: string, session: Session): void {

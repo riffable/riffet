@@ -44,6 +44,9 @@ Riffet 官方 Grok Build Agent 后端插件（`riffet.grok`）：在 tmux 里运
 
 ## 排障
 
+- 2.0.15 宽屏底栏可能显示 `Ctrl+.:shortcuts` 或 `Ctrl+x:shortcuts`。输入框识别见 `screen.ts#GROK_SURFACE_PROFILE`，窄屏另认 `Enter:send`。
+
+- 启动后持续认不出输入框时，`runtime.ts#dispatchHold` 暂停派发，超过 8 秒记录诊断并为排队的消息提供终端入口。会话阶段根据回合和当前交互判断，`watchSurface` 继续读屏，恢复后唤醒队列。
 - 窄屏判定输入区异常时，检查 `screen.ts#readGrokScreen` 的边框及滚动条分区。提交确认读 Hook，锁外的空闲或忙碌画面只证明 CLI 已响应。
 - Tab 消息已被 CLI 执行却超时未确认：2.0.15 在折叠和展开的粘贴中都把 Tab 变成四个空格；`runtime.ts#normalizePrompt` 只按该原生规则匹配回执，原消息和幂等指纹保持原输入。
 

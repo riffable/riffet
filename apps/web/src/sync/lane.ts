@@ -389,7 +389,7 @@ export class LaneSync {
     }
   }
 
-  private receive(type: string, data: string): void {
+  private receive(type: string, data: string | object): void {
     const frame = parseFrame(type, data);
     if (!frame) return;
     switch (frame.type) {

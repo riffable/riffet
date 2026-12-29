@@ -81,7 +81,8 @@
   - 元数据：`get_meta`、`set_meta`（保存 `launchMarker`、`launchPid`、Codex 端点哈希等）；
   - 观察尾部：`read_output_tail`（返回宿主保留的最近 512 KiB 原始字节，维持 `TerminalService.observe()` 插件契约）。
 - **推送事件**：二进制 `KIND_EVT_OUTPUT`（`seq`、`output_revision`、`last_output_mono_ms` + 裸字节），以及 JSON 事件 `meta`（`title`、`cwd`、`fgCommand`、`passwordInput`）、`command_mark`、`command_block`、`progress`、`surface_frame`、`exit` 等。
-- **Node 侧订阅纪律**：无 viewer 且无 observer 时不订阅原始 `output` 字节，只保持轻量事件或按需短连 RPC；慢查看者的 `ack` 流控与 reseed 触发仍留在 `apps/server/src/terminal/stream.ts` 不变。
+- 无查看者和观察者时停止推送原始输出。Node 在 `stream.ts` 按查看者统计未确认字符。加入或积压超限的查看者单独接收快照，只有宿主报告共享连接丢失输出等影响整条流的情况才全员恢复。
+- `hello` 声明 `preserve_output_on_seed` 时，Node 订阅带 `preserveOutput: true`。宿主保留已排队的输出，把暂存的 `sync_paced` 字节也排到快照之前。Node 在快照响应边界同步发完已有增量，未完成的 UTF-8 字符由后续输出统一补齐。仍在运行的旧宿主会丢弃合并中的字节，继续为同一 `sync_paced` 流的查看者一起发送快照。
 - **内置排障 CLI**：同一二进制提供 `riffet-mux list`、`riffet-mux attach --socket <path>`（默认只读，显式 `--write` 时遵守键盘租约校验）、`riffet-mux capture --socket <path>`，替代 `tmux -S <sock> attach` 排障逃生口。
 
 ### 4.2 Seed 生成与半序列连续性

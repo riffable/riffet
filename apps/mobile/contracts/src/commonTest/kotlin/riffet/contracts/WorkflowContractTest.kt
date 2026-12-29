@@ -32,6 +32,27 @@ class WorkflowContractTest {
         assertTrue(saved.delivery?.pending == true)
         assertEquals(listOf("previous"), saved.deliveries?.map { it.versionId })
         assertNull(unsaved.delivery)
+
+        val session = json.decodeFromString<SessionWorkflowsResponse>(
+            """
+            {"runs":[{"id":"run","attempts":[
+              {"id":"author","stepId":"write","delivery":$current,"deliveries":[$previous]},
+              {"id":"reader","stepId":"review","reviewedVersionIds":["previous"],
+               "inputDeliveries":[{"attemptId":"author","workspaceId":"child","sessionId":"s","delivery":$previous}]}
+            ]}]}
+            """.trimIndent(),
+        )
+        val (author, reader) = session.runs.single().attempts
+        assertEquals(saved.delivery, author.delivery)
+        assertEquals(author.deliveries?.single(), reader.inputDeliveries?.single()?.delivery)
+        assertEquals(listOf("previous"), reader.reviewedVersionIds)
+        val files = json.decodeFromString<WorkflowDeliveryList>(
+            """
+            {"delivery":$current,"files":[],"total":0,
+             "commands":[{"command":"test","result":"failed","exitCode":2,"sessionId":"s","at":"now"}]}
+            """.trimIndent(),
+        )
+        assertEquals(2, files.commands?.single()?.exitCode)
     }
 
     @Test

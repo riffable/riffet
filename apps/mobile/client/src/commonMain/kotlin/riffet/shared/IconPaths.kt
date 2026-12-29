@@ -22,48 +22,56 @@ class IconPathCache(
     private val maxEntries: Int = ICON_PATHS_CACHE_ENTRIES,
     private val maxSvgEntries: Int = PLUGIN_VIEW_ICON_BUDGET_ENTRIES,
 ) {
-    private sealed interface Slot {
-        data class Hit(val icon: IconPaths) : Slot
-        data object Miss : Slot
-    }
-
     private sealed interface SvgSlot {
         data class Hit(val bytes: ByteArray) : SvgSlot
         data object Miss : SvgSlot
     }
 
-    private val slots = MutableStateFlow<Map<String, Slot>>(emptyMap())
+    private val slots = MutableStateFlow<Map<String, IconPathResult>>(emptyMap())
     private val svgSlots = MutableStateFlow<Map<String, SvgSlot>>(emptyMap())
 
     /** Bumped by [invalidate]; a fetch started before a bump must not write its (now stale) answer back after it. */
     private var generation = 0
 
     /** The cached icon, or null when it is not cached or has none. */
-    fun cachedAgentIcon(id: String): IconPaths? = (slots.value["agent:$id"] as? Slot.Hit)?.icon
+    fun cachedAgentIcon(id: String): IconPaths? = slots.value["agent:$id"]?.paths
 
-    fun cachedViewIcon(id: String): IconPaths? = (slots.value["view:$id"] as? Slot.Hit)?.icon
+    fun cachedViewIcon(id: String): IconPaths? = slots.value["view:$id"]?.paths
 
     fun cachedPluginIcon(id: String, version: String? = null): ByteArray? =
         (svgSlots.value[pluginKey(id, version)] as? SvgSlot.Hit)?.bytes
 
-    /** Reads (or recalls) an Agent's icon; null means draw the generic icon. A transport failure is not cached. */
+    fun cachedAgentArtwork(id: String): Pair<IconPaths?, ByteArray?> =
+        cachedAgentIcon(id) to (svgSlots.value["agent:$id"] as? SvgSlot.Hit)?.bytes
+
+    /** Only SVG-capable clients request the original when the server cannot provide paths. */
     @Throws(Exception::class)
-    suspend fun agentIcon(id: String): IconPaths? = load("agent:$id") { api.agentIconPaths(id) }
+    suspend fun agentArtwork(id: String): Pair<IconPaths?, ByteArray?> {
+        val startedAt = generation
+        val result = load("agent:$id") { api.agentIconResult(id) }
+        val svg = if (result.svgOnly && startedAt == generation) loadSvg("agent:$id") { api.agentIconSvg(id) } else null
+        return result.paths to svg
+    }
 
     @Throws(Exception::class)
-    suspend fun viewIcon(id: String): IconPaths? = load("view:$id") { api.viewIconPaths(id) }
+    suspend fun agentIcon(id: String): IconPaths? = load("agent:$id") { api.agentIconResult(id) }.paths
+
+    @Throws(Exception::class)
+    suspend fun viewIcon(id: String): IconPaths? = load("view:$id") { api.viewIconResult(id) }.paths
 
     /** Reads (or recalls) a plugin's package icon SVG; null means fall back to Agent/view/letter mark. */
     @Throws(Exception::class)
-    suspend fun pluginIcon(id: String, version: String? = null): ByteArray? {
-        val key = pluginKey(id, version)
+    suspend fun pluginIcon(id: String, version: String? = null): ByteArray? =
+        loadSvg(pluginKey(id, version)) { api.pluginIconSvg(id, version) }
+
+    private suspend fun loadSvg(key: String, fetch: suspend () -> ByteArray?): ByteArray? {
         when (val held = svgSlots.value[key]) {
             is SvgSlot.Hit -> { touchSvg(key, held); return held.bytes }
             SvgSlot.Miss -> { touchSvg(key, held); return null }
             null -> Unit
         }
         val startedAt = generation
-        val bytes = api.pluginIconSvg(id, version)
+        val bytes = fetch()
         if (generation == startedAt) touchSvg(key, if (bytes != null && bytes.isNotEmpty()) SvgSlot.Hit(bytes) else SvgSlot.Miss)
         return bytes?.takeIf { it.isNotEmpty() }
     }
@@ -76,19 +84,14 @@ class IconPathCache(
 
     private fun pluginKey(id: String, version: String?): String = "$id|${version.orEmpty()}"
 
-    private suspend fun load(key: String, fetch: suspend () -> IconPaths?): IconPaths? {
-        when (val held = slots.value[key]) {
-            is Slot.Hit -> { touch(key, held); return held.icon }
-            Slot.Miss -> { touch(key, held); return null }
-            null -> Unit
-        }
+    private suspend fun load(key: String, fetch: suspend () -> IconPathResult): IconPathResult {
         val startedAt = generation
-        val icon = fetch()
-        if (generation == startedAt) touch(key, if (icon != null) Slot.Hit(icon) else Slot.Miss)
-        return icon
+        val result = slots.value[key] ?: fetch()
+        if (generation == startedAt) touch(key, result)
+        return result
     }
 
-    private fun touch(key: String, slot: Slot) {
+    private fun touch(key: String, slot: IconPathResult) {
         slots.update { current ->
             val next = LinkedHashMap(current)
             next.remove(key)

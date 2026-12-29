@@ -35,11 +35,14 @@ export function readTheme(root: HTMLElement = document.documentElement): BridgeT
   return { scheme: root.classList.contains('dark') ? 'dark' : 'light', vars };
 }
 
+/** Shared by the web frame and the bundled phone WebView resources. */
+export function controlsStyle(css: string): string {
+  return `${css}\n${PLUGIN_STYLE_TOKENS}\nhtml:root{--corner-control:var(--riffet-radius-control);--corner-card:var(--riffet-radius-card);--corner-container:var(--riffet-radius-container)}`;
+}
+
 export function bootstrapStyle(theme: BridgeTheme, controls?: string): string {
   const vars = Object.entries(theme.vars).filter(([name, value]) => /^--[a-z0-9-]+$/.test(name) && SAFE_VALUE.test(value)).map(([name, value]) => `${name}:${value}`).join(';');
-  const base = controls
-    ? `${controls}\n${PLUGIN_STYLE_TOKENS}\nhtml:root{--corner-control:var(--riffet-radius-control);--corner-card:var(--riffet-radius-card);--corner-container:var(--riffet-radius-container)}`
-    : PLUGIN_BASE_STYLE;
+  const base = controls ? controlsStyle(controls) : PLUGIN_BASE_STYLE;
   return `${base}:root{color-scheme:${theme.scheme};${vars}}`;
 }
 

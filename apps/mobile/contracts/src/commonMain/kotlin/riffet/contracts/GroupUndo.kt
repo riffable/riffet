@@ -18,3 +18,24 @@ data class UndoGroupPreview(
     val files: List<UndoGroupFile>,
     val fingerprint: String,
 )
+
+/** The submission fields used by the task delivery sheet, separate from the list summary. */
+@Serializable
+data class TaskSubmission(
+    val id: String? = null,
+    val summary: String,
+    val snapshotState: String? = null,
+    val evidence: TaskSubmissionEvidence,
+)
+
+@Serializable
+data class TaskSubmissionEvidence(
+    val fileGroups: List<TaskSubmissionGroup>? = null,
+    val incomplete: Boolean? = null,
+)
+
+@Serializable
+data class TaskSubmissionGroup(val projectId: String, val files: List<TaskSubmissionFile>)
+
+@Serializable
+data class TaskSubmissionFile(val path: String, val observed: Boolean? = null)

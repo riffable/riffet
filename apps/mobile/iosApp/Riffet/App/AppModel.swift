@@ -24,6 +24,7 @@ final class AppModel {
     var needsNetworkSettings = false
     var address = UserDefaults.standard.string(forKey: "riffet.ios.server") ?? ""
     var pendingSessionID: String?
+    @ObservationIgnored private var linkedNotificationTask: Task<Void, Never>?
     /// A plugin approval to open, from its push: the server it is on (`""` the entry server) and its `pluginId/id`.
     var pendingApproval: PendingApproval?
     var pendingPrompt: String?
@@ -305,12 +306,40 @@ final class AppModel {
             }
         }
         guard let workbench, let notification = RiffetNotifications.shared.consumeOpenedSession() else { return }
+        linkedNotificationTask?.cancel()
+        if let target = notification.target, let origin = notification.origin, let url = URL(string: origin) {
+            linkedNotificationTask = Task { await openLinkedNotification(id: notification.id, server: target, origin: origin, url: url) }
+            return
+        }
         guard let origin = notification.origin, let url = URL(string: origin), ServerAddress.sameOrigin(url, workbench.baseURL) else {
             workbench.error = String(localized: "这条提醒来自其他 Mac，请连接对应设备后查看", bundle: .riffet)
             return
         }
         pendingSessionID = notification.id
     }
+
+    private func openLinkedNotification(id: String, server: String, origin: String, url: URL) async {
+        if let current = workbench, !ServerAddress.sameOrigin(url, current.baseURL) {
+            if pairedServers.isEmpty { await refreshPairedServers() }
+            guard let entry = pairedServers.first(where: { $0.origin == origin }) else {
+                current.error = String(localized: "这条提醒来自其他 Mac，请连接对应设备后查看", bundle: .riffet)
+                return
+            }
+            guard !Task.isCancelled, await switchServer(entry) else { return }
+        }
+        guard !Task.isCancelled, let current = workbench, ServerAddress.sameOrigin(url, current.baseURL) else { return }
+        do {
+            guard let session = try await RiffetPush.shared.client.linkedSession(origin: origin, targetServer: server, sessionId: id) else {
+                throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet))
+            }
+            guard !Task.isCancelled, workbench === current else { return }
+            current.open(session)
+            pendingSessionID = id
+        } catch {
+            if !Task.isCancelled, workbench === current { current.error = error.riffetMessage }
+        }
+    }
+
     func open(_ url: URL) {
         guard url.scheme == "riffet" else { return }
         #if DEBUG || RIFFET_BENCHMARK

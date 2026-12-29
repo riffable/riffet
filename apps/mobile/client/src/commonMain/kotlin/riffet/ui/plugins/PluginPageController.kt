@@ -3,6 +3,7 @@ package riffet.ui.plugins
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,13 @@ import kotlinx.serialization.json.JsonPrimitive
 import riffet.i18n.L10n
 import riffet.shared.ActionStep
 import riffet.shared.PluginPage
+import riffet.shared.PluginDescriptor
+import riffet.shared.PluginPageItem
+import riffet.shared.PluginPageResponse
+import riffet.shared.PluginPageSection
+import riffet.shared.PluginUpdate
+import riffet.shared.pluginInventory
+import riffet.shared.updatePlugin
 import riffet.shared.PluginPageButton
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetHttpException
@@ -27,7 +35,7 @@ import riffet.shared.setPluginPageValue
 import kotlin.time.Clock
 
 /** Subpages a page may open within one another (docs/design/system/plugins.md §6.5). */
-const val PLUGIN_PAGE_MAX_DEPTH = 2
+const val PLUGIN_PAGE_MAX_DEPTH = riffet.contracts.PLUGIN_PAGE_BUDGET_SUBPAGE_DEPTH
 
 /** Where a sign-in style action (`runAction`) stands. */
 enum class PluginFlowPhase {
@@ -95,6 +103,7 @@ class PluginPageController(
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     /** Set only by [PluginServer.pageController]'s no-scope overload; [close] cancels it. */
     private val ownedScope: CoroutineScope? = null,
+    private val directory: PluginDirectoryStore? = null,
 ) {
     private val _state = MutableStateFlow(PluginPageState(pluginId, path = root))
     val state: StateFlow<PluginPageState> = _state.asStateFlow()
@@ -108,6 +117,27 @@ class PluginPageController(
     private val path: String? get() = _state.value.trail.lastOrNull() ?: root
     private val locale: String get() = L10n.locale
 
+    // A field-only plugin has no /page provider. Render its public fields through the normal
+    // editor, retaining the exact descriptor revision behind the displayed values for PATCH.
+    private var plain: PluginDescriptor? = null
+
+    private suspend fun read(at: String?, ticket: Int, refresh: Boolean): PluginPage {
+        val known = directory?.plugin(pluginId)
+        if (at == null && known != null && !known.hasPluginPage) {
+            if (ticket == seq) plain = null
+            return PluginPage()
+        }
+        if (at == null && known?.hasPlainSettings == true) {
+            val plugin = if (refresh) api.pluginInventory().integrations.firstOrNull { it.id == pluginId } else known
+            val source = plugin?.takeIf { it.enabled && it.hasPlainSettings }
+            if (ticket == seq) plain = source
+            return source?.settingsPage() ?: PluginPage()
+        }
+        val page = api.readPluginPage(pluginId, locale, at, kinds).page
+        if (ticket == seq) plain = null
+        return page
+    }
+
     /** Reads the page at the current path, showing the spinner. */
     fun load() {
         timer?.cancel()
@@ -116,10 +146,10 @@ class PluginPageController(
         _state.update { it.copy(path = at, page = null, loading = true, error = null, message = null) }
         scope.launch {
             try {
-                val answer = api.readPluginPage(pluginId, locale, at, kinds)
+                val page = read(at, ticket, refresh = false)
                 if (ticket == seq) {
-                    _state.update { it.copy(page = answer.page, loading = false, error = null) }
-                    scheduleRefresh(answer.page)
+                    _state.update { it.copy(page = page, loading = false, error = null) }
+                    scheduleRefresh(page)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -136,15 +166,15 @@ class PluginPageController(
         val at = path
         scope.launch {
             try {
-                val answer = api.readPluginPage(pluginId, locale, at, kinds)
+                val page = read(at, ticket, refresh = true)
                 if (ticket == seq && !_state.value.busy) {
-                    _state.update { it.copy(page = answer.page, error = null) }
-                    scheduleRefresh(answer.page)
+                    _state.update { it.copy(page = page, error = null) }
+                    scheduleRefresh(page)
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
-            } catch (_: Throwable) {
-                // A background read that fails leaves the page as it was.
+            } catch (failure: Throwable) {
+                if (ticket == seq) _state.update { it.copy(error = failure.pluginMessage() ?: "") }
             }
         }
     }
@@ -192,7 +222,27 @@ class PluginPageController(
     fun setList(key: String, values: List<String>) = set(key, JsonArray(values.map(::JsonPrimitive)))
 
     /** Saves any item's value; null clears it. A second change while one is in flight is ignored. */
-    fun set(key: String, value: JsonElement?) = change { at -> api.setPluginPageValue(pluginId, locale, at, key, value, kinds) }
+    fun set(key: String, value: JsonElement?) { submit(key, value) }
+
+    /** Editors that dismiss on success wait for this particular save, independent of toast consumption. */
+    @Throws(Exception::class)
+    suspend fun saveText(key: String, value: String?): Boolean = submit(key, value?.let(::JsonPrimitive))?.await() == true
+
+    @Throws(Exception::class)
+    suspend fun saveList(key: String, values: List<String>): Boolean = submit(key, JsonArray(values.map(::JsonPrimitive)))?.await() == true
+
+    private fun submit(key: String, value: JsonElement?) = change { at ->
+        val source = plain
+        if (source == null) api.setPluginPageValue(pluginId, locale, at, key, value, kinds)
+        else {
+            require(source.settings.any { it.key == key && it.kind in listOf("text", "secret") })
+            val patch = PluginUpdate(settings = mapOf(key to (value as? JsonPrimitive)?.content), configRevision = source.configRevision)
+            val saved = api.updatePlugin(pluginId, patch)
+            plain = saved
+            directory?.refresh()
+            PluginPageResponse(page = saved.settingsPage())
+        }
+    }
 
     /**
      * Presses a button. A button with [PluginPageButton.confirm] must be confirmed by the screen first; this sends
@@ -214,23 +264,25 @@ class PluginPageController(
         _state.update { it.copy(usageInvalidation = null) }
     }
 
-    private fun change(send: suspend (String?) -> riffet.shared.PluginPageResponse) {
-        if (_state.value.busy) return
+    private fun change(send: suspend (String?) -> PluginPageResponse): kotlinx.coroutines.Deferred<Boolean>? {
+        if (_state.value.busy || _state.value.loading) return null
         val ticket = ++seq
         val at = path
         timer?.cancel()
         _state.update { it.copy(busy = true, error = null, message = null) }
-        scope.launch {
+        return scope.async {
             try {
                 val answer = send(at)
                 if (ticket == seq) {
                     _state.update { it.copy(page = answer.page, message = answer.message, usageInvalidation = answer.usageInvalidation) }
                     scheduleRefresh(answer.page)
                 }
+                ticket == seq
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Throwable) {
                 if (ticket == seq) _state.update { it.copy(error = failure.pluginMessage() ?: "") }
+                false
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -271,7 +323,8 @@ class PluginPageController(
         when (step) {
             ActionStep.Done -> {
                 _state.update { it.copy(flow = null) }
-                refresh()
+                directory?.refresh()
+                if (directory?.plugin(pluginId)?.hasPluginPage != false) refresh()
             }
             is ActionStep.ShowCode -> {
                 setFlow(PluginFlowState(actionId, PluginFlowPhase.SHOW_CODE, userCode = step.userCode, verificationUri = step.verificationUri, qrSvg = step.qrSvg))
@@ -321,4 +374,15 @@ class PluginPageController(
     fun close() {
         ownedScope?.cancel()
     }
+}
+
+private fun PluginDescriptor.settingsPage(): PluginPage {
+    val items = settings.mapNotNull { field ->
+        when (field.kind) {
+            "text" -> PluginPageItem("text", key = field.key, label = field.label, value = field.value)
+            "secret" -> PluginPageItem("text", key = field.key, label = field.label, secret = true, set = field.set == true, secretHint = field.secretHint)
+            else -> null
+        }
+    }
+    return PluginPage(sections = listOf(PluginPageSection("settings", items = items)))
 }

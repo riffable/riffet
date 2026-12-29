@@ -6,10 +6,12 @@ import { waitFor } from './wait-for.js';
 export interface SurfaceActuatorPasteOptions {
   readonly requireBracketedPaste?: boolean;
   readonly expectSurfaceEpoch?: number;
+  readonly expectOutputRevision?: number;
 }
 
 export interface SurfaceActuatorKeysOptions {
   readonly expectSurfaceEpoch?: number;
+  readonly expectOutputRevision?: number;
 }
 
 /** Structural write/read terminal control port compatible with `AgentTerminalControl` and `ComposerTxControl`. */
@@ -25,6 +27,7 @@ export interface SurfaceActuatorControl {
 export interface SurfaceWriteGuardOptions {
   readonly requireBracketedPaste?: boolean;
   readonly expectSurfaceEpoch?: number;
+  readonly expectOutputRevision?: number;
   readonly version?: string;
   readonly verifiedVersions?: readonly CliVersionRange[];
   readonly canAct?: (frame: TerminalSurfaceFrame) => Promise<boolean> | boolean;
@@ -219,9 +222,11 @@ async function runAction<T>(
   if (frame.syncActive === true) return { ok: false, reason: 'sync_active', frame };
   if (
     options.expectSurfaceEpoch !== undefined
-    && frame.surfaceEpoch !== undefined
     && frame.surfaceEpoch !== options.expectSurfaceEpoch
   ) {
+    return { ok: false, reason: 'surface_epoch_changed', frame };
+  }
+  if (options.expectOutputRevision !== undefined && frame.outputRevision !== options.expectOutputRevision) {
     return { ok: false, reason: 'surface_epoch_changed', frame };
   }
   if (options.verifiedVersions !== undefined) {
@@ -338,8 +343,9 @@ async function runAction<T>(
  */
 export function actKeys<T = undefined>(options: ActKeysOptions<T>): Promise<SurfaceActionResult<T>> {
   return runAction(options, async (_frame, targetEpoch) => {
-    const keyOpts: SurfaceActuatorKeysOptions | undefined = targetEpoch !== undefined
-      ? { expectSurfaceEpoch: targetEpoch }
+    const keyOpts: SurfaceActuatorKeysOptions | undefined = options.expectOutputRevision !== undefined
+      ? { expectSurfaceEpoch: targetEpoch, expectOutputRevision: options.expectOutputRevision }
+      : targetEpoch !== undefined ? { expectSurfaceEpoch: targetEpoch }
       : undefined;
     const keys = [...options.keys];
     if (options.control.writeKeys) {
@@ -358,10 +364,11 @@ export function actKeys<T = undefined>(options: ActKeysOptions<T>): Promise<Surf
 export function actPaste<T = undefined>(options: ActPasteOptions<T>): Promise<SurfaceActionResult<T>> {
   return runAction(options, async (_frame, targetEpoch) => {
     const pasteOpts: SurfaceActuatorPasteOptions | undefined =
-      options.requireBracketedPaste !== undefined || targetEpoch !== undefined
+      options.requireBracketedPaste !== undefined || targetEpoch !== undefined || options.expectOutputRevision !== undefined
         ? {
             ...(options.requireBracketedPaste !== undefined ? { requireBracketedPaste: options.requireBracketedPaste } : {}),
             ...(targetEpoch !== undefined ? { expectSurfaceEpoch: targetEpoch } : {}),
+            ...(options.expectOutputRevision !== undefined ? { expectOutputRevision: options.expectOutputRevision } : {}),
           }
         : undefined;
     const submit = options.submit ?? false;

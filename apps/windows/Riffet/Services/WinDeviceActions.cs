@@ -16,6 +16,11 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
     private readonly UiAutomationService _automation = new();
     private readonly WinInputActuator _input = new();
     private readonly object _execution = new();
+    private int _authorization;
+
+    // A pending Windows Hello prompt can outlive either the connection or the owner's permission.
+    internal void RevokePending() => Interlocked.Increment(ref _authorization);
+    private bool Revoked(int authorization) => authorization != Volatile.Read(ref _authorization);
 
     public IReadOnlyList<string> GetCapabilities()
     {
@@ -46,6 +51,7 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
 
     public WinDeviceActionResultDto Execute(string callId, string capability, string argsJson)
     {
+        var authorization = Volatile.Read(ref _authorization);
         if (!Monitor.TryEnter(_execution)) return Failed("The device is busy.");
         try
         {
@@ -54,20 +60,25 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
             using var doc = JsonDocument.Parse(argsJson);
             var args = doc.RootElement;
             if (args.ValueKind != JsonValueKind.Object) return Failed("Expected an argument object.");
-            return capability switch
+            if (Revoked(authorization)) return Failed("Device control was revoked.", "DEVICE_NOT_ALLOWED");
+            var response = capability switch
             {
-                "notify" => notifications.TryShowDeviceNotice(Text(args, "title") ?? "Riffet", Text(args, "body") ?? "")
-                    ? Success(new { ok = true }) : Failed("Notifications are unavailable."),
+                "notify" => Text(args, "body") is { Length: > 0 } body &&
+                    notifications.TryShowDeviceNotice(Text(args, "title") ?? "Riffet", body)
+                    ? Success(new { }) : Failed("Notifications are unavailable."),
                 "clipboard.read" => Success(new { text = ReadClipboard() }),
                 "clipboard.write" => Text(args, "text") is { Length: <= MaxClipboardChars } text && !text.Contains('\0')
                     ? WriteClipboard(text) : Failed("Invalid clipboard text."),
                 "open_url" => OpenUrl(Text(args, "url")),
                 "window.capture" => Capture(args),
                 "screen.observe" => Observe(args),
-                "screen.act" => Act(args),
-                "app.launch" => Launch(args),
+                "screen.act" => Act(args, authorization),
+                "app.launch" => Launch(args, authorization),
                 _ => Failed("Capability unavailable.", "DEVICE_CAPABILITY_MISSING"),
             };
+            if (Revoked(authorization)) return Failed("Device control was revoked.", "DEVICE_NOT_ALLOWED");
+            if (capability != "notify" && IsScreenLocked()) return Failed("Unlock Windows first.", "DEVICE_LOCKED");
+            return response;
         }
         catch (Exception ex) when (ex is JsonException or COMException or Win32Exception or IOException or
             InvalidOperationException or UnauthorizedAccessException or ArgumentException)
@@ -83,7 +94,7 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         if (!WebHandoffRoutes.IsSafeExternalUrl(url) || !Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri))
             return Failed("Only HTTP and HTTPS URLs are permitted.");
         using var process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-        return Success(new { ok = true });
+        return Success(new { });
     }
 
     private WinDeviceActionResultDto Capture(JsonElement args)
@@ -92,10 +103,11 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         if (!args.TryGetProperty("windowId", out var id) || id.ValueKind != JsonValueKind.Number ||
             !id.TryGetUInt32(out var windowId) || windowId == 0)
             return Failed("A valid window ID is required.");
-        var imageBase64 = _capture.CaptureAsync(windowId).GetAwaiter().GetResult();
-        if (IsScreenLocked()) return Failed("Unlock Windows first.", "DEVICE_LOCKED");
-        return imageBase64 is null ? Failed("The window could not be captured.") :
-            Success(new { imageBase64, mimeType = "image/png" });
+        var observation = _automation.Read((nint)windowId);
+        if (observation is null || observation.Secure == true || observation.Windows.Any(window => window.Truncated))
+            return Failed("The window cannot be shared.", "DEVICE_DENIED");
+        var image = _capture.CaptureAsync(windowId).GetAwaiter().GetResult();
+        return image is null ? Failed("The window could not be captured.") : Success(image);
     }
 
     private WinDeviceActionResultDto Observe(JsonElement args)
@@ -109,13 +121,14 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         var window = WindowCaptureService.GetForegroundWindow();
         var observation = _automation.Read(window);
         if (observation is null || WindowCaptureService.GetForegroundWindow() != window || IsScreenLocked()) return null;
-        if (!includeScreenshot) return observation;
+        if (!includeScreenshot || observation.Secure == true || observation.Windows.Any(item => item.Truncated)) return observation;
         var image = _capture.CaptureAsync(unchecked((uint)window.ToInt64())).GetAwaiter().GetResult();
-        return WindowCaptureService.GetForegroundWindow() == window && !IsScreenLocked()
-            ? observation with { ImageBase64 = image } : null;
+        if (WindowCaptureService.GetForegroundWindow() != window || WindowCaptureService.Protected(window) || IsScreenLocked()) return null;
+        return image is null ? observation :
+            observation with { ImageBase64 = image.ImageBase64, Width = image.Width, Height = image.Height };
     }
 
-    private WinDeviceActionResultDto Act(JsonElement args)
+    private WinDeviceActionResultDto Act(JsonElement args, int authorization)
     {
         if (args.TryGetProperty("authorize", out _) ||
             !args.TryGetProperty("steps", out var steps) || steps.ValueKind != JsonValueKind.Array ||
@@ -123,6 +136,7 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
             return Failed("Expected 1 to 20 input steps.");
 
         var window = WindowCaptureService.GetForegroundWindow();
+        if (WindowCaptureService.Protected(window)) return Failed("The window is protected.", "DEVICE_DENIED");
         var app = WindowCaptureService.AppName(window);
         var title = WindowCaptureService.Title(window);
         var completed = new List<object>();
@@ -130,7 +144,7 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         {
             if (step.ValueKind != JsonValueKind.Object) return Failed("Invalid input step.");
             var action = Text(step, "action");
-            var problem = ApplyStep(step, action, window, app, title);
+            var problem = ApplyStep(step, action, window, app, title, authorization);
             if (problem is not null)
             {
                 var stoppedAt = completed.Count;
@@ -143,8 +157,10 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         return Success(new { untrusted = true, app, steps = completed, observation, snapshotId = observation?.SnapshotId });
     }
 
-    private string? ApplyStep(JsonElement step, string? action, nint window, string app, string title)
+    private string? ApplyStep(JsonElement step, string? action, nint window, string app, string title, int authorization)
     {
+        if (Revoked(authorization)) return "DEVICE_NOT_ALLOWED";
+        if (WindowCaptureService.Protected(window)) return "DEVICE_DENIED";
         if (IsScreenLocked()) return "DEVICE_LOCKED";
         if (window == 0 || window != WindowCaptureService.GetForegroundWindow()) return "DEVICE_FAILED";
         if (step.TryGetProperty("ref", out _) || step.TryGetProperty("guard", out _) ||
@@ -187,13 +203,15 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         }
 
         if (!AuthenticateUser(reason)) return "DEVICE_DENIED";
+        if (Revoked(authorization)) return "DEVICE_NOT_ALLOWED";
+        if (WindowCaptureService.Protected(window)) return "DEVICE_DENIED";
         if (IsScreenLocked()) return "DEVICE_LOCKED";
         if (window != WindowCaptureService.GetForegroundWindow() || WindowCaptureService.Title(window) != title)
             return "DEVICE_FAILED";
         return execute() ? null : "DEVICE_FAILED";
     }
 
-    private WinDeviceActionResultDto Launch(JsonElement args)
+    private WinDeviceActionResultDto Launch(JsonElement args, int authorization)
     {
         var apps = _input.ListApps();
         if (Flag(args, "list"))
@@ -211,6 +229,7 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         var selected = matches[0];
         if (!AuthenticateUser($"允许 Riffet 打开 {selected.App}？")) return Failed("The owner declined.", "DEVICE_DENIED");
         if (IsScreenLocked()) return Failed("Unlock Windows first.", "DEVICE_LOCKED");
+        if (Revoked(authorization)) return Failed("Device control was revoked.", "DEVICE_NOT_ALLOWED");
         if (!_input.Launch(selected)) return Failed("Could not open the application.");
         return Success(new { selected.Package, selected.App, foreground = false });
     }
@@ -233,6 +252,11 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
         if (!OpenClipboard(0)) throw new Win32Exception();
         try
         {
+            // Respect the source application's Windows history/sync exclusions before reading text.
+            var excluded = RegisterClipboardFormatW("ExcludeClipboardContentFromMonitorProcessing");
+            if (excluded == 0 || IsClipboardFormatAvailable(excluded) ||
+                ClipboardRestricted("CanIncludeInClipboardHistory") || ClipboardRestricted("CanUploadToCloudClipboard"))
+                throw new UnauthorizedAccessException("Clipboard content is private.");
             var memory = GetClipboardData(ClipboardUnicodeText);
             if (memory == 0) return null;
             var chars = (int)Math.Min(GlobalSize(memory) / sizeof(char), (nuint)(MaxClipboardChars + 1));
@@ -249,6 +273,19 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
             finally { GlobalUnlock(memory); }
         }
         finally { CloseClipboard(); }
+    }
+
+    private static bool ClipboardRestricted(string name)
+    {
+        var format = RegisterClipboardFormatW(name);
+        if (format == 0) return true;
+        if (!IsClipboardFormatAvailable(format)) return false;
+        var memory = GetClipboardData(format);
+        if (memory == 0 || GlobalSize(memory) < sizeof(uint)) return true;
+        var ptr = GlobalLock(memory);
+        if (ptr == 0) return true;
+        try { return Marshal.ReadInt32(ptr) != 1; }
+        finally { GlobalUnlock(memory); }
     }
 
     private static WinDeviceActionResultDto WriteClipboard(string text)
@@ -273,7 +310,7 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
                 if (!EmptyClipboard() || SetClipboardData(ClipboardUnicodeText, memory) == 0)
                     return Failed("Could not write to the clipboard.");
                 memory = 0; // Clipboard now owns the memory.
-                return Success(new { ok = true });
+                return Success(new { });
             }
             finally { CloseClipboard(); }
         }
@@ -296,6 +333,9 @@ public sealed class WinDeviceActions(ToastNotificationService notifications, Win
     [DllImport("user32.dll")] private static extern bool CloseDesktop(nint desktop);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern bool GetUserObjectInformationW(nint obj, int index, StringBuilder info, uint bytes, out uint needed);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint RegisterClipboardFormatW(string name);
+    [DllImport("user32.dll")] private static extern bool IsClipboardFormatAvailable(uint format);
     [DllImport("user32.dll")] private static extern bool OpenClipboard(nint window);
     [DllImport("user32.dll")] private static extern bool CloseClipboard();
     [DllImport("user32.dll")] private static extern nint GetClipboardData(uint format);

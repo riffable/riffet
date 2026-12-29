@@ -54,8 +54,6 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
     /** Latest live control generation; the resident window can temporarily belong to an older one. */
     var interactionGeneration: String? = null
 
-    /** Full rows fetched for truncated ones, kept while the row's seq is the one they were fetched for. */
-    val expanded = HashMap<String, TimelineRow>()
     private var items = HashMap<String, CachedItem>()
     private var subagents: List<StoredSubagent> = emptyList()
     /**
@@ -84,8 +82,9 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
         val covered = HashSet<String>()
         val truncated = LinkedHashMap<String, Long>()
         val children = ArrayList<StoredSubagent>()
+        rows.expansions.prune()
         for (held in window.list) {
-            val full = expanded[held.key]?.takeIf { it.seq == held.seq }
+            val full = rows.expansions.full(held)
             val row = full ?: held
             val run = rowRun(row, byId, byCommand)
             val body = row.body
@@ -133,7 +132,6 @@ internal class MainLane(val sessionId: String, window: SyncWindow) {
                 )
             }
         }
-        expanded.keys.retainAll { key -> window.row(key)?.let { expanded[key]?.seq == it.seq } == true }
         val generation = window.generation
         if (receiptKey != null && receiptKey != seededReceiptKey) {
             seededReceiptKey = receiptKey

@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -41,16 +40,13 @@ import riffet.ui.theme.localizedAppearanceTitle
 
 /** The generated-avatar styles as a grid of previews; a tap sets that picture, 换一批 rerolls every seed. */
 @Composable
-internal fun RandomAvatarSheet(controller: OwnerController, onDismiss: () -> Unit) {
+internal fun RandomAvatarSheet(controller: OwnerController, styles: List<OwnerAvatarStyle>, onDismiss: () -> Unit) {
     rememberResourceEnvironment()
-    val state by controller.state.collectAsState()
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val ink = colors.fg.hex()
     val paper = colors.bg.hex()
-    val hasName = !state.owner?.name.isNullOrBlank()
-    val styles = remember(state.styles, hasName) { state.styles.filter { hasName || !it.needsName } }
     var batch by remember { mutableIntStateOf(0) }
     val seeds = remember(styles, batch) { styles.associate { it.id to randomSeed() } }
 

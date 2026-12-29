@@ -643,7 +643,7 @@ export function ModelPickerView({ labelText, host, models, value, params = [], o
     )
   ) : null;
   const settingsRows = previewIsActive && !inlineParams ? paramRows : [];
-  const searchLabel = alternateChoices ? host?.searchMembers : 'Search models';
+  const searchLabel = alternateChoices ? host?.searchMembers : host ? 'Search models' : labelText;
 
   const searchHeader = (
     <div className="flex h-11 shrink-0 items-center gap-2 edge-b px-3 md:h-9">

@@ -1,10 +1,12 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BROWSER_PLUGIN_BUDGET, FILE_BUDGET, WORKSPACE_PANE_BUDGET } from '../packages/contracts/src/budgets.js';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, SPACE } from '../packages/contracts/src/design-tokens.js';
 import { DESKTOP_STYLE, type DesktopStyleLength } from '../packages/contracts/src/interface-styles.js';
 import { SHORTCUTS, type ShortcutDefinition } from '../packages/contracts/src/shortcuts.js';
 import { DEFAULT_WEB_THEME_ID, parseColor, THEME_ROLES, WEB_BUILTIN_THEMES } from '../packages/contracts/src/theme.js';
+import { lucideNodes, toPath } from './svg-icon-path.js';
 import { colorRoleNames, parseStylesheet } from './theme-blocks';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -149,6 +151,23 @@ using System.Collections.Generic;
 
 ${namespace}
 
+public static class FileBudget
+{
+    public const long AttachmentBytes = ${FILE_BUDGET.attachmentBytes};
+    public const long InlineAttachmentBytes = ${FILE_BUDGET.inlineAttachmentBytes};
+}
+
+public static class BrowserBudget
+{
+    public const int ViewerBufferBytes = ${BROWSER_PLUGIN_BUDGET.viewerBufferBytes};
+}
+
+public static class WorkspaceBudget
+{
+    public const int MaxTabsPerPane = ${WORKSPACE_PANE_BUDGET.maxTabsPerPane};
+    public const int ClosedTabsKept = ${WORKSPACE_PANE_BUDGET.closedTabsKept};
+}
+
 public static class Space
 {
 ${Object.entries(SPACE).map(([step, value]) => `    public const double ${pascal(step)} = ${value};`).join('\n')}
@@ -255,7 +274,56 @@ ${SHORTCUTS.flatMap(renderShortcut).join('\n')}
 `;
 }
 
+function renderIcons(): string {
+  const names = [
+    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Bell', 'Blocks', 'Bot', 'Check',
+    'ChevronDown', 'ChevronRight', 'CircleAlert', 'Copy', 'Ellipsis', 'Eraser', 'ExternalLink',
+    'Eye', 'FileCode', 'Files', 'Filter', 'Folder', 'FolderOpen', 'FolderPlus',
+    'GitBranch', 'GitCompare', 'Globe', 'Globe2', 'HardDrive', 'Inbox', 'Info',
+    'Keyboard', 'ListFilter', 'Maximize', 'Mic', 'Minus', 'Monitor', 'Network',
+    'Palette', 'PanelLeft', 'PanelRight', 'PanelsTopLeft', 'Pin', 'Plus', 'RefreshCw',
+    'Search', 'Settings', 'Settings2', 'ShieldCheck', 'Square', 'SquarePen', 'SquareTerminal',
+    'TriangleAlert', 'X',
+  ];
+  const paths = names.map((name) => {
+    const file = name.replace(/([a-z])([A-Z0-9])/g, '$1-$2').toLowerCase();
+    const data = lucideNodes(file).map(toPath).join(' ');
+    return `        ${literal(name)} => ${literal(data)},`;
+  });
+  return `${generatedHeader}
+
+// The path data is Lucide's (https://lucide.dev), ISC licence:
+//
+//   Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT).
+//   All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+//
+//   Permission to use, copy, modify, and/or distribute this software for any purpose with or without
+//   fee is hereby granted, provided that the above copyright notice and this permission notice appear
+//   in all copies.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+//   SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE
+//   AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+//   WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT,
+//   NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE
+//   OF THIS SOFTWARE.
+//
+
+${namespace}
+
+public static class IconPaths
+{
+    public static string Get(string name) => name switch
+    {
+${paths.join('\n')}
+        _ => throw new System.ArgumentOutOfRangeException(nameof(name), name, "Unknown Riffet icon"),
+    };
+}
+`;
+}
+
 const outputs = {
+  'IconPaths.g.cs': renderIcons(),
   'Palette.g.cs': renderPalettes(),
   'DesignTokens.g.cs': renderDesignTokens(),
   'InterfaceStyles.g.cs': renderInterfaceStyles(),

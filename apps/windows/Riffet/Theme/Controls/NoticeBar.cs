@@ -2,9 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Riffet.Theme.Generated;
-using FontSizeToken = Riffet.Theme.Generated.FontSize;
 
 namespace Riffet.Theme.Controls;
 
@@ -40,10 +38,9 @@ public sealed class NoticeBar : UserControl
         TextWrapping = TextWrapping.Wrap,
         VerticalAlignment = VerticalAlignment.Center,
     };
-    private readonly FontIcon _icon = new()
+    private readonly RiffetIcon _icon = new()
     {
-        FontFamily = new FontFamily(IconGlyphs.FontFamily),
-        FontSize = FontSizeToken.Xs,
+        Width = Space.Lg, Height = Space.Lg,
         VerticalAlignment = VerticalAlignment.Center,
     };
     private readonly Button _action;
@@ -64,12 +61,7 @@ public sealed class NoticeBar : UserControl
         _dismiss = new Button
         {
             Style = (Style)resources["RiffetIconButtonStyle"],
-            Content = new FontIcon
-            {
-                FontFamily = new FontFamily(IconGlyphs.FontFamily),
-                Glyph = IconGlyphs.Close,
-                FontSize = FontSizeToken.Sm,
-            },
+            Content = new RiffetIcon { NameKey = "X", Width = Space.Md, Height = Space.Md },
         };
         const string dismissLabel = "关闭";
         AutomationProperties.SetName(_dismiss, dismissLabel);
@@ -162,12 +154,12 @@ public sealed class NoticeBar : UserControl
     {
         var (glyph, foreground, background) = Tone switch
         {
-            NoticeTone.Warning => (IconGlyphs.Warning, "RiffetWarningBrush", "RiffetWarningSoftBrush"),
-            NoticeTone.Danger => (IconGlyphs.Error, "RiffetDangerBrush", "RiffetDangerSoftBrush"),
-            _ => (IconGlyphs.Info, "RiffetFg3Brush", null),
+            NoticeTone.Warning => ("TriangleAlert", "RiffetWarningBrush", "RiffetWarningSoftBrush"),
+            NoticeTone.Danger => ("CircleAlert", "RiffetDangerBrush", "RiffetDangerSoftBrush"),
+            _ => ("Info", "RiffetFg3Brush", null),
         };
 
-        _icon.Glyph = glyph;
+        _icon.NameKey = glyph;
         _icon.Foreground = ThemeManager.Brush(foreground);
         _surface.Background = background is null ? null : ThemeManager.Brush(background);
         _surface.BorderThickness = new Thickness(background is null ? 0 : 1);

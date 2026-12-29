@@ -247,9 +247,18 @@ final class IOSPluginWebSession: NSObject, WKNavigationDelegate, WKScriptMessage
         var localeBox: (() -> String)?
         scheme = PluginSchemeHandler(pluginId: plugin.id) {
             let data = try await PluginEntryCache.load(server: server, plugin: plugin, view: view)
+            let controls: String?
+            if view.usesControls {
+                guard let resource = Bundle.main.url(forResource: "controls.generated", withExtension: "html") else {
+                    throw PluginPageFailure(String(localized: "无法加载插件页", bundle: .riffet))
+                }
+                controls = try await Task.detached { try String(contentsOf: resource, encoding: .utf8) }.value
+            } else {
+                controls = nil
+            }
             let resolvedTheme = themeBox?() ?? theme
             let resolvedLocale = localeBox?() ?? context.locale
-            let html = PluginPageDocument.bootstrap(code: PluginEntry.code(data), network: network, theme: resolvedTheme, locale: resolvedLocale)
+            let html = PluginPageDocument.bootstrap(code: PluginEntry.code(data), network: network, theme: resolvedTheme, locale: resolvedLocale, controls: controls)
             return PluginSchemeHandler.Page(html: html, policy: PluginPageDocument.policy(network: network))
         }
 

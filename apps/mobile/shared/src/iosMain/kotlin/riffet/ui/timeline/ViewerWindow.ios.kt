@@ -7,3 +7,6 @@ internal actual fun viewerDialogProperties(): DialogProperties = DialogPropertie
     usePlatformDefaultWidth = false,
     usePlatformInsets = false,
 )
+
+@androidx.compose.runtime.Composable
+internal actual fun ImageViewerPage(image: ImageViewerRequest, onDismiss: () -> Unit) = BasicImageViewer(image, onDismiss)

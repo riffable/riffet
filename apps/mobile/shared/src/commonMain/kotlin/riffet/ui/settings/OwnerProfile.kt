@@ -186,13 +186,13 @@ private sealed interface OwnerRoute {
  * choices open from the avatar.
  */
 @Composable
-internal fun OwnerProfilePages(controller: OwnerController, onBack: () -> Unit) {
+internal fun OwnerProfilePages(controller: OwnerController, onBack: () -> Unit, avatarPluginId: String? = null) {
     val pages = remember { PageStack<OwnerRoute>(OwnerRoute.Profile) }
     PageHost(pages) { route, back ->
         rememberResourceEnvironment()
         when (route) {
             OwnerRoute.Profile -> SettingsPage(L10n.uiText("owner.title"), onBack) {
-                OwnerProfilePage(controller, onEditName = { pages.push(OwnerRoute.Name) })
+                OwnerProfilePage(controller, avatarPluginId, onEditName = { pages.push(OwnerRoute.Name) })
             }
             OwnerRoute.Name -> OwnerNamePage(controller, back)
         }
@@ -200,18 +200,27 @@ internal fun OwnerProfilePages(controller: OwnerController, onBack: () -> Unit) 
 }
 
 @Composable
-private fun OwnerProfilePage(controller: OwnerController, onEditName: () -> Unit) {
+private fun OwnerProfilePage(controller: OwnerController, avatarPluginId: String?, onEditName: () -> Unit) {
     val state by controller.state.collectAsState()
     val owner = state.owner
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     val type = LocalRiffetTypography.current
+    val active = LocalPageActive.current
+    val styles = remember(state.styles, avatarPluginId) {
+        state.styles.filter { avatarPluginId == null || it.pluginId == avatarPluginId }
+    }
+    val hasName = !owner?.name.isNullOrBlank()
+    val available = remember(styles, hasName) { styles.filter { hasName || !it.needsName } }
+    var randomizing by remember(avatarPluginId) { mutableStateOf(avatarPluginId != null) }
     LaunchedEffect(controller) { controller.loadStyles() }
-    var randomizing by remember { mutableStateOf(false) }
+    // A name-only style opens the existing editor once. Saving the name makes the requested style available.
+    val needsName = avatarPluginId != null && owner != null && styles.isNotEmpty() && available.isEmpty()
+    LaunchedEffect(needsName) { if (needsName && active) onEditName() }
     var avatarMenu by remember { mutableStateOf(false) }
     val picker = rememberAvatarPicker(onError = controller::showError, onPicked = controller::upload)
     val canPick = picker.available
-    val canRandom = state.styles.isNotEmpty()
+    val canRandom = available.isNotEmpty()
     val canRemove = owner?.avatar != null
     val name = owner?.name?.takeIf { it.isNotBlank() }
 
@@ -266,7 +275,7 @@ private fun OwnerProfilePage(controller: OwnerController, onEditName: () -> Unit
             }
         }
     }
-    if (randomizing && LocalPageActive.current) RandomAvatarSheet(controller, onDismiss = { randomizing = false })
+    if (active && randomizing && canRandom) RandomAvatarSheet(controller, available, onDismiss = { randomizing = false })
 }
 
 /** The name on its own edit page (mobile.md §2.3): 保存 in the bar, enabled once it differs. */

@@ -10,9 +10,9 @@ HTTP 与 WebSocket 路由只做协议转换、参数校验和客户端能力过�
 
 ## 入口
 
-- `deps.ts#RouteDeps`：每组路由的服务与共用请求辅助；新路由从这里取依赖，不自行构造。
+- `deps.ts#RouteDeps`：统一注入路由依赖。
 - `native.ts`、`sessions.ts`：会话创建、消息、预热与停止。
-- `sync.ts`：同步协议 v3 的 SSE 与按位置、seq、回合读取（docs/SYNC-V3.md）。
+- `sync.ts`：v3 同步流（WS/SSE）及按位置、seq、回合读取（docs/SYNC-V3.md）。
 - `trace.ts`：会话追踪只读接口，按车道读日志原样的行与用量（docs/TRACE.md）。
 - `terminals.ts`：终端 WebSocket 与终端附件。
 - 契约在 `packages/contracts/src/`，类型与校验不在这里重写。
@@ -20,20 +20,22 @@ HTTP 与 WebSocket 路由只做协议转换、参数校验和客户端能力过�
 ## 不变量
 
 - 兼容性靠请求头 `CLIENT_FEATURES_HEADER` 的能力声明，不靠版本号。带会话/项目的请求由 `apps/server/src/native/client-features.ts#registerSessionVisibilityHook` 与 `registerProjectVisibilityHook` 统一拦截；新增按 id 取资源的路由必须落在这两个前缀下，否则旧客户端能读到不可见会话。唯一例外 `/api/file-sites/*`（`apps/server/src/auth.ts#FILE_SITE_ROUTE`）：按路径令牌取文件，令牌只能经 `/api/projects/:id/file/raw?render=site` 签发（已过可见性检查）；预览请求带不了能力声明和 Cookie，来源检查对该只读路由放行跨站与 `Origin: null`。
-- 返回客户端的枚举按能力过滤：Android 与 iOS 把 Agent id 当严格枚举解码，一个插件 Agent 会让整页解码失败（`apps/server/src/native/client-features.ts#hidesPluginAgents`，监控接口与 bootstrap 都要过滤）。
-- 新建会话所有路径经 `apps/server/src/native/session-input.ts#resolveNativeSessionInput`；预热路由与创建路由必须用同一函数，否则默认值不同使预热键对不上、预热进程静默冷启动。
-- 免令牌模式下反代或 `tailscale serve` 也从回环连入，所以还要求无转发头且 Host 是回环名（`apps/server/src/auth.ts#proxiedRequest`）；判断「是否被转发」只用这一个函数。
+- 响应枚举按能力过滤，含监控和 bootstrap。Android 与 iOS 严格解码 Agent id，插件 Agent 可导致整页失败（`apps/server/src/native/client-features.ts#hidesPluginAgents`）。
+- 会话创建和预热统一用 `apps/server/src/native/session-input.ts#resolveNativeSessionInput`，否则默认值差异会导致预热键失配、静默冷启动。
+- 反代或 `tailscale serve` 也从回环连入。免令牌模式还要求无转发头、Host 为回环名。转发只用 `apps/server/src/auth.ts#proxiedRequest` 判断。
 - 终端 WS 积压上限仅 protocol 3 放宽到 `terminals.ts#TERMINAL_SOCKET_BUFFER_LIMIT`；超限关 1013，客户端重连后重种状态。`ack` 在路由内同步生效，不排在 claim/paste/resize 之后。
 - 预热路由按内存压力放行；压力读数最多 5 s 取一次（每个打开页面每 30 s 请求，`native.ts#prewarmPressure`）。
-- 停止是一个请求：活动先变 `stopping`，只有驱动证据到达才变 `stopped`（`native.ts` 的 stop 路由）；不要在路由里直接写 `stopped`。
+- `native.ts` 的 stop 路由只请求停止，活动先变 `stopping`，驱动确认后才变 `stopped`。
 - 重启前的暂停派发由调用方各自持有租约（`service.ts#registerServiceRoutes`），解除只撤销自己的。
-- 新路由要在 `apps/server/src/access/capabilities.ts` 登记能力（`read`/`chat`/`exec`/`admin`），未登记要求 `admin`，`apps/server/src/app.test.ts` 对漏登记报错。只改调用方自己视图的写操作（已读、置顶、客户端日志）记 `read`；经 `/api/servers/:serverId/*` 转发的请求按对端到达路由判断。
+- 新路由在 `../access/capabilities.ts` 登记能力，未登记要求 `admin`，由 `../app.test.ts` 检查。只改调用方视图（已读、置顶、客户端日志）用 `read`。转发按对端路由判断。
 
 ## 外部行为
 
+- 续读只认本会话主线轮次键，空串清除。
 - 互联续发沿用原会话的成员和授权。`origin` 仅记来源。
+- 网页互联授权绑定发起端的回环浏览器源和登录态。邀请绑定发起服务器的证书指纹。
 - 重试「转为任务」沿用已有的 `workItemId`。
-- 文件历史设置只经 `/api/settings/file-history` 读写，沿用本机管理员权限。历史查看和手动保存仍按项目路由。
+- 文件历史设置只经 `/api/settings/file-history` 读写，需本机管理员权限。查看和手动保存按项目路由。
 
 - `watch-delegation` 限本机，任务与触发源都须在成员范围内。
 - 会话首条消息、主动发送和打断后发送由服务端授予 `replaceInput`，受理时随 Run 保存；请求体和重复请求都不能给已存在 Run 追加权限。
@@ -64,5 +66,6 @@ HTTP 与 WebSocket 路由只做协议转换、参数校验和客户端能力过�
 - 自动化页「最近运行」出现无名记录：`/api/automation-runs` 与 `/api/automations` 共用 `orchestration.ts` 的 `listedAutomations` 过滤；已执行唤醒和稍后发送不入列表，其运行记录也不返回。
 - 浏览器崩溃报告：服务日志 `[riffet] browser crash report received`（`browser-diagnostics.ts`）。
 - 终端交互归因：日志 `[riffet] native interaction` / `native interaction failed` 记录会话、交互 id、动作、来源与设备（`native.ts`）。
+- Web 打开多个会话后报离线且服务端没有 5xx 时，检查会话同步和项目 Git 状态是否升级为 WebSocket。多条 SSE 会占满浏览器对同一 HTTP/1.1 站点的连接。
 - 列表滞后：`sessions.ts` 的 SSE 与 WS 发同一组 revision，先确认客户端协商哪条。
-- `/api/bootstrap` 或 `/api/terminals` 报 `404 PROJECT_NOT_FOUND`：能力过滤（`visibleProjectItemsForClient`、`visibleSessionsForClient`）须传非抛出查表（`projectsById.get` / `store.findProject`），缺失项目的孤立记录直接跳过，勿让单条残留打挂整页。
+- `/api/bootstrap` 或 `/api/terminals` 报 `404 PROJECT_NOT_FOUND`：给 `visibleProjectItemsForClient`、`visibleSessionsForClient` 传入 `projectsById.get` / `store.findProject`，跳过缺失项目的记录，不抛错。

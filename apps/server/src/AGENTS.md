@@ -24,7 +24,11 @@ verify:
 
 ## 外部行为
 
-- 成员记忆由 `assistant/member-memory.ts` 校验来源和版本。只有有效的 `run_report` 才推进整理进度，入队和会话结束都保留未确认内容。
+- `terminal_act` 带 `expected` 时，首笔写入前核对终端、控制权和画面版本。
+- 链接协议不兼容时，两端拒绝 API 转发，保留握手和对端网页供升级。WebSocket 打开失败时用错误码关闭，避免名称或路径超过关闭帧字节上限。
+- 看板核验漏读版本时记为无法判断。
+- 插件按原声明分组，webMainViews 只供跳转。
+- `assistant/member-memory.ts` 核对版本与来源时间，旧索引按主题重建。仅有效的 `run_report` 推进整理进度。
 
 - 群话题默认逐条 @，私聊免 @。先判断触发，再登记和处理命令。
 - 群聊提问、停止和 @ 只认 `channels/senders.ts` 的本轮身份和引用。
@@ -35,7 +39,7 @@ verify:
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
 - 屏幕操作、预授权、启动应用和主屏插件的 `watch_frame`、`act_if_unchanged` 由 `riffet-mcp/devices.ts#boundAction` 绑定单一在线流，断线或重启后不补发。
 - `wait_change.identity` 仅用于 `tap(ref)` 后紧跟读数复查的两步批次。须带 `observe: true`，失败时不可去掉身份重发。
-- 插件描述按来源单独读取轻量状态。插件整体就绪不能当作任一来源已登录，未激活的来源只给静态信息。
+- 各来源独立读登录状态，未激活只给静态信息。
 
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
 - 插件错误参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限；隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。
@@ -43,8 +47,8 @@ verify:
 - 改提供商连接时，`settings/index.ts#saveNativeBackendProfile` 用合并后的地址和 Key 校验适配器，等候期间同一档案变更返回 409，其他档案变更保留；读标准目录时仍由宿主直接访问显式配置的网关。
 - 账号页由 `app.ts` 显式绑定内置插件与驱动：只有对应插件在本次激活期间持只读入口，写操作仅注入管理员请求的按钮回调，关闭插件撤销未提交操作；插件摘要不决定跳转目的地，宿主按提供商读数生成路径。
 - 权限通知只在同时有明确单次允许和拒绝动作时给快捷按钮；带授权详情或只有中性选项时打开会话看原文（`push/service.ts#interactionCategory`）。
-- 本模块不直接解析外部输入：Agent CLI 归 `backends/`，终端宿主（`riffet-mux`/`tmux`）归 `terminal/`，HTTP/WS 契约归 `routes/`。
-- 持久状态在数据目录（默认 `~/.local/share/riffet`）的 SQLite 文件，打开方式在 `sqlite-storage.ts`。
+- 外部输入在各自模块解析。CLI 归 `backends/`，宿主归 `terminal/`，HTTP/WS 归 `routes/`。
+- `sqlite-storage.ts` 打开数据目录（默认 `~/.local/share/riffet`）的 SQLite 文件。
 
 ## 排障
 
@@ -62,9 +66,9 @@ verify:
 - 新发言加入列表就要落库再等席位拉起 Agent，否则拉起期间重启会丢发言，讨论恢复成无可继续步骤的「暂停」。
 - 结构化记录先按整段或最外层花括号解析 JSON，失败才取代码围栏：审阅建议字段常含 ```，先取围栏会截到字符串内部；记录失败写 `recordError`，可用 `continue` 的 `record` 单独重跑。
 - 一场讨论持有的会话是席位当前会话加各发言的 `runId`/`recordRunId` 所在会话（`sessionsOf`）：换模型、归档重开后旧会话仍有此前过程和输入，只随讨论删除；启动清理不被任何讨论持有的席位会话（`council.holds`），首条发送时会话已建、席位还没记下它就重启的也在其中。
-- 首次启动生成证书报 OpenSSL `illegal padding`：检查 `links/identity.ts` 的序列号，DER 要求正整数用最短编码，随机首字节清符号位后可能为零。
-- 链接服务因 `ERR_HTTP2_INVALID_STREAM` 崩溃：对端以 `NGHTTP2_NO_ERROR` 关流且 `HEADERS` 与 `RST_STREAM` 合并到达时，`'stream'` 里 `closed` 已真而 `destroyed` 仍假；`links/service.ts` 回复前必须同时查 `stream.destroyed || stream.closed || stream.headersSent`（经 `links/wire.ts#respond`）。
-- 日志反复 `link <name>: socket disconnected ...` 后 `ABORT_ERR` 打崩进程：`links/tunnel.ts#secure` 的握手错误监听不能只用 `once`；`fail()` 后主动销毁 socket，仍可能异步来第二个 `ABORT_ERR`，要持续监听且失败只收口一次。`<stateDir>/diagnostics/crash-guard.json` 也匹配 `crash-*.json`，`crash-diagnostics.ts#readRecentCrashes` 必须排除它，否则 `status` 把保护记录当崩溃报告、格式化 `error.code` 时失败。
+- 证书报 `illegal padding` 时查 `links/identity.ts`。序列号首字节清符号位后可能为零，DER 正整数须用最短编码。
+- `ERR_HTTP2_INVALID_STREAM` 可能由 `HEADERS` 和 `RST_STREAM` 同时到达触发。经 `links/wire.ts#respond` 回复，先查 `destroyed || closed || headersSent`。
+- `links/tunnel.ts#secure` 销毁连接后仍可能收到第二次 `ABORT_ERR`。持续监听错误，失败只处理一次。`crash-diagnostics.ts#readRecentCrashes` 匹配 `crash-*.json` 时排除 `<stateDir>/diagnostics/crash-guard.json`，否则 `status` 格式化 `error.code` 会失败。
 - 异常退出或重启后脱离托管：`cli/launch.ts` 经 `crash-diagnostics.ts` 的 `uncaughtExceptionMonitor` 在退出前同步写 `<stateDir>/diagnostics/crash-*.json`（含插件归因，`status`/`doctor` 展示 24h 内崩溃）；同插件 2 分钟内崩 ≥2 次启动前自动停用，总崩 ≥3 次进 `recovery` 并记入 `<stateDir>/diagnostics/crash-guard.json`；当前目录的登录服务（launchd/systemd）由 `cli/service.ts` 接管，systemd unit 默认 `KillMode=process` 保住 Agent 子进程；无登录服务可用 `riffet start --supervise`（`cli/supervise.ts`）。
 - 手机能读列表却一直离线、日志反复 `TLSV1_ALERT_INTERNAL_ERROR`：会话恢复报 `ERR_SSL_SESSION_ID_CONTEXT_UNINITIALIZED`。`access/tls.ts#acceptTlsOnSamePort` 要求客户端证书，自建 `createSecureContext` 必须带 `sessionIdContext`（裸 context 不会，`tls.createServer` 自动设），否则首次握手成功、重连恢复都被拒。
 - 主端口在 HTTP/TLS 接手前持有原始 TCP 连接；`access/tls.ts#acceptTlsOnSamePort` 从接入时起处理 socket 错误，读失败只关该连接。

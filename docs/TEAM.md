@@ -141,6 +141,10 @@ Members read and save topics with `member_memory`. Project topics belong to that
 
 Idle, pre-compaction, nightly and manual checks use the same queue. Failed batches remain pending. Disabling background consolidation leaves foreground saves available. See [memory rules](ASSISTANT.md#54-记忆的规则) and [consolidation](ASSISTANT.md#74-记忆整理).
 
+A direct quote can turn an inference into a stated preference even when the wording stays the same. An older source cannot replace a newer decision by arriving late. After an index rollback, the next topic write rebuilds managed titles from files that still match their recorded contents.
+
+Run `pnpm exec vitest run apps/server/src/assistant/team.test.ts apps/server/src/assistant/consolidation.test.ts` to check repeated tasks, project isolation, corrections, forgetting, delayed writes and restarts. These tests use synthetic conversations and temporary databases. Measuring how often a model follows a preference or needs another correction requires a separate longitudinal evaluation.
+
 ## 4. Capability composition, isolation, and collaboration
 
 ### 4.1 Capability superset model (regular session baseline + member permissions)

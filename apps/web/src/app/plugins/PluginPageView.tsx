@@ -4,7 +4,7 @@ import { PLUGIN_PAGE_BUDGET, type AgentMember, type NativeBackendId, type Plugin
 import { AgentLogo } from '@/components/AgentLogo';
 import { IconArrowLeft, IconChevronRight, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { Badge, Input, Select, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
+import { Badge, EmptyState, Input, Select, Spinner, StatusDot, Switch, Textarea } from '@/components/ui/controls';
 import { SearchField } from '@/components/ui/search-field';
 import { SecretInput } from '@/components/ui/secret-input';
 import { Progress } from '@/components/ui/progress';
@@ -19,9 +19,6 @@ import { classifyEnterGesture, isComposingKey } from '../session/composerKeyboar
 import { AgentModelField } from '../settings/AgentModelField';
 import { SettingsExternalLinkRow, SettingsGroup, SettingsLinkRow, SettingsRow } from '../settings/SettingsLayout';
 import { useCatalog, useLists, useStores } from '../state/stores';
-
-/** Subpages a page may open within one another (docs/design/system/plugins.md §6.5). */
-const MAX_SUBPAGE_DEPTH = 2;
 
 /**
  * A plugin's own page (docs/PLUGIN_ARCHITECTURE.md「插件页」): what the plugin builds, drawn with the settings' controls.
@@ -41,13 +38,14 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
   const atRoot = trail.length === 0;
   const [page, setPage] = useState<PluginPage>();
   const [error, setError] = useState('');
+  const [readError, setReadError] = useState('');
+  const reading = useRef<AbortController | undefined>(undefined);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
   const buttonScope = useRef<symbol | undefined>(undefined);
   const busyRef = useRef(false);
   const requestSeqRef = useRef(0);
-  const pendingRefreshRef = useRef(false);
   const lastRefreshKeyRef = useRef(refreshKey);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   // A background read can update the page while a confirmation is open. Navigation or disabling
@@ -57,51 +55,48 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
     return () => { buttonScope.current = undefined; };
   }, [pluginId, path, disabled]);
 
-  const silentRead = useCallback((signal?: AbortSignal) => {
+  const read = useCallback(() => {
+    reading.current?.abort();
+    const controller = new AbortController();
+    reading.current = controller;
     const seq = ++requestSeqRef.current;
-    void api.pluginPage(pluginId, locale, signal, path, as)
-      .then(answer => {
-        if (alive.current && !signal?.aborted && !busyRef.current && seq === requestSeqRef.current) setPage(answer.page);
-      })
-      .catch(() => undefined);
-  }, [pluginId, locale, path, as]);
+    const current = () => !controller.signal.aborted && seq === requestSeqRef.current;
+    setReadError('');
+    void api.pluginPage(pluginId, locale, controller.signal, path, as)
+      .then(answer => { if (current()) setPage(answer.page); })
+      .catch(e => { if (current()) setReadError(errorMessage(e, t`无法读取`)); });
+  }, [pluginId, locale, path, as, t]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const seq = ++requestSeqRef.current;
     lastRefreshKeyRef.current = refreshKey;
-    pendingRefreshRef.current = false;
     setPage(undefined); setError(''); setMessage('');
-    api.pluginPage(pluginId, locale, controller.signal, path, as)
-      .then(answer => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setPage(answer.page); })
-      .catch(e => { if (alive.current && !controller.signal.aborted && seq === requestSeqRef.current) setError(errorMessage(e, t({ message: '无法读取' }))); });
-    return () => controller.abort();
+    read();
+    return () => reading.current?.abort();
+  // Refreshing the same page keeps the last reading in place.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pluginId, locale, path, as]);
+  }, [read]);
 
-  // Silent in-place refresh when an external flow (e.g. device-code sign-in) finishes.
   useEffect(() => {
-    if (refreshKey === lastRefreshKeyRef.current) return;
+    // Leave the key pending until the write settles. The current visit owns the next read.
+    if (busy || refreshKey === lastRefreshKeyRef.current) return;
     lastRefreshKeyRef.current = refreshKey;
-    if (busyRef.current) { pendingRefreshRef.current = true; return; }
-    const controller = new AbortController();
-    silentRead(controller.signal);
-    return () => controller.abort();
-  }, [refreshKey, silentRead]);
+    read();
+  }, [refreshKey, read, busy]);
 
   // State that changes on its own (a download): read again while the page asks for it.
   useEffect(() => {
     if (!page?.refreshMs) return;
     const timer = window.setTimeout(() => {
       if (busyRef.current) return;
-      silentRead();
+      read();
     }, page.refreshMs);
     return () => window.clearTimeout(timer);
-  }, [page, silentRead]);
+  }, [page, read]);
 
   const change = async (body: Omit<PluginPageChange, 'locale'>, destructive = false) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(''); setMessage('');
+    reading.current?.abort();
     if (destructive) onBusyChange?.(true);
     // Invalidate any in-flight background GET so stale reads never overwrite this write.
     const seq = ++requestSeqRef.current;
@@ -113,7 +108,7 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
       if (answer.usageInvalidation) invalidateModelUsage({ ...answer.usageInvalidation, serverId: '' }, { retainBase: true });
       onChanged?.();
       if (destructive && answer.message && leftPage()) toast.info(answer.message);
-      if (isCurrent()) { setPage(answer.page); setMessage(answer.message ?? ''); }
+      if (isCurrent()) { setPage(answer.page); setReadError(''); setMessage(answer.message ?? ''); }
     } catch (e) {
       const message = errorMessage(e, t({ message: '操作失败' }));
       if (destructive && leftPage()) toast.error(message);
@@ -121,13 +116,7 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
     } finally {
       busyRef.current = false;
       if (destructive) onBusyChange?.(false);
-      if (alive.current) {
-        setBusy(false);
-        if (pendingRefreshRef.current) {
-          pendingRefreshRef.current = false;
-          silentRead();
-        }
-      }
+      if (alive.current) setBusy(false);
     }
   };
   const set = (key: string, value: string | boolean | string[] | null) => change({ set: { key, value } });
@@ -143,13 +132,13 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
   const reveal = async (key: string) => (await api.revealSecret({ kind: 'plugin', pluginId, key })).value;
   const open = (next: string) => {
     if (elsewhere?.pages.includes(next)) elsewhere.open(next);
-    else if (trail.length < MAX_SUBPAGE_DEPTH) setTrail([...trail, next]);
+    else if (trail.length < PLUGIN_PAGE_BUDGET.subpageDepth) setTrail([...trail, next]);
   };
   const openSession = (id: string) => {
     const target = lists.get().sessions.find(session => session.id === id);
     if (target) handlers.selectSession(target);
   };
-  const navigation: PageNavigation = { open, openSession, canOpen: trail.length < MAX_SUBPAGE_DEPTH, ...(elsewhere ? { elsewhere: elsewhere.pages } : {}) };
+  const navigation: PageNavigation = { open, openSession, canOpen: trail.length < PLUGIN_PAGE_BUDGET.subpageDepth, ...(elsewhere ? { elsewhere: elsewhere.pages } : {}) };
 
   const back = !atRoot && <div className="-mb-2 flex min-w-0 items-center gap-2">
     <Button type="button" size="icon-xs" variant="quiet" disabled={busy && disabled} aria-label={t`返回`} onClick={() => {
@@ -158,16 +147,21 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
     }}><IconArrowLeft /></Button>
     {page?.title && <h3 className={cn('min-w-0 truncate text-fg', surface === 'page' ? 'text-xl font-semibold' : 'text-sm font-semibold')}>{page.title}</h3>}
   </div>;
-  if (!page) return <div className="flex min-w-0 flex-col gap-6">
-    {atRoot ? header : back}
-    {error ? <p role="alert" className="text-sm text-danger">{error}</p> : <div className="flex justify-center p-6"><Spinner /></div>}
-  </div>;
+  const sections = page?.sections.filter(section => section.items.some(item => item.kind !== 'buttons' || item.buttons.length));
+  const entry = atRoot && elsewhere?.entry && !sections?.some(section => section.items.some(item => item.kind === 'link' && item.page !== undefined && elsewhere.pages.includes(item.page))) && elsewhere.entry;
   return <div className="flex min-w-0 flex-col gap-6">
     {atRoot ? header : back}
-    {atRoot && elsewhere?.entry && !page.sections.some(section => section.items.some(item => item.kind === 'link' && item.page !== undefined && elsewhere.pages.includes(item.page))) && elsewhere.entry}
+    {readError && <div role="alert" className="flex items-center gap-3">
+      <span className="min-w-0 break-words text-sm text-danger">{readError}</span>
+      <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={read}><Trans>重试</Trans></Button>
+    </div>}
     {(error || message) && <p role={error ? 'alert' : 'status'} className={cn('text-sm', error ? 'text-danger' : 'text-fg-3')}>{error || message}</p>}
-    {page.sections.map(section => <PageSection key={`${path ?? ''}:${section.id}`} section={section} locked={locked} set={set} press={press} reveal={reveal} navigation={navigation} />)}
-    {atRoot && footer}
+    {!page && !readError && <div className="flex justify-center p-6"><Spinner /></div>}
+    {page && entry}
+    {page && !sections?.length && !entry && !readError && !error && !message &&
+      <EmptyState title={t`暂无内容`}><Button size="sm" variant="secondary" disabled={busy} onClick={read}><Trans>刷新</Trans></Button></EmptyState>}
+    {sections?.map(section => <PageSection key={`${path ?? ''}:${section.id}`} section={section} locked={locked} set={set} press={press} reveal={reveal} navigation={navigation} />)}
+    {page && atRoot && footer}
   </div>;
 }
 

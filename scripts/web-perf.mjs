@@ -37,7 +37,7 @@ const flag = (name, fallback) => {
   const value = argv[at + 1];
   return value === undefined || value.startsWith('--') ? true : value;
 };
-const booleanFlags = new Set(['--mobile', '--profile', '--alloc', '--minify', '--trace']);
+const booleanFlags = new Set(['--mobile', '--profile', '--alloc', '--minify', '--trace', '--check']);
 const positional = argv.filter((value, index) => !value.startsWith('--') && !(index > 0 && argv[index - 1].startsWith('--') && !booleanFlags.has(argv[index - 1])));
 const [command, ...names] = positional;
 
@@ -81,7 +81,15 @@ async function connect(cdp) {
 const PROBE = `(() => {
   if (window !== top || window.__perf) return;
   const perf = window.__perf = { loaf: [], events: [], shifts: 0, shiftSources: [], frames: [], recording: true };
-  const observe = (type, options, each) => { try { new PerformanceObserver(list => list.getEntries().forEach(each)).observe({ type, ...options }); } catch {} };
+  const observers = new Map();
+  const observe = (type, options, each) => {
+    try {
+      if (!PerformanceObserver.supportedEntryTypes.includes(type)) return;
+      const observer = new PerformanceObserver(list => list.getEntries().forEach(each));
+      observer.observe({ type, ...options });
+      observers.set(type, { observer, each });
+    } catch {}
+  };
   observe('long-animation-frame', { buffered: true }, entry => perf.recording && perf.loaf.push({
     duration: entry.duration, blocking: entry.blockingDuration, render: entry.renderStart ? entry.startTime + entry.duration - entry.renderStart : 0,
     style: entry.styleAndLayoutStart ? entry.startTime + entry.duration - entry.styleAndLayoutStart : 0,
@@ -96,12 +104,16 @@ const PROBE = `(() => {
   let last = 0;
   let raf = 0;
   const tick = now => { if (last) perf.frames.push(now - last); last = now; raf = requestAnimationFrame(tick); };
+  const keydowns = () => performance.eventCounts?.get('keydown') ?? 0;
+  let initialKeys = 0;
   perf.start = (countFrames = true) => {
+    initialKeys = keydowns();
+    for (const { observer } of observers.values()) observer.takeRecords();
     perf.loaf = []; perf.events = []; perf.shifts = 0; perf.shiftSources = []; perf.frames = []; perf.recording = true;
     cancelAnimationFrame(raf); last = 0;
     if (countFrames) raf = requestAnimationFrame(tick);
   };
-  perf.stop = () => { cancelAnimationFrame(raf); perf.recording = false; return { loaf: perf.loaf, events: perf.events, shifts: perf.shifts, shiftSources: perf.shiftSources.sort((a, b) => b.value - a.value).slice(0, 3), frames: perf.frames, elements: document.getElementsByTagName('*').length }; };
+  perf.stop = () => { cancelAnimationFrame(raf); for (const { observer, each } of observers.values()) observer.takeRecords().forEach(each); perf.recording = false; return { keydowns: keydowns() - initialKeys, observed: [...observers.keys()], loaf: perf.loaf, events: perf.events, shifts: perf.shifts, shiftSources: perf.shiftSources.sort((a, b) => b.value - a.value).slice(0, 3), frames: perf.frames, elements: document.getElementsByTagName('*').length }; };
   perf.start();
 })()`;
 
@@ -126,8 +138,8 @@ async function browser({ cdp, url, mobile, cpu }) {
     await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
   }
   await send('Emulation.setCPUThrottlingRate', { rate: Number(cpu ?? 1) });
-  const evaluate = async (expression, { awaitPromise = true } = {}) => {
-    const result = await send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
+  const evaluate = async (expression, { awaitPromise = true, userGesture = false } = {}) => {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise, userGesture, returnByValue: true });
     if (result.exceptionDetails) throw new Error(`${expression.slice(0, 120)}: ${result.exceptionDetails.exception?.description ?? result.exceptionDetails.text}`);
     return result.result.value;
   };
@@ -177,7 +189,36 @@ async function browser({ cdp, url, mobile, cpu }) {
   const scroll = async (target, distance, speed, repeat = 1) => {
     const at = await locate(target);
     if (!at) throw new Error(`no scroll target ${target}`);
-    await send('Input.synthesizeScrollGesture', { ...at, yDistance: -distance, speed, repeatCount: repeat, repeatDelayMs: 50, gestureSourceType: mobile ? 'touch' : 'mouse' });
+    if (!mobile) return send('Input.synthesizeScrollGesture', { ...at, yDistance: -distance, speed, repeatCount: repeat, repeatDelayMs: 50, gestureSourceType: 'mouse' });
+    // Some headless builds deliver only touchstart/touchend for a synthesized gesture.
+    // Divide the requested travel into swipes that fit inside the visible scroller.
+    const [top, bottom] = await evaluate(`(() => {
+      const rect = document.querySelector(${JSON.stringify(target)}).getBoundingClientRect();
+      return [Math.max(0, rect.top), Math.min(innerHeight, rect.bottom)];
+    })()`);
+    if (bottom <= top) throw new Error(`no visible scroll area for ${target}`);
+    const strokes = Math.ceil(Math.abs(distance) / ((bottom - top) * 0.8));
+    const dy = -distance / strokes;
+    const start = (top + bottom - dy) / 2;
+    const duration = Math.abs(dy) * 1000 / speed;
+    const steps = Math.max(2, Math.ceil(duration / (1000 / 60)));
+    const touch = (type, y) => send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: at.x, y }] });
+    for (let pass = 0; pass <= repeat; pass++) {
+      if (pass) await sleep(50);
+      for (let stroke = 0; stroke < strokes; stroke++) {
+        await touch('touchStart', start);
+        const began = performance.now();
+        try {
+          for (let i = 1; i <= steps; i++) {
+            const wait = began + duration * i / steps - performance.now();
+            if (wait > 0) await sleep(wait);
+            await touch('touchMove', start + dy * i / steps);
+          }
+          // End at rest so momentum from a lift cannot change the next stroke's pace.
+          await sleep(120);
+        } finally { await touch('touchEnd'); }
+      }
+    }
   };
   const goto = async path => {
     const loaded = page.once('Page.loadEventFired');
@@ -316,7 +357,27 @@ function printMemory({ before, after, storage }) {
 
 const quantile = (values, q) => { const sorted = [...values].sort((a, b) => a - b); return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))] ?? 0; };
 
-async function measure(page, label, action, { profile, alloc, trace, settle = 600, fresh = false, countFrames = true } = {}) {
+const CHECK_METRICS = new Map([
+  ['streaming', 'long-animation-frame'], ['streamingLong', 'long-animation-frame'],
+  ['streamingComposer', 'event'], ['composer', 'event'], ['palette', 'event'],
+]);
+
+function checkMeasurement(metric, result) {
+  if (!result.observed.includes(metric)) throw new Error(`no ${metric} observer`);
+  if (metric === 'long-animation-frame') {
+    if (!result.frames.length) throw new Error('no animation frame samples');
+    if (result.loaf.length) throw new Error(`${result.loaf.length} long animation frames (budget: 0)`);
+  } else {
+    // Fast key events below Event Timing's reporting threshold still increment eventCounts.
+    if (!(result.keydowns > 0) || result.events.some(event => !Number.isFinite(event.duration))) {
+      throw new Error('no valid keyboard timing');
+    }
+    const worst = Math.max(0, ...result.events.map(event => event.duration));
+    if (worst > 100) throw new Error(`slowest input ${worst} ms (budget: 100 ms)`);
+  }
+}
+
+async function measure(page, label, action, { profile, alloc, trace, check, settle = 600, fresh = false, countFrames = true } = {}) {
   // A navigation measures from the new document's start, which records on its own.
   if (!fresh) await page.evaluate(`window.__perf.start(${countFrames})`);
   const traceRun = trace ? await startTrace(page) : undefined;
@@ -327,6 +388,7 @@ async function measure(page, label, action, { profile, alloc, trace, settle = 60
   page.network.start();
   try {
     await action();
+    if (fresh) console.log(`    ${label} ready in ${Date.now() - started}ms`);
     await page.sleep(settle);
   } catch (error) {
     if (profile) await page.send('Profiler.stop').catch(() => {});
@@ -376,6 +438,13 @@ async function measure(page, label, action, { profile, alloc, trace, settle = 60
   if (result.shifts > 0.1) for (const shift of result.shiftSources) console.log(`    shift ${shift.value.toFixed(3)}: ${shift.sources.map(s => `${s.node} dy ${s.dy} dh ${s.dh}`).join(' | ')}`);
   if (allocations) console.log(allocators(allocations).map(row => `    ${row}`).join('\n'));
   if (cpu) console.log(hottest(cpu).map(row => `    ${row}`).join('\n'));
+  if (check) {
+    try { checkMeasurement(check, result); }
+    catch (error) {
+      console.error(`    FAIL ${label}: ${error.message}`);
+      process.exitCode = 1;
+    }
+  }
   return { label, elapsed, frames, loaf, events: result.events };
 }
 
@@ -439,11 +508,14 @@ function allocators(profile, limit = 14) {
 const sessionByTitle = (page, title) => page.evaluate(`fetch('/api/sessions').then(r => r.json()).then(list => (list.sessions ?? list).find(s => (s.title || '').startsWith(${JSON.stringify(title)}))?.id)`);
 const transcript = '[data-transcript-scroll], [data-testid=transcript], main [class*=overflow-y-auto]';
 
+const searchModifier = async page => (await page.evaluate('/Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? navigator.userAgent)')) ? 4 : 2;
+const typingSample = '性能检查'.repeat(5) + 'check the scroll performance of the list '.slice(0, 40);
+
 const SCENARIOS = {
   async startup(page, opts) {
     await measure(page, 'cold load (/)', async () => {
       await page.goto('/');
-      await page.waitFor(`!!document.querySelector('nav [role=button]') && !!document.querySelector('textarea')`);
+      await page.waitFor(`!!document.querySelector('main textarea')${page.mobile ? '' : " && !!document.querySelector('nav [data-sidebar-index] [data-row-trigger]')"}`);
     }, { ...opts, settle: 1500, fresh: true });
     const timing = await page.evaluate(`(() => { const n = performance.getEntriesByType('navigation')[0]; const p = Object.fromEntries(performance.getEntriesByType('paint').map(e => [e.name, e.startTime])); const lcp = performance.getEntriesByType('largest-contentful-paint').at(-1); return { domContentLoaded: Math.round(n.domContentLoadedEventEnd), load: Math.round(n.loadEventEnd), fcp: Math.round(p['first-contentful-paint'] ?? 0), transferKB: Math.round(performance.getEntriesByType('resource').reduce((s, r) => s + r.transferSize, 0) / 1024), scripts: performance.getEntriesByType('resource').filter(r => r.initiatorType === 'script' || r.name.endsWith('.js')).length }; })()`);
     console.log(`    ${JSON.stringify(timing)}`);
@@ -460,7 +532,7 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '转录渲染（超长）');
     await measure(page, 'open 260-turn session', async () => {
       await page.goto(`/c/${id}`);
-      await page.waitFor(`document.body.innerText.includes('第 260 轮')`, 30_000);
+      await page.waitFor(`document.querySelector('[data-transcript-scroll]')?.innerText.includes('第 260 轮：')`, 30_000);
     }, { ...opts, settle: 1500, fresh: true });
     await markTranscript(page);
     await withJumps(page, 'transcript slow scroll up', () => page.scroll('[data-perf-transcript]', -4000, 1200), opts);
@@ -501,15 +573,26 @@ const SCENARIOS = {
   async composer(page, opts) {
     const id = await sessionByTitle(page, '转录渲染（超长）');
     await page.goto(`/c/${id}`);
-    await page.waitFor(`document.body.innerText.includes('第 260 轮')`, 30_000);
+    await page.waitFor(`document.querySelector('[data-transcript-scroll]')?.innerText.includes('第 260 轮：')`, 30_000);
     await page.sleep(800);
     await page.click('textarea');
-    await measure(page, 'type 60 chars', () => page.type('性能检查'.repeat(5) + 'check the scroll performance of the list '.slice(0, 40), 25), opts);
+    await measure(page, 'type 60 chars', () => page.type(typingSample, 25), opts);
     await measure(page, 'type @ mention', () => page.type('@Fix', 60), opts);
     await page.key('Escape');
     await measure(page, 'type / slash', async () => { await page.evaluate(`(() => { const t = document.querySelector('textarea'); const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set; set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`); await page.type('/', 0); await page.sleep(200); await page.type('mod', 60); }, opts);
     await page.key('Escape');
-    await measure(page, 'paste 200 KB text', () => page.evaluate(`(() => { const t = document.querySelector('textarea'); t.focus(); const data = new DataTransfer(); data.setData('text/plain', 'log line 0123456789 abcdefghij\\n'.repeat(6500)); t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`), opts);
+    if (opts.check) {
+      // Event Timing needs trusted input. Dispatch a real paste command with the same payload.
+      await page.evaluate(`document.querySelector('textarea').focus(); navigator.clipboard.writeText('log line 0123456789 abcdefghij\\n'.repeat(6500))`, { userGesture: true });
+      await measure(page, 'paste 200 KB text', async () => {
+        const before = await page.evaluate("document.querySelector('textarea').value.length");
+        await page.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'v', code: 'KeyV', windowsVirtualKeyCode: 86, commands: ['Paste'] });
+        await page.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'v', code: 'KeyV' });
+        await page.waitFor(`document.querySelector('textarea').value.length > ${before}`);
+      }, opts);
+    } else {
+      await measure(page, 'paste 200 KB text', () => page.evaluate(`(() => { const t = document.querySelector('textarea'); t.focus(); const data = new DataTransfer(); data.setData('text/plain', 'log line 0123456789 abcdefghij\\n'.repeat(6500)); t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true })); })()`), opts);
+    }
   },
   async switching(page, opts) {
     await page.goto('/');
@@ -548,13 +631,20 @@ const SCENARIOS = {
     await page.goto('/');
     await page.sleep(2000);
     for (const [title, last] of [['转录渲染', '第 260 轮'], ['大 diff', '第 6 轮'], ['截图审阅', '第 40 轮'], ['转录渲染', '第 260 轮']]) {
-      await page.key('k', 'KeyK', 4);
-      await page.sleep(300);
+      const id = await sessionByTitle(page, title);
+      if (!id) throw new Error(`missing session: ${title}`);
+      const path = JSON.stringify('/c/' + id);
+      if (await page.evaluate(`location.pathname === ${path}`)) {
+        console.log(`    already on ${title}, skipping this navigation`);
+        continue;
+      }
+      await page.key('k', 'KeyK', await searchModifier(page));
+      await page.waitFor("document.activeElement?.getAttribute('aria-controls') === 'session-search-results'");
       await page.type(title, 0);
-      await page.sleep(300);
+      await page.waitFor(`document.querySelector('#session-search-results [role=option]')?.textContent.includes(${JSON.stringify(title)})`);
       await measure(page, `open「${title}」in app`, async () => {
         await page.key('Enter');
-        await page.waitFor(`document.querySelector('main')?.innerText.includes('${last}')`, 30_000);
+        await page.waitFor(`location.pathname === ${path} && [...document.querySelectorAll('main [data-row-key]')].some(row => row.textContent.includes('${last}：'))`, 30_000);
       }, { ...opts, settle: 1500 });
     }
   },
@@ -570,13 +660,29 @@ const SCENARIOS = {
   async palette(page, opts) {
     await page.goto('/');
     await page.sleep(1500);
-    await measure(page, 'open command palette', () => page.key('p', 'KeyP', 4 | 8), opts);
-    await measure(page, 'palette type query', () => page.type('Fix flaky', 40), opts);
-    await measure(page, 'palette arrow to the end', async () => { await page.key('Backspace'); for (let i = 0; i < 9; i++) await page.key('Backspace'); await page.key('ArrowUp'); await page.key('ArrowUp'); }, opts);
+    const mod = await searchModifier(page);
+    const verifyInput = async (list, value) => {
+      if (!opts.check) return;
+      await page.waitFor(`document.activeElement?.getAttribute('aria-controls') === ${JSON.stringify(list)} && document.activeElement.value === ${JSON.stringify(value)}`);
+    };
+    const query = 'Fix flaky';
+    await measure(page, 'open command palette', () => page.key('p', 'KeyP', mod | 8), opts);
+    await verifyInput('command-palette-list', '');
+    await measure(page, 'palette type query', () => page.type(query, 40), opts);
+    await verifyInput('command-palette-list', query);
+    await measure(page, 'palette arrow to the end', async () => {
+      // Backspace on an already empty command query switches to session search.
+      for (let i = 0; i < query.length; i++) await page.key('Backspace');
+      await page.key('ArrowUp');
+      await page.key('ArrowUp');
+    }, opts);
+    await verifyInput('command-palette-list', '');
     await page.key('Escape');
     await page.sleep(400);
-    await measure(page, 'open search (⌘K)', () => page.key('k', 'KeyK', 4), opts);
+    await measure(page, 'open search', () => page.key('k', 'KeyK', mod), opts);
+    await verifyInput('session-search-results', '');
     await measure(page, 'search type title', () => page.type('Fix', 60), opts);
+    await verifyInput('session-search-results', 'Fix');
     await page.key('Escape');
   },
   async settings(page, opts) {
@@ -602,9 +708,12 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '进行中');
     await page.goto(`/c/${id}`);
     await page.sleep(2000);
-    await measure(page, 'session receiving 16 turns', () => appendTurns(live, 16, 400), { ...opts, settle: 2500 });
+    await measure(page, 'session receiving 16 turns', () => streamForMeasurement(page, live, 16, opts.check), { ...opts, settle: 2500 });
   },
-  async streamingLong(page, opts) {
+  async streamingComposer(page, opts) {
+    return SCENARIOS.streamingLong(page, opts, true);
+  },
+  async streamingLong(page, opts, typing = false) {
     // A long session receiving turns: tops the 「进行中」 transcript up to --turns, then streams --stream more.
     const dir = resolve(flag('dir', '/tmp/riffet-web-perf'));
     const manifest = JSON.parse(readFileSync(join(dir, 'seed.json'), 'utf8'));
@@ -616,7 +725,25 @@ const SCENARIOS = {
     const id = await sessionByTitle(page, '进行中');
     await page.goto(`/c/${id}`);
     await page.sleep(6000);
-    await measure(page, `${have()} turns receiving ${streamed}`, () => appendTurns(live, streamed, 400), { ...opts, settle: 2500 });
+    if (typing) {
+      await page.click('main textarea');
+      await page.sleep(300);
+      await measure(page, `type at ${have()} turns`, async () => {
+        const input = "document.querySelector('main textarea')";
+        const before = await page.evaluate(`${input}.value.length`);
+        const rows = "Array.from(document.querySelectorAll('main [data-row-key]'), row => row.dataset.rowKey)";
+        const keys = await page.evaluate(rows);
+        await page.type(typingSample[0], 0);
+        const [, changed] = await Promise.all([
+          streamForMeasurement(page, live, streamed, true),
+          page.type(typingSample.slice(1), 25).then(() => page.evaluate(`
+            ${rows}.some(key => !${JSON.stringify(keys)}.includes(key)) && ${input}.value.length === ${before + typingSample.length}`)),
+        ]);
+        if (!keys.length || !changed) throw new Error('no visible stream update during typing or incomplete input');
+      }, opts);
+      return;
+    }
+    await measure(page, `${have()} turns receiving ${streamed}`, () => streamForMeasurement(page, live, streamed, opts.check), { ...opts, settle: 2500 });
   },
   async offline(page, opts) {
     const id = await sessionByTitle(page, '转录渲染（超长）');
@@ -758,27 +885,54 @@ function observeIdle(page, label, opts) {
 async function withJumps(page, label, action, opts) {
   await page.evaluate(`(() => {
     const el = document.querySelector('[data-perf-transcript]');
-    const top = el.getBoundingClientRect().top;
-    const track = window.__jumps = { last: null, pace: [], sizes: [], on: true };
-    const loop = () => {
-      if (!track.on) return;
+    const { top, bottom } = el.getBoundingClientRect();
+    // Compare the same visible row in px/ms so a missed frame alone is not a jump.
+    const motion = window.__jumps = [];
+    let last, time;
+    const loop = now => {
+      if (window.__jumps !== motion) return;
       const rows = new Map([...el.querySelectorAll('[data-row-key]')].map(r => [r.dataset.rowKey, r.getBoundingClientRect().top]));
-      const key = track.last && [...rows.keys()].find(k => track.last.has(k) && rows.get(k) > top + 80);
-      if (key) {
-        const moved = rows.get(key) - track.last.get(key);
-        const sorted = [...track.pace].sort((a, b) => a - b);
-        const pace = sorted[sorted.length >> 1];
-        if (track.pace.length >= 3 && Math.abs(moved - pace) > Math.max(32, Math.abs(pace))) track.sizes.push(Math.round(moved - pace));
-        track.pace.push(moved); if (track.pace.length > 5) track.pace.shift();
-      }
-      track.last = rows;
+      const visible = y => y > top && y < bottom;
+      const key = last && [...rows.keys()].find(k => visible(last.get(k)) && visible(rows.get(k)) && rows.get(k) > top + 80);
+      if (key && now > time) motion.push([rows.get(key) - last.get(key), now - time]);
+      time = now;
+      last = rows;
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
   })()`);
-  await measure(page, label, action, opts);
-  const sizes = await page.evaluate('(() => { window.__jumps.on = false; return window.__jumps.sizes; })()');
-  console.log(`    visible jumps of the reading row: ${sizes.length}${sizes.length ? ` (${sizes.slice(0, 12).join(', ')} px)` : ''}`);
+  let motion;
+  try { await measure(page, label, action, opts); }
+  finally { motion = await page.evaluate('(() => { const data = window.__jumps; delete window.__jumps; return data; })()'); }
+  const velocity = motion.map(([moved, dt]) => moved / dt);
+  const sizes = [];
+  let samples = 0;
+  for (let i = 3; i < motion.length; i++) {
+    const [moved, dt] = motion[i];
+    let speed = quantile(velocity.slice(Math.max(0, i - 5), i), 0.5);
+    // CDP pauses between repeats. When the median is still zero, compare the first
+    // moving frame to the next three, excluding the candidate itself. An isolated
+    // jump at rest still has a zero baseline.
+    if (!speed && moved && i + 3 < velocity.length) speed = quantile(velocity.slice(i + 1, i + 4), 0.5);
+    if (speed && moved) samples++;
+    const pace = speed * dt;
+    if (Math.abs(moved - pace) > Math.max(32, Math.abs(pace))) sizes.push(Math.round(moved - pace));
+  }
+  if (!samples) throw new Error('no comparable moving reading rows');
+  // Touch events may be coalesced across paints, especially in short flings.
+  const metric = page.mobile ? 'touch reading-row pace deviations' : 'visible jumps of the reading row';
+  console.log(`    ${metric}: ${sizes.length}${sizes.length ? ` (${sizes.slice(0, 12).join(', ')} px)` : ''}`);
+}
+
+async function streamForMeasurement(page, live, turns, check) {
+  if (!check) return appendTurns(live, turns, 400);
+  if (!Number.isSafeInteger(turns) || turns < 1) throw new Error('expected a positive number of streamed turns');
+  const rowKeys = await page.evaluate(`[...document.querySelectorAll('main [data-row-key]')].map(row => row.dataset.rowKey)`);
+  if (!rowKeys.length) throw new Error('transcript has no rendered rows before streaming');
+  await appendTurns(live, turns, 400);
+  const prompt = JSON.stringify(`第 ${turns} 轮：检查一下性能并给出修改。`);
+  await page.waitFor(`[...document.querySelectorAll('main [data-row-key]')].some(row =>
+    !${JSON.stringify(rowKeys)}.includes(row.dataset.rowKey) && row.textContent.includes(${prompt}))`);
 }
 
 async function markTranscript(page) {
@@ -839,16 +993,20 @@ if (command === 'build' || command === 'preview') {
   console.log(Object.keys(SCENARIOS).join('\n'));
 } else if (command === 'run') {
   const opts = { profile: !!flag('profile', false), alloc: !!flag('alloc', false), trace: !!flag('trace', false) };
+  const check = argv.includes('--check');
+  if (check && names.some(name => !CHECK_METRICS.has(name))) throw new Error(`--check supports only ${[...CHECK_METRICS.keys()].join(', ')}`);
   const page = await browser({ cdp: flag('cdp', 'http://127.0.0.1:9577'), url: flag('url', 'http://127.0.0.1:5273'), mobile: !!flag('mobile', false), cpu: flag('cpu', 1) });
   try {
-    await page.goto('/');
-    await page.sleep(1000);
     // Terminal activity needs an external producer. A run of the built-in scenarios has none.
-    const selected = names.length ? names : Object.keys(SCENARIOS).filter(name => name !== 'terminalActivity');
+    const selected = names.length ? names : check ? [...CHECK_METRICS.keys()] : Object.keys(SCENARIOS).filter(name => name !== 'terminalActivity');
+    if (selected[0] !== 'startup') {
+      await page.goto('/');
+      await page.sleep(1000);
+    }
     for (const name of selected) {
       try {
         if (!Object.hasOwn(SCENARIOS, name)) throw new Error('unknown scenario');
-        await SCENARIOS[name](page, opts);
+        await SCENARIOS[name](page, { ...opts, check: check ? CHECK_METRICS.get(name) : undefined });
       } catch (error) {
         console.error(`${name}: ${error.message}`);
         process.exitCode = 1;
@@ -858,6 +1016,6 @@ if (command === 'build' || command === 'preview') {
     page.close();
   }
 } else {
-  console.error('usage: web-perf.mjs seed <dir> | build <dir> | preview <dir> | stream <dir> | run [scenario ...] [--mobile] [--cpu N] [--profile] [--alloc] [--trace] | list');
+  console.error('usage: web-perf.mjs seed <dir> | build <dir> | preview <dir> | stream <dir> | run [scenario ...] [--mobile] [--cpu N] [--profile] [--alloc] [--trace] [--check] | list');
   process.exit(2);
 }

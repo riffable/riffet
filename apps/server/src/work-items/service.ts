@@ -6,13 +6,14 @@ import {
   type WorkItemStatus, type WorkItemSubmission, type WorkItemVerification, type WorkItemVersionRef, type WorkItemWatch, type WorkflowRun,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
-import type { ChangesPort } from '../changes/client.js';
+import { hasChangeEvidence, type ChangesPort } from '../changes/client.js';
 import { normalizeAppLocale, requestLocale, resolvePromptLanguage } from '../locale.js';
 import { taskPart, type BriefLanguage } from '../prompts/index.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import { AttentionLog } from './attention.js';
-import { collectEvidence, freezeEvidence, workItemVersionWorkspace } from './evidence.js';
+import { collectEvidence } from '../timeline/evidence.js';
+import { freezeEvidence, workItemVersionWorkspace } from './evidence.js';
 import { WorkItemStore } from './store.js';
 
 type LinkedWorkflow = Pick<WorkflowRun, 'id' | 'projectId' | 'workItemId' | 'sessionId' | 'status' | 'updatedAt'> & { name?: string; plan?: WorkflowRun['plan'] };
@@ -1050,7 +1051,7 @@ export class WorkItemService {
       throw new AppError('AGENT_NOT_ALLOWED', 'This version was revoked from this task verifier', 403);
     }
     const verification = latest.verification;
-    if (!verification.reviewedVersionIds?.includes(version.id)) this.write(() => {
+    if (hasChangeEvidence(result, false) && !verification.reviewedVersionIds?.includes(version.id)) this.write(() => {
       this.items.update({ ...latest, verification: {
         ...verification, reviewedVersionIds: [...verification.reviewedVersionIds ?? [], version.id],
       } });
@@ -1058,12 +1059,27 @@ export class WorkItemService {
     return { ...result };
   }
 
+  private missingVerificationEvidence(item: WorkItem): boolean {
+    const submission = item.submission!;
+    const versions = submission.versions ?? [];
+    if (!versions.length && !submission.evidence.files.length) return false;
+    // Sessions and legacy submissions without snapshot support have no version contract.
+    if (!submission.snapshotState && !versions.length) return false;
+    if (submission.snapshotState !== 'complete' || !versions.length) return true;
+    const read = new Set(item.verification?.reviewedVersionIds);
+    return versions.some(version => !read.has(version.id)) || this.verificationVersions(item).length !== versions.length;
+  }
+
   /** The check in [sessionId] ended. One already replaced by a newer check is dropped. */
   finishVerification(id: string, sessionId: string, result: Pick<WorkItemVerification, 'state' | 'verdict' | 'text'>): WorkItem | undefined {
     return this.write(() => {
       const current = this.items.get(id);
       if (!current?.verification || current.verification.sessionId !== sessionId || current.verification.state !== 'running') return undefined;
-      if (current.submission?.at !== current.verification.submittedAt || current.submission?.id !== current.verification.submissionId) return undefined;
+      if (!current.submission || current.submission.at !== current.verification.submittedAt || current.submission.id !== current.verification.submissionId) return undefined;
+      if (result.verdict === 'pass' && this.missingVerificationEvidence(current)) {
+        const language = this.resolveLanguage([current.title, current.description ?? ''], id);
+        result = { state: result.state, verdict: 'unclear', text: taskPart(language, 'unverified') };
+      }
       const stamp = now();
       const verification: WorkItemVerification = { ...current.verification, state: result.state, ...(result.verdict ? { verdict: result.verdict } : {}), ...(result.text ? { text: result.text.slice(0, WORK_ITEM_LIMITS.summary) } : {}), endedAt: stamp };
       this.record(id, { kind: 'verify', verification });

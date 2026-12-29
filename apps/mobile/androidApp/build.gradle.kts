@@ -86,6 +86,7 @@ val t2DexAssets = tasks.register<T2DexAssets>("generateT2DexAssets") {
 }
 
 android {
+    sourceSets["main"].assets.srcDir(rootProject.file("plugin-ui"))
     namespace = "riffet.android"
     compileSdk = libs.versions.androidCompileSdk.get().toInt()
 
@@ -166,6 +167,7 @@ dependencies {
     implementation(project(":plugins:reflex"))
     implementation(project(":plugins:notifications"))
     implementation(project(":plugins:screen-agent"))
+    implementation(project(":plugins:realtime-canvas"))
     externalExtensions.forEach { path ->
         if (includeExtensionsInRelease) implementation(project(path)) else debugImplementation(project(path))
     }

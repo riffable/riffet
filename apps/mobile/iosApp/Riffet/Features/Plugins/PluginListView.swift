@@ -3,34 +3,19 @@ import UIKit
 import WebKit
 import RiffetKit
 
-// 设置 › 插件 (docs/design/plugin-clients.md §5.2): one row per plugin with its state. A plugin with a `main` view
-// drawn as a page opens that page; the others open their plugin page. Installing, upgrading, switching on and off,
-// the market, logs and diagnostics stay on the web.
-
+// The shared directory chooses an action for this visit. Settings can also manage inactive plugins on the web.
 extension PluginDescriptor {
     var shownTitle: String { localizedText(title, fallback: name.isEmpty ? id : name) }
     var shownDescription: String? {
         let text = localizedText(description_, fallback: "")
         return text.isEmpty ? nil : text
     }
-    /// Responsive full-screen web code view (`main` location, `web` client, `layout == "responsive"`, valid `webEntry`).
-    var mainWebView: ViewDeclaration? {
-        guard webEntry != nil, compatibility?.web?.ok != false else { return nil }
-        return declared?.views?.first {
-            $0.renderer == nil && $0.layout == "responsive" && $0.locations.contains("main") && $0.clients.contains("web")
-        }
-    }
-    /// The full page a phone can open: a `main` view the host draws as a plugin page.
-    var mainPageView: ViewDeclaration? {
-        declared?.views?.first { $0.locations.contains("main") && $0.renderer?.kind == "page" }
-    }
-    /// Where the full page starts; nil is the plugin page's own root.
-    var mainPageRoot: String? { mainPageView?.renderer?.root }
     var agentIDs: [String] { declared?.agentBackends?.map(\.id) ?? [] }
 }
 
 struct PluginListView: View {
     let workbench: Workbench
+    var settings = false
     @State private var query = ""
     @Environment(\.palette) private var palette
     private var plugins: PluginState { workbench.plugins }
@@ -87,15 +72,29 @@ struct PluginListView: View {
     }
 
     @ViewBuilder private func row(_ plugin: PluginDescriptor) -> some View {
-        NavigationLink {
-            if let webView = plugin.mainWebView, plugin.enabled {
-                PluginWebScreen(workbench: workbench, plugin: plugin, view: webView)
-            } else if let view = plugin.mainPageView, plugin.enabled {
-                PluginPageScreen(workbench: workbench, plugin: plugin, root: plugin.mainPageRoot, mainView: view)
+        let entry = plugins.server?.phoneEntry(plugin: plugin, allowManagement: settings, mail: false, web: true)
+        let label = PluginRowLabel(plugin: plugin)
+        Group {
+            if let entry, entry.kind == .external, let raw = entry.url, let url = URL(string: raw) {
+                Link(destination: url) {
+                    HStack {
+                        label
+                        Image(systemName: "arrow.up.right").riffetFont(.caption).foregroundStyle(palette.fg3)
+                    }
+                }
+                .accessibilityHint(String(localized: "在网页中打开", bundle: .riffet))
+            } else if let entry, entry.kind == .avatars {
+                NavigationLink { OwnerProfileView(workbench: workbench, avatarPluginID: plugin.id) } label: { label }
+            } else if let entry, entry.kind == .web, let view = entry.view {
+                NavigationLink { PluginWebScreen(workbench: workbench, plugin: plugin, view: view) } label: { label }
+            } else if let entry, entry.kind == .page, let view = entry.view {
+                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: view.renderer?.root, mainView: view) } label: { label }
+            } else if entry?.kind == .settings {
+                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin) } label: { label }
             } else {
-                PluginPageScreen(workbench: workbench, plugin: plugin)
+                label
             }
-        } label: { PluginRowLabel(plugin: plugin) }
+        }
         .accessibilityIdentifier("plugin.\(plugin.id)")
     }
 }
@@ -111,7 +110,10 @@ struct PluginRowLabel: View {
             SettingsGlyphTile { PluginGlyph(plugin: plugin, name: plugin.shownTitle, size: 18) }.opacity(plugin.enabled ? 1 : 0.5)
             VStack(alignment: .leading, spacing: 2) {
                 Text(plugin.shownTitle).riffetFont(.body).foregroundStyle(plugin.enabled ? palette.fg : palette.fg3).lineLimit(1)
-                if let description = plugin.shownDescription {
+                if plugin.webMenuOnly {
+                    Text(String(localized: "命令需在电脑上使用", bundle: .riffet))
+                        .riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(2)
+                } else if let description = plugin.shownDescription {
                     Text(description).riffetFont(.caption).foregroundStyle(palette.fg3).lineLimit(1)
                 }
             }

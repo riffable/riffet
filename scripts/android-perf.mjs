@@ -27,6 +27,7 @@
 // RIFFET_PACKAGE overrides the package (default io.github.riffable.android.benchmark).
 import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { seed } from './perf-seed.mjs';
 
 const app = process.env.RIFFET_PACKAGE ?? 'io.github.riffable.android.benchmark';
@@ -53,13 +54,17 @@ function measureLaunch(resume) {
   if (!/^[a-zA-Z0-9_.]+$/.test(app)) throw new Error('Invalid package');
   const pid = resume ? adb('shell', 'pidof', app).trim() : null;
   if (resume && !/^[1-9]\d*$/.test(pid)) throw new Error(`Open the target page in ${app} before measuring resume`);
+  const activity = `${app}/riffet.android.RiffetActivity`;
   const launch = resume
     ? 'input keyevent KEYCODE_HOME && sleep 3 && am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER'
-    : `am force-stop ${app} && sleep 0.6 && am start -W`;
+    : `am force-stop ${app} && sleep 0.6 && log -t RiffetPerf`;
   const expected = resume ? 'HOT' : 'COLD';
   const samples = [];
+  const fullyDrawnMs = [];
   for (let i = 0; i < runs; i++) {
-    const output = adb('shell', `${launch} -n ${app}/riffet.android.RiffetActivity && sleep 3`);
+    const marker = resume ? null : randomUUID();
+    const start = marker ? `${launch} ${marker} && am start -W` : launch;
+    const output = adb('shell', `${start} -n ${activity} && sleep 3`);
     const ms = Number(output.match(/^TotalTime:\s*(\d+)\s*$/m)?.[1]);
     const state = output.match(/^LaunchState:\s*(\w+)\s*$/m)?.[1];
     if (!/^Status:\s*ok\s*$/m.test(output) || state !== expected || !Number.isSafeInteger(ms) || ms <= 0) {
@@ -67,12 +72,20 @@ function measureLaunch(resume) {
     }
     if (resume && adb('shell', 'pidof', app).trim() !== pid) throw new Error(`Run ${i + 1} changed the app process`);
     samples.push(ms);
+    if (marker) {
+      const lines = adb('logcat', '-d', '-s', 'RiffetPerf:I', 'ActivityTaskManager:I').split('\n');
+      const markerIndex = lines.findIndex(line => line.endsWith(marker));
+      const prefix = `Fully drawn ${activity}: +`;
+      const drawn = markerIndex < 0 ? undefined : lines.slice(markerIndex + 1).find(line => line.includes(prefix));
+      const duration = /^(?=\d)(?:(\d+)s)?(?:(\d+)ms)?$/.exec(drawn?.split(prefix)[1]?.trim() ?? '');
+      fullyDrawnMs.push(duration ? Number(duration[1] ?? 0) * 1000 + Number(duration[2] ?? 0) : null);
+    }
   }
   const sorted = [...samples].sort((a, b) => a - b);
   const median = (sorted[Math.floor((runs - 1) / 2)] + sorted[Math.floor(runs / 2)]) / 2;
   const p95 = sorted[Math.ceil(runs * 0.95) - 1];
   const max = sorted.at(-1);
-  if (rest.includes('--json')) console.log(JSON.stringify({ package: app, [resume ? 'hotResumeMs' : 'coldStartMs']: samples, median, p95, max }));
+  if (rest.includes('--json')) console.log(JSON.stringify({ package: app, [resume ? 'hotResumeMs' : 'coldStartMs']: samples, median, p95, max, ...(resume ? {} : { fullyDrawnMs }) }));
   else console.log(`${resume ? 'Hot resume' : 'Cold start'} TotalTime (ms): ${samples.join(' ')} · median ${median} · p95 ${p95} · max ${max}`);
 }
 

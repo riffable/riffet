@@ -9,7 +9,7 @@ import { registerTerminalRoutes } from '../routes/terminals.js';
 import type { RouteDeps } from '../routes/deps.js';
 import { MuxCellGrid, MuxHost, buildMuxSurfaceFrame, type MuxSurfaceFramePayload } from './mux-host.js';
 import { MuxSurfaceBaselineCache, partitionMuxRows } from './mux-surface.js';
-import { TerminalService } from './service.js';
+import { MAX_UNACKED_CHARS, TerminalService } from './service.js';
 import { splitCompleteUtf8, utf8ToUtf16Length } from './stream.js';
 import { createMuxFixture, hasMuxBinary } from '../../../../tests/helpers/mux-sota-harness.js';
 
@@ -273,6 +273,71 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
       expect(fullSeed.toString('utf8')).toContain('HIST-001');
       expect(fullSeed.byteLength).toBeGreaterThan(smallSeed.byteLength * 2);
       unsubFull();
+    } finally {
+      await cleanup();
+    }
+  }, 15_000);
+
+  it('keeps the acknowledged paced viewer continuous while another joins and falls behind', async () => {
+    const script = `
+      process.stdin.setRawMode(true);
+      process.stdin.on("data", b => {
+        if (b.toString() === "p") process.stdout.write("PREFIX");
+        if (b.toString() === "a") process.stdout.write("x".repeat(${MAX_UNACKED_CHARS}));
+        if (b.toString() === "b") process.stdout.write(Buffer.from([33, 0xe4]));
+        if (b.toString() === "c") process.stdout.write(Buffer.from([0xb8, 0xad, 46]));
+      });
+      process.stdout.write("READY");
+    `;
+    const { service, terminal, cleanup } = await createMuxFixture(script, 80, 8);
+    try {
+      const { id } = terminal;
+      const { epoch } = await service.claim(id, 'tester');
+      await vi.waitFor(async () => {
+        expect((await service.surfaceFrame(id, { fresh: true }))?.grid.plainText()).toContain('READY');
+      }, { timeout: 5_000 });
+      const subscribe = (ack: boolean) => {
+        const snapshots: Buffer[] = [];
+        const output: Buffer[] = [];
+        let bytes = 0;
+        const sub = service.subscribe(id, () => {}, {
+          protocol: 5, streamMode: 'sync_paced', paceMs: 250, maxScrollbackRows: 0,
+          sendBinarySnapshot: (_seq, _cols, _rows, _stream, data) => {
+            snapshots.push(Buffer.from(data));
+            if (ack) sub.ack(utf8ToUtf16Length(data));
+          },
+          sendBinaryOutput: (_seq, _stream, data) => {
+            bytes += data.byteLength;
+            output.push(Buffer.from(data));
+            if (ack) sub.ack(utf8ToUtf16Length(data));
+          },
+        });
+        return { snapshots, output, bytes: () => bytes, sub };
+      };
+      const fast = subscribe(true);
+      await vi.waitFor(() => expect(fast.snapshots.length).toBe(1));
+      // Subscribe while the prefix is already in the VT but may be waiting for the paced flush.
+      await service.input(id, 'tester', epoch, 'p');
+      await vi.waitFor(async () => {
+        expect((await service.surfaceFrame(id, { fresh: true }))?.grid.plainText()).toContain('PREFIX');
+      });
+      const slow = subscribe(false);
+      await vi.waitFor(() => expect(slow.snapshots.length).toBe(1));
+      expect(Buffer.concat(fast.output).toString()).toBe('PREFIX');
+      expect(slow.snapshots[0]!.toString()).toContain('PREFIX');
+      await service.input(id, 'tester', epoch, 'a');
+      await vi.waitFor(() => expect(slow.bytes()).toBe(MAX_UNACKED_CHARS), { timeout: 5_000 });
+      await service.input(id, 'tester', epoch, 'b');
+      await vi.waitFor(() => expect(slow.snapshots.length).toBe(2));
+      expect(fast.snapshots.length).toBe(1);
+      await service.input(id, 'tester', epoch, 'c');
+      const expected = Buffer.from('PREFIX' + 'x'.repeat(MAX_UNACKED_CHARS) + '!中.');
+      await vi.waitFor(() => expect(fast.bytes()).toBe(expected.length));
+      expect(Buffer.concat(fast.output).equals(expected)).toBe(true);
+      expect(slow.snapshots[1]!.toString()).not.toContain('\uFFFD');
+      expect(Buffer.concat(slow.output).subarray(MAX_UNACKED_CHARS).toString()).toBe('中.');
+      fast.sub();
+      slow.sub();
     } finally {
       await cleanup();
     }

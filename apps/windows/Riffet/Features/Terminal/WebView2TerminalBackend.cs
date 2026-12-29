@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Resources;
 using System.Text.Json;
+using System.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.Web.WebView2.Core;
@@ -16,7 +17,8 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
     private const int PendingLimit = 4 * 1024 * 1024;
     private const int SnapshotLimit = 32 * 1024 * 1024;
 
-    private static readonly Lazy<string> Page = new(BuildPage);
+    private const string PageUrl = "https://riffet-terminal.invalid/index.html";
+    private static readonly Lazy<byte[]> Page = new(() => Encoding.UTF8.GetBytes(BuildPage()));
     private readonly WebView2 _view = new();
     private readonly Queue<byte[]> _pending = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -29,6 +31,7 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
     public event Action<byte[]>? InputBytes;
     public event Action<(int Cols, int Rows)>? Resized;
     internal event Action<string>? Failed;
+    internal event Action<int>? StepRequested;
 
     public Task InitializeAsync() => _initialization ??= InitializeCoreAsync();
 
@@ -45,12 +48,7 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
         core.Settings.AreDefaultContextMenusEnabled = false;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.AreDefaultScriptDialogsEnabled = false;
-        var initialNavigation = true;
-        core.NavigationStarting += (_, args) =>
-        {
-            args.Cancel = !initialNavigation || args.Uri != "about:blank";
-            initialNavigation = false;
-        };
+        core.NavigationStarting += (_, args) => args.Cancel = args.Uri != PageUrl;
         core.NavigationCompleted += (_, args) =>
         {
             if (!args.IsSuccess) Fail("终端页面加载失败。");
@@ -63,10 +61,15 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
             CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, args) =>
-            args.Response = core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+        {
+            args.Response = args.Request.Uri == PageUrl && args.ResourceContext == CoreWebView2WebResourceContext.Document
+                ? core.Environment.CreateWebResourceResponse(new MemoryStream(html, writable: false).AsRandomAccessStream(),
+                    200, "OK", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store")
+                : core.Environment.CreateWebResourceResponse(null, 403, "Forbidden", "");
+        };
         core.WebMessageReceived += Receive;
         ThemeManager.Current.Changed += ApplyTheme;
-        core.NavigateToString(html);
+        core.Navigate(PageUrl);
         await _ready.Task;
         if (!_disposed) ApplyTheme();
     }
@@ -137,7 +140,7 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
 
     private void Receive(CoreWebView2 sender, CoreWebView2WebMessageReceivedEventArgs args)
     {
-        if (_disposed || args.Source != "about:blank") return;
+        if (_disposed || args.Source != PageUrl) return;
         var message = args.TryGetWebMessageAsString();
         switch (message)
         {
@@ -148,6 +151,12 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
             case "wrote":
                 _awaitingWrite = false;
                 Drain();
+                return;
+            case "nextTab":
+                StepRequested?.Invoke(1);
+                return;
+            case "previousTab":
+                StepRequested?.Invoke(-1);
                 return;
             case "failed":
                 Fail("无法初始化终端。");
@@ -229,6 +238,18 @@ public sealed class WebView2TerminalBackend : ITerminalSurfaceBackend
                 const fitAddon = new FitAddon.FitAddon();
                 terminal.loadAddon(fitAddon);
                 terminal.open(element);
+                // A candidate-confirmation Enter belongs to Windows IME. xterm still owns
+                // compositionend, ordinary paste, escape sequences and shell shortcuts.
+                let composing = false;
+                element.addEventListener('compositionstart', () => composing = true, true);
+                element.addEventListener('compositionend', () => composing = false, true);
+                terminal.attachCustomKeyEventHandler(e => {
+                    if (e.key === 'Enter' && (e.isComposing || composing || e.keyCode === 229)) return false;
+                    if (e.key !== 'Tab' || !e.ctrlKey || e.altKey || e.isComposing || composing) return true;
+                    e.preventDefault();
+                    if (e.type === 'keydown') send(e.shiftKey ? 'previousTab' : 'nextTab');
+                    return false;
+                });
                 const encode = bytes => {
                     let binary = '';
                     for (const byte of bytes) binary += String.fromCharCode(byte);

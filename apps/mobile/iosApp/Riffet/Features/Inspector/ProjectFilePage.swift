@@ -404,6 +404,8 @@ struct ProjectImagePreview: UIViewRepresentable {
     let image: UIImage
     var background: UIColor? = nil
     var onSingleTap: (() -> Void)? = nil
+    /// The conversation viewer is keyed by source and replaces only the resolution.
+    var preservesZoomOnUpgrade = false
     func makeUIView(context: Context) -> Canvas {
         let view = Canvas()
         view.backgroundColor = background ?? .systemBackground
@@ -414,7 +416,7 @@ struct ProjectImagePreview: UIViewRepresentable {
     func updateUIView(_ view: Canvas, context: Context) {
         view.backgroundColor = background ?? .systemBackground
         view.onSingleTap = onSingleTap
-        view.show(image)
+        view.show(image, preserveZoom: preservesZoomOnUpgrade)
     }
     final class Canvas: UIScrollView, UIScrollViewDelegate {
         private let picture = UIImageView()
@@ -433,9 +435,11 @@ struct ProjectImagePreview: UIViewRepresentable {
             addGestureRecognizer(singleTap)
         }
         required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-        func show(_ image: UIImage) {
+        func show(_ image: UIImage, preserveZoom: Bool = false) {
             guard picture.image !== image else { return }
-            setZoomScale(1, animated: false); picture.image = image; setNeedsLayout()
+            if !preserveZoom { setZoomScale(1, animated: false) }
+            picture.image = image
+            setNeedsLayout()
         }
         override func layoutSubviews() {
             super.layoutSubviews()

@@ -42,7 +42,7 @@ internal val LocalDialogConfirm = compositionLocalOf { false }
  * and [confirmLabel] is that action's verb, in the danger colour when it destroys something.
  */
 @Composable
-internal fun ConfirmDialog(
+fun ConfirmDialog(
     title: String,
     confirmLabel: String,
     onConfirm: () -> Unit,

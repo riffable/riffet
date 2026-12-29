@@ -30,6 +30,12 @@
  */
 @custom-variant can-hover (@media (hover: hover));
 @custom-variant no-hover (@media (hover: none));
+/* Phone WebViews can report hover with a coarse primary pointer. Size targets independently of hover effects. */
+@custom-variant touch-target {
+  @media (hover: none), (pointer: coarse) {
+    @slot;
+  }
+}
 
 :root,
 [data-theme="riffet"]:not(.dark) {
@@ -2272,12 +2278,7 @@ html:root {
   }
 }
 
-/*
- * A finger-sized target wherever the pointer is a finger, the same test the `no-hover:` variant
- * applies to the hand-built controls, so a Button and the control beside it never disagree. Width
- * says nothing about the pointer: a narrow desktop window keeps its mouse-sized controls.
- */
-@media (hover: none) {
+@variant touch-target {
   .ui-button {
     min-height: 44px;
     min-width: 44px;

@@ -51,6 +51,7 @@ export * from './run-standing.js';
 export * from './terminal.js';
 export * from './budgets.js';
 export type * from './servers.js';
+export { LINK_BROWSER_PAGES } from './servers.js';
 export type * from './security.js';
 export * from './secrets.js';
 export type * from './native.js';

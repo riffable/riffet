@@ -2,7 +2,7 @@
 
 > 中文版：[SERVER-LINKS.zh-CN.md](./SERVER-LINKS.zh-CN.md)
 
-Date: 2026-11-19. Status: L1 (linking and forwarding, including local loopback peer web forwarding `link-web-v1`), L2 (Web merged lists), and L4 native clients (Android, iOS, and macOS declare `server-links-v1`) are implemented; L3 (browser and Mac app authorization, proxied push notifications) is not yet implemented.
+Updated 2026-12-29. Web, Mac, iPhone, and Android support linked servers. Each peer controls automatic web sign-in. An entry server can deliver iPhone alerts for sessions on a peer.
 
 Once two Riffet servers (for example, a Mac and a devbox) are linked, opening either server's Web workbench shows sessions from both without switching servers, and lets you start new sessions on either machine. The Mac app, iPhone, and Android see all of them when connected to either server.
 
@@ -76,7 +76,7 @@ Classify every feature first by who owns it, across four categories. Detailed ru
 | Side chats | A | Follow their parent session |
 | `@session` references | A | v1 references sessions on the same server only; cross-server requires fetching snapshots from peers later |
 | Search, ⌘K, assistant `history_search` | A | Entry sends the query concurrently to each server; each searches its own index and visibility scope and returns results tagged with `serverId` for merging. Servers that time out or are offline are noted in the results. Entry caches no copy of peer content |
-| Pending counts and alerts | A, D | Counts are merged. In v1 each server pushes only its own sessions to directly paired devices; entry proxying and deduplication land in L3 (§11) |
+| Pending counts and alerts | A, D | Clients merge counts. The entry can relay iPhone alerts. The session host coordinates deduplication (§11). |
 | Web browser tab unread count | A | Title counts only finished unread sessions visible in **Unread only** within the sidebar's selected scope, defaulting to local sessions plus peer sessions started from this server. See [Session tabs](SESSION_TABS.md#浏览器标签标题) |
 | Plugins, extensions, model sources, agents, CLI logins | B | Settings show local only; when a new session selects a peer, agents, models, skills, and tools load from that peer |
 | Updates, diagnostics, `riffet doctor` | B | **Settings › Server links** displays the peer's version, online state, and whether an update is available; actions run in the peer's Web UI |
@@ -240,7 +240,7 @@ interface LinkTransport {
 ### Storage
 
 - `<stateDir>/link-key.pem`, `link-cert.pem`: Long-lived local private key and self-signed certificate, mode `0600`. When managed by the Mac app, these can live in Keychain.
-- `<stateDir>/links.json`, mode `0600`: `{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort? }[]` (defined in `apps/server/src/links/store.ts`). Alongside it sit `<stateDir>/link-self.json` (mode `0600`, local custom name) and `<stateDir>/link-audit.json` (mode `0600`, per-peer action log).
+- `<stateDir>/links.json`, mode `0600`: `{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort?, webLoginGrant? }[]` (defined in `apps/server/src/links/store.ts`). Alongside it sit `<stateDir>/link-self.json` (mode `0600`, local custom name) and `<stateDir>/link-audit.json` (mode `0600`, per-peer action log).
 - Key rotation: Send a rotation message signed by the old key over the existing link so the peer updates the pinned fingerprint without re-pairing.
 
 ## 7. Pairing
@@ -269,12 +269,12 @@ riffet-link:v1:<base64url({url, serverId, name, fingerprint, inviteId, key, expi
 | Browser authorization | In the Mac's local Web UI, click **Connect server** and enter the devbox URL → redirects to the devbox Web UI (already signed in) to confirm requester and direction → redirects back to Mac to finish | Browser connection to devbox | L3 |
 | Mac app | When devbox is already saved in the Mac app's **Settings › Connections**, open **Link with this Mac** on that row; the app fetches an invite with its existing devbox device token and hands it to the local server | App connection to devbox | L3 |
 
-Browser authorization details:
+Browser and Mac authorization
 
-- The Mac server generates `state` and its own fingerprint, redirecting the browser to `<devbox>/link/authorize?name=…&fingerprint=…&state=…&return=…`.
-- `return` allows loopback URLs only, preventing crafted links from exfiltrating invites elsewhere; when the Mac's Web UI is not on loopback, fall back to a link string.
-- Both the authorization page and the Mac page show a 6-digit verification code derived from both fingerprints so the user confirms they match before approving, blocking social-engineered link approvals.
-- When initiated from the devbox Web UI, which cannot reach the Mac directly, it produces a link to `http://127.0.0.1:4337/link#invite=<string>`. Since the browser runs on the Mac, opening it lands in the Mac's local Web UI, with the invite in the URL fragment (`#`) so it stays out of request logs and `Referer` headers.
+- Open **Settings › Server links › Connect to server** on loopback. For five minutes the local server binds a one-use `state` to the browser session, both origins, and the inbound direction. Parameters travel in URL fragments.
+- Sign in to the peer over a secure connection, open the local comparison page, then enter its six digits on the authorization page. Remote authorization requires HTTPS. Use different hostnames to keep cookies separate. Returns are restricted to loopback. The invitation is pinned to the requester’s certificate. The requester checks the original session, destination, and verified fingerprint again.
+- Alternatively, open a generated invitation at `http://127.0.0.1:4337/link#invite=…`. Confirm the local direction before joining.
+- **Link with this Mac** uses the paired device credential. By default only the Mac may operate the peer. For saved HTTP addresses, a device proof authenticates the TLS fingerprint before the app obtains an invitation over TLS. Failed verification stops the flow.
 
 SSH notes:
 
@@ -313,7 +313,7 @@ On shared multi-user devboxes, enable only "Devbox allows Mac".
 
 The leg between the browser and the entry server still lacks TLS ([SECURITY.md](SECURITY.md) Known gap 1), which links do not cover. Continue using Tailscale, an SSH tunnel, or an HTTPS reverse proxy for that leg; planned client encryption and inbound scoping are documented in [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md).
 
-**Open web UI** in **Settings › Server links**: when the browser is on the entry server host, it opens a forwarded loopback port on the entry server (`http://<alias>.localhost:<port>`) over the encrypted tunnel, where the peer still requires sign-in; when the browser is remote, the peer is on an older version, or the peer disallows outbound operation, it falls back to the peer's direct URL, which is plaintext ([TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §3).
+**Open web UI** prefers a dedicated loopback origin over the encrypted tunnel. Only that relay can redeem a peer sign-in code (§10). If the browser is remote or the relay is unavailable, the direct address uses its own sign-in and transport policy.
 
 ## 9. When servers cannot reach each other
 
@@ -351,14 +351,26 @@ An authorized entry can continue an existing member conversation just like an or
 - **Session header, session info, and tabs**: When viewing a peer session, the header (before the project name), Session info, and tabs (including hover preview cards and the full tab list) indicate the host server and offline status so identically named projects across machines are hard to confuse.
 - **New session page and search**: When linked servers exist, a server pill sits to the left of the folder pill, sorted `Local → Online & usable → Offline / incompatible / unauthorized`, with secondary text showing note or short alias and platform, and unavailable entries disabled with their reason. The folder menu lists projects only for the selected server. Switching servers lands on that server's most recent project and switches the agent list, providers, read-only defaults, model catalog, and `/` commands to the target server (model menu header shows `From <server name>`, and peer choices are remembered locally per server without overwriting local defaults); if no project exists there yet, it prompts to open that server's folder browser. Search (`⌘K`) adds a server filter when linked servers exist.
 - **Offline**: Sessions on offline servers remain listed, marked offline, and cannot accept new messages or start new sessions.
-- **Settings › Server links**: Starts with this server's name (sent during handshake; clear to fall back to hostname), followed by one card per linked server, and **Add server** at the bottom. Each card header shows the server name on the left and **Open web UI** plus an overflow menu (edit name/alias/note, activity log, disconnect) on the right. Inside the card are three rows: status (online state, short `alias`, platform, version, note, address, with the verification code on the right); **This server operates \<name\>** (read-only, controlled by the peer, with a link to enable it on the peer when off); and **\<name\> operates this server** (the local inbound toggle). **Add server** has three rows: **Link over SSH** (generates command), **Create link string** (when reachable directly), and **Paste link string**, warning when an address resolves to loopback.
-- **Managing peers**: Settings manage only the local server; existing settings sections remain unchanged with no server switcher added. To change a peer's plugins, model sources, or agents, or to update or restart it, open the peer's own Web UI rather than duplicating remote settings locally. Local loopback forwarding (`LinkWebPorts`, `apps/server/src/links/web-ports.ts`, protocol feature `link-web-v1`) is implemented: when the browser runs on the entry host and the peer supports `link-web-v1` with `outbound` allowed, **Open \<name\>'s web UI** opens a dedicated forwarded loopback port on the entry server in a new tab (`http://<alias>.localhost:<port>`, separate origin, tunneled over TLS), where the peer still enforces login, `Host`/`Origin`, and CSRF checks; otherwise it falls back to the peer's direct URL (or displays the address if unreachable). One-time passwordless login tokens over links are deferred because they would hand an entire peer web session to the link identity (§12 status). Peer link management, pairing, and tokens cannot be invoked over a link and require signing in directly on that server.
+- **Settings › Server links** shows status, a verification code, and both directions for each server. Once a peer may operate this server, it can separately be granted automatic web sign-in. Link through the browser, SSH, or a link string.
+- Edit a peer’s settings in its own web app. If both servers support `link-web-login-v1` and the peer has granted access, a local signed-in browser requests a code via `POST /api/links/:serverId/web-login`. The peer issues the code over the tunnel. Its web app reads it from `#handoff` and keeps any existing sign-in.
+
+### Automatic web sign-in
+
+The grant is a class B setting. The issuer stores it by peer server ID and verifies the code and browser cookie. The grant API rejects forwarded requests. The entry cannot enable access on the peer. The setting adds no work objects, search results, or assistant tools.
+
+Mac uses the Keychain for one-click linking (class S). Automatic sign-in permissions are managed on the web (class M).
+
+This permission defaults to off per link. Grant it only to trusted machines, since the peer can change settings. Each code lasts 60 seconds and works once over the issuing link’s browser relay. Up to eight codes per peer are held in memory. Older peers and links without permission retain normal sign-in.
+
+The issuer stores the grant in `links.json` and scopes cookie signatures to that grant. Turning off automatic sign-in or inbound access, or unlinking, invalidates outstanding codes and delegated sessions. A new grant gets a fresh value. Independent sign-ins retain their own lifetime.
+
+Delegated browsers access only the issuer. Managing links, pairing devices, revealing saved secrets, revoking sessions, and forwarding to another server require a separate sign-in. The security log records grants, revocations, and successful sign-ins.
 
 ## 11. Clients
 
 - **Web**: Routes requests by object ID rather than rewriting every call site. `lib/server-routing.ts` tracks which peer owns each session, project, and terminal (populated monotonically from each server's lists), and the request layer (`request`, `withClientFeatures`, and `terminalSocketUrl` in `lib/api.ts`) rewrites requests carrying an object ID in their path or `sessionId`/`projectId` query params to `/api/servers/<id>/…`. Object-free requests (creating sessions or projects, server lists, folder browsing) target a server explicitly with `apiFor(serverId)`. ID-keyed stores stay unchanged because UUIDs remain unique after merging. Lists are merged in `app/state/serverLists.ts` (§5). Plugin views already execute inside opaque-origin iframes, so peer view bundles render directly with host-bridge calls routed to the object's host server.
 - **Mac app, iPhone, Android**: Each `RiffetApi` instance binds a `baseUrl` and routes requests through a few centralized helpers, so creating one instance per peer prefixed with `/api/servers/<id>` avoids per-endpoint rewrites. `SessionStore`, `ListsFeed`, and caches store entries keyed by `serverId`. Per [Mac client scope](guide/mac-scope.md): merged sidebar and server selection on new sessions are W-class and follow Web features; link management is server config (M-class), exposed via a link to Web; menu bar **Disconnect all links** and one-click linking in §7 use the menu bar and Keychain device token (S-class).
-- **Push notifications**: In v1 each server continues pushing only its own sessions to directly paired devices, so the entry server neither proxies nor duplicates alerts. In L3 the entry server proxies peer session notifications by feeding merged lists, tagging payloads with host server ID so notification actions forward properly, and deduplicating by `(host serverId, sessionId, kind)`.
+- An APNs-enabled entry subscribes to authorized peers’ local session alerts (`link-push-v1`). The session host prioritizes direct delivery and deduplicates by event and destination digest. The entry notifies compatible iPhones and routes actions back using `targetServer`. See [Devices](DEVICES.md).
 
 ## 12. Phases
 
@@ -367,15 +379,15 @@ An authorized entry can continue an existing member conversation just like an or
 | L0 probes | On Node 24: TLS over WebSocket, HTTP/2 over TLS, WebSocket over extended CONNECT; latency and throughput of terminals and sync streams over the tunnel; `ssh` stdio transport; `LaunchAgent` access to `ssh-agent` |
 | L1 links | Keys and `links.json`; invite/join endpoints; `direct` and `ssh` transports; bidirectional tunnel; `/api/servers` and forwarding; `link:*` identity, inbound toggle, and denied routes; route policy table with coverage check; activity log; `riffet link` CLI; **Settings › Server links** |
 | L2 merging | Contract `serverId` and category A object inventory; `Session.origin` `link` source; per-server revisions and merged lists stream; server list in `bootstrap`; Web request layer, stores, and `check:servers`; server selector on new session page; sidebar server labels; offline handling; merged search and ⌘K (visibility implies searchability); extension-point scoping registry and object-scoped extensions following objects |
-| L3 unified entry | Browser authorization and Mac app one-click linking; deciding on one-time web login codes over links; entry-proxied push notifications and deduplication |
+| L3 unified entry | Browser authorization, linking saved Mac connections, optional peer web sign-in, and deduplicated iPhone alerts |
 | L4 other clients | Mac app, iPhone, and Android use merged lists and declare `server-links-v1` |
 | A1 assistant: query and dispatch | `workbench.servers` and per-turn server list; cross-server query tools; creating/starting tasks on peers; `dispatchedBy`; server badges on plan cards; excluding peer assistant sessions. Requires L2 |
 | A2 assistant: follow-up | Peer pushing task events over links; cross-server follow-up, `task_continue`, and `task_rework`; delegations subscribing to peer tasks. Requires A1 |
 | A3 on demand | Creating projects on peers (ask user first); syncing `USER.md`; cross-server device access |
 
-**Current status**: L2 is implemented with the following differences from the table above: lists merge on the client (§5) rather than on the entry server; wire objects omit `serverId`, so there is no contract category-A object inventory and clients track ownership by which server returned each object ([Multi-server guide](guide/multi-server.md) §3.3). Extension-point scopes are registered, while routing object-scoped extensions to peer bundles is not yet wired—plugin views on peer sessions still load from the entry server. Under L4, Android (`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`, `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`), iOS (`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`), and macOS (`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`) declare `server-links-v1` and support multi-server lists and selection. L3 (browser authorization, Mac app one-click linking, proxied push alerts, deduplication) is not yet implemented.
+**Current status**: L2 is implemented with the following differences from the table above: lists merge on the client (§5) rather than on the entry server; wire objects omit `serverId`, so there is no contract category-A object inventory and clients track ownership by which server returned each object ([Multi-server guide](guide/multi-server.md) §3.3). Extension-point scopes are registered, while routing object-scoped extensions to peer bundles is not yet wired—plugin views on peer sessions still load from the entry server. Under L4, Android (`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`, `apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`), iOS (`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`), and macOS (`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`) declare `server-links-v1` and support multi-server lists and selection.
 
-L0 and L1 are implemented, along with local loopback peer web forwarding (`LinkWebPorts`, `apps/server/src/links/web-ports.ts`, `link-web-v1`, `http://<alias>.localhost:<port>`): browsers on the entry host open the peer Web UI over the encrypted tunnel when supported and outbound is allowed (still requiring sign-in on the peer), falling back to the direct URL otherwise. Passwordless one-time login codes over links remain unimplemented because granting a full peer web session—including link and device management—to a link identity conflicts with §8 ("links cannot weaken a peer's control over itself"); this is deferred to L3 alongside browser authorization. Core tests live in `apps/server/src/links/links.test.ts`.
+See `apps/server/src/links/links.test.ts` for link and authorization checks. Older peers keep the existing invitation, login, and direct push flows.
 
 One known limitation: if the dialer disconnects while the peer is offline, the peer receives no notice and keeps showing the link as offline until disconnected manually there; when the peer is the dialer, it learns of the removal on its next dial attempt.
 
@@ -385,7 +397,6 @@ Each phase adds module documentation and verification per [AI-friendly engineeri
 
 **Open questions**
 
-- L3 push deduplication: when a phone is paired with both the host server and the entry server, which one sends alerts. Leaning toward the entry server skipping devices also paired directly with the host server, which requires identifying the same physical device across both servers.
 - Version incompatibility behavior: whether to block only starting new sessions or also opening existing ones. Updates themselves run in the peer's Web UI ([UPDATE.md](UPDATE.md)).
 - Stats: leaning toward merged stats with a server filter, or local-only. Low priority.
 

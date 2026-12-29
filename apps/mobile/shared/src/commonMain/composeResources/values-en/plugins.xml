@@ -27,4 +27,11 @@
     <string name="plugin_group_bots">Bots</string>
     <string name="plugin_group_appearance">Appearance</string>
     <string name="plugin_group_background">Background</string>
+    <string name="plugin_open_web">Open in browser</string>
+    <string name="plugin_page_empty">No content available</string>
+    <string name="plugin_secret_clear_title">Clear “%1$s”?</string>
+    <string name="plugin_mail_server">Check the mail client installation and authorization on the server.</string>
+    <string name="plugin_menu_desktop">Use commands on desktop</string>
+    <string name="plugin_guide">Plugin guide</string>
+    <string name="plugin_check_again">Check again</string>
 </resources>

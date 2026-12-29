@@ -148,6 +148,8 @@ internal fun Workbench(
     // Navigation waits for a Compose frame; the host's write scope only carries Dispatchers.Main.
     val navigationScope = rememberCoroutineScope()
     // The drawer's 用量 for this server, starting from the last read kept on this device.
+    val openUsageDetails = riffet.ui.pickers.LocalOpenUsageDetails.current
+    val plugins = riffet.ui.agents.rememberPluginServer()?.plugins
     val drawerFigures = remember(api) { api?.let { DrawerFigures(it, createAppPreferences()) } }
     val prepared by store.listPresentation.collectAsStateWhileStarted()
     val list = prepared.list
@@ -527,10 +529,12 @@ internal fun Workbench(
         SideEffect { tabSwipe.enabled = !layout.tablet && !layout.small && !overTabs }
         // Hoisted so the tabs under a phone's session stack (and lower session frames under a pushed call) follow the slide.
         val sessionStack = navigation.sessionStack
+        // A sibling replacement keeps the same depth. Only the first visit over the tabs enters.
+        val rootVisit = if (covering) remember(navigation) { navigation.visit } else null
         val sessionPages = sessionStack.mapIndexed { index, open ->
             key(open.id) {
                 rememberPageBackState(
-                    animateEntrance = (index > 0 || navigation.visit != initialVisit) && !layout.tablet && !layout.small && layout.tabletop == null,
+                    animateEntrance = (index > 0 || navigation.visit == rootVisit && rootVisit != initialVisit) && !layout.tablet && !layout.small && layout.tabletop == null,
                 )
             }
         }
@@ -582,10 +586,17 @@ internal fun Workbench(
                         navigation.statsOpen = false
                         navigation.downloadsOpen = true
                     },
-                    onStats = {
+                    onUsage = { details ->
                         navigation.drawerOpen = false
                         navigation.downloadsOpen = false
-                        navigation.statsOpen = true
+                        val directory = plugins?.state?.value
+                        if (details != null && openUsageDetails != null &&
+                            (directory?.loaded != true || directory.plugins.any { it.id == details.pluginId && it.enabled })
+                        ) {
+                            openUsageDetails(details) { drawerFigures?.invalidate(details) }
+                        } else {
+                            navigation.statsOpen = true
+                        }
                     },
                     onTerminalSessions = {
                         navigation.drawerOpen = false

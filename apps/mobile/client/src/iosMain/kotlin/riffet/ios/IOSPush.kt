@@ -1,15 +1,20 @@
 package riffet.ios
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.launch
 import riffet.contracts.DevicePushRegistration
 import riffet.contracts.DevicePushRoute
 import riffet.contracts.NativeInteraction
 import riffet.contracts.NativeInteractionResponse
 import riffet.contracts.NativeInteractionResultStatus
+import riffet.contracts.Session
 import riffet.i18n.L10n
 import riffet.shared.NativeMessageInput
 import riffet.shared.RiffetApi
 import riffet.shared.RiffetConnection
+import riffet.shared.RiffetHealth
 import riffet.shared.health
 import riffet.shared.nativeCurrentInteraction
 import riffet.shared.nativeInteraction
@@ -39,9 +44,21 @@ class IOSPush(private val host: IOSHost) {
     suspend fun report(origin: String, appVersion: String, installationId: String, push: DevicePushRegistration?, clearPush: Boolean): PushReport? =
         withServer(origin) { api ->
             val device = host.appearance.report(api, appVersion, installationId, push, clearPush)
-            val health = try { api.health() } catch (cancellation: CancellationException) { throw cancellation } catch (_: Throwable) { null }
+            val health = pushHealth { api }
             PushReport(device.push, health?.serverId, health?.instanceId)
         }
+
+    /** Look up a notification's sender through saved pairings without switching the open server. */
+    @Throws(Exception::class)
+    suspend fun findOrigin(serverId: String, allowInstanceId: Boolean): String? = withConnection { connection ->
+        val paired = connection.pairedServers()
+        channelFlow {
+            for (server in paired) launch {
+                val health = pushHealth { connection.pairedApi(server.origin) } ?: return@launch
+                if (health.serverId == serverId || allowInstanceId && health.instanceId == serverId) send(server.origin)
+            }
+        }.firstOrNull()
+    }
 
     /**
      * A notification button's answer, as the push's `answers` spell it: [action] with [selectedIds],
@@ -49,17 +66,18 @@ class IOSPush(private val host: IOSHost) {
      * it; false when the dialog is no longer the one the notification showed or the result is unknown.
      */
     @Throws(Exception::class)
-    suspend fun respond(origin: String, sessionId: String, interactionId: String, revision: String, action: String, selectedIds: List<String>?, text: String?): Boolean {
-        val store = openStore(origin)
-        val current = if (store != null) store.currentInteraction(sessionId) else withServer(origin) { it.nativeCurrentInteraction(sessionId) }
+    suspend fun respond(origin: String, targetServer: String?, sessionId: String, interactionId: String, revision: String, action: String, selectedIds: List<String>?, text: String?): Boolean {
+        val store = if (targetServer == null) openStore(origin) else null
+        val current = if (store != null) store.currentInteraction(sessionId)
+            else withServer(origin) { it.forServer(targetServer).nativeCurrentInteraction(sessionId) }
         if (current == null || current.id != interactionId || current.revision != revision) return false
         val request = pushResponse(current, action, selectedIds, text) ?: return false
         val result = if (store != null && request.otherText == null) {
             store.respondFor(sessionId, request.interactionId, request.revision, request.action, request.selectedIds)
         } else {
-            withServer(origin) { it.nativeInteraction(sessionId, request) } ?: return false
+            withServer(origin) { it.forServer(targetServer).nativeInteraction(sessionId, request) } ?: return false
         }
-        if (store != null) host.poke()
+        if (openStore(origin) != null) host.poke()
         return result.status != NativeInteractionResultStatus.UNCERTAIN
     }
 
@@ -68,15 +86,16 @@ class IOSPush(private val host: IOSHost) {
      * sends it, against the [configRevision] the push carried.
      */
     @Throws(Exception::class)
-    suspend fun reply(origin: String, sessionId: String, text: String, configRevision: Long?) {
+    suspend fun reply(origin: String, targetServer: String?, sessionId: String, text: String, configRevision: Long?) {
         val prompt = text.trim()
         if (prompt.isEmpty()) return
-        openStore(origin)?.let { store ->
+        (if (targetServer == null) openStore(origin) else null)?.let { store ->
             store.replyFor(sessionId, prompt)
             host.poke()
             return
         }
-        withServer(origin) { api ->
+        withServer(origin) { entry ->
+            val api = entry.forServer(targetServer)
             val revision = configRevision
                 ?: api.session(sessionId)?.configRevision
                 ?: error(L10n.uiText("composer.error.sessionMissing"))
@@ -84,11 +103,25 @@ class IOSPush(private val host: IOSHost) {
         } ?: error(L10n.uiText("connection.pairingRemoved"))
     }
 
-    private suspend fun <T> withServer(origin: String, block: suspend (RiffetApi) -> T): T? {
+    /** Resolve a cold notification to its peer before navigation can consult the merged session list. */
+    @Throws(Exception::class)
+    suspend fun linkedSession(origin: String, targetServer: String, sessionId: String): Session? {
+        val api = host.api?.takeIf { serverOrigin(it.baseUrl) == origin } ?: return null
+        val session = api.forServer(targetServer).session(sessionId) ?: return null
+        if (host.api !== api) return null
+        api.locator.locateOne(session.id, targetServer)
+        return session
+    }
+
+    private suspend fun pushHealth(api: suspend () -> RiffetApi?): RiffetHealth? =
+        try { api()?.health() } catch (cancellation: CancellationException) { throw cancellation } catch (_: Exception) { null }
+
+    private suspend fun <T> withServer(origin: String, block: suspend (RiffetApi) -> T): T? =
+        withConnection { connection -> connection.pairedApi(origin)?.let { block(it) } }
+
+    private suspend fun <T> withConnection(block: suspend (RiffetConnection) -> T): T {
         val connection = RiffetConnection(host.tokens, config = host.clientConfig)
-        return try {
-            connection.pairedApi(origin)?.let { block(it) }
-        } finally { connection.close() }
+        return try { block(connection) } finally { connection.close() }
     }
 
     /** The open store when it is [origin]'s, so the conversation on screen sees its own answer at once. */

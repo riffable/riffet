@@ -5,16 +5,18 @@ import {
   type WorkflowRun, type WorkflowStep,
 } from '../../../../packages/contracts/src/index.js';
 import { changedSymbols, type OutlineText } from '../changes/symbols.js';
-import type { ChangesDiff, ChangesPort, ChangesRevision } from '../changes/client.js';
+import { hasChangeEvidence, type ChangesDiff, type ChangesPort, type ChangesRevision } from '../changes/client.js';
 import { AppError } from '../errors.js';
 import { isPublicSession } from '../session-audience.js';
 import type { Store } from '../store.js';
 import type { DurableExecution } from '../store/durable-execution.js';
+import { lifecycleOf } from '../store/run-lifecycle.js';
 import { fingerprint } from '../store/shared.js';
+import { collectEvidence } from '../timeline/evidence.js';
 import { current, dependencies } from './plan.js';
 import { pendingDeliveryRef, workflowDeliveryRefs, type WorkflowDeliveryRef, type WorkflowStore } from './store.js';
 
-interface ReadOptions { baseVersionId?: string; path?: string; offset?: number; limit?: number }
+interface ReadOptions { includeCommands?: boolean; baseVersionId?: string; path?: string; offset?: number; limit?: number }
 type ReadResult<T> = T extends { path: string } ? WorkflowDeliveryDiff : WorkflowDeliveryList;
 type DeliveryTool = 'changes_list' | 'changes_diff' | 'changes_compare' | 'changes_history' | 'changes_conflicts';
 type DeliveryGrant = NonNullable<WorkflowAttempt['inputDeliveries']>[number];
@@ -298,6 +300,15 @@ export class WorkflowDeliveries {
       if (previous.worktree.id !== (baseWorkspaceId ?? worktree.id)
           || !this.versions(previous.attempt).some(item => item.versionId === options.baseVersionId)) throw notFound();
     }
+    // Manual saves can contain later edits. Only the automatic snapshot belongs to this turn.
+    const { runId: producer, sessionId, createdAt } = active.attempt;
+    if (options.includeCommands && !options.offset && 'files' in result && delivery.automatic && producer && sessionId) {
+      const native = this.store.findRunByCommand(sessionId, active.attempt.commandId);
+      const life = native?.id === producer ? lifecycleOf(native) : undefined;
+      const inputId = life?.role === 'message' && life.ingress.kind === 'delivered' ? life.ingress.receipt.nativeMessageId : undefined;
+      const { commands } = collectEvidence(this.store.journal, [{ id: sessionId, projectId: worktree.id, runId: producer, inputId }], createdAt);
+      if (commands.length) result.commands = commands;
+    }
     return result;
   }
 
@@ -343,7 +354,7 @@ export class WorkflowDeliveries {
       this.originSession(source.sessionId, source.workspaceId);
       return source;
     };
-    const verify = (sources: DeliveryGrant[], record = true) => {
+    const verify = (sources: DeliveryGrant[], record: boolean) => {
       signal?.throwIfAborted();
       const latest = this.execution.get(run.id);
       checkParticipant(latest);
@@ -381,7 +392,7 @@ export class WorkflowDeliveries {
     if (name === 'changes_conflicts') {
       const sources = [get(args.leftId), get(args.rightId)] as const;
       const conflict = await this.conflicts(...sources, toolPath(args.path, true)!);
-      verify([...sources], conflict.status !== 'unknown');
+      verify([...sources], false);
       return conflict;
     }
     const source = get(args.versionId);
@@ -394,7 +405,7 @@ export class WorkflowDeliveries {
     const result = path
       ? await this.read(source.workspaceId, source.delivery, { ...compare, path }, base?.workspaceId)
       : await this.read(source.workspaceId, source.delivery, { ...compare, ...pageOf(args) }, base?.workspaceId);
-    verify(base ? [source, base] : [source]);
+    verify(base ? [source, base] : [source], hasChangeEvidence(result, !base && source.delivery.files === 0));
     return result;
   }
 

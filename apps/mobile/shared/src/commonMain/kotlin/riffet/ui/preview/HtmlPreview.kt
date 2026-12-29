@@ -22,6 +22,10 @@ internal expect val htmlPreviewSupported: Boolean
 @Composable
 internal expect fun PlatformSitePreview(url: String?, modifier: Modifier, onPage: (url: String, status: Int) -> Unit, onError: (String) -> Unit)
 
+private val audioExtensions = setOf("mp3", "m4a", "aac", "ogg", "oga", "opus", "wav", "flac")
+
+internal fun isVideoPreview(path: String): Boolean = path.substringAfterLast('.').lowercase() !in audioExtensions
+
 /** Generated pages and file players use view-local WebView responses. */
 internal sealed class PreviewDocument(val interactive: Boolean) {
     class Inline(val html: String, interactive: Boolean) : PreviewDocument(interactive)

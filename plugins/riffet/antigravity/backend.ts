@@ -283,9 +283,9 @@ export class AntigravityBackend implements AgentBackend {
     if (phase === 'attention' || interaction || requiredAction) {
       return 'attention';
     }
-    if (phase === 'busy' || phase === 'starting' || runtime.cancelling || configPending || runtime.applying) {
-      return 'turn_running';
-    }
+    if (phase === 'busy' || runtime.cancelling || runtime.applying) return 'turn_running';
+    if (runtime.surfaceHold) return runtime.surfaceHold;
+    if (phase === 'starting' || configPending) return 'turn_running';
     return phase === 'idle' && connection?.state === 'connected' ? null : undefined;
   }
 
@@ -298,11 +298,13 @@ export class AntigravityBackend implements AgentBackend {
       return session.terminalId ? { cause: 'next_launch', needsTerminal: false } : undefined;
     }
     const { phase, interaction, requiredAction, activity } = runtime.status;
-    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (interaction || requiredAction?.reason === 'setup') {
       return { cause: 'interaction', needsTerminal: requiredAction?.target === 'terminal' };
     }
-    if (runtime.terminalBlocked || requiredAction?.reason === 'terminal') return { cause: 'surface_unknown', needsTerminal: true };
+    if (runtime.surfaceHold || requiredAction?.reason === 'terminal') {
+      return { cause: 'surface_unknown', needsTerminal: runtime.surfaceHold === 'attention' || requiredAction?.reason === 'terminal' };
+    }
+    if (phase === 'starting') return { cause: 'starting', needsTerminal: false };
     if (phase === 'busy' || runtime.cancelling) return { cause: 'foreground_busy', needsTerminal: false };
     if (activity?.background) return { cause: 'live_background_work', needsTerminal: false };
     return { cause: 'applying', needsTerminal: false };

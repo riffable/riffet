@@ -68,6 +68,20 @@ function readImageFile(value: string): Buffer | undefined {
 
 type Store = (bytes: Buffer, type: string) => string | undefined;
 
+/** Capture runs inside a journal transaction. Only inspect fixed-size headers here. */
+function snapshotDimensions(image: Record<string, unknown>, data: Buffer, type: string) {
+  if (typeof image.width === 'number' && image.width > 0 && typeof image.height === 'number' && image.height > 0) return {};
+  let width: number, height: number;
+  if (type === 'image/png' && data.length >= 24 && data.readUInt32BE(8) === 13 && data.toString('ascii', 12, 16) === 'IHDR') {
+    width = data.readUInt32BE(16);
+    height = data.readUInt32BE(20);
+  } else if (type === 'image/gif' && data.length >= 10) {
+    width = data.readUInt16LE(6);
+    height = data.readUInt16LE(8);
+  } else return {};
+  return width > 0 && height > 0 && width <= 0x7fffffff && height <= 0x7fffffff ? { width, height } : {};
+}
+
 /** One image item with its bytes kept as a session blob, or as it was (minus oversized inline data) when that fails. */
 function captured(image: Record<string, unknown>, known: () => readonly Record<string, unknown>[], store: Store): Record<string, unknown> {
   const { data, omitted: _omitted, ...rest } = image;
@@ -76,12 +90,20 @@ function captured(image: Record<string, unknown>, known: () => readonly Record<s
   // A re-read of a row already captured keeps its snapshot: the file may be gone by now, and reading it again is waste.
   if (!inline && path) {
     const prior = known().find(item => item.path === path && text(item.snapshot));
-    if (prior) return { ...rest, snapshot: prior.snapshot, ...(text(prior.mimeType) ? { mimeType: prior.mimeType } : {}), ...(typeof prior.bytes === 'number' ? { bytes: prior.bytes } : {}) };
+    if (prior) return {
+      ...rest, snapshot: prior.snapshot,
+      ...(text(prior.mimeType) ? { mimeType: prior.mimeType } : {}),
+      ...(typeof prior.bytes === 'number' ? { bytes: prior.bytes } : {}),
+      ...(typeof prior.width === 'number' && typeof prior.height === 'number' ? { width: prior.width, height: prior.height } : {}),
+    };
   }
   const bytes = inline ? Buffer.from(inline, 'base64') : path ? readImageFile(path) : undefined;
   const type = bytes && servedImageType(bytes);
-  const hash = bytes && canServeSessionImage(type, bytes.length) ? store(bytes, type!) : undefined;
-  if (hash) return { ...rest, snapshot: TOOL_IMAGE_BLOB + hash, mimeType: type, bytes: bytes!.length };
+  if (bytes && canServeSessionImage(type, bytes.length)) {
+    const hash = store(bytes, type);
+    // Keep key order identical to the prior-snapshot path. The journal compares serialized events.
+    if (hash) return { ...rest, snapshot: TOOL_IMAGE_BLOB + hash, mimeType: type, bytes: bytes.length, ...snapshotDimensions(image, bytes, type) };
+  }
   // Not kept: a small inline picture still travels as it is; a large one is left out but keeps what it knows of itself.
   if (inline && inline.length <= INLINE_IMAGE_LIMIT) return image;
   if (inline) return { ...rest, ...(path ? {} : { omitted: true }), ...(bytes?.length ? { bytes: bytes.length } : {}) };

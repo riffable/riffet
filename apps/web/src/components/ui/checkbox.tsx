@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 export function Checkbox({ className, ...props }: React.ComponentProps<typeof CheckboxPrimitive.Root>) {
   return (
     <CheckboxPrimitive.Root
-      className={cn('group/checkbox inline-flex size-4 shrink-0 items-center justify-center outline-none disabled:opacity-50 no-hover:size-11', className)}
+      className={cn('group/checkbox inline-flex size-4 shrink-0 items-center justify-center outline-none disabled:opacity-50 touch-target:size-11', className)}
       {...props}
     >
       <span className="flex size-4 items-center justify-center rounded-xs border border-line-strong bg-elevated text-primary-fg transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)] group-hover/checkbox:border-fg-4 group-focus-visible/checkbox:ring-2 group-focus-visible/checkbox:ring-focus group-data-[state=checked]/checkbox:border-primary group-data-[state=checked]/checkbox:bg-primary group-data-[state=indeterminate]/checkbox:border-primary group-data-[state=indeterminate]/checkbox:bg-primary">

@@ -9,23 +9,24 @@ verify:
 
 ## 职责
 
-Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、统计和宿主适配。会话同步归 `mobile.sync`，时间线投影归 `mobile.timeline.core`。
+原生端共用网络、配对、缓存与宿主适配。会话同步归 `mobile.sync`，时间线归 `mobile.timeline.core`。
 
 ## 入口
 
-- 新增服务端接口方法 → `src/commonMain/kotlin/riffet/shared/RiffetApi.kt` 同目录下按领域分文件的 `RiffetApi*.kt`，路径登记在 `src/commonMain/kotlin/riffet/shared/ServerRoutes.kt#ServerRoutes`。
-- 新增连接或重连行为 → `src/commonMain/kotlin/riffet/shared/RiffetConnection.kt#RiffetConnection`。
-- 新增 SSE 同步帧 → `src/commonMain/kotlin/riffet/shared/SyncStream.kt#decodeSyncFrame`。
-- 新增本地缓存 → `src/commonMain/kotlin/riffet/cache/ListCache.kt#ListCache` 或 `src/commonMain/kotlin/riffet/cache/TimelineCache.kt#TimelineCache` 的同类写法，大小受 `:contracts` 的预算约束。
-- 新增平台差异 → `src/commonMain/kotlin/riffet/shared/Platform.kt` 声明接口，各源集（`androidMain`、`appleMain`、`iosMain`、`macosMain`、`jvmMain`）提供实现。
-- 新增面向原生 UI 的展示模型 → `src/commonMain/kotlin/riffet/ui/` 下对应子目录。
+- 接口按领域放在 `src/commonMain/kotlin/riffet/shared/RiffetApi.kt` 同目录的 `RiffetApi*.kt`，路径登记在 `src/commonMain/kotlin/riffet/shared/ServerRoutes.kt#ServerRoutes`。
+- 连接与重连 → `src/commonMain/kotlin/riffet/shared/RiffetConnection.kt#RiffetConnection`。
+- SSE 同步帧 → `src/commonMain/kotlin/riffet/shared/SyncStream.kt#decodeSyncFrame`。
+- 本地缓存参照 `src/commonMain/kotlin/riffet/cache/ListCache.kt#ListCache` 或 `src/commonMain/kotlin/riffet/cache/TimelineCache.kt#TimelineCache`。
+- 平台接口在 `src/commonMain/kotlin/riffet/shared/Platform.kt` 声明，各源集（`androidMain`、`appleMain`、`iosMain`、`macosMain`、`jvmMain`）实现。
+- 原生展示模型 → `src/commonMain/kotlin/riffet/ui/` 对应子目录。
 
 ## 不变量
 
+- iOS 通知操作按 `server` 找配对入口，再按 `targetServer` 找会话所在服务器（`src/iosMain/kotlin/riffet/ios/IOSPush.kt`）。
 - 传输信任由 `src/commonMain/kotlin/riffet/shared/TransportPins.kt#TransportPins` 统一判定。设备令牌只发给签发它的源，入口拒绝设备后停止订阅与轮询。HTTP 与会话 SSE 的 401 依据实际请求路径标记是否经过链接，转发状态码无法判定哪端拒绝了请求。
 - 请求失败的文案经 `src/commonMain/kotlin/riffet/i18n/ErrorText.kt`，不把服务端原文或异常类名直接给用户。
 - 明确拒绝的待发消息保留服务端错误码和参数，已存在的失败记录负责显示该次错误。恢复权限取 `RunStanding`，错误目录只提供可用的导航建议。
-- 缓存按服务器、项目与会话隔离，每份缓存有容量上限与释放时机，上限来自 `:contracts` 的预算常量。
+- 缓存按服务器、项目与会话隔离，明确释放时机，容量上限取自 `:contracts`。
 - 保持 UI 无关，Compose 与 SwiftUI 只读状态。
 - `SessionListPresentation` 在后台流预计算默认会话列表分组、时间带、摘要与排序后的团队成员行状态，界面组合期只读结果。
 - `tempoBackgroundDispatcher` 在 Android 上以独立 `THREAD_PRIORITY_BACKGROUND` 线程池隔离 `TempoWork` 后台切片；从 `TempoWork` 调用的读取须走线程安全快照（如 `SessionLists.peerSnapshot`），不在共享调度器线程上修改优先级。
@@ -33,19 +34,23 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 
 ## 外部行为
 
-- 多文件撤销沿用预览服务器。只确认一次，缺回执查历史。
+- Windows 按服务器和会话发送，拒收保留草稿。设备授权按配对隔离。
+- 插件入口用 phoneEntry，普通字段带版本保存。Agent 原始 SVG 和插件包图标共用限额，按服务器和各自的 ID 缓存。
+- 听写收到首帧录音才连接。取消时还原原文，失败时保留最后一次预览。识别插件在 `ready` 后停用可以手动重试，重发录音只用最终结果替换草稿。
+- 多文件撤销在预览端核对整组，只确认一次，缺回执查历史。
 - Ktor、握手和 Mac 共用 httpFailure。仅无错误码的网关故障提示连接失败。
 - 设备调用和取消按流顺序登记。读屏保留空遮罩的存在，不传其标题或包名。断线取消屏幕批次、操作预授权、启动应用、帧监测和条件手势。旧服务端重发已中断的普通操作时，返回结果未知。
 - 窗口完整性变更发全量。仅标记输出字段裁切。Android 差量含换行位置。
-- 成员编辑以打开时的快照为准，只提交改动的字段。切换模型时需要清除的旧配置用 JSON `null` 表示。
+- 成员编辑只提交相对打开时快照的改动。切换模型用 JSON `null` 清除旧配置。
 - 压缩命令取自当前提供商的 `compactCommand`。同名技能优先，能力未加载时不按默认策略自动打开终端。
 - 退出前用 `AppLog.flush()` 写日志。仅导出时用 `AppLog.export()` 合并。
 
-- 普通前台唤醒只提前结束当前 SSE 退避。正在连接的请求沿用原队列，换网时才替换旧网络上的连接。发布连接状态后再通知可达性，避免恢复回调重复重拨。
-- Android 时间线随可见订阅执行分组和 Markdown 准备。恢复时同一窗口沿用上一帧，重新打开同一会话按 epoch 隔离。Apple 宿主保持持续投影，供原生界面同步读取。
+- 普通前台唤醒只提前结束当前 SSE 退避。正在连接的请求沿用原队列。Android 换网或 iOS 从断网恢复时，主会话和已打开的子 Agent 都重拨。发布连接状态后再通知可达性，避免恢复回调重复重拨。
+- Android 时间线随可见订阅准备，恢复沿用上一帧，重开按 epoch 隔离。Apple 持续投影。
+- 普通工具连续追加时复用前面的分组，展开才排差异行。
 
 - 模型选择器只缓存基础额度和模型状态。摘要和详情路径随用量读取，停用或切服后不恢复。带单位的补充余额单列，摘要不重复显示。
-- 终端正文与提交回车一起准入。单次输入按服务端的 UTF-16 长度上限检查，待发队列另按 UTF-8 字节和条数计费。
+- 终端正文与回车一起准入，返回结果。单次限 UTF-16 长度，队列限 UTF-8 字节与条数。
 - 成员 ID 可跨服重复，按 SessionListState 解析成员和话题。终端、尝试组和任务按 ID 记录归属。Mac 批量已读只提交筛选内的会话。
 
 - `src/commonMain/kotlin/riffet/ui/timeline/ToolPresentation.kt#groupAdjacentToolRunEntries` 与 Web 同步，执行中的相邻同目标调用也参与合并。回合结束后仍缺结果的调用单独显示。
@@ -54,14 +59,14 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 群聊用户消息的 `senderName` 在实时解码和离线重放中都传给气泡元信息。
 - Android 启动预读只使用已校验的活动配对。ListCache 在原有缓存锁内交接读取任务，在锁外等待。新写入、清理或取消都要释放尚未使用的结果。调用方在配对锁内只能派发预读，不能等待列表。
 - 通知与离屏预取可能同时读取一份转录。两者都经 TimelineCache.readForPrefetch 记录读取时的版本，写入时在原锁内核对。只更新游标也属于新版本，读取时没有副本则还要排除期间发生的清理。
-- 时间线日志与元数据的 logId 或长度不匹配时放弃续传游标。离线搜索按正文版本核对索引，iOS 在截取结果前限定会话范围。排查断线重发时同时核对命令 ID、入口和目标服务器，写入待发送记录失败时停止提交。
+- 日志与元数据的 logId 或长度不符就弃用游标。离线搜索核对正文版本，iOS 先限定会话再截取。断线重发核对命令 ID、入口与目标服务器。待发记录写入失败就停止提交。
 
 - HTTP 与 SSE 契约跟随 `packages/contracts`。Apple 端嵌入 `RiffetKit.framework`，Android 走 Gradle。
 
 ## 排障
 
 - `parseCallJsonPrefix` 和 `safeErrorDiagnostic` 逐字符扫描引号和转义，避免长文本正则递归。
-- 插件查询用 `queryPluginJson` 避免跨语言字典转换。市场与已装分类都用 `placement`。
+- 查询用 `queryPluginJson`，分类用 `placement`。
 - `RiffetConnection.pair(payload)` 用独立客户端核对二维码的 `fp`，多地址复用 `firstProven`。只向选中的地址兑换一次，凭据写入成功后才更新共享的 `TransportPins`。
 
 - `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。
@@ -71,5 +76,5 @@ Android、iOS 和 macOS 共用的网络、配对、信任、缓存、文案、�
 - 扫码后连不上 Mac 时，查 `[pair]` 的候选与选中地址。`RiffetConnection.probe` 必须直连，旧 `ServerRoutes` 可能替不可达地址应答，新凭据不带旧线路。
 - 换网后 `reach` 报 `no address answered` 但 `[reach] discovered` 有 Mac，查 `DiscoveredServer.hosts` 是否保留全部地址。mDNS 也通告 VPN、代理等虚拟网卡，首个地址可能不可达。
 - 服务端升级后客户端同步被拒：`src/commonMain/kotlin/riffet/shared/SyncStream.kt#SyncServerTooOldException` 与 `SyncRejectedException` 区分过旧与被拒绝。
-- 协议字段新增后旧客户端崩溃：先跑 `pnpm gen:contracts:check`，字段必须可缺省。
+- 新协议字段可缺省，跑 `pnpm gen:contracts:check`。
 - 互联时 REST 超时，检查同一入口上的 SSE 连接数。Apple 和 Android 的 TransportPins 将每主机并发上限调至 64，避免列表、设备和会话占满默认连接。

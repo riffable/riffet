@@ -9,6 +9,7 @@ import { PLUGIN_MARKET_BUDGET, PLUGIN_QUERY_BUDGET, PLUGIN_QUERY_ROUTE, type App
 import { packPlugin, tarball } from '../../../../scripts/pack-plugin.js';
 import { readDirectory } from './archive.js';
 import { createApp } from '../app.js';
+import * as marketHttp from './market-http.js';
 
 // Phase F acceptance (docs/design/plugin-system.md): the sample packages in examples/plugins/, installed and
 // run through the HTTP API of a real app, the way a user or the CLI would.
@@ -374,7 +375,7 @@ describe('the public plugin index', () => {
     const id = 'example.graphite-theme';
     const updates = '/api/integrations/updates';
     const market = '/api/integrations/market';
-    const request = vi.spyOn(globalThis, 'fetch');
+    const request = vi.spyOn(marketHttp, 'fetchMarket');
     expect((await call('GET', updates)).json()).toEqual({ updates: [] });
     expect(request).not.toHaveBeenCalled();
     expect((await call('POST', '/api/integrations/install', { market: { id }, grant: [] })).statusCode).toBe(200);
@@ -423,7 +424,7 @@ describe('the public plugin index', () => {
     expect((await call('POST', '/api/integrations/install', { market: { id }, grant: [] })).statusCode).toBe(200);
     let answer!: (response: Response) => void;
     const delayed = new Promise<Response>(resolve => { answer = resolve; });
-    const request = vi.spyOn(globalThis, 'fetch').mockReturnValue(delayed);
+    const request = vi.spyOn(marketHttp, 'fetchMarket').mockReturnValue(delayed);
     const checking = Promise.resolve(call('GET', '/api/integrations/updates'));
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     const refreshing = Promise.resolve(call('GET', '/api/integrations/market?refresh=1'));
@@ -445,7 +446,7 @@ describe('the public plugin index', () => {
     let version = '1.0.0';
     let releaseSecond!: () => void;
     let calls = 0;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+    vi.spyOn(marketHttp, 'fetchMarket').mockImplementation(async (input) => {
       expect(String(input)).toBe(url);
       calls += 1;
       if (calls === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
@@ -480,8 +481,11 @@ describe('the public plugin index', () => {
     await index(packed, packed.archive, 'http://download.example/graphite.tgz');
     const { call, row } = await boot();
     const requested: string[] = [];
-    const real = globalThis.fetch;
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => { requested.push(String(input)); return real(input, init); });
+    const realFetchMarket = marketHttp.fetchMarket;
+    vi.spyOn(marketHttp, 'fetchMarket').mockImplementation((input, signal) => {
+      requested.push(String(input));
+      return realFetchMarket(input, signal);
+    });
     const refused = await call('POST', '/api/integrations/install', { market: { id: 'example.graphite-theme', version: '1.0.0' }, grant: [] });
     expect(refused.statusCode).toBe(502);
     expect(requested.some(url => url.includes('download.example'))).toBe(false);

@@ -1,11 +1,64 @@
 package riffet.shared
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.headersOf
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import riffet.contracts.RiffetJson
+import riffet.ui.plugins.PluginDirectoryStore
+import riffet.ui.plugins.PluginPageController
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** The approval and icon shapes of `packages/contracts/src/plugins.ts`; a newer server may add fields. */
 class PluginClientWireTest {
+    @Test
+    fun settingsWithoutAPageKeepTheRevisionAndWaitForTheWrite() = runTest {
+        val item = """{"id":"acme.keys","enabled":true,"declared":{},"configRevision":"v1","settings":[{"key":"key","label":"Key","kind":"secret","set":true}]}"""
+        val writes = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            when (request.method) {
+                HttpMethod.Get -> {
+                    check(request.url.encodedPath == "/api/integrations")
+                    respond("""{"integrations":[$item]}""")
+                }
+                HttpMethod.Patch -> {
+                    check(request.url.encodedPath == "/api/integrations/acme.keys")
+                    writes += (request.body as TextContent).text
+                    if (writes.size == 1) respond("""{"error":{"code":"PLUGIN_CONFIG_CONFLICT","message":"changed"}}""", HttpStatusCode.Conflict)
+                    else respond(item)
+                }
+                else -> error("Unexpected request")
+            }
+        }) { installRiffetClient() }
+        try {
+            val api = RiffetApi(http, "http://localhost")
+            val directory = PluginDirectoryStore(api, this)
+            directory.ensureLoaded()
+            directory.state.first { it.loaded || it.error != null }
+            val controller = PluginPageController(api, this, "acme.keys", directory = directory)
+            controller.load()
+            val field = controller.state.first { !it.loading }.page!!.sections.single().items.single()
+            assertEquals(true, field.secret && field.set && field.value == null)
+            assertEquals(false, controller.saveText("key", "new"))
+            assertEquals(true, controller.saveText("key", "new"))
+            val body = RiffetJson.instance.parseToJsonElement(writes.first()).jsonObject
+            assertEquals("v1", body["configRevision"]?.jsonPrimitive?.content)
+            assertEquals("new", body["settings"]?.jsonObject?.get("key")?.jsonPrimitive?.content)
+            assertEquals(2, writes.size)
+        } finally {
+            http.close()
+        }
+    }
+
     @Test
     fun anApprovalDecodesAndToleratesUnknownFields() {
         val list = RiffetJson.instance.decodeFromString(
@@ -18,6 +71,37 @@ class PluginClientWireTest {
         assertEquals("primary", approval.actions.first().tone)
         assertEquals("Done", RiffetJson.instance.decodeFromString(PluginApprovalResult.serializer(), """{"message":{"en":"Done"}}""").message?.get("en"))
         assertEquals(null, RiffetJson.instance.decodeFromString(PluginApprovalResult.serializer(), "{}").message)
+    }
+
+    @Test
+    fun agentArtworkOnlyFetchesOriginalForNonPortableIconsAndRefreshesOnInvalidation() = runTest {
+        val reads = mutableListOf<String>()
+        val http = HttpClient(MockEngine { request ->
+            val id = request.url.encodedPath.substringAfterLast('/')
+            val format = request.url.parameters["format"] ?: "svg"
+            reads += "$id:$format"
+            if (format == "paths") {
+                val code = if (id == "acme.color") "ICON_NOT_PORTABLE" else "AGENT_ICON_NOT_FOUND"
+                respond("""{"error":{"code":"$code","message":"unavailable"}}""", HttpStatusCode.NotFound)
+            } else {
+                respond("<svg/>", headers = headersOf(HttpHeaders.ContentType, "image/svg+xml"))
+            }
+        }) { installRiffetClient() }
+        try {
+            val cache = IconPathCache(RiffetApi(http, "http://localhost"))
+            repeat(2) {
+                assertEquals(null, cache.agentArtwork("acme.missing").second)
+                assertEquals("<svg/>", cache.agentArtwork("acme.color").second?.decodeToString())
+            }
+            assertEquals(listOf("acme.missing:paths", "acme.color:paths", "acme.color:svg"), reads)
+            cache.invalidate()
+            assertEquals(null, cache.cachedAgentArtwork("acme.color").second)
+            reads.clear()
+            cache.agentArtwork("acme.color")
+            assertEquals(listOf("acme.color:paths", "acme.color:svg"), reads)
+        } finally {
+            http.close()
+        }
     }
 
     @Test

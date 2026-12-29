@@ -13,12 +13,17 @@ public sealed class TrayService(AppModel model) : IDisposable
     private bool _registered;
     private bool _changingWsl;
     private nint _icon;
+    private bool _ownsIcon;
+    private bool _doubleClick;
+    private TrayPanel? _panel;
 
     public void Start()
     {
         if (_window is not null) return;
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
-        _icon = LoadIconW(0, 32512); // Shared system app icon.
+        _ownsIcon = Environment.ProcessPath is { } path &&
+            ExtractIconExW(path, 0, 0, out _icon, 1) == 1 && _icon != 0;
+        if (!_ownsIcon) _icon = LoadIconW(0, 32512);
         _window = new NativeMessageWindow(messageOnly: false, OnMessage);
         AddIcon();
     }
@@ -55,9 +60,43 @@ public sealed class TrayService(AppModel model) : IDisposable
         if (message == _taskbarCreated) AddIcon();
         if (message != TrayMessage) return null;
         var queue = DispatcherQueue.GetForCurrentThread();
-        if (lParam == 0x0202) queue.TryEnqueue(global::Riffet.App.Router.ShowMainWindow); // WM_LBUTTONUP
-        if (lParam == 0x0205) queue.TryEnqueue(() => ShowMenu(window)); // WM_RBUTTONUP
+        switch ((uint)lParam)
+        {
+            case 0x0201: // WM_LBUTTONDOWN
+                _doubleClick = false;
+                break;
+            case 0x0202: // WM_LBUTTONUP, including the release after a double click.
+                if (!_doubleClick && GetCursorPos(out var point)) queue.TryEnqueue(() => ShowPanel(point));
+                _doubleClick = false;
+                break;
+            case 0x0203: // WM_LBUTTONDBLCLK
+                _doubleClick = true;
+                queue.TryEnqueue(() =>
+                {
+                    if (_window is null) return;
+                    _panel?.Close();
+                    global::Riffet.App.Router.ShowMainWindow();
+                });
+                break;
+            case 0x0205: // WM_RBUTTONUP
+                queue.TryEnqueue(() =>
+                {
+                    if (_window is null) return;
+                    _panel?.Close();
+                    ShowMenu(window);
+                });
+                break;
+        }
         return 0;
+    }
+
+    private void ShowPanel(Point point)
+    {
+        if (_window is null) return;
+        if (_panel is not null) { _panel.Close(); return; }
+        var panel = _panel = new TrayPanel(model);
+        panel.Closed += (_, _) => { if (_panel == panel) _panel = null; };
+        panel.ShowAt(point.X, point.Y);
     }
 
     private void ShowMenu(nint window)
@@ -114,6 +153,7 @@ public sealed class TrayService(AppModel model) : IDisposable
     public void Dispose()
     {
         if (_window is null) return;
+        _panel?.Close();
         model.Notifications.Dispose();
         if (_registered)
         {
@@ -123,6 +163,9 @@ public sealed class TrayService(AppModel model) : IDisposable
         }
         _window.Dispose();
         _window = null;
+        if (_ownsIcon) DestroyIcon(_icon);
+        _icon = 0;
+        _ownsIcon = false;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -146,6 +189,8 @@ public sealed class TrayService(AppModel model) : IDisposable
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern bool Shell_NotifyIconW(uint message, ref NotifyIconData data);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint ExtractIconExW(string path, int index, nint large, out nint small, uint count);
+    [DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);
     [DllImport("user32.dll", ExactSpelling = true)] private static extern nint LoadIconW(nint instance, nint resource);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint RegisterWindowMessageW(string name);
     [DllImport("user32.dll")] private static extern nint CreatePopupMenu();

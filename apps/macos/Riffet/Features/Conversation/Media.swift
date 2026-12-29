@@ -174,7 +174,14 @@ final class ImageLoader {
             } else if raw.hasPrefix("http://") || raw.hasPrefix("https://") {
                 url = URL(string: raw)
             } else if let projectId {
-                let path = raw.hasPrefix("file://") ? (URL(string: raw)?.path ?? raw) : raw
+                // Codex prefixes local file references (including images) with sandbox:.
+                var path = raw
+                if path.lowercased().hasPrefix("sandbox:") {
+                    path = String(path.dropFirst("sandbox:".count))
+                }
+                if path.hasPrefix("file://") {
+                    path = URL(string: path)?.path ?? path
+                }
                 url = ProjectDownloads.projectURL(projectId: projectId, resource: "file/image", query: ["path": path])
             } else {
                 url = nil

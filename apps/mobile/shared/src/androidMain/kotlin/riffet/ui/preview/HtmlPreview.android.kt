@@ -23,6 +23,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.Color
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewOutcomeReceiver
@@ -47,6 +49,10 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.viewinterop.AndroidView
+import riffet.shared.AppLanguages
+import riffet.ui.design.DesignMetrics
+import riffet.ui.gesture.SwipeVerdict
+import riffet.ui.gesture.swipeSurface
 import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.RiffetMaterialPlatformView
 import java.io.ByteArrayInputStream
@@ -147,12 +153,16 @@ internal actual fun PlatformHtmlPreview(
 internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (String) -> Unit, picture: DiagramPicture? = null) {
     val reportError by rememberUpdatedState(onError)
     val failureMessage by rememberUpdatedState(stringResource(Res.string.timeline_preview_failed))
-    val pageBackground = LocalRiffetSurfaces.current.page.toArgb()
     val page = remember(document) { (document as? PreviewDocument.Generated)?.let(::GeneratedPreview) }
     val currentPage by rememberUpdatedState(page)
+    val context = LocalContext.current
+    val metrics = DesignMetrics.current
     val media = remember(document) {
         (document as? PreviewDocument.Media)?.let {
-            AndroidPreviewMedia(it, "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/preview/${newClientId()}/media")
+            AndroidPreviewMedia(
+                it, "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/preview/${newClientId()}/media",
+                AppLanguages.localize(context.applicationContext).resources, metrics,
+            )
         }
     }
     val currentMedia by rememberUpdatedState(media)
@@ -160,12 +170,21 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
     val currentPicture by rememberUpdatedState(picture)
     val currentDocument by rememberUpdatedState(document)
     val settled = LocalListSettled.current
-    val pageBackgroundColor = LocalRiffetSurfaces.current.page
+    val video = media?.takeIf { it.isVideo }
+    val pageBackgroundColor = if (video != null) Color.Black else LocalRiffetSurfaces.current.page
+    val pageBackground = pageBackgroundColor.toArgb()
+    val contentModifier = if (video != null) {
+        // Match the two rows in preview_video.html. Swiping the picture still navigates back.
+        val controls = with(LocalDensity.current) { video.controlsHeight.toPx() }
+        modifier.swipeSurface { start ->
+            if (start.position.y >= start.size.height - controls) SwipeVerdict.Child else SwipeVerdict.Pass
+        }
+    } else modifier
     val loadState = remember { WebViewLoadState() }
     var revealed by remember { mutableStateOf(picture != null) }
     SettledPreview(modifier, unavailable = { PreviewFailed(reportError) }) {
         LaunchedEffect(picture) { picture?.render() }
-        Box(modifier) {
+        Box(contentModifier) {
             AndroidView(
                 modifier = if (page == null) Modifier.fillMaxSize() else Modifier.fillMaxSize().drawWithContent {
                     if (picture?.waiting != true && picture?.bitmap == null && page.canDraw(settled)) drawContent()
@@ -208,8 +227,12 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
                                 if (!loadState.released) currentPage?.takeIf { it.url == url }?.committed = true
                             }
 
-                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                                request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
+                            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                if (!loadState.released && request.isForMainFrame && request.hasGesture()) {
+                                    currentMedia?.onPlayerLink(view, request.url.toString())
+                                }
+                                return request.url.scheme != "about" || request.url.schemeSpecificPart.substringBefore('#') !in setOf("blank", "srcdoc")
+                            }
 
                             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                 val url = request.url
@@ -246,7 +269,7 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
                         view.tag = document
                         loadState.token += 1L
                         revealed = picture != null
-                        view.settings.javaScriptEnabled = document.interactive
+                        view.settings.javaScriptEnabled = document.interactive || video != null
                         when (document) {
                             is PreviewDocument.Generated -> view.loadUrl(checkNotNull(page).url)
                             is PreviewDocument.Inline -> view.loadDataWithBaseURL(null, document.html, "text/html", "utf-8", null)
@@ -261,6 +284,7 @@ internal fun HtmlView(document: PreviewDocument, modifier: Modifier, onError: (S
                     view.destroy()
                 },
             )
+            video?.SpeedPicker()
             // Keep WebView drawing underneath while hiding initial unstyled Chromium frames so
             // postVisualStateCallback always completes without a circular wait.
             if (!revealed && picture == null) {

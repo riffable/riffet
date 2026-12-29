@@ -6,6 +6,7 @@ import {
 import { AppError } from '../errors.js';
 import type { Store } from '../store.js';
 import { DurableExecution } from '../store/durable-execution.js';
+import { conditionError } from './context.js';
 import { applyRepeat, current, downstream, invalidate, ownsWorkspace, ready, state, usable, writing } from './plan.js';
 import { WorkflowStore } from './store.js';
 import { validateAction, validatePlan, validateSave, validateStart } from './validation.js';
@@ -138,6 +139,7 @@ export class WorkflowEngine {
         if (!usable(a) || invalid.has(a.stepId)) continue;
         attempts.push({
           id: randomUUID(), stepId: a.stepId, reusedFrom: source.id, status: a.status, output: a.output, verdict: a.verdict,
+          reportedSummary: a.reportedSummary, reportedVerdict: a.reportedVerdict,
           sourceSessionId: a.sourceSessionId ?? (a.sessionId || undefined), outputTruncated: a.outputTruncated,
           agent: a.agent, model: a.model, sessionId: '', commandId: '', createdAt: at, finishedAt: at,
           worktreeProjectId: a.worktreeProjectId, worktreeBranch: a.worktreeBranch, worktreeBase: a.worktreeBase,
@@ -241,18 +243,17 @@ export class WorkflowEngine {
           if (run.attempts.length >= limits.attempts) break;
           if (!ready(step, attempts)) continue;
           const source = step.when && attempts.get(step.when.stepId);
-          // A condition appended after the source ran can require a verdict it never requested.
-          const missingVerdict = source?.status === 'completed' && !source.verdict;
+          const verdictError = conditionError(run, source);
           const skip = step.when && source?.verdict !== step.when.verdict;
-          const status = missingVerdict ? 'failed' : skip ? 'skipped' : step.agent ? 'running' : 'waiting';
+          const status = verdictError ? 'failed' : skip ? 'skipped' : step.agent ? 'running' : 'waiting';
           if (status === 'running' && (slots <= 0 || (busy && writing(step)))) continue;
           const at = now();
           const attempt: WorkflowAttempt = {
             id: randomUUID(), stepId: step.id, agent: step.agent, model: step.model, status, createdAt: at,
             sessionId: status === 'running' ? randomUUID() : '',
             commandId: status === 'running' ? `workflow-${randomUUID()}` : '',
-            ...(skip ? { finishedAt: at } : {}),
-            ...(missingVerdict ? { error: 'Retry the prerequisite to obtain the required verdict' } : {}),
+            ...(skip || verdictError ? { finishedAt: at } : {}),
+            ...(verdictError ? { error: verdictError } : {}),
           };
           attempts.set(step.id, attempt);
           run.attempts.push(attempt);
@@ -280,7 +281,7 @@ export class WorkflowEngine {
   report(id: string, attemptId: string, verdict: NonNullable<WorkflowAttempt['reportedVerdict']>, summary?: string): WorkflowRun {
     return this.execution.receive(id, attemptId, a => {
       a.reportedVerdict = verdict;
-      if (summary !== undefined) a.reportedSummary = summary.slice(0, limits.answerChars);
+      a.reportedSummary = summary?.slice(0, limits.answerChars);
     });
   }
 

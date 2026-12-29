@@ -51,7 +51,7 @@ import riffet.ui.design.ConfirmDialog
 import riffet.ui.design.GroupRow
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.RiffetTextButton
-import riffet.ui.design.SkeletonRows
+import riffet.ui.design.ListPlaceholder
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetDropdownMenu
@@ -267,7 +267,7 @@ private fun ExtensionDirectory(controller: ExtensionsController, title: String, 
             }
         }
         if (controller.loading && inventory == null) {
-            SkeletonRows(count = 5, modifier = Modifier.bleed().padding(top = metrics.controlInset))
+            ListPlaceholder(count = 5, modifier = Modifier.bleed().padding(top = metrics.controlInset))
         } else if (items.isEmpty() && controller.error == null) {
             ExtensionsEmpty(searching = needle.isNotEmpty(), entries = if (needle.isEmpty()) addEntries else emptyList(), push = push)
         }

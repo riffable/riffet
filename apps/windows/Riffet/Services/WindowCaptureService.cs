@@ -12,6 +12,7 @@ internal sealed class WindowCaptureService
     private const long MaxPixels = 16L * 1024 * 1024;
     private const int MaxWindows = 200;
 
+    internal sealed record WindowImage(string ImageBase64, int Width, int Height);
     internal sealed record WindowInfo(uint Id, string App, string Title, int Width, int Height, bool OnScreen);
     [StructLayout(LayoutKind.Sequential)]
     internal struct Rect
@@ -32,10 +33,16 @@ internal sealed class WindowCaptureService
         return windows;
     }
 
+    // A protected window must be excluded from the accessibility tree as well as screenshots.
+    // Never expose Riffet's own credential, pairing or device-control surfaces to a device call.
+    internal static bool Protected(nint window) =>
+        window == 0 || GetWindowThreadProcessId(window, out var processId) == 0 ||
+        processId == Environment.ProcessId || (GetWindowDisplayAffinity(window, out var affinity) && affinity != 0);
+
     private static bool TryDescribe(nint window, out WindowInfo info)
     {
         info = null!;
-        if (!IsWindowVisible(window) || GetAncestor(window, 2) != window ||
+        if (!IsWindowVisible(window) || GetAncestor(window, 2) != window || Protected(window) ||
             (DwmGetWindowAttribute(window, 14, out int cloaked, sizeof(int)) >= 0 && cloaked != 0))
             return false;
 
@@ -78,12 +85,11 @@ internal sealed class WindowCaptureService
         return name.ToString();
     }
 
-    internal async Task<string?> CaptureAsync(uint id)
+    internal async Task<WindowImage?> CaptureAsync(uint id)
     {
         var window = (nint)id;
-        if (id == 0 || !TryDescribe(window, out _) || !GetWindowRect(window, out var rect) ||
-            rect.Width <= 0 || rect.Height <= 0 || (long)rect.Width * rect.Height > MaxPixels ||
-            (GetWindowDisplayAffinity(window, out var affinity) && affinity != 0))
+        if (id == 0 || !TryDescribe(window, out var original) || !original.OnScreen || !GetWindowRect(window, out var rect) ||
+            rect.Width <= 0 || rect.Height <= 0 || (long)rect.Width * rect.Height > MaxPixels)
             return null;
 
         var pixels = CapturePixels(window, rect.Width, rect.Height);
@@ -99,7 +105,8 @@ internal sealed class WindowCaptureService
         if (await reader.LoadAsync(length).AsTask().ConfigureAwait(false) != length) return null;
         var png = new byte[length];
         reader.ReadBytes(png);
-        return Convert.ToBase64String(png);
+        if (!TryDescribe(window, out var current) || current != original) return null;
+        return new WindowImage(Convert.ToBase64String(png), rect.Width, rect.Height);
     }
 
     private static byte[]? CapturePixels(nint window, int width, int height)

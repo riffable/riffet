@@ -1,0 +1,10 @@
+{
+  "id": "riffet.speech-qwen",
+  "source": "https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-qwen",
+  "license": "Apache-2.0",
+  "releases": {
+    "repository": "riffable/riffet-plugins",
+    "tag": "speech-qwen",
+    "readme": "plugins/speech-qwen/README.md"
+  }
+}

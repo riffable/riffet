@@ -5,6 +5,7 @@ const wasmAssets = import.meta.glob<string>('./generated/riffet_prose.wasm', {
 });
 const wasmUrl: string | undefined = Object.values(wasmAssets)[0];
 
+import { PROSE_BUDGET } from '@contracts';
 import {
   BLOCK_FLAGS,
   CODE_FLAGS,
@@ -14,6 +15,7 @@ import {
   decodeHighlightLines,
   decodeMathScene,
   decodeProseDocument,
+  decodeProseStreamDelta,
   syntaxRoleName,
   type CalloutTone,
   type DisplayBlock,
@@ -102,6 +104,8 @@ interface ProseWasmExports {
   riffet_prose_wasm_parse(ptr: number, len: number, flags: number): number;
   riffet_prose_wasm_stream_new(flags: number): number;
   riffet_prose_wasm_stream_update(handle: number, ptr: number, len: number, isStreaming: number): number;
+  riffet_prose_wasm_stream_delta?(handle: number, ptr: number, len: number, isStreaming: number): number;
+  riffet_prose_wasm_stream_patch?(handle: number, ptr: number, len: number, isStreaming: number, baseBytes: number): number;
   riffet_prose_wasm_stream_free(handle: number): void;
   riffet_prose_wasm_highlight(langPtr: number, langLen: number, codePtr: number, codeLen: number): number;
   riffet_prose_wasm_math_layout(texPtr: number, texLen: number, displayMode: number): number;
@@ -237,16 +241,6 @@ export function preloadProseWasm(): Promise<boolean> {
   return preloadPromise;
 }
 
-function allocUtf8(wasm: ProseWasmExports, text: string): { ptr: number; len: number } {
-  const encoded = utf8Encoder.encode(text);
-  const len = encoded.byteLength;
-  const ptr = wasm.riffet_prose_alloc(len) >>> 0;
-  if (len > 0) {
-    new Uint8Array(wasm.memory.buffer, ptr, len).set(encoded);
-  }
-  return { ptr, len };
-}
-
 function copyResult(wasm: ProseWasmExports, returnedLen: number): Uint8Array | null {
   const len = returnedLen >>> 0;
   if (len === 0) return null;
@@ -257,9 +251,12 @@ function copyResult(wasm: ProseWasmExports, returnedLen: number): Uint8Array | n
   return out;
 }
 
-function withUtf8<T>(wasm: ProseWasmExports, text: string, fn: (ptr: number, len: number) => T): T {
-  const { ptr, len } = allocUtf8(wasm, text);
+function withUtf8<T>(wasm: ProseWasmExports, input: string | Uint8Array, fn: (ptr: number, len: number) => T): T {
+  const encoded = typeof input === 'string' ? utf8Encoder.encode(input) : input;
+  const len = encoded.byteLength;
+  const ptr = wasm.riffet_prose_alloc(len) >>> 0;
   try {
+    if (len > 0) new Uint8Array(wasm.memory.buffer, ptr, len).set(encoded);
     return fn(ptr, len);
   } finally {
     wasm.riffet_prose_dealloc(ptr, len);
@@ -284,22 +281,50 @@ export function parseProseWasm(markdown: string, flags: number = PROSE_FLAGS.DEF
 export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): ProseStreamHandle | null {
   const wasm = wasmInstance;
   if (!wasm) return null;
-  const handle = wasm.riffet_prose_wasm_stream_new(flags >>> 0) >>> 0;
+  let handle = wasm.riffet_prose_wasm_stream_new(flags >>> 0) >>> 0;
   if (handle === 0) return null;
 
   let disposed = false;
   let previousDoc: ProseDocument | null = null;
+  let source: { text: string; bytes: number } | null = null;
   return {
     update(text: string, streaming: boolean): ProseDocument | null {
-      const current = wasmInstance;
-      if (disposed || !current) return null;
+      if (disposed) return null;
+      const current = wasm;
       try {
-        const bytes = withUtf8(current, text, (ptr, len) => {
-          const n = current.riffet_prose_wasm_stream_update(handle, ptr, len, streaming ? 1 : 0);
-          return copyResult(current, n);
-        });
-        if (!bytes || bytes.byteLength === 0) return null;
-        const doc = decodeProseDocument(bytes, previousDoc);
+        const previous = previousDoc;
+        const prior = source;
+        // Only a successful decode can establish the next input and output bases.
+        previousDoc = source = null;
+        const patch = current.riffet_prose_wasm_stream_patch;
+        // TextEncoder replaced a trailing high surrogate with U+FFFD. If the
+        // next chunk completes the pair, re-encode the whole input instead.
+        const last = prior?.text.charCodeAt(prior.text.length - 1) ?? 0;
+        const append = prior && (last < 0xd800 || last > 0xdbff) && text.startsWith(prior.text);
+        const base = append ? prior.bytes : 0;
+        const input = utf8Encoder.encode(append ? text.slice(prior.text.length) : text);
+        const inputBytes = base + input.byteLength;
+        if (patch && inputBytes <= PROSE_BUDGET.maxInputBytes) {
+          const data = withUtf8(current, input, (ptr, len) =>
+            copyResult(current, patch(handle, ptr, len, streaming ? 1 : 0, base)));
+          if (data) {
+            const doc = base && previous ? decodeProseStreamDelta(data, previous) : decodeProseDocument(data, previous);
+            if (streaming) source = { text, bytes: inputBytes };
+            previousDoc = doc;
+            return doc;
+          }
+          // The handle may have been evicted. Reopen with the original flags.
+          current.riffet_prose_wasm_stream_free(handle);
+          handle = current.riffet_prose_wasm_stream_new(flags >>> 0) >>> 0;
+          if (!handle) return null;
+        }
+        // Older engines and oversized source strings still accept whole input.
+        const delta = previous && current.riffet_prose_wasm_stream_delta;
+        const update = delta || current.riffet_prose_wasm_stream_update;
+        const bytes = withUtf8(current, base ? text : input, (ptr, len) =>
+          copyResult(current, update(handle, ptr, len, streaming ? 1 : 0)));
+        if (!bytes) return null;
+        const doc = delta && previous ? decodeProseStreamDelta(bytes, previous) : decodeProseDocument(bytes, previous);
         previousDoc = doc;
         return doc;
       } catch {
@@ -309,14 +334,11 @@ export function createProseStreamWasm(flags: number = PROSE_FLAGS.DEFAULT): Pros
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      previousDoc = null;
-      const current = wasmInstance;
-      if (current) {
-        try {
-          current.riffet_prose_wasm_stream_free(handle);
-        } catch {
-          // Ignore teardown errors.
-        }
+      previousDoc = source = null;
+      try {
+        wasm.riffet_prose_wasm_stream_free(handle);
+      } catch {
+        // Ignore teardown errors.
       }
     },
   };

@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.update
@@ -30,9 +31,7 @@ import riffet.i18n.L10n
 import riffet.contracts.NativeHistoryState
 import riffet.contracts.NativeStatusPhase
 import riffet.contracts.Run
-import riffet.contracts.RunMetrics
 import riffet.contracts.Session
-import riffet.contracts.SessionControlSnapshot
 import riffet.contracts.SyncFrame
 import riffet.contracts.SyncLane
 import riffet.contracts.SessionOutputsSummary
@@ -58,48 +57,6 @@ import riffet.shared.sessionBlob
 import riffet.shared.syncOutline
 import riffet.shared.syncStream
 import riffet.shared.syncTimeline
-import riffet.ui.composer.OutboxEntry
-
-/** The open conversation's turns as hello and `outline` frames report them, oldest first. */
-data class SyncOutlineState(val turnCount: Long, val turns: List<TurnOutlineV3>, val sessionId: String? = null)
-
-/** A subagent's lane as its page draws it; see [SessionStore.lane]. */
-data class LaneView(
-    val toolCallId: String,
-    val items: List<TimelineItem> = emptyList(),
-    /** The lane's first snapshot (or delta) has arrived; an empty lane can be real. */
-    val loaded: Boolean = false,
-    val hasBefore: Boolean = false,
-    val hasAfter: Boolean = false,
-    val loading: Boolean = false,
-    val loadingOlder: Boolean = false,
-    val loadingNewer: Boolean = false,
-    val error: String? = null,
-    val transcriptRevision: Long = 0,
-    val olderError: String? = null,
-    val newerError: String? = null,
-)
-
-/** What [SessionSync] needs of the store around it. */
-internal class SyncHooks(
-    val pendingEntries: suspend (List<Run>) -> List<OutboxEntry>,
-    val upsertEntries: suspend (Run) -> Unit,
-    val applySession: (Session) -> Unit,
-    val signedOut: () -> Unit,
-    val unauthenticated: StateFlow<Boolean>,
-    val liveMetrics: MutableStateFlow<Map<String, RunMetrics>>,
-    /** The session's activity stamp in the list, stored with its rows so prefetch can skip it. */
-    val activityStamp: (String) -> String?,
-    /** The server answered that the conversation is deleted (410 `SESSION_DELETED`). */
-    val deleted: (String) -> Unit = {},
-    /** A different conversation was opened, or the open one was dropped: find-in-conversation ends. */
-    val conversationChanged: () -> Unit = {},
-    /** The stream is being served: the server is there ([ServerReachability.reached]). */
-    val reached: () -> Unit = {},
-    /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
-    val failed: () -> Unit = {},
-    val observeStops: suspend (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
-)
 
 /**
  * Sync protocol v3 for a [SessionStore] (docs/SYNC-V3.md): the open conversation's lane stream, its
@@ -188,11 +145,7 @@ internal class SessionSync(
         val before = core.value
         val held = main
         val redial = before.sessionId == sessionId && held?.sessionId == sessionId
-        stopStream()
-        cancelPagingJobs()
-        outlineJob?.cancel()
-        outlineJob = null
-        outlineUpdates = null
+        stopMain(redial)
         if (!redial) {
             val heldSynced = before.cachedAt == null
             held?.let { previous -> scope.launch { write(previous, heldSynced) } }
@@ -231,6 +184,7 @@ internal class SessionSync(
             }
         }
         log("sync open $sessionId token=$token redial=$redial")
+        if (hooks.paused()) return
         if (!redial) OpenTrace.begin()
         // A cold link can arrive inside Main.immediate's event loop. Dispatch its disk
         // read before composing the window. Register from inside so synchronous re-entry
@@ -258,7 +212,13 @@ internal class SessionSync(
 
     /** Stops the stream and keeps the window, e.g. while the app is in the background. */
     fun pause() {
+        stopMain()
+        withCurrentChildren { pauseLocked() }
+    }
+
+    private fun stopMain(redial: Boolean = false) {
         stopStream()
+        if (!redial) cancelExpansions()
         cancelPagingJobs()
         outlineJob?.cancel()
         outlineJob = null
@@ -267,13 +227,13 @@ internal class SessionSync(
 
     /** The pairing screen can cover a still-collected child. Keep its last view, stop its work. */
     fun signedOut() {
-        pause()
+        stopMain()
         releaseLanes(includeCurrent = true)
     }
 
     /** [SessionStore.clear]: no stream, lane or write of this conversation outlives it. */
     fun clear() {
-        pause()
+        stopMain()
         saveJob?.cancel()
         saveJob = null
         main = null
@@ -305,10 +265,20 @@ internal class SessionSync(
         }
     }
 
-    /** Skip only the current transport backoff. A dial already on the wire keeps its queue. */
-    fun wake() {
-        currentDial?.wake()
-        scope.launch { lanesLock.withLock { lanes.values.forEach { it.currentDial?.wake() } } }
+    /** A normal wake only skips backoff. After a pause or handoff the parent
+     * has already reopened; each observed child must resume its own cursor. */
+    fun wake(redial: Boolean) {
+        if (!redial) currentDial?.wake()
+        withCurrentChildren { if (redial) restart() else currentDial?.wake() }
+    }
+
+    private fun withCurrentChildren(action: ChildLane.() -> Unit) {
+        val owner = main ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lanesLock.withLock {
+                if (main === owner) lanes.values.forEach { if (it.owner === owner) it.action() }
+            }
+        }
     }
 
     private fun stopStream() {
@@ -831,7 +801,18 @@ internal class SessionSync(
     }
 
     /** Replaces the window with the rows around [pos]; cancels any in-flight older/newer page so a jump is never dropped. */
-    fun jumpTo(pos: Long) = replaceWindow(pos)
+    fun jumpTo(pos: Long) { replaceWindow(pos) }
+
+    fun startTurnJump(sessionId: String, turn: String, pos: Long): TurnJump? {
+        if (main?.sessionId != sessionId) return null
+        var applied = false
+        val job = replaceWindow(pos, turn) { applied = true } ?: return null
+        return TurnJump(job) {
+            val state = core.value
+            applied && jumpJob === job && state.sessionId == sessionId &&
+                state.timeline.any { it.event.turn == turn && it.event.sequence == pos }
+        }
+    }
 
     /**
      * Back to the newest rows after paging or jumping away: cancels in-flight older/newer pages and
@@ -839,7 +820,7 @@ internal class SessionSync(
      * fresh stream snapshot only if the stream isn't live or HTTP cannot answer).
      */
     fun jumpToLatest() {
-        if (hooks.unauthenticated.value) return
+        if (hooks.unauthenticated.value || hooks.paused()) return
         val lane = main ?: return
         val held = core.value
         if (held.sessionId != lane.sessionId) return
@@ -910,7 +891,7 @@ internal class SessionSync(
     }
 
     private fun pageEdge(mode: PageMode) {
-        if (hooks.unauthenticated.value) return
+        if (hooks.unauthenticated.value || hooks.paused()) return
         val lane = main ?: return
         val held = core.value
         val before = mode == PageMode.BEFORE
@@ -1019,15 +1000,15 @@ internal class SessionSync(
         if (before) beforeJob = job else afterJob = job
     }
 
-    private fun replaceWindow(at: Long) {
-        if (hooks.unauthenticated.value) return
-        val lane = main ?: return
+    private fun replaceWindow(at: Long, turn: String? = null, published: () -> Unit = {}): Job? {
+        if (hooks.unauthenticated.value || hooks.paused()) return null
+        val lane = main ?: return null
         val held = core.value
-        if (held.sessionId != lane.sessionId) return
+        if (held.sessionId != lane.sessionId) return null
         cancelPagingJobs(clearErrors = true)
         val epoch = held.epoch
         val myJump = jumpRequest
-        jumpJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var began = false
             var markedLoading = false
             try {
@@ -1043,12 +1024,15 @@ internal class SessionSync(
                     PageTarget(generation, at, lane.rows.windowEpoch)
                 } ?: return@launch
                 val page = fetchPage(lane.sessionId, MAIN_LANE, target.generation, TimelineAnchor.AROUND, target.pos)
+                currentCoroutineContext().ensureActive()
                 if (page == null) {
                     lock.withLock {
                         if (main === lane && lane.rows.window.generation == target.generation) lane.rows.markGenerationStale()
                     }
                     return@launch
                 }
+                // An outline can age out. Never replace the reader's window with a neighbour.
+                if (turn != null && page.rows.none { it.turn == turn && it.pos == at }) return@launch
                 var shouldSave = false
                 lock.withLock {
                     if (core.value.epoch != epoch || jumpRequest != myJump || main !== lane) return@launch
@@ -1058,6 +1042,7 @@ internal class SessionSync(
                     if (began) { rows.endPage(); began = false }
                     if (!merged.applied) return@launch
                     publishLocked(core.value.dial, lane, requested = true)
+                    published()
                     shouldSave = !rows.hasAfter
                 }
                 if (shouldSave) scheduleSave(lane)
@@ -1076,7 +1061,7 @@ internal class SessionSync(
                     core.reduce(epoch) { if (jumpRequest == myJump) it.copy(loadingHistory = false) else it }
                 }
             }
-        }
+        }.also { jumpJob = it }
     }
 
     /**
@@ -1106,32 +1091,60 @@ internal class SessionSync(
         }
     }
 
-    /**
-     * The full text of a row cut to a preview: `GET /api/sessions/:id/blobs/:blobRef`. The blob is the
-     * whole row, or its full text; either replaces the preview until the row changes again.
-     */
+    private fun cancelExpansions() {
+        val lane = main ?: return
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            lock.withLock { lane.rows.expansions.cancelExpansions() }
+            val children = lanesLock.withLock { lanes.values.filter { it.owner === lane } }
+            for (child in children) child.lock.withLock { child.rows.expansions.cancelExpansions() }
+        }
+    }
+
+    suspend fun holdExpandedRow(key: String, toolCallId: String? = null) {
+        val lane = main ?: return
+        val child = if (toolCallId == null) null else lanesLock.withLock {
+            lanes[toolCallId]?.takeIf { it.owner === lane }
+        } ?: return
+        // A cell can reappear before the host's wake callback. Wait for the same
+        // visit to resume instead of losing its one admission or reading in background.
+        if (hooks.paused()) core.state.first { !hooks.paused() || main !== lane || hooks.unauthenticated.value }
+        val rows = child?.rows ?: lane.rows
+        rows.expansions.follow(
+            key, child?.lock ?: lock, child?.view ?: core.state,
+            active = { main === lane && child?.retired != true && !hooks.unauthenticated.value },
+            expand = { expandRow(lane, child, key) },
+            onEviction = { publishExpansion(lane, child, requested = false) },
+        )
+    }
+
     suspend fun expandRow(key: String): Boolean {
-        val lane = main ?: return false
-        val row = lock.withLock { lane.rows.window.row(key) } ?: return false
-        // Opened again: the row this version expanded to is still held.
-        if (lock.withLock { lane.expanded[key]?.seq == row.seq }) return true
-        if (hooks.unauthenticated.value) return false
-        val blob = row.truncated?.blobRef ?: return false
-        val text = try {
-            api.sessionBlob(lane.sessionId, blob)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (error: Throwable) {
-            log("sync blob failed ${error::class.simpleName}: ${error.message}")
-            return false
-        }
-        val full = withContext(background) { expandedRow(row, text) } ?: return false
-        lock.withLock {
-            if (main !== lane) return false
-            lane.expanded[key] = full
-            publishLocked(core.value.dial, lane, requested = true)
-        }
-        return true
+        return expandRow(main ?: return false, null, key)
+    }
+
+    private suspend fun publishExpansion(lane: MainLane, child: ChildLane?, requested: Boolean) {
+        if (child == null) publishLocked(core.value.dial, lane, requested)
+        else withContext(background) { child.publish(requested) }
+    }
+
+    private suspend fun expandRow(lane: MainLane, child: ChildLane?, key: String): Boolean {
+        val rows = child?.rows ?: lane.rows
+        return rows.expansions.expand(
+            key, scope, child?.lock ?: lock,
+            active = { main === lane && child?.retired != true && !hooks.paused() && !hooks.unauthenticated.value &&
+                (child != null || lane.interactionGeneration?.let { it == rows.window.generation } != false) },
+            fetch = { row, version ->
+                try {
+                    val text = api.sessionBlob(lane.sessionId, version.blob.blobRef)
+                    withContext(background) { expandedRow(row, text) }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Throwable) {
+                    log("sync blob failed ${error::class.simpleName}: ${error.message}")
+                    null
+                }
+            },
+            publish = { publishExpansion(lane, child, requested = true) },
+        )
     }
 
     /* ---- the device copy ---- */
@@ -1244,9 +1257,9 @@ internal class SessionSync(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val request = coroutineContext[Job]
             val child = lanesLock.withLock {
-                if (hooks.unauthenticated.value || main !== owner) return@launch
+                if (hooks.unauthenticated.value || hooks.paused() || main !== owner) return@launch
                 val lane = lanes[toolCallId]?.takeIf { it.owner === owner } ?: return@launch
-                lane.cancelPagingLocked(clearErrors = true)
+                lane.cancelPagingLocked()
                 lane.jumpJob = request
                 lane
             }
@@ -1329,7 +1342,7 @@ internal class SessionSync(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             val request = coroutineContext[Job]
             val child = lanesLock.withLock {
-                if (hooks.unauthenticated.value || main !== owner) return@launch
+                if (hooks.unauthenticated.value || hooks.paused() || main !== owner) return@launch
                 val lane = lanes[toolCallId]?.takeIf { it.owner === owner } ?: return@launch
                 if (lane.jumpJob?.isActive == true) return@launch
                 val viewNow = lane.view.value
@@ -1358,7 +1371,7 @@ internal class SessionSync(
                     PageTarget(generation, pos, child.rows.windowEpoch)
                 } ?: return@launch
                 val accepted = lanesLock.withLock {
-                    if (hooks.unauthenticated.value || main !== owner || lanes[toolCallId] !== child) return@withLock false
+                    if (hooks.unauthenticated.value || hooks.paused() || main !== owner || lanes[toolCallId] !== child) return@withLock false
                     if (child.jumpJob?.isActive == true) return@withLock false
                     if (before && (child.beforeJob?.isActive == true || child.view.value.olderError != null)) return@withLock false
                     if (!before && (child.afterJob?.isActive == true || child.view.value.newerError != null)) return@withLock false
@@ -1488,6 +1501,7 @@ internal class SessionSync(
         val lock = Mutex()
         val view = MutableStateFlow(LaneView(toolCallId))
         var refs = 0
+        @kotlin.concurrent.Volatile var retired = false
         var job: Job? = null
         var beforeJob: Job? = null
         var afterJob: Job? = null
@@ -1496,27 +1510,28 @@ internal class SessionSync(
         private var items = HashMap<String, CachedItem>()
 
         /** Must be called under [lanesLock]. */
-        fun cancelPagingLocked(clearErrors: Boolean = false) {
+        fun cancelPagingLocked() {
             beforeJob?.cancel()
             beforeJob = null
             afterJob?.cancel()
             afterJob = null
             jumpJob?.cancel()
             jumpJob = null
-            setLoading(older = false, newer = false)
-            if (clearErrors) {
-                view.update { it.copy(olderError = null, newerError = null) }
-                if (historyLane === this) _laneError.value = null
-            }
+            view.update { it.copy(loading = false, loadingOlder = false, loadingNewer = false, olderError = null, newerError = null) }
+            if (historyLane === this) _laneError.value = null
             recomputeLoadingLaneLocked()
         }
 
         /** Must be called under [lanesLock]. */
-        fun restart() {
+        fun pauseLocked() {
             job?.cancel()
             job = null
             currentDial = null
-            cancelPagingLocked(clearErrors = true)
+            cancelPagingLocked()
+        }
+
+        fun restart() {
+            pauseLocked()
             start()
         }
 
@@ -1529,12 +1544,17 @@ internal class SessionSync(
         }
 
         fun start() {
+            if (hooks.paused() || hooks.unauthenticated.value) return
+            view.update { if (it.error == null) it else it.copy(error = null) }
             job = scope.launch {
                 try {
                     redialOnOverflow {
                         val cursor = lock.withLock { rows.applied }
                         val dial = SyncDial(this, api.syncStream(sessionId, lane, window, cursor), background)
-                        lanesLock.withLock { currentDial = dial }
+                        lanesLock.withLock {
+                            currentCoroutineContext().ensureActive()
+                            currentDial = dial
+                        }
                         try {
                             dial.consume { frame ->
                                 val resetPaging = lock.withLock {
@@ -1558,7 +1578,7 @@ internal class SessionSync(
                                     }
                                 }
                                 if (resetPaging) {
-                                    lanesLock.withLock { cancelPagingLocked(clearErrors = true) }
+                                    lanesLock.withLock { if (currentDial === dial) cancelPagingLocked() }
                                 }
                             }
                         } finally {
@@ -1571,6 +1591,7 @@ internal class SessionSync(
                     throw cancellation
                 } catch (error: Throwable) {
                     lanesLock.withLock {
+                        currentCoroutineContext().ensureActive()
                         if (main !== owner || lanes[toolCallId] !== this@ChildLane) return@launch
                         view.update { it.copy(error = syncFailureText(error)) }
                     }
@@ -1581,9 +1602,11 @@ internal class SessionSync(
 
         /** Must be called under [lanesLock]. */
         fun stopLocked() {
-            job?.cancel()
-            job = null
-            cancelPagingLocked(clearErrors = true)
+            retired = true
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                lock.withLock { rows.expansions.cancelExpansions() }
+            }
+            pauseLocked()
             if (historyLane === this) {
                 historyLane = null
                 _laneError.value = null
@@ -1594,7 +1617,9 @@ internal class SessionSync(
         fun publish(requested: Boolean = false) {
             val built = ArrayList<TimelineItem>()
             val cached = HashMap<String, CachedItem>()
-            for (row in rows.window.list) {
+            rows.expansions.prune()
+            for (preview in rows.window.list) {
+                val row = rows.expansions.full(preview) ?: preview
                 val held = items[row.key]
                 val item = if (held != null && held.row === row) held.item else timelineItem(row, sessionId) ?: continue
                 built += item

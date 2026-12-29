@@ -1,6 +1,8 @@
 package riffet.ui.session
 
 import riffet.ui.design.JumpToLatest
+import riffet.ui.design.TranscriptLoading
+import riffet.ui.state.ConnectionView
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.page.dropsWithScrollAway
 import androidx.compose.foundation.layout.navigationBars
@@ -30,7 +32,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.Role
 
 import androidx.compose.material3.Text
@@ -45,8 +46,6 @@ import riffet.ui.pickers.toolsOffered
 import riffet.ui.pickers.toolsSummary
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -89,6 +88,7 @@ import riffet.ui.state.conversationStatus
 import riffet.ui.state.supportsNativeTerminal
 import riffet.shared.RiffetApi
 import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.snackbarBottomBar
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.design.AdaptiveReadingWidth
 import riffet.ui.pickers.PickerAnchor
@@ -109,7 +109,6 @@ import riffet.ui.interaction.InteractionCard
 import riffet.ui.focus.blurOnTap
 import riffet.ui.design.EmptyState
 import riffet.ui.design.RiffetButton
-import riffet.ui.design.SkeletonBlock
 import riffet.ui.state.SessionStore
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
@@ -135,6 +134,9 @@ import riffet.ui.haptics.rememberAppHaptics
 import riffet.ui.interaction.LocalTerminalOpen
 import riffet.ui.timeline.LocalSubagentOpen
 import riffet.ui.timeline.ProcessFolds
+import riffet.ui.timeline.PreparedTimeline
+import riffet.ui.timeline.TimelinePresentation
+import riffet.ui.timeline.rememberPreparedTimeline
 import riffet.shared.DownloadCenter
 import riffet.shared.downloadsSupported
 import androidx.compose.runtime.CompositionLocalProvider
@@ -158,6 +160,7 @@ import riffet.ui.theme.LocalRiffetPageMotion
 import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.rememberResourceEnvironment
 import riffet_mobile.shared.generated.resources.session_resume_failed
+import riffet_mobile.shared.generated.resources.reading_unavailable
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.pickers_approval_title
 import riffet_mobile.shared.generated.resources.session_changes
@@ -328,7 +331,9 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     // Todos, goal, the visible rows, their grouping and the per-row speeds are computed together off
     // the main thread (`TimelinePresenter`, as on iOS and macOS); composition only lays them out.
-    val presentationFeed = presenter.content.collectAsStateWhileStarted()
+    val presentationFeed = rememberPreparedTimeline(presenter.content, current.id, project?.cwd) { frame ->
+        frame.grouping.takeIf { frame.sessionId == current.id }
+    }
     // Rows arriving during the slide stay deferred until it ends. The presenter can still prepare
     // them off the main thread while the page animation has the UI frame budget.
     val entered = riffet.ui.page.LocalPageContentReady.current
@@ -385,18 +390,29 @@ fun SessionScreen(
     // The previous frame's presentation, layout and ticks are kept so covered stack frames keep
     // their rendered transcript and scroll position during swipe-back, and streamed chunks reuse layout.
     val previous = remember(current.id) { PreviousTimeline() }
-    val presentation = rememberScrollSnapshot(
+    val prepared = rememberScrollSnapshot(
         listState = listState,
         scopeKey = listOf(presenter, current.id, activeFocus, findLanding?.request, latestJump, sendState.interrupting),
-        latest = { previous.retain(presentationFeed.value?.takeIf { it.sessionId == current.id }, cached = cachedAt != null) },
-        publishWhileScrolling = { shown, next ->
+        latest = { previous.retain(presentationFeed.value, cached = cachedAt != null) },
+        publishWhileScrolling = { old, new ->
+            val shown = old?.content
+            val next = new?.content
             shown?.loaded != next?.loaded || shown?.criticalRefreshRevision != next?.criticalRefreshRevision ||
                 shown?.requestedRefreshRevision != next?.requestedRefreshRevision ||
                 (shown?.grouping?.items.isNullOrEmpty() && !next?.grouping?.items.isNullOrEmpty())
         },
     ).value
+    val presentation = prepared?.content
     val loaded = presentation?.loaded == true
     val visible = presentation?.grouping?.items.orEmpty()
+    // Defer only the rows. The first frame and the network wait share one indicator.
+    val body = when {
+        !entered -> TranscriptBody.LOADING
+        visible.isNotEmpty() -> TranscriptBody.TRANSCRIPT
+        connection is RiffetConnectionState.Failed -> TranscriptBody.FAILED
+        loaded -> TranscriptBody.EMPTY
+        else -> TranscriptBody.LOADING
+    }
     // The last non-empty rows, for a transcript that is fading out after they went away.
     val lastRows = remember(current.id) { LastRows() }
     // Fold state outlives the lazy items it controls, so it lives here, one holder per session.
@@ -405,12 +421,12 @@ fun SessionScreen(
     val spacing = TimelineRhythm.scale
     val hasOlderHistory = history?.hasMore == true
     val grouping = presentation?.grouping.takeIf { entered }
-    val layout = remember(grouping, entered, folds, folds.version, spacing, hasOlderHistory) {
+    val layout = remember(grouping, prepared?.plan, prepared?.plan?.pageRevision, entered, folds, folds.version, spacing, hasOlderHistory) {
         if (!entered) previous.layout ?: TimelineLayout(emptyList(), IntArray(0))
         else {
             val rows = grouping?.rows.orEmpty()
             traced("riffet.timeline.layout") {
-                layoutTimeline(rows, previous.layout, folds::isOpen, hasOlderHistory = hasOlderHistory)
+                layoutTimeline(rows, previous.layout, folds, prepared?.plan, hasOlderHistory = hasOlderHistory)
             }.also { previous.layout = it }
         }
     }
@@ -428,7 +444,7 @@ fun SessionScreen(
                 }
                 is TimelineEntry.ProcessHeader -> entry.row.items.firstOrNull()?.key
                 is TimelineEntry.ProcessChild -> entry.item.key
-                is TimelineEntry.ToolRun -> entry.items.firstOrNull()?.key
+                is TimelineEntry.ToolRun -> entry.plan.items.firstOrNull()?.key
                 else -> null
             }
         }
@@ -618,6 +634,7 @@ fun SessionScreen(
         requiresLiveTerminal = detail?.capabilities?.requiresLiveTerminal == true,
     )
     val resumeFailed = stringResource(Res.string.session_resume_failed)
+    val readingUnavailable = stringResource(Res.string.reading_unavailable)
     var openingTerminal by remember(current.id) { mutableStateOf(false) }
     val canStartTerminal = api != null && current.archivedAt == null && current.terminalHold == null &&
         supportsNativeTerminal(detail?.capabilities, current.backendId ?: NativeBackendId.CURSOR)
@@ -850,7 +867,18 @@ fun SessionScreen(
         )
     }
     val truncatedKeys = store.truncatedRows.collectAsState()
-    val truncatedRows = remember(store, truncatedKeys) { riffet.ui.timeline.TruncatedRows(truncatedKeys, store::expandRow) }
+    // A covered page keeps its old rows. Bind a new reader when returning to this session,
+    // and recheck the visit after an offscreen detail has waited for scrolling to stop.
+    val detailEpoch by remember(openSession, current.id) {
+        derivedStateOf { openSession.value.takeIf { it.sessionId == current.id }?.epoch }
+    }
+    val truncatedRows = remember(store, truncatedKeys, current.id, detailEpoch) {
+        val epoch = detailEpoch ?: return@remember null
+        riffet.ui.timeline.TruncatedRows(truncatedKeys) { key ->
+            val opened = store.openSession.value
+            if (opened.sessionId == current.id && opened.epoch == epoch) store.holdExpandedRow(key)
+        }
+    }
     val sessionApi = remember(api, ownerId) { api?.forServer(ownerId) }
     val liveConnection = connection is RiffetConnectionState.Live
     val sessionCalls = riffet.ui.timeline.rememberSessionAgentCalls(sessionApi, current.id, liveConnection)
@@ -944,7 +972,6 @@ fun SessionScreen(
                 }
             }
             val scaffoldDensity = LocalDensity.current
-            var bottomBarHeight by remember(current.id) { mutableStateOf(0.dp) }
             var topNoticeHeight by remember(current.id) { mutableStateOf(0.dp) }
             var floatingAboveHeight by remember(current.id) { mutableStateOf(0.dp) }
             RiffetPageScaffold(
@@ -975,16 +1002,20 @@ fun SessionScreen(
                         val serverBadge by remember(store, current.id) {
                             store.list.map { riffet.ui.home.serverBadgeFor(current.id, it) }.distinctUntilChanged()
                         }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value))
-                        if (findOpen) SessionFindBar(store.find, readingKey = readingPos) else if (header != null) header.content {
-                            ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
-                        } else SessionTopBar(
+                        val connectionStatus: @Composable () -> Unit = {
+                            if (body != TranscriptBody.LOADING || connectionView !is ConnectionView.Syncing) {
+                                ConnectionIndicator(view = connectionView, onRetry = { store.retryConnection() })
+                            }
+                        }
+                        if (findOpen) SessionFindBar(store.find, readingKey = readingPos)
+                        else if (header != null) header.content(connectionStatus)
+                        else SessionTopBar(
                             session = current,
-                            connectionView = connectionView,
+                            connectionStatus = connectionStatus,
                             onBack = onBack,
                             onOpenMenu = onOpenMenu,
                             member = member,
                             onOpenDetails = onOpenDetails,
-                            onRetry = { store.retryConnection() },
                             serverBadge = serverBadge,
                             projectLine = projectLine,
                         )
@@ -1000,7 +1031,6 @@ fun SessionScreen(
                             .fillMaxWidth()
                             .wrapContentWidth()
                             .widthIn(max = readingWidth)
-                            .onSizeChanged { bottomBarHeight = with(scaffoldDensity) { it.height.toDp() } }
                             // Inside a tab the bar sits under the composer.
                             .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current),
                     ) {
@@ -1168,6 +1198,8 @@ fun SessionScreen(
                             TurnNavigator(
                                 ticks = ticks,
                                 activeIndex = activeTurnIndex,
+                                savedTurn = current.readingTurn,
+                                saveTurn = { turn -> store.updateSession(current.id, SessionUpdate(readingTurn = turn)).readingTurn },
                                 onJump = { position ->
                                     ticks.getOrNull(position)?.let { tick ->
                                         follow.pause()
@@ -1175,10 +1207,8 @@ fun SessionScreen(
                                             activeFocus = null
                                             scope.launch { listState.animateScrollToItemNear(tick.index) }
                                         } else if (tick.pos != null) {
-                                            // Delegate `store.jumpTo(pos)` exclusively to Timeline's focus effect so
-                                            // only one `AROUND` request is fired and `focusLanding` fences re-anchoring.
                                             turnJumpToken += 1
-                                            activeFocus = TimelineFocusTarget(tick.pos, turnJumpToken)
+                                            activeFocus = TimelineFocusTarget(tick.pos, turnJumpToken, tick.key)
                                         }
                                     }
                                 },
@@ -1194,6 +1224,7 @@ fun SessionScreen(
                                 .widthIn(max = readingWidth)
                                 .fillMaxWidth()
                                 .dropsWithScrollAway(scrollAway) { chromePadding.calculateBottomPadding().toPx() - navigationBars.getBottom(this) }
+                                .snackbarBottomBar()
                                 .onSizeChanged { floatingAboveHeight = with(scaffoldDensity) { it.height.toDp() } },
                         ) {
                             if (top == null) androidx.compose.runtime.key(store, current.id) {
@@ -1257,24 +1288,12 @@ fun SessionScreen(
                                 )
                             }
                         }
-
-                        // Keep snackbars above both persistent bottomBar and any above-dock floating notices.
-                        SnackbarClearance(height = bottomBarHeight + floatingAboveHeight)
                     }
                 },
             ) { chromePadding ->
-                // One fixed slot for five states. Deferred rows reveal once after the page settles;
-                // other body changes follow the page motion. The hoisted list and follow state survive both.
                 if (layout.entries.isNotEmpty()) {
                     lastRows.layout = layout
                     lastRows.tail = visible.lastOrNull()
-                }
-                val body = when {
-                    connection is RiffetConnectionState.Failed && visible.isEmpty() -> TranscriptBody.FAILED
-                    !loaded && visible.isEmpty() -> TranscriptBody.LOADING
-                    visible.isEmpty() -> TranscriptBody.EMPTY
-                    !entered -> TranscriptBody.ENTERING
-                    else -> TranscriptBody.TRANSCRIPT
                 }
                 AnimatedContent(
                     targetState = body,
@@ -1292,27 +1311,7 @@ fun SessionScreen(
                                 action = stringResource(Res.string.session_retry) to { store.retry() },
                             )
 
-                        TranscriptBody.LOADING ->
-                            Box(
-                                modifier = Modifier.fillMaxSize().padding(chromePadding),
-                                contentAlignment = Alignment.TopCenter,
-                            ) {
-                                // The stored transcript usually lands within a few frames: a placeholder shown at once
-                                // only flashes while the page settles. It fades in if the load is still going.
-                                // Counted from when the page is on screen: a tab kept composed behind another would have
-                                // used up the wait and show the skeleton on the switch's first frame.
-                                val onScreen = riffet.ui.theme.LocalPageActive.current || riffet.ui.theme.LocalPageInView.current
-                                var slow by remember { mutableStateOf(false) }
-                                LaunchedEffect(onScreen) {
-                                    slow = false
-                                    if (onScreen) { delay(SLOW_TRANSCRIPT_MILLIS); slow = true }
-                                }
-                                AnimatedVisibility(visible = slow, enter = fadeIn(riffet.ui.theme.LocalRiffetMotion.current.effects())) {
-                                    TranscriptSkeleton(
-                                        modifier = Modifier.fillMaxWidth().widthIn(max = readingWidth),
-                                    )
-                                }
-                            }
+                        TranscriptBody.LOADING -> TranscriptLoading(Modifier.fillMaxSize().padding(chromePadding))
 
                         TranscriptBody.EMPTY ->
                             Column(Modifier.fillMaxSize().padding(chromePadding)) {
@@ -1339,8 +1338,6 @@ fun SessionScreen(
                                 }
                             }
 
-                        TranscriptBody.ENTERING -> Box(Modifier.fillMaxSize())
-
                         TranscriptBody.TRANSCRIPT -> Box(modifier = Modifier.fillMaxSize()) {
                             // While this child leaves because the rows went away, it keeps the last rows it
                             // had: a list measured with none would reset the hoisted state to the top.
@@ -1364,7 +1361,7 @@ fun SessionScreen(
                                 contentPadding = chromePadding,
                                 layout = shown,
                                 tail = shownTail,
-                                onToggleProcess = folds::toggle,
+                                folds = folds,
                                 // Lines stay readable on a wide single pane; narrower windows are unchanged.
                                 modifier = Modifier.fillMaxSize().wrapContentWidth().widthIn(max = readingWidth).fillMaxWidth(),
                                 root = project?.cwd,
@@ -1430,6 +1427,8 @@ fun SessionScreen(
                                 },
                                 onReaderAtEndChanged = store::setReaderAtEnd,
                                 onJumpToPos = store::jumpTo,
+                                onJumpToTurn = { turn, pos -> store.jumpToTurn(current.id, turn, pos) },
+                                onTurnUnavailable = { snackbar?.show(readingUnavailable) },
                                 onFocusSettled = { settled -> if (activeFocus == settled) activeFocus = null },
                             )
                             }
@@ -1503,9 +1502,6 @@ fun SessionScreen(
     )
 }
 
-/** How long a transcript may take to load before the page shows that it is loading. */
-private const val SLOW_TRANSCRIPT_MILLIS = 400L
-
 /**
  * The last frame's transcript projection, which the next frame is diffed against.
  *
@@ -1513,7 +1509,7 @@ private const val SLOW_TRANSCRIPT_MILLIS = 400L
  * price for re-grouping every streamed chunk.
  */
 internal class PreviousTimeline {
-    var presentation: riffet.ui.timeline.TimelinePresentation? = null
+    var presentation: PreparedTimeline<TimelinePresentation>? = null
     var presentationLive: Boolean = false
     var grouping: TimelineGrouping? = null
     var layout: TimelineLayout? = null
@@ -1524,15 +1520,15 @@ internal class PreviousTimeline {
      * back from a drilled-down session, preventing empty-loading flashes and stale-cache refolds.
      */
     fun retain(
-        incoming: riffet.ui.timeline.TimelinePresentation?,
+        incoming: PreparedTimeline<TimelinePresentation>?,
         cached: Boolean,
-    ): riffet.ui.timeline.TimelinePresentation? {
+    ): PreparedTimeline<TimelinePresentation>? {
         val prior = presentation
         if (incoming == null) return prior
-        val hasPriorRows = prior != null && prior.loaded && prior.grouping.items.isNotEmpty()
-        if (hasPriorRows && (!incoming.loaded || (presentationLive && cached))) return prior
+        val hasPriorRows = prior != null && prior.content.loaded && prior.content.grouping.items.isNotEmpty()
+        if (hasPriorRows && (!incoming.content.loaded || (presentationLive && cached))) return prior
         presentation = incoming
-        if (incoming.loaded && !cached) presentationLive = true
+        if (incoming.content.loaded && !cached) presentationLive = true
         return incoming
     }
 }
@@ -1546,12 +1542,11 @@ internal class PreviousTimeline {
 @Composable
 private fun SessionTopBar(
     session: Session,
-    connectionView: riffet.ui.state.ConnectionView,
+    connectionStatus: @Composable () -> Unit,
     onBack: () -> Unit,
     onOpenMenu: (() -> Unit)?,
     member: riffet.contracts.AgentMember?,
     onOpenDetails: () -> Unit,
-    onRetry: () -> Unit,
     serverBadge: riffet.ui.home.ServerBadgeInfo? = null,
     projectLine: String? = null,
 ) {
@@ -1614,7 +1609,7 @@ private fun SessionTopBar(
                 }
             }
         }
-        ConnectionIndicator(view = connectionView, onRetry = onRetry)
+        connectionStatus()
         // Last in the bar: unified info entry across phone, tablet and team conversation headers.
         PageBarAction(
             icon = RiffetIcons.Info,
@@ -1644,44 +1639,13 @@ internal fun TranscriptMessage(
     )
 }
 
-/** Calm transcript-shaped skeleton shown while a slow initial transcript fetch is in flight. */
-@Composable
-private fun TranscriptSkeleton(modifier: Modifier = Modifier) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val bubbleShape = RoundedCornerShape(metrics.groupRadius)
-    Column(
-        modifier = modifier.padding(horizontal = TimelineRhythm.gutter, vertical = metrics.sectionGap),
-        verticalArrangement = Arrangement.spacedBy(metrics.sectionGap),
-    ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.56f).height(40.dp), shape = bubbleShape)
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.92f).height(14.dp))
-                SkeletonBlock(Modifier.fillMaxWidth(0.84f).height(14.dp))
-                SkeletonBlock(Modifier.fillMaxWidth(0.58f).height(14.dp))
-            }
-        }
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.42f).height(36.dp), shape = bubbleShape)
-            }
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SkeletonBlock(Modifier.fillMaxWidth(0.88f).height(14.dp))
-                SkeletonBlock(Modifier.fillMaxWidth(0.70f).height(14.dp))
-            }
-        }
-    }
-}
-
 private class LastRows {
     var layout: TimelineLayout? = null
     var tail: riffet.core.TimelineItem? = null
 }
 
 /** What the transcript's slot shows; a change of kind cross-fades. */
-private enum class TranscriptBody { FAILED, LOADING, EMPTY, ENTERING, TRANSCRIPT }
+private enum class TranscriptBody { FAILED, LOADING, EMPTY, TRANSCRIPT }
 
 /**
  * Mirrors web's `showsRunningCompaction`: inspects **rendered** entries (ignoring compaction rows

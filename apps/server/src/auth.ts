@@ -60,7 +60,7 @@ const FILE_SITE_TTL_MS = 12 * 3600_000;
  * the one whose pinned certificate opened the tunnel the connection came through (docs/SERVER-LINKS.md §4).
  */
 export type AuthKind = 'cookie' | 'device' | 'link';
-export interface AuthContext { kind: AuthKind; cookie?: string; deviceId?: string; linkServerId?: string }
+export interface AuthContext { kind: AuthKind; cookie?: string; deviceId?: string; linkServerId?: string; webPeer?: string }
 
 const DEVICE_TOKEN = /^wkn_([0-9a-f]{16})_(.+)$/;
 const SESSION_COOKIE = 'cw_session';
@@ -89,7 +89,7 @@ export class Auth {
   /** Cookies ended by a logout, kept until they would have expired anyway. */
   private revokedSessions: Record<string, number> = {};
   private hostsCache?: { at: number; hosts: ReadonlySet<string> };
-  constructor(stateDir: string, options: {token?:string;host?:string;allowedHosts?:string[];auth?:boolean;trustedNetworks?:string[]} = {}) {
+  constructor(stateDir: string, options: {token?:string;host?:string;allowedHosts?:string[];auth?:boolean;trustedNetworks?:string[]} = {}, private readonly webLoginGrant?: (serverId:string)=>string|undefined) {
     this.trusted=trustedNetworks(options.trustedNetworks);
     mkdirSync(stateDir,{recursive:true,mode:0o700});
     const path=join(stateDir,'access-token');
@@ -171,7 +171,7 @@ export class Auth {
     }
     // Token-free access is for this machine only. A proxy on the same machine connects from
     // loopback, so a forwarded request or one addressed to a non-loopback name is refused as well.
-    if(!this.tokenRequired&&!localRequest(request))throw new AppError('LOCAL_ACCESS_ONLY','Token-free access only accepts local connections',403);
+    if(!this.tokenRequired&&!localRequest(request)&&!(relayed&&this.webLoginGrant?.(relayed)))throw new AppError('LOCAL_ACCESS_ONLY','Token-free access only accepts local connections',403);
     // Anyone on the peer's machine can reach its relay port, so a short token fit only for a loopback binding stays local.
     if(relayed&&this.token.length<24)throw new AppError('WEAK_TOKEN','Opening this server through a link requires an access token with at least 24 characters',403);
   }
@@ -180,14 +180,21 @@ export class Auth {
   cookie(request: FastifyRequest): string | undefined {
     return this.cookieSession(request)?.cookie;
   }
-  private cookieSession(request: FastifyRequest): {cookie:string;nonce:string;exp:number;deviceId?:string} | undefined {
+  /** A delegated cookie is signed in a separate domain. Old versions and direct connections reject it. */
+  private webSignature(peer: string, payload: string): string | undefined {
+    const grant = this.webLoginGrant?.(peer);
+    return grant ? 'web:' + this.sign('link-web:' + grant + ':' + payload) : undefined;
+  }
+  private cookieSession(request: FastifyRequest): {cookie:string;nonce:string;exp:number;deviceId?:string;webPeer?:string} | undefined {
     // Over HTTPS the cookie is `__Host-` prefixed, so nothing served over HTTP or from a subdomain can set or replace it.
     const cookies=request.headers.cookie?.split(';').map(c=>c.trim())??[];
     const raw=cookies.find(c=>c.startsWith(`${SECURE_SESSION_COOKIE}=`))?.slice(SECURE_SESSION_COOKIE.length+1)??cookies.find(c=>c.startsWith(`${SESSION_COOKIE}=`))?.slice(SESSION_COOKIE.length+1);
     if (!raw) return;
     const split=raw.lastIndexOf('.'); if (split<0) return;
     const payload=raw.slice(0,split),signature=raw.slice(split+1);
-    if (!equal(signature,this.sign(payload))) return;
+    const webPeer = signature.startsWith('web:') ? linkWebOfRequest(request.raw) : undefined;
+    const expected = webPeer ? this.webSignature(webPeer, payload) : this.sign(payload);
+    if (!expected || !equal(signature,expected)) return;
     let deviceId:string|undefined;
     let nonce:string;
     let exp:number;
@@ -207,7 +214,7 @@ export class Auth {
         this.touchDevice(device);
       }
     } catch { return; }
-    return {cookie:raw,nonce,exp,...(deviceId?{deviceId}:{})};
+    return {cookie:raw,nonce,exp,...(webPeer?{webPeer}:{}),...(deviceId?{deviceId}:{})};
   }
   csrf(cookie: string) { return this.sign('csrf:'+cookie); }
   isAuthenticated(request: FastifyRequest) { return Boolean(this.cookie(request)) || Boolean(this.bearer(request)); }
@@ -265,13 +272,19 @@ export class Auth {
     const exp=Math.min(Math.ceil((Date.now()+FILE_SITE_TTL_MS)/3600_000)*3600_000,session?.exp??Infinity);
     const body={p:scope.projectId,r:scope.root,...(scope.only?{o:scope.only}:{}),exp,...(context.deviceId?{d:context.deviceId}:{}),...(nonce?{n:nonce,ep:this.sessionEpoch}:{})};
     const payload=Buffer.from(JSON.stringify(body)).toString('base64url');
-    return `${payload}.${this.sign('file-site:'+payload)}`;
+    const value = 'file-site:'+payload;
+    const signature = session?.webPeer ? this.webSignature(session.webPeer,value) : this.sign(value);
+    if (!signature) throw new AppError('UNAUTHENTICATED','Web access was revoked',401);
+    return `${payload}.${signature}`;
   }
-  fileSite(token: string): FileSiteScope | undefined {
+  fileSite(token: string, request?: FastifyRequest): FileSiteScope | undefined {
     const split=token.lastIndexOf('.');
     if (split<0) return;
     const payload=token.slice(0,split);
-    if (!equal(token.slice(split+1),this.sign('file-site:'+payload))) return;
+    const signature=token.slice(split+1);
+    const peer=signature.startsWith('web:') && request ? linkWebOfRequest(request.raw) : undefined;
+    const expected=peer ? this.webSignature(peer,'file-site:'+payload) : this.sign('file-site:'+payload);
+    if (!expected || !equal(signature,expected)) return;
     try {
       const body=JSON.parse(Buffer.from(payload,'base64url').toString('utf8'));
       if (typeof body.p!=='string'||typeof body.r!=='string'||typeof body.exp!=='number'||body.exp<=Date.now()) return;
@@ -385,7 +398,16 @@ export class Auth {
     const session=this.cookieSession(request),cookie=session?.cookie;
     if (!cookie) throw new AppError('UNAUTHENTICATED','Sign in with the local access token',401);
     if (mutate && !equal(String(request.headers['x-csrf-token']??''),this.csrf(cookie))) throw new AppError('INVALID_CSRF','Refresh the page before retrying this operation',403);
-    return {kind:'cookie',cookie,...(session?.deviceId?{deviceId:session.deviceId}:{})};
+    if (session?.webPeer) {
+      // Changing trust and forwarding to a third server require a separate sign-in.
+      const route = request.routeOptions?.url ?? '';
+      const area = route.split('/')[2];
+      if (area === 'links' || route === '/api/servers/:serverId/*' || route === '/api/settings/secrets/reveal'
+        || (['pairing','devices','security','auth'].includes(area ?? '') && mutate && route !== '/api/auth/logout')) {
+        throw new AppError('LINK_FORBIDDEN','Sign in directly to manage trust or access another server',403);
+      }
+    }
+    return {kind:'cookie',cookie,...(session?.webPeer?{webPeer:session.webPeer}:{}),...(session?.deviceId?{deviceId:session.deviceId}:{})};
   }
   /** Long-lived streams must stop at revocation, rather than wait for their next reconnect. */
   onRevoke(request: FastifyRequest, close:()=>void): ()=>void {
@@ -394,7 +416,9 @@ export class Auth {
     if(context.deviceId)keys.push(`device:${context.deviceId}`);
     if(context.linkServerId)keys.push(`link:${context.linkServerId}`);
     // A cookie ends by logout or revoke-all even when it carries no device id (master-token sessions).
-    const nonce=context.kind==='cookie'?this.cookieSession(request)?.nonce:undefined;
+    const session=context.kind==='cookie'?this.cookieSession(request):undefined;
+    const nonce=session?.nonce;
+    if(context.webPeer)keys.push(`web:${context.webPeer}`);
     if(nonce)keys.push(`cookie:${nonce}`);
     for(const key of keys){
       let listeners=this.revocations.get(key);
@@ -411,7 +435,8 @@ export class Auth {
     };
   }
   /** Closes the streams a linked server holds open here: the link ended or lost its inbound switch. */
-  revokeLink(serverId: string) { this.closeStreams(`link:${serverId}`); }
+  revokeLink(serverId: string) { this.closeStreams(`link:${serverId}`); this.revokeWebLogin(serverId); }
+  revokeWebLogin(serverId: string) { this.closeStreams(`web:${serverId}`); }
   private closeStreams(key: string) {
     const listeners=this.revocations.get(key);
     this.revocations.delete(key);
@@ -419,12 +444,14 @@ export class Auth {
   }
   /** Cookie-shaped compatibility wrapper. Device callers should use `authenticate`. */
   require(request: FastifyRequest, mutate = false): string { return this.authenticate(request,mutate).cookie ?? ''; }
-  login(reply: FastifyReply, request: FastifyRequest, deviceId?: string): string {
+  login(reply: FastifyReply, request: FastifyRequest, deviceId?: string, webPeer?: string): string {
     if (deviceId!==undefined&&!this.devices.some(device=>device.id===deviceId)) throw new AppError('DEVICE_NOT_FOUND','No such paired device',404);
     // A cookie that crossed the network in the clear may have been copied, so it lasts a day (docs/TRANSPORT-SECURITY.md §4).
     const maxAge=!request.raw||secureTransport(request,this.trusted)?SESSION_COOKIE_BUDGET.secureMaxAgeSeconds:SESSION_COOKIE_BUDGET.insecureMaxAgeSeconds;
     const payload=Buffer.from(JSON.stringify({nonce:randomBytes(24).toString('base64url'),exp:Date.now()+maxAge*1000,ep:this.sessionEpoch,...(deviceId?{deviceId}:{})})).toString('base64url');
-    const cookie=payload+'.'+this.sign(payload);
+    const signature=webPeer ? this.webSignature(webPeer,payload) : this.sign(payload);
+    if (!signature || (webPeer && webPeer!==linkWebOfRequest(request.raw))) throw new AppError('UNAUTHENTICATED','Web access was revoked',401);
+    const cookie=payload+'.'+signature;
     // Only a page served over HTTPS keeps a `Secure` cookie; `localhost` over HTTP is left as it was, since not every
     // engine keeps one there.
     const https=request.protocol==='https' || request.headers.origin?.startsWith('https://');

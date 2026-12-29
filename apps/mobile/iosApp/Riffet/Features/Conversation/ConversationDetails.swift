@@ -219,9 +219,11 @@ struct ConversationDetails: View {
         .sheet(isPresented: $showingContext) { contextSheet.riffetTypeBoundary() }
         .sheet(isPresented: $editingTaskStatus) {
             if let task = linkedTask {
-                TaskStatusSheet(task: task) { nextStatus in
+                let owner = workbench.serverOf(current.id)
+                TaskStatusSheet(task: task, workbench: workbench, serverID: owner) { nextStatus in
                     Task { await updateTaskStatus(task: task, status: nextStatus) }
                 }
+                .id([owner, current.id, task.id])
             }
         }
         .sheet(isPresented: $editingMember) {

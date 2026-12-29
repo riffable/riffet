@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -90,6 +91,7 @@ import riffet.ui.composer.outboxIO
 import riffet.ui.composer.NativeSessionCreationOutbox
 import riffet.ui.composer.PendingSessionCreation
 import riffet.ui.composer.NativeSendOutbox
+import riffet.ui.composer.OutboxEntry
 import riffet.ui.composer.OutboxStore
 import riffet.ui.composer.UploadableAttachment
 import riffet.ui.composer.UploadableFile
@@ -108,6 +110,45 @@ import riffet.shared.agentSlashCatalog
 import riffet.shared.stopNativeActivity
 import riffet.shared.SessionLane
 import riffet.shared.sessionLanes
+
+/** A single outline jump. Cancelling a waiter never cancels a subsequent jump. */
+class TurnJump internal constructor(private val job: Job, private val applied: () -> Boolean) {
+    fun cancel() = job.cancel()
+    val finished: Boolean get() = job.isCompleted
+    val succeeded: Boolean get() = finished && !job.isCancelled && applied()
+
+    @Throws(Exception::class)
+    suspend fun result(): Boolean {
+        try {
+            job.join()
+        } finally {
+            if (!job.isCompleted) job.cancel()
+        }
+        return succeeded
+    }
+}
+
+/** What [SessionSync] needs of the store around it. */
+internal class SyncHooks(
+    val pendingEntries: suspend (List<Run>) -> List<OutboxEntry>,
+    val upsertEntries: suspend (Run) -> Unit,
+    val applySession: (Session) -> Unit,
+    val signedOut: () -> Unit,
+    val unauthenticated: StateFlow<Boolean>,
+    val liveMetrics: MutableStateFlow<Map<String, RunMetrics>>,
+    val paused: () -> Boolean,
+    /** The session's activity stamp in the list, stored with its rows so prefetch can skip it. */
+    val activityStamp: (String) -> String?,
+    /** The server answered that the conversation is deleted (410 `SESSION_DELETED`). */
+    val deleted: (String) -> Unit = {},
+    /** A different conversation was opened, or the open one was dropped: find-in-conversation ends. */
+    val conversationChanged: () -> Unit = {},
+    /** The stream is being served: the server is there ([ServerReachability.reached]). */
+    val reached: () -> Unit = {},
+    /** The stream lost its connection and is dialling again ([ServerReachability.failed]). */
+    val failed: () -> Unit = {},
+    val observeStops: suspend (String, SessionControlSnapshot?, Boolean) -> Unit = { _, _, _ -> },
+)
 
 /**
  * Native hosts observe the current [StoreState] and issue commands through this store.
@@ -164,7 +205,7 @@ class SessionStore(
         probe ?: { api.answers() },
         // An answer after a failure: the open stream and the list catch up now, not after their backoff. Dispatched,
         // so a stream reporting itself live has recorded that before the wake looks at it.
-        onRecovered = { scope.launch { wake() } },
+        onRecovered = { scope.launch { if (!paused) wake() } },
     )
 
     private val _unlinkedSession = MutableSharedFlow<String>(extraBufferCapacity = 1)
@@ -405,6 +446,7 @@ class SessionStore(
             signedOut = { signedOut() },
             unauthenticated = _unauthenticated,
             liveMetrics = _liveMetrics,
+            paused = { paused },
             activityStamp = { id -> lists.list.value.sessions.firstOrNull { it.id == id }?.activityStamp() },
             deleted = { id -> lists.removeLocally(listOf(id)) },
             conversationChanged = { find.close() },
@@ -463,10 +505,23 @@ class SessionStore(
     @Throws(Exception::class)
     suspend fun expandRow(key: String): Boolean = sync.expandRow(key)
 
+    /** Keep the opened row whole until the UI leaves it or this conversation closes. */
+    @Throws(Exception::class)
+    suspend fun holdExpandedRow(key: String) = sync.holdExpandedRow(key)
+
+    /** Resolve a visible child detail in its own resident window, even when main has the same key. */
+    @Throws(Exception::class)
+    suspend fun holdExpandedSubagentRow(toolCallId: String, key: String) = sync.holdExpandedRow(key, toolCallId)
+
     /** Sync v3: shows the rows around [pos] (a row's `pos`, e.g. an outline turn's `startPos` or a search hit). */
-    fun jumpTo(pos: Long) {
-        sync.jumpTo(pos)
-    }
+    fun jumpTo(pos: Long) = sync.jumpTo(pos)
+
+    /** Swift keeps this handle to cancel the actual request when the reader drags or leaves. */
+    fun startTurnJump(sessionId: String, turn: String, pos: Long): TurnJump? = sync.startTurnJump(sessionId, turn, pos)
+
+    @Throws(Exception::class)
+    suspend fun jumpToTurn(sessionId: String, turn: String, pos: Long): Boolean =
+        startTurnJump(sessionId, turn, pos)?.result() == true
 
     /** Sync v3: the rows after the newest one held, after paging or jumping away from the newest. */
     fun loadNewer() {
@@ -764,7 +819,7 @@ class SessionStore(
     }
 
     /** Invalidate the stream before the linked object's route can disappear. */
-    private fun closeSelected() {
+    internal fun closeSelected() {
         pendingDiscussion = null
         sync.clear()
         _liveMetrics.value = emptyMap()
@@ -1083,13 +1138,12 @@ class SessionStore(
     fun wake(networkChanged: Boolean) {
         log("wake connection=${core.value.connection} networkChanged=$networkChanged paused=$paused")
         if (_unauthenticated.value) return
-        val wasPaused = paused
+        val redial = paused || networkChanged
         paused = false
-        when (core.value.connection) {
-            is RiffetConnectionState.Failed -> retry()
-            RiffetConnectionState.Reconnecting, RiffetConnectionState.Live -> if (networkChanged) retry() else sync.wake()
-            RiffetConnectionState.Connecting -> if (wasPaused || networkChanged) retry() else sync.wake()
-            RiffetConnectionState.Idle -> Unit
+        val state = core.value.connection
+        if (state != RiffetConnectionState.Idle) {
+            if (redial || state is RiffetConnectionState.Failed) retry()
+            sync.wake(redial)
         }
         // Back in front after a while, or currently showing a load error: catch up the lists too.
         if (lists.list.value.error != null || platformNowMillis() - lists.refreshedAt > REFRESH_ON_WAKE_MILLIS) refresh()

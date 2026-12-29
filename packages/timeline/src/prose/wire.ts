@@ -919,6 +919,29 @@ export function decodeProseDocument(buf: Uint8Array, previous?: ProseDocument | 
   return { version, flags, settledPrefixBlocks, visibleText, blocks, headings, footnotes };
 }
 
+/** Only the Web delta export includes this trailer. All offsets in the suffix are already global. */
+export function decodeProseStreamDelta(buf: Uint8Array, previous: ProseDocument): ProseDocument {
+  const end = buf.byteLength - 12;
+  if (end < RPRS_HEADER_BYTES) throw new ProseWireError('Truncated stream delta');
+  const trailer = new DataView(buf.buffer, buf.byteOffset + end, 12);
+  const blocks = trailer.getUint32(0, true);
+  const headings = trailer.getUint32(4, true);
+  const visible = trailer.getUint32(8, true);
+  const suffix = decodeProseDocument(buf.subarray(0, end));
+  if (!blocks && !headings && !visible) return suffix;
+  if (blocks !== previous.settledPrefixBlocks || blocks > previous.blocks.length ||
+      headings > previous.headings.length || visible > previous.visibleText.length ||
+      blocks > suffix.settledPrefixBlocks) {
+    throw new ProseWireError('Stream prefix does not match previous document');
+  }
+  return {
+    ...suffix,
+    visibleText: previous.visibleText.slice(0, visible) + suffix.visibleText,
+    blocks: previous.blocks.slice(0, blocks).concat(suffix.blocks),
+    headings: previous.headings.slice(0, headings).concat(suffix.headings),
+  };
+}
+
 /** Decodes an `RPHL` v1 binary buffer into syntax-highlighted lines. */
 export function decodeHighlightLines(buf: Uint8Array): HighlightedLines {
   if (buf.byteLength < RPHL_HEADER_BYTES) {

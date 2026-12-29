@@ -9,6 +9,7 @@ struct PluginWebScreen: View {
     let workbench: Workbench
     let plugin: PluginDescriptor
     let view: ViewDeclaration
+    var fromSettings = false
 
     @State private var instanceID = UUID().uuidString
     @State private var compiledRules: (network: Bool, list: WKContentRuleList)?
@@ -25,7 +26,8 @@ struct PluginWebScreen: View {
     private var livePlugin: PluginDescriptor? { plugins.directory.plugins.first { $0.id == plugin.id } }
     private var current: PluginDescriptor { livePlugin ?? plugin }
     private var currentView: ViewDeclaration? {
-        current.declared?.views?.first { $0.id == view.id } ?? current.mainWebView
+        guard let target = current.phoneWebView, target.id == view.id else { return nil }
+        return target
     }
     private var enabled: Bool { livePlugin?.enabled ?? (!plugins.directory.loaded && plugin.enabled) }
     private var networkAllowed: Bool { (current.capabilities ?? []).contains("network") }
@@ -104,12 +106,7 @@ struct PluginWebScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink {
-                    PluginPageScreen(workbench: workbench, plugin: current)
-                } label: {
-                    Image(systemName: "puzzlepiece")
-                }
-                .accessibilityLabel(String(localized: "管理插件", bundle: .riffet))
+                PluginSettingsAction(workbench: workbench, plugin: current, fromSettings: fromSettings)
             }
         }
         .onAppear { appeared = true }

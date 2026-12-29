@@ -38,6 +38,8 @@
 - 侧栏「按时间平铺」把 3000 个会话全部挂载：首页 48,269 个 DOM 节点、GC 前 JS 堆 325 MB，每次点击都要对整棵树做样式计算。改成窗口化后约 2000 个节点（`app/Sidebar.tsx` 的 `entries`），按项目分组时「展开其余」同样只挂载可见的行。
 - 命令面板把每个会话都当作候选并全部挂载，打开时单帧 519 ms（强制布局 378 ms）；窗口化后 64 ms，无长动画帧（`app/CommandPalette.tsx`）。⌘K 的标题结果同样窗口化，内容搜索的会话范围菜单只列最近 `SCOPE_MENU_SESSIONS` 个（`app/SessionSearchDialog.tsx`）。
 
+会话侧列的大纲也用 `useListWindow`。只在当前轮改变或首次得到实测行高时定位，避免正文流式更新把手动上翻的目录拉回原处。大纲、产出和实时速度与正文一起按帧发布。
+
 ### 2.2 DOM 规模决定每次强制布局的价钱
 
 `getAnimations()`、`offsetWidth`、`getBoundingClientRect()`、`getComputedStyle()` 在样式或布局失效时会先把整份文档算一遍，代价随节点数增长，而不是随读的那个元素。
@@ -88,7 +90,11 @@
 
 ### 2.9 补偿滚动不算跳动，跳动要看阅读行
 
-窗口化的列表在上方挂载行时，会在同一帧里调整 `scrollTop` 来保住阅读位置。Layout Instability 也把这种补偿计入 CLS，所以转录快速上滑时 CLS 会到 10 以上，而读者并没有看到跳动。判断是否跳动，看阅读行在屏幕上的位移是否偏离手势的速度（`perf:web` 输出的「visible jumps」），不看 CLS 和 `scrollTop` 的差值。
+窗口化的列表在上方挂载行时，会在同一帧里调整 `scrollTop` 来保住阅读位置。Layout Instability 也把这种补偿计入 CLS，所以转录快速上滑时 CLS 会到 10 以上，而读者并没有看到跳动。判断是否跳动，看阅读行在屏幕上的位移是否偏离手势的速度（`perf:web` 输出的「visible jumps」），不看 CLS 和 `scrollTop` 的差值。只比较前后两帧都在视口内的同一行，按实际帧间隔换算预期位移。掉帧另计。
+
+连续手势之间有短暂停顿。此前的中位速度为零时，用起步帧之后三次可比观测的速度中位数核对起步位移，保留原跳动阈值。缺少可比的移动样本时该场景失败。
+
+手机布局按可见滚动区域拆分滑动距离，用触摸事件逐步移动。部分无头浏览器的合成滚动手势只发按下和抬起，实际未滚动。触摸事件可能合并到同一帧，尤其是快速短滑。手机端输出 `touch reading-row pace deviations`，表示位移偏差次数，需结合手势轨迹核对。
 
 补偿必须与挂载在同一帧完成：先记下阅读锚点（`preserveBeforeChange`），再挂载，在绘制前恢复。
 
@@ -142,6 +148,8 @@ pnpm perf:web preview $D          # 5273 端口，代理到 4417
 pnpm perf:web run                         # 全部场景
 pnpm perf:web run longTranscript palette  # 指定场景；pnpm perf:web list 列出全部
 pnpm perf:web run composer --mobile --cpu 4 --profile
+pnpm perf:web run streamingLong --dir "$D" --turns 1000 --check
+pnpm perf:web run streamingComposer --dir "$D" --turns 1000 --check
 pnpm perf:web run settings --section 服务管理 --alloc
 pnpm perf:web run runningAnimations --profile --seconds 10
 pnpm perf:web run switchReload
@@ -149,9 +157,17 @@ pnpm perf:web run terminalActivity --seconds 10
 pnpm perf:web stream $D --turns 20 --every 500   # 让「进行中」会话持续收到新的回合
 ```
 
+`--check` 可用于 `streaming`、`streamingLong`、`streamingComposer`、`composer` 和 `palette`，省略场景名时检查这五项。前两项要求收到新回合且长动画帧为零；输入场景要求 Event Timing 可用、每步都收到按键，最慢输入不超过 100 ms。缺少采集证据或超出预算时退出码为 1。
+
+`streamingComposer` 同时追加回合和输入 60 个字符。要在输入期间看到新正文行、输入框字符数增加 60，并收到本批最后一轮。报告的用时包含等待新消息的时间，按键延迟看 INP。
+
+`startup` 放在第一项时跳过预热，测冷启动要使用新浏览器配置目录。`openInApp` 同时核对目标会话路径和正文。已经打开目标时跳过这次切换。
+
+命令面板和搜索按浏览器所在平台发送快捷键，逐步核对焦点与输入值。耗时低于采集下限的按键只计入事件次数。检查粘贴时会把测试文本写进浏览器剪贴板。
+
 每一步输出一行：
 
-- 用时、帧数；
+- 用时、帧数。导航另外记录从发起请求到首次检测到目标的时间，整步用时还包括等待页面稳定的时间。
 - 超过 33 ms 的帧、p95 与最长帧；
 - 长动画帧的个数与阻塞时长（`LoAF n/ms`）；
 - 最慢的一次输入（`INP`）、布局偏移（`CLS`）；
@@ -210,7 +226,8 @@ done
 | 设置 | `settings` | 每个分区打开与滑动时单帧 ≤ 50 ms |
 | 统计 | `stats` | 切换范围时单帧 ≤ 100 ms |
 | 进行中的会话 | `streaming` | 每 0.4 秒到达一轮时无长动画帧 |
-| 进行中的长会话 | `streamingLong --turns 1000` | 同上；现状见 §6 |
+| 进行中的长会话 | `streamingLong --turns 1000` | 同上 |
+| 长会话里边生成边打字 | `streamingComposer --turns 1000` | 收到新回合，输入完整，最慢输入 ≤ 100 ms |
 | 运行指示 | `runningAnimations` | Chromium 主线程渲染管线满足 §1 的运行指示预算 |
 | 终端标题 | `terminalActivity` | 原生 Agent 的高频盲文标题变化时没有全局列表变更帧或 `/api/terminals` 请求 |
 | 会话切换和整页刷新 | `switchReload` | 18 次切换和 4 次刷新后，回到同一会话。Full GC 后的 DOM、文档和监听器数量无持续增长 |
@@ -236,10 +253,10 @@ done
 与规则不符的现有代码。改掉哪条就删哪条；新留下的不一致也记进来。
 
 - §1、§2.4：打开会话时，转录在一帧里渲染出整个窗口（`app/session/useSessionSync.ts` 的 `coalesced` flush）。图片会话桌面 46 ms，`--cpu 4` 下 310 ms；刷新后打开 260 轮的会话，首个长帧约 200 ms，在会话流的 `hello` 之后。可以把首次挂载分帧，或用 transition 让它可中断，但要先确认阅读锚点在可中断的渲染下仍然成立。
-- §2.2：转录滑动时，每个 scroll 事件都要逐行读一遍挂载行的矩形（`TranscriptView.tsx` 的 `ensureWindow` → `syncMounted`，`readingAnchor.ts` 的 `captureReadingAnchor`）。桌面每帧约 1.5 ms，`--cpu 4` 下约 6 ms。应合并到每帧一次，滚动路径上不重复 ResizeObserver 已经量过的高度。
+- §2.2：滚动时复用已测量的行高。保留阅读位置时，`readingAnchor.ts` 的 `captureReadingAnchor` 仍会读取挂载行的矩形。
 - §2.3：`Workbench` 订阅整份会话列表，每次列表更新都要做几件 O(n) 的事（`keepSessionPanels` 的 Set、`recentModel` 的日期解析、收件箱计数、侧栏会话筛选与未读计数），侧栏的每一行订阅 6 个 store。按现在的数据量测下来不贵（进行中的会话 9 秒里忙碌 198 ms），但开销随会话数增长。
 - §2.4：图片、终端粘贴和旧服务器兼容上传仍使用 base64 JSON，单个上限 24 MiB。普通文件用 `Blob.slice` 逐块上传，每次最多 4 MiB。
 - §2.4：每张 Mermaid 图起一个 iframe，各自加载渲染器（`app/session/MermaidDiagram.tsx`），没有共享的渲染器，也没有并发上限。
 - §2.4：转录分组每次发布都对整个窗口做几遍扫描（[performance.md](performance.md) §6 的 `transcriptTurns`）：打开 260 轮的会话时，桌面自身时间 18 ms，`--cpu 4` 下 77 ms。流式输出期间每次到达不超过 0.5 ms，不需要增量化。
-- §1：约 1000 轮的会话在流式输出期间，每到达一轮有一个超过 50 ms 的长动画帧（`streamingLong --turns 1000`，2026-12-05：桌面最长 66–93 ms，`--cpu 4` 下 300–356 ms）；约 260 轮时桌面没有。时间在 `EventSource.onoutline` 的处理（桌面 33–44 ms）和 `useSessionSync.ts` 的 `coalesced` flush 引起的渲染与提交（23–43 ms）里；一轮到达会因行、`outline`、`metrics` 三个事件渲染三次。
+- §1：粘贴 6500 行文本时已跳过多余的镜像测量，原生输入框的一次粘贴仍超过 100 ms。
 - Service Worker 安装时预缓存全部按需加载的分块（`sw.ts`），与首屏的请求抢带宽。

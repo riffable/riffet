@@ -6,6 +6,16 @@ import kotlin.test.assertNull
 
 class ToolImageSourceTest {
     @Test
+    fun previewAndOriginalKeepTheSamePeerAndSnapshot() {
+        val original = "https://entry/api/servers/peer/sessions/s-1/media?snapshot=blob%3Aabc#page"
+        val preview = imageUrlWithEdge(original, 1080)
+        assertEquals("https://entry/api/servers/peer/sessions/s-1/media?snapshot=blob%3Aabc&maxEdge=1080#page", preview)
+        assertEquals(original, imageUrlWithEdge(preview, null))
+        val rendered = "https://entry/api/attachments/a?render=preview"
+        assertEquals(rendered, imageUrlWithEdge(rendered, 1080))
+    }
+
+    @Test
     fun classifiesSessionBlobUrisAsServerPaths() {
         val blob = "/api/sessions/s-1/blobs/2787f14f36e8cd732936c31148fc24ad35fbe3c0fd02e90ccb52957b71dc198b"
         assertEquals(

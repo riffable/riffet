@@ -161,14 +161,14 @@ it('ignores superseded bootstrap and delta responses after a fresh bootstrap has
     await lists.load();
     disconnect = lists.connect();
     stream.dispatchEvent(new MessageEvent('changed', { data: JSON.stringify({ revision: 2, terminals: 1 }) }));
-    expect(sessionsSince).toHaveBeenCalledWith(1, 'W/"1"');
+    expect(sessionsSince).toHaveBeenCalledWith(1, 'W/"1"', expect.any(AbortSignal));
 
     const older = lists.load();
     const latest = await lists.load();
     staleBootstrap.resolve({ ...sync(2), sessions: [] });
     expect(await older).toBe(latest);
     staleDelta.resolve({ unchanged: false, etag: 'W/"2"', data: { revision: 2, sessions: [], removed: [finished.id] } });
-    await vi.waitFor(() => expect(sessionsSince).toHaveBeenCalledWith(3, 'W/"3"'));
+    await vi.waitFor(() => expect(sessionsSince).toHaveBeenCalledWith(3, 'W/"3"', expect.any(AbortSignal)));
     expect(lists.get().sessions).toEqual([finished]);
   } finally {
     disconnect?.();

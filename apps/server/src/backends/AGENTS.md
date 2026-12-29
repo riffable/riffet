@@ -59,6 +59,7 @@ verify:
 
 ## 排障
 
+- 会话进入或退出等待时，`watch-hub.ts#applyState` 记录 `[attention]`，可按会话和回合核对交互类型、来源和操作原因。自己维护会话状态的插件另查驱动日志。
 - `service-dispatch.ts#sendRun` 把 Claude 粘贴回执和 Enter 意图记为 `pasted`、`submitting`；按原 Run 尝试与终端绑定核对，超时查 `diagnostic.stage`，重启查 `native.stage`，都不自动重发。
 - DSH、Droid 取消 RPC 以会话为目标，不宣称原子具名停止；活动回合从原生 turn/start 或 user-message 记录暴露，actor 的 Run 与租约检查仍在 RPC 写入前。Codex/TRAE、Pi、Droid 受理回执报 `onAccepted`，只有具名结束报 `onConfirmed`。
 - `/clear` 后一直启动中、到期不归档：查 `../store/runs.ts#isDeliveringRun`；已完成斜杠命令保留 `input_sent` 作投递凭据，`watch-hub.ts#noteRun` 应结束投递并重算状态。

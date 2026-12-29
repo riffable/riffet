@@ -124,6 +124,14 @@ describe('SurfaceTrace', () => {
     expect(replayed.allMatched).toBe(true);
     expect(replayed.decisions).toHaveLength(3);
     expect(replayed.decisions.every(d => d.matched && d.mismatches.length === 0)).toBe(true);
+    const unverifiable = formatSurfaceTrace(header, [
+      formatDecisionEvent(0.3, { frameId: 42, reason: null, action: 'submit', outcome: 'confirmed' }),
+      formatDecisionEvent(0.4, { frameIndex: 1, action: 'submit', outcome: 'confirmed' }),
+    ]);
+    const missing = replaySurfaceTrace(unverifiable, frames, profile);
+    expect(missing.decisions.map(d => d.matched)).toEqual([false, false]);
+    expect(missing.allMatched).toBe(false);
+    expect(replaySurfaceTrace(formatSurfaceTrace(header, []), frames, profile).allMatched).toBe(false);
 
     // Mismatching expectation surfaces exact field diffs and flips allMatched to false.
     const failingJsonl = formatSurfaceTrace(header, [

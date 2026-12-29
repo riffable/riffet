@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { t } from '@lingui/core/macro';
-import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
+import type { NativeActivity, NativeBackendCapabilities, NativeInteraction, NativeInteractionResponse, NativeInteractionResult, NativeStatus, LaneFind, Run, RunMetrics, Session, SessionControlSnapshot, SessionOutputsSummary, SyncLane, TimelineRow, TurnOutlineV3 } from '@contracts';
 import { api, listNativeSendRequests, removeNativeSendRequest } from '@/lib/api';
 import { createStore, useStore } from '@/lib/store';
 import { confirmSessionGone } from '@/lib/session-deletion';
@@ -14,8 +14,9 @@ import type { TimelineItem } from './model';
 import type { Turn } from './TurnRail';
 import { isLocalCopy, keepsInlineReceipt, mergeRun, OutboxHandoff, settleLocalCopies, snapshotWithLocalOutbox } from './nativeOutbox';
 import { startingStopRun, useNativeRunCommands } from './nativeRunCommands';
-import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, recordRunMetrics, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
+import { absorbRunMetrics, blankNativeSession, createNativeSessionStore, updateRuns, type NativeSessionLatest, type NativeSessionTracking } from './nativeSessionStore';
 import { createWarmSessionView, dropWarmSessionView, getWarmSessionView, resetWarmSessionView, writeLaneToolSummaries, writeToolSummaries } from './sessionViewCache';
+import { sameItems, useStable } from './stable';
 import type { SubagentBrief } from './subagents';
 import { timelineTurnKeys } from './timelineTurns';
 import { TurnCompletionNotifications } from './turnCompletionNotifications';
@@ -105,7 +106,7 @@ function turnList(outline: readonly TurnOutlineV3[], rows: readonly TimelineRow[
     const key = promptOf.get(turn.turn);
     const preview = turn.preview?.trim() || (turn.hasAttachments ? t`附件` : '');
     const refs = [...new Set([turn.turnId, ...(turn.runId ? [turn.runId] : []), ...(key ? byKey.get(key)?.refs ?? [] : [])])];
-    return { key: key ?? `${OUTLINE_TURN}${turn.turn}`, text: (key && byKey.get(key)?.text) || preview, at: (key && byKey.get(key)?.at) || turn.at, refs };
+    return { turn: turn.turn, key: key ?? `${OUTLINE_TURN}${turn.turn}`, text: (key && byKey.get(key)?.text) || preview, at: (key && byKey.get(key)?.at) || turn.at, refs };
   });
   const seen = new Set(listed.map((turn) => turn.key));
   return [...listed, ...loaded.filter((turn) => !seen.has(turn.key))];
@@ -125,7 +126,6 @@ function statusWith(status: NativeStatus, interaction: NativeInteraction | null)
 }
 
 const liveTasks = (activities: readonly NativeActivity[]) => activities.filter((activity) => activity.kind === 'background_task' && (activity.status === 'running' || activity.status === 'stopping'));
-const sameActivities = (a: readonly NativeActivity[], b: readonly NativeActivity[]) => a.length === b.length && a.every((activity, index) => activity === b[index]);
 
 function historyLoad(state: SessionSyncState): HistoryLoad {
   if (state.connection === 'outdated') return { state: 'error', message: t`服务器版本过旧` };
@@ -226,6 +226,8 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     engine.current = sync;
     let previousPhase: NativeStatus['phase'] | undefined;
     const completions = new TurnCompletionNotifications();
+    // Keep only the last aggregate per run until the already scheduled row publish.
+    const pendingMetrics = new Map<string, RunMetrics>();
     if (warm) {
       const current = sync.store.get();
       if (current.session) nativeThread.current.current = current.session.nativeSessionId;
@@ -254,7 +256,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         timelineVersion: previous.timelineVersion + 1,
         resetVersion: previous.resetVersion + 1,
       }));
-      absorbRunMetrics(store, seededRuns);
+      absorbRunMetrics(store, seededRuns, pendingMetrics);
       previousPhase = status.phase;
       completions.hello(nativeThread.current.current, current.outline.turns, Date.now());
     } else {
@@ -350,7 +352,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
       if (echoed) tracking.initialRun = echoed;
       const next = snapshotWithLocalOutbox(session, list, tracking.initialRun, tracking.inFlightCommandId);
       store.set({ runs: next });
-      absorbRunMetrics(store, next);
+      absorbRunMetrics(store, next, pendingMetrics);
     };
     const control = (frame: ControlFrame) => {
       if (tracking.sessionId !== session.id) return;
@@ -394,30 +396,30 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
           if (run.commandId && listNativeSendRequests(session.id).some((entry) => entry.body.commandId === run.commandId)) removeNativeSendRequest(session.id, run.commandId);
           if (run.commandId === tracking.initialRun?.commandId) tracking.initialRun = run;
           updateRuns(store, tracking, (current) => mergeRun(current, run));
-          absorbRunMetrics(store, [run]);
+          absorbRunMetrics(store, [run], pendingMetrics);
           break;
         }
         case 'context': store.set({ context: frame.context }); break;
         case 'metrics': {
           // A turn typed in the CLI has no Run; its receipt names it, as `transcriptTurns` looks it up.
           const runId = frame.runId ?? (frame.nativeMessageId ? `native:${frame.nativeMessageId}` : undefined);
-          if (runId && frame.run) recordRunMetrics(store, runId, frame.run);
+          if (runId && frame.run) pendingMetrics.set(runId, frame.run);
           break;
         }
         case 'session': latest.current.onSessionChanged(frame.session); break;
       }
       // The engine has already dropped a control frame whose revision went backwards. Read that, not the frame.
+      // The store subscription has scheduled the outline, outputs and rows for the
+      // same paint. Publishing them separately makes the transcript render for each one.
       // When visible and a turn/handoff state change arrives alongside already-landed rows, flush
       // them in the same commit instead of tearing across frames; keep high-frequency frames coalesced.
       const phaseChanged = frame.type === 'status' && store.get().status.phase !== priorPhase;
       const syncFlush = document.visibilityState === 'visible'
-        && (frame.type === 'hello' || frame.type === 'runs' || frame.type === 'run' || frame.type === 'control' || frame.type === 'outline' || phaseChanged);
+        && (frame.type === 'hello' || frame.type === 'runs' || frame.type === 'run' || frame.type === 'control' || phaseChanged);
       if (syncFlush && sync.rows() !== view.get().rows) publish.flush();
       else if (frame.type === 'hello') view.set({ control: sync.store.get().control, outline: sync.store.get().outline, outputs: sync.store.get().outputs, linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot });
       else if (frame.type === 'toolSummaries') view.set({ linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot });
       else if (frame.type === 'control') view.set({ control: sync.store.get().control });
-      else if (frame.type === 'outline') view.set({ outline: sync.store.get().outline });
-      else if (frame.type === 'outputs') view.set({ outputs: sync.store.get().outputs });
     };
     const stopControl = sync.subscribeControl(control);
     const stopUpserts = sync.subscribeUpserts((rows) => {
@@ -434,6 +436,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     });
 
     const publish = coalesced(() => {
+      if (pendingMetrics.size) absorbRunMetrics(store, [], pendingMetrics);
       const current = sync.store.get();
       const connected = current.connection === 'open';
       tracking.transcriptKnown = current.loaded;
@@ -457,7 +460,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
         const activities = liveTasks(current.activities);
         return {
           rows: sync.rows(), resetVersion: current.resetVersion, hasBefore: current.hasBefore, hasAfter: current.hasAfter, loadingAfter: current.loadingAfter,
-          activities: sameActivities(activities, previous.activities) ? previous.activities : activities,
+          activities: sameItems(activities, previous.activities) ? previous.activities : activities,
           linkedActivities: linkedSnapshot, summaryBriefs: briefsSnapshot,
           outline: current.outline, outputs: current.outputs, ...(current.generation ? { generation: current.generation } : {}),
           resumable: sync.main.resumable,
@@ -630,14 +633,21 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
     }
     return next;
   }, [rows, runs, session.id]);
+  // An assistant delta leaves both prompt lists intact. Keep queued rows in the outline lookup
+  // even when hidden in the transcript. Legacy items without turn keys need their full context.
+  const promptRows = useStable(useMemo(() => rows.filter((row) => row.kind === 'user'), [rows]), sameItems);
+  const prompts = useStable(useMemo(() => {
+    const users = timeline.filter((item) => item.kind === 'user');
+    return users.some((item) => !item.turn) ? timeline : users;
+  }, [timeline]), sameItems);
   useMemo(() => {
     const held = derived.current;
-    const turns = turnList(synced.outline.turns, rows, turnsOf(timeline));
-    if (turns.length !== held.turns.length || turns.some((turn, index) => { const prior = held.turns[index]!; return turn.key !== prior.key || turn.text !== prior.text || turn.at !== prior.at || turn.refs?.join() !== prior.refs?.join(); })) {
+    const turns = turnList(synced.outline.turns, promptRows, turnsOf(prompts));
+    if (turns.length !== held.turns.length || turns.some((turn, index) => { const prior = held.turns[index]!; return turn.turn !== prior.turn || turn.key !== prior.key || turn.text !== prior.text || turn.at !== prior.at || turn.refs?.join() !== prior.refs?.join(); })) {
       held.turns = turns;
       held.turnsVersion += 1;
     }
-  }, [synced.outline, rows, timeline]);
+  }, [synced.outline.turns, promptRows, prompts]);
 
   // The hello carries the newest turns; the rail and outline list them all.
   const { outline, generation } = synced;

@@ -1,6 +1,6 @@
 # Riffet Windows 客户端
 
-原生 Windows 桌面客户端（WinUI 3 + Windows App SDK + C#/.NET 9），面向 Windows 10 2004+ / Windows 11（x64 与 ARM64）。它与 `apps/macos` 遵循同一套桌面产品原则：**系统能力排在最前，工作路径原生实现并与 Web/Mac 对齐，管理与分析类页面统一经 `WebHandoff` 在系统浏览器一步打开**（见 [Mac 客户端范围规范](guide/mac-scope.md)，下文「桌面范围」）。
+原生 Windows 桌面客户端（WinUI 3 + Windows App SDK + C#/.NET 9），面向 Windows 10 2004+ / Windows 11（当前完整构建为 x64）。它与 `apps/macos` 遵循同一套桌面产品原则：**系统能力排在最前，工作路径原生实现并与 Web/Mac 对齐，管理与分析类页面统一经 `WebHandoff` 在系统浏览器一步打开**（见 [Mac 客户端范围规范](guide/mac-scope.md)，下文「桌面范围」）。
 
 与 macOS 最大的环境差异在于服务端运行方式：当前 `apps/server` 及 `riffet-mux`、`riffet-process`、`riffet-index`、`riffet-changes` 均为 Unix-only，本机运行通过 WSL 2 承担（[WSL 指南](guide/wsl.zh-CN.md)）。因此 Windows 客户端定位为**「多服务器远端客户端 + 本机 WSL 2 服务托管器」**，不把原生 Win32 服务端作为前置条件。
 
@@ -81,16 +81,39 @@
 
 | 函数 | 作用 |
 | --- | --- |
-| `int32_t riffet_win_abi_version(void)` | 返回 ABI 版本号（当前 `1`），启动时强校验 |
+| `int32_t riffet_win_abi_version(void)` | 返回 ABI 版本号（当前 `3`），启动时强校验 |
 | `int64_t riffet_win_create(const char *config_json)` | 创建宿主实例（指定数据目录、设备名、应用版本），返回非零句柄 |
 | `void riffet_win_destroy(int64_t handle)` | 取消协程作用域、关闭连接与终端会话并释放句柄 |
-| `void riffet_win_set_callbacks(int64_t handle, const RiffetWinCallbacks *cbs)` | 注册宿主回调：异步事件推送、终端原始字节回调、凭据读写、原始 deflate、设备 T0/T1 执行器、Windows Hello 门禁 |
-| `char *riffet_win_dispatch(int64_t handle, const char *command_json)` | 执行宿主命令（`connect`、`disconnect`、`pair`、`openSession`、`sendMessage`、`stopRun`、`respondInteraction`、`openTerminal`、`resizeTerminal`、`closeTerminal`、`refreshLists`、`setDeviceControl` 等），返回 `{ok, data?, error?}` JSON |
-| `char *riffet_win_query(int64_t handle, const char *query_json)` | 同步读取当前快照（`state`、`sessions`、`timeline`、`inbox`、`serverInfo`、`terminalSnapshot` 等） |
+| `riffet_win_set_callbacks` | 注册事件、终端字节、凭据、设备操作、Windows Hello 和浏览器帧回调。参数顺序以 `RiffetKitNative.cs` 和 Kotlin 生成的头文件为准 |
+| `char *riffet_win_dispatch(int64_t handle, const char *command_json)` | 执行宿主命令（`connect`、`disconnect`、`pair`、`selectSession`、`createSession`、`sendMessage`、`stopSession`、`respondInteraction`、`openTerminal`、`resizeTerminal`、`closeTerminal`、`refreshLists`、`setDeviceControl` 等），返回 `{ok, data?, error?}` JSON |
+| `char *riffet_win_query(int64_t handle, const char *query_json)` | 同步读取连接与会话摘要（`summary`） |
 | `int32_t riffet_win_terminal_send(int64_t handle, const char *terminal_id, const uint8_t *bytes, int32_t len)` | 终端键盘/粘贴原始字节直通发送，不经 JSON |
 | `void riffet_win_free_string(char *ptr)` | 释放由 `dispatch`/`query` 返回的 C 字符串 |
 
 异步状态更新经 `on_event(user_data, event_type_utf8, payload_json_utf8)` 从后台协程投递到 C#，C# 通过 `DispatcherQueue.TryEnqueue` 切回 UI 线程更新视图模型。高频流式转录由 Kotlin 侧 `TimelinePresenter` 先合并再推送。
+
+会话命令携带 `baseUrl`。发送、停止和更改模型或审批方式时，共享层核对当前会话的 `sessionId`，通知回复用 `replyFor` 指定目标。新建会话随请求提交首条消息。同一项目和草稿在回执丢失后重试时复用 `submissionId`。发送以共享发件箱的接收结果为准，明确拒绝时保留输入。
+
+`composer` 事件给出当前模型、参数、审批选项和能否停止。模型和参数选项的 `id` 是可直接传给 `setModel` 的完整值。界面按服务器和会话筛选事件，草稿随打开的标签和有限的关闭历史保留在内存中。
+
+### 多服务器与窗口
+
+`pair` 只签发令牌。宿主确认服务器选择仍有效后才保存，并清除旧配对缓存。WSL 只对已保存的同一发行版和地址复用令牌，换端口后清除旧地址凭据。
+
+会话、项目文件、Git、终端、附件和浏览器属于工作对象。C# 传入入口地址及对象 ID，宿主校验后由共享请求层解析所属服务器。新会话只提交用户覆盖的选项。切服、关闭窗口或移除链接时，旧窗口的事件不能写入新窗口。
+
+主窗口维护列表、设备通道和通知。独立窗口复用共享路由和缓存，单独订阅会话流。窗口标识随每次打开变化，关闭时释放订阅并把草稿交还主窗口。审批按会话、来源、请求 ID 和版本匹配，通知和会话卡片共用提交状态。
+
+WSL 是本机环境，手动连接前先核验发行版和服务实例。设备控制按服务器和设备配对记录授权，重新配对需要重新确认。主题、排版、快捷键是本机偏好。听写使用入口的识别服务。
+
+### 输入和检查器
+
+首页有草稿时，项目列表刷新不会改变发送目标。项目不可用时保留草稿，等待用户重新选择。独立窗口有未发送内容或正在听写时，切换服务器会先回到该窗口。
+
+- 上传和另存使用同步文件句柄。接收端只在持有当前会话附件时读取，成功后才替换目标文件。图片预览按需加载。
+- 文本保存携带读取时的版本。冲突保留编辑内容，离开项目后禁止写入旧目标。编辑缓冲仅在应用运行期间保留。
+- 终端只加载内存里的 xterm 页面。浏览器面板订阅会话所属的浏览器插件，JPEG 走独立二进制回调，离开面板就停止接收。
+- 终端输入以共享层的准入结果为准，连接尚未就绪时不把按键计为已送达。
 
 ## 服务端与契约增量
 
@@ -126,7 +149,9 @@
 - **目录**：`apps/windows/`（`Riffet.sln`、`Riffet/` 主程序、`Riffet.Tests/` 核心单元测试、`scripts/` 构建与发布脚本、`packaging/winget/` 清单模板）。
 - **设计变量生成**：`scripts/gen-windows-tokens.ts`（`pnpm gen:windows-tokens` / `pnpm gen:windows-tokens:check`）从 `packages/contracts/src/` 单一信源生成 `Theme/Generated/*.g.cs`（配色、间距、圆角、字号、桌面样式与 Windows 快捷键）。
 - **CI**：`.github/workflows/ci-windows.yml` 运行在 `windows-latest`，依次编译 `RiffetKit.dll`、`riffet_prose.dll`、构建 WinUI 3 应用并跑 `Riffet.Tests`。
-- **更新与分发**：非沙盒独立发布（`win-x64` / `win-arm64`），使用 Velopack（`vpk pack`）产出增量更新包与 `releases.win.json`，通过 Azure Trusted Signing 签名以消除 SmartScreen 拦截，同步维护 Winget 清单。
+- 从仓库根执行 `pwsh -File apps/windows/scripts/release.ps1 -ZipOnly`，在 `build/windows/dist` 生成未签名的 x64 ZIP。解压后运行 `Riffet.exe`。终端和 HTML 预览使用本机 WebView2。
+- 需要内置 WebView2 时，用 `-WebView2RuntimePath` 指向已解压的 x64 Fixed Version 目录，解压后运行 `Start Riffet.cmd`。
+- 省略 `-ZipOnly` 时使用 Velopack 生成安装器和 `releases.win.json`。签名还需要签名证书服务配置、签名工具和权限。发布前核对版本、安装器哈希和 Winget 清单。当前 Kotlin/Native 目标为 `mingwX64`。
 
 ## 分期与验收
 
@@ -139,5 +164,9 @@
 | **M4 发布与验收** | Azure Trusted Signing、Velopack 更新验证、Winget 提交、多屏高 DPI / 中文 IME / 断网恢复实机验收 | 一条发布脚本产出可自动更新的签名安装包 |
 
 ## 实现记录
+
+- **2026-12-26** 在 Windows 10 x64 上通过了 45 项核心测试，确认未签名 ZIP 可从空目录解压启动。已生成 Velopack 安装程序和更新清单，签名、安装升级和 Winget 发布待验证。
+- 工作台连到隔离的 Riffet 服务端，实测配对、新建会话、收发附件、拒绝审批、会话移出和移回、文件冲突保护、Git 提交与终端回显。模型使用测试回复。浏览器用模拟画面验证通信，听写用合成音频验证传输。
+- 实机验收还需覆盖 Windows 11、WSL 2、Windows Hello、麦克风、设备控制、长时间滚动、多屏高 DPI、中文输入法和断网恢复。
 
 - **2026-12-25**：完成方案定稿、设计规范文档、契约 `'windows'` 平台增量、KMP `mingwX64` 目标与 `WinHost` C ABI、`riffet-prose` Windows 构建脚本、Windows 设计变量生成器、`apps/windows/` WinUI 3 全套源码（桥接、工作台、W+L 页面、S 系统能力、WSL 托管与 T0/T1 设备控制）以及 `ci-windows.yml` / Velopack / Winget 发布骨架。待 Windows 11 实机完成 WinUI 3 界面与系统能力验收。

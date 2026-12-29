@@ -251,8 +251,8 @@ extension Workbench {
     }
 
     @discardableResult
-    func updateThrowing(_ session: Session, title: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil, toolGroups: [String]? = nil, extensionsOff: [String]? = nil) async throws -> Session {
-        let body = SessionUpdate(title: title, tags: tags, archived: archived.map { KotlinBoolean(bool: $0) }, pinned: pinned.map { KotlinBoolean(bool: $0) }, toolGroups: toolGroups, extensionsOff: extensionsOff)
+    func updateThrowing(_ session: Session, title: String? = nil, tags: [String]? = nil, archived: Bool? = nil, pinned: Bool? = nil, toolGroups: [String]? = nil, extensionsOff: [String]? = nil, readingTurn: String? = nil) async throws -> Session {
+        let body = SessionUpdate(title: title, tags: tags, archived: archived.map { KotlinBoolean(bool: $0) }, pinned: pinned.map { KotlinBoolean(bool: $0) }, toolGroups: toolGroups, extensionsOff: extensionsOff, listed: nil, readingTurn: readingTurn)
         let updated = try await store.updateSession(id: session.id, body: body)
         // The window's own store has the answer; the main list follows its next poll unless told now.
         if role == .window { listStore.applySession(session: updated) }

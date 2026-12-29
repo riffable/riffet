@@ -182,7 +182,7 @@ export function registerWorkflowRoutes(app: FastifyInstance, service: WorkflowSe
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > CHANGES_BUDGET.maxPageSize || !Number.isSafeInteger(offset) || offset < 0) {
       throw new AppError('INVALID_INPUT', 'Invalid delivery page');
     }
-    return service.deliveries.diff(id, runId, attemptId, versionId, { baseVersionId, offset, limit });
+    return service.deliveries.diff(id, runId, attemptId, versionId, { baseVersionId, offset, limit, includeCommands: true });
   });
   app.get<{ Params: DeliveryParams; Querystring: DeliveryQuery }>(version + '/diff', request => {
     authorizeDelivery(request);

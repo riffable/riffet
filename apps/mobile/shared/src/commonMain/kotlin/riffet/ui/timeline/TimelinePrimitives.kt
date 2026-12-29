@@ -244,11 +244,23 @@ internal fun MessageMenuButton(
     marked: Boolean = false,
     /** Null when this row cannot be marked (no host, or a provisional message id). */
     onToggleMark: (() -> Unit)? = null,
+    selectText: Boolean = false,
 ) {
     val clipboard = LocalClipboardManager.current
     val quote = LocalQuote.current
     val moreActions = stringResource(Res.string.timeline_more_actions)
     var open by remember { mutableStateOf(false) }
+    var selection by remember { mutableStateOf<String?>(null) }
+    selection?.let { source ->
+        riffet.ui.pickers.PickerSheetFrame(onDismiss = { selection = null }) {
+            riffet.ui.pickers.PickerPage(title = stringResource(Res.string.timeline_select_text), fullHeight = true) {
+                val inset = LocalInterfaceStyle.current.metrics.rowPadding
+                SelectableText(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(inset)) {
+                    Text(source, style = TimelineTheme.prose.body, color = TimelineTheme.colors.fg)
+                }
+            }
+        }
+    }
     // The menu anchors to this Box, so it opens at the button rather than at the row's start.
     Box {
         Box(
@@ -276,6 +288,12 @@ internal fun MessageMenuButton(
                 open = false
                 clipboard.setText(AnnotatedString(text))
             })
+            if (selectText) {
+                RiffetMenuItem(text = stringResource(Res.string.timeline_select_text), icon = RiffetIcons.Type, onClick = {
+                    open = false
+                    selection = text
+                })
+            }
             if (quote != null) {
                 RiffetMenuItem(text = stringResource(Res.string.timeline_quote), icon = RiffetIcons.Reply, onClick = {
                     open = false

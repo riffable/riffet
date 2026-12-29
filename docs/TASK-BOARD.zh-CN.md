@@ -204,6 +204,8 @@
 
 ### 6.1 核验
 
+文件交付有固定版本时，核验者须逐个读取文件清单或差异。版本不完整、未读或权限失效时，系统把通过结论改为无法判断。原回答可在核验会话查看。纯文字交付无需读取文件。
+
 设置「任务看板」页的「核验」选一个 Agent（可带提供商和模型）后，每次交付都由它只读地检查一遍，结论附在任务上。默认不核验。用另一个 Agent 核验，是业界公认多开 Agent 有价值的情形之一，也是并行之后最大的瓶颈（验收）所在。
 
 - **怎么跑。** 交付后，服务端以交付的会话的名义开一次只读咨询（[Agent 调用](AGENT-CALLS.md) 的 `consult`，在交付的会话所在的目录里）：第一条消息是任务、验收标准、执行者的说法和服务端证据，要求它看仓库里的实际改动，第一行写「结论：通过 / 不通过 / 无法判断」。它在交付的会话的「调用」里，用户能打开、旁观、插话。
@@ -306,7 +308,7 @@ Mac：M，概览和任务看板设置分别打开 Web 的 `/tasks` 和 `/setting
 P2 已加：
 
 - `WorkItem.criteria`、`questions`（未回答的提问）、`submission`（最近一次交付，带证据）；事件 `submit`、`question`、`answer`、`rework`。
-- Riffet MCP 的 `task_submit`、`task_ask`：只列给属于任务的会话（CLI 启动时的状态）；证据在 `work-items/evidence.ts`，从会话日志（`journal_events`，含子 Agent 的分支）里的工具调用读取。
+- Riffet MCP 的 `task_submit`、`task_ask`：只列给属于任务的会话（CLI 启动时的状态）；证据在 `timeline/evidence.ts`，从会话日志（`journal_events`，含子 Agent 的分支）里的工具调用读取。
 - `GET /api/work-items/north-star?from&to&tz`：北极星的逐日数字。
 - `GET /api/work-items/:id/brief`（开工简报）、`POST /api/work-items/:id/questions/:questionId/answer`、`POST /api/work-items/:id/rework`；回答和返工意见作为普通消息发进会话，`commandId` 保证只发一次。
 

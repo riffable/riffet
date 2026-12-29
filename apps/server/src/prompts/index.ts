@@ -155,7 +155,7 @@ export function sessionReferencePart(part: SessionReferencePart, vars?: Record<s
   return section('session-reference', part, vars);
 }
 
-export type TaskPart = 'head' | 'description' | 'criteria' | 'prerequisites' | 'previous' | 'answered' | 'comments' | 'tools' | 'answer' | 'rework';
+export type TaskPart = 'head' | 'description' | 'criteria' | 'prerequisites' | 'previous' | 'answered' | 'comments' | 'tools' | 'answer' | 'rework' | 'unverified';
 /** One fragment of what a task sends its conversations (docs/TASK-BOARD.md §6), in `language`. */
 export function taskPart(language: BriefLanguage, part: TaskPart, vars?: Record<string, string | number>): string {
   return section(`task.${language}`, part, vars);

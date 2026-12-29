@@ -112,6 +112,7 @@ object RiffetHost {
     val notifier: RiffetNotifier by lazy { RiffetNotifier(appContext) }
     private val features get() = NativeFeatures.shared
 
+    private val imageFiles = riffet.ui.app.ImageFileBinding
     private val _installed = MutableStateFlow<InstalledWorkbench?>(null)
     internal val installed = _installed.asStateFlow()
     val currentStore: SessionStore? get() = _installed.value?.store
@@ -607,6 +608,7 @@ object RiffetHost {
         val installed = InstalledWorkbench(api, store, child, next, tempo) { id ->
             if (isCurrentStore(store)) currentOrigin?.let { notifier.cancel(id, it) }
         }
+        imageFiles.install(installed)
         _installed.value = installed
         // Polling and its children retire with this installation. Only wait on the
         // predecessor captured above: a later finalizer will join this very scope.
@@ -655,6 +657,7 @@ object RiffetHost {
 
     private fun releaseStore() {
         val previous = _installed.value ?: return
+        imageFiles.release(previous)
         _installed.value = null
         pendingShortcuts = null
         val finalWrite = previous.store.captureFinalFlush()

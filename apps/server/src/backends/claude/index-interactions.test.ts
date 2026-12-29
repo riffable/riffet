@@ -562,6 +562,9 @@ describe('Claude following the permission mode its own CLI reports', () => {
     });
     expect(first.status).toBe('advanced');
     const next = first.interaction!;
+    const terminalId = h.getSession().terminalId!;
+    const wizard = await readFile(new URL('./fixtures/screens/2.1.332/question-multi.txt', import.meta.url), 'utf8');
+    h.terminals.screens.set(terminalId, wizard);
     const answer = h.adapter.respond(h.host, h.getSession(), h.profile, {
       interactionId: next.id, revision: next.revision, requestId: 'web-2', action: 'answer', selectedIds: [next.options[0]!.id],
     });
@@ -569,6 +572,20 @@ describe('Claude following the permission mode its own CLI reports', () => {
     expect(await hook).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: answered } } });
     await h.deliver({ hook_event_name: 'PostToolUse', session_id: sessionId, prompt_id: 'p-current', tool_name: 'AskUserQuestion', tool_use_id: 'current-question', tool_input: answered, tool_response: 'answered' });
     expect((await answer).status).toBe('completed');
+    // The Hook confirms before the tool result appears in the transcript. Re-reading the old wizard must not reopen it.
+    const runtime = (h.adapter as unknown as {
+      runtimes: Map<string, {
+        afterScreenAnswer(screen: string, terminal: Awaited<ReturnType<typeof h.terminals.get>>): unknown;
+        refreshScreenState(): Promise<void>;
+        screenDialogTask?: Promise<void>;
+      }>;
+    }).runtimes.get(h.getSession().id)!;
+    expect(runtime.afterScreenAnswer(wizard, await h.terminals.get(terminalId))).toBeUndefined();
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
+    while (runtime.screenDialogTask) await runtime.screenDialogTask;
+    await runtime.refreshScreenState();
+    expect(h.adapter.status(h.host, h.getSession()).phase).toBe('busy');
+    expect(h.adapter.status(h.host, h.getSession()).requiredAction).toBeUndefined();
   });
 
   it('refuses an ambiguous question id and only matches announcements from the requesting agent', async () => {

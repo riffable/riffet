@@ -112,6 +112,42 @@ class MobilePluginApiTest {
     }
 
     @Test
+    fun screenArbiterPersistentLeaseIsMutuallyExclusiveWithExclusiveAndReflex() = runTest {
+        val arbiter = ScreenArbiter()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+
+        // While audit mode holds exclusive lease, realtime-canvas cannot acquire persistent lease
+        val auditJob = async {
+            arbiter.withExclusiveLease("screen-agent:s1", allowObstacleClear = true) {
+                entered.complete(Unit)
+                release.await()
+                "audit-done"
+            }
+        }
+        entered.await()
+        assertFalse(arbiter.tryAcquireLease("realtime-canvas:s2"))
+        // Cannot forcibly release a scoped withExclusiveLease
+        assertFalse(arbiter.releaseLease("screen-agent:s1"))
+        release.complete(Unit)
+        assertEquals("audit-done", auditJob.await().first)
+
+        // Now realtime-canvas acquires persistent lease; second caller and reflex are blocked
+        assertTrue(arbiter.tryAcquireLease("realtime-canvas:s2"))
+        assertEquals("realtime-canvas:s2", arbiter.activeOwner())
+        assertFalse(arbiter.tryAcquireLease("realtime-canvas:s3"))
+        assertNull(arbiter.tryWithReflexSlot("reflex", isObstacleClear = true) { "blocked" })
+        // Wrong owner cannot release
+        assertFalse(arbiter.releaseLease("realtime-canvas:s3"))
+        // True owner releases cleanly
+        assertTrue(arbiter.releaseLease("realtime-canvas:s2"))
+        assertNull(arbiter.activeOwner())
+        // Audit mode can re-acquire immediately afterwards
+        val (res, _) = arbiter.withExclusiveLease("screen-agent:s1") { "audit-resumed" }
+        assertEquals("audit-resumed", res)
+    }
+
+    @Test
     fun pluginSafetyRulesEnforceAllowlistBlocklistAndAntiIapFuse() {
         val gameScope = AppScope.Allowlist(setOf("com.blizzard.wtcg.hearthstone"))
         val blocked = setOf("com.eg.android.AlipayGphone")

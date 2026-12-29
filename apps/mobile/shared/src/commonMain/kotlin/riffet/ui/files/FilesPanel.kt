@@ -5,6 +5,7 @@ import riffet.ui.preview.htmlPreviewSupported
 import riffet.ui.preview.nativePdfSupported
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.page.RiffetPageScaffold
+import riffet.ui.page.snackbarBottomBar
 import riffet.ui.page.plus
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.imePadding
@@ -676,7 +677,7 @@ private fun PreviewBody(
     if (!renderHtml && preview.image == null && !preview.binary) TextPreview(preview, requestedLine, insets)
     else Box(Modifier.fillMaxSize().padding(insets)) {
         when {
-            renderHtml && preview.render == null && !visualization ->
+            renderHtml && htmlDocumentUsesSitePreview(preview.path, visualization) ->
                 HtmlSitePreview(api, projectId, preview.path, preview.hash, onSitePage, Modifier.fillMaxSize())
             renderHtml && preview.render?.kind == "pdf" && nativePdfSupported && !pdfFailed ->
                 PlatformPdfPreview(api, projectId, preview.path, preview.hash, Modifier.fillMaxSize()) { pdfFailed = true }
@@ -764,6 +765,7 @@ private fun TextPreviewFooter(preview: FilePreview, insets: PaddingValues) {
     Column(
         Modifier
             .fillMaxWidth()
+            .snackbarBottomBar()
             .background(surface.page),
     ) {
         Box(Modifier.fillMaxWidth().height(metrics.hairlineWidth).background(surface.hairline))

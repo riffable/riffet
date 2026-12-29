@@ -9,7 +9,7 @@ import { Tip } from './tooltip';
 export const fieldClass = 'w-full min-w-0 rounded-control border border-line-strong bg-elevated px-2.5 text-sm text-fg outline-none transition-[border-color,box-shadow] placeholder:text-fg-4 hover:border-fg-4/60 focus:border-accent focus:ring-3 focus:ring-accent/15 disabled:opacity-50';
 
 export function Input({ className, ...props }: React.ComponentProps<'input'>) {
-  return <input className={cn(fieldClass, 'h-8 no-hover:min-h-11', className)} {...props} />;
+  return <input className={cn(fieldClass, 'h-8 touch-target:min-h-11', className)} {...props} />;
 }
 
 /** A field-sized select using the app's menu surface, including rich option previews. */
@@ -44,7 +44,7 @@ export function Select<T extends string>({ id, name, label, value, options, onCh
       id={id} aria-label={label} aria-describedby={valueId} disabled={disabled}
       className={cn(
         appearance === 'inline'
-          ? 'inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-small px-1.5 text-left text-xs font-medium text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover data-[state=open]:text-fg max-md:h-11 no-hover:h-11'
+          ? 'inline-flex h-6 min-w-0 max-w-full items-center gap-1 rounded-small px-1.5 text-left text-xs font-medium text-fg-3 outline-none transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover data-[state=open]:text-fg max-md:h-11 touch-target:h-11'
           : appearance === 'heading'
           ? '-mx-2 inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-control px-2 text-left text-base font-medium text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 data-[state=open]:bg-hover max-md:h-11 [&_svg:not([class*=size-])]:size-4'
           : cn(fieldClass, 'flex h-8 items-center gap-2 text-left max-md:h-11 max-md:px-3 max-md:text-base data-[state=open]:border-accent data-[state=open]:ring-3 data-[state=open]:ring-accent/15'),
@@ -112,7 +112,7 @@ export function Field({ label, hint, error, children, className }: { label: Reac
 export function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimitive.Root>) {
   return (
     <SwitchPrimitive.Root
-      className={cn('group/switch inline-flex h-[18px] w-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 no-hover:size-11', className)}
+      className={cn('group/switch inline-flex h-[18px] w-8 shrink-0 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 touch-target:size-11', className)}
       {...props}
     >
       <span className="inline-flex h-[18px] w-8 shrink-0 items-center rounded-full bg-fg/[0.16] p-0.5 transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)] group-data-[state=checked]/switch:bg-primary">
@@ -355,8 +355,7 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
     const box = active.getBoundingClientRect();
     const scale = frame.width / (track.current!.offsetWidth || frame.width || 1);
     pill.style.width = `${box.width / scale}px`;
-    pill.style.height = `${box.height / scale}px`;
-    pill.style.transform = `translate(${(box.left - frame.left) / scale + track.current!.scrollLeft}px, ${(box.top - frame.top) / scale}px)`;
+    pill.style.transform = `translateX(${(box.left - frame.left) / scale}px)`;
     if (instant) { void pill.offsetWidth; pill.style.transition = ''; }
   }, []);
   const placed = React.useRef(false);
@@ -371,40 +370,49 @@ export function Segmented<T extends string>({ value, options, onChange, size = '
   }, [keys, place]);
   return (
     <div
-      ref={track}
       role="radiogroup" aria-label={ariaLabel} onKeyDown={roving.onKeyDown}
-      className={cn('relative min-w-0 max-w-full overflow-x-auto scrollbar-none rounded-control bg-muted p-0.5', fill ? 'grid w-full auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'inline-flex w-fit items-center', className)}
+      className={cn('min-w-0 max-w-full overflow-x-auto scrollbar-none', fill ? 'w-full' : 'inline-flex w-fit', className)}
     >
-      <span
-        ref={thumb}
-        aria-hidden
-        className="pointer-events-none absolute left-0 top-0 rounded-segment-thumb bg-elevated shadow-soft ring-[0.5px] ring-line-strong transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-standard)] dark:bg-fg/[0.12]"
-      />
-      {options.map((option) => (
-        <button
-          key={option.value}
-          role="radio"
-          type="button"
-          aria-checked={value === option.value}
-          tabIndex={roving.tabIndexOf(option)}
-          disabled={option.disabled}
-          onClick={() => onChange(option.value)}
+      {/* Scroll the whole track, including its backdrop. Only the paint is inset on touch screens. */}
+      <div ref={track} className={cn(
+        'relative px-0.5 py-0.5 touch-target:py-0 before:absolute before:inset-0 before:rounded-control before:bg-muted',
+        size === 'xs' ? 'touch-target:before:inset-y-1.5' : 'touch-target:before:inset-y-1',
+        fill ? 'grid min-w-min auto-cols-[minmax(max-content,1fr)] grid-flow-col' : 'flex flex-none items-center',
+      )}>
+        <span
+          ref={thumb}
+          aria-hidden
           className={cn(
-            // Labels never shrink: a narrow track scrolls instead of squeezing the longest one.
-            'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-segment-thumb text-fg-2 outline-none transition-colors duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 no-hover:min-h-11 no-hover:min-w-11 [&_svg]:size-3.5',
-            !fill && 'flex-none',
-            size === 'xs' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-sm',
-            value === option.value && 'font-medium text-fg',
+            'pointer-events-none absolute left-0 inset-y-0.5 rounded-segment-thumb bg-elevated shadow-soft ring-[0.5px] ring-line-strong transition-[transform,width] duration-[var(--duration-base)] ease-[var(--ease-standard)] dark:bg-fg/[0.12]',
+            size === 'xs' ? 'touch-target:inset-y-2' : 'touch-target:inset-y-1.5',
           )}
-        >
-          {option.icon}
-          {/* Only the chosen label is 500; a hidden 500 copy holds every label at that width so choosing doesn't nudge its neighbours. */}
-          <span className="inline-grid">
-            <span className="col-start-1 row-start-1">{option.label}</span>
-            <span aria-hidden className="invisible col-start-1 row-start-1 font-medium">{option.label}</span>
-          </span>
-        </button>
-      ))}
+        />
+        {options.map((option) => (
+          <button
+            key={option.value}
+            role="radio"
+            type="button"
+            aria-checked={value === option.value}
+            tabIndex={roving.tabIndexOf(option)}
+            disabled={option.disabled}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              // Labels never shrink: a narrow track scrolls instead of squeezing the longest one.
+              'relative inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-segment-thumb text-fg-2 outline-none transition-colors duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:text-fg focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 touch-target:h-11 touch-target:min-w-11 [&_svg]:size-3.5',
+              !fill && 'flex-none',
+              size === 'xs' ? 'h-6 px-2.5 text-xs' : 'h-7 px-3 text-sm',
+              value === option.value && 'font-medium text-fg',
+            )}
+          >
+            {option.icon}
+            {/* Only the chosen label is 500; a hidden 500 copy holds every label at that width so choosing doesn't nudge its neighbours. */}
+            <span className="inline-grid">
+              <span className="col-start-1 row-start-1">{option.label}</span>
+              <span aria-hidden className="invisible col-start-1 row-start-1 font-medium">{option.label}</span>
+            </span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

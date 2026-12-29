@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.json.JsonPrimitive
 import riffet.contracts.NativeActivityStatus
@@ -190,7 +191,7 @@ class TimelinePresenter(
      * All store-owned fields arrive from a single atomic `PresenterSnapshot` projection so `timeline`,
      * `queued`, `working`, and `status` cannot tear across `combine()`. Metrics update settled footers only.
      */
-    private val frames = combine(store.presenterSnapshot, store.outputs, L10n.changes) { snapshot, syncOutputs, _ ->
+    private val frames = combine(store.presenterSnapshot, if (withOutputs) store.outputs else flowOf(null), L10n.changes) { snapshot, syncOutputs, _ ->
         Input(snapshot, syncOutputs)
     }
         .conflate()
@@ -429,9 +430,13 @@ fun subagentPresentation(
     context: CoroutineContext = Dispatchers.Default,
     parent: List<TimelineItem>? = null,
     prepare: (TimelineGrouping) -> Unit = {},
+    visitScope: CoroutineScope? = null,
 ): Flow<SubagentPresentation> {
     val parents = if (parent != null) flowOf(parent) else store.timeline
-    val updates = combine(store.lane(toolCallId), store.subagents, parents, store.subagentLanes, store.liveActivities) { lane, stored, spawning, traceLanes, live ->
+    // Android stops projection at ON_STOP. Keep only the lane's latest view until this page leaves.
+    val source = store.lane(toolCallId)
+    val views = if (visitScope == null) source else source.conflate().shareIn(visitScope, SharingStarted.Lazily, replay = 1)
+    val updates = combine(views, store.subagents, parents, store.subagentLanes, store.liveActivities) { lane, stored, spawning, traceLanes, live ->
         val transcript = stored.firstOrNull { it.toolCallId == toolCallId }?.transcript
         val traceMeta = traceLanes
             ?.takeIf { it.sessionId == store.openSession.value.sessionId }

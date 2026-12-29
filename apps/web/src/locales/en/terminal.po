@@ -235,10 +235,6 @@ msgstr "Exit Plan mode with /plan off, then run /{name} resume to start."
 msgid "全词匹配"
 msgstr "Whole word"
 
-#: src/app/terminal/TerminalSearchBar.tsx
-msgid "共 {serverCount} 个"
-msgstr "{serverCount} total"
-
 #: src/app/terminal/ConversationQueries.tsx
 msgid "关闭"
 msgstr "Close"
@@ -378,6 +374,10 @@ msgstr "Some commands could not be loaded"
 #: src/app/terminal/TerminalView.tsx
 msgid "回到实时"
 msgstr "Back to live"
+
+#: src/app/terminal/TerminalSearchBar.tsx
+msgid "回看记录不可用"
+msgstr "Scrollback unavailable"
 
 #: src/app/terminal/TerminalView.tsx
 msgid "回车"
@@ -524,9 +524,17 @@ msgstr "Rewound {0, plural, one {# file} other {# files}}"
 msgid "已复制命令输出"
 msgstr "Command output copied"
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "已清除阅读位置"
+msgstr "Reading position cleared"
+
 #: src/app/terminal/NativeSession.tsx
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
 msgstr "Downgraded from {fallbackOriginalLabel} to {fallbackActualLabel}"
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "已记住当前轮次"
+msgstr "Reading position saved"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "已进入计划模式"
@@ -608,6 +616,10 @@ msgstr "The minimum for this model is {minTokens} tokens. Enter auto to restore 
 #: src/app/terminal/TerminalPane.tsx
 msgid "当前没有可用的上一条命令输出"
 msgstr "Last command output is unavailable"
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "当前轮次暂时无法保存"
+msgstr "This turn can’t be saved yet"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"
@@ -731,9 +743,17 @@ msgstr "Could not start another conversation"
 msgid "无法回退代码"
 msgstr "Couldn't rewind the code"
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "无法定位已保存的轮次"
+msgstr "Couldn’t find the saved turn"
+
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "无法更新技能与工具"
 msgstr "Couldn't update skills & tools"
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "无法更新阅读位置"
+msgstr "Couldn’t update your reading position"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "无法确认上条消息已停止"
@@ -901,6 +921,10 @@ msgstr "No models available"
 msgid "消息暂时无法发送"
 msgstr "The message can’t be sent yet"
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "清除阅读位置"
+msgstr "Clear reading position"
+
 #: src/app/terminal/ConversationQueries.tsx
 msgid "状态未知"
 msgstr "Status unknown"
@@ -1041,6 +1065,10 @@ msgstr "Continue sending {count} messages"
 msgid "继续对话"
 msgstr "Continue conversation"
 
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "继续阅读"
+msgstr "Continue reading"
+
 #: src/app/terminal/useConversationCommands.ts
 msgid "编辑目标"
 msgstr "Edit goal"
@@ -1061,6 +1089,10 @@ msgstr "Take control"
 #: src/app/terminal/NativeSession.tsx
 msgid "补充当前任务…"
 msgstr "Add to current task…"
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "记住当前轮次"
+msgstr "Save current turn"
 
 #: src/app/terminal/terminal-external-intents.ts
 msgid "设备授权码"
@@ -1093,6 +1125,10 @@ msgstr "Continue on the computer running the agent."
 #: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
 msgstr "Open the terminal to continue."
+
+#: src/app/terminal/nativeSessionHeader.tsx
+msgid "请更新服务器后再保存阅读位置"
+msgstr "Update the server to save your reading position"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "请输入 auto 或至少 {minTokens} tokens"

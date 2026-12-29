@@ -40,8 +40,9 @@ export function useComposerDraftSync(options: {
   resetTrigger: () => void;
   setScheduledAt: Dispatch<SetStateAction<Date | null>>;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
-  restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; inlinePrefix?: boolean; onPersisted?: () => void; nonce: number };
+  restoreDraft?: { text: string; attachments: Attachment[]; context?: PromptContextReference[]; missingAttachments?: PendingUpload[]; scheduledAt?: Date; inlinePrefix?: boolean; openMention?: boolean; onPersisted?: () => void; nonce: number };
   onRestoreDraftConsumed?: (draft: NonNullable<Parameters<typeof useComposerDraftSync>[0]['restoreDraft']>) => void;
+  onOpenMention?: () => void;
   quote?: { text: string; nonce: number };
   onQuoteConsumed?: (quote: NonNullable<Parameters<typeof useComposerDraftSync>[0]['quote']>) => void;
   onDraftChange?: (hasContent: boolean) => void;
@@ -49,9 +50,11 @@ export function useComposerDraftSync(options: {
   onError: (message: string) => void;
 }) {
   const { t } = useLingui();
-  const { storageKey, projectId, referenceProjectId, persistReferences, text, quotes, textRef, quotesRef, draftGenerationRef, references, referencesRef, referencesRevisionRef, attachments, attachmentsRef, pendingUploads, pendingUploadsRef, attachmentKeysRef, updateText, updateQuotes, updateReferences, updateAttachments, updatePendingUploads, resetForDraft, resetTrigger, setScheduledAt, textareaRef, restoreDraft, onRestoreDraftConsumed, quote, onQuoteConsumed, onDraftChange, onOpenReferenceSession, onError } = options;
+  const { storageKey, projectId, referenceProjectId, persistReferences, text, quotes, textRef, quotesRef, draftGenerationRef, references, referencesRef, referencesRevisionRef, attachments, attachmentsRef, pendingUploads, pendingUploadsRef, attachmentKeysRef, updateText, updateQuotes, updateReferences, updateAttachments, updatePendingUploads, resetForDraft, resetTrigger, setScheduledAt, textareaRef, restoreDraft, onRestoreDraftConsumed, onOpenMention, quote, onQuoteConsumed, onDraftChange, onOpenReferenceSession, onError } = options;
   const onRestoreDraftConsumedRef = useRef(onRestoreDraftConsumed);
   onRestoreDraftConsumedRef.current = onRestoreDraftConsumed;
+  const onOpenMentionRef = useRef(onOpenMention);
+  onOpenMentionRef.current = onOpenMention;
   const onQuoteConsumedRef = useRef(onQuoteConsumed);
   onQuoteConsumedRef.current = onQuoteConsumed;
 
@@ -160,6 +163,11 @@ export function useComposerDraftSync(options: {
   useLayoutEffect(() => {
     if (!restoreDraft || consumedRestores.has(restoreDraft)) return;
     consumedRestores.add(restoreDraft);
+    if (restoreDraft.openMention) {
+      onRestoreDraftConsumedRef.current?.(restoreDraft);
+      onOpenMentionRef.current?.();
+      return;
+    }
     const current = textRef.current;
     const restored = splitQuotes(restoreDraft.text);
     const body = restoreAgentPickerSlots(restored.body, restoreDraft.context ?? []);

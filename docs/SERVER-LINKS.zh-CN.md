@@ -2,7 +2,7 @@
 
 > English version: [SERVER-LINKS.md](./SERVER-LINKS.md)
 
-日期：2026-11-19。状态：L1（链接与转发，含本机回环对端网页转发 `link-web-v1`）、L2（Web 合并列表）以及 L4 原生客户端（Android、iOS、macOS 已声明 `server-links-v1`）已实现；L3（浏览器与 Mac App 授权、代推提醒）未做。
+更新于 2026-12-29。Web、Mac、iPhone 和 Android 已接入互联。网页自动登录按对端单独授权，iPhone 可由入口代收对端会话提醒。
 
 两台 Riffet 服务器（例如一台 Mac、一台 devbox）链接以后，打开其中任意一台的 Web，不切换服务器，就能看到两台的会话，并在任意一台上新建会话。Mac App、iPhone 和 Android 连接任意一台，也能看到全部。
 
@@ -76,7 +76,7 @@ journal 必须和 CLI 在同一台机器上（P4）：转录文件、hook、MCP 
 | 侧边聊天 | A | 跟着所属会话 |
 | @会话引用 | A | 第一版只能引用同一台上的会话；跨服务器要从对端取快照，后续再做 |
 | 搜索、⌘K、助理的 `history_search` | A | 入口把查询并发发给各台，各台按自己的索引和可见范围检索，结果带 `serverId` 返回后合并。没按时返回或离线的，结果里写明不含它。入口不保留对端内容的副本 |
-| 等待处理的计数与提醒 | A、D | 计数合并。第一版各台只给直接配对的设备推自己的会话，入口不代推；代推与去重在 L3（§11） |
+| 等待处理的计数与提醒 | A、D | 客户端合并计数。入口可代推 iPhone 会话提醒，由会话所在服务器去重（§11） |
 | Web 浏览器标签未读数 | A | 标题只统计侧栏所选范围内、能在「只看未读」找到的已结束未读会话。默认包含本机会话与经本机发起的对端会话。见 [会话标签页](SESSION_TABS.md#浏览器标签标题) |
 | 插件、扩展、模型源、Agent 与 CLI 登录 | B | 设置里只有本机的；新会话选了对端时，Agent、模型、技能与工具的选项从对端读取 |
 | 更新、诊断、`riffet doctor` | B | 「设置 › 多机互联」显示对端的版本、在线状态和是否需要更新；操作在对端的网页里做 |
@@ -240,7 +240,7 @@ interface LinkTransport {
 ### 存储
 
 - `<stateDir>/link-key.pem`、`link-cert.pem`：本机的长期密钥与自签名证书，0600。Mac App 托管服务时可以放进 Keychain。
-- `<stateDir>/links.json`，0600：`{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort? }[]`（定义见 `apps/server/src/links/store.ts`）。同目录另有 `<stateDir>/link-self.json`（0600，本机自定义名称）与 `<stateDir>/link-audit.json`（0600，按对端保存的操作记录）。
+- `<stateDir>/links.json`，0600：`{ serverId, name, customName?, alias?, note?, platform?, transport, address, remoteCommand?, dialer, peerFingerprint, inbound, outbound, createdAt, lastConnectedAt?, removedByPeer?, version?, protocol?, webPort?, webLoginGrant? }[]`（定义见 `apps/server/src/links/store.ts`）。同目录另有 `<stateDir>/link-self.json`（0600，本机自定义名称）与 `<stateDir>/link-audit.json`（0600，按对端保存的操作记录）。
 - 换密钥：用旧链接发一条由旧密钥签名的轮换消息，对端更新指纹，不用重新配对。
 
 ## 7. 配对
@@ -269,12 +269,12 @@ riffet-link:v1:<base64url({url, serverId, name, fingerprint, inviteId, key, expi
 | 浏览器授权 | 在 Mac 本机的 Web 里点「连接服务器」，填 devbox 的地址 → 跳到 devbox 的 Web（已登录），确认请求方和方向 → 跳回 Mac，完成 | 浏览器到 devbox 的那条连接 | L3 |
 | Mac App | devbox 已在 Mac App「设置 › 连接」的服务器列表里时，那一行打开「与本机互联」。App 用已有的 devbox 设备令牌取邀请，交给本机服务器加入 | App 到 devbox 的那条连接 | L3 |
 
-浏览器授权的细节：
+浏览器授权与 Mac 配对
 
-- Mac 服务器生成 `state` 和自己的指纹，浏览器跳到 `<devbox>/link/authorize?name=…&fingerprint=…&state=…&return=…`。
-- `return` 只允许回环地址，防止被人构造链接把邀请骗到别处；Mac 的 Web 不在回环上时，改用链接串。
-- 授权页和 Mac 的页面都显示一个由双方指纹算出的 6 位比对码，用户确认两边一致后才允许，防止有人诱导你批准他的机器。
-- 从 devbox 的 Web 发起时，devbox 连不到 Mac，就生成一个指向 `http://127.0.0.1:4337/link#invite=<串>` 的链接。浏览器就在 Mac 上，点开就进了 Mac 本机的 Web。邀请放在 URL 的 `#` 后面，不进请求日志和 Referer。
+- 在本机回环地址打开「设置 › 多机互联 › 连接服务器」。本机将一次性 `state` 绑定到登录会话、本机地址、目标地址和入站方向，保留 5 分钟。参数通过 URL 片段传递。
+- 登录对端后，从授权页打开本机比对页，把本机显示的六位码填回授权页。远程授权页须用 HTTPS，回跳仅限回环地址。两台实例需用不同主机名，避免 Cookie 相互覆盖。邀请绑定发起方证书，发起方再次核对登录会话、目标地址和已比对的指纹。
+- 也可在对端生成链接串，选择「在本机打开」。浏览器打开 `http://127.0.0.1:4337/link#invite=…`，在本机确认方向后加入。
+- Mac App 的「与本机互联」复用已配对设备凭据，默认只允许本机操作对方。保存的是 HTTP 地址时，先用设备证明核对 TLS 指纹，再经 TLS 获取邀请。验证失败就停止。
 
 SSH 的注意点：
 
@@ -313,7 +313,7 @@ devbox 是多人共用的机器时，建议只开「devbox 允许 Mac」。
 
 浏览器到入口服务器这一段没有 TLS，这是现有缺口（[SECURITY.zh-CN.md](SECURITY.zh-CN.md) 已知缺口第 1 条），链接管不到。目前这一段继续用 Tailscale、SSH 隧道或 HTTPS 反向代理；客户端加密与互联入站分级的方案见 [TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md)。
 
-「设置 › 多机互联」里的「打开对端的网页」：浏览器在入口服务器本机时，打开的是入口服务器回环地址上的转发端口（`http://<别名>.localhost:<端口>`），经隧道到对端，对端照常要求登录；浏览器不在本机、对端版本旧或对端没允许本机操作它时，仍是对端的直连地址，那一段是明文（[TRANSPORT-SECURITY.md](TRANSPORT-SECURITY.md) §3）。
+「打开网页」优先使用加密隧道上的独立回环地址。只有这里能兑换对端签发的网页登录码（§10）。浏览器不在入口本机或对端不支持回环转发时，直连对端，按该地址的登录和传输策略处理。
 
 ## 9. 连不通时
 
@@ -351,14 +351,26 @@ devbox 在公司内网时，从内网往外连到个人 VPS 或中转服务，�
 - **会话顶栏、会话信息与标签页**：打开远端会话时，顶栏项目名前、「会话信息」与标签页（含悬停预览卡片与全部标签列表）均标明所在服务器与离线状态，多台机器存在同名项目时不易误发。
 - **新会话页与搜索**：存在互联服务器时，在目录胶囊左侧增加一枚服务器胶囊，按「本机 → 在线可用 → 离线/不兼容/未授权」排序，副行展示备注或短别名与平台，不可用项置灰并标原因；目录菜单只列当前所选服务器的项目，不再混排。切换服务器自动落到那台最近使用的项目，并把 Agent 列表、提供商、只读默认设置、模型目录和 `/` 命令切到目标服务器（模型菜单顶部标明 `来自 <服务器名>`，对端上的选择按服务器本地记住、不覆盖本机默认配置）；尚无项目时引导直接打开该服务器的目录浏览器。搜索弹窗（⌘K）在存在互联服务器时提供服务器筛选。
 - **离线**：离线服务器的会话照常列出，标为离线，不能新建会话也不能发送。
-- **设置 › 多机互联**：先是本机名称（握手时向对端自报，留空恢复主机名），再是每台互联的服务器一张卡片，最后是「添加服务器」。卡片的组标题是服务器名，右侧放「打开网页」和更多菜单（编辑名称、别名与备注，操作记录，断开）。卡片里三行：状态（在线状态、短别名 `alias`、平台、版本、备注、地址，右侧比对码）；「本机操作 <名字>」只读，由对端决定，未允许时给出前往对端开启的入口；「<名字> 操作本机」是本机的入站开关。添加服务器分三行：经 SSH 互联（生成命令）、生成链接串（本机可被直连时）、粘贴链接串，地址为回环时给出提醒。
-- **管理对端**：设置只管本机，设置页现有的分组不动，也不加服务器选择。要改对端的插件、模型源、Agent，或者更新、重启对端，就打开对端自己的网页，在那里改，本机不再做一套远程设置。本机回环转发（`LinkWebPorts`，见 `apps/server/src/links/web-ports.ts`，协议特性 `link-web-v1`）已实现：浏览器在入口服务器本机、对端支持 `link-web-v1` 且允许本机操作（`outbound`）时，「打开 <名字> 的网页」在新标签页打开入口服务器独立的回环转发端口（`http://<alias>.localhost:<port>`，不同源、经加密隧道透传），对端照常做登录、`Host`/`Origin` 与 CSRF 校验；浏览器不在本机、对端版本旧或未允许本机操作时，退回打开对端自己的直连地址（访问不到时只显示地址）。经链接取一次性码免登录的做法暂不做：那等于把对端整个网页会话交给链接身份（§12 现状）。对端的链接管理、配对和令牌经链接不能调用，要改只能直接登录那一台。
+- 「设置 › 多机互联」显示每台服务器的状态、比对码和双方操作权限。对端获准操作本机后，可单独允许它自动登录本机网页。新增互联可用网页授权、SSH 或链接串。
+- 修改对端配置时，打开它自己的网页。两端支持 `link-web-login-v1` 且对端已授权时，本机已登录浏览器通过 `POST /api/links/:serverId/web-login` 请求登录码。对端经隧道签发，浏览器通过 `#handoff` 交给对端网页。已有登录优先保留。
+
+### 网页自动登录
+
+多服务器按 B 类配置处理。签发方按对端服务器 ID 保存授权，登录码和浏览器 Cookie 都由签发方校验。授权接口拒绝互联转发，入口不能替对端打开开关。此权限不增加可合并的工作对象、搜索范围或助理工具。
+
+Mac：一键互联属于 S 类，使用钥匙串里的设备凭据。自动登录授权属于 M 类，在 Web 管理。
+
+每条互联默认关闭。授权会让对方修改本机设置，只给可信机器开启。登录码保留 60 秒，每台最多 8 个，仅可经原互联的网页转发兑换一次。未授权或旧版对端沿用普通登录。
+
+对端在 `links.json` 保存授权，按授权区分 Cookie 签名。关闭自动登录、禁止对方操作或断开互联，已发出的码和自动登录会话即失效。重新授权会生成新值。普通登录不依赖这份授权。
+
+自动登录的浏览器只访问签发方，不能经它转到第三台服务器。管理互联、配对设备、查看已存密钥或撤销登录仍需单独登录。启用、撤销和成功登录都写入安全记录。
 
 ## 11. 各端
 
 - **Web**：请求按对象 id 选服务器，不逐个改调用。`lib/server-routing.ts` 记着每个会话、项目、终端在哪台对端（由各台的列表填入，只增不减）；请求层（`lib/api.ts` 的 `request`、`withClientFeatures`、`terminalSocketUrl`）把路径里或 `sessionId`、`projectId` 参数里带对象 id 的请求改写成 `/api/servers/<id>/…`。不带对象的请求（新建会话或项目、某台的列表、目录浏览）用 `apiFor(serverId)` 指定服务器。按 id 存放的各 store 不用改：id 是 UUID，在合并后仍唯一。列表由 `app/state/serverLists.ts` 合并（§5）。插件视图本来就在不透明源的 iframe 里运行，对端的视图包可以直接渲染；宿主桥接调用要路由到对象所在的服务器。
 - **Mac App、iPhone、Android**：`RiffetApi` 一个实例绑定一个 `baseUrl`，请求都经几个集中的方法发出，所以每台对端建一个带 `/api/servers/<id>` 前缀的实例即可，不改各处路径。要改的是 `SessionStore`、`ListsFeed` 和各缓存按 `serverId` 存放。按 [Mac 客户端范围规范](guide/mac-scope.md)：合并侧栏和新会话选服务器属于 W，随功能跟进；互联的管理是服务器上的配置，属于 M，Mac 只给一个打开 Web 的入口；菜单栏「断开所有互联」和 §7 的一键互联要用菜单栏和 Keychain 里的设备令牌，属于 S。
-- **推送**：第一版各台照旧只给直接配对的设备推自己的会话，入口不代推，也不会重复提醒。L3 再由入口代推对端会话的提醒：喂入合并列表、载荷带所在服务器以便转发通知上的操作、按 `(所在 serverId, sessionId, kind)` 去重。
+- 启用了 APNs 的入口经授权链接订阅对端本机的会话提醒（`link-push-v1`）。会话所在服务器优先直推，按事件和投递地址摘要去重。入口只给支持代推的 iPhone 发通知，通知操作按 `targetServer` 回到原服务器。详见[设备](DEVICES.md)。
 
 ## 12. 分期
 
@@ -367,15 +379,15 @@ devbox 在公司内网时，从内网往外连到个人 VPS 或中转服务，�
 | L0 探针 | Node 24 上：TLS 跑在 WebSocket 之上、HTTP/2 跑在这层 TLS 之上、经 extended CONNECT 承载 WebSocket；终端和同步流经隧道的延迟与吞吐；`ssh` 标准输入输出传输；LaunchAgent 能否用到 ssh-agent |
 | L1 链接 | 密钥与 `links.json`；邀请与加入接口；`direct` 和 `ssh` 两种连接方式；双向隧道；`/api/servers` 与转发；`link:*` 身份、入站开关和禁止的接口；路由策略表及其覆盖检查；操作记录；`riffet link` 命令；「设置 › 多机互联」 |
 | L2 合并 | 契约加 `serverId` 和 A 类对象清单；`Session.origin` 的 `link` 来源；按服务器分开的修订与合并列表流；bootstrap 带服务器列表；Web 请求层与各 store，`check:servers` 上线；新会话页选服务器；侧栏服务器名；离线；合并搜索与 ⌘K（A 类看得见就要能搜到，所以和合并同期）；核心登记各扩展点的作用范围，对象类扩展跟着对象走 |
-| L3 统一入口 | 浏览器授权与 Mac App 一键互联；是否经链接取对端网页的一次性码；入口代推对端会话的提醒与去重 |
+| L3 统一入口 | 浏览器授权、Mac App 一键互联、按对端授权网页登录、iPhone 提醒代推与去重 |
 | L4 其他客户端 | Mac App、iPhone、Android 接入合并列表，均已声明 `server-links-v1` |
 | A1 助理：查询与派活 | `workbench.servers` 与每轮的服务器列表；查询类工具跨服务器；在对端建任务、开任务；`dispatchedBy`；计划卡片标服务器；排除对端助理的会话。前置 L2 |
 | A2 助理：跟进 | 对端经链接推送任务事件；派活方跨服务器跟进，`task_continue`、`task_rework`；委托订阅对端的任务。前置 A1 |
 | A3 按需 | 在对端建项目（先问用户）；同步 `USER.md`；设备跨服务器使用 |
 
-**现状**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。L4 方面，Android（`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`）、iOS（`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`）和 macOS（`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`）均已声明 `server-links-v1`，支持合并列表和选择服务器。L3（浏览器授权、Mac App 一键互联、入口代推提醒与去重）尚未实现。
+**现状**：L2 已实现，和上表的出入：列表在客户端合并（§5），不在入口；线上对象不带 `serverId`，所以没有契约里的 A 类对象清单，由客户端按读到的服务器记录（[多服务器适配规范](guide/multi-server.md) §3.3）。扩展点作用范围已登记，对象类扩展跟着对象走还没接：对端会话上的插件视图仍取自入口。L4 方面，Android（`apps/mobile/androidApp/src/main/kotlin/riffet/android/RiffetHost.kt`、`apps/mobile/shared/src/commonMain/kotlin/riffet/ui/home/ServerPickerSheet.kt`）、iOS（`apps/mobile/client/src/iosMain/kotlin/riffet/ios/IOSHost.kt`）和 macOS（`apps/mobile/client/src/macosMain/kotlin/riffet/mac/MacHost.kt`）均已声明 `server-links-v1`，支持合并列表和选择服务器。
 
-L0、L1 已实现，并已补齐本机回环对端网页转发（`LinkWebPorts`，`apps/server/src/links/web-ports.ts`，`link-web-v1`，`http://<alias>.localhost:<port>`）：浏览器在入口服务器本机且对端支持并允许出站时经加密隧道访问对端网页，仍需在对端登录；不在本机或对端不支持时退回直连地址。一次性码免登录仍未做：它等于把对端的整个网页会话交给链接身份，其中包括它的互联与设备管理，和 §8「经链接不能削弱对端对自己的控制权」冲突，留到 L3 和浏览器授权一起定。核心测试在 `apps/server/src/links/links.test.ts`。
+L0、L1 和 L3 的互联及授权验证见 `apps/server/src/links/links.test.ts`。旧端继续使用原有邀请、网页登录和直推。
 
 一条已知限制：拨号的一方在对端离线时断开，对端收不到通知，那边的链接一直显示离线，要在那边手动断开；对端是拨号方时，它下次拨进来会得知链接已断开。
 
@@ -385,7 +397,6 @@ L0、L1 已实现，并已补齐本机回环对端网页转发（`LinkWebPorts`�
 
 **待定**
 
-- L3 推送去重：手机同时配对了所在服务器和入口服务器时，由谁发提醒。倾向由入口服务器跳过那些也直接配对了所在服务器的设备，需要设备在两台上能被识别为同一台。
 - 版本不兼容时，是只禁止新建会话，还是连已有会话也不能打开。更新本身在对端的网页里做（[UPDATE.md](UPDATE.md)）。
 - 统计：倾向合并显示、可以按服务器筛选；也可以只看本机。优先级低。
 

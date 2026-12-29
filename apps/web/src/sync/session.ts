@@ -162,7 +162,7 @@ export class SessionSync {
   private stopVisibility: (() => void) | undefined;
   private readonly cacheEpoch: number;
   private disposed = false;
-  private started = false;
+  private startup: 'idle' | 'reading' | 'ready' = 'idle';
   private suspended = false;
   private controlListeners = new Set<(frame: ControlFrame) => void>();
   private upsertListeners = new Set<(rows: readonly TimelineRow[]) => void>();
@@ -205,6 +205,7 @@ export class SessionSync {
   get interactionVersion(): number { return this.interactionSequence; }
   get windowBytes(): number { return this.main.window.bytes; }
   get isLive(): boolean {
+    if (this.startup === 'reading' && this.main.connection === 'suspended') return !this.disposed && !this.suspended;
     return !this.disposed && (this.main.connection === 'open' || this.main.connection === 'connecting' || this.main.connection === 'retrying');
   }
   rows(): readonly TimelineRow[] { return this.main.window.rows(); }
@@ -235,8 +236,8 @@ export class SessionSync {
 
   /** Paints the saved copy, then dials; resolves once the stream is on its way. */
   async start(): Promise<void> {
-    if (this.started || this.disposed) return;
-    this.started = true;
+    if (this.startup !== 'idle' || this.disposed) return;
+    this.startup = 'reading';
     const { cache, sessionId, visibility } = this.options;
     if (visibility) this.stopVisibility = visibility.subscribe(this.visibilityChanged);
     void serverProtocol(this.options.transport).then((version) => { if (version < SYNC_PROTOCOL) this.outdated(); });
@@ -249,6 +250,7 @@ export class SessionSync {
     }
     if (this.disposed) return;
     if (held) this.main.restore(held);
+    this.startup = 'ready';
     if (this.suspended) {
       this.main.suspend();
       return;
@@ -271,11 +273,13 @@ export class SessionSync {
   resume(): void {
     if (this.disposed) return;
     this.suspended = false;
-    if (!this.started) {
+    if (this.startup === 'idle') {
       void this.start();
       return;
     }
     this.eachLane((lane) => {
+      // Only start() can dial the main stream until it has restored the saved cursor.
+      if (lane === this.main && this.startup === 'reading') return;
       lane.resume();
       lane.revive();
     });
@@ -286,7 +290,10 @@ export class SessionSync {
   retry(): void {
     if (this.disposed) return;
     this.suspended = false;
-    if (this.main.connection !== 'outdated') { this.eachLane((lane) => lane.retry()); return; }
+    if (this.main.connection !== 'outdated') {
+      if (this.startup !== 'reading') this.eachLane((lane) => lane.retry());
+      return;
+    }
     void serverProtocol(this.options.transport, true).then((version) => {
       if (!this.disposed && version >= SYNC_PROTOCOL) this.eachLane((lane) => lane.retry());
     });
@@ -492,6 +499,6 @@ export class SessionSync {
     }
     clearTimeout(this.hiddenTimer);
     this.hiddenTimer = undefined;
-    this.eachLane((lane) => { lane.resume(); lane.revive(); });
+    this.resume();
   };
 }

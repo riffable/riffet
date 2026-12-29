@@ -50,6 +50,8 @@ export interface LinkInfo {
   dialer: boolean;
   /** The other server may operate this one. This server decides it. */
   inbound: boolean;
+  /** Explicit permission for this peer to open a browser session here. */
+  webLogin?: boolean;
   /** This server may operate the other one, as the other one last reported. */
   outbound: boolean;
   state: LinkState;
@@ -93,6 +95,7 @@ export interface LinkJoinRequest {
 /** `PATCH /api/links/:serverId`. */
 export interface LinkUpdateRequest {
   inbound?: boolean;
+  webLogin?: boolean;
   /** Local display name; empty string restores the peer's reported name. */
   name?: string;
   /** Short local alias (`^[a-z0-9][a-z0-9._-]{0,31}$`), unique on this server. */
@@ -299,4 +302,39 @@ export interface RemoteFileTransferResult {
   bytes: number;
   sha256: string;
   durationMs: number;
+}
+
+/** Browser pages in the server-link authorization flow. Parameters are carried in the URL fragment. */
+export const LINK_BROWSER_PAGES = {
+  join: '/link',
+  authorize: '/link/authorize',
+  compare: '/link/compare',
+  complete: '/link/complete',
+} as const;
+
+export interface BrowserLinkStart {
+  peerOrigin: string;
+  inbound: boolean;
+}
+
+export interface BrowserLinkAuthorization {
+  state: string;
+  returnOrigin: string;
+  sourceFingerprint: string;
+}
+
+export type BrowserLinkChallenge =
+  | ({ kind: 'authorize' } & BrowserLinkAuthorization)
+  | { kind: 'compare'; state: string; peerOrigin: string; peerFingerprint: string };
+
+export type BrowserLinkChallengeResult = { verificationCode: string } | { compareUrl: string };
+
+export interface BrowserLinkApprove extends BrowserLinkAuthorization {
+  verificationCode: string;
+  inbound: boolean;
+}
+
+export interface BrowserLinkFinish {
+  state: string;
+  invite: string;
 }

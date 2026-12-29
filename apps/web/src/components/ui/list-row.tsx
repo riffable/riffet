@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
  * carry their own buttons render a sibling row trigger `<button>` alongside the trailing actions so
  * interactive controls are never nested inside another button.
  */
-export const listRowClass = 'group/row flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover [&:active:not(:has(button:active))]:bg-active focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11 [&_svg]:shrink-0';
+export const listRowClass = 'group/row flex min-h-8 w-full min-w-0 items-center gap-2 rounded-control px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover [&:active:not(:has(button:active))]:bg-active focus-visible:ring-2 focus-visible:ring-focus touch-target:min-h-11 [&_svg]:shrink-0';
 
 /**
  * Trailing actions that wait for the row: shown while the pointer is on it, the keyboard is inside
@@ -54,12 +54,12 @@ export function ListRow({ leading, children, meta, trailing, actions, selected, 
     );
   }
   return (
-    <div className={cn('group/row flex min-h-8 w-full min-w-0 items-center rounded-control transition-colors hover:bg-hover [&:has(>[data-row-trigger]:active)]:bg-active has-[>[data-row-trigger]:focus-visible]:ring-2 has-[>[data-row-trigger]:focus-visible]:ring-focus no-hover:min-h-11', tone, disabled && 'pointer-events-none opacity-50', className)}>
+    <div className={cn('group/row flex min-h-8 w-full min-w-0 items-center rounded-control transition-colors hover:bg-hover [&:has(>[data-row-trigger]:active)]:bg-active has-[>[data-row-trigger]:focus-visible]:ring-2 has-[>[data-row-trigger]:focus-visible]:ring-focus touch-target:min-h-11', tone, disabled && 'pointer-events-none opacity-50', className)}>
       <button
         type="button"
         data-row-trigger
         disabled={disabled}
-        className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-control py-0 pl-2.5 pr-1 text-left text-sm outline-none no-hover:min-h-11 [&_svg]:shrink-0"
+        className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-control py-0 pl-2.5 pr-1 text-left text-sm outline-none touch-target:min-h-11 [&_svg]:shrink-0"
         onKeyDown={onKeyDown}
         onClick={onClick}
         {...props}

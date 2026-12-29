@@ -13,6 +13,7 @@ internal class PageStack<T>(root: T) {
     private val history = mutableStateListOf(PageEntry(0L, root))
     val entries: List<PageEntry<T>> get() = history.toList()
     val current: T get() = history.last().route
+    val currentId: Long get() = history.last().id
     val canPop: Boolean get() = history.size > 1
 
     fun push(route: T) {

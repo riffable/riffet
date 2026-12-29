@@ -16,7 +16,8 @@ import {
   type RemoteStopSignal,
   type RemoteSyncPlanRequest,
 } from '../../../../packages/contracts/src/index.js';
-import type { Auth } from '../auth.js';
+import { localRequest, type Auth } from '../auth.js';
+import { registerBrowserLinkRoutes } from './link-browser-pair.js';
 import { AppError } from '../errors.js';
 import { forwardHttp, forwardWebSocket, peerPath } from '../links/forward.js';
 import { attachRemoteShell, runRemoteExec } from '../links/remote-exec.js';
@@ -105,7 +106,16 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
     throw new AppError('INVALID_INPUT', 'stripAnsi must be true or false', 400);
   };
 
-  app.get('/api/servers', async () => ({ servers: links.servers() }));
+  registerBrowserLinkRoutes(app, { links, auth, secure: deps.secure, recordSecurity: deps.recordSecurity });
+
+  app.post<{ Params: { serverId: string } }>('/api/links/:serverId/web-login', async request => {
+    if (!localRequest(request) || auth.authenticate(request, true).kind !== 'cookie') {
+      throw new AppError('LOCAL_ACCESS_ONLY', 'Open the link from a browser on this machine', 403);
+    }
+    return links.webLoginCode(request.params.serverId);
+  });
+
+  app.get('/api/servers', async request => ({ servers: links.servers(!!auth.authenticate(request).webPeer) }));
   app.get('/api/links', async () => ({ links: links.list(), self: links.selfInfo() }));
 
   app.patch<{ Body: Partial<LinkSelfUpdateRequest> }>('/api/links/self', async request => {
@@ -149,19 +159,22 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
 
   app.patch<{ Params: { serverId: string }; Body: Partial<LinkUpdateRequest> }>('/api/links/:serverId', async request => {
     const body = request.body ?? {};
+    if (body.webLogin !== undefined && typeof body.webLogin !== 'boolean') throw new AppError('INVALID_INPUT', 'webLogin must be true or false', 400);
     if (body.inbound !== undefined && typeof body.inbound !== 'boolean') throw new AppError('INVALID_INPUT', 'inbound must be true or false', 400);
     if (body.name !== undefined && typeof body.name !== 'string') throw new AppError('INVALID_INPUT', 'name must be a string', 400);
     if (body.alias !== undefined && typeof body.alias !== 'string') throw new AppError('INVALID_INPUT', 'alias must be a string', 400);
     if (body.note !== undefined && typeof body.note !== 'string') throw new AppError('INVALID_INPUT', 'note must be a string', 400);
     const change: LinkUpdateRequest = {
+      ...(body.webLogin !== undefined ? { webLogin: body.webLogin } : {}),
       ...(body.inbound !== undefined ? { inbound: body.inbound } : {}),
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.alias !== undefined ? { alias: body.alias } : {}),
       ...(body.note !== undefined ? { note: body.note } : {}),
     };
-    const before = change.inbound === undefined ? undefined : links.list().find(link => link.serverId === request.params.serverId)?.inbound;
+    const before = links.list().find(link => link.serverId === request.params.serverId);
     const link = links.update(request.params.serverId, change);
-    if (before !== undefined && before !== link.inbound) deps.recordSecurity(request, 'link-inbound-changed', { subject: link.name, subjectId: link.serverId, detail: link.inbound ? 'inbound' : 'no-inbound' });
+    if (before && before.webLogin !== link.webLogin) deps.recordSecurity(request, 'link-web-login-changed', { subject: link.name, subjectId: link.serverId, detail: link.webLogin ? 'enabled' : 'disabled' });
+    if (before && before.inbound !== link.inbound) deps.recordSecurity(request, 'link-inbound-changed', { subject: link.name, subjectId: link.serverId, detail: link.inbound ? 'inbound' : 'no-inbound' });
     return { link };
   });
 

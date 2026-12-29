@@ -1,13 +1,16 @@
-import { memo, useEffect, useRef, useState, type RefObject } from 'react';
+import { memo, useCallback, useEffect, useEffectEvent, useImperativeHandle, useRef, useState, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconBookmarkFilled } from '@/components/icons';
 import { formatTime } from '@/lib/i18n/format';
 import { cn, formatDateTime } from '@/lib/utils';
+import { useListWindow } from '@/lib/use-list-window';
 import { Tip } from '@/components/ui/tooltip';
 import { TRANSCRIPT_ATTR } from './readingAnchor';
 import { useViewPrefs } from './viewPrefs';
 
 export interface Turn {
+  /** Stable main-lane outline identifier. Local prompts do not have one yet. */
+  turn?: string;
   key: string;
   text: string;
   /** When the prompt was sent. */
@@ -105,6 +108,12 @@ const PIN_TTL_MS = 500;
 /** Scroll offset applied above the target turn when jumping. */
 const JUMP_OFFSET = 24;
 
+/** Offset within the viewport. Only the actual tail uses the last visible row. */
+export function readingLine(scroller: HTMLElement, hasMoreLater?: boolean): number {
+  return !hasMoreLater && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= TAIL_SLACK
+    ? Infinity : Math.min(96, scroller.clientHeight * 0.2);
+}
+
 /** Read the `data-turn` key of a row without assuming it exists (gap rows have none). */
 function turnKeyOf(row: Element): string | undefined {
   const key = (row as HTMLElement).dataset?.turn;
@@ -121,7 +130,7 @@ function turnKeyOf(row: Element): string | undefined {
  *   missing / has a malformed `data-turn` does not change the result (gap semantics): we keep the
  *   previous candidate rather than falling through to an adjacent row. Backwards walking reads no
  *   geometry, which is why the number of `getBoundingClientRect` calls stays logarithmic.
- * - When no candidate maps to a turn, returns `fallback` (callers pass 0).
+ * - When no candidate maps to a turn, returns `fallback`.
  */
 export function pickTurnIndex(rows: ArrayLike<Element>, line: number, indexByKey: Map<string, number>, fallback: number): number {
   let low = 0;
@@ -177,7 +186,13 @@ function turnTop(scroller: HTMLElement, column: HTMLElement | null, key: string)
   return element.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
 }
 
+export interface TurnNavigation {
+  jump(key: string, unavailable?: () => void): void;
+}
+
 interface TurnTracking {
+  reading: RefObject<TurnNavigation | null>;
+  hasMoreLater?: boolean;
   /** Reader intent survives a requested page replacement, but cancels stale load completions. */
   navigationVersion: RefObject<number>;
   turns: Turn[];
@@ -196,10 +211,10 @@ interface TurnTracking {
 }
 
 /** The turn being read, tracked with a reading line plus a tail fast path, and a jump to any turn. */
-function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNavigate, onJump, navigationVersion, rows, onLoadTurn }: TurnTracking) {
+function useActiveTurn({ reading, hasMoreLater, turns, turnsVersion = 0, scrollRef, columnRef, onNavigate, onJump, navigationVersion, rows, onLoadTurn }: TurnTracking) {
   const [active, setActive] = useState(-1);
   const activeRef = useRef(-1);
-  const pinRef = useRef<{ index: number; top: number; expiresAt: number } | null>(null);
+  const pinRef = useRef<{ key: string; top: number; expiresAt: number } | null>(null);
   /** A turn picked before its rows were loaded; the jump lands once they are. */
   const awaitedRef = useRef<{ key: string; version: number } | undefined>(undefined);
   const [loadedRequest, setLoadedRequest] = useState<{ key: string; version: number } | undefined>(undefined);
@@ -221,27 +236,29 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
       const pin = pinRef.current;
       if (pin) {
         const landed = Math.abs(scroller.scrollTop - pin.top) <= 2;
-        if (!landed && Date.now() < pin.expiresAt) {
-          setCurrent(pin.index);
+        const index = indexByKey.get(pin.key);
+        if (index !== undefined && !landed && Date.now() < pin.expiresAt) {
+          setCurrent(index);
           return;
         }
         pinRef.current = null;
       }
       // Tail fast path: while streaming / following the bottom the last turn is current, no geometry.
-      if (scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= TAIL_SLACK) {
+      const offset = readingLine(scroller, hasMoreLater);
+      if (offset === Infinity) {
         setCurrent(turns.length - 1);
         return;
       }
       if (rows?.active()) {
-        const key = rows.turnAt(scroller.scrollTop + Math.min(96, scroller.clientHeight * 0.2));
-        setCurrent((key !== undefined ? indexByKey.get(key) : undefined) ?? 0);
+        const key = rows.turnAt(scroller.scrollTop + offset);
+        setCurrent((key !== undefined ? indexByKey.get(key) : undefined) ?? -1);
         return;
       }
       const column = columnRef.current;
       if (!column) return;
       const list = column.querySelector(`:scope > [${TRANSCRIPT_ATTR.rows}]`) ?? column;
-      const line = scroller.getBoundingClientRect().top + Math.min(96, scroller.clientHeight * 0.2);
-      setCurrent(pickTurnIndex(list.children, line, indexByKey, 0));
+      const line = scroller.getBoundingClientRect().top + offset;
+      setCurrent(pickTurnIndex(list.children, line, indexByKey, -1));
     };
     let frame: number | null = null;
     const schedule = () => {
@@ -260,7 +277,8 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
     scroller.addEventListener('touchstart', release, { passive: true });
     scroller.addEventListener('keydown', release, { passive: true });
     scroller.addEventListener('pointerdown', release, { passive: true });
-    read();
+    // The incoming rows and their resize/scroll notifications share one geometry read.
+    schedule();
     return () => {
       scroller.removeEventListener('scroll', schedule);
       scroller.removeEventListener('wheel', release);
@@ -270,9 +288,9 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
       resizeObserver.disconnect();
       if (frame !== null) cancelAnimationFrame(frame);
     };
-  }, [turns, turnsVersion, scrollRef, columnRef, rows]);
+  }, [turns, turnsVersion, scrollRef, columnRef, rows, hasMoreLater]);
 
-  const jump = (key: string) => {
+  const jump = (key: string, unavailable?: () => void) => {
     awaitedRef.current = undefined;
     const scroller = scrollRef.current;
     const mounted = scroller ? turnTop(scroller, columnRef.current, key) : undefined;
@@ -284,21 +302,23 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
       onJump?.();
       const request = { key, version: navigationVersion.current };
       awaitedRef.current = request;
-      void onLoadTurn(key).then((loaded) => {
+      void onLoadTurn(key).catch(() => false as const).then((loaded) => {
         if (awaitedRef.current !== request) return;
-        if (loaded && request.version === navigationVersion.current) {
-          request.key = loaded;
-          setLoadedRequest(request);
+        if (!loaded || request.version !== navigationVersion.current) {
+          awaitedRef.current = undefined;
+          if (request.version === navigationVersion.current) unavailable?.();
+          return;
         }
-        else awaitedRef.current = undefined;
-      }, () => { if (awaitedRef.current === request) awaitedRef.current = undefined; });
+        request.key = loaded;
+        setLoadedRequest(request);
+      });
       return;
     }
-    if (!scroller || top === undefined) return;
+    if (!scroller || top === undefined) return unavailable?.();
     const target = Math.max(0, top - JUMP_OFFSET);
     const index = turns.findIndex((turn) => turn.key === key);
     if (index >= 0) {
-      pinRef.current = { index, top: target, expiresAt: Date.now() + PIN_TTL_MS };
+      pinRef.current = { key, top: target, expiresAt: Date.now() + PIN_TTL_MS };
       if (index !== activeRef.current) {
         activeRef.current = index;
         setActive(index);
@@ -316,15 +336,18 @@ function useActiveTurn({ turns, turnsVersion = 0, scrollRef, columnRef, onNaviga
     const frame = requestAnimationFrame(() => {
       if (awaitedRef.current !== request || request.version !== navigationVersion.current) return;
       const top = turnTop(scroller, columnRef.current, key) ?? (rows?.active() ? rows.topOf(key) : undefined);
-      if (top === undefined) return;
+      // A replacement page may contain a /new boundary that hid the loaded prompt.
+      // Let the transcript reveal that topic before resolving its row.
+      if (top === undefined) return onNavigate(key, JUMP_OFFSET);
       awaitedRef.current = undefined;
       jump(key);
     });
     return () => cancelAnimationFrame(frame);
     // `jump` is rebuilt every render; the list it reads is what moved.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [turns, turnsVersion, rows, loadedRequest, navigationVersion]);
+  }, [turns, turnsVersion, rows, loadedRequest, navigationVersion, onNavigate]);
 
+  useImperativeHandle(reading, () => ({ jump }));
   return { active, jump };
 }
 
@@ -465,16 +488,26 @@ export const TurnRail = memo(function TurnRail({ className, marked, ...tracking 
 export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tracking }: TurnTracking & { topicOnly?: boolean }) {
   const { t } = useLingui();
   const { turns } = tracking;
-  const { active, jump } = useActiveTurn(tracking);
-  const listRef = useRef<HTMLOListElement>(null);
+  const { active } = useActiveTurn(tracking);
+  const scroller = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const kindOf = useCallback((index: number) => index > 0 && turns[index]?.startsTopic ? 'topic' : 'turn', [turns, tracking.turnsVersion]);
+  const { from, to, measure, padTop, padBottom, windowed, measured, reveal } = useListWindow({
+    count: turns.length, scroller, list, kindOf, estimate: outlineHeight,
+  });
 
+  // New text can recreate the outline while the reader is browsing older entries.
+  // Follow a new selection or the first real measurement, not a new reveal closure.
+  const showTurn = useEffectEvent(reveal);
   useEffect(() => {
-    const list = listRef.current;
-    const item = active >= 0 ? list?.children[active] as HTMLElement | undefined : undefined;
-    if (!list || !item) return;
-    const top = item.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    if (top < 0 || top + item.offsetHeight > list.clientHeight) list.scrollTop += top - list.clientHeight / 3;
-  }, [active]);
+    if (active < 0) return;
+    if (windowed) return showTurn(active);
+    const scroll = scroller.current;
+    const item = list.current?.children[active] as HTMLElement | undefined;
+    if (!scroll || !item) return;
+    const top = item.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    if (top < 0 || top + item.offsetHeight > scroll.clientHeight) scroll.scrollTop += top - scroll.clientHeight / 3;
+  }, [active, windowed, measured]);
 
   // The side column is there from the session's first message, so the outline is too.
   if (!turns.length) return null;
@@ -482,36 +515,49 @@ export const TurnOutline = memo(function TurnOutline({ topicOnly = false, ...tra
   return (
     <nav aria-label={title}>
       <h2 className="mb-1.5 flex items-center px-2 text-2xs font-medium text-fg-4">{title}<span className="ml-auto tabular-nums">{turns.length}</span></h2>
-      <ol ref={listRef} className="max-h-[min(45vh,400px)] overflow-y-auto overscroll-contain scrollbar-none">
-        {turns.map((turn, index) => {
-          const topicTime = index > 0 && turn.startsTopic ? promptTime(turn.topicStartedAt) : undefined;
-          return (
-            <li key={turn.key}>
-              {index > 0 && turn.startsTopic && (
-                <div role="separator" aria-label={t`新话题`} className="my-1.5 flex items-center gap-2 px-2 select-none">
-                  <span aria-hidden className="h-px flex-1 bg-line" />
-                  {topicTime && <time dateTime={turn.topicStartedAt} className="shrink-0 text-2xs tabular-nums text-fg-4">{topicTime}</time>}
-                  {topicTime && <span aria-hidden className="h-px flex-1 bg-line" />}
-                </div>
-              )}
-              <Tip label={turn.text}>
-                <button
-                  type="button"
-                  aria-current={index === active ? 'true' : undefined}
-                  onClick={() => jump(turn.key)}
-                  className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-control px-2 py-1 text-left text-sm transition-colors hover:bg-hover', index === active ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
-                >
-                  {/* The number is the turn list's left content, so it sits on the column's left edge —
-                      the same edge as a todo's glyph and an output's file name. Right-aligning it inside
-                      the 16px column pushed its glyph ~10px right of everything else in the aside. */}
-                  <span className={cn('w-4 shrink-0 text-left text-2xs tabular-nums', index === active ? 'text-accent' : 'text-fg-4')}>{turn.number ?? index + 1}</span>
-                  <span className="min-w-0 flex-1 truncate">{turn.text}</span>
-                </button>
-              </Tip>
-            </li>
-          );
-        })}
-      </ol>
+      <div ref={scroller} className="max-h-[min(45vh,400px)] overflow-y-auto overscroll-contain scrollbar-none">
+        <ol ref={list} style={{ paddingTop: padTop, paddingBottom: padBottom }}>
+          {turns.slice(from, to).map((turn, offset) => {
+            const index = from + offset;
+            const topicTime = index > 0 && turn.startsTopic ? promptTime(turn.topicStartedAt) : undefined;
+            return (
+              <li key={turn.key} ref={windowed ? measure(index) : undefined} aria-posinset={index + 1} aria-setsize={turns.length} className="flow-root">
+                {index > 0 && turn.startsTopic && (
+                  <div role="separator" aria-label={t`新话题`} className="my-1.5 flex items-center gap-2 px-2 select-none">
+                    <span aria-hidden className="h-px flex-1 bg-line" />
+                    {topicTime && <time dateTime={turn.topicStartedAt} className="shrink-0 text-2xs tabular-nums text-fg-4">{topicTime}</time>}
+                    {topicTime && <span aria-hidden className="h-px flex-1 bg-line" />}
+                  </div>
+                )}
+                <OutlineButton reading={tracking.reading} rowKey={turn.key} text={turn.text} number={turn.number ?? index + 1} selected={index === active} />
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </nav>
+  );
+});
+
+const outlineHeight = (kind: string) => kind === 'topic' ? 56 : 28;
+
+const OutlineButton = memo(function OutlineButton({ reading, rowKey, text, number, selected }: {
+  reading: TurnTracking['reading']; rowKey: string; text: string; number: number; selected: boolean;
+}) {
+  return (
+    <Tip label={text}>
+      <button
+        type="button"
+        aria-current={selected ? 'true' : undefined}
+        onClick={() => reading.current?.jump(rowKey)}
+        className={cn('flex w-full min-w-0 items-baseline gap-2 rounded-control px-2 py-1 text-left text-sm transition-colors hover:bg-hover', selected ? 'font-medium text-fg' : 'text-fg-3 hover:text-fg-2')}
+      >
+        {/* The number is the turn list's left content, so it sits on the column's left edge —
+            the same edge as a todo's glyph and an output's file name. Right-aligning it inside
+            the 16px column pushed its glyph ~10px right of everything else in the aside. */}
+        <span className={cn('w-4 shrink-0 text-left text-2xs tabular-nums', selected ? 'text-accent' : 'text-fg-4')}>{number}</span>
+        <span className="min-w-0 flex-1 truncate">{text}</span>
+      </button>
+    </Tip>
   );
 });

@@ -36,6 +36,7 @@ internal data class PageMergeResult(
  */
 internal class LaneRows(private val cap: SyncWindow) {
     val window = RowWindow(cap)
+    val expansions = RowExpansions(this, cap.bytes)
     var applied: SyncCursor? = null
         private set
     private var parts: MutableList<TimelineRow>? = null

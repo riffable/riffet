@@ -23,6 +23,7 @@ struct ConversationSubagentRoute {
 }
 
 extension EnvironmentValues {
+    @Entry var transcriptToolLaneID: String? = nil
     @Entry var openInlineSubagent: ((ConversationSubagentRoute) -> Void)? = nil
 }
 
@@ -42,7 +43,7 @@ struct ConversationTool: View {
     @ScaledMetric(relativeTo: .subheadline) private var iconSize = TranscriptRowMetrics.iconSize
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight = TranscriptRowMetrics.rowHeight
 
-    private var presentation: ToolPresentation { ConversationToolPresentations.value(item: item, root: workbench.projectRoot(projectID), stale: !active) }
+    private var presentation: ToolPresentation { toolHeaderPresentation(item: item, root: workbench.projectRoot(projectID), stale: !active) }
     private var isExpanded: Bool {
         // Failures stay folded like everything else: bursting open with raw output is what made long turns
         // unreadable. The error is one tap away, preserved per tool.
@@ -193,10 +194,8 @@ struct ConversationTool: View {
             } status: {
                 rowStatus(activity: activity, stopping: stopping, canStop: canStop)
             } content: {
-                ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID, hasToolHeader: true)
-                    .task(id: isExpanded) {
-                        if isExpanded { _ = await workbench.expand(row: item.key) }
-                    }
+                ConversationToolBody(item: item, header: tool, workbench: workbench, projectID: projectID, active: active, hasToolHeader: true)
+                    .modifier(ExpandedToolReader(item: item, workbench: workbench, expanded: isExpanded))
             }
         }
     }
@@ -217,12 +216,53 @@ struct ConversationTool: View {
     }
 }
 
+/// Scrolling delays new readers. An admitted detail keeps its full row until it leaves the
+/// screen or the visit ends. SessionSync follows changes of the same row's blob.
+private struct ExpandedToolReader: ViewModifier {
+    let item: TimelineItemTool
+    let workbench: Workbench
+    var expanded = true
+    @Environment(\.transcriptToolLaneID) private var laneID
+    @Environment(\.transcriptLoadState) private var loads
+    @Environment(\.scenePhase) private var scenePhase
+
+    private struct Visit: Equatable {
+        let sessionID: String
+        let epoch: Int32
+        let laneID: String?
+        let key: String
+    }
+
+    @State private var admitted: Visit?
+
+    func body(content: Content) -> some View {
+        let visit = workbench.transcriptEpoch.map {
+            Visit(sessionID: item.event.sessionId, epoch: $0, laneID: laneID, key: item.key)
+        }
+        let allowed = loads?.allowed ?? true
+        let visible = expanded && scenePhase == .active && (loads?.visible ?? true)
+        let reader = visible && (allowed || admitted == visit) ? visit : nil
+        content
+            .task(id: reader) {
+                guard !Task.isCancelled else { return }
+                guard let reader else { admitted = nil; return }
+                let opened = workbench.store.openSession.value
+                guard opened.sessionId == reader.sessionID, opened.epoch == reader.epoch else { return }
+                admitted = reader
+                await workbench.holdExpandedRow(reader.key, laneID: reader.laneID)
+            }
+            .onDisappear { admitted = nil }
+    }
+}
+
 /// Separate transcript entry for an expanded tool call or background shell job inside a process block.
 struct ConversationToolDetailEntry: View {
     let item: TimelineItemTool
     let workbench: Workbench
     let projectID: String
     let active: Bool
+    var mergedIndex: Int? = nil
+    @Environment(\.palette) private var palette
 
     var body: some View {
         if let job = item.job {
@@ -230,13 +270,20 @@ struct ConversationToolDetailEntry: View {
                 ConversationJobDetails(job: job, workbench: workbench, projectID: projectID)
             }
         } else {
-            let tool = ConversationToolPresentations.value(item: item, root: workbench.projectRoot(projectID), stale: !active)
+            let tool = toolHeaderPresentation(item: item, root: workbench.projectRoot(projectID), stale: !active)
             TranscriptNestedDetail(danger: tool.failed) {
-                ConversationToolDetails(item: item, tool: tool, workbench: workbench, projectID: projectID, hasToolHeader: true)
+                if let mergedIndex {
+                    if mergedIndex > 0 {
+                        Rectangle().fill(palette.line).frame(height: 0.5)
+                    }
+                    Text(verbatim: "#\(mergedIndex + 1)")
+                        .riffetFont(.monoSmall)
+                        .foregroundStyle(palette.fg4)
+                        .lineLimit(1)
+                }
+                ConversationToolBody(item: item, header: tool, workbench: workbench, projectID: projectID, active: active, hasToolHeader: mergedIndex == nil)
             }
-            .task(id: item.key) {
-                _ = await workbench.expand(row: item.key)
-            }
+            .modifier(ExpandedToolReader(item: item, workbench: workbench))
         }
     }
 }
@@ -342,7 +389,9 @@ struct ConversationToolDetails: View {
                     )
                 }
             }
-            if !tool.hasDetails && currentToolActivity(item: item)?.kind != .backgroundTask {
+            if tool.truncated {
+                Text(String(localized: "输出已截断", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
+            } else if !tool.hasDetails && currentToolActivity(item: item)?.kind != .backgroundTask {
                 Text(String(localized: "没有更多详情", bundle: .riffet))
                     .riffetFont(.caption)
                     .foregroundStyle(palette.fg3)
@@ -447,11 +496,6 @@ private struct ConversationToolImage: View {
 /// Adjacent tool calls sharing the same `mergeKey`, collapsed into one `×N` row (Android `MergedToolRow`).
 struct ConversationMergedTool: View {
     let group: ToolRunGroupEntryMerged
-    let workbench: Workbench
-    let projectID: String
-    var active: Bool = false
-    /// False when `ConversationRenderPlan` emits a separate `.mergedDetail` entry below this header.
-    var inlineDetail: Bool = true
     @State private var expanded = false
     @Environment(\.palette) private var palette
     @Environment(\.conversationDisclosureState) private var disclosureState
@@ -469,7 +513,7 @@ struct ConversationMergedTool: View {
         TranscriptDisclosure(
             open: isExpanded,
             onToggle: { isExpanded.toggle() },
-            hasBody: inlineDetail,
+            hasBody: false,
             danger: group.failed,
             accessibilityID: "mergedTool.\(group.key)"
         ) {
@@ -492,87 +536,8 @@ struct ConversationMergedTool: View {
         } status: {
             EmptyView()
         } content: {
-            ConversationMergedToolDetailBody(group: group, workbench: workbench, projectID: projectID, active: active)
-                .task(id: "\(isExpanded)|\(group.key)|\(group.items.count)") {
-                    guard isExpanded else { return }
-                    for sub in group.items { _ = await workbench.expand(row: sub.key) }
-                }
+            EmptyView()
         }
-    }
-}
-
-/// Separate transcript entry for an expanded `×N` merged tool group inside a process block.
-struct ConversationMergedToolDetailEntry: View {
-    let group: ToolRunGroupEntryMerged
-    let workbench: Workbench
-    let projectID: String
-    let active: Bool
-
-    var body: some View {
-        TranscriptNestedDetail(danger: group.failed) {
-            ConversationMergedToolDetailBody(group: group, workbench: workbench, projectID: projectID, active: active)
-        }
-        .task(id: "\(group.key)|\(group.items.count)|\(group.runningCount)") {
-            for sub in group.items {
-                _ = await workbench.expand(row: sub.key)
-            }
-        }
-    }
-}
-
-private struct ConversationMergedToolDetailBody: View {
-    let group: ToolRunGroupEntryMerged
-    let workbench: Workbench
-    let projectID: String
-    let active: Bool
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        let root = workbench.projectRoot(projectID)
-        ForEach(Array(group.items.enumerated()), id: \.element.key) { index, sub in
-            if index > 0 {
-                Rectangle().fill(palette.line).frame(height: 0.5)
-            }
-            Text(verbatim: "#\(index + 1)")
-                .riffetFont(.monoSmall)
-                .foregroundStyle(palette.fg4)
-                .lineLimit(1)
-            ConversationToolDetails(
-                item: sub,
-                tool: ConversationToolPresentations.value(item: sub, root: root, stale: !active),
-                workbench: workbench,
-                projectID: projectID
-            )
-        }
-    }
-}
-
-/// ToolPresentation parses JSON and eagerly computes lineDiff for every diff block. Keep it once
-/// per immutable timeline item rather than repeating that work for scrolling/expansion/footer ticks.
-@MainActor
-enum ConversationToolPresentations {
-    private final class Entry {
-        let item: TimelineItemTool // Retain identity while its cache key exists.
-        let value: ToolPresentation
-        init(item: TimelineItemTool, value: ToolPresentation) { self.item = item; self.value = value }
-    }
-    private static let cache: NSCache<NSString, Entry> = CacheRegistry.cache("conversation.toolPresentations", bytes: CacheRegistry.Budget.toolPresentations, count: 96)
-    static func value(item: TimelineItemTool, root: String?, stale: Bool) -> ToolPresentation {
-        // The shared layer words titles in the app language, so a switch needs fresh entries.
-        let key = "\(ObjectIdentifier(item))|\(root ?? "")|\(stale)|\(AppLocalization.shared.language)" as NSString
-        if let cached = cache.object(forKey: key) { return cached.value }
-        let value = toolPresentation(item: item, root: root, stale: stale)
-        var cost = (value.command?.utf16.count ?? 0) * 2 + 1_024
-        for block in value.blocks {
-            switch onEnum(of: block) {
-            case let .text(text): cost += text.text.utf16.count * 4
-            case let .diff(diff): cost += (diff.before.utf16.count + diff.after.utf16.count) * 8
-            case let .image(image): cost += (image.image.dataUrl?.utf16.count ?? 0) * 2
-            default: break
-            }
-        }
-        cache.setObject(Entry(item: item, value: value), forKey: key, cost: cost)
-        return value
     }
 }
 
@@ -586,26 +551,66 @@ final class ConversationToolPresentationMemo {
     private struct Kept { let item: TimelineItemTool; let value: ToolPresentation } // `item` keeps the identity valid.
     private var kept: [Key: Kept] = [:]
     private var reached: Set<Key> = []
+    struct Run {
+        let members: [any TimelineItem]
+        let stale: Bool
+        let summary: ToolRunSummary
+        let groups: [any ToolRunGroupEntry]?
+    }
+    private var runs: [String: Run] = [:]
+    private var previousRuns: [String: Run] = [:]
     private var context = ""
 
     func begin(root: String?) {
         let context = "\(root ?? "")|\(AppLocalization.shared.language)"
-        if context != self.context { self.context = context; kept.removeAll() }
+        // Native headers also consult this memo after entries() returns. Trim only once
+        // both passes have finished, keeping standalone headers warm between updates.
+        if context != self.context {
+            self.context = context
+            kept.removeAll()
+            runs.removeAll()
+        } else if kept.count > reached.count {
+            kept = kept.filter { reached.contains($0.key) }
+        }
         reached.removeAll(keepingCapacity: true)
+        previousRuns = runs
+        runs = [:]
+    }
+
+    func end() { previousRuns.removeAll() }
+
+    /// A new answer chunk leaves earlier runs intact. Reuse their KMP summary and groups
+    /// together, as long as the run has exactly the same immutable members in order.
+    func run(_ key: String, members: [any TimelineItem], root: String?, stale: Bool, open: Bool) -> Run {
+        if let prior = previousRuns[key], prior.stale == stale, !open || prior.groups != nil,
+           prior.members.count == members.count,
+           members.indices.allSatisfy({ (members[$0] as AnyObject) === (prior.members[$0] as AnyObject) }) {
+            for item in members where item is TimelineItemTool {
+                reached.insert(Key(item: ObjectIdentifier(item as AnyObject), stale: stale))
+            }
+            runs[key] = prior
+            return prior
+        }
+        let tools = members.compactMap { $0 as? TimelineItemTool }
+        let presentations = tools.map { value(item: $0, root: root, stale: stale) }
+        let summary = toolRunSummary(items: tools, root: root, stale: stale, presentations: presentations)
+        var groups: [any ToolRunGroupEntry]?
+        if open {
+            let byKey = Dictionary(zip(tools, presentations).map { ($0.key, $1) }, uniquingKeysWith: { first, _ in first })
+            groups = groupAdjacentToolRunEntries(entries: members, root: root, stale: stale, presentationsByKey: byKey)
+        }
+        let run = Run(members: members, stale: stale, summary: summary, groups: groups)
+        runs[key] = run
+        return run
     }
 
     func value(item: TimelineItemTool, root: String?, stale: Bool) -> ToolPresentation {
         let key = Key(item: ObjectIdentifier(item), stale: stale)
         reached.insert(key)
         if let hit = kept[key] { return hit.value }
-        let value = ConversationToolPresentations.value(item: item, root: root, stale: stale)
+        let value = toolHeaderPresentation(item: item, root: root, stale: stale)
         kept[key] = Kept(item: item, value: value)
         return value
-    }
-
-    func end() {
-        guard kept.count > reached.count + reached.count / 4 + 16 else { return }
-        kept = kept.filter { reached.contains($0.key) }
     }
 }
 
@@ -820,6 +825,9 @@ struct ConversationSubagentPage: View {
     @State private var scrollRequest: ConversationTranscriptList.Request?
     @State private var disclosureState = ConversationDisclosureState()
     @State private var selection: ConversationSelection?
+    @State private var proseActions = TranscriptProseActions()
+    @State private var linkTarget: ConversationLinkTarget?
+    @Environment(ThemeStore.self) private var themeStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.palette) private var palette
@@ -865,8 +873,12 @@ struct ConversationSubagentPage: View {
                     criticalRefreshRevision: current.map {
                         "\($0.criticalRefreshRevision)|\($0.error ?? "")|\($0.olderError ?? "")|\($0.newerError ?? "")|\($0.loadingOlder)|\($0.loadingNewer)"
                     },
-                    requestedRefreshRevision: current?.requestedRefreshRevision
+                    requestedRefreshRevision: current?.requestedRefreshRevision,
+                    proseActions: configuredProseActions,
+                    origin: workbench.baseURL,
+                    codeTheme: themeStore.codeTheme
                 )
+                .environment(\.transcriptToolLaneID, laneID)
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
             } else if let error = current?.error {
@@ -910,6 +922,7 @@ struct ConversationSubagentPage: View {
         .onChange(of: scenePhase) { _, phase in if phase != .active { refresh.finish() } }
         .onDisappear { refresh.cancel() }
         .sheet(item: $selection) { ConversationSelectionSheet(selection: $0) }
+        .modifier(ConversationLinkSheets(target: $linkTarget, workbench: workbench, projectID: projectID))
         .task(id: sessionID) {
             let flow = workbench.store.openSession
             for await _ in flow {
@@ -952,6 +965,11 @@ struct ConversationSubagentPage: View {
         retryNumber += 1
     }
 
+    private var configuredProseActions: TranscriptProseActions {
+        proseActions.configure(workbench: workbench, projectID: projectID, linkTarget: $linkTarget, selection: $selection)
+        return proseActions
+    }
+
     private var rows: [ConversationTranscriptList.Row] {
         var result: [ConversationTranscriptList.Row] = []
         func append<V: View>(_ id: String, revision: AnyHashable, top: CGFloat, _ content: V) {
@@ -983,7 +1001,11 @@ struct ConversationSubagentPage: View {
                                                      root: workbench.projectRoot(projectID), tools: toolPresentations)
         for entry in entries {
             let revision = ConversationRenderPlan.revision(entry, speed: nil, disclosureState: disclosureState)
-            if let native = TranscriptNativeRow.make(
+            if let prose = TranscriptNativeRow.proseContent(entry, speed: nil, highlight: nil) {
+                var hasher = Hasher()
+                hasher.combine(revision); hasher.combine(colorScheme); hasher.combine(dynamicTypeSize); hasher.combine(themeStore.codeThemeId)
+                result.append(.init(id: entry.id, revision: hasher.finalize(), content: AnyView(EmptyView()), prose: prose))
+            } else if let native = TranscriptNativeRow.make(
                 entry: entry,
                 projectID: projectID,
                 workbench: workbench,

@@ -14,8 +14,7 @@
 // Usage:
 //   node scripts/ios-perf-gate.mjs [options]
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { timeProfile } from './ios-time-profile.mjs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -310,53 +309,12 @@ function runSimGate4Unit(simId, opts, log) {
 }
 
 function runDeviceGates(opts, log) {
-  const xctrace = (...args) => execFileSync('xcrun', ['xctrace', ...args], { encoding: 'utf8', maxBuffer: 1 << 30, stdio: ['ignore', 'pipe', 'ignore'] });
-  const target = opts.device ?? /== Devices ==\n[^\n]*\n.*?\(([0-9A-F-]{20,})\)/s.exec(xctrace('list', 'devices'))?.[1];
-  if (!target) throw new Error('No connected iPhone found. Connect and unlock it, or pass --device <udid>.');
-
-  log(`\n[Device] Recording ${opts.deviceSeconds}s Time Profiler on ${target}...`);
-  const dir = mkdtempSync(join(tmpdir(), 'riffet-ios-gate-'));
-  let input = join(dir, 'main.trace');
-  let xml;
-  try {
-    xctrace('record', '--template', 'Time Profiler', '--device', target, '--attach', 'Riffet', '--time-limit', `${opts.deviceSeconds}s`, '--output', input);
-    if (opts.dsym) {
-      const sym = join(dir, 'symbolicated.trace');
-      xctrace('symbolicate', '--input', input, '--output', sym, '--dsym', opts.dsym);
-      input = sym;
-    }
-    for (let attempt = 1; !xml; attempt++) {
-      try {
-        xml = xctrace('export', '--input', input, '--xpath', '/trace-toc/run[@number="1"]/data/table[@schema="time-profile"]');
-      } catch (err) {
-        if (attempt === 3) throw err;
-      }
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-
-  const threads = new Map();
-  const frames = new Map();
-  const stacks = new Map();
-  const mainSamples = [];
-  for (const row of xml.split('<row>').slice(1)) {
-    const thread = /<thread id="(\d+)" fmt="([^"]*)"/.exec(row);
-    if (thread) threads.set(thread[1], thread[2]);
-    const threadName = thread?.[2] ?? threads.get(/<thread ref="(\d+)"/.exec(row)?.[1]);
-    for (const [, id, name] of row.matchAll(/<frame id="(\d+)" name="([^"]*)"/g)) frames.set(id, name);
-    const stack = /<backtrace id="(\d+)"[^>]*>(.*?)<\/backtrace>/s.exec(row);
-    if (stack) stacks.set(stack[1], [...stack[2].matchAll(/<frame (?:id|ref)="(\d+)"/g)].map((m) => m[1]));
-    const ids = stack ? stacks.get(stack[1]) : stacks.get(/<backtrace ref="(\d+)"/.exec(row)?.[1]);
-    if (threadName?.startsWith('Main Thread') && ids) {
-      mainSamples.push([...new Set(ids.map((id) => frames.get(id) ?? '?'))]);
-    }
-  }
-
+  const { target, sampleRows, validSamples, validTrace, traceSummary, mainSamples } =
+    timeProfile({ device: opts.device, seconds: opts.deviceSeconds, dsym: opts.dsym }, log);
   const busyMs = mainSamples.length;
   const busyPct = Number(((busyMs / (opts.deviceSeconds * 1000)) * 100).toFixed(2));
-  const mapBridgeHits = mainSamples.filter((names) => names.some((n) => n.includes('_unconditionallyBridgeFromObjectiveC') && names.some((f) => f.includes('Riffet')))).length;
-  const surfacePoolHits = mainSamples.filter((names) => names.some((n) => n.includes('SurfacePool::alloc'))).length;
+  const mapBridgeHits = mainSamples.filter(({ names }) => names.some(n => n.includes('_unconditionallyBridgeFromObjectiveC')) && names.some(n => n.includes('Riffet'))).length;
+  const surfacePoolHits = mainSamples.filter(({ names }) => names.some((n) => n.includes('SurfacePool::alloc'))).length;
 
   return {
     target,
@@ -364,18 +322,18 @@ function runDeviceGates(opts, log) {
       {
         id: 'gate1-device-main-busy',
         name: 'Device Main Thread Busy',
-        status: busyPct <= opts.maxDeviceBusyPct ? 'PASS' : 'FAIL',
-        metrics: { seconds: opts.deviceSeconds, busyMs, busyPct },
+        status: validTrace && busyPct <= opts.maxDeviceBusyPct ? 'PASS' : 'FAIL',
+        metrics: { seconds: opts.deviceSeconds, sampleRows, validSamples, busyMs: validTrace ? busyMs : null, busyPct: validTrace ? busyPct : null },
         thresholds: { maxDeviceBusyPct: opts.maxDeviceBusyPct },
-        summary: `mainBusy=${busyMs}ms/${opts.deviceSeconds}s (${busyPct}% <= ${opts.maxDeviceBusyPct}%)`,
+        summary: validTrace ? `mainBusy=${busyMs}ms/${opts.deviceSeconds}s (${busyPct}% <= ${opts.maxDeviceBusyPct}%)` : traceSummary,
       },
       {
         id: 'gate2-device-no-known-regressions',
         name: 'Zero Map-Bridge & RenderBox Locks',
-        status: mapBridgeHits === 0 && surfacePoolHits === 0 ? 'PASS' : 'FAIL',
-        metrics: { mapBridgeHits, surfacePoolHits },
+        status: validTrace && mapBridgeHits === 0 && surfacePoolHits === 0 ? 'PASS' : 'FAIL',
+        metrics: { mapBridgeHits: validTrace ? mapBridgeHits : null, surfacePoolHits: validTrace ? surfacePoolHits : null },
         thresholds: { mapBridgeHits: 0, surfacePoolHits: 0 },
-        summary: `mapBridgeSamples=${mapBridgeHits}, surfacePoolAllocSamples=${surfacePoolHits}`,
+        summary: validTrace ? `mapBridgeSamples=${mapBridgeHits}, surfacePoolAllocSamples=${surfacePoolHits}` : traceSummary,
       },
     ],
   };

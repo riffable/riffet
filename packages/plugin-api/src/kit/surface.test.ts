@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   borderColumns, findBackgroundBands, hashSurfaceZone, hasRowIdentity, lastRowMatching, promptInputLeft, readSurface,
-  rowBand, rowStartsDim, sliceGrid, surfaceFrameFromString, SurfaceTracker, UNKNOWN_ESCALATION_MS,
+  rowBand, rowStartsDim, sliceGrid, surfaceFrameFromString, surfaceNeedsTerminalAction, SurfaceTracker, UNKNOWN_ESCALATION_MS,
   type SurfaceAnchor, type SurfaceOverlayRule, type SurfaceStringOptions, type TuiSurfaceProfile,
 } from './surface.js';
 import type { CellGrid, CellGridRow, TerminalSurfaceFrame } from './surface-grid.js';
@@ -105,7 +105,9 @@ describe('TUI surface', () => {
       keyboard: 'terminal_blocker', reason: 'terminal_blocker', draft: 'unknown',
     });
     expect(readSurface(frame('', '', { paneDead: true }), profile).reason).toBe('pane_dead');
-    expect(readSurface(frame('', '', { passwordInput: true }), profile)).toMatchObject({
+    const password = readSurface(frame('', '', { passwordInput: true }), profile);
+    expect(surfaceNeedsTerminalAction(password)).toBe(true);
+    expect(password).toMatchObject({
       keyboard: 'terminal_blocker', reason: 'password_input', foreground: 'unknown', draft: 'unknown',
     });
     expect(readSurface(frame('', '', { alternateScreen: true }), { ...profile, supportedBuffers: ['normal'] })).toMatchObject({
@@ -320,7 +322,9 @@ describe('SurfaceTracker', () => {
     const hidden = (time: number) => at(time, '', { cursorVisible: false });
     expect(tracker.observe(hidden(0))).toMatchObject({ unknownSince: 0, escalationReady: false });
     expect(tracker.observe(hidden(UNKNOWN_ESCALATION_MS - 1)).escalationReady).toBe(false);
-    expect(tracker.observe(hidden(UNKNOWN_ESCALATION_MS))).toMatchObject({ unknownSince: 0, escalationReady: true });
+    const escalated = tracker.observe(hidden(UNKNOWN_ESCALATION_MS));
+    expect(escalated).toMatchObject({ unknownSince: 0, escalationReady: true });
+    expect(surfaceNeedsTerminalAction(escalated)).toBe(false);
     expect(tracker.observe(at(9_000, ''))).toMatchObject({ foreground: 'ready', escalationReady: false });
     expect(tracker.observe(hidden(9_100))).toMatchObject({ unknownSince: 9_100, escalationReady: false });
   });

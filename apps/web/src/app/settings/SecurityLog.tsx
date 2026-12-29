@@ -34,6 +34,8 @@ export function SecurityLog() {
       case 'link-added': return t`与 ${subject} 互联`;
       case 'link-removed': return t`与 ${subject} 断开互联`;
       case 'link-inbound-changed': return event.detail === 'inbound' ? t`允许 ${subject} 操作这台电脑` : t`不再允许 ${subject} 操作这台电脑`;
+      case 'link-web-login-changed': return event.detail === 'enabled' ? t`允许 ${subject} 自动登录本机网页` : t`撤销了 ${subject} 的网页自动登录权限`;
+      case 'link-web-login': return t`通过 ${subject} 自动登录了本机网页`;
       case 'link-mismatch': return t`${subject} 的证书与配对时不同`;
       case 'setting-changed': return subject === 'allowInsecureChat'
         ? event.detail === 'true' ? t`允许未加密连接对话` : t`禁止未加密连接对话`

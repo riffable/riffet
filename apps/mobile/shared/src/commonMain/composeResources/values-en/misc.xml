@@ -182,6 +182,7 @@
     <string name="composer_mention_model_auto">Auto</string>
     <string name="composer_mention_pick_model">Choose model &amp; parameters</string>
     <string name="composer_dictation">Voice input</string>
+    <string name="composer_dictation_close">Close and keep text</string>
     <string name="composer_dictation_cancel">Cancel</string>
     <string name="composer_dictation_discard">Discard</string>
     <string name="composer_dictation_done">Done</string>

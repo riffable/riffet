@@ -55,6 +55,10 @@ public final class T2Daemon {
     /** Single active media push stream; a new media socket replaces and closes the old one. */
     private volatile MediaSession activeMedia;
     private final Object mediaLock = new Object();
+    /** Single active RFR1 rawframe push stream; coexists independently with VS2 H.264 media. */
+    private volatile RawFrameSession activeRawFrame;
+    private volatile Socket activeRawFrameSocket;
+    private final Object rawFrameLock = new Object();
     private final AtomicBoolean cleanedUp = new AtomicBoolean(false);
 
     /** Lazily created on the first main-target op; its mirror itself is lazy until capture. */
@@ -129,6 +133,9 @@ public final class T2Daemon {
             inputReady = false;
         }
 
+        MainScreen ms = mainScreen();
+        ms.registerDisplayListener(this::onMainDisplayChanged);
+
         Map<String, Object> ready = new LinkedHashMap<>();
         ready.put("port", port);
         ready.put("displayId", screen.displayId);
@@ -140,6 +147,9 @@ public final class T2Daemon {
         ready.put("frameReady", screen.hasFrame());
         ready.put("inputReady", inputReady);
         ready.put("vstreamV2", true);
+        ready.put("rfr1V1", true);
+        ready.put("mtInputV1", true);
+        ready.put("rotation", ms.rotation());
         System.out.println("RIFFET_T2_READY " + MiniJson.stringify(ready));
         System.out.flush();
 
@@ -194,6 +204,18 @@ public final class T2Daemon {
                         return;
                     }
                     handleInput(s, in);
+                } else if ("rawframe".equals(op)) {
+                    if (!tokenOk) {
+                        writeUnauthorized(s);
+                        return;
+                    }
+                    handleRawFrame(s, in, first);
+                } else if ("mt_input".equals(op)) {
+                    if (!tokenOk) {
+                        writeUnauthorized(s);
+                        return;
+                    }
+                    handleMtInput(s, in, first);
                 } else {
                     // auth and every legacy op keep the original first-line auth contract.
                     handleControl(s, in, firstLine);
@@ -382,6 +404,133 @@ public final class T2Daemon {
         }
     }
 
+    private void onMainDisplayChanged(int width, int height, int rotation, boolean rotated) {
+        RawFrameSession cur = activeRawFrame;
+        if (cur != null && "main".equals(cur.getConfig().target)) {
+            cur.updateDisplayGeometry(width, height, rotation);
+        }
+        if (rotated) {
+            input.mtReleaseAll(Display.DEFAULT_DISPLAY, false);
+        }
+    }
+
+    /** Dedicated RFR1 raw frame push lane; coexists independently with VS2 H.264 media. */
+    private void handleRawFrame(Socket s, BufferedReader in, Map<String, Object> first) {
+        String targetRaw = MiniJson.str(first, "target");
+        if (targetRaw != null && !targetRaw.isEmpty()
+            && !"main".equals(targetRaw) && !"virtual".equals(targetRaw)) {
+            writeJsonBytes(s, errorResp(0L, "INVALID_ARGUMENT", "target must be 'main' or 'virtual'"));
+            return;
+        }
+        boolean main = "main".equals(targetRaw);
+        String target = main ? "main" : "virtual";
+        int width = MiniJson.intVal(first, "width", RawFrameSession.DEFAULT_WIDTH);
+        int height = MiniJson.intVal(first, "height", RawFrameSession.DEFAULT_HEIGHT);
+        int fps = MiniJson.intVal(first, "fps", RawFrameSession.DEFAULT_FPS);
+        String fmtStr = MiniJson.str(first, "fmt");
+        if (fmtStr == null) fmtStr = MiniJson.str(first, "format");
+        int pixelFormat = Rfr1Frame.parsePixelFormat(fmtStr);
+        int quality = MiniJson.intVal(first, "quality", RawFrameSession.DEFAULT_JPEG_QUALITY);
+
+        MainScreen ms = mainScreen();
+        int displayId;
+        int srcW;
+        int srcH;
+        int srcDpi;
+        int rotation;
+        if (main) {
+            ms.refreshGeometryNow();
+            displayId = Display.DEFAULT_DISPLAY;
+            srcW = ms.width();
+            srcH = ms.height();
+            srcDpi = ms.dpi();
+            rotation = ms.rotation();
+        } else {
+            displayId = screen.displayId;
+            srcW = screen.width;
+            srcH = screen.height;
+            srcDpi = screen.dpi;
+            rotation = srcW > srcH ? 1 : 0;
+        }
+
+        RawFrameSession.StreamConfig cfg = new RawFrameSession.StreamConfig(
+            target, width, height, fps, pixelFormat, displayId, quality
+        );
+        RawFrameSession session = new RawFrameSession(
+            ms.displayManager(), cfg, srcW, srcH, srcDpi, rotation
+        );
+
+        RawFrameSession prev;
+        Socket prevSock;
+        synchronized (rawFrameLock) {
+            prev = activeRawFrame;
+            prevSock = activeRawFrameSocket;
+            activeRawFrame = session;
+            activeRawFrameSocket = s;
+        }
+        if (prev != null) prev.close();
+        if (prevSock != null && prevSock != s) {
+            try { prevSock.close(); } catch (Throwable ignored) {}
+        }
+
+        try {
+            session.run(s, in);
+        } finally {
+            synchronized (rawFrameLock) {
+                if (activeRawFrame == session) {
+                    activeRawFrame = null;
+                    activeRawFrameSocket = null;
+                }
+            }
+            session.close();
+        }
+    }
+
+    /** 10-slot concurrent multi-touch lane (compact text + NDJSON); always releases slots on EOF. */
+    private void handleMtInput(Socket s, BufferedReader in, Map<String, Object> first) {
+        String targetRaw = MiniJson.str(first, "target");
+        if (targetRaw != null && !targetRaw.isEmpty()
+            && !"main".equals(targetRaw) && !"virtual".equals(targetRaw)) {
+            writeJsonBytes(s, errorResp(0L, "INVALID_ARGUMENT", "target must be 'main' or 'virtual'"));
+            return;
+        }
+        final boolean main = "main".equals(targetRaw);
+        final String target = main ? "main" : "virtual";
+        final int displayId = main ? Display.DEFAULT_DISPLAY : screen.displayId;
+        long leaseMs = MiniJson.longVal(first, "leaseMs", MultiTouchStateMachine.DEFAULT_LEASE_MS);
+        int coordScale = MiniJson.intVal(first, "coordScale", 0);
+
+        int initW;
+        int initH;
+        int initRot;
+        if (main) {
+            MainScreen ms = mainScreen();
+            ms.refreshGeometryNow();
+            initW = ms.width();
+            initH = ms.height();
+            initRot = ms.rotation();
+        } else {
+            initW = screen.width;
+            initH = screen.height;
+            initRot = initW > initH ? 1 : 0;
+        }
+
+        input.serveMtSocket(
+            s, in, target, displayId, leaseMs, coordScale, initW, initH, initRot,
+            () -> running,
+            () -> main ? new int[] { mainScreen().width(), mainScreen().height() }
+                       : new int[] { screen.width, screen.height }
+        );
+    }
+
+    private static void writeJsonBytes(Socket s, Map<String, Object> obj) {
+        try {
+            OutputStream os = s.getOutputStream();
+            os.write((MiniJson.stringify(obj) + "\n").getBytes(StandardCharsets.UTF_8));
+            os.flush();
+        } catch (Throwable ignored) {}
+    }
+
     /** Stops the active media stream (used by virtual-screen rotate / shutdown). */
     private void stopActiveMedia() {
         MediaSession current;
@@ -421,6 +570,17 @@ public final class T2Daemon {
                     r.put("trusted", screen.trusted);
                     r.put("ownFocus", screen.ownFocus);
                     r.put("uptimeMs", System.currentTimeMillis() - startedAtMs);
+                    if (main) {
+                        MainScreen ms = mainScreen();
+                        ms.refreshGeometryNow();
+                        r.put("displayWidth", ms.width());
+                        r.put("displayHeight", ms.height());
+                        r.put("rotation", ms.rotation());
+                    } else {
+                        r.put("displayWidth", screen.width);
+                        r.put("displayHeight", screen.height);
+                        r.put("rotation", screen.width > screen.height ? 1 : 0);
+                    }
                     return r;
                 }
                 case "launch": {
@@ -503,19 +663,32 @@ public final class T2Daemon {
                 }
                 case "rotate": {
                     if (main) {
-                        int[] dims = mainScreen().rotate();
+                        input.mtReleaseAll(Display.DEFAULT_DISPLAY, false);
+                        MainScreen ms = mainScreen();
+                        int[] dims = ms.rotate();
+                        int rot = ms.rotation();
+                        RawFrameSession cur = activeRawFrame;
+                        if (cur != null && "main".equals(cur.getConfig().target)) {
+                            cur.updateDisplayGeometry(dims[0], dims[1], rot);
+                        }
                         Map<String, Object> r = new LinkedHashMap<>();
                         r.put("id", id);
                         r.put("ok", true);
                         r.put("displayId", Display.DEFAULT_DISPLAY);
                         r.put("width", dims[0]);
                         r.put("height", dims[1]);
+                        r.put("rotation", rot);
                         return r;
                     }
                     // Rotation swaps the ImageReader surface; tear down any encoder stream first so
                     // the relay/viewer reconnects and the new codec starts at the new geometry.
+                    input.mtReleaseAll(screen.displayId, false);
                     stopMediaForTarget("virtual");
                     int[] dims = screen.rotate();
+                    RawFrameSession cur = activeRawFrame;
+                    if (cur != null && "virtual".equals(cur.getConfig().target)) {
+                        cur.updateDisplayGeometry(dims[0], dims[1], dims[0] > dims[1] ? 1 : 0);
+                    }
                     Map<String, Object> r = new LinkedHashMap<>();
                     r.put("id", id);
                     r.put("ok", true);
@@ -735,7 +908,7 @@ public final class T2Daemon {
         if (!cleanedUp.compareAndSet(false, true)) return;
         running = false;
         try { if (serverSocket != null) serverSocket.close(); } catch (Throwable ignored) {}
-        // Release encoders and restore display surfaces before tearing down the displays/readers.
+        // Release encoders, rawframe mirrors, and active touches before tearing down displays.
         stopActiveMedia();
         MediaSession media;
         synchronized (mediaLock) {
@@ -743,6 +916,20 @@ public final class T2Daemon {
             activeMedia = null;
         }
         if (media != null) media.close();
+
+        RawFrameSession raw;
+        Socket rawSock;
+        synchronized (rawFrameLock) {
+            raw = activeRawFrame;
+            rawSock = activeRawFrameSocket;
+            activeRawFrame = null;
+            activeRawFrameSocket = null;
+        }
+        if (raw != null) raw.close();
+        if (rawSock != null) {
+            try { rawSock.close(); } catch (Throwable ignored) {}
+        }
+        input.close();
         screen.close();
         MainScreen main = mainScreen;
         if (main != null) main.close();

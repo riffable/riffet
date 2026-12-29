@@ -8,7 +8,7 @@ namespace Riffet.Core.Bridge;
 /// All protocol state, timeline projection, caching, and outbox logic execute in Kotlin;
 /// this client marshals commands, queries, events, and raw terminal byte streams across the C ABI.
 /// </summary>
-public sealed class WinHostClient : IDisposable
+public sealed partial class WinHostClient : IDisposable
 {
     private readonly ISecretStore _secrets;
     private readonly IWinDevicePlatform? _devicePlatform;
@@ -19,6 +19,7 @@ public sealed class WinHostClient : IDisposable
 
     // Keep unmanaged delegates rooted for the lifetime of the native host.
     private RiffetKitNative.EventCallback? _eventDelegate;
+    private RiffetKitNative.BrowserCallback? _browserDelegate;
     private RiffetKitNative.TerminalCallback? _terminalDelegate;
     private RiffetKitNative.SecretReadCallback? _secretReadDelegate;
     private RiffetKitNative.SecretWriteCallback? _secretWriteDelegate;
@@ -135,52 +136,51 @@ public sealed class WinHostClient : IDisposable
     public HostResponse Disconnect() => Dispatch("disconnect");
     public HostResponse RefreshLists() => Dispatch("refreshLists");
     public HostResponse SetForeground(bool foreground) => Dispatch("setForeground", new() { ["foreground"] = foreground });
-    public HostResponse SelectSession(string sessionId) => Dispatch("selectSession", new() { ["sessionId"] = sessionId });
-    public HostResponse SendMessage(string text, bool interrupt = false) =>
-        Dispatch("sendMessage", new() { ["text"] = text, ["interrupt"] = interrupt });
-    public HostResponse CreateSession(string? projectId, string prompt, string? title = null, string? model = null) =>
-        Dispatch("createSession", new() { ["projectId"] = projectId, ["prompt"] = prompt, ["title"] = title, ["model"] = model });
-    public HostResponse UpdateSession(string sessionId, string? title = null, bool? pinned = null, bool? archived = null, IReadOnlyList<string>? toolGroups = null) =>
-        Dispatch("updateSession", new() { ["sessionId"] = sessionId, ["title"] = title, ["pinned"] = pinned, ["archived"] = archived, ["toolGroups"] = toolGroups });
-    public HostResponse DeleteSession(string sessionId) =>
-        Dispatch("deleteSession", new() { ["sessionId"] = sessionId });
-    public HostResponse RespondInteraction(string sessionId, string interactionId, string action, string revision = "1", IReadOnlyList<string>? selectedIds = null, string? otherText = null)
-    {
-        var result = Dispatch("respondInteraction", new() { ["sessionId"] = sessionId, ["interactionId"] = interactionId, ["action"] = action, ["revision"] = revision, ["selectedIds"] = selectedIds, ["otherText"] = otherText });
-        if (result.Ok && result.Data is { ValueKind: JsonValueKind.Object } data
-            && data.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String
-            && status.ValueEquals("uncertain"))
+    public HostResponse SelectSession(string baseUrl, string sessionId) =>
+        Dispatch("selectSession", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId });
+    public HostResponse OpenSessionWindow(string baseUrl, string sessionId, string windowId) =>
+        Dispatch("openSessionWindow", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["windowId"] = windowId });
+    public HostResponse CloseSessionWindow(string sessionId, string windowId) =>
+        Dispatch("closeSessionWindow", new() { ["sessionId"] = sessionId, ["windowId"] = windowId });
+    public HostResponse SendMessage(string baseUrl, string sessionId, string text, IReadOnlyList<JsonElement>? attachments = null) =>
+        Dispatch("sendMessage", new()
         {
-            var message = data.TryGetProperty("message", out var detail) && detail.ValueKind == JsonValueKind.String
-                ? detail.GetString() : null;
-            return result with { Ok = false, Error = new("INTERACTION_UNCERTAIN", message ?? "服务器尚未确认提交。") };
-        }
-        return result;
-    }
-    public HostResponse SetModel(string sessionId, string model) =>
-        Dispatch("setModel", new() { ["sessionId"] = sessionId, ["model"] = model });
-    public HostResponse SetApproval(string sessionId, string approval) =>
-        Dispatch("setApproval", new() { ["sessionId"] = sessionId, ["approval"] = approval });
-    public HostResponse GitStatus(string projectId, bool fresh = false) =>
-        Dispatch("gitStatus", new() { ["projectId"] = projectId, ["fresh"] = fresh });
-    public HostResponse GitDiff(string projectId, string path, bool staged = false) =>
-        Dispatch("gitDiff", new() { ["projectId"] = projectId, ["path"] = path, ["staged"] = staged });
-    public HostResponse GitStage(string projectId, IReadOnlyList<string> paths) =>
-        Dispatch("gitStage", new() { ["projectId"] = projectId, ["paths"] = paths });
-    public HostResponse GitUnstage(string projectId, IReadOnlyList<string> paths) =>
-        Dispatch("gitUnstage", new() { ["projectId"] = projectId, ["paths"] = paths });
-    public HostResponse GitCommit(string projectId, string message) =>
-        Dispatch("gitCommit", new() { ["projectId"] = projectId, ["message"] = message });
-    public HostResponse FilesList(string projectId, string path = "") =>
-        Dispatch("filesList", new() { ["projectId"] = projectId, ["path"] = path });
-    public HostResponse FilesRead(string projectId, string path) =>
-        Dispatch("filesRead", new() { ["projectId"] = projectId, ["path"] = path });
-    public HostResponse BrowseDirectory(string? path = null) =>
-        Dispatch("browseDirectory", new() { ["path"] = path });
-    public HostResponse OpenDirectory(string path) =>
-        Dispatch("openDirectory", new() { ["path"] = path });
-    public HostResponse CreateShellTerminal(string projectId, string? title = null) =>
-        Dispatch("createShellTerminal", new() { ["projectId"] = projectId, ["title"] = title });
+            ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["text"] = text, ["attachments"] = attachments ?? [],
+        });
+    public HostResponse ReplyFor(string baseUrl, string sessionId, string text) =>
+        Dispatch("replyFor", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["text"] = text });
+    public HostResponse StopSession(string baseUrl, string sessionId) =>
+        Dispatch("stopSession", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId });
+    public HostResponse CreateSession(string baseUrl, string? projectId, string prompt, Guid submissionId,
+        IReadOnlyList<JsonElement>? attachments = null, IReadOnlyList<string>? toolGroups = null,
+        CreationOptionsDto? options = null) =>
+        Dispatch("createSession", new()
+        {
+            ["baseUrl"] = baseUrl, ["projectId"] = projectId, ["prompt"] = prompt, ["submissionId"] = submissionId,
+            ["attachments"] = attachments ?? [], ["toolGroups"] = toolGroups, ["options"] = options,
+        });
+    public HostResponse UpdateSession(string baseUrl, string sessionId, string? title = null, bool? pinned = null, bool? archived = null, IReadOnlyList<string>? toolGroups = null) =>
+        Dispatch("updateSession", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["title"] = title, ["pinned"] = pinned, ["archived"] = archived, ["toolGroups"] = toolGroups });
+    public HostResponse DeleteSession(string baseUrl, string sessionId) =>
+        Dispatch("deleteSession", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId });
+    public HostResponse RespondInteraction(string baseUrl, InteractionRequestDto request, string action, string requestId,
+        IReadOnlyList<string>? selectedIds = null, string? otherText = null) =>
+        Dispatch("respondInteraction", new()
+        {
+            ["baseUrl"] = baseUrl, ["sessionId"] = request.SessionId, ["source"] = request.Source,
+            ["interactionId"] = request.Id, ["revision"] = request.Revision, ["requestId"] = requestId,
+            ["action"] = action, ["selectedIds"] = selectedIds, ["otherText"] = otherText,
+        });
+    public HostResponse SetModel(string baseUrl, string sessionId, string model) =>
+        Dispatch("setModel", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["model"] = model });
+    public HostResponse SetApproval(string baseUrl, string sessionId, string approval) =>
+        Dispatch("setApproval", new() { ["baseUrl"] = baseUrl, ["sessionId"] = sessionId, ["approval"] = approval });
+    public HostResponse BrowseDirectory(string baseUrl, string? path = null) =>
+        Dispatch("browseDirectory", new() { ["baseUrl"] = baseUrl, ["path"] = path });
+    public HostResponse OpenDirectory(string baseUrl, string path) =>
+        Dispatch("openDirectory", new() { ["baseUrl"] = baseUrl, ["path"] = path });
+    public HostResponse CreateShellTerminal(string baseUrl, string projectId, string? title = null) =>
+        Dispatch("createShellTerminal", new() { ["baseUrl"] = baseUrl, ["projectId"] = projectId, ["title"] = title });
     public HostResponse Pair(string baseUrl, string code, string deviceName) =>
         Dispatch("pair", new() { ["baseUrl"] = baseUrl, ["code"] = code, ["deviceName"] = deviceName });
     public HostResponse SaveToken(string baseUrl, string token) =>
@@ -188,20 +188,21 @@ public sealed class WinHostClient : IDisposable
     public HostResponse ForgetToken(string baseUrl) =>
         Dispatch("forgetToken", new() { ["baseUrl"] = baseUrl });
     public HostResponse CreatePairingCode() => Dispatch("createPairingCode");
-    public HostResponse OpenTerminal(string terminalId, string clientId = "win-terminal") =>
-        Dispatch("openTerminal", new() { ["terminalId"] = terminalId, ["clientId"] = clientId });
+    public HostResponse OpenTerminal(string baseUrl, string terminalId, string clientId = "win-terminal") =>
+        Dispatch("openTerminal", new() { ["baseUrl"] = baseUrl, ["terminalId"] = terminalId, ["clientId"] = clientId });
     public HostResponse ResizeTerminal(string terminalId, int cols, int rows) =>
         Dispatch("resizeTerminal", new() { ["terminalId"] = terminalId, ["cols"] = cols, ["rows"] = rows });
     public HostResponse CloseTerminal(string terminalId) =>
         Dispatch("closeTerminal", new() { ["terminalId"] = terminalId });
-    public HostResponse SetDeviceControl(bool enabled) =>
-        Dispatch("setDeviceControl", new() { ["enabled"] = enabled });
+    public HostResponse SetDeviceControl(string baseUrl, bool enabled) =>
+        Dispatch("setDeviceControl", new() { ["baseUrl"] = baseUrl, ["enabled"] = enabled });
     public HostResponse RefreshDevice() => Dispatch("refreshDevice");
 
     private void RegisterCallbacksLocked()
     {
         _eventDelegate = OnNativeEvent;
         _terminalDelegate = OnNativeTerminal;
+        _browserDelegate = OnNativeBrowser;
         _secretReadDelegate = OnSecretRead;
         _secretWriteDelegate = OnSecretWrite;
         _freeHostStringDelegate = OnFreeHostString;
@@ -221,7 +222,8 @@ public sealed class WinHostClient : IDisposable
             _deviceCapsDelegate is null ? nint.Zero : Marshal.GetFunctionPointerForDelegate(_deviceCapsDelegate),
             _deviceExecDelegate is null ? nint.Zero : Marshal.GetFunctionPointerForDelegate(_deviceExecDelegate),
             _screenLockedDelegate is null ? nint.Zero : Marshal.GetFunctionPointerForDelegate(_screenLockedDelegate),
-            _biometricDelegate is null ? nint.Zero : Marshal.GetFunctionPointerForDelegate(_biometricDelegate));
+            _biometricDelegate is null ? nint.Zero : Marshal.GetFunctionPointerForDelegate(_biometricDelegate),
+            Marshal.GetFunctionPointerForDelegate(_browserDelegate));
     }
 
     private void OnNativeEvent(nint userData, nint eventTypeUtf8, nint payloadJsonUtf8)

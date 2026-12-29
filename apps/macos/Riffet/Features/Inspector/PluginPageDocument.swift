@@ -94,7 +94,7 @@ enum PluginPageDocument {
     /// is where the bridge's shim listens.
     static let channelScript = #"(function(w){var p=new Promise(function(r){w.addEventListener("message",function f(e){var d=e.data;if(e.source===w.parent&&d&&d.type==="riffet-plugin:init"&&d.version===1&&e.ports&&e.ports[0]){w.removeEventListener("message",f);r(e.ports[0])}})});Object.defineProperty(w,"__riffetPort",{value:p});w.parent.postMessage({type:"riffet-plugin:ready",version:1},"*")})(window)"#
 
-    static func bootstrap(code: String, network: Bool, theme: PluginBridgeTheme, locale: String) -> String {
+    static func bootstrap(code: String, network: Bool, theme: PluginBridgeTheme, locale: String, controls: String? = nil) -> String {
         let vars = theme.vars.filter { isVariableName($0.key) && isSafeValue($0.value) }
             .sorted { $0.key < $1.key }.map { "\($0.key):\($0.value)" }.joined(separator: ";")
         return [
@@ -102,7 +102,8 @@ enum PluginPageDocument {
             "<html lang=\"\(attribute(locale))\"><head><meta charset=\"utf-8\">",
             "<meta http-equiv=\"Content-Security-Policy\" content=\"\(attribute(policy(network: network)))\">",
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
-            "<style>:root{color-scheme:\(theme.scheme);\(vars)}\(baseStyle)</style>",
+            controls ?? "<style>\(baseStyle)</style>",
+            "<style>:root{color-scheme:\(theme.scheme);\(vars)}</style>",
             // The channel request and the app's focus-ring policy, in one element ahead of the view's code.
             "<script>\(channelScript);\(focusScript)</script>",
             "</head><body><div id=\"root\"></div>",

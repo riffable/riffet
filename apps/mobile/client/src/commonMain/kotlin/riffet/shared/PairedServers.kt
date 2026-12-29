@@ -79,6 +79,9 @@ internal data class PairedServices(
 // across those objects too, including migration, so one cannot overwrite another's saved service.
 internal val pairingChanges = Mutex()
 
+/** Non-secret server-issued pairing identity. Legacy credentials with no device id cannot reuse private files. */
+suspend fun RiffetApi.pairedDeviceId(): String? = readToken()?.let(::deviceIdOf)
+
 /** The selected service for resource requests; a saved selection supersedes legacy address keys. */
 suspend fun DeviceTokenStore.activeServerBaseUrl(): String? {
     loadPairings()?.let { raw ->

@@ -32,7 +32,7 @@ import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.GroupField
 import riffet.ui.design.RiffetTextField
-import riffet.ui.design.SkeletonRows
+import riffet.ui.design.ListPlaceholder
 import riffet.ui.settings.EditPage
 import riffet.ui.settings.ExtensionsController
 import riffet.ui.settings.PageBanner
@@ -116,7 +116,7 @@ internal fun ExtensionEditorPage(controller: ExtensionsController, documentId: S
         error?.let { message ->
             SelectionContainer { Text(message, style = typography.caption, color = colors.danger, modifier = Modifier.padding(top = metrics.rowPadding / 2)) }
         }
-        if (loaded == null && !loadFailed) SkeletonRows(count = 4, modifier = Modifier.bleed())
+        if (loaded == null && !loadFailed) ListPlaceholder(count = 4, modifier = Modifier.bleed())
     }
 }
 

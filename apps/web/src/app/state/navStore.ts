@@ -793,7 +793,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
     /** The page header and browser-back handler already checked the guard. */
     closeExtensions() { set({ extensionsOpen: false }); },
     /** Opens settings over whatever is currently shown, keeping the underlying page or session intact. */
-    openSettings(section?: SettingsSection) {
+    openSettings(section?: SettingsSection, settingsDetail?: SettingsDetail) {
       const resolved = resolveSettingsSection(section);
       const current = get();
       const target = resolved ?? resolveSettingsSection(current.settingsSection) ?? DEFAULT_SETTINGS_SECTION;
@@ -802,7 +802,7 @@ export function createNavStore(cachedLists?: SelectionLists) {
         settingsOpen: true,
         settingsSection: target,
         settingsMobileDetail: Boolean(resolved),
-        settingsDetail: undefined,
+        settingsDetail,
         settingsVisit: current.settingsOpen ? current.settingsVisit : current.settingsVisit + 1,
       });
     },

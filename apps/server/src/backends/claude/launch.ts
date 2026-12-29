@@ -312,10 +312,11 @@ export function screenDialogEndorsed(dialog: NativeInteraction, evidence: Screen
 /** Only the owner of a recognized card can publish its id or answer it. */
 export type ClaudeTerminalBlockerKind = 'physical' | 'setup' | 'login' | 'question' | 'modal';
 
-type ClaudeScreenRoute =
+type ClaudeScreenRoute = (
   | { kind: 'dialog'; interaction: NativeInteraction }
   | { kind: 'terminal'; requiredAction: NonNullable<NativeStatus['requiredAction']>; blockerKind: ClaudeTerminalBlockerKind }
-  | { kind: 'shared' | 'dismissible' | 'composer' | 'unknown'; suppressedGate?: true };
+  | { kind: 'shared' | 'dismissible' | 'composer' | 'unknown'; suppressedGate?: true; questionClosed?: true }
+) & { questionToolUseId?: string };
 
 export type ClaudeScreenState = ClaudeScreenRoute & ClaudeSurface & {
   terminalId: string;
@@ -351,6 +352,8 @@ export function inspectClaudeScreen(
   endorsed: (dialog: NativeInteraction) => boolean,
   questionHookDue = false,
   reading?: SurfaceReading,
+  /** A named open question, false when the transcript rules one out, or undefined when there is no verdict. */
+  questionOwner?: () => string | false | undefined,
 ): ClaudeScreenState {
   const frame = typeof capture === 'string' ? claudeStringFrame(capture, { terminalId: terminal.id, epoch: terminal.epoch }) : capture;
   const surface = reading ?? readSurface(frame, CLAUDE_SURFACE_PROFILE, { nativeTurnOpen: false, allowPlainPlaceholder: true });
@@ -370,7 +373,7 @@ export function inspectClaudeScreen(
   }
 
   const screen = frame.grid.plainText();
-  const route = inspectClaudeRoute(screen, frame.grid, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer), overlayDisposition);
+  const route = inspectClaudeRoute(screen, frame.grid, terminal, endorsed, questionHookDue, Boolean(surface.zones.composer), overlayDisposition, questionOwner);
   if (route.kind === 'composer') {
     return { ...state, kind: keyboard === 'unknown' || keyboard === 'dialog' ? 'unknown' : 'composer' };
   }
@@ -397,6 +400,7 @@ function inspectClaudeRoute(
   questionHookDue: boolean,
   composer: boolean,
   overlayDisposition?: SurfaceOverlayDisposition,
+  questionOwner?: () => string | false | undefined,
 ): ClaudeScreenRoute {
   if (!composer && /^\s*Let's get started\.\s*$/m.test(screen)
     && /^\s*To change this later, run \/theme\s*$/m.test(screen)
@@ -412,12 +416,19 @@ function inspectClaudeRoute(
   }
   const shared = parseDialog(screen, terminal);
   const dialog = shared?.interaction ?? claudeOwnedScreenInteraction(screen, terminal);
-  if (dialog && endorsed(dialog)) return shared ? { kind: 'shared' } : { kind: 'dialog', interaction: dialog };
-  if (dialog) return { kind: 'unknown', suppressedGate: true };
+  if (dialog) {
+    const owner = dialog.kind === 'question' ? questionOwner?.() : undefined;
+    if (!endorsed(dialog)) return { kind: 'unknown', suppressedGate: true, ...(owner === false ? { questionClosed: true } : {}) };
+    const question = owner ? { questionToolUseId: owner } : {};
+    return shared ? { kind: 'shared', ...question } : { kind: 'dialog', interaction: dialog, ...question };
+  }
   const blocker = claudeTerminalBlocker(screen, grid);
   if (blocker) {
     if (blocker === 'question' && questionHookDue) return { kind: 'unknown', suppressedGate: true };
-    return { kind: 'terminal', blockerKind: blocker, requiredAction: { reason: 'terminal', target: 'terminal' } };
+    const questionToolUseId = blocker === 'question' ? questionOwner?.() : undefined;
+    if (questionToolUseId === false) return { kind: 'unknown', suppressedGate: true, questionClosed: true };
+    return { kind: 'terminal', blockerKind: blocker, requiredAction: { reason: 'terminal', target: 'terminal' },
+      ...(questionToolUseId ? { questionToolUseId } : {}) };
   }
   if (!composer && overlayDisposition === 'dismissible') {
     return { kind: 'dismissible' };

@@ -1,0 +1,81 @@
+<UserControl
+    x:Class="Riffet.Theme.Controls.RiffetSwitch"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:tokens="using:Riffet.Theme.Generated"
+    HorizontalContentAlignment="Stretch" IsTabStop="False">
+    <Grid ColumnSpacing="{x:Bind tokens:Space.Md}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name="Caption" TextWrapping="Wrap" VerticalAlignment="Center"
+                   Foreground="{ThemeResource RiffetFgBrush}" />
+        <ToggleSwitch x:Name="Toggle" Grid.Column="1" MinWidth="0" Style="{StaticResource RiffetFocus}"
+                      AutomationProperties.LabeledBy="{Binding ElementName=Caption}">
+            <ToggleSwitch.Template>
+                <ControlTemplate TargetType="ToggleSwitch">
+                    <Grid x:Name="SwitchAreaGrid" Width="32" Height="28" Background="Transparent"
+                          Control.IsTemplateFocusTarget="True">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Fill" Value="{ThemeResource RiffetBgHoverBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters>
+                                        <Setter Target="Hover.Fill" Value="{ThemeResource RiffetBgActiveBrush}" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Disabled">
+                                    <VisualState.Setters>
+                                        <Setter Target="SwitchAreaGrid.Opacity" Value="0.45" />
+                                    </VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                            <VisualStateGroup x:Name="ToggleStates">
+                                <VisualStateGroup.Transitions>
+                                    <VisualTransition From="Off" To="On" GeneratedDuration="0:0:0.15" />
+                                    <VisualTransition From="On" To="Off" GeneratedDuration="0:0:0.15" />
+                                </VisualStateGroup.Transitions>
+                                <VisualState x:Name="Dragging" />
+                                <VisualState x:Name="Off" />
+                                <VisualState x:Name="On">
+                                    <VisualState.Setters>
+                                        <Setter Target="Knob.Fill" Value="{ThemeResource RiffetPrimaryFgBrush}" />
+                                    </VisualState.Setters>
+                                    <Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="KnobTranslateTransform"
+                                                         Storyboard.TargetProperty="X" To="14" Duration="0" />
+                                        <DoubleAnimation Storyboard.TargetName="SwitchKnobBounds"
+                                                         Storyboard.TargetProperty="Opacity" To="1" Duration="0" />
+                                    </Storyboard>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <Rectangle Height="18" RadiusX="9" RadiusY="9" Fill="{ThemeResource RiffetFgBrush}" Opacity="0.16" />
+                        <Rectangle x:Name="SwitchKnobBounds" Width="32" Height="18" RadiusX="9" RadiusY="9"
+                                   Fill="{ThemeResource RiffetPrimaryBrush}" Opacity="0" />
+                        <Rectangle x:Name="Hover" Height="18" RadiusX="9" RadiusY="9" />
+                        <Grid x:Name="SwitchKnob" Width="18" Height="18" HorizontalAlignment="Left">
+                            <Grid.RenderTransform>
+                                <TranslateTransform x:Name="KnobTranslateTransform" />
+                            </Grid.RenderTransform>
+                            <Ellipse x:Name="Knob" Margin="2" Fill="{ThemeResource SystemControlBackgroundChromeWhiteBrush}" />
+                        </Grid>
+                        <Thumb x:Name="SwitchThumb" AutomationProperties.AccessibilityView="Raw">
+                            <Thumb.Template>
+                                <ControlTemplate TargetType="Thumb">
+                                    <Rectangle Fill="Transparent" />
+                                </ControlTemplate>
+                            </Thumb.Template>
+                        </Thumb>
+                    </Grid>
+                </ControlTemplate>
+            </ToggleSwitch.Template>
+        </ToggleSwitch>
+    </Grid>
+</UserControl>

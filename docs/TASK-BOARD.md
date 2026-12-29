@@ -204,6 +204,8 @@ The workflow service emits completion events and preserves runs across restarts.
 
 ### 6.1 Verification
 
+For file submissions with pinned versions, the verifier must read a file list or diff from each version. A pass becomes unclear if coverage is incomplete or a version is unread or no longer accessible. The original answer remains in the verification session. Text-only submissions need no file reads.
+
 When an agent (optionally with provider and model) is selected under **Verification** in **Settings › Task board**, every submission triggers a read-only check by that agent whose verdict attaches to the task. Disabled by default. Using a second agent to verify work is one of the established high-value multi-agent patterns and directly targets the main bottleneck after parallelism: review.
 
 - **How it runs.** Upon submission, the server opens a read-only consultation (`consult` in [Agent calls](AGENT-CALLS.md)) on behalf of the submitting session inside its working directory: the opening prompt provides the task, completion criteria, assignee's report, and server evidence, asking it to inspect actual changes in the repo and start line 1 with `Verdict: PASS / FAIL / INCONCLUSIVE`. It appears under the submitting session's calls so users can open, watch, or interject.
@@ -306,7 +308,7 @@ Implemented:
 Added in P2:
 
 - `WorkItem.criteria`, `questions` (unanswered questions), `submission` (latest submission with evidence); events `submit`, `question`, `answer`, `rework`.
-- Riffet MCP `task_submit` and `task_ask`: exposed only to task-owned sessions (resolved at CLI launch); evidence collected in `work-items/evidence.ts` from tool calls in session logs (`journal_events`, including subagent branches).
+- Riffet MCP `task_submit` and `task_ask`: exposed only to task-owned sessions (resolved at CLI launch); evidence collected in `timeline/evidence.ts` from tool calls in session logs (`journal_events`, including subagent branches).
 - `GET /api/work-items/north-star?from&to&tz`: daily north-star metrics.
 - `GET /api/work-items/:id/brief` (launch brief), `POST /api/work-items/:id/questions/:questionId/answer`, `POST /api/work-items/:id/rework`; answers and rework feedback send as regular messages into the session, deduplicated by `commandId`.
 

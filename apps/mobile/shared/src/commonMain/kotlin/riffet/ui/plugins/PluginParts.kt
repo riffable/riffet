@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.LocalPlatformContext
@@ -36,20 +38,24 @@ import riffet.shared.PluginGroup
 import riffet.shared.placement
 import riffet.shared.ViewDeclaration
 import riffet.shared.localizedPluginText
-import riffet.ui.agents.rememberAgentVector
+import riffet.ui.agents.agentTint
+import riffet.ui.agents.rememberAgentMark
 import riffet.ui.agents.rememberPluginServer
 import riffet.ui.agents.rememberPluginViewIcon
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
-import riffet.ui.icons.AgentMarks
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
+import riffet.ui.page.LocalRiffetSnackbar
+import riffet.ui.page.PageBarAction
 import riffet.ui.platform.LocalImageScope
 import riffet.ui.platform.rememberRiffetImageLoader
 import riffet.ui.theme.EmphasisWeight
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
 import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.plugin_manage
+import riffet_mobile.shared.generated.resources.app_operation_failed
 import riffet_mobile.shared.generated.resources.plugin_status_attention
 import riffet_mobile.shared.generated.resources.plugin_status_setup
 import riffet_mobile.shared.generated.resources.plugin_status_unavailable
@@ -59,6 +65,20 @@ import riffet_mobile.shared.generated.resources.plugin_status_unavailable
  * words, and the full page its `main` view opens. Install, upgrade, enable and diagnostics stay on Web.
  */
 
+@Composable
+internal fun pluginUrlOpener(): (String) -> Unit {
+    val uri = LocalUriHandler.current
+    val snackbar = LocalRiffetSnackbar.current
+    val failed = stringResource(Res.string.app_operation_failed)
+    return { url -> runCatching { uri.openUri(url) }.onFailure { snackbar?.show(failed) } }
+}
+
+/** Shared rightmost action on a plugin's Web, declarative or native workspace. */
+@Composable
+internal fun PluginSettingsAction(onClick: () -> Unit) {
+    PageBarAction(RiffetIcons.Puzzle, stringResource(Res.string.plugin_manage), onClick)
+}
+
 /** The plugin's name in the reader's language. */
 internal val PluginDescriptor.shownTitle: String
     get() = localizedPluginText(title, L10n.locale)?.takeIf { it.isNotBlank() } ?: name.ifBlank { id }
@@ -66,10 +86,6 @@ internal val PluginDescriptor.shownTitle: String
 /** The plugin's one line about itself in the reader's language; null when it has none. */
 internal val PluginDescriptor.shownDescription: String?
     get() = localizedPluginText(description, L10n.locale)?.trim()?.takeIf { it.isNotEmpty() }
-
-/** The `main` view drawn as a plugin page (`renderer: { kind: 'page' }`), the plugin's full page on a phone (§4.2). */
-internal val PluginDescriptor.mainPage: ViewDeclaration?
-    get() = declared?.views?.firstOrNull { view -> view.renderer?.kind == "page" && "main" in view.locations }
 
 /** A view's name in the reader's language. */
 internal val ViewDeclaration.shownTitle: String
@@ -114,12 +130,42 @@ private val GROUP_LOCATIONS: Map<PluginGroup, Set<String>> = mapOf(
     PluginGroup.SESSIONS to setOf("session-view"),
 )
 
+/** Package and Agent SVGs keep their explicit colours. Only currentColor follows the theme. */
+@Composable
+internal fun rememberPluginSvgPainter(original: ByteArray, cacheKey: String, size: Dp, tint: Color): AsyncImagePainter? {
+    val context = LocalPlatformContext.current
+    val imageScope = LocalImageScope.current
+    val density = LocalDensity.current
+    val sizePx = with(density) { size.roundToPx().coerceAtLeast(1) }
+    val request = remember(context, imageScope, cacheKey, original, sizePx, tint) {
+        // SVG in a standalone image has no inherited foreground. Keep explicit brand colours.
+        val svg = original.decodeToString()
+        val bytes = if ("currentColor" in svg) svg.replace("currentColor", tint.toCssColor()).encodeToByteArray() else original
+        ImageRequest.Builder(context)
+            .data(bytes)
+            .decoderFactory(SvgDecoder.Factory())
+            .size(sizePx, sizePx)
+            .scale(Scale.FIT)
+            .precision(Precision.EXACT)
+            .memoryCacheKey("$cacheKey:${bytes.contentHashCode()}:$sizePx")
+            .memoryCacheKeyExtra("riffet.scope", imageScope)
+            .memoryCachePolicy(if (imageScope != null) CachePolicy.ENABLED else CachePolicy.DISABLED)
+            .build()
+    }
+    val painter = rememberAsyncImagePainter(
+        model = request,
+        imageLoader = rememberRiffetImageLoader(),
+        contentScale = ContentScale.Fit,
+    )
+    val state by painter.state.collectAsState()
+    return painter.takeIf { state is AsyncImagePainter.State.Success }
+}
+
 /**
  * A plugin's mark, as Web's `PluginMark`: its package `icon.svg` (full-colour image, skipped when rejected),
  * else in the Agent group its Agent's mark, else the icon of the view that places it, else its name's first
  * letter. One glyph repeated down a list would tell the rows apart no better than nothing (foundations.md §12.5).
- * Drawn at [size]; a package icon keeps its own colours, a view/agent icon of the plugin's own takes [tint],
- * and a built-in Agent keeps its artwork.
+ * Path icons take [tint]. Full-colour artwork keeps its own colours.
  */
 @Composable
 internal fun PluginMark(plugin: PluginDescriptor?, size: Dp, tint: Color = LocalRiffetColors.current.fg, serverId: String = "") {
@@ -127,67 +173,37 @@ internal fun PluginMark(plugin: PluginDescriptor?, size: Dp, tint: Color = Local
     val colors = LocalRiffetColors.current
     val surfaces = LocalRiffetSurfaces.current
     val density = LocalDensity.current
-    val context = LocalPlatformContext.current
-    val imageScope = LocalImageScope.current
-    val pluginServer = rememberPluginServer(serverId)
-    val hasPackageIcon = plugin?.icon?.svg != null && !plugin.rejected
-    val packageSvg by produceState(
-        initialValue = if (hasPackageIcon) pluginServer?.icons?.cachedPluginIcon(plugin.id, plugin.version) else null,
-        pluginServer,
-        plugin?.id,
-        plugin?.version,
-        hasPackageIcon,
-    ) {
-        if (pluginServer == null || plugin == null || !hasPackageIcon) {
-            value = null
-            return@produceState
+    val icons = rememberPluginServer(serverId)?.icons
+    val packagePainter = if (icons != null && plugin?.icon?.svg != null && !plugin.rejected) {
+        key(icons, plugin.id, plugin.version) {
+            val svg by produceState(icons.cachedPluginIcon(plugin.id, plugin.version)) {
+                try {
+                    value = icons.pluginIcon(plugin.id, plugin.version)
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                    // Keep the cached mark when offline.
+                }
+            }
+            svg?.let { rememberPluginSvgPainter(it, "plugin-icon:$serverId:${plugin.id}:${plugin.version.orEmpty()}", size, tint) }
         }
-        value = try {
-            pluginServer.icons.pluginIcon(plugin.id, plugin.version)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            null
-        }
-    }
-    val sizePx = with(density) { size.roundToPx().coerceAtLeast(1) }
-    val packageRequest = remember(context, imageScope, serverId, plugin?.id, plugin?.version, packageSvg, sizePx) {
-        val bytes = packageSvg ?: return@remember null
-        val target = plugin ?: return@remember null
-        ImageRequest.Builder(context)
-            .data(bytes)
-            .decoderFactory(SvgDecoder.Factory())
-            .size(sizePx, sizePx)
-            .scale(Scale.FIT)
-            .precision(Precision.EXACT)
-            .memoryCacheKey("plugin-icon:$serverId:${target.id}:${target.version.orEmpty()}:${bytes.contentHashCode()}:$sizePx")
-            .memoryCacheKeyExtra("riffet.scope", imageScope)
-            .memoryCachePolicy(if (imageScope != null) CachePolicy.ENABLED else CachePolicy.DISABLED)
-            .build()
-    }
-    val packagePainter = rememberAsyncImagePainter(
-        model = packageRequest,
-        imageLoader = rememberRiffetImageLoader(),
-        contentScale = ContentScale.Fit,
-    )
-    val packageState = packagePainter.state.collectAsState().value
-    val showPackage = packageRequest != null && packageState is AsyncImagePainter.State.Success
+    } else null
+    val showPackage = packagePainter != null
     val declared = plugin?.declared
     val group = remember(plugin) { plugin?.placement ?: PluginGroup.BACKGROUND }
     val agent = if (!showPackage && group == PluginGroup.AGENTS) declared?.agentBackends?.firstOrNull()?.id else null
-    val agentVector = rememberAgentVector(agent.orEmpty(), serverId)
+    val agentMark = agent?.let { rememberAgentMark(it, size, agentTint(it, tint), serverId) }
     val locations = GROUP_LOCATIONS[group]
     val view = if (showPackage) null else locations?.let { wanted -> declared?.views?.firstOrNull { item -> item.icon?.svg != null && item.locations.any { it in wanted } } }?.id
     val viewIcon = rememberPluginViewIcon(view, serverId)
     when {
-        showPackage -> Image(
+        packagePainter != null -> Image(
             painter = packagePainter,
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier.size(size),
         )
-        agent != null && AgentMarks.vector(agent) != null -> riffet.ui.agents.AgentGlyph(agent, size = size)
-        agent != null && agentVector != RiffetIcons.Bot -> Icon(agentVector, contentDescription = null, tint = tint, modifier = Modifier.size(size))
+        agentMark != null -> agentMark()
         viewIcon != null -> Icon(viewIcon, contentDescription = null, tint = tint, modifier = Modifier.size(size))
         else -> {
             val shape = RoundedCornerShape(metrics.iconTileRadius)

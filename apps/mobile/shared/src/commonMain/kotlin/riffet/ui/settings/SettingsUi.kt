@@ -81,7 +81,7 @@ internal fun Modifier.bleed(): Modifier {
  * [card] false shows only the section heading and action for an empty group.
  */
 @Composable
-internal fun SettingsGroup(
+fun SettingsGroup(
     title: String,
     action: (@Composable () -> Unit)? = null,
     card: Boolean = true,
@@ -255,7 +255,7 @@ internal fun SettingsChoiceRow(
  * reader cannot infer goes under the group ([SettingsFootnote]), not under the verb as a second line.
  */
 @Composable
-internal fun SettingsActionRow(
+fun SettingsActionRow(
     title: String,
     onClick: () -> Unit,
     danger: Boolean = false,
@@ -274,7 +274,7 @@ internal fun SettingsActionRow(
 
 /** A note under a group, aligned with its text inset. */
 @Composable
-internal fun SettingsFootnote(text: String) {
+fun SettingsFootnote(text: String) {
     GroupFootnote(text, Modifier.bleed())
 }
 

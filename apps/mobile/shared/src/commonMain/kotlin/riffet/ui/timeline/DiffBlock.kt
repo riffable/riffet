@@ -34,6 +34,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -78,7 +81,7 @@ private val MARKER_WIDTH = 14.dp
 private const val SYNC_DIFF_CHARS = 8_000
 
 /** Diffs up to this many lines compose every line; longer ones only the lines in view. */
-private const val DIFF_EAGER_LINES = 120
+internal const val DIFF_EAGER_LINES = 120
 
 /** Lines measured, longest first, for a long diff's width: tabs and wide characters can make a shorter line wider. */
 private const val DIFF_WIDEST_MEASURED = 8
@@ -238,30 +241,56 @@ internal fun DiffBlock(
                         }
                     }
                 } else {
-                    // A long diff composes only the lines in its box. Composed and measured at once,
-                    // with the intrinsic pass that sizes every row to the widest, a 1,000-line edit
-                    // held the main thread for most of a second. The width comes from measuring the
-                    // longest lines instead, so the rows need no intrinsic pass and do not shift.
-                    val style = TimelineTheme.type.codeBlock
-                    val measurer = rememberTextMeasurer(cacheSize = 0)
-                    val density = LocalDensity.current
-                    val textWidth = remember(diff, highlighted, style, density) {
-                        diff.lines.indices.filter { diff.lines[it].type != DiffLineType.GAP }
-                            .sortedByDescending { diff.lines[it].text.length }.take(DIFF_WIDEST_MEASURED)
-                            .maxOfOrNull { index -> measurer.measure(highlighted?.get(index) ?: AnnotatedString(diff.lines[index].text), style, softWrap = false, maxLines = 1, density = density).size.width } ?: 0
-                    }
-                    val rowWidth = LINE_NUMBER_WIDTH * 2 + MARKER_WIDTH + 20.dp + with(density) { textWidth.toDp() }
-                    Box(Modifier.heightIn(max = 320.dp).riffetHorizontalScroll(rememberScrollState())) {
-                        SelectableText {
-                            LazyColumn(
-                                modifier = Modifier.width(maxOf(rowWidth, viewport)).heightIn(max = 320.dp),
-                                contentPadding = PaddingValues(vertical = 4.dp),
-                            ) {
-                                items(diff.lines.size, contentType = { diff.lines[it].type }) { index -> DiffLineRow(diff.lines[index], highlighted?.get(index)) }
-                            }
-                        }
+                    SelectableText {
+                        LongDiffLines(
+                            lines = diff.lines,
+                            style = TimelineTheme.type.codeBlock,
+                            gutter = LINE_NUMBER_WIDTH * 2 + MARKER_WIDTH + 20.dp,
+                            text = { if (it.type == DiffLineType.GAP) null else it.text },
+                            highlighted = highlighted,
+                            contentType = { it.type },
+                        ) { index -> DiffLineRow(diff.lines[index], highlighted?.get(index)) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Tool edits and fenced diffs share bounded vertical scrolling and one width for all line backgrounds. */
+@Composable
+internal fun <L> LongDiffLines(
+    lines: List<L>,
+    style: TextStyle,
+    gutter: Dp,
+    text: (L) -> String?,
+    contentType: (L) -> Any,
+    highlighted: List<AnnotatedString>? = null,
+    findLine: Int? = null,
+    row: @Composable (Int) -> Unit,
+) {
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val density = LocalDensity.current
+    val textWidth = remember(lines, highlighted, style, density) {
+        lines.indices.filter { text(lines[it]) != null }
+            .sortedByDescending { text(lines[it])?.length }.take(DIFF_WIDEST_MEASURED)
+            .maxOfOrNull { index ->
+                val value = highlighted?.get(index) ?: AnnotatedString(text(lines[index]).orEmpty())
+                measurer.measure(value, style, softWrap = false, maxLines = 1, density = density).size.width
+            } ?: 0
+    }
+    val rowWidth = gutter + with(density) { textWidth.toDp() }
+    val state = rememberLazyListState()
+    LaunchedEffect(findLine) { if (findLine != null) state.scrollToItem(findLine) }
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+        val width = maxOf(rowWidth, maxWidth)
+        Box(Modifier.riffetHorizontalScroll(rememberScrollState())) {
+            LazyColumn(
+                state = state,
+                modifier = Modifier.width(width),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(lines.size, contentType = { contentType(lines[it]) }) { index -> row(index) }
             }
         }
     }

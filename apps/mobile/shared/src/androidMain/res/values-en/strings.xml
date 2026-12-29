@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Local WebView video player -->
+    <string name="host_video_play">Play</string>
+    <string name="host_video_pause">Pause</string>
+    <string name="host_video_mute">Mute</string>
+    <string name="host_video_unmute">Unmute</string>
+    <string name="host_video_speed">Playback speed</string>
+    <string name="host_video_seek">Playback position</string>
+    <string name="host_video_error">Cannot play video</string>
+
     <!-- Attachment picker -->
     <string name="host_attachment_batch_limit">You can attach at most %1$d files to one message. This selection was not added.</string>
     <string name="host_attachment_read_failed">Cannot read these attachments. This selection was not added.</string>

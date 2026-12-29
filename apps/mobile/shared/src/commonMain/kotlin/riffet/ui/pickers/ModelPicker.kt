@@ -7,9 +7,8 @@ import riffet.ui.design.ChipButton
 import riffet.ui.design.ToggleChip
 import riffet.ui.design.ChipItem
 import riffet.ui.design.RiffetIconButton
-import riffet.ui.design.SkeletonBlock
+import riffet.ui.design.ListPlaceholder
 import androidx.compose.runtime.key
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +28,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,7 +37,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
-import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -327,8 +324,7 @@ internal fun ModelPickerPages(
                         val chosen = agentRow.items.firstOrNull { it.key == agentRow.selected }
                         ScopeChip(
                             label = chosen?.label ?: agentRow.selected,
-                            icon = chosen?.icon,
-                            iconTint = chosen?.iconTint,
+                            leading = chosen?.leading,
                             options = agentRow.items,
                             selected = agentRow.selected,
                             onSelect = agentRow.onSelect,
@@ -377,8 +373,7 @@ internal fun ModelPickerPages(
                         )
                     }
                     when {
-                        // The models are on their way: rows of their shape hold the list's place.
-                        waiting -> items(PlaceholderRows, key = { "placeholder:$it" }) { index -> PlaceholderRow(index) }
+                        waiting -> item(key = "loading") { ListPlaceholder(count = 6, subtitle = false) }
                         failed != null -> item(key = "error") {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = SheetInset, vertical = (metrics.controlInset / 2)),
@@ -439,22 +434,6 @@ internal fun ModelPickerPages(
     }
 }
 
-/** How many rows stand in for a list that is still loading. */
-private val PlaceholderRows = List(6) { it }
-
-/** A model row's shape while the list loads: a line of uneven width at the row's height. */
-@Composable
-private fun PlaceholderRow(index: Int) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val line = with(LocalDensity.current) { SheetRowText.fontSize.toDp() }
-    Box(
-        Modifier.fillMaxWidth().heightIn(min = maxOf(metrics.controlHeight, metrics.rowHeight)).padding(horizontal = SheetInset),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        SkeletonBlock(Modifier.fillMaxWidth(if (index % 2 == 0) 0.5f else 0.36f).height(line))
-    }
-}
-
 /** The panel's bottom bar: the provider's quota, then the model's parameters, scrolling in the width they get. */
 @Composable
 private fun ModelPanelFooter(
@@ -488,14 +467,13 @@ private fun ScopeChip(
     options: List<ChipItem>,
     selected: String,
     onSelect: (String) -> Unit,
-    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
-    iconTint: androidx.compose.ui.graphics.Color? = null,
+    leading: (@Composable (androidx.compose.ui.unit.Dp) -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
     var open by remember { mutableStateOf(false) }
     Box {
-        ChipButton(label, active = false, onClick = { open = true }, icon = icon, iconTint = iconTint)
+        ChipButton(label, active = false, onClick = { open = true }, leading = leading)
         RiffetDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             options.forEach { option ->
                 RiffetMenuItem(
@@ -503,9 +481,7 @@ private fun ScopeChip(
                     selected = option.key == selected,
                     showCheck = true,
                     enabled = option.enabled,
-                    leading = option.icon?.let { mark -> {
-                        Icon(mark, contentDescription = null, tint = option.iconTint ?: colors.fg2, modifier = Modifier.size(metrics.smallIconSize))
-                    } },
+                    leading = option.leading?.let { mark -> { mark(metrics.smallIconSize) } },
                 ) {
                     Text(option.label, style = RiffetMenuText, color = if (option.enabled) colors.fg else LocalRiffetSurfaces.current.disabledContent)
                 }

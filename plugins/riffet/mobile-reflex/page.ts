@@ -17,11 +17,12 @@ const EN = {
   stats: 'Stats', statsDetail: 'Statistics detail',
   hits: 'Hits', clicks: 'Clicks', blocked: 'Blocked', failed: 'Failed',
   arbiter: 'Arbiter', safety: 'Safety gate', limit: 'Rate limit',
-  refresh: 'Refresh', refreshDevice: 'Refresh',
+  refresh: 'Refresh',
+  coverage: 'Data from {read} of {total} devices',
   statsTitle: 'Reflex statistics',
   perRule: 'Per-rule counters',
   noStats: 'No counters yet',
-  callFailed: 'Unreachable',
+  callFailed: 'Read failed',
   updated: 'Updated',
   back: 'Back',
 };
@@ -36,11 +37,12 @@ const ZH: Words = {
   stats: '统计', statsDetail: '统计明细',
   hits: '命中', clicks: '点击', blocked: '拦截', failed: '失败',
   arbiter: '仲裁占用', safety: '安全门', limit: '限频',
-  refresh: '刷新', refreshDevice: '刷新',
+  refresh: '刷新',
+  coverage: '已读取 {read}/{total} 台设备',
   statsTitle: 'Reflex 统计',
   perRule: '分规则计数',
   noStats: '暂无计数',
-  callFailed: '不可达',
+  callFailed: '读取失败',
   updated: '更新于',
   back: '返回',
 };
@@ -63,12 +65,11 @@ function deviceBadges(status: DeviceReflexStatus, t: Words): string[] {
 }
 
 function deviceRow(status: DeviceReflexStatus, t: Words): PluginPageSection['items'][number] {
-  if (status.errorCode) {
+  if (!status.counts) {
     return {
       kind: 'row', id: `device:${status.deviceId}`, label: status.name,
       value: t.callFailed, tone: 'danger', badges: deviceBadges(status, t),
       detail: status.errorCode,
-      buttons: [{ action: 'refresh-device', item: status.deviceId, label: t.refreshDevice }],
     };
   }
   const value = `${t.active} ${status.counts.active} · ${t.pending} ${status.counts.pendingApproval}`;
@@ -78,46 +79,42 @@ function deviceRow(status: DeviceReflexStatus, t: Words): PluginPageSection['ite
     tone: status.counts.pendingApproval > 0 ? 'warning' : 'ok',
     badges: deviceBadges(status, t),
     detail: status.stats ? `${t.hits} ${status.stats.hits} · ${fmtTime(status.observedAtMs, t)}` : fmtTime(status.observedAtMs, t),
-    buttons: [{ action: 'refresh-device', item: status.deviceId, label: t.refreshDevice }],
   };
 }
 
+function coverage(read: number, total: number, t: Words): string | undefined {
+  return read === total ? undefined : t.coverage.replace('{read}', String(read)).replace('{total}', String(total));
+}
+
 function totalsSection(statuses: DeviceReflexStatus[], t: Words): PluginPageSection {
-  const totals = statuses.reduce((acc, s) => ({
-    total: acc.total + s.counts.total,
-    enabled: acc.enabled + s.counts.enabled,
-    pending: acc.pending + s.counts.pendingApproval,
-    active: acc.active + s.counts.active,
-  }), { total: 0, enabled: 0, pending: 0, active: 0 });
+  const counts = statuses.flatMap(s => s.counts ?? []);
+  const sum = (key: keyof typeof counts[number]) => counts.reduce((n, c) => n + c[key], 0);
+  const pending = sum('pendingApproval');
   return {
-    id: 'rule-totals', title: t.rules,
-    items: [
-      { kind: 'row', id: 'total-rules', label: t.total, value: String(totals.total) },
-      { kind: 'row', id: 'enabled-rules', label: t.enabled, value: String(totals.enabled) },
-      { kind: 'row', id: 'pending-rules', label: t.pending, value: String(totals.pending), tone: totals.pending > 0 ? 'warning' : 'neutral' },
-      { kind: 'row', id: 'active-rules', label: t.active, value: String(totals.active), tone: 'ok' },
-    ],
+    id: 'rule-totals', title: t.rules, footer: coverage(counts.length, statuses.length, t),
+    items: counts.length ? [
+      { kind: 'row', id: 'total-rules', label: t.total, value: String(sum('total')) },
+      { kind: 'row', id: 'enabled-rules', label: t.enabled, value: String(sum('enabled')) },
+      { kind: 'row', id: 'pending-rules', label: t.pending, value: String(pending), tone: pending > 0 ? 'warning' : 'neutral' },
+      { kind: 'row', id: 'active-rules', label: t.active, value: String(sum('active')), tone: 'ok' },
+    ] : [{ kind: 'row', id: 'total-rules', label: t.total, value: '—' }],
   };
 }
 
 function statsSection(statuses: DeviceReflexStatus[], t: Words): PluginPageSection {
-  const agg = statuses.reduce((acc, s) => {
-    const st = s.stats;
-    if (!st) return acc;
-    acc.hits += st.hits; acc.clicks += st.clicks; acc.blocked += st.blocked;
-    acc.arbiter += st.arbiterBlocked; acc.safety += st.safetyBlocked; acc.limit += st.limitBlocked; acc.failed += st.failed;
-    return acc;
-  }, { hits: 0, clicks: 0, blocked: 0, arbiter: 0, safety: 0, limit: 0, failed: 0 });
-  const hasStats = statuses.some(s => s.stats);
+  const stats = statuses.flatMap(s => s.stats ?? []);
+  const sum = (key: 'hits' | 'clicks' | 'blocked' | 'failed') => stats.reduce((n, s) => n + s[key], 0);
+  const blocked = sum('blocked');
+  const failed = sum('failed');
   return {
-    id: 'stats-summary', title: t.stats,
-    items: [
-      { kind: 'row', id: 'stat-hits', label: t.hits, value: String(agg.hits) },
-      { kind: 'row', id: 'stat-clicks', label: t.clicks, value: String(agg.clicks) },
-      { kind: 'row', id: 'stat-blocked', label: t.blocked, value: String(agg.blocked), tone: agg.blocked > 0 ? 'warning' : 'neutral' },
-      { kind: 'row', id: 'stat-failed', label: t.failed, value: String(agg.failed), tone: agg.failed > 0 ? 'danger' : 'neutral' },
-      { kind: 'link', id: 'stats-detail', label: t.statsDetail, page: STATS_PATH, ...(hasStats ? {} : { detail: t.noStats }) },
-    ],
+    id: 'stats-summary', title: t.stats, footer: coverage(stats.length, statuses.length, t),
+    items: stats.length ? [
+      { kind: 'row', id: 'stat-hits', label: t.hits, value: String(sum('hits')) },
+      { kind: 'row', id: 'stat-clicks', label: t.clicks, value: String(sum('clicks')) },
+      { kind: 'row', id: 'stat-blocked', label: t.blocked, value: String(blocked), tone: blocked > 0 ? 'warning' : 'neutral' },
+      { kind: 'row', id: 'stat-failed', label: t.failed, value: String(failed), tone: failed > 0 ? 'danger' : 'neutral' },
+      { kind: 'link', id: 'stats-detail', label: t.statsDetail, page: STATS_PATH },
+    ] : [{ kind: 'row', id: 'no-stats', label: t.noStats }],
   };
 }
 
@@ -125,19 +122,25 @@ function statsSubpage(statuses: DeviceReflexStatus[], t: Words): PluginPage {
   const sections: PluginPageSection[] = [];
   for (const status of statuses) {
     const st = status.stats;
+    if (!st) {
+      sections.push({ id: `device-stats:${status.deviceId}`, title: status.name, items: [
+        { kind: 'row', id: `${status.deviceId}:no-stats`, label: t.noStats },
+      ] });
+      continue;
+    }
     const items: PluginPageSection['items'] = [
-      { kind: 'row', id: `${status.deviceId}:hits`, label: t.hits, value: String(st?.hits ?? 0) },
-      { kind: 'row', id: `${status.deviceId}:clicks`, label: t.clicks, value: String(st?.clicks ?? 0) },
-      { kind: 'row', id: `${status.deviceId}:blocked`, label: t.blocked, value: String(st?.blocked ?? 0) },
-      { kind: 'row', id: `${status.deviceId}:arbiter`, label: t.arbiter, value: String(st?.arbiterBlocked ?? 0) },
-      { kind: 'row', id: `${status.deviceId}:safety`, label: t.safety, value: String(st?.safetyBlocked ?? 0) },
-      { kind: 'row', id: `${status.deviceId}:limit`, label: t.limit, value: String(st?.limitBlocked ?? 0) },
-      { kind: 'row', id: `${status.deviceId}:failed`, label: t.failed, value: String(st?.failed ?? 0) },
+      { kind: 'row', id: `${status.deviceId}:hits`, label: t.hits, value: String(st.hits) },
+      { kind: 'row', id: `${status.deviceId}:clicks`, label: t.clicks, value: String(st.clicks) },
+      { kind: 'row', id: `${status.deviceId}:blocked`, label: t.blocked, value: String(st.blocked) },
+      { kind: 'row', id: `${status.deviceId}:arbiter`, label: t.arbiter, value: String(st.arbiterBlocked) },
+      { kind: 'row', id: `${status.deviceId}:safety`, label: t.safety, value: String(st.safetyBlocked) },
+      { kind: 'row', id: `${status.deviceId}:limit`, label: t.limit, value: String(st.limitBlocked) },
+      { kind: 'row', id: `${status.deviceId}:failed`, label: t.failed, value: String(st.failed) },
     ];
-    const perRule = st ? Object.entries(st.perRule)
+    const perRule = Object.entries(st.perRule)
       .map(([id, c]) => ({ id, hits: c.hits ?? 0, blocked: (c.blockedArbiter ?? 0) + (c.blockedSafety ?? 0) + (c.blockedLimit ?? 0), failed: c.failed ?? 0 }))
       .sort((a, b) => (b.hits + b.blocked + b.failed) - (a.hits + a.blocked + a.failed))
-      .slice(0, 10) : [];
+      .slice(0, 10);
     for (const rule of perRule) {
       const name = status.rules.find(r => r.id === rule.id)?.name ?? rule.id;
       items.push({
@@ -189,20 +192,14 @@ export function reflexPage(host: PluginHost): PluginPageProvider {
               { kind: 'buttons', buttons: [{ action: 'refresh', label: t.refresh }] },
             ],
           },
-          totalsSection(statuses, t),
-          statsSection(statuses, t),
+          ...(statuses.length ? [totalsSection(statuses, t), statsSection(statuses, t)] : []),
         ],
         refreshMs: 10_000,
       };
     },
 
-    async run(_context, action, item) {
+    async run(_context, action) {
       if (action === 'refresh') { await load(true); return; }
-      if (action === 'refresh-device' && typeof item === 'string') {
-        // Re-probe everything; the per-device call is cheap and the cache is keyed by device.
-        await load(true);
-        return;
-      }
       throw host.error('UNKNOWN_ACTION', `Unknown action ${action}`, 404);
     },
   };

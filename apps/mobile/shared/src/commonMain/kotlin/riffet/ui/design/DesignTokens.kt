@@ -1,5 +1,6 @@
 package riffet.ui.design
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -9,7 +10,13 @@ import riffet.shared.InterfaceStyle
 
 /** Resolved dimensions are device-independent; minimum hit regions stay accessible. */
 @Immutable
-internal class DesignMetrics internal constructor(private val values: Map<String, Double>, private val overrides: Set<String> = emptySet()) {
+class DesignMetrics internal constructor(private val values: Map<String, Double>, private val overrides: Set<String> = emptySet()) {
+    companion object {
+        /** Dimensions for extensions that draw inside the host's theme. */
+        val current: DesignMetrics
+            @Composable get() = LocalInterfaceStyle.current.metrics
+    }
+
     /** Native components keep their own scale unless the theme explicitly replaces a role. */
     fun isOverridden(key: String): Boolean = key in overrides
     val pageInset: Dp get() = values.getValue("pageInset").toFloat().dp

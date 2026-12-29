@@ -376,6 +376,7 @@ export class MuxHost {
         throw new AppError('MUX_TARGET_CHANGED', 'Terminal host changed before connection', 409);
       }
       client.supportsInputLease = hello.capabilities?.includes('input_lease') === true;
+      client.supportsPreserveOutput = hello.capabilities?.includes('preserve_output_on_seed') === true;
       return client;
     } catch (error) {
       client.close();
@@ -425,6 +426,7 @@ export class MuxHost {
 
     const raw = await client.requestBytes<SubscribeMeta>('subscribe', {
       wantSeed: options.wantSeed,
+      ...(client.supportsPreserveOutput ? { preserveOutput: true } : {}),
       maxScrollbackRows: options.maxScrollbackRows ?? TERMINAL_SCROLLBACK_ROWS,
       ...(options.streamMode !== undefined ? { streamMode: options.streamMode } : {}),
       ...(options.paceMs !== undefined ? { paceMs: options.paceMs } : {}),

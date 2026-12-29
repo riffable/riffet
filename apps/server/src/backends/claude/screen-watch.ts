@@ -94,7 +94,7 @@ export interface ClaudeScreenWatchDeps {
   observeSurface(surface: ClaudeScreenState): void;
   recordUnknown(frame: TerminalSurfaceFrame, reading: SurfaceReading): void;
   screenConvergenceSupported(): Promise<boolean>;
-  setScreenAttention(shown: boolean): void;
+  setScreenAttention(shown: boolean, questionToolUseId?: string): void;
   setStatus(requested: Omit<NativeStatus, 'phase'>, recheckDelivery?: boolean): void;
 }
 
@@ -255,11 +255,27 @@ export class ClaudeScreenWatch {
     return this.questionHooksDue.size > 0;
   }
 
+  private openScreenCalls() {
+    return this.deps.transcript.openToolUses().filter(call => !this.deps.interactions.isQuestionSettled(call.id));
+  }
+
   /** Whether a dialog the screen shows is one this CLI is known to wait on (see `screenDialogEndorsed`). */
   endorsesDialog(dialog: NativeInteraction): boolean {
     return screenDialogEndorsed(dialog, {
-      held: this.deps.interactions.hasPending(), turnOpen: this.deps.state().mainTurn.kind !== 'idle', open: this.deps.transcript.openToolUses(), questionHookDue: this.hasQuestionHookDue(),
+      held: this.deps.interactions.hasPending(), turnOpen: this.deps.state().mainTurn.kind !== 'idle', open: this.openScreenCalls(), questionHookDue: this.hasQuestionHookDue(),
     });
+  }
+
+  private inspectSurface(frame: string | TerminalSurfaceFrame, terminal: TerminalInfo,
+    endorsed: (dialog: NativeInteraction) => boolean, reading?: SurfaceReading): ClaudeScreenState {
+    return inspectClaudeScreen(frame, terminal, endorsed, this.hasQuestionHookDue(), reading, () => this.openTerminalQuestion());
+  }
+
+  private openTerminalQuestion(): string | false | undefined {
+    if (this.deps.transcript.state !== 'ok') return;
+    if (this.deps.state().mainTurn.kind === 'idle') return false;
+    const questions = this.openScreenCalls().filter(call => call.name === 'AskUserQuestion');
+    return questions.length === 1 ? questions[0]!.id : questions.length ? undefined : false;
   }
 
   inspect(frame: TerminalSurfaceFrame | undefined, terminal: TerminalInfo, {
@@ -268,7 +284,7 @@ export class ClaudeScreenWatch {
     const current = frame && reading
       ? { frame, reading }
       : this.deps.surfaceReader.resolve(frame, terminal, observe);
-    const screen = inspectClaudeScreen(current.frame, terminal, endorsed, this.hasQuestionHookDue(), current.reading);
+    const screen = this.inspectSurface(current.frame, terminal, endorsed, current.reading);
     if (observe && frame) {
       if (screen.escalationReady
         && (screen.kind === 'unknown' || screen.kind === 'composer' && screen.foreground === 'unknown')) {
@@ -281,7 +297,7 @@ export class ClaudeScreenWatch {
   /** Publish what owns the keyboard. A shared card gets its public id from TerminalDialogObserver. */
   private publishScreen(blocked: boolean, screen?: ClaudeScreenState): void {
     if (this.screenHeld()) return;
-    this.deps.setScreenAttention(blocked);
+    if (screen || !blocked) this.deps.setScreenAttention(blocked, screen?.questionToolUseId);
     const status = this.deps.status();
     const requiredAction = screen?.kind === 'terminal' ? screen.requiredAction
       : blocked && screen && canUnwindLocalOverlay(screen) ? { reason: 'terminal' as const, target: 'terminal' as const }
@@ -294,7 +310,8 @@ export class ClaudeScreenWatch {
     if (this.screenHeld()) return true;
     if (current.kind === 'composer') return false;
     if (options?.allowUnwindable && canUnwindLocalOverlay(current)) return false;
-    this.publishScreen(true, current);
+    // A failed unwind of a known menu has a terminal remedy. An unreadable prompt only holds the write.
+    if (current.kind !== 'unknown' || canUnwindLocalOverlay(current)) this.publishScreen(true, current);
     return true;
   }
 
@@ -306,11 +323,12 @@ export class ClaudeScreenWatch {
       return interaction ? { status: 'advanced', interaction } : undefined;
     }
     const current = typeof screen === 'string'
-      ? inspectClaudeScreen(screen, terminal, dialog => this.endorsesDialog(dialog), this.hasQuestionHookDue())
+      ? this.inspectSurface(screen, terminal, dialog => this.endorsesDialog(dialog))
       : this.inspect(screen, terminal);
     const interaction = current.kind === 'dialog' ? current.interaction : undefined;
     // Polling releases the gate when the prompt returns. A single inter-page frame can also contain a composer.
-    if (current.kind !== 'composer') this.publishScreen(true, current);
+    if (current.kind === 'unknown') this.deps.observeSurface(current);
+    else if (current.kind !== 'composer') this.publishScreen(true, current);
     if (interaction) return { status: 'advanced', interaction };
     // The observer will publish its own card. A terminal-only page has no receipt we can verify.
     if (current.kind === 'composer' || current.kind === 'shared') return { status: 'completed' };
@@ -494,11 +512,14 @@ export class ClaudeScreenWatch {
         && this.deps.state().mainTurn.kind === 'idle'
         && !this.deps.interactions.hasPending()
         && canUnwindLocalOverlay(surface);
+      const { questionToolUseId } = surface;
+      // A hook or transcript result can settle the question while convergeMainTurn awaits.
+      if (questionToolUseId && !this.openScreenCalls().some(call => call.id === questionToolUseId)) return;
       if (!idleLocalOverlay && (surface.kind === 'dialog' || surface.kind === 'shared' || surface.kind === 'terminal')) {
         if (!this.deps.stops.interrupting) this.publishScreen(true, surface);
         return;
       }
-      if ((surface.kind === 'unknown' || idleLocalOverlay) && this.deps.screenAttention()) {
+      if ((surface.kind === 'unknown' && !surface.questionClosed || idleLocalOverlay) && this.deps.screenAttention()) {
         // Withdraw the old card during a redraw, or preserve a failed auto-unwind escalation until the overlay clears.
         this.publishScreen(true, idleLocalOverlay ? surface : undefined);
         return;

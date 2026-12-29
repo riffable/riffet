@@ -1,4 +1,4 @@
-//! O(tail) incremental streaming document session (`StreamDoc`) with global
+//! Incremental streaming document session (`StreamDoc`) with global
 //! link/footnote definition symbol-table invalidation and bounded LRU handle pool.
 
 use std::collections::HashMap;
@@ -13,9 +13,22 @@ use crate::preprocess::{closes_fence, fence_run};
 
 const MAX_STREAM_HANDLES: usize = 64;
 
+// Web may omit only the prefix returned as settled on the previous call. Newly
+// settled blocks get new flags/hashes and must cross the wire once more.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PublishedPrefix {
+    pub blocks: usize,
+    pub headings: usize,
+    pub visible_u16: u32,
+    visible_bytes: usize,
+}
+
 pub struct StreamDoc {
+    published: PublishedPrefix,
     flags: u32,
-    settled_src: String,
+    // Full-input callers keep the settled prefix only. Web patches also need the active tail.
+    source: String,
+    settled_bytes: usize,
     settled_src_u16: u32,
     settled_blocks: Vec<DisplayBlock>,
     settled_visible_text: String,
@@ -29,8 +42,10 @@ pub struct StreamDoc {
 impl StreamDoc {
     pub fn new(flags: u32) -> Self {
         Self {
+            published: PublishedPrefix::default(),
             flags,
-            settled_src: String::new(),
+            source: String::new(),
+            settled_bytes: 0,
             settled_src_u16: 0,
             settled_blocks: Vec::new(),
             settled_visible_text: String::new(),
@@ -42,10 +57,56 @@ impl StreamDoc {
         }
     }
 
-    /// Incrementally updates the document from `full_text`, reusing all settled
-    /// leading blocks in O(tail) whenever `full_text` extends the settled prefix
-    /// and the global reference/footnote definition symbol table has not changed.
+    /// Parse the active tail when previous definitions and settled input permit.
+    /// This entry point always materializes the full resulting document.
     pub fn update(&mut self, full_text: &str, is_streaming: bool) -> ProseDocument {
+        self.update_frame(full_text, is_streaming, false).1
+    }
+
+    fn update_frame(
+        &mut self,
+        full_text: &str,
+        is_streaming: bool,
+        delta: bool,
+    ) -> (PublishedPrefix, ProseDocument) {
+        let matches = full_text.starts_with(&self.source[..self.settled_bytes]);
+        let keep = if matches { self.settled_bytes } else { 0 };
+        let frame = self.parse_frame(full_text, matches, is_streaming, delta);
+        self.source.truncate(keep.min(self.settled_bytes));
+        self.source
+            .push_str(&full_text[self.source.len()..self.settled_bytes]);
+        frame
+    }
+
+    /// A zero base replaces the source and emits a full document. Otherwise the caller
+    /// verified the prefix before encoding and only the suffix crossed the WASM boundary.
+    fn patch_frame(
+        &mut self,
+        input: &str,
+        base: usize,
+        is_streaming: bool,
+    ) -> Option<(PublishedPrefix, ProseDocument)> {
+        if base != 0 && base != self.source.len() {
+            return None;
+        }
+        let mut source = std::mem::take(&mut self.source);
+        let matches = base != 0 || input.starts_with(&source[..self.settled_bytes]);
+        source.truncate(base);
+        source.push_str(input);
+        let frame = self.parse_frame(&source, matches, is_streaming, base != 0);
+        if is_streaming {
+            self.source = source;
+        }
+        Some(frame)
+    }
+
+    fn parse_frame(
+        &mut self,
+        full_text: &str,
+        matches: bool,
+        is_streaming: bool,
+        delta: bool,
+    ) -> (PublishedPrefix, ProseDocument) {
         let effective_flags = if is_streaming {
             self.flags | FLAG_STREAMING
         } else {
@@ -53,13 +114,13 @@ impl StreamDoc {
         };
 
         let prefix_matches = self.defs_hash == 0
-            && !self.settled_src.is_empty()
+            && self.settled_bytes > 0
             && !self.settled_blocks.is_empty()
-            && full_text.starts_with(&self.settled_src);
+            && matches;
 
         // Only scan the dirty tail when the settled prefix is intact; full scan otherwise.
         let tail_defs_hash = if prefix_matches {
-            compute_definitions_hash(&full_text[self.settled_src.len()..])
+            compute_definitions_hash(&full_text[self.settled_bytes..])
         } else {
             compute_definitions_hash(full_text)
         };
@@ -71,33 +132,58 @@ impl StreamDoc {
             let mut doc = parse_document(full_text, effective_flags);
             self.defs_hash = tail_defs_hash;
             if is_streaming && tail_defs_hash == 0 {
-                self.try_advance_settled(full_text, &doc);
+                self.try_advance_settled(full_text);
             }
             doc.settled_prefix_blocks = 0;
-            return doc;
+            return (PublishedPrefix::default(), doc);
         }
 
         // Parse ONLY the dirty active tail!
-        let tail = &full_text[self.settled_src.len()..];
+        let tail = &full_text[self.settled_bytes..];
         let tail_flags = effective_flags & !FLAG_USER_QUOTE_CHIP;
         let tail_doc = parse_document(tail, tail_flags);
 
+        let mut omit = if delta {
+            self.published
+        } else {
+            PublishedPrefix::default()
+        };
+        self.published = PublishedPrefix {
+            blocks: self.settled_blocks.len(),
+            headings: self.settled_headings.len(),
+            visible_u16: self.settled_visible_u16,
+            visible_bytes: self.settled_visible_text.len(),
+        };
         let settled_count = self.settled_blocks.len() as u32;
-        let mut combined_blocks =
-            Vec::with_capacity(self.settled_blocks.len() + tail_doc.blocks.len());
-        combined_blocks.extend(self.settled_blocks.iter().cloned());
+        let changed = &self.settled_blocks[omit.blocks..];
+        let mut combined_blocks = Vec::with_capacity(changed.len() + tail_doc.blocks.len());
+        combined_blocks.extend(changed.iter().cloned());
 
-        let mut visible_text = self.settled_visible_text.clone();
+        // TextDecoder removes the leading BOM of a byte string. Keep the text
+        // whole when slicing would shift that boundary (blocks are still shared).
+        let suffix = &self.settled_visible_text[omit.visible_bytes..];
+        if omit.visible_bytes > 0
+            && (self.settled_visible_text.starts_with('\u{feff}')
+                || suffix.starts_with('\u{feff}')
+                || (suffix.is_empty() && tail_doc.visible_text.starts_with('\u{feff}')))
+        {
+            omit.visible_bytes = 0;
+            omit.visible_u16 = 0;
+        }
+        let mut visible_text = self.settled_visible_text[omit.visible_bytes..].to_owned();
         let mut vis_offset = self.settled_visible_u16;
-        if !visible_text.is_empty() && !tail_doc.visible_text.is_empty() && !visible_text.ends_with('\n')
+        if !self.settled_visible_text.is_empty()
+            && !tail_doc.visible_text.is_empty()
+            && !self.settled_visible_text.ends_with('\n')
         {
             visible_text.push('\n');
             vis_offset += 1;
         }
         visible_text.push_str(&tail_doc.visible_text);
 
-        let mut headings = Vec::with_capacity(self.settled_headings.len() + tail_doc.headings.len());
-        headings.extend(self.settled_headings.iter().cloned());
+        let changed_headings = &self.settled_headings[omit.headings..];
+        let mut headings = Vec::with_capacity(changed_headings.len() + tail_doc.headings.len());
+        headings.extend(changed_headings.iter().cloned());
 
         let mut tail_heading_ordinal = self.settled_heading_ordinal;
         let mut tail_slug_counts = self.settled_slug_counts.clone();
@@ -131,15 +217,16 @@ impl StreamDoc {
         };
 
         if is_streaming {
-            self.try_advance_settled(full_text, &doc);
+            self.try_advance_settled(full_text);
         } else {
             self.reset_settled();
         }
-        doc
+        (omit, doc)
     }
 
     fn reset_settled(&mut self) {
-        self.settled_src.clear();
+        self.published = PublishedPrefix::default();
+        self.settled_bytes = 0;
         self.settled_src_u16 = 0;
         self.settled_blocks.clear();
         self.settled_visible_text.clear();
@@ -149,8 +236,8 @@ impl StreamDoc {
         self.settled_slug_counts.clear();
     }
 
-    fn try_advance_settled(&mut self, full_text: &str, _doc: &ProseDocument) {
-        let base = self.settled_src.len();
+    fn try_advance_settled(&mut self, full_text: &str) {
+        let base = self.settled_bytes;
         let tail = &full_text[base..];
         let Some(rel_split) = find_safe_settled_boundary(tail) else {
             return;
@@ -192,7 +279,7 @@ impl StreamDoc {
                 false,
             );
         }
-        self.settled_src.push_str(delta);
+        self.settled_bytes = split_byte;
         self.settled_src_u16 += utf16_len(delta);
         self.settled_visible_text.push_str(&delta_doc.visible_text);
         self.settled_visible_u16 += utf16_len(&delta_doc.visible_text);
@@ -531,31 +618,45 @@ pub fn stream_new(flags: u32) -> u64 {
 }
 
 pub fn stream_update(handle: u64, full_text: &str, is_streaming: bool) -> ProseDocument {
-    let Ok(mut guard) = pool().lock() else {
-        return parse_document(
-            full_text,
-            if is_streaming {
-                DEFAULT_PARSE_FLAGS | FLAG_STREAMING
-            } else {
-                DEFAULT_PARSE_FLAGS
-            },
-        );
+    stream_frame(handle, full_text, is_streaming, false).1
+}
+
+pub(crate) fn stream_frame(
+    handle: u64,
+    full_text: &str,
+    is_streaming: bool,
+    delta: bool,
+) -> (PublishedPrefix, ProseDocument) {
+    if let Some(frame) = with_stream(handle, |doc| {
+        doc.update_frame(full_text, is_streaming, delta)
+    }) {
+        return frame;
+    }
+    let flags = if is_streaming {
+        DEFAULT_PARSE_FLAGS | FLAG_STREAMING
+    } else {
+        DEFAULT_PARSE_FLAGS
     };
+    (PublishedPrefix::default(), parse_document(full_text, flags))
+}
+
+pub(crate) fn stream_patch(
+    handle: u64,
+    input: &str,
+    base: usize,
+    is_streaming: bool,
+) -> Option<(PublishedPrefix, ProseDocument)> {
+    // An evicted handle cannot interpret the suffix as a standalone document.
+    with_stream(handle, |doc| doc.patch_frame(input, base, is_streaming))?
+}
+
+fn with_stream<T>(handle: u64, update: impl FnOnce(&mut StreamDoc) -> T) -> Option<T> {
+    let mut guard = pool().lock().ok()?;
     guard.touch_seq += 1;
     let seq = guard.touch_seq;
-    if let Some((tseq, doc)) = guard.entries.get_mut(&handle) {
-        *tseq = seq;
-        doc.update(full_text, is_streaming)
-    } else {
-        parse_document(
-            full_text,
-            if is_streaming {
-                DEFAULT_PARSE_FLAGS | FLAG_STREAMING
-            } else {
-                DEFAULT_PARSE_FLAGS
-            },
-        )
-    }
+    let (tseq, doc) = guard.entries.get_mut(&handle)?;
+    *tseq = seq;
+    Some(update(doc))
 }
 
 pub fn stream_free(handle: u64) {

@@ -312,12 +312,17 @@ export class MemberMemoryService {
       const before = readTopic(this.file(id, edit));
       if (text === null && before === undefined) throw missing();
       if (text !== null && !undo && !edit.confirm && redactOutbound(text).text !== text) throw invalid('Omit credentials from memory.');
-      if (text === before && !edit.confirm && !undo) continue;
+      // The same words can change from an inference to a quoted user decision.
+      const stated = previous?.inferred && origin !== 'owner' && !inferred;
+      if (text === before && !edit.confirm && !undo && !stated) continue;
       if (origin !== 'owner' && inferred && previous && (previous.inferred === false || !previous.hash)) {
         throw invalid('A new inference cannot replace an explicit decision or reopen a forgotten topic.');
       }
       if (origin !== 'owner' && previous && previous.hash !== (before === undefined ? undefined : digest(before))) throw stale();
       if (origin !== 'owner' && sources.some((s) => this.withdrawn(id, s))) throw stale();
+      // A delayed turn can have a fresh file revision but only older evidence.
+      if (origin !== 'owner' && previous?.sources.some((prior) => sources.every((s) => Date.parse(s.at) < Date.parse(prior.at))))
+        throw stale();
       if (origin !== 'owner' && previous?.protectedAt && sources.some((s) => s.at <= previous.protectedAt!)) throw stale();
       if (origin !== 'owner' && text !== null && !previous && !/^[\p{L}\p{N}_.-]+\.md$/u.test(name))
         throw invalid('Use a short topic slug ending in .md');
@@ -334,8 +339,15 @@ export class MemberMemoryService {
     for (const projectId of new Set(modified.map((e) => e.projectId))) {
       const path = join(memoryFolder(home, projectId), indexName);
       const before = readTopic(path);
-      const removed = [...topics.values()].filter((t) => t.projectId === projectId && !t.hash).map((t) => ({ ...t, text: null }));
-      const after = changedIndex(before ?? '', [...removed, ...modified.filter((e) => e.projectId === projectId)]);
+      // Never sign a restored index containing titles from before a correction.
+      const refresh = !currentIndex(this.store, id, path, projectId);
+      const updates = new Map(modified.filter((e) => e.projectId === projectId).map((e) => [e.name, e]));
+      for (const topic of topics.values()) {
+        if (topic.projectId !== projectId || (topic.hash && !refresh) || updates.has(topic.name)) continue;
+        const text = topic.hash ? readTopic(this.file(id, topic)) : undefined;
+        updates.set(topic.name, { ...topic, text: text && digest(text) === topic.hash ? text : null });
+      }
+      const after = changedIndex(before ?? '', [...updates.values()]);
       files.push({ name: indexName, projectId, before, after });
     }
     this.store.transaction(() => {

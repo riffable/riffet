@@ -5,6 +5,7 @@ using System.Text.Json;
 using FontWeights = Microsoft.UI.Text.FontWeights;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Riffet.Theme;
@@ -18,9 +19,15 @@ namespace Riffet.Features.Transcript;
 
 internal static class ProseBlockRenderer
 {
-    private static readonly Lazy<FontFamily> CodeFont = new(() => new FontFamily("Cascadia Mono"));
     private static readonly Lazy<bool> UsesBinaryWire = new(() =>
         ProseEngine.ParseJson("Riffet", RiffetProseFlags.None)?.StartsWith("RPRS", StringComparison.Ordinal) == true);
+
+    public static FrameworkElement RenderAnswer(AssistantMessageRow message)
+    {
+        var answer = Render(message.Markdown, message.IsStreaming);
+        if (message.IsStreaming || string.IsNullOrEmpty(message.Markdown)) return answer;
+        return new StackPanel { Spacing = Space.Sm, Children = { answer, CopyButton(message.Markdown, "复制回答") } };
+    }
 
     public static FrameworkElement Render(string markdown, bool streaming = false)
     {
@@ -32,8 +39,18 @@ internal static class ProseBlockRenderer
                 : ReadJson(ProseEngine.ParseJson(markdown, flags), markdown);
             if (blocks.Count > 0)
             {
-                var panel = new StackPanel { Spacing = Space.Md };
-                foreach (var block in blocks) panel.Children.Add(RenderBlock(block));
+                var panel = new StackPanel();
+                foreach (var block in blocks)
+                {
+                    var item = RenderBlock(block);
+                    if (panel.Children.Count > 0)
+                    {
+                        var margin = item.Margin;
+                        var top = block.ListDepth > 0 || block.Marker > 0 ? Space.Xs : Space.Lg;
+                        item.Margin = new Thickness(margin.Left, top, margin.Right, margin.Bottom);
+                    }
+                    panel.Children.Add(item);
+                }
                 return panel;
             }
         }
@@ -52,6 +69,9 @@ internal static class ProseBlockRenderer
         Text = text,
         TextWrapping = TextWrapping.Wrap,
         FontSize = FontSize.Base,
+        FontFamily = RiffetFont.UiFamily,
+        Foreground = ThemeManager.Brush("RiffetFgBrush"),
+        LineHeight = InterfaceStyles.Riffet.ReadingLineHeight,
         IsTextSelectionEnabled = true,
     };
 
@@ -73,12 +93,14 @@ internal static class ProseBlockRenderer
                 IsTextSelectionEnabled = true,
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = FontSize.Base,
+                FontFamily = RiffetFont.UiFamily,
+                Foreground = ThemeManager.Brush("RiffetFgBrush"),
                 LineHeight = InterfaceStyles.Riffet.ReadingLineHeight,
             };
             var paragraph = new Paragraph();
             if (block.Kind == "heading")
             {
-                paragraph.FontWeight = FontWeights.SemiBold;
+                paragraph.FontWeight = FontWeights.Medium;
                 paragraph.FontSize = block.Level switch
                 {
                     1 => FontSize.Xxl, 2 => FontSize.Xl, 3 => FontSize.Lg, _ => FontSize.Base,
@@ -106,7 +128,11 @@ internal static class ProseBlockRenderer
                 4 => "☑",
                 _ => "",
             };
-            listLine.Children.Add(new TextBlock { Text = marker, MinWidth = Space.Lg, FontSize = FontSize.Base });
+            listLine.Children.Add(new TextBlock
+            {
+                Text = marker, MinWidth = Space.Lg, FontSize = FontSize.Base,
+                LineHeight = InterfaceStyles.Riffet.ReadingLineHeight, Foreground = ThemeManager.Brush("RiffetFg2Brush"),
+            });
             Grid.SetColumn(content, 1);
             listLine.Children.Add(content);
             content = listLine;
@@ -130,10 +156,15 @@ internal static class ProseBlockRenderer
     {
         if (value.Kind == "break") return value.Hard ? new LineBreak() : new Run { Text = " " };
         var run = new Run { Text = value.Text };
-        if ((value.Style & 1) != 0) run.FontWeight = FontWeights.SemiBold;
+        if ((value.Style & 1) != 0) run.FontWeight = FontWeights.Medium;
         if ((value.Style & 2) != 0) run.FontStyle = FontStyle.Italic;
         if ((value.Style & 4) != 0) run.TextDecorations = TextDecorations.Strikethrough;
-        if (value.Kind is "code" or "kbd") run.FontFamily = CodeFont.Value;
+        if (value.Kind is "code" or "kbd")
+        {
+            run.FontFamily = RiffetFont.MonoFamily;
+            run.FontSize = FontSize.Sm;
+            run.Foreground = ThemeManager.Brush("RiffetFg2Brush");
+        }
         if (!WebHandoffRoutes.IsSafeExternalUrl(value.Url)) return run;
 
         var link = new Hyperlink
@@ -144,6 +175,43 @@ internal static class ProseBlockRenderer
         };
         link.Inlines.Add(run);
         return link;
+    }
+
+    private static Button CopyButton(string text, string label)
+    {
+        var icon = new RiffetIcon { NameKey = "Copy" };
+        var button = new Button
+        {
+            Style = (Style)Application.Current.Resources["RiffetIconButtonStyle"],
+            Content = icon,
+            HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        AutomationProperties.SetName(button, label);
+        void ResetFeedback()
+        {
+            icon.NameKey = "Copy";
+            ToolTipService.SetToolTip(button, label);
+        }
+        ResetFeedback();
+        button.PointerExited += (_, _) => ResetFeedback();
+        button.LostFocus += (_, _) => ResetFeedback();
+        button.Click += (_, _) =>
+        {
+            var data = new DataPackage();
+            data.SetText(text);
+            try
+            {
+                Clipboard.SetContent(data);
+                icon.NameKey = "Check";
+                ToolTipService.SetToolTip(button, "已复制");
+            }
+            catch (COMException)
+            {
+                icon.NameKey = "X";
+                ToolTipService.SetToolTip(button, "复制失败");
+            }
+        };
+        return button;
     }
 
     private static Border RenderCode(string text, string? language)
@@ -157,32 +225,16 @@ internal static class ProseBlockRenderer
                 VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
         }
 
-        var copy = new Button
-        {
-            Content = "复制代码",
-            Style = (Style)Application.Current.Resources["RiffetChipButtonStyle"],
-        };
-        copy.Click += (_, _) =>
-        {
-            var data = new DataPackage();
-            data.SetText(text);
-            try
-            {
-                Clipboard.SetContent(data);
-                copy.Content = "复制代码";
-            }
-            catch (COMException) { copy.Content = "复制失败"; }
-        };
+        var copy = CopyButton(text, "复制代码");
         Grid.SetColumn(copy, 1);
         header.Children.Add(copy);
 
         var code = PlainText(text);
-        code.FontFamily = CodeFont.Value;
-        code.FontSize = FontSize.Sm;
+        RiffetFont.Code().ApplyTo(code);
         code.TextWrapping = TextWrapping.NoWrap;
         return new Border
         {
-            Background = ThemeManager.Brush("RiffetBgBrush"),
+            Background = ThemeManager.Brush("RiffetBgSubtleBrush"),
             BorderBrush = ThemeManager.Brush("RiffetLineBrush"),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(InterfaceStyles.Riffet.ContainerRadius),

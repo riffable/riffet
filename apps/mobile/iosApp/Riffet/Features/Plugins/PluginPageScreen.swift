@@ -2,8 +2,8 @@ import SwiftUI
 import RiffetKit
 
 // A plugin page on the phone (docs/design/system/plugins.md §6, plugin-clients.md §5.2): the host's status, the
-// blocks of the extension points it implements (Agents), then the plugin's own sections, all drawn with system
-// controls. Subpages push, two levels at most; a page that shows as a `main` view starts at its root and has a
+// blocks of the extension points it implements, then the plugin's own sections, all drawn with system
+// controls. Subpages push up to the shared depth limit; a page that shows as a `main` view starts at its root and has a
 // way to the plugin's page in its bar. Every change goes to the server, one at a time, and the page is redrawn
 // from its answer.
 
@@ -18,18 +18,58 @@ final class PluginPageModel {
     private(set) var state: PluginPageState
     @ObservationIgnored private let subscriptions = FlowSubscriptions()
 
-    init(server: PluginServer, pluginID: String, root: String?) {
+    let readsPage: Bool
+    private(set) var bots: PluginBots?
+    private(set) var botError: String?
+    @ObservationIgnored private var botRead = 0
+
+    func readBots(_ plugin: PluginDescriptor) async {
+        botRead += 1
+        let read = botRead
+        botError = nil
+        do {
+            let result = try await server.botAccounts(plugin: plugin)
+            guard !Task.isCancelled, botRead == read else { return }
+            bots = result
+        } catch {
+            if !Task.isCancelled, botRead == read { botError = error.riffetMessage }
+        }
+    }
+
+    init(server: PluginServer, pluginID: String, root: String?, readsPage: Bool) {
         self.server = server
+        self.readsPage = readsPage
         controller = server.pageController(pluginId: pluginID, root: root, kinds: pluginPageKinds)
         state = controller.state.value
         subscriptions.observe(controller.state) { [weak self] in self?.state = $0 }
-        controller.load()
+        if readsPage { controller.load() }
     }
 
     deinit { controller.close() }
 
     func item(key: String) -> PluginPageItem? {
         state.page?.sections.lazy.flatMap(\.items).first { $0.key == key }
+    }
+}
+
+/// The trailing puzzle button returns to a settings page already on the stack.
+struct PluginSettingsAction: View {
+    let workbench: Workbench
+    let plugin: PluginDescriptor
+    let fromSettings: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Group {
+            if fromSettings {
+                Button { dismiss() } label: { Image(systemName: "puzzlepiece") }
+            } else {
+                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, parent: .main) } label: {
+                    Image(systemName: "puzzlepiece")
+                }
+            }
+        }
+        .accessibilityLabel(String(localized: "管理插件", bundle: .riffet))
     }
 }
 
@@ -44,6 +84,8 @@ struct PluginPageScreen: View {
     var title: String? = nil
     /// Set when this is the plugin's full page (`main` view): no status, a way to the plugin page instead.
     var mainView: ViewDeclaration? = nil
+    enum Parent { case main, settings }
+    var parent: Parent? = nil
     var onUsageChanged: (AccountUsageInvalidation) -> Void = { _ in }
 
     @State private var model: PluginPageModel?
@@ -52,6 +94,7 @@ struct PluginPageScreen: View {
     @State private var rowMenu: PluginPageItem?
     @Environment(\.palette) private var palette
     @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
 
     private var plugins: PluginState { workbench.plugins }
     /// The descriptor as the directory has it now: status and actions move while the page is open.
@@ -64,30 +107,30 @@ struct PluginPageScreen: View {
         return model
     }
     private var isTop: Bool { depth == 0 }
+    private var details: Bool { isTop && mainView == nil }
+    private var readsPage: Bool { enabled && (root != nil || mainView != nil || current.hasPluginPage) }
+    private var showsBots: Bool { enabled && details && current.hasBots }
+    private struct Visit: Equatable {
+        let server: ObjectIdentifier?
+        let enabled: Bool
+        let readsPage: Bool
+        let platforms: [String]
+    }
+    private var visit: Visit {
+        Visit(server: plugins.server.map(ObjectIdentifier.init), enabled: enabled, readsPage: readsPage,
+              platforms: showsBots ? current.declared?.imChannels?.map(\.id) ?? [] : [])
+    }
     private var state: PluginPageState? { model?.state }
 
     private var page: some View {
         RiffetForm { content }
             .disabled(state?.busy == true)
-            .overlay {
-                if let state, state.page == nil {
-                    if state.loading { ProgressView() }
-                    else if !isTop || current.enabled, let error = state.error {
-                        ContentUnavailableView {
-                            Label(error.isEmpty ? String(localized: "无法读取插件页", bundle: .riffet) : error, systemImage: "exclamationmark.triangle")
-                        } actions: {
-                            Button(String(localized: "重试", bundle: .riffet)) { model?.controller.load() }
-                        }
-                    }
-                }
-            }
             .navigationTitle(navigationTitle).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     if state?.busy == true { ProgressView() }
                     else if mainView != nil, isTop {
-                        NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin) } label: { Image(systemName: "puzzlepiece") }
-                            .accessibilityLabel(String(localized: "管理插件", bundle: .riffet))
+                        PluginSettingsAction(workbench: workbench, plugin: current, fromSettings: parent == .settings)
                     }
                 }
             }
@@ -95,14 +138,21 @@ struct PluginPageScreen: View {
 
     private var observed: some View {
         page
-            .refreshable { model?.controller.refresh() }
-            .task {
-                guard model == nil, enabled, let server = plugins.server, let api = workbench.api,
-                      server.belongsTo(api: api) else { return }
-                model = PluginPageModel(server: server, pluginID: plugin.id, root: root)
+            .refreshable {
+                if readsPage { actionModel?.controller.refresh() }
+                else { plugins.server?.plugins.refresh() }
+                if showsBots { await actionModel?.readBots(current) }
             }
-            .onAppear { model?.controller.setVisible(value: true) }
-            .onDisappear { model?.controller.setVisible(value: false) }
+            .task(id: visit) {
+                guard enabled, let server = plugins.server, let api = workbench.api,
+                      server.belongsTo(api: api) else { model = nil; return }
+                if model?.server !== server || model?.readsPage != readsPage {
+                    model = PluginPageModel(server: server, pluginID: plugin.id, root: root, readsPage: readsPage)
+                }
+                if showsBots { await model?.readBots(current) }
+            }
+            .onAppear { if readsPage { model?.controller.setVisible(value: true) } }
+            .onDisappear { if readsPage { model?.controller.setVisible(value: false) } }
             .onChange(of: state?.usageInvalidation) { _, target in
                 guard let target else { return }
                 onUsageChanged(target)
@@ -115,7 +165,7 @@ struct PluginPageScreen: View {
             }
             .onChange(of: state?.error) { _, error in
                 // A failed read is drawn in place; a failed change is said once.
-                guard let error, state?.page != nil else { return }
+                guard let error, editing == nil, state?.page != nil else { return }
                 RiffetToastCenter.shared.error(error.isEmpty ? String(localized: "操作未完成", bundle: .riffet) : error)
                 model?.controller.consumeMessage()
             }
@@ -123,7 +173,7 @@ struct PluginPageScreen: View {
 
     var body: some View {
         observed
-            .sheet(item: $editing) { edited in
+            .sheet(item: $editing, onDismiss: { model?.controller.consumeMessage() }) { edited in
                 if let model { PluginTextEditor(item: edited.item, model: model) }
             }
             .sheet(isPresented: flowShown) {
@@ -144,7 +194,7 @@ struct PluginPageScreen: View {
                 }
             }
             .onChange(of: enabled) { _, enabled in
-                if !enabled { confirming = nil; rowMenu = nil }
+                if !enabled { confirming = nil; rowMenu = nil; editing = nil }
             }
     }
 
@@ -161,49 +211,66 @@ struct PluginPageScreen: View {
     // MARK: Layers
 
     @ViewBuilder private var content: some View {
-        if isTop && mainView == nil {
+        if !enabled {
+            RiffetNotice.section(.info, String(localized: "插件已停用，在网页上启用", bundle: .riffet))
+        } else if details {
             statusSection
-            if current.enabled, let webView = current.mainWebView {
+            if parent != .main, let webView = current.phoneWebView {
                 Section {
-                    NavigationLink { PluginWebScreen(workbench: workbench, plugin: current, view: webView) } label: {
+                    NavigationLink { PluginWebScreen(workbench: workbench, plugin: current, view: webView, fromSettings: true) } label: {
                         SettingsRowLabel(title: String(localized: "打开\(localizedText(webView.title, fallback: current.shownTitle))", bundle: .riffet))
                     }
                 }
-            } else if current.enabled, let view = current.mainPageView {
+            } else if parent != .main, let view = current.phonePageView, let root = view.renderer?.root,
+                      state?.page?.sections.contains(where: { section in section.items.contains { $0.page == root } }) != true {
                 Section {
-                    NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: current.mainPageRoot, mainView: view) } label: {
+                    NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: root, mainView: view, parent: .settings) } label: {
                         SettingsRowLabel(title: String(localized: "打开\(localizedText(view.title, fallback: current.shownTitle))", bundle: .riffet))
                     }
                 }
             }
+            if let raw = plugins.server?.phoneEntry(plugin: current, allowManagement: true, mail: false, web: true).url,
+               let url = URL(string: raw) {
+                Section { Link(destination: url) { SettingsRowLabel(title: String(localized: "在网页中打开", bundle: .riffet), symbol: "arrow.up.right") } }
+            }
             agentsBlock
+            if showsBots, let model = actionModel { PluginBotSection(model: model, plugin: current) }
         }
-        if let page = state?.page {
-            ForEach(page.sections.filter { !$0.items.isEmpty }, id: \.id) { section in sectionView(section) }
+        if readsPage {
+            if let page = state?.page {
+                let sections = page.sections.filter { $0.items.contains { Self.itemKinds.contains($0.kind) } }
+                if sections.isEmpty {
+                    Section { ContentUnavailableView(String(localized: "暂无数据", bundle: .riffet), systemImage: "puzzlepiece") }
+                }
+                ForEach(sections, id: \.id) { section in sectionView(section) }
+            } else if let error = state?.error {
+                RiffetNotice.section(.error, error.isEmpty ? String(localized: "无法读取插件页", bundle: .riffet) : error,
+                                     actionTitle: String(localized: "重试", bundle: .riffet)) { actionModel?.controller.load() }
+            } else {
+                Section { ProgressView().frame(maxWidth: .infinity) }
+            }
         }
     }
+
+    private static let itemKinds: Set<String> = ["choice", "toggle", "text", "list", "row", "meter", "agent", "link", "buttons"]
 
     /// The host's status line: the plugin's own words, and the sign-in it lacks as the next step.
     @ViewBuilder private var statusSection: some View {
         let plugin = current
-        if !plugin.enabled {
-            Section { RiffetNotice(kind: .info, message: String(localized: "插件已停用，在网页上启用", bundle: .riffet)) }
-        } else {
-            // Sign-in flows sit with the status, whether or not it is ready: signing in again or as someone else.
-            let flows = plugin.actions.filter { $0.kind == "device-flow" }
-            if plugin.status != nil || !flows.isEmpty {
-                Section {
-                    if let status = plugin.status {
-                        HStack(spacing: 10) {
-                            RiffetStatusDot(state: status.state == "ready" ? .ok : status.state == "setup" ? .idle : status.state == "attention" ? .waiting : .failed)
-                            Text(status.message ?? statusWord(status.state)).riffetFont(.body).foregroundStyle(palette.fg)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .accessibilityElement(children: .combine)
+        // Sign-in flows sit with the status, whether or not it is ready: signing in again or as someone else.
+        let flows = plugin.actions.filter { $0.kind == "device-flow" }
+        if plugin.status != nil || !flows.isEmpty {
+            Section {
+                if let status = plugin.status {
+                    HStack(spacing: 10) {
+                        RiffetStatusDot(state: status.state == "ready" ? .ok : status.state == "setup" ? .idle : status.state == "attention" ? .waiting : .failed)
+                        Text(status.message ?? statusWord(status.state)).riffetFont(.body).foregroundStyle(palette.fg)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    ForEach(flows, id: \.id) { action in
-                        RiffetActionRow(verbatim: action.label) { model?.controller.runAction(actionId: action.id) }
-                    }
+                    .accessibilityElement(children: .combine)
+                }
+                ForEach(flows, id: \.id) { action in
+                    RiffetActionRow(verbatim: action.label, enabled: actionModel != nil) { actionModel?.controller.runAction(actionId: action.id) }
                 }
             }
         }
@@ -239,6 +306,12 @@ struct PluginPageScreen: View {
                         } else if entry == nil {
                             Text(String(localized: "未启用", bundle: .riffet)).riffetFont(.caption).foregroundStyle(palette.fg3)
                         }
+                    }
+                }
+                if current.declared?.modelSources?.isEmpty != false,
+                   let raw = plugins.server?.agentSettingsUrl, let url = URL(string: raw) {
+                    Link(destination: url) {
+                        SettingsRowLabel(title: String(localized: "模型提供商", bundle: .riffet), symbol: "arrow.up.right")
                     }
                 }
             } header: { RiffetSectionTitle(String(localized: "Agent", bundle: .riffet)) }
@@ -412,12 +485,16 @@ struct PluginPageScreen: View {
         }
     }
 
-    /// A subpage pushes (two levels at most); the detail's link to the full page's root opens that page; an
+    /// A subpage pushes up to the shared depth limit; the detail's link to the full page's root opens that page; an
     /// https address opens outside, its host as the value.
     @ViewBuilder private func linkItem(_ item: PluginPageItem) -> some View {
         if let path = item.page {
-            if let view = current.mainPageView, mainView == nil, isTop, let root = current.mainPageRoot, root == path {
-                NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: root, mainView: view) } label: { linkLabel(item) }
+            if let view = current.phonePageView, details, let root = view.renderer?.root, root == path {
+                if parent == .main {
+                    Button { dismiss() } label: { linkLabel(item) }
+                } else {
+                    NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: root, mainView: view, parent: .settings) } label: { linkLabel(item) }
+                }
             } else if depth < Int(PluginPageControllerKt.PLUGIN_PAGE_MAX_DEPTH) {
                 NavigationLink { PluginPageScreen(workbench: workbench, plugin: plugin, root: path, depth: depth + 1, title: item.label, onUsageChanged: onUsageChanged) } label: { linkLabel(item) }
             } else {
@@ -450,6 +527,45 @@ struct PluginPageScreen: View {
     }
 }
 
+/// Account data and destinations are matched by the entry server in the shared client.
+private struct PluginBotSection: View {
+    let model: PluginPageModel
+    let plugin: PluginDescriptor
+
+    var body: some View {
+        Section {
+            if let error = model.botError {
+                RiffetNotice(kind: .error, message: error.isEmpty ? String(localized: "无法读取机器人", bundle: .riffet) : error,
+                             actionTitle: String(localized: "重试", bundle: .riffet), action: { Task { await model.readBots(plugin) } })
+            }
+            if let bots = model.bots {
+                ForEach(bots.accounts, id: \.url) { bot in
+                    destination(bot.url, title: bot.name, value: status(bot.state))
+                }
+                if let all = bots.allUrl { destination(all, title: String(localized: "全部机器人", bundle: .riffet)) }
+                if let add = bots.addUrl { destination(add, title: String(localized: "添加机器人", bundle: .riffet)) }
+            } else if model.botError == nil {
+                ProgressView().frame(maxWidth: .infinity)
+            }
+        } header: { RiffetSectionTitle(String(localized: "机器人", bundle: .riffet)) }
+    }
+
+    @ViewBuilder private func destination(_ raw: String, title: String, value: String? = nil) -> some View {
+        if let url = URL(string: raw) {
+            Link(destination: url) { SettingsRowLabel(title: title, symbol: "arrow.up.right", value: value) }
+        }
+    }
+
+    private func status(_ state: String) -> String {
+        switch state {
+        case "connected": String(localized: "已连接", bundle: .riffet)
+        case "connecting": String(localized: "连接中", bundle: .riffet)
+        case "disabled": String(localized: "已停用", bundle: .riffet)
+        default: String(localized: "连接失败", bundle: .riffet)
+        }
+    }
+}
+
 // MARK: - Editing
 
 /// A text item's edit page: one field, saved with the bar's button. A secret is typed blind and can be cleared.
@@ -472,7 +588,8 @@ private struct PluginTextEditor: View {
     }
 
     var body: some View {
-        RiffetEditPage(title: item.label, dirty: text != (item.secret ? "" : item.value ?? ""), canSave: !(item.secret && text.isEmpty), save: save) {
+        RiffetEditPage(title: item.label, dirty: text != (item.secret ? "" : item.value ?? ""), canSave: valid, save: save) {
+            RiffetNotice.section(.error, model.state.error.map { $0.isEmpty ? String(localized: "操作未完成", bundle: .riffet) : $0 })
             Section {
                 RiffetField(prompt: item.placeholder ?? "", text: $text, secure: item.secret, axis: item.multiline && !item.secret ? .vertical : .horizontal)
                     .lineLimit(item.multiline ? 3...10 : 1...1)
@@ -485,16 +602,23 @@ private struct PluginTextEditor: View {
         }
         .confirmationDialog(String(localized: "清除「\(item.label)」？", bundle: .riffet), isPresented: $clearing, titleVisibility: .visible) {
             Button(String(localized: "清除", bundle: .riffet), role: .destructive) {
-                model.controller.setText(key: item.key ?? "", value: nil)
-                dismiss()
+                Task { if await submit(nil) { dismiss() } }
             }
         }
     }
 
+    private var valid: Bool { !item.secret || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     private func save() async -> Bool {
-        // An emptied field clears the value rather than saving an empty one.
-        model.controller.setText(key: item.key ?? "", value: text.isEmpty ? nil : text)
-        return true
+        guard valid else { return false }
+        return await submit(text.isEmpty ? nil : text)
+    }
+
+    private func submit(_ value: String?) async -> Bool {
+        guard let key = item.key else { return false }
+        let draft = text
+        let saved = try? await model.controller.saveText(key: key, value: value)
+        return saved?.boolValue == true && text == draft
     }
 }
 
@@ -586,7 +710,7 @@ private struct PluginListEditor: View {
                         .onDelete { offsets in
                             var next = values
                             next.remove(atOffsets: offsets)
-                            model.controller.setList(key: key, values: next)
+                            Task { _ = try? await model.controller.saveList(key: key, values: next) }
                         }
                 }
             }
@@ -609,8 +733,12 @@ private struct PluginListEditor: View {
     private func add() {
         let value = adding.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty, !values.contains(value) else { return }
-        model.controller.setList(key: key, values: values + [value])
-        adding = ""
+        let draft = adding
+        let next = values + [value]
+        Task {
+            let saved = try? await model.controller.saveList(key: key, values: next)
+            if saved?.boolValue == true && adding == draft { adding = "" }
+        }
     }
 }
 

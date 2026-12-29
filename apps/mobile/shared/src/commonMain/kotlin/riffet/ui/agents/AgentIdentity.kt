@@ -1,10 +1,12 @@
 package riffet.ui.agents
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -33,6 +35,7 @@ import riffet.ui.icons.RiffetIcons
 import riffet.ui.plugins.AgentRosterState
 import riffet.ui.plugins.PluginHub
 import riffet.ui.plugins.PluginServer
+import riffet.ui.plugins.rememberPluginSvgPainter
 import riffet.ui.session.backendName
 import riffet.ui.theme.LocalRiffetColors
 import riffet_mobile.shared.generated.resources.Res
@@ -40,8 +43,7 @@ import riffet_mobile.shared.generated.resources.session_quick_chat
 
 /*
  * Who an Agent is, for any raw Agent id (docs/design/plugin-clients.md §5.2): its name from the server's roster and
- * its mark. Built-in Agents keep their generated marks and short names; a plugin's Agent draws the icon paths its
- * plugin declares (§4.3) with the app's own stroke, and an Agent nothing describes draws the generic Agent glyph.
+ * its mark. Use normalised paths for line icons and the original SVG for full-colour artwork.
  */
 
 /** The plugin state of every server, made by the host (or by [riffet.ui.app.RiffetApp] when the host has none). */
@@ -109,43 +111,36 @@ internal fun agentName(agent: String?, serverId: String = ""): String {
 internal fun agentTint(agent: String, fallback: Color = LocalRiffetColors.current.fg2): Color =
     LocalRiffetColors.current.agentMarkTint(agent)?.takeIf { it.isSpecified } ?: fallback
 
-/**
- * [agent]'s glyph as a vector, for a control that takes one (a chip, a menu row): the generated mark of a built-in, the
- * plugin's icon once read, or the generic Agent glyph.
- */
 @Composable
-internal fun rememberAgentVector(agent: String, serverId: String = ""): ImageVector {
-    val builtin = AgentMarks.vector(agent)
-    val plugin = rememberPluginAgentIcon(if (builtin == null) agent else null, serverId)
-    return builtin ?: plugin ?: RiffetIcons.Bot
+internal fun AgentGlyph(agent: String?, size: Dp, tint: Color = agentTint(agent.orEmpty()), serverId: String = "") {
+    val mark = rememberAgentMark(agent ?: "cursor", size, tint, serverId)
+    if (mark != null) mark()
+    else Icon(RiffetIcons.Bot, contentDescription = null, modifier = Modifier.size(size), tint = tint)
 }
 
-/** [agent]'s mark at [size]: built-in marks keep their artwork; a plugin's icon and the generic glyph take [tint]. */
+/** Null lets the plugin directory fall back to the view icon or initial instead of a generic Bot. */
 @Composable
-internal fun AgentGlyph(agent: String?, size: Dp, tint: Color = agentTint(agent.orEmpty()), serverId: String = "", modifier: Modifier = Modifier) {
-    val id = agent ?: "cursor"
-    val builtin = AgentMarks.vector(id) != null
-    val plugin = rememberPluginAgentIcon(if (builtin) null else id, serverId)
-    if (builtin) AgentMark(id, size = size, tint = tint)
-    else Icon(plugin ?: RiffetIcons.Bot, contentDescription = null, modifier = modifier.size(size), tint = tint)
-}
-
-/** A plugin Agent's declared icon as a vector; null while unread, for no id, and when it has none. */
-@Composable
-private fun rememberPluginAgentIcon(agent: String?, serverId: String): ImageVector? {
-    val server = rememberPluginServer(serverId)
-    val known = agent != null && AgentIds.isPlugin(agent)
-    val icon by produceState(if (known) server?.icons?.cachedAgentIcon(agent!!) else null, server, agent) {
-        if (server == null || !known) return@produceState
-        value = try {
-            server.icons.agentIcon(agent!!)
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Throwable) {
-            null
+internal fun rememberAgentMark(id: String, size: Dp, tint: Color, serverId: String): (@Composable () -> Unit)? {
+    if (AgentMarks.vector(id) != null) return { AgentMark(id, size = size, tint = tint) }
+    if (!AgentIds.isPlugin(id)) return null
+    val icons = rememberPluginServer(serverId)?.icons ?: return null
+    val artwork by key(icons, id) {
+        produceState(icons.cachedAgentArtwork(id)) {
+            try {
+                value = icons.agentArtwork(id)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                // Keep the cached mark when offline.
+            }
         }
     }
-    return remember(icon?.digest) { icon?.let(::iconPathsVector) }
+    val (paths, bytes) = artwork
+    val vector = remember(paths?.digest) { paths?.let(::iconPathsVector) }
+    if (vector != null) return { Icon(vector, null, Modifier.size(size), tint) }
+    if (bytes == null) return null
+    val svg = key(icons, id) { rememberPluginSvgPainter(bytes, "agent-icon:$serverId:$id", size, tint) } ?: return null
+    return { Image(svg, null, Modifier.size(size)) }
 }
 
 /** A plugin view's declared icon as a vector; null while unread and when it has none. */

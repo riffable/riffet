@@ -8,13 +8,13 @@
 
 ## 传输
 
-保留 SSE（服务端 → 客户端）加 HTTP 请求，不改 WebSocket：SSE 的 gzip 已在三端验证，WebSocket 压缩在 Apple 端未验证；翻页与 blob 走 HTTP 可并行、取消、缓存，并沿用现有错误处理。
+Web 在会话所属服务器支持 `sync-v3-ws` 时通过 WebSocket 接收同步帧。浏览器同时打开多个会话时，正文和 Git 状态的实时更新给普通 HTTP 请求留出连接。原生客户端、旧服务以及无法升级的连接沿用 SSE 和 gzip。翻页与 blob 继续走可并行、取消和缓存的 HTTP 请求。
 
 - 连接数：每个标签页只开 lists 流、1 条 sync 和已打开的子 Agent 车道；页面隐藏 60s 关闭 sync，回来续传。局域网 TLS 落地后开 HTTP/2。
 - 控制通道独立：单连接内双队列写入，控制帧优先；转写帧每帧 ≤256KB，快照分块惰性生成，状态帧最多等一块。订阅与取快照在同一同步 tick 内完成（SQLite 同步读），不需要缓冲去重。
 
 ```
-GET /api/v3/sessions/:id/sync?lane=main|sub:<toolCallId>&generation=&after=&budget=&rows=   SSE；也认 Last-Event-ID: <generation>:<seq>
+GET /api/v3/sessions/:id/sync?lane=main|sub:<toolCallId>&generation=&after=&budget=&rows=   WebSocket 或 SSE，SSE 也认 Last-Event-ID: <generation>:<seq>
 GET /api/v3/sessions/:id/timeline?lane&generation&(before|from|around)=<pos>&budget&rows   → TimelinePage
 GET /api/v3/sessions/:id/timeline/changes?lane&generation&after&budget                    → TimelineChanges（预取、补洞）
 GET /api/v3/sessions/:id/outline?lane&generation
@@ -24,11 +24,23 @@ GET /api/sessions/:id/blobs/:hash                                               
 GET /api/sessions/:id/media?snapshot=<工具结果引用>                                          该次工具调用返回的图片字节
 ```
 
+WebSocket 每条文本消息为 `{"frame": <SyncFrame>, "id"?: "<generation>:<seq>"}`，其中 `id` 与 SSE 的事件游标相同。重连时两种传输都可以通过 `generation` 和 `after` 查询参数续传。
+
 发送、引导、交互、停止活动等控制请求不变。
 
 工具调用返回图片（带 `path` 的本地图片或超过内联上限的图片数据）时，写入日志前统一由 `apps/server/src/timeline/tool-images.ts` 跨 Agent 捕获为会话级 blob，工具行的 `content.snapshot` 记为 `blob:<sha256>`（历史 Claude `Read` 记录亦兼容指向原始转写的引用）。`path` 保留文件名和打开位置。客户端显示预览时才请求快照；只有路径的记录仍走原有文件预览，旧客户端继续使用 `path`，未带路径的内联小图沿用原数据。服务端按会话校验归属、图片格式与大小，单会话受 `STORAGE_BUDGET.toolImageSessionBytes` 约束。
 
 **多服务器**　工具图片属于会话（A 类），请求发给会话所在服务器，复用会话媒体接口的 `serve` 策略。对端离线时显示现有的图片加载失败状态。Mac 属于 W 类，原生会话使用相同的快照。
+
+### 跨设备续读
+
+Web、Android、iPhone 和 Mac 可在主会话中记住当前轮次。每个会话只保留一个位置，其他设备打开时仍按本机规则显示，选择「继续阅读」才会跳转。原始滚动偏移、工具展开状态和已读时间各自独立。
+
+位置属于会话（A 类）。客户端通过已有的 `PATCH /api/sessions/:id` 发到所属服务器。服务端核对主时间线大纲中的 `turn`，随会话保存为 `readingTurn`，并沿用会话更新通知。空串清除，省略保持原值。删除会话时一并删除。
+
+客户端用当前大纲解析位置，目标不在本地窗口时按现有流程读取附近消息。大纲重建后找不到原轮次时提示失效，允许重新保存或清除。旧服务器忽略该字段时，客户端核对返回值再提示保存结果。
+
+Mac 属于 W 类，原生菜单按轮次键和起始位置定位。沿用历史翻页上限，超过范围时提示未找到。
 
 ## 消息（`packages/contracts/src/sync.ts`）
 
@@ -215,6 +227,8 @@ export interface TranscriptSource {
 | U7 Kotlin 同步引擎 | `client` 的 `SyncStream.kt`、`SessionSync.kt`、`TimelineCache.kt`，清理 `core` | U0、U3 | 编译与单测通过；Mac 打开压力样本内存 ≤400MB，不卡「同步中」 |
 | U8–U10 Mac / iPhone / Android | 各自 app 目录 | U7 | 升级提示、大纲跳转、截断内容展开取 blob |
 | U11 探针与基准 | `scripts/probe-sync-v3.ts`、`scripts/bench-sync-v3.ts` | U3 | 作为其他单元的验收工具 |
+
+`node --import tsx scripts/bench-sync-v3.ts` 分开测量已追平的重连和离线期间新增 100 条工具记录后的重连。后一组每次重启服务，核对 generation、连续序号和每行来源，以收齐最后一行的时间为准。两组都只测本机 HTTP，不含屏幕绘制。
 
 发布顺序：手机版本先提审并挂起；发布 Mac 与服务端（含 Web）；随即放出手机版本。
 

@@ -325,6 +325,7 @@ export interface MuxInputLease {
 /** Persistent framed client connected to a single `riffet-mux` terminal Unix domain socket. */
 export class MuxSessionClient {
   supportsInputLease = false;
+  supportsPreserveOutput = false;
   private readonly decoder = new MuxFrameDecoder();
   private readonly pending = new Map<number, PendingRequest>();
   private nextReqId = 1;

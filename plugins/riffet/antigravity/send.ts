@@ -3,6 +3,7 @@ import {
   inputAttachment,
   materializeAttachment,
   stageAndSubmitComposer,
+  surfaceNeedsTerminalAction,
   waitFor,
   type ComposerTxControl,
   type PasteStep,
@@ -346,7 +347,7 @@ async function dispatch(
   if (result.status === 'submitted') return { users, conversationId: id };
   if (result.status === 'blocked' && !fenceCommitted) {
     const { reading, reason } = result;
-    if (reading.keyboard === 'dialog' || reason === 'password_input' || runtime.terminalBlocked) {
+    if (reason === 'password_input' || surfaceNeedsTerminalAction(reading)) {
       blockOnTerminal(hub, runtime);
       throw host.error('CLI_INTERACTION_REQUIRED', 'The Antigravity terminal has an open dialog', 409);
     }
@@ -356,7 +357,7 @@ async function dispatch(
     if (reason === 'foreign_draft' || reading.draft === 'foreignDraft') {
       throw host.error('NATIVE_INPUT_NOT_TAKEN', 'The Antigravity terminal contains unsent input', 409);
     }
-    runtime.status = { ...runtime.status, phase: 'starting' };
+    runtime.surfaceHold = reading.escalationReady ? 'attention' : 'turn_running';
     changed(hub, runtime);
     schedule(hub, runtime);
     throw host.error('CLI_BUSY', 'Antigravity is waiting for its input area to become ready', 409);

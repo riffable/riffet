@@ -1,36 +1,33 @@
 <UserControl
     x:Class="Riffet.Features.Transcript.InteractionCard"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <Border x:Name="Card"
-            Background="{ThemeResource RiffetBgBrush}"
-            BorderBrush="{ThemeResource RiffetLineBrush}"
-            BorderThickness="1">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    PreviewKeyDown="OnPreviewKeyDown">
+    <Border x:Name="Card" Background="{ThemeResource RiffetBgSubtleBrush}"
+            BorderBrush="{ThemeResource RiffetLineBrush}" BorderThickness="1">
         <StackPanel x:Name="Body">
-            <TextBlock x:Name="Summary" FontWeight="SemiBold" TextWrapping="Wrap" />
-            <Expander x:Name="Details" Header="详情" HorizontalAlignment="Stretch"
-                      HorizontalContentAlignment="Stretch" Visibility="Collapsed">
-                <ScrollViewer MaxHeight="288" VerticalScrollBarVisibility="Auto">
-                    <TextBlock x:Name="DetailText" FontFamily="Cascadia Mono" TextWrapping="Wrap"
-                               IsTextSelectionEnabled="True" />
-                </ScrollViewer>
-            </Expander>
-            <StackPanel x:Name="Options" />
-            <Grid x:Name="FreeText" Visibility="Collapsed">
+            <Grid x:Name="Heading">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBox x:Name="Answer" PlaceholderText="回答" AutomationProperties.Name="回答"
-                         TextChanged="OnAnswerChanged" />
-                <Button x:Name="AnswerButton" Grid.Column="1" Content="提交" Click="OnAnswer"
-                        Style="{StaticResource RiffetPrimaryButtonStyle}" />
+                <TextBlock x:Name="Summary" Foreground="{ThemeResource RiffetFgBrush}"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock x:Name="Shortcut" Grid.Column="1" Foreground="{ThemeResource RiffetFg3Brush}"
+                           VerticalAlignment="Center" Visibility="Collapsed" />
+                <TextBlock x:Name="Progress" Grid.Column="2" Foreground="{ThemeResource RiffetFg2Brush}" VerticalAlignment="Center" />
             </Grid>
-            <StackPanel x:Name="ApprovalActions" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button Content="拒绝" Click="OnReject" Style="{StaticResource RiffetSubtleButtonStyle}" />
-                <Button Content="批准" Click="OnApprove" Style="{StaticResource RiffetPrimaryButtonStyle}" />
-            </StackPanel>
-            <TextBlock x:Name="Status" AutomationProperties.LiveSetting="Polite"
+            <Border x:Name="Details" Background="{ThemeResource RiffetBgBrush}" Visibility="Collapsed" />
+            <ScrollViewer x:Name="OptionScroller" MaxHeight="288" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                <StackPanel x:Name="Options" />
+            </ScrollViewer>
+            <Border x:Name="Preview" Background="{ThemeResource RiffetBgBrush}" Visibility="Collapsed" />
+            <TextBox x:Name="Answer" Visibility="Collapsed" Style="{StaticResource RiffetFieldStyle}"
+                     PlaceholderText="回答" AutomationProperties.Name="回答" TextChanged="OnAnswerChanged" />
+            <Grid x:Name="Actions" />
+            <TextBlock x:Name="Status" Foreground="{ThemeResource RiffetFg2Brush}" AutomationProperties.LiveSetting="Polite"
                        TextWrapping="Wrap" Visibility="Collapsed" />
         </StackPanel>
     </Border>

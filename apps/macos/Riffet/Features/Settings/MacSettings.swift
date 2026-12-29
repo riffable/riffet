@@ -7,6 +7,8 @@ struct ConnectionSettings: View {
     @Environment(\.palette) private var palette
     @State private var devices: [PublicDevice] = []
     @State private var showRemote = false
+    @State private var linkPeer: SavedServer?
+    @State private var linkToast: RiffetToast?
     @State private var forgetting: SavedServer?
     @State private var revokeId: String?
     @State private var confirmIdle = false
@@ -34,7 +36,7 @@ struct ConnectionSettings: View {
                 }
                 ForEach(model.servers) { server in
                     SettingsRow(server.title, detail: server.detail) {
-                        serverTrailing(current: isCurrent(server), forget: { forgetting = server }) {
+                        serverTrailing(current: isCurrent(server), forget: { forgetting = server }, link: { linkPeer = server }) {
                             if let url = server.url { Task { await model.connectRemote(url) } }
                         }
                     }
@@ -152,6 +154,12 @@ struct ConnectionSettings: View {
             Task { await load() }
         }
         .sheet(isPresented: $showRemote) { RemotePairingSheet() }
+        .sheet(item: $linkPeer) { peer in
+            LinkSavedServerSheet(peer: peer) {
+                linkToast = .success(String(localized: "已与 \(peer.title) 互联"))
+            }
+        }
+        .riffetToast($linkToast)
         .onChange(of: model.workbench?.baseURL) { _, _ in
             // A code belongs to the server that issued it.
             pairing = nil
@@ -306,7 +314,7 @@ struct ConnectionSettings: View {
 
     /// The current server is marked; another is switched to by its button, and a paired one can be forgotten.
     @ViewBuilder
-    private func serverTrailing(current: Bool, forget: (() -> Void)? = nil, connect: @escaping () -> Void) -> some View {
+    private func serverTrailing(current: Bool, forget: (() -> Void)? = nil, link: (() -> Void)? = nil, connect: @escaping () -> Void) -> some View {
         HStack(spacing: Space.sm) {
             if current {
                 Image(icon: "checkmark")
@@ -315,6 +323,10 @@ struct ConnectionSettings: View {
                     .accessibilityLabel(Text("当前"))
             } else {
                 SettingsActionButton("连接", kind: .secondary, action: connect)
+                    .controlSize(.small)
+            }
+            if let link {
+                SettingsActionButton("与本机互联…", symbol: "link", kind: .secondary, action: link)
                     .controlSize(.small)
             }
             if let forget {

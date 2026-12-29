@@ -30,11 +30,11 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - 首次发送可能先开 MCP 面板等工具加载；准备与提交共用终端独占期限，准备超时在登记正文投递前返回忙碌。
 - agy 1.5.31 独立附件栏紧邻输入框上边框；两次 Escape 清空文字和附件（含折叠及光标在中间的文字），复查空白和附件栏，有残留即阻止粘贴。
 - 首次连接和重连由宿主按启动标记、参数、工作目录核对进程，`poll.ts#connect` 只尝试该进程回环监听端口；带凭据 Heartbeat 成功后复查终端归属和 PID，换绑立即关连接。
-- 1.5.25 输入框下方 active-items tray 除 `● [HH:MM:SS]` 后台 shell 外，还列 `Agent(<type>)` subagent 与 `Swarm(<title>)`；`composer.ts#taskBlock` 须识别这些行并与菜单/选项/问卷（`ANTIGRAVITY_SURFACE_PROFILE` 的 `overlayRegions`）互斥，否则后台 subagent 在跑时会被 `locateComposer` 误判 `missing_composer`，8 秒后触发「等待终端操作」。
+- 1.5.25 输入框下方 active-items tray 除 `● [HH:MM:SS]` 后台 shell 外，还列 `Agent(<type>)` subagent 与 `Swarm(<title>)`；`composer.ts#taskBlock` 须识别这些行并与菜单/选项/问卷（`ANTIGRAVITY_SURFACE_PROFILE` 的 `overlayRegions`）互斥，否则后台 subagent 在跑时会被 `locateComposer` 误判 `missing_composer`，持续 8 秒后阻塞排队的消息并记录诊断。
 - 文件编辑增删行取自已完成步骤原生 `FileEdit.diff.unifiedDiff.lines`；实时流和 SQLite 共用同一转换，历史回填写回原工具结果并保留回合结束状态。
 - 命令审批带 `persistSuggestionType: PERSIST_SUGGESTION_TYPE_SUGGESTED` 与 `suggestedPersistPattern` 时给四项：允许一次、本对话允许（回包 `persistGrants.allow: ["command(<前缀>)"]`）、始终允许（同一回包，并写入数据根 agy settings.json 的 `permissions.allow`，与 TUI 第 3 项一致；1.5.25 服务端不因 `scope` 落盘，保存由客户端做）、拒绝。其他审批仍只给允许、拒绝。回执比对 `allow` 与 `persistGrants`。
 - 解析 Antigravity CLI 外部转录与检查点格式，经 `AgentLaneWriter` 交付服务端时间线。
-- `backend.ts#dispatchHold` 同步读运行时和配置版本：终端交互占用返回 `attention`，启动/执行/停止/等待重启返回 `turn_running`，已连接且空闲返回 `null`；暂存输入不影响空闲判断。显式配置待应用时空闲重启；后台外观重启在有暂存输入时等待且不挡队列；离线或无运行时时由核心决定派发。
+- `backend.ts#dispatchHold` 同步读运行时和配置版本：终端交互占用或画面持续无法识别返回 `attention`，启动/执行/停止/等待重启或短时无法读屏返回 `turn_running`，已连接且输入框就绪返回 `null`；暂存输入不影响空闲判断。显式配置待应用时空闲重启；后台外观重启在有暂存输入时等待且不挡队列；离线或无运行时时由核心决定派发。
 - `control.ts#interrupt` 确认结果后立即调 `onConfirmed` 再刷新状态；停止前已结束的回合保留原生结果；首轮未绑定时保留暂存输入，按原生状态确认停止。
 - 成员用独立配置目录时，从用户目录复制 agy 缓存的引导完成记录；API Key profile（无 Google 登录）在宿主无缓存或首启时直接预写完成标记，仅 1.5.18 起已验证版本生效（`config.ts#ONBOARDING_CACHE_RANGE`），未验证版本退回原生引导页并挂起队列（`poll.ts#awaitingSetup`）。
 - 启动生成的 `--settings` 覆盖层按会话 `terminalAppearance` 明暗检查用户 `colorScheme`，仅深浅色冲突时映射到同系列方案（不改原文件）；深浅色切换经 `relaunchForAppearance` 等空闲重建终端。
@@ -48,7 +48,7 @@ Riffet 官方 Antigravity Agent 后端插件：接入 Antigravity CLI 运行时�
 - Auto 下工作区编辑仍逐次审批：在该次启动 `agy.log` 查 `auto mode is unavailable, falling back to default`，确认 agy 回退 Agent。回退只归这次启动，保存的模式供下次用；用 `pnpm record antigravity auto-mode-fallback < agy.log` 录制两条脱敏诊断。
 - 压缩或子 Agent 转录缺失：排查 `transcript.ts#AntigravityTranscriptSource` 并跑 `npx vitest run plugins/riffet/antigravity`。
 - 首条消息卡 `uncertain` 且「检查状态」/停止/删除终端死锁：依次核对 `backend.ts#verifyRelease`、`control.ts#interrupt`（区分终端已退出、首轮未绑定时保留同文草稿与真实未确认提交）及 `send.ts#dispatch`。
-- agy 原生状态报 `idle` 但问卷/菜单仍占终端：`poll.ts` 对这类弹窗及持续 8 秒无法判定的画面发 `phase: 'attention'` 与 `requiredAction: { reason: 'terminal', target: 'terminal' }`；`send.ts`/`control.ts` 经 `SurfaceSession.withInteraction` 屏蔽发送和中断期间的推送帧，提交后用 `pendingSubmit` 等原生状态更新。
+- agy 原生状态报 `idle` 但问卷/菜单仍占终端：`poll.ts` 对能确认的弹窗和终端模式发 `phase: 'attention'` 与终端入口。画面无法判定时保留原生空闲状态，暂停派发和配置切换，持续 8 秒后记录诊断并为排队的消息提供终端入口。画面恢复后即使会话状态未变化也会通知派发器。`send.ts`/`control.ts` 经 `SurfaceSession.withInteraction` 屏蔽发送和中断期间的推送帧，提交后用 `pendingSubmit` 等原生状态更新。
 - Linux 等环境 `$HOME` 或 `stateDir` 祖先为符号链接导致首发即报 `AGY_NOT_RUNNING`：构造与激活时先把 `stateDir` 规范为物理路径，否则 `lifecycle.ts#readSavedLaunch` 经 `bridge.ts#safeDirectory` 校验祖先软链被拒并静默返回 `undefined`。
 - 空输入框无 placeholder（如 `accept-edits`）时 `riffet-mux` 裁掉行尾默认样式空白，`rowText` 仅含 `">"` 而硬件光标在列 2；`composer.ts#locateComposer` 须按单元格列位（`>` 后预留一列空白）而非 `rowText` 正则长度算 `input.left`，否则 `SurfaceTracker` 因 `cursorX !== input.left` 把空输入误判有草稿而误触发重置。
 - 矮窗长稿抬高输入框，首个重绘帧可能被判 `output_growth`：`send.ts#dispatch` 在独占交互内逐帧更新 `SurfaceTracker`，画面稳定后再复核提交条件。

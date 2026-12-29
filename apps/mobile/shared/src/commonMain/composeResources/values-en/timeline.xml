@@ -6,6 +6,7 @@
     <string name="timeline_close">Close</string>
     <string name="timeline_download">Download</string>
     <string name="timeline_copy">Copy</string>
+    <string name="timeline_select_text">Select text</string>
     <string name="timeline_copy_path">Copy path</string>
     <string name="timeline_copy_code">Copy code</string>
     <string name="timeline_raw_error">Show original error</string>
@@ -37,6 +38,10 @@
     <string name="timeline_attachment">Attachment</string>
     <string name="timeline_interactive_preview">Interactive preview · %1$s</string>
     <string name="timeline_open_interactive_preview">Open interactive preview</string>
+    <string name="timeline_image_original">View original</string>
+    <string name="timeline_image_info">Image info</string>
+    <string name="timeline_image_copy_info">Copy image info</string>
+    <string name="timeline_image_save_failed">Could not save image</string>
     <string name="timeline_image_load_failed">Failed to load image</string>
     <string name="timeline_attachment_unavailable">Attachment unavailable</string>
     <string name="timeline_preview_failed">Preview unavailable</string>

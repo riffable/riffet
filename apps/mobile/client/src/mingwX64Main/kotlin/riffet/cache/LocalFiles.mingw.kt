@@ -122,7 +122,10 @@ internal fun winWriteUtf8Atomic(path: String, text: String) {
             }
         }
     } finally {
-        fclose(file)
+        if (fclose(file) != 0) {
+            DeleteFileW(tmp)
+            error("Cannot flush temporary file: $tmp")
+        }
     }
     if (MoveFileExW(tmp, path, (MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH).toUInt()) == 0) {
         DeleteFileW(tmp)

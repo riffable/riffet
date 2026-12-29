@@ -177,16 +177,18 @@ describe('compat-manifest consistency', () => {
     });
 
     expect(original).toEqual(before);
-    expect(merged.backends.claude!.scenarios['multi-turn']).toEqual({ status: 'pass', note: 'TCK run' });
+    expect(merged.backends.claude!.scenarios['multi-turn']).toEqual({
+      status: 'pass', note: 'TCK run', testedVersion: original.backends.claude!.testedThrough,
+    });
     expect(merged.backends.claude!.scenarios['basic-turn']).toEqual(before.backends.claude!.scenarios['basic-turn']);
     expect(merged.backends.claude!.testedAt).toBe('2026-11-29');
   });
 
-  it('retains historical evidence for skipped and unselected scenarios across a version change', () => {
+  it('requires new evidence to extend the driver range, preserving historical cross-version results', () => {
     const original = loadManifest();
     expect(original.backends.claude!.scenarios['basic-turn']?.status).toBe('pass');
 
-    const bumped = mergeBackendRun(original, 'claude', {
+    const partial = mergeBackendRun(original, 'claude', {
       testedThrough: '2.2.0',
       testedAt: '2026-12-01',
       scenarios: {
@@ -195,13 +197,17 @@ describe('compat-manifest consistency', () => {
       },
     });
 
-    expect(bumped.backends.claude!.testedThrough).toBe('2.2.0');
-    expect(bumped.backends.claude!.scenarios['probe-basic']).toEqual({ status: 'pass', note: 'version=2.2.0' });
-    for (const id of ['basic-turn', 'cross-version-resume'] as const) {
-      expect(bumped.backends.claude!.scenarios[id]).toEqual(original.backends.claude!.scenarios[id]);
-    }
-    // Original manifest remains untouched.
-    expect(original.backends.claude!.scenarios['basic-turn']?.status).toBe('pass');
+    expect(partial).toBe(original);
+    const scenarios = Object.fromEntries(TCK_SCENARIO_IDS.map(id => [id, { status: 'pass' }])) as typeof original.backends.claude.scenarios;
+    scenarios['cross-version-resume'] = { status: 'not-exercised' };
+    const candidate = { testedThrough: '2.2.0', scenarios };
+    scenarios['question-answer'] = { status: 'not-exercised' };
+    expect(mergeBackendRun(original, 'claude', candidate)).toBe(original);
+    scenarios['question-answer'] = { status: 'pass' };
+    const bumped = mergeBackendRun(original, 'claude', candidate).backends.claude!;
+    expect(bumped.testedThrough).toBe('2.2.0');
+    expect(bumped.scenarios['question-answer'].testedVersion).toBe('2.2.0');
+    expect(bumped.scenarios['cross-version-resume']).toEqual(original.backends.claude!.scenarios['cross-version-resume']);
   });
   it('writes mixed results without promoting the version or reformatting untouched JSON', () => {
     const dir = mkdtempSync(join(tmpdir(), 'compat-manifest-'));
@@ -222,8 +228,8 @@ describe('compat-manifest consistency', () => {
       });
       saveManifest(merged, path);
       expect(readFileSync(path, 'utf8')).toBe(original.replace('2026-11-29', '2026-12-01')
-        .replace('{ "status": "pass" }', '{ "status": "fail", "note": "no answer" }')
-        .replace('{ "status": "not-exercised", "note": "pending" }', '{ "status": "pass" }'));
+        .replace('{ "status": "pass" }', '{ "status": "fail", "note": "no answer", "testedVersion": "1.8.0" }')
+        .replace('{ "status": "not-exercised", "note": "pending" }', '{ "status": "pass", "testedVersion": "1.8.0" }'));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

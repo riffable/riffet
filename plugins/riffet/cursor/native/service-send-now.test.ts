@@ -495,6 +495,12 @@ describe('CursorBackend.dispatchHold', () => {
     await service.refreshStatus(session.id);
     expect(hold()).toBeNull();
 
+    const bound = host.terminalRecords.get(session.terminalId!)!;
+    host.terminalRecords.set(bound.id, { ...bound, epoch: bound.epoch + 1 });
+    expect(hold()).toBe('turn_running');
+    await service.refreshStatus(session.id);
+    expect(hold()).toBeNull();
+
     context.session = { ...session, configPending: true };
     expect(hold()).toBeNull();
     host.screen = () => 'redrawing';

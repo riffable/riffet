@@ -1388,6 +1388,7 @@ struct SessionMenu: View {
         _ = add(String(localized: "导出为 PDF…"), "doc.richtext") { sharePurpose = .pdf }
         _ = add(String(localized: "导出会话…"), "square.and.arrow.up") { orchestrator.export(session: session, workbench: workbench) }
         menu.addItem(.separator())
+        SessionReadingMenu(workbench: workbench, session: session).append(to: menu)
         SessionTaskMenu(workbench: workbench, session: session).append(to: menu, icons: true)
         if !assistant {
             _ = add(String(localized: "重命名"), "pencil") { draft = session.title; renaming = true }

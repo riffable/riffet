@@ -37,6 +37,15 @@ export interface ChangesDiff {
   status?: string;
   binary?: boolean;
 }
+/** A page beyond the last file or an empty comparison cannot establish a version read. */
+export function hasChangeEvidence(
+  diff: Pick<ChangesDiff, 'before' | 'after' | 'total'> & { files?: readonly unknown[] },
+  allowEmptyVersion: boolean,
+): boolean {
+  if (diff.files) return diff.files.length > 0 || (allowEmptyVersion && diff.total === 0);
+  return typeof diff.before === 'string' || typeof diff.after === 'string';
+}
+
 export interface ChangesPort {
   lookupRequest?(workspaceId: string, requestId: string): Promise<ChangesRevision | undefined>;
   retain?(workspaceId: string, revisionId: string, refId: string, requestId?: string): Promise<void>;

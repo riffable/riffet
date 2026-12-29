@@ -113,9 +113,11 @@ class DictationController(
 
     private var target: DictationTarget? = null
     private var before = ""
+    private var selected = ""
     private var after = ""
     private val frames = ArrayList<ByteArray>()
     private var attempt: Attempt? = null
+    private var recognizerOpened = false
     /** Bumped by every start, so a microphone left over from an earlier dictation is ignored. */
     private var recording = 0
 
@@ -128,11 +130,9 @@ class DictationController(
         val to = selectionEnd.coerceIn(from, draft.length)
         this.target = target
         before = draft.substring(0, from)
+        selected = draft.substring(from, to)
         after = draft.substring(to)
-        frames.clear()
         _state.value = DictationState(phase = DictationPhase.Recording)
-        if (from != to) write("")
-        connect()
         val session = ++recording
         microphone.start(object : DictationSink {
             override fun frame(pcm: ByteArray, level: Float) {
@@ -150,6 +150,7 @@ class DictationController(
     /** Stops recording and waits for the rest of the text. */
     fun finish() {
         if (phase != DictationPhase.Recording) return
+        if (frames.isEmpty()) return close()
         stopMicrophone()
         _state.update { it.copy(phase = DictationPhase.Finishing) }
         attempt?.send(Outgoing.Finish)
@@ -158,21 +159,20 @@ class DictationController(
     /** Back to the draft as it was before this dictation. */
     fun cancel() {
         if (phase == DictationPhase.Idle) return
-        write("")
-        release()
-        _state.value = DictationState()
+        target?.replaceDraft(before + selected + after, before.length + selected.length)
+        close()
     }
 
     /** The same recording, sent again as a whole. */
     fun retry() {
-        if (phase != DictationPhase.Failed || frames.isEmpty()) return
+        if (!_state.value.canRetry) return
         _state.update { it.copy(phase = DictationPhase.Finishing, failure = null, canRetry = false, live = "") }
-        val again = connect()
+        val again = connect(replay = true)
         for (frame in frames) again.send(Outgoing.Audio(frame))
         again.send(Outgoing.Finish)
     }
 
-    /** The composer is going away: drop whatever is under way and leave the draft as it stands. */
+    /** Dismiss an error or leave the composer, keeping the draft as it stands. */
     fun close() {
         release()
         _state.value = DictationState()
@@ -181,7 +181,8 @@ class DictationController(
     private fun onFrame(pcm: ByteArray, level: Float) {
         if (phase != DictationPhase.Recording) return
         frames += pcm
-        attempt?.send(Outgoing.Audio(pcm))
+        // Opening the microphone may show a permission prompt. Start a socket only once we have audio.
+        (attempt ?: connect(replay = false)).send(Outgoing.Audio(pcm))
         _state.update { it.copy(elapsedMs = frames.size * FRAME_MS, levels = (it.levels + level.coerceIn(0f, 1f)).takeLast(DICTATION_LEVELS)) }
         if (frames.size >= MAX_FRAMES) finish()
     }
@@ -191,17 +192,24 @@ class DictationController(
         attempt?.cancel()
         attempt = null
         stopMicrophone()
-        write("")
         val key = when (problem) {
             MicrophoneProblem.Denied -> "dictation.failure.denied"
             MicrophoneProblem.NoMicrophone -> "dictation.failure.noMicrophone"
             MicrophoneProblem.Failed -> "dictation.failure.microphone"
         }
-        _state.update { it.copy(phase = DictationPhase.Failed, live = "", failure = L10n.uiText(key), canRetry = false) }
+        failWithPreview(L10n.uiText(key), retryable = true)
     }
 
-    private fun connect(): Attempt {
-        val next = Attempt()
+    private fun failWithPreview(reason: String, retryable: Boolean) {
+        val current = _state.value
+        val preview = joinTranscript(listOf(current.written, current.live))
+        write(preview)
+        _state.value = current.copy(phase = DictationPhase.Failed, written = preview, live = "", failure = reason,
+            canRetry = retryable && frames.isNotEmpty())
+    }
+
+    private fun connect(replay: Boolean): Attempt {
+        val next = Attempt(replay)
         attempt = next
         next.job = scope.launch { next.run() }
         return next
@@ -210,6 +218,7 @@ class DictationController(
     /** Writes [inserted] between the halves of the draft the dictation started in. */
     private fun write(inserted: String) {
         val target = target ?: return
+        if (inserted == _state.value.written) return
         val lead = if (inserted.isNotEmpty() && before.isNotEmpty() && !before.last().isWhitespace() && needsSpace(before, inserted)) " " else ""
         val trail = if (inserted.isNotEmpty() && after.isNotEmpty() && !after.first().isWhitespace() && needsSpace(inserted, after)) " " else ""
         target.replaceDraft(before + lead + inserted + trail + after, before.length + lead.length + inserted.length)
@@ -226,6 +235,10 @@ class DictationController(
         attempt = null
         frames.clear()
         target = null
+        before = ""
+        selected = ""
+        after = ""
+        recognizerOpened = false
     }
 
     private sealed interface Outgoing {
@@ -234,7 +247,7 @@ class DictationController(
     }
 
     /** One socket: `start` once it opens, the audio, then `finish`. Reports at most one outcome. */
-    private inner class Attempt {
+    private inner class Attempt(private val replay: Boolean) {
         // A whole recording plus `finish` fits, so frames sent while the socket opens wait here.
         private val queue = Channel<Outgoing>(MAX_FRAMES + 2)
         var job: Job? = null
@@ -285,21 +298,23 @@ class DictationController(
         }
 
         private fun receive(text: String) {
+            if (settled || attempt !== this) return
             val message = runCatching { RiffetJson.instance.parseToJsonElement(text).jsonObject }.getOrNull() ?: return
             when (message["type"]?.jsonPrimitive?.content) {
+                "ready" -> recognizerOpened = true
                 "partial" -> {
+                    // Replaying starts at the first word. Leave the previous preview intact until the final answer.
+                    if (replay) return
                     val segments = message["segments"]?.jsonArray?.mapNotNull {
                         runCatching { RiffetJson.instance.decodeFromJsonElement(DictationSegment.serializer(), it) }.getOrNull()
                     } ?: return
-                    if (attempt !== this) return
                     val settled = joinTranscript(segments.filter { it.final }.map { it.text })
                     write(settled)
                     _state.update { it.copy(written = settled, live = joinTranscript(segments.filter { !it.final }.map { it.text })) }
                 }
                 "final" -> {
-                    if (settled || attempt !== this) return
                     settled = true
-                    write(message["text"]?.jsonPrimitive?.content.orEmpty())
+                    message["text"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }?.let(::write)
                     attempt = null
                     release()
                     _state.value = DictationState()
@@ -317,8 +332,9 @@ class DictationController(
             settled = true
             attempt = null
             stopMicrophone()
-            // Nothing recorded, nothing to retry: the dictation simply ends with the reason.
-            _state.update { it.copy(phase = DictationPhase.Failed, live = "", failure = failureText(code, detail), canRetry = retryable && frames.isNotEmpty()) }
+            // A plugin restart reports the same error as a missing plugin. A previous ready for this recording
+            // distinguishes the two, including a manual retry while the plugin is still restarting.
+            failWithPreview(failureText(code, detail), retryable || (recognizerOpened && code == "RECOGNIZER_UNAVAILABLE"))
         }
     }
 }

@@ -12,9 +12,9 @@ const cleanups: Array<() => void> = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
 
 /** A stream to a client that never reads what it is sent. */
-async function stalled(options: SyncConnectionOptions) {
+async function stalled(options: SyncConnectionOptions & { gzip: boolean }) {
   let connection: SyncConnection | undefined;
-  const server = createServer((_request, response) => { connection = new SyncConnection(response, options); });
+  const server = createServer((_request, response) => { connection = SyncConnection.sse(response, options); });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   let closed = false;
   const request = httpRequest({ host: '127.0.0.1', port: (server.address() as AddressInfo).port, path: '/' }, response => {

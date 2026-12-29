@@ -126,22 +126,33 @@ data class IconPath(val d: String, val paint: String = "stroke") {
 @Serializable
 data class IconPaths(val digest: String, val viewBox: String, val paths: List<IconPath> = emptyList())
 
-/** An Agent's declared icon as paths; null when it declares none (404). */
-@Throws(Exception::class)
-suspend fun RiffetApi.agentIconPaths(agentId: String): IconPaths? = iconPaths("/api/agent-icons/${agentId.enc()}")
+/** A missing icon and an SVG that cannot be converted to paths both return 404. */
+internal data class IconPathResult(val paths: IconPaths?, val svgOnly: Boolean = false)
 
-/** A view's declared icon as paths; null when it declares none (404). */
+internal suspend fun RiffetApi.agentIconResult(id: String) = iconPaths("/api/agent-icons/${id.enc()}")
+
 @Throws(Exception::class)
-suspend fun RiffetApi.viewIconPaths(viewId: String): IconPaths? = iconPaths("/api/view-icons/${viewId.enc()}")
+suspend fun RiffetApi.agentIconPaths(agentId: String): IconPaths? = agentIconResult(agentId).paths
+
+internal suspend fun RiffetApi.viewIconResult(id: String) = iconPaths("/api/view-icons/${id.enc()}")
+
+@Throws(Exception::class)
+suspend fun RiffetApi.viewIconPaths(viewId: String): IconPaths? = viewIconResult(viewId).paths
 
 /**
  * A plugin's declared package icon SVG (`GET /api/plugin-icons/:id?v=<version>`); null when absent (404),
  * not an SVG, or larger than [PLUGIN_PACKAGE_BUDGET_ICON_BYTES].
  */
 @Throws(Exception::class)
-suspend fun RiffetApi.pluginIconSvg(pluginId: String, version: String? = null): ByteArray? = try {
+suspend fun RiffetApi.pluginIconSvg(pluginId: String, version: String? = null): ByteArray? {
     val query = if (version.isNullOrEmpty()) emptyList() else listOf("v" to version)
-    streamGet("/api/plugin-icons/${pluginId.enc()}", query) { response ->
+    return iconSvg("/api/plugin-icons/${pluginId.enc()}", query)
+}
+
+internal suspend fun RiffetApi.agentIconSvg(id: String): ByteArray? = iconSvg("/api/agent-icons/${id.enc()}", emptyList())
+
+private suspend fun RiffetApi.iconSvg(path: String, query: List<Pair<String, String>>): ByteArray? = try {
+    streamGet(path, query) { response ->
         val type = response.contentType()
         if (type != null && !type.match(ContentType.Image.SVG)) return@streamGet null
         readBoundedBytes(response, PLUGIN_PACKAGE_BUDGET_ICON_BYTES)
@@ -150,10 +161,11 @@ suspend fun RiffetApi.pluginIconSvg(pluginId: String, version: String? = null): 
     if (error.status == 404) null else throw error
 }
 
-private suspend fun RiffetApi.iconPaths(path: String): IconPaths? = try {
-    get(path, listOf("format" to "paths")).decode<IconPaths>()
+private suspend fun RiffetApi.iconPaths(path: String): IconPathResult = try {
+    IconPathResult(get(path, listOf("format" to "paths")).decode<IconPaths>())
 } catch (error: RiffetHttpException) {
-    if (error.status == 404) null else throw error
+    if (error.status != 404) throw error
+    IconPathResult(null, svgOnly = error.code == "ICON_NOT_PORTABLE")
 }
 
 /* ----------------------------------------------------------------------------------------- */
@@ -263,3 +275,18 @@ private suspend fun readBoundedBytes(response: HttpResponse, maxBytes: Long): By
     }
     return out.copyOf(size)
 }
+
+/** Read only the fields used by the plugin's bot section. */
+@Serializable
+internal data class PluginChannels(val providers: List<NamedPluginContribution>, val accounts: List<PluginBotAccount>)
+
+@Serializable
+internal data class PluginBotAccount(
+    val id: String,
+    val kind: String,
+    val botName: String? = null,
+    val appId: String = "",
+    val status: PluginStatus,
+)
+
+internal suspend fun RiffetApi.pluginChannels(): PluginChannels = get("/api/channels").decode()

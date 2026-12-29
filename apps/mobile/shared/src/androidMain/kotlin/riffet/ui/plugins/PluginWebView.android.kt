@@ -201,7 +201,7 @@ private fun pluginViewCspHeader(allowNetwork: Boolean): String = listOf(
     "form-action 'none'",
 ).joinToString("; ")
 
-private fun buildPluginShellHtml(theme: PluginBridgeTheme, locale: String): ByteArray {
+private fun buildPluginShellHtml(theme: PluginBridgeTheme, locale: String, controls: String?): ByteArray {
     val rootVars = buildString {
         append(":root{color-scheme:")
         append(theme.scheme)
@@ -258,8 +258,9 @@ private fun buildPluginShellHtml(theme: PluginBridgeTheme, locale: String): Byte
         append(safeLocale.ifEmpty { "en" })
         append("\"><head><meta charset=\"utf-8\">")
         append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">")
+        if (controls != null) append(controls)
         append("<style>")
-        append(PluginWebStyle.BASE_STYLE)
+        if (controls == null) append(PluginWebStyle.BASE_STYLE)
         append('\n')
         append(rootVars)
         append("</style></head><body><div id=\"root\"></div><script>")
@@ -358,7 +359,7 @@ internal actual fun PlatformPluginWebView(
     }
 
     // Warm up WebView runtime and load + verify the plugin script off the main thread in parallel.
-    LaunchedEffect(plugin.id, view.id, plugin.webEntry?.path, plugin.webEntry?.integrity, grant, reloadToken, recoveryTick) {
+    LaunchedEffect(plugin.id, view.id, plugin.webEntry?.path, plugin.webEntry?.integrity, view.usesControls, grant, reloadToken, recoveryTick) {
         currentOnLoading(true)
         currentOnError(null)
         session = null
@@ -376,7 +377,14 @@ internal actual fun PlatformPluginWebView(
             val code = loadVerifiedPluginEntry(appContext, api, plugin, view)
             val id = newClientId()
             val allowNetwork = "network" in grant.capabilities
-            val html = buildPluginShellHtml(currentTheme, currentLocale)
+            val themeAtLoad = currentTheme
+            val localeAtLoad = currentLocale
+            val html = withContext(Dispatchers.IO) {
+                val controls = if (view.usesControls) {
+                    appContext.assets.open("controls.generated.html").bufferedReader().use { it.readText() }
+                } else null
+                buildPluginShellHtml(themeAtLoad, localeAtLoad, controls)
+            }
             session = AndroidPluginWebSession(id, code, html, allowNetwork, grant)
         } catch (cancelled: CancellationException) {
             throw cancelled

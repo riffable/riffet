@@ -18,6 +18,7 @@ import {
   checkManifestConsistency,
   loadManifest,
   mergeBackendRun,
+  missingVersionEvidence,
   readDeclaredCliVersions,
   saveManifest,
   writeDeclaredTestedThrough,
@@ -74,7 +75,7 @@ function printUsage(): void {
     '  --keep                   Keep sandbox directory on disk after completion',
     '  --timeout <sec>          Per-scenario timeout in seconds (default: 120)',
     '  --write-manifest         Merge scenario verdicts back into compat-manifest.json',
-    '  --export-drift <dir>     Export redacted drift candidate JSON if vocabulary drifts or any scenario fails',
+    '  --export-drift <dir>     Export redacted drift JSON and failed mock TUI snapshots when available',
     '  --out <report.json>      Write full JSON report to file',
   ].join('\n'));
 }
@@ -308,6 +309,9 @@ function formatSuiteSummaryTable(report: TckSuiteReport): string {
   lines.push(
     `Totals: pass=${report.summary.pass}  fail=${report.summary.fail}  not-applicable=${report.summary['not-applicable']}  not-exercised=${report.summary['not-exercised']}`,
   );
+  for (const { id, trace } of report.results) {
+    if (trace) lines.push(`Surface snapshot (${id}): ${trace.status}${trace.file ? ' ' + trace.file : ''}`);
+  }
   return lines.join('\n');
 }
 
@@ -322,7 +326,7 @@ function vocabularyDiff(report: TckSuiteReport) {
  * failed scenario or a leaked `riffet-mux` daemon is not recorded: the manifest only lists versions that work.
  */
 function recordReport(report: TckSuiteReport): boolean {
-  if (report.summary.fail > 0 || report.leakedMux || !report.cliVersion) {
+  if (report.summary.fail > 0 || report.results.some(r => r.verdict.status === 'fail') || report.leakedMux || !report.cliVersion) {
     console.log(`Not recorded: "${report.backendId}" ${report.cliVersion ?? '(unknown version)'} ${report.leakedMux ? 'leaked a riffet-mux daemon' : 'has failed scenarios'}.`);
     return false;
   }
@@ -342,7 +346,11 @@ function recordReport(report: TckSuiteReport): boolean {
     ...(report.notes ? { notes: report.notes } : {}),
     ...(report.observedVocabulary ? { vocabulary: report.observedVocabulary.tokens } : {}),
   });
-  if (updated === current) return true;
+  if (updated === current) {
+    const missing = missingVersionEvidence(current.backends[report.backendId], scenarios);
+    console.log(`Not recorded: ${report.backendId} ${report.cliVersion} lacks evidence for ${missing.join(', ') || 'a newer release'}.`);
+    return false;
+  }
   saveManifest(updated);
   console.log(`Updated compat-manifest.json for "${report.backendId}".`);
   const testedThrough = updated.backends[report.backendId]?.testedThrough;
@@ -419,6 +427,7 @@ async function cmdRun(args: string[]): Promise<number> {
       live: opts.live,
       cursorHooks: opts.cursorHooks,
       keep: opts.keep,
+      exportDriftDir: opts.exportDriftDir,
       timeoutSeconds: opts.timeoutSeconds,
     });
     reports.push(report);
@@ -443,7 +452,7 @@ async function cmdRun(args: string[]): Promise<number> {
       console.log(`Exported redacted drift candidate: ${exported.filePath}`);
     }
 
-    if (opts.writeManifest) recordReport(report);
+    if (opts.writeManifest && !recordReport(report)) hasFailures = true;
   }
 
   if (opts.outPath) {

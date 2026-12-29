@@ -1,6 +1,8 @@
 package riffet.ui.stats
 
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.SkeletonBlock
+import androidx.compose.foundation.progressSemantics
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.page.cardColor
 import riffet.ui.page.plus
@@ -289,10 +291,10 @@ private fun bucketLabel(iso: String, granularity: StatsGranularity): String {
 
 @Composable
 internal fun StatsSkeleton(modifier: Modifier = Modifier) {
-    val designMetrics = LocalInterfaceStyle.current.metrics
-    Column(modifier.fillMaxSize().padding(designMetrics.rowPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        riffet.ui.design.SkeletonBlock(Modifier.fillMaxWidth().height(180.dp), StatsCardShape)
-        riffet.ui.design.SkeletonBlock(Modifier.fillMaxWidth().height(220.dp), StatsCardShape)
+    val metrics = LocalInterfaceStyle.current.metrics
+    Column(modifier.progressSemantics().padding(metrics.pageInset), verticalArrangement = Arrangement.spacedBy(metrics.controlInset)) {
+        SkeletonBlock(Modifier.fillMaxWidth().height(metrics.rowSubtitleHeight * 3))
+        SkeletonBlock(Modifier.fillMaxWidth().height(metrics.rowSubtitleHeight * 4))
     }
 }
 

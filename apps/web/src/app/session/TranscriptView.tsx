@@ -18,7 +18,7 @@ import { showsRunningCompaction, TaskLaunchContext, type TaskLaunch, type TaskLa
 import { TranscriptCatchUp } from './TurnProcess';
 import { CONTENT_COLUMN_PADDING, useLingering, WAIT_GRACE_MS } from './sessionLayout';
 import { SWITCH_HOLD_MS, useSwitchedIn } from './sessionFrame';
-import { scopeTopicTurns, TurnOutline, TurnRail, type RowIndex, type Turn } from './TurnRail';
+import { readingLine, scopeTopicTurns, TurnOutline, TurnRail, type RowIndex, type Turn, type TurnNavigation } from './TurnRail';
 import type { MessageFocus } from './focus-message';
 import { useOptionalStores } from '../state/stores';
 import { captureReadingAnchor, findRow, type ReadingAnchor } from './readingAnchor';
@@ -28,7 +28,7 @@ import { useEarlierHistory, type EarlierLoad } from './useEarlierHistory';
 import { markedTurns, SessionMarksContext } from './marks';
 import { MarkLayer } from './MarkLayer';
 import { useTranscriptResources } from './transcriptResources';
-import { buildLayout, indexAt, OVERSCAN_MIN, segmentsCover, VIRTUAL_MIN_ROWS, VIRTUAL_RELEASE_ROWS, windowSegments, type RowLayout, type Segment } from './virtualRows';
+import { buildLayout, indexAt, OVERSCAN_MIN, segmentsCover, windowSegments, type RowLayout, type Segment } from './virtualRows';
 import { RememberedScope, RememberedValues } from './rememberedState';
 import { laneTurnOf } from '@/sync/rows';
 import { FailureDetails } from './FailureDetails';
@@ -188,6 +188,9 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
   const listMarker = useRef<HTMLDivElement>(null);
   /** Where the rows start within the scroller's content: the header above them is not fixed. */
   const listTop = useRef(0);
+  // Render from the last visible viewport. Reconciliation supplies the real size after
+  // mount and every resize without forcing layout in the middle of a render.
+  const viewportHeight = useRef(800);
   const windowed = useRef(false);
   const renderedSegments = useRef<readonly Segment[]>([]);
   const [windowTick, setWindowTick] = useState(0);
@@ -287,12 +290,19 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
    */
   const ensureWindow = (sync: boolean) => {
     const scroller = scrollRef.current;
-    if (windowed.current && !scroll.following.current && rowObserver.syncMounted() && layoutCache.current) {
+    const viewport = scroller?.clientHeight;
+    if (!viewport) return;
+    const resized = viewport !== viewportHeight.current;
+    viewportHeight.current = viewport;
+    // Native scroll reuses the measured heights. Layout changes still need an immediate
+    // read in the commit, before ResizeObserver can report the new size.
+    if (!sync && windowed.current && !scroll.following.current && rowObserver.syncMounted() && layoutCache.current) {
       layoutCache.current.dirty = true;
     }
-    const layout = windowed.current && !scroll.following.current ? layoutFor() : undefined;
-    if (!scroller || !layout) return;
-    const viewport = scroller.clientHeight || 800;
+    // Even a pinned tail can be too short after its measured rows replace tall estimates.
+    if (!windowed.current || (scroll.following.current && !resized && !layoutCache.current?.dirty)) return;
+    const layout = layoutFor();
+    if (!layout) return;
     const margin = Math.max(OVERSCAN_MIN, viewport) / 2;
     const top = viewTop(layout, layout.rows.length, viewport);
     if (segmentsCover(renderedSegments.current, layout.offsets, layout.rows.length, top - margin, top + viewport + margin)) return;
@@ -567,25 +577,6 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     if (pending.heading !== undefined) navigateToChapter(pending.key, pending.heading);
     else navigateToRow(pending.key, pending.offset);
   }, [earlierTopicsCollapsed, timelineVersion, navigateToRow, navigateToChapter]);
-  useImperativeHandle(scrollHandleRef, () => ({
-    scrollByReader: scroll.scrollByReader,
-    followSent: () => scroll.followSent(latestTurn.current === undefined ? undefined : rowTop(latestTurn.current)),
-    revealRun: (runId) => {
-      const item = timeline.find((entry) => entry.kind === 'user' && entry.run?.id === runId);
-      if (item) navigateToRow(item.key, 24);
-    },
-  }), [scroll, rowTop, timeline, navigateToRow]);
-  const loadTurn = useCallback(async (key: string) => {
-    if (earlierTopicsCollapsed && latestTopicKey) {
-      setExpandedTopicKey(latestTopicKey);
-      if (timeline.some((item) => item.key === key)) return key;
-    }
-    if (!onLoadTurn) return false;
-    const request = scroll.beginRequest();
-    try { return await onLoadTurn(key, request.signal); }
-    finally { request.finish(); }
-  }, [onLoadTurn, scroll, earlierTopicsCollapsed, latestTopicKey, timeline]);
-
   const jumpToConfirmation = () => {
     const scroller = scrollRef.current;
     if (!scroller) return;
@@ -668,6 +659,46 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     return { rowsAll: rows, slotByKey: slots };
   }, [rowTurns]);
   latestTurn.current = rowTurns.at(-1)?.rows[0]?.key;
+  const reading = useRef<TurnNavigation>(null);
+  useImperativeHandle(scrollHandleRef, () => ({
+    currentTurn: () => {
+      // A pinned highlight can be ahead of the viewport. An answer can also start this
+      // page without its prompt. Only a mounted row and the visible topic's outline agree.
+      const scroller = scrollRef.current;
+      if (!scroller) return undefined;
+      const line = readingLine(scroller, hasMoreLater);
+      const visible = captureReadingAnchor(scroller).rows.findLast(entry => entry.top <= line);
+      const row = visible && rowsAll.find(item => item.key === visible.key);
+      if (!row) return undefined;
+      const items = row.type === 'item' ? [row.item] : row.type === 'process' ? row.items : row.notices;
+      const turn = items[0] && laneTurnOf(items[0]);
+      if (!turn || !items.every(item => laneTurnOf(item) === turn)) return undefined;
+      return turns.some(item => item.turn === turn) ? turn : undefined;
+    },
+    resumeTurn: (turn, unavailable) => {
+      // Previous topics can be hidden in the rail. The existing jump expands them before landing.
+      const target = rawTurns.find(item => item.turn === turn);
+      if (target && reading.current) reading.current.jump(target.key, unavailable);
+      else unavailable();
+    },
+    scrollByReader: scroll.scrollByReader,
+    followSent: () => scroll.followSent(latestTurn.current === undefined ? undefined : rowTop(latestTurn.current)),
+    revealRun: (runId) => {
+      const item = timeline.find((entry) => entry.kind === 'user' && entry.run?.id === runId);
+      if (item) navigateToRow(item.key, 24);
+    },
+  }), [scroll, rowTop, timeline, navigateToRow, rawTurns, rowsAll, turns, hasMoreLater]);
+  const loadTurn = useCallback(async (key: string) => {
+    if (earlierTopicsCollapsed && latestTopicKey) {
+      setExpandedTopicKey(latestTopicKey);
+      if (timeline.some((item) => item.key === key)) return key;
+    }
+    if (!onLoadTurn) return false;
+    const request = scroll.beginRequest();
+    try { return await onLoadTurn(key, request.signal); }
+    finally { request.finish(); }
+  }, [onLoadTurn, scroll, earlierTopicsCollapsed, latestTopicKey, timeline]);
+
   if (persistedHeights) {
     const knownReset = persistedResetVersions.get(persistedHeights);
     if (knownReset !== undefined && knownReset !== resetVersion) persistedHeights.clear();
@@ -694,17 +725,23 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     }
     headKey.current = head;
   }
-  windowed.current = loaded && (rowsAll.length >= VIRTUAL_MIN_ROWS || (windowed.current && rowsAll.length >= VIRTUAL_RELEASE_ROWS));
-  const virtual = windowed.current;
-  const layout = virtual ? layoutFor(rowsAll)! : undefined;
+  // A few turns of screenshots or long replies can span dozens of screens. Use the same
+  // measured/estimated extent as the window itself. Release one overscan band later so
+  // small corrections near the boundary don't keep switching modes.
+  const viewport = viewportHeight.current;
+  const overscan = Math.max(OVERSCAN_MIN, viewport);
+  const candidate = loaded && rowsAll.length ? layoutFor(rowsAll) : undefined;
+  if (!candidate || !heldSelection.current) {
+    windowed.current = !!candidate && candidate.offsets[rowsAll.length]! > viewport + (windowed.current ? overscan : 2 * overscan);
+  }
+  const layout = windowed.current ? candidate : undefined;
   let segments: readonly Segment[] = [];
   if (layout) {
-    const viewport = scrollRef.current?.clientHeight || 800;
     const top = viewTop(layout, rowsAll.length, viewport);
     // The last row always stays mounted: it is the one that streams. The rest of its turn is windowed
     // like any other, so one turn thousands of rows long costs no more than the reader can see.
     const tailStart = rowsAll.length - 1;
-    segments = windowSegments(layout.offsets, rowsAll.length, tailStart, top, viewport, Math.max(OVERSCAN_MIN, viewport));
+    segments = windowSegments(layout.offsets, rowsAll.length, tailStart, top, viewport, overscan);
   }
   renderedSegments.current = segments;
 
@@ -792,6 +829,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
       const current = windowed.current ? layoutFor() : undefined;
       if (!current?.turnRows.length) return undefined;
       const top = y - listTop.current;
+      if (top < current.offsets[current.turnRows[0]!]!) return undefined;
       let low = 0;
       let high = current.turnRows.length - 1;
       while (low < high) {
@@ -825,7 +863,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
   const fresh = seen.current?.fresh;
   const foldTiming = useViewPrefs((state) => state.processFoldTiming);
   const rowContext = useMemo<RowContext>(() => ({
-    sessionId, onOpenSession, fresh, root, completedProcessesOpen, virtual, foldTiming,
+    sessionId, onOpenSession, fresh, root, completedProcessesOpen, foldTiming,
     newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, onToggleEarlierTopics: toggleEarlierTopics,
     ...(callSender ? { callSender } : {}),
     ...(resolveCallSender ? { resolveCallSender } : {}),
@@ -846,7 +884,7 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
     failureNavigation,
     ...(onTurnAction ? { onTurnAction: stable.turnAction } : {}),
     ...(onExpandRow ? { onExpandRow: stable.expand } : {}),
-  }), [sessionId, onOpenSession, fresh, root, completedProcessesOpen, virtual, foldTiming, newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, toggleEarlierTopics, callSender, resolveCallSender, owner, rowObserver, stable, Boolean(onOpenPath), Boolean(onRevealPath), Boolean(onOpenTerminal), Boolean(onRetryNativeRun), Boolean(onCancelNativeRun), Boolean(onCheckNativeRun), Boolean(onContinueNativeRun), nativeRecoveries, Boolean(onRestoreNativeRun), retryableFailedRunId, retryFailedTurnBlockedReason, Boolean(onRetryFailedTurn), failureNavigation, Boolean(onTurnAction), Boolean(onExpandRow)]);
+  }), [sessionId, onOpenSession, fresh, root, completedProcessesOpen, foldTiming, newTopicDivider, latestTopicKey, canCollapseEarlier, earlierTopicsCollapsed, toggleEarlierTopics, callSender, resolveCallSender, owner, rowObserver, stable, Boolean(onOpenPath), Boolean(onRevealPath), Boolean(onOpenTerminal), Boolean(onRetryNativeRun), Boolean(onCancelNativeRun), Boolean(onCheckNativeRun), Boolean(onContinueNativeRun), nativeRecoveries, Boolean(onRestoreNativeRun), retryableFailedRunId, retryFailedTurnBlockedReason, Boolean(onRetryFailedTurn), failureNavigation, Boolean(onTurnAction), Boolean(onExpandRow)]);
 
   // The working line holds the turn's footer unless a later inline activity has taken its place.
   const heldFooter = heldFooterRow(rowsAll);
@@ -988,8 +1026,8 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
           <Spinner className="size-3.5" /><Trans>正在定位…</Trans>
         </div>
       )}
-      {!embedded && !outlineTarget && <TurnRail turns={turns} turnsVersion={turnsVersion} marked={markedKeys} scrollRef={scrollRef} columnRef={contentRef} onJump={onJump} onNavigate={navigateToRow} navigationVersion={scroll.intentVersion} rows={rowIndex} onLoadTurn={onLoadTurn || earlierTopicsCollapsed ? loadTurn : undefined} />}
-      {!embedded && outlineTarget && createPortal(<TurnOutline turns={turns} turnsVersion={turnsVersion} topicOnly={earlierTopicsCollapsed} scrollRef={scrollRef} columnRef={contentRef} onJump={onJump} onNavigate={navigateToRow} navigationVersion={scroll.intentVersion} rows={rowIndex} onLoadTurn={onLoadTurn || earlierTopicsCollapsed ? loadTurn : undefined} />, outlineTarget)}
+      {!embedded && !outlineTarget && <TurnRail turns={turns} reading={reading} hasMoreLater={hasMoreLater} turnsVersion={turnsVersion} marked={markedKeys} scrollRef={scrollRef} columnRef={contentRef} onJump={onJump} onNavigate={navigateToRow} navigationVersion={scroll.intentVersion} rows={rowIndex} onLoadTurn={onLoadTurn || earlierTopicsCollapsed ? loadTurn : undefined} />}
+      {!embedded && outlineTarget && createPortal(<TurnOutline turns={turns} reading={reading} hasMoreLater={hasMoreLater} turnsVersion={turnsVersion} topicOnly={earlierTopicsCollapsed} scrollRef={scrollRef} columnRef={contentRef} onJump={onJump} onNavigate={navigateToRow} navigationVersion={scroll.intentVersion} rows={rowIndex} onLoadTurn={onLoadTurn || earlierTopicsCollapsed ? loadTurn : undefined} />, outlineTarget)}
       {confirmationOffscreen && (
         <button
           type="button"

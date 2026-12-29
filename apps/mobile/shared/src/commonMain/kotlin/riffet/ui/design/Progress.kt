@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
@@ -31,7 +32,7 @@ import riffet.contracts.ANDROID_INDICATOR_STEP_MS
 
 /** Compact neutral indicator shared by pages, previews, and the transcript (riffet-style.md §4). */
 @Composable
-internal fun Spinner(size: Dp = 14.dp) {
+fun Spinner(size: Dp = 14.dp) {
     RiffetProgressIndicator(
         modifier = Modifier.size(size),
         color = LocalRiffetColors.current.fg3,
@@ -39,13 +40,34 @@ internal fun Spinner(size: Dp = 14.dp) {
     )
 }
 
-/** Indeterminate progress rendered by the resolved progress backend. */
+/** Full-page waits use the same 0.4 s threshold (mobile.md §5). Leaving the page cancels the delay. */
+@Composable
+internal fun rememberSlowLoading(active: Boolean): Boolean {
+    val slow = remember(active) { mutableStateOf(false) }
+    LaunchedEffect(active) {
+        if (active) {
+            delay(400L)
+            slow.value = true
+        }
+    }
+    return slow.value
+}
+
+/** A known fraction draws a static arc. Only indeterminate progress needs a frame clock. */
 @Composable
 internal fun RiffetProgressIndicator(
     modifier: Modifier = Modifier,
     color: Color = LocalRiffetColors.current.fg3,
     strokeWidth: Dp = progressStrokeWidth(),
+    progress: Float? = null,
 ) {
+    if (progress != null) {
+        CircularProgressIndicator(
+            progress = { progress }, modifier = modifier, color = color, strokeWidth = strokeWidth,
+            trackColor = color.copy(alpha = color.alpha * 0.25f), strokeCap = StrokeCap.Round,
+        )
+        return
+    }
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val visibility = rememberVisualWorkVisibility()

@@ -11,13 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,9 +23,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -35,22 +33,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.cos
-import riffet.contracts.ANDROID_INDICATOR_STEP_MS
 import riffet.ui.focus.SelectableText
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
-import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
-import riffet.ui.theme.rememberVisualWorkVisibility
-import riffet.ui.theme.visualWorkActive
-import riffet.ui.theme.visualWorkVisibility
 
 /*
  * The three shared states of mobile.md §5: a notice (one fact about the page, in place), an empty
- * state (nothing to show, and what to do about it) and a skeleton (the shape of what is loading).
+ * state (nothing to show, and what to do about it) and a loading placeholder.
  * Business code uses these; it does not draw its own banner, empty column or grey blocks.
  */
 
@@ -203,59 +194,40 @@ internal fun EmptyState(
     }
 }
 
-/**
- * The shape of something loading where it will appear (mobile.md §5): a block in the card's tone
- * that breathes slowly, still under reduced motion. Size it like what it stands for.
- */
+/** Static fills share their parent's reveal and progress semantics. */
 @Composable
-internal fun SkeletonBlock(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(LocalInterfaceStyle.current.metrics.selectionRadius)) {
-    val visibility = rememberVisualWorkVisibility()
-    val pulse = skeletonPulse(visibility.visible)
-    Box(
-        modifier
-            .visualWorkVisibility(visibility)
-            .graphicsLayer {
-                alpha = if (pulse == null) 1f else {
-                    val wave = (1f - cos(pulse.floatValue * 2f * PI.toFloat())) / 2f
-                    SkeletonAlphaMin + (1f - SkeletonAlphaMin) * wave
-                }
-            }
-            .clip(shape)
-            .background(LocalRiffetColors.current.fg.copy(alpha = 0.08f)),
-    )
+internal fun SkeletonBlock(modifier: Modifier, color: Color = LocalRiffetColors.current.fg.copy(alpha = 0.065f)) {
+    Spacer(modifier.background(color, RoundedCornerShape(LocalInterfaceStyle.current.groupRadius)))
 }
 
-/** [count] list rows loading on one group card: a title line and a shorter second line each. */
 @Composable
-internal fun SkeletonRows(count: Int = 3, modifier: Modifier = Modifier, subtitle: Boolean = true) {
-    val metrics = LocalInterfaceStyle.current.metrics
-    val type = LocalRiffetTypography.current
-    val density = LocalDensity.current
-    val line = with(density) { type.row.fontSize.toDp() }
-    val small = with(density) { type.bodySmall.fontSize.toDp() }
-    Group(modifier) {
-        repeat(count) { index ->
-            Column(
-                Modifier.fillMaxWidth().heightIn(min = if (subtitle) metrics.rowSubtitleHeight else metrics.rowHeight)
-                    .padding(horizontal = metrics.rowPadding, vertical = metrics.rowPadding / 2),
-                verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 2, Alignment.CenterVertically),
-            ) {
-                // Uneven widths, so the rows read as text rather than as bars.
-                SkeletonBlock(Modifier.fillMaxWidth(if (index % 2 == 0) 0.62f else 0.48f).height(line))
-                if (subtitle) SkeletonBlock(Modifier.fillMaxWidth(if (index % 2 == 0) 0.38f else 0.3f).height(small))
-            }
-        }
+internal fun TranscriptLoading(modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Spinner(LocalInterfaceStyle.current.metrics.iconSize)
     }
 }
 
-/** One stepped breathing turn for every block on screen; null (still) under reduced motion or off-screen. */
+/** Keep the panel's space with one progress indicator, independent of the expected row count. */
 @Composable
-private fun skeletonPulse(visible: Boolean): FloatState? {
-    val motion = LocalRiffetMotion.current
-    val animated = visualWorkActive(visible, decorative = true) && motion.LONG > 0
-    // motion-loop: loading indicator; visualWorkActive(decorative = true) stops it under reduced motion and off screen
-    return rememberSteppedTurn(animated, stepMillis = ANDROID_INDICATOR_STEP_MS.toLong(), periodMillis = SkeletonPulseMillis * 2L)
+internal fun ListPlaceholder(count: Int, modifier: Modifier = Modifier, subtitle: Boolean = true) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val row = if (subtitle) metrics.rowSubtitleHeight else metrics.rowHeight
+    Box(modifier.fillMaxWidth().height(row * count), contentAlignment = Alignment.Center) {
+        Spinner(metrics.smallIconSize)
+    }
 }
 
-private const val SkeletonPulseMillis = 900
-private const val SkeletonAlphaMin = 0.55f
+/** The same draw node stays attached from URL resolution through decode and display. */
+@Composable
+internal fun Modifier.imagePlaceholder(visible: Boolean, otherwise: Color = Color.Transparent): Modifier {
+    val colors = LocalRiffetColors.current
+    return drawWithCache {
+        val wash = if (visible) Brush.linearGradient(listOf(
+            colors.accent.copy(alpha = 0.12f), colors.fg.copy(alpha = 0.045f), colors.accent.copy(alpha = 0.055f),
+        )) else null
+        onDrawBehind {
+            if (wash != null) drawRect(wash)
+            else if (otherwise != Color.Transparent) drawRect(otherwise)
+        }
+    }
+}

@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ChangesDiff } from '../changes/client.js';
 import { assistantRunBrief } from '../prompts/index.js';
 import { Supervision } from './supervision.js';
 import { verdictOf } from './verification.js';
@@ -241,13 +242,25 @@ describe('work items', () => {
     expect((await call('PATCH', `/api/work-items/${id}`, { status: 'done' })).json().questions).toBeUndefined();
   });
 
+  it('accepts explicit checks of text submissions without file versions', async () => {
+    const { store, project, workItems } = await boot();
+    const item = workItems.create({ title: 'Review a proposal', projectId: project.id });
+    const session = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor' });
+    workItems.attachSession(session.id, item.id);
+    const submission = workItems.submit(session.id, { summary: 'Proposed a rollout.' }).submission!;
+    const check = store.createSession({ projectId: project.id, kind: 'native', backendId: 'cursor', origin: { kind: 'call', sessionId: session.id } });
+    workItems.beginVerification(item.id, { at: submission.at, submittedAt: submission.at, submissionId: submission.id,
+      backendId: 'cursor', state: 'running', sessionId: check.id });
+    expect(workItems.finishVerification(item.id, check.id, { state: 'done', verdict: 'pass' })?.verification?.verdict).toBe('pass');
+  });
+
   it('retains task snapshots and only serves them to the active verifier of the submission', async () => {
     const { store, project, projectDir } = await boot();
     const changes = {
       freeze: vi.fn(async () => ({ id: 'version-1', workspaceId: 'workspace', rootHash: 'root', complete: true })),
       retain: vi.fn(async () => {}),
       release: vi.fn(async () => {}),
-      diff: vi.fn(async () => ({ path: 'output.ts', before: null, after: 'answer\n' })),
+      diff: vi.fn(async (): Promise<ChangesDiff> => ({ path: 'output.ts', before: null, after: 'answer\n' })),
     };
     const workItems = new WorkItemService(store, undefined, undefined, changes);
     cleanups.unshift(async () => workItems.close());
@@ -272,6 +285,16 @@ describe('work items', () => {
     const other = makeCall();
     const grant = { at, submittedAt: submission.at, submissionId: submission.id, backendId: 'cursor', state: 'running', sessionId: reviewer.id } as const;
     const args = { versionId: 'version-1', path: 'output.ts' };
+    const pass = { state: 'done', verdict: 'pass', text: 'Verdict: pass' } as const;
+    const empty = makeCall();
+    expect(workItems.beginVerification(item.id, { ...grant, sessionId: empty.id })).toBe(true);
+    changes.diff.mockResolvedValueOnce({ files: [], total: 1 });
+    await workItems.readVerificationVersion(empty, 'changes_list', { versionId: args.versionId, offset: 100 });
+    const unchecked = workItems.finishVerification(item.id, empty.id, pass)!.verification!;
+    expect(unchecked.verdict).toBe('unclear');
+    expect(unchecked.text).not.toContain('Verdict: pass');
+    expect(unchecked.reviewedVersionIds ?? []).toEqual([]);
+
     expect(workItems.beginVerification(item.id, grant)).toBe(true);
     expect(workItems.canReadVerificationVersions(reviewer)).toBe(true);
     expect(workItems.canReadVerificationVersions(other)).toBe(false);
@@ -279,15 +302,21 @@ describe('work items', () => {
     await expect(workItems.readVerificationVersion(reviewer, 'changes_diff', { ...args, versionId: 'unknown' })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
     await expect(workItems.readVerificationVersion(reviewer, 'changes_diff', args)).resolves.toMatchObject({ after: 'answer\n' });
 
+    expect(workItems.finishVerification(item.id, reviewer.id, pass)?.verification?.verdict).toBe('pass');
+
     // A superseded or deleted source revokes reads, including one waiting on the native daemon.
+    const late = makeCall();
+    expect(workItems.beginVerification(item.id, { ...grant, sessionId: late.id })).toBe(true);
+    await workItems.readVerificationVersion(late, 'changes_diff', args);
     let resolve!: (value: { path: string; before: null; after: string }) => void;
     const waiting = new Promise<{ path: string; before: null; after: string }>(done => { resolve = done; });
     changes.diff.mockImplementationOnce(() => waiting);
-    const read = workItems.readVerificationVersion(reviewer, 'changes_diff', args);
+    const read = workItems.readVerificationVersion(late, 'changes_diff', args);
     store.deleteSessions(source.id, [source.id]);
     resolve({ path: 'output.ts', before: null, after: 'answer\n' });
     await expect(read).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
     expect(workItems.get(item.id).submission?.versions).toEqual([]);
+    expect(workItems.finishVerification(item.id, late.id, pass)?.verification?.verdict).toBe('unclear');
     await vi.waitFor(() => expect(changes.release).toHaveBeenCalledOnce());
   });
 
@@ -681,6 +710,10 @@ it('records recovered workflow deliveries once, only on the original task, witho
 
 it('parses English and legacy Chinese verdicts and computes supervision replyLanguage', () => {
   expect(verdictOf('Verdict: pass\nAll good.')).toBe('pass');
+  expect(verdictOf('The checks did not pass.')).toBe('unclear');
+  expect(verdictOf('Verdict: pass or fail?')).toBe('unclear');
+  expect(verdictOf('**Verdict:** pass')).toBe('pass');
+  expect(verdictOf('还不能确认是否通过')).toBe('unclear');
   expect(verdictOf('Verdict: fail\nTests failed.')).toBe('fail');
   expect(verdictOf('Verdict: fail (tests did not pass)')).toBe('fail');
   expect(verdictOf('Verdict: unclear\nMissing test logs.')).toBe('unclear');

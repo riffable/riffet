@@ -15,39 +15,46 @@ import { createNames, createReader } from './read.js';
 import { closeOrphanedSurface, deliverCard, openTurnSurface, replyTarget, resumeTurnSurface, type SurfaceDeps } from './surface.js';
 
 const REACTION_RECEIVED = 'Typing';
+const REACTION_QUEUED = 'OneSecond';
 const REACTION_DONE = 'DONE';
 /** Tried in order; the first the platform accepts is used. */
 const REACTION_FAILED = ['CrossMark', 'ERROR'];
 const REACTION_MEMORY = 500;
 
+type ReactionState = 'received' | 'queued' | 'done' | 'failed';
+
 /** The reactions this process put on user messages, so the next state can replace them. */
-function createReactions(api: FeishuApi) {
-  const placed = new Map<string, string>();
-  const remember = (messageId: string, reactionId: string): void => {
+export function createReactions(api: FeishuApi) {
+  const placed = new Map<string, { id: string; state: ReactionState }>();
+  // perf-rules: allow per-message in-flight reaction chains, removed in finally once settled
+  const chains = new Map<string, Promise<void>>();
+  const remember = (messageId: string, id: string, state: ReactionState): void => {
     placed.delete(messageId);
-    if (reactionId) placed.set(messageId, reactionId);
+    if (id) placed.set(messageId, { id, state });
     if (placed.size > REACTION_MEMORY) placed.delete(placed.keys().next().value!);
   };
 
-  async function clear(messageId: string): Promise<void> {
+  async function clear(messageId: string, fallbackTypes: readonly string[]): Promise<void> {
     const known = placed.get(messageId);
     if (known) {
       placed.delete(messageId);
-      await api.removeReaction(messageId, known);
+      await api.removeReaction(messageId, known.id);
       return;
     }
-    // After a restart the id is gone: look the app's own received marker up instead.
-    const data = await api.call('GET', `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`, { query: { reaction_type: REACTION_RECEIVED, page_size: '20' }, label: 'list-reactions' });
-    for (const item of Array.isArray(data.items) ? data.items as Array<Record<string, unknown>> : []) {
-      const operator = item.operator as { operator_type?: string } | undefined;
-      if (operator?.operator_type === 'app' && typeof item.reaction_id === 'string') await api.removeReaction(messageId, item.reaction_id);
+    // After a restart the id is gone: look the app's own pending markers up instead.
+    for (const type of fallbackTypes) {
+      const data = await api.call('GET', `/open-apis/im/v1/messages/${encodeURIComponent(messageId)}/reactions`, { query: { reaction_type: type, page_size: '20' }, label: 'list-reactions' });
+      for (const item of Array.isArray(data.items) ? data.items as Array<Record<string, unknown>> : []) {
+        const operator = item.operator as { operator_type?: string } | undefined;
+        if (operator?.operator_type === 'app' && typeof item.reaction_id === 'string') await api.removeReaction(messageId, item.reaction_id);
+      }
     }
   }
 
-  async function add(messageId: string, emoji: string[]): Promise<void> {
+  async function add(messageId: string, state: ReactionState, emoji: string[]): Promise<void> {
     for (const type of emoji) {
       try {
-        remember(messageId, await api.addReaction(messageId, type));
+        remember(messageId, await api.addReaction(messageId, type), state);
         return;
       } catch (error) {
         if (!(error instanceof FeishuApiError) || error.isRateLimit()) throw error;
@@ -55,10 +62,25 @@ function createReactions(api: FeishuApi) {
     }
   }
 
+  async function apply(messageId: string, state: ReactionState): Promise<void> {
+    const known = placed.get(messageId);
+    if (known?.state === state) return;
+    if (state === 'done' || state === 'failed') await clear(messageId, [REACTION_RECEIVED, REACTION_QUEUED]).catch(() => undefined);
+    else if (known) await clear(messageId, []).catch(() => undefined);
+    const emoji = state === 'queued' ? [REACTION_QUEUED, REACTION_RECEIVED]
+      : state === 'received' ? [REACTION_RECEIVED]
+      : state === 'done' ? [REACTION_DONE]
+      : REACTION_FAILED;
+    await add(messageId, state, emoji);
+  }
+
   return {
-    async set(messageId: string, state: 'received' | 'done' | 'failed'): Promise<void> {
-      if (state !== 'received') await clear(messageId).catch(() => undefined);
-      await add(messageId, state === 'received' ? [REACTION_RECEIVED] : state === 'done' ? [REACTION_DONE] : REACTION_FAILED);
+    set(messageId: string, state: ReactionState): Promise<void> {
+      const prev = chains.get(messageId) ?? Promise.resolve();
+      const next = prev.catch(() => undefined).then(() => apply(messageId, state));
+      const tracked = next.finally(() => { if (chains.get(messageId) === tracked) chains.delete(messageId); });
+      chains.set(messageId, tracked);
+      return next;
     },
   };
 }
@@ -133,7 +155,7 @@ async function connect(account: ChannelAccount, ctx: ChannelContext): Promise<Ch
 }
 
 export const feishuProvider: ImChannelProvider = {
-  capabilities: { edit: true, actions: 'forms', threads: true },
+  capabilities: { edit: true, actions: 'forms', threads: true, queuedAck: true },
   meta: {
     fields: [
       { key: 'appId', label: { 'zh-Hans': 'App ID', en: 'App ID' }, kind: 'text', required: true, immutable: true, mono: true },

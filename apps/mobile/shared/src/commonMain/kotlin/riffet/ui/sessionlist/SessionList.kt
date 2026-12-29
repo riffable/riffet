@@ -83,14 +83,12 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import riffet.ui.pickers.PickerAnchor
 import riffet.ui.pickers.pickerAnchor
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -1050,7 +1048,6 @@ private fun ProjectHeader(
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
-    val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     var menuOpen by remember { mutableStateOf(false) }
     val press = remember { floatArrayOf(Float.NaN, 0f, 0f) }
@@ -1079,10 +1076,7 @@ private fun ProjectHeader(
                     role = Role.Button,
                     onClick = onToggle,
                     onLongClickLabel = if (onPin != null) actionsLabel else null,
-                    onLongClick = if (onPin != null) ({
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menuOpen = true
-                    }) else null,
+                    onLongClick = if (onPin != null) ({ menuOpen = true }) else null,
                 )
                 // Plain: the name starts on the marks' edge and + ends on the times' edge.
                 .padding(start = if (plain) ListEdge else designMetrics.pageInset + designMetrics.controlInset / 3,
@@ -1242,7 +1236,6 @@ internal fun SessionRow(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     val page = LocalRiffetSurfaces.current.page
-    val haptics = LocalHapticFeedback.current
     var menuOpen by remember { mutableStateOf(false) }
     val archived = session.archivedAt != null
     Box(modifier = modifier.fillMaxWidth()) {
@@ -1293,10 +1286,7 @@ internal fun SessionRow(
                     role = Role.Tab,
                     onClick = onOpen,
                     onLongClickLabel = stringResource(Res.string.session_info_actions),
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        menuOpen = true
-                    },
+                    onLongClick = { menuOpen = true },
                 )
                 .heightIn(min = if (compact) metrics.rowHeight else if (plain) ObjectRowHeight else RowHeight)
                 .padding(horizontal = if (plain) ListEdge - metrics.controlInset * 2 / 3 else metrics.controlInset * 2 / 3,

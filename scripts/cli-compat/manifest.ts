@@ -100,6 +100,8 @@ const VALID_MODES = new Set<string>(['mock-llm', 'hybrid', 'live']);
 export interface ScenarioVerdict {
   status: ScenarioStatus;
   note?: string;
+  /** CLI used for this observation. Legacy records without it have unknown provenance. */
+  testedVersion?: string;
 }
 
 export interface BackendCompatRecord {
@@ -198,7 +200,19 @@ function emptyScenarios(): Record<ScenarioId, ScenarioVerdict> {
   return scenarios;
 }
 
-/** Update only executed scenarios. Historical evidence survives skipped scenarios and partial runs. */
+/** A new driver-wide range needs a full report. Cross-version resume also requires an older binary. */
+export function missingVersionEvidence(existing: BackendCompatRecord | undefined, scenarios: BackendRunSummary['scenarios']): ScenarioId[] {
+  return TCK_SCENARIO_IDS.filter(id => {
+    const status = scenarios[id]?.status;
+    if (status === 'pass') return false;
+    if (id === 'cross-version-resume' && status === 'not-exercised') return false;
+    if (status === 'not-applicable' && existing?.scenarios[id]?.status !== 'pass'
+      && !CORE_SCENARIO_IDS.some(core => core === id)) return false;
+    return true;
+  });
+}
+
+/** Partial results can refine the current version, never confer its permissions on a new version. */
 export function mergeBackendRun(
   manifest: CompatManifest,
   backendId: string,
@@ -208,10 +222,15 @@ export function mergeBackendRun(
   const mergedScenarios = { ...(existing?.scenarios ?? emptyScenarios()) };
   const executed = Object.entries(runSummary.scenarios).filter(([, v]) => v?.status === 'pass' || v?.status === 'fail');
   if (!executed.length) return manifest;
-  for (const [key, verdict] of executed) mergedScenarios[key as ScenarioId] = { ...verdict };
   const candidate = runSummary.testedThrough;
-  const advance = candidate && executed.every(([, verdict]) => verdict.status === 'pass')
-    && (!existing?.testedThrough || versionAtLeast(candidate, existing.testedThrough));
+  const passed = executed.every(([, verdict]) => verdict.status === 'pass');
+  if (candidate && passed && candidate !== existing?.testedThrough
+    && ((existing?.testedThrough && !versionAtLeast(candidate, existing.testedThrough))
+      || missingVersionEvidence(existing, runSummary.scenarios).length)) return manifest;
+  const advance = candidate && passed;
+  for (const [key, verdict] of executed) {
+    mergedScenarios[key as ScenarioId] = { ...verdict, ...(candidate ? { testedVersion: candidate } : {}) };
+  }
 
   const nextMinimum = runSummary.minimum !== undefined ? runSummary.minimum : existing?.minimum;
   const nextNotes = runSummary.notes !== undefined ? runSummary.notes : existing?.notes;

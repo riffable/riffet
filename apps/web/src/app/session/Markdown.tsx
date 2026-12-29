@@ -463,9 +463,9 @@ function MarkdownImage({ src, alt }: { src: string; alt: string }) {
 /** The default transform drops file URLs and bare file references such as index.ts:42. */
 function urlTransform(url: string, key: string): string {
   if (key === 'href' && visualizationReferenceFromHref(url)) return url;
-  // Codex prefixes absolute file links with sandbox:. Keep the encoded path for MarkdownLink,
-  // never forward a host (//...), app route or custom scheme to the browser.
-  if (key === 'href' && /^sandbox:\//i.test(url)) {
+  // Codex prefixes absolute file links and images with sandbox:. Keep the encoded path for
+  // MarkdownLink/MarkdownImage, never forward a host (//...), app route or custom scheme.
+  if ((key === 'href' || key === 'src') && /^sandbox:\//i.test(url)) {
     const path = url.slice('sandbox:'.length);
     return markdownLinkTarget(path).kind === 'file' ? path : '';
   }

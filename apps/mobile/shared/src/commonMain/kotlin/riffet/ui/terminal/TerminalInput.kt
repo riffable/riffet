@@ -3,6 +3,7 @@ package riffet.ui.terminal
 import riffet.ui.gesture.horizontalSwipeChild
 import riffet.ui.gesture.riffetHorizontalScroll
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.design.LocalUserEdit
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.composerBottomGap
 import riffet.ui.design.surfaces
@@ -248,9 +249,11 @@ internal fun controlOf(char: Char): Char? = when (char) {
 internal fun TerminalKeyboardField(controller: TerminalInputController, focusRequester: FocusRequester, modifier: Modifier = Modifier) {
     var value by remember { mutableStateOf(TextFieldValue("")) }
     var committed by remember { mutableStateOf("") }
+    val onEdit = LocalUserEdit.current
     BasicTextField(
         value = value,
         onValueChange = { next ->
+            if (next.text != value.text) onEdit()
             if (next.composition != null) {
                 value = next
                 return@BasicTextField

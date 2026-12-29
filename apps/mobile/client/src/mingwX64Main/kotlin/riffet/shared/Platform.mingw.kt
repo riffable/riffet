@@ -10,6 +10,9 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toKStringFromUtf16
 import kotlinx.cinterop.value
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import platform.windows.DWORDVar
 import platform.windows.GetComputerNameW
@@ -120,53 +123,36 @@ private class WinBiometricGate : BiometricGate {
  * Atomic JSON file-backed [AppPreferences] stored under `%LOCALAPPDATA%\Riffet\prefs.json`.
  * Mirrors `MacAppPreferences` by keeping runtime blobs isolated from Windows Registry.
  */
-private class WinFileAppPreferences : AppPreferences {
-    private val prefsPath get() = "${WindowsStorageRoot.resolve()}\\prefs.json"
-    private var loaded = false
-    private val values = LinkedHashMap<String, String>()
+private object WinFileAppPreferences : AppPreferences {
+    private const val THEME_KEY = "riffet.theme-mode"
+    private const val PREFIX = "riffet.pref."
+    private val prefsPath = "${WindowsStorageRoot.resolve()}\\prefs.json"
+    private val writer = Mutex()
 
-    private fun ensureLoaded() {
-        if (loaded) return
-        loaded = true
-        val raw = winReadUtf8(prefsPath) ?: return
-        runCatching {
-            val map = RiffetJson.instance.decodeFromString<Map<String, String>>(raw)
-            values.putAll(map)
+    // Installation id, grants and the device journal share one file. Publish only immutable snapshots.
+    @Volatile
+    private var values: Map<String, String> = winReadUtf8(prefsPath)?.let { raw ->
+        runCatching { RiffetJson.instance.decodeFromString<Map<String, String>>(raw) }.getOrNull()
+    }.orEmpty()
+
+    private fun update(key: String, value: String?) = runBlocking {
+        writer.withLock {
+            val next = if (value == null) values - key else values + (key to value)
+            // Revocation remains effective in this process even when the file cannot be replaced.
+            if (value == null) values = next
+            winWriteUtf8Atomic(prefsPath, RiffetJson.instance.encodeToString(next))
+            values = next
         }
     }
 
-    private fun persist() {
-        runCatching {
-            winWriteUtf8Atomic(prefsPath, RiffetJson.instance.encodeToString(values.toMap()))
-        }
-    }
+    override fun themeMode(): ThemeMode =
+        ThemeMode.entries.firstOrNull { it.name == values[THEME_KEY] } ?: ThemeMode.SYSTEM
 
-    override fun themeMode(): ThemeMode {
-        ensureLoaded()
-        return ThemeMode.entries.firstOrNull { it.name == values[THEME_KEY] } ?: ThemeMode.SYSTEM
-    }
+    override fun setThemeMode(mode: ThemeMode) = update(THEME_KEY, mode.name)
 
-    override fun setThemeMode(mode: ThemeMode) {
-        ensureLoaded()
-        values[THEME_KEY] = mode.name
-        persist()
-    }
+    override fun string(key: String): String? = values[PREFIX + key]
 
-    override fun string(key: String): String? {
-        ensureLoaded()
-        return values[PREFIX + key]
-    }
-
-    override fun setString(key: String, value: String?) {
-        ensureLoaded()
-        if (value == null) values.remove(PREFIX + key) else values[PREFIX + key] = value
-        persist()
-    }
-
-    private companion object {
-        const val THEME_KEY = "riffet.theme-mode"
-        const val PREFIX = "riffet.pref."
-    }
+    override fun setString(key: String, value: String?) = update(PREFIX + key, value)
 }
 
 private object WinServerDiscovery : ServerDiscovery {
@@ -179,6 +165,6 @@ actual fun createDeviceInfo(): DeviceInfo = WindowsHostInfo()
 
 actual fun createBiometricGate(): BiometricGate = WinBiometricGate()
 
-actual fun createAppPreferences(): AppPreferences = WinFileAppPreferences()
+actual fun createAppPreferences(): AppPreferences = WinFileAppPreferences
 
 actual fun createServerDiscovery(): ServerDiscovery = WinServerDiscovery

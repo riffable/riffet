@@ -182,6 +182,7 @@
     <string name="composer_mention_model_auto">自动</string>
     <string name="composer_mention_pick_model">选择模型与参数</string>
     <string name="composer_dictation">语音输入</string>
+    <string name="composer_dictation_close">关闭并保留文字</string>
     <string name="composer_dictation_cancel">取消</string>
     <string name="composer_dictation_discard">放弃</string>
     <string name="composer_dictation_done">完成</string>

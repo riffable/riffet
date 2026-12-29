@@ -12,12 +12,12 @@ co-change:
 
 ## 职责
 
-同步协议 v3 的服务端：一条 SSE 流发送 `hello`、增量或快照、之后的每次变化，并在有人读取时让会话的转写保持最新。规格见 `docs/SYNC-V3.md`。
+同步协议 v3 的服务端：一条流发送 `hello`、增量或快照、之后的每次变化，并在有人读取时让会话的转写保持最新。规格见 `docs/SYNC-V3.md`。
 
 ## 入口
 
 - `service.ts#SyncService`：打开一条流，订阅并生成 `hello`、`delta`、`snapshot`。
-- `connection.ts#SyncConnection`：SSE 写出、两条队列、背压与断开。
+- `connection.ts#SyncConnection`：SSE 与 WebSocket 写出、两条队列、背压与断开。
 - `ingest.ts#TranscriptIngest`：被持有的会话的转写拉取、退避与释放。
 - `sent-input.ts#journalSentInputs`：经 Riffet 发出的消息在写入栅栏处记进日志（`meta.input`），Run 记下位置 `inputEntry`（docs/TURN-LIFECYCLE.md T1）。
 
@@ -34,8 +34,11 @@ co-change:
 
 ## 外部行为
 
+- 会话已停止跟随时，迟到的释放不再启动延时清理。
+
 - 前台回合的 `control.activeTurn.progress` 只随主车道发布。最终答复写完满 10 秒才显示等待，重试立即显示。即使没有新事件，到点也重读当前快照；回合、交互或连接已变化时撤下提示。订阅结束时释放定时器。
 
+- Web 在服务声明 `sync-v3-ws` 时用 WebSocket 接收转写，旧服务和原生客户端仍可用 SSE。两种连接共用续传和关闭条件。
 - 客户端是 Web、Mac、iOS、Android，请求带 `generation` 与 `after`，generation 相同且缺口在预算内才发增量，否则发快照（`service.ts#SyncRequest`）。
 - `service.ts#SyncService` 在 `hello.toolSummaries` 与 `reset` 后的 `toolSummaries` 控制帧下发整条车道带子 Agent、后台作业或关联活动的工具摘要，供客户端在发起工具行离开快照窗口时仍保持完整恢复与活动去重。
 - 契约在 `packages/contracts/src/sync.ts`；Kotlin 解码器的共享数据由 `pnpm gen:timeline-fixtures` 生成。

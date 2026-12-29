@@ -376,6 +376,7 @@ internal fun AssistantRow(
     /** The answer ends a stopped turn: 已停止 leads its time. */
     stopped: Boolean = false,
     streaming: Boolean = !settled,
+    page: ProsePage? = null,
 ) {
     val motion = LocalRiffetMotion.current
     val colors = TimelineTheme.colors
@@ -392,7 +393,9 @@ internal fun AssistantRow(
             // Markdown, but parsed only up to the last finished paragraph while the turn is live:
             // see PlainText.kt for why a whole-document re-parse per stream chunk is not affordable.
             streaming = streaming,
+            page = page,
         )
+        if (page != null && !page.last) return@Column
         // Opens in place when the turn ends: the row appearing in one frame would push a followed
         // list's newest line out of view.
         AnimatedVisibility(visible = settled, enter = motion.expandIn(), exit = ExitTransition.None) {
@@ -403,6 +406,7 @@ internal fun AssistantRow(
             ) {
                 MessageMenuButton(
                     text = item.text,
+                    selectText = page != null,
                     marked = marked,
                     onToggleMark = markActions?.takeIf { markable(item) }?.let { { it.toggle(item, item.text) } },
                 )

@@ -41,6 +41,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/hooks', prefix: true, policy: 'deny' },
   { path: '/api/ocr/image', methods: ['POST'], policy: 'deny' },
 
+  { path: '/api/push/linked', methods: ['GET', 'POST'], policy: 'serve-local' },
+
   // Merged lists: only this server's part.
   { path: '/api/bootstrap', methods: READ, policy: 'serve-local' },
   { path: '/api/lists/stream', methods: READ, policy: 'serve-local' },

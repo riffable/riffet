@@ -16,6 +16,7 @@ const CONFIRMATION_TIMEOUT_MS = 10 * 60_000;
 /** How long a card waits for the rows of its own tool call, and how often the transcript is read meanwhile. */
 const CARD_TAIL_GRACE_MS = 1_500;
 const CARD_TAIL_POLL_MS = 40;
+const RECENT_TOOL_USE_LIMIT = 256;
 
 interface ClaudeQuestion {
   question: string;
@@ -90,6 +91,7 @@ export interface ClaudeInteractionsDeps {
   permissionTerminal(): Promise<string | undefined>;
   /** The screen group's note that an AskUserQuestion call still awaits its PermissionRequest hook. */
   clearQuestionHookDue(toolUseId: string): void;
+  screenQuestionSettled(toolUseId: string): void;
   /** Answering a dialog the CLI drew itself belongs to the screen group. */
   respondScreenDialog(response: NativeInteractionResponse, fingerprint: string): Promise<NativeInteractionResult>;
 }
@@ -98,6 +100,8 @@ export interface ClaudeInteractionsDeps {
 export class ClaudeInteractions {
   private readonly pending = new Map<string, PendingInteraction>();
   private readonly permissionToolUses = new Map<string, string>();
+  /** A PostToolUse receipt can arrive before its tool result in the transcript. */
+  private readonly hookSettledQuestions = new Set<string>();
   /** Hook announcements may arrive before the matching tool row. */
   private readonly announcedToolUses = new Map<string, {
     toolUseId: string;
@@ -122,6 +126,10 @@ export class ClaudeInteractions {
   /** The open requests whose answer was handed to Claude Code and not yet confirmed. */
   delivered(): PendingInteraction[] { return [...this.pending.values()].filter(item => item.candidate); }
 
+  isQuestionSettled(toolUseId: string): boolean { return this.hookSettledQuestions.has(toolUseId); }
+
+  clearSettledQuestions(): void { this.hookSettledQuestions.clear(); }
+
   /** A PreToolUse hook announced a call: it is found again by what it asks, ahead of the transcript row that holds it. */
   announceToolUse(toolName: string, toolInput: Record<string, unknown>, toolUseId: string, payload: Record<string, unknown>): void {
     const fingerprint = this.toolFingerprint(toolName, toolInput);
@@ -129,7 +137,7 @@ export class ClaudeInteractions {
       const question = { fingerprint, promptId: this.questionPromptId(payload), agentId: payload.agent_id };
       this.announcedToolUses.set(`question:${toolUseId}`, { toolUseId, question });
     } else this.announcedToolUses.set(toolUseId, { toolUseId, permission: { fingerprint, promptId: this.questionPromptId(payload), agentId: payload.agent_id } });
-    while (this.announcedToolUses.size > 256) this.announcedToolUses.delete(this.announcedToolUses.keys().next().value!);
+    while (this.announcedToolUses.size > RECENT_TOOL_USE_LIMIT) this.announcedToolUses.delete(this.announcedToolUses.keys().next().value!);
   }
 
   /** The screen has no tool_use_id. Require one open call with this exact preview, even during parallel tool use. */
@@ -508,6 +516,8 @@ export class ClaudeInteractions {
   onToolResult(toolUseId: string, failed: boolean): void {
     this.announcedToolUses.delete(`question:${toolUseId}`);
     this.announcedToolUses.delete(toolUseId);
+    this.hookSettledQuestions.delete(toolUseId);
+    this.deps.screenQuestionSettled(toolUseId);
     // A dialog the CLI drew itself ends when the CLI got its answer, wherever that was typed: the
     // transcript says so before the next screen poll would.
     if (isClaudeScreenInteraction(this.deps.status().interaction)) void this.deps.refreshScreenState().catch(() => undefined);
@@ -628,6 +638,11 @@ export class ClaudeInteractions {
     if (!pending.candidate || pending.providerResult) return;
     const result: NativeInteractionResult = { status, message };
     pending.providerResult = result;
+    if (status === 'completed' && pending.kind === 'question' && pending.mainThread !== false && pending.toolUseId && !pending.terminalSettled) {
+      this.hookSettledQuestions.add(pending.toolUseId);
+      if (this.hookSettledQuestions.size > RECENT_TOOL_USE_LIMIT) this.hookSettledQuestions.delete(this.hookSettledQuestions.keys().next().value!);
+      this.deps.screenQuestionSettled(pending.toolUseId);
+    }
     const saved = this.deps.host.getInteractionReceipt(this.deps.session().id, pending.candidate.webRequestId);
     if (saved) this.deps.host.saveInteractionReceipt(this.deps.session().id, pending.candidate.webRequestId, { ...saved, result });
     for (const resolve of pending.confirmationWaiters) resolve(result);

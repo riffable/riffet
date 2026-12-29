@@ -26,6 +26,7 @@ verify:
 
 ## 外部行为
 
+- 插件页最大深度取 PLUGIN_PAGE_BUDGET.subpageDepth。webMainViews 只供跳转，执行入口取协商后的 declared.views。
 - 线上协议兼容性快照与 Kotlin/Swift 契约测试夹具由此处单一源生成（`scripts/gen-contracts.ts`、`scripts/gen-timeline-fixtures.ts`）。
 
 ## 排障

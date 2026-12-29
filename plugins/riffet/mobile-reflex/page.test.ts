@@ -60,6 +60,27 @@ describe('reflex plugin page', () => {
     const page = reflexPage(hostWith(invokeStub, []));
     const model = await page.read({ locale: 'en' });
     expect(JSON.stringify(model.sections)).toContain('No online Android device');
+    expect(model.sections).toHaveLength(1);
+  });
+
+  it('targets each bound device and keeps independent rule and counter readings after partial failures', async () => {
+    const devices = ['d1', 'd2'].map(id => ({ id, name: id, platform: 'android', online: true, allowControl: true }));
+    const invoke = vi.fn<InvokeFn>(async req => {
+      if (req.deviceId === 'd1' && req.op === 'rules.list') return invokeStub(req);
+      if (req.deviceId === 'd2' && req.op === 'stats') return { ...await invokeStub(req), deviceId: 'd2' };
+      return { ok: false, deviceId: req.deviceId ?? '', code: 'DEVICE_ERROR' };
+    });
+    const page = reflexPage(hostWith(invoke, devices));
+    const { sections } = await page.read({ locale: 'en' });
+    expect(invoke.mock.calls.map(([req]) => [req.deviceId, req.op]).sort()).toEqual([
+      ['d1', 'rules.list'], ['d1', 'stats'], ['d2', 'rules.list'], ['d2', 'stats'],
+    ]);
+    expect(sections[1]).toMatchObject({ footer: expect.any(String) });
+    expect(sections[1]!.items[0]).toMatchObject({ value: '3' });
+    expect(sections[2]).toMatchObject({ footer: expect.any(String) });
+    expect(sections[2]!.items[0]).toMatchObject({ value: '12' });
+    const stats = await page.read({ locale: 'en', path: 'stats' });
+    expect(stats.sections.find(section => section.id === 'device-stats:d1')?.items[0]).not.toHaveProperty('value');
   });
 
   it('shows the device error code when probing fails', async () => {
@@ -68,6 +89,7 @@ describe('reflex plugin page', () => {
     const model = await page.read({ locale: 'zh' });
     const row = model.sections[0]!.items.find(item => item.kind === 'row' && item.id === 'device:d1');
     expect(row).toMatchObject({ tone: 'danger', detail: 'DEVICE_NOT_ALLOWED' });
+    expect(model.sections.flatMap(section => section.items).some(item => 'value' in item && item.value === '0')).toBe(false);
   });
 
   it('renders the stats subpage with per-rule counters', async () => {

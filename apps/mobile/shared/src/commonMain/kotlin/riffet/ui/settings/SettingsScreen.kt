@@ -82,10 +82,8 @@ import riffet.ui.theme.collectAsStateWhileShown
 import riffet.ui.design.Spinner
 import riffet.ui.terminal.TerminalBenchScreen
 import riffet.ui.settings.appearance.AppearancePage
-import riffet.ui.plugins.mainPage
-import riffet.ui.plugins.mainWebView
-import riffet.ui.mail.MailScreen
-import riffet.ui.mail.hasMailProviders
+import riffet.ui.plugins.PluginsPage
+import riffet.ui.plugins.PluginsRoute
 import riffet.ui.settings.diagnostics.DiagnosticsPage
 
 private sealed interface SettingsPageRoute {
@@ -101,17 +99,7 @@ private sealed interface SettingsPageRoute {
     data object EditorCommand : SettingsPageRoute
     /** One Agent's page under 「Agent」 or 「模型提供商」: the directory lists the Agents, each opens here. */
     data class Backend(val backend: NativeBackendId, val agentSettings: Boolean) : SettingsPageRoute
-    /**
-     * A plugin's page (plugin-clients.md §5.2): [path] the subpage, [depth] how far below where it started; [main]
-     * draws it as the plugin's full page (its `main` view), which starts at the view's `root`.
-     */
-    data class Plugin(val pluginId: String, val path: String? = null, val depth: Int = 0, val main: Boolean = false) : SettingsPageRoute
-    /** A plugin's isolated L3 responsive `main` web view hosted inside native page chrome. */
-    data class PluginWeb(val pluginId: String, val viewId: String) : SettingsPageRoute
-    /** A mail provider plugin's native mailbox screen (`/api/mail`). */
-    data class Mail(val pluginId: String) : SettingsPageRoute
-    /** One text or list value of a plugin page, edited on its own page. */
-    data class PluginValue(val pluginId: String, val path: String?, val key: String, val main: Boolean = false) : SettingsPageRoute
+    data class Plugin(val entry: PluginsRoute) : SettingsPageRoute
     /** An optional client-side network channel (registered via `:features:netcap-api`). */
     data class NetworkChannel(val channelId: String) : SettingsPageRoute
 }
@@ -194,32 +182,6 @@ internal fun SettingsScreen(
             if (tablet) push(SettingsPageRoute.Section(SettingsSection.BACKENDS))
         }
     }
-    val pluginServer = riffet.ui.agents.rememberPluginServer()
-    val pluginControllers = remember(pluginServer, scope) { riffet.ui.plugins.PluginPageControllers(pluginServer, scope) }
-    val pluginDirectory by remember(pluginServer) { pluginServer?.plugins?.state ?: kotlinx.coroutines.flow.MutableStateFlow(riffet.ui.plugins.PluginDirectoryState()) }.collectAsStateWhileShown()
-    // A plugin page's state lives while one of its pages is on the stack.
-    val pluginKeys = pages.entries.mapNotNull { entry ->
-        when (val route = entry.route) {
-            is SettingsPageRoute.Plugin -> riffet.ui.plugins.PluginPageControllers.key(route.pluginId, route.path, route.main)
-            is SettingsPageRoute.PluginValue -> riffet.ui.plugins.PluginPageControllers.key(route.pluginId, route.path, route.main)
-            else -> null
-        }
-    }.toSet()
-    LaunchedEffect(pluginControllers, pluginKeys) { pluginControllers.retain(pluginKeys) }
-    val openPlugin: (riffet.shared.PluginDescriptor) -> Unit = { plugin ->
-        when {
-            plugin.enabled && plugin.hasMailProviders -> pages.push(SettingsPageRoute.Mail(plugin.id))
-            else -> {
-                val webView = plugin.mainWebView.takeIf { plugin.enabled }
-                if (webView != null) {
-                    pages.push(SettingsPageRoute.PluginWeb(plugin.id, webView.id))
-                } else {
-                    val main = plugin.mainPage.takeIf { plugin.enabled }
-                    pages.push(SettingsPageRoute.Plugin(plugin.id, path = main?.renderer?.root, main = main != null))
-                }
-            }
-        }
-    }
     LaunchedEffect(ownerRequested) {
         if (!ownerRequested) return@LaunchedEffect
         if (pages.current != SettingsPageRoute.Owner) {
@@ -269,10 +231,11 @@ internal fun SettingsScreen(
             }
             // A section with pages of its own beneath it owns its whole page, top bar included.
             is SettingsPageRoute.Section -> if (route.section == SettingsSection.EXTENSIONS) ExtensionsPage(api, projectId, route.section.label, back)
-            else if (route.section == SettingsSection.PLUGINS) riffet.ui.plugins.PluginListPage(back, openPlugin)
-            else if (route.section == SettingsSection.PROVIDERS || route.section == SettingsSection.BACKENDS) {
+            else if (route.section == SettingsSection.PLUGINS) riffet.ui.plugins.PluginListPage(back, settings = true) {
+                pages.push(SettingsPageRoute.Plugin(it))
+            } else if (route.section == SettingsSection.PROVIDERS || route.section == SettingsSection.BACKENDS) {
                 val agentSettings = route.section == SettingsSection.BACKENDS
-                BackendSettingsPage(controller, back, agentSettings, onOpenPlugin = { id -> pluginDirectory.plugins.firstOrNull { it.id == id }?.let(openPlugin) }) {
+                BackendSettingsPage(controller, back, agentSettings, onOpenPlugin = { id -> pages.push(SettingsPageRoute.Plugin(PluginsRoute.Plugin(id))) }) {
                     pages.push(SettingsPageRoute.Backend(it, agentSettings))
                 }
             } else if (route.section == SettingsSection.APPEARANCE) AppearancePage(
@@ -353,55 +316,8 @@ internal fun SettingsScreen(
             SettingsPageRoute.WirelessDebugging -> SettingsPage(stringResource(Res.string.settings_device_wireless_setup), back) { WirelessDebuggingSection() }
             SettingsPageRoute.TerminalBench -> TerminalBenchScreen(onBack = back)
             SettingsPageRoute.EditorCommand -> EditorCommandPage(controller, back)
-            is SettingsPageRoute.Mail -> {
-                val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
-                MailScreen(
-                    api = api,
-                    plugin = plugin,
-                    pluginId = route.pluginId,
-                    onBack = back,
-                    onOpenSettings = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
-                )
-            }
-            is SettingsPageRoute.Plugin -> {
-                val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
-                riffet.ui.plugins.PluginPageScreen(
-                    controllers = pluginControllers, plugin = plugin, pluginId = route.pluginId,
-                    path = route.path, depth = route.depth, main = route.main, onBack = back,
-                    links = riffet.ui.plugins.PluginPageLinks(
-                        openSubpage = { path, depth -> pages.push(SettingsPageRoute.Plugin(route.pluginId, path, depth, route.main)) },
-                        openDetail = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
-                        openMain = {
-                            val webView = plugin?.mainWebView
-                            if (webView != null) pages.push(SettingsPageRoute.PluginWeb(route.pluginId, webView.id))
-                            else plugin?.mainPage?.let { pages.push(SettingsPageRoute.Plugin(route.pluginId, it.renderer?.root, main = true)) }
-                        },
-                        openMail = if (plugin?.enabled == true && plugin.hasMailProviders) ({ pages.push(SettingsPageRoute.Mail(route.pluginId)) }) else null,
-                        supportsWebMain = true,
-                        mainRoot = plugin?.mainPage?.renderer?.root.takeIf { !route.main },
-                        editValue = { path, key -> pages.push(SettingsPageRoute.PluginValue(route.pluginId, path, key, route.main)) },
-                        openSession = onOpenSession,
-                        sessionTitle = sessionTitle,
-                        openAgents = { pages.push(SettingsPageRoute.Section(SettingsSection.BACKENDS)) },
-                        api = api,
-                    ),
-                )
-            }
-            is SettingsPageRoute.PluginWeb -> {
-                val plugin = pluginDirectory.plugins.firstOrNull { it.id == route.pluginId }
-                riffet.ui.plugins.PluginWebScreen(
-                    api = api,
-                    server = pluginServer,
-                    plugin = plugin,
-                    pluginId = route.pluginId,
-                    viewId = route.viewId,
-                    onBack = back,
-                    onOpenDetail = { pages.push(SettingsPageRoute.Plugin(route.pluginId)) },
-                )
-            }
-            is SettingsPageRoute.PluginValue -> riffet.ui.plugins.PluginValueEditPage(
-                pluginControllers, route.pluginId, route.path, route.key, main = route.main, onBack = back,
-                onDone = { pages.pop() },
+            is SettingsPageRoute.Plugin -> PluginsPage(
+                api = api, owner = owner, initial = route.entry, onBack = back, onOpenSession = onOpenSession, sessionTitle = sessionTitle,
             )
             is SettingsPageRoute.Backend -> BackendProfilesPage(
                 controller, route.backend, back, agentSettings = route.agentSettings,
@@ -411,9 +327,7 @@ internal fun SettingsScreen(
             is SettingsPageRoute.NetworkChannel -> {
                 val channel = riffet.netcap.NetworkChannels.find(route.channelId)
                 if (channel != null) {
-                    SettingsPage(channel.title, back) {
-                        channel.Content(onBack = back)
-                    }
+                    NetworkChannelPage(channel, back)
                 } else {
                     LaunchedEffect(route.channelId) { back() }
                 }

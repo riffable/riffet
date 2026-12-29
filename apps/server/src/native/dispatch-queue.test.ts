@@ -479,7 +479,9 @@ describe('NativeDispatcher queue ordering, steering and workspace reservations',
     let probeCount = 0;
     let queueDrained = false;
     let screenReadFails = true;
+    let hold: 'attention' | null = null;
     const native = Object.assign(new FakeNative(store), {
+      dispatchHold: () => hold,
       canReleaseAfterLaterTurn: async () => {
         probeCount += 1;
         if (!queueDrained) return false;
@@ -508,8 +510,15 @@ describe('NativeDispatcher queue ordering, steering and workspace reservations',
       await vi.advanceTimersByTimeAsync(0);
       expect(probeCount).toBe(attempts + 1);
 
+      // The same idle phase spans an unreadable pane and recovery. The driver publishes
+      // its changed admission decision without setting recheckDelivery.
+      hold = 'attention';
+      native.emit(session.id, { type: 'status', status: { phase: 'idle' } });
+      await vi.advanceTimersByTimeAsync(delay * (attempts + 1));
+      expect(probeCount).toBe(attempts + 1);
       queueDrained = true;
-      native.emit(session.id, { type: 'status', status: { phase: 'idle' }, recheckDelivery: true });
+      hold = null;
+      native.emit(session.id, { type: 'status', status: { phase: 'idle' } });
       await vi.advanceTimersByTimeAsync(0);
       expect(probeCount).toBe(attempts + 2);
       expect(store.getRun(old.id).native?.queueReleasedAt).toBeUndefined();

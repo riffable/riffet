@@ -10,13 +10,15 @@ import RiffetKit
 // text and lays it out with TextKit 1 (`TextLayout`, shared with the Mac), and the list knows a row's
 // height before the row is on screen. The cell only places what was laid out (`TranscriptProseView`).
 // Code blocks are laid out there too and drawn natively (`TranscriptCodeBlockView`). Blocks that are not
-// prose — tables, formulas, images, code with a preview — keep their SwiftUI views, each hosted on its own
+// prose — short tables, formulas, images, code with a preview — keep their SwiftUI views, each hosted on its own
 // and only near the screen, at the height it last had.
 
 /// What a prose row draws with, captured on the main thread for the layout queue.
 struct TranscriptProseStyle: @unchecked Sendable {
     /// Dynamic Type's body size (16 at the default size).
     let bodySize: Double
+    /// Same Dynamic Type scale as ConversationMarkdownTable and ConversationInlineText.
+    let tableSize: Double
     let text: UIColor
     let muted: UIColor
     let link: UIColor
@@ -49,6 +51,7 @@ struct TranscriptProseStyle: @unchecked Sendable {
     @MainActor
     init(palette: Palette, codeTheme: RiffetCodeThemeValues, traits: UITraitCollection, origin: URL, viewportHeight: CGFloat) {
         bodySize = UIFontMetrics(forTextStyle: .body).scaledValue(for: RiffetTranscript.proseSize, compatibleWith: traits)
+        tableSize = UIFontMetrics(forTextStyle: .body).scaledValue(for: 16, compatibleWith: traits)
         text = palette.uiColor(\.fg); muted = palette.uiColor(\.fg2)
         link = palette.uiColor(\.accent); linkLine = palette.uiColor(\.lineStrong)
         // Inline code: the code face one ink step under the prose, no fill (heti; Web 2026-11-14).
@@ -226,6 +229,7 @@ final class TranscriptProseLayout: @unchecked Sendable {
             case rule
             case block(TranscriptProseBlock)
             case code(TranscriptProseCode)
+            case table(TranscriptProseTable)
             case footer(TranscriptProseFooter)
         }
         var frame: CGRect
@@ -234,6 +238,9 @@ final class TranscriptProseLayout: @unchecked Sendable {
     let width: CGFloat
     let styleKey: String
     private(set) var pieces: [Piece]
+    let tableCellCount: Int
+    let hosted: [String: Int]
+    private let pieceIndex: TranscriptPieceIndex
     private(set) var height: CGFloat
     /// Inline formulas drawn as TeX until rendered; the row is laid out again once they are.
     let pendingFormulas: [ConversationInlineMathRequest]
@@ -245,12 +252,28 @@ final class TranscriptProseLayout: @unchecked Sendable {
          pendingHighlights: [TranscriptProseHighlightRequest], copyText: String) {
         self.width = width; self.styleKey = styleKey; self.pieces = pieces; self.height = height
         self.pendingFormulas = pendingFormulas; self.pendingHighlights = pendingHighlights; self.copyText = copyText
+        var hosts: [String: Int] = [:]
+        var count = 0
+        for (index, piece) in pieces.enumerated() {
+            switch piece.kind {
+            case let .block(block): hosts[block.key] = index
+            case let .table(table): count += table.cellCount
+            default: break
+            }
+        }
+        tableCellCount = count
+        hosted = hosts
+        pieceIndex = TranscriptPieceIndex(pieces)
+    }
+
+    func visit(in window: CGRect, _ visit: (Int, Piece) -> Void) {
+        pieceIndex.visit(in: window, pieces: pieces, visit)
     }
 
     /// The same row with a hosted block at a new height: what is below moves, what encloses it (a quote's
     /// bar, the tool run's hairline) grows. Text is not laid out again.
     func resizing(block key: String, to height: CGFloat) -> TranscriptProseLayout? {
-        guard let index = pieces.firstIndex(where: { if case let .block(block) = $0.kind { block.key == key } else { false } }) else { return nil }
+        guard let index = hosted[key] else { return nil }
         let old = pieces[index].frame
         let delta = height - old.height
         guard abs(delta) > 0.5 else { return nil }
@@ -263,6 +286,40 @@ final class TranscriptProseLayout: @unchecked Sendable {
         }
         return TranscriptProseLayout(width: width, styleKey: styleKey, pieces: moved, height: self.height + delta, pendingFormulas: pendingFormulas,
                                      pendingHighlights: pendingHighlights, copyText: copyText)
+    }
+}
+
+/// A list marker can start below its paragraph, and a quote bar can span hundreds of pieces.
+/// Index groups of adjacent pieces by their enclosing y range instead of assuming sorted frames.
+private struct TranscriptPieceIndex {
+    private let ranges: [CGRect]
+    private let firstLeaf: Int
+
+    init(_ pieces: [TranscriptProseLayout.Piece]) {
+        var leaves = 1
+        while leaves < pieces.count { leaves *= 2 }
+        firstLeaf = leaves
+        var boxes = Array(repeating: CGRect.null, count: leaves * 2)
+        for (index, piece) in pieces.enumerated() { boxes[leaves + index] = piece.frame }
+        for node in stride(from: leaves - 1, through: 1, by: -1) {
+            boxes[node] = boxes[node * 2].union(boxes[node * 2 + 1])
+        }
+        ranges = boxes
+    }
+
+    func visit(in window: CGRect, pieces: [TranscriptProseLayout.Piece], _ body: (Int, TranscriptProseLayout.Piece) -> Void) {
+        func descend(_ node: Int) {
+            let box = ranges[node]
+            guard !box.isNull, box.maxY >= window.minY, box.minY <= window.maxY else { return }
+            if node >= firstLeaf {
+                let index = node - firstLeaf
+                if box.intersects(window) || (box.height == 0 && window.contains(box.origin)) { body(index, pieces[index]) }
+            } else {
+                descend(node * 2)
+                descend(node * 2 + 1)
+            }
+        }
+        descend(1)
     }
 }
 
@@ -483,7 +540,17 @@ enum TranscriptProse {
                 }
                 return y
             case let .table(header, rows, alignments):
-                let estimate = CGFloat(rows.count + 1) * (style.bodySize * ConversationProse.tableLeading + 16) + 2
+                let size = style.tableSize
+                let estimate = CGFloat(rows.count + 1) * ((size * ConversationProse.tableLeading).rounded() + 2 * TranscriptProseTable.inset)
+                if estimate > style.viewportHeight, !rows.isEmpty {
+                    let table = TranscriptProseTable(key: stateID + "." + path, header: header, rows: rows, alignments: alignments, size: size) {
+                        value, header, alignment, cellWidth in
+                        laidOutText(value, only: nil, size: size, bold: header, leading: ConversationProse.tableLeading,
+                                    muted: false, heading: false, alignment: alignment, width: cellWidth)
+                    }
+                    pieces.append(.init(frame: CGRect(x: x, y: y, width: width, height: table.height), kind: .table(table)))
+                    return y + table.height
+                }
                 return hosted(.init(key: stateID + "." + path, kind: .table(header: header, rows: rows, alignments: alignments)), estimate: estimate, x: x, y: y, width: width)
             case .rule:
                 pieces.append(.init(frame: CGRect(x: x, y: y, width: width, height: 1 / style.scale), kind: .rule))
@@ -494,6 +561,13 @@ enum TranscriptProse {
         /// A paragraph or heading, laid out as `ConversationInlineText` draws it.
         mutating func text(_ source: AttributedString, path: String, size: Double, bold: Bool, leading: Double, muted: Bool, heading: Bool, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
             let only = highlight.flatMap { h in findOffsets?[path].map { h.nth - $0 } }
+            let piece = laidOutText(source, only: only, size: size, bold: bold, leading: leading, muted: muted, heading: heading, alignment: .left, width: width)
+            pieces.append(.init(frame: CGRect(x: x, y: y, width: width, height: piece.height), kind: .text(piece)))
+            return y + piece.height
+        }
+
+        mutating func laidOutText(_ source: AttributedString, only: Int?, size: Double, bold: Bool, leading: Double, muted: Bool,
+                                  heading: Bool, alignment: NSTextAlignment, width: CGFloat) -> TranscriptProseText {
             let marked = source.highlighting(highlight, only: only, color: style.find)
             let formulas = Array(Set(marked.runs.compactMap { $0.link.flatMap(MathText.tex) })).sorted()
             var images: [String: ConversationInlineMathRenderer.Rendered] = [:]
@@ -516,18 +590,17 @@ enum TranscriptProse {
                 }
             }
             // The text itself is part of the key: two blocks must never share a layout by a hash collision.
-            let key = "\(style.key)|\(Int(width))|\(size)|\(bold)|\(leading)|\(muted)|\(images.keys.sorted().joined(separator: "\u{0}"))|\(marked.hashValue)|" + String(marked.characters)
+            let key = "\(style.key)|\(Int(width))|\(size)|\(bold)|\(heading)|\(alignment.rawValue)|\(leading)|\(muted)|\(images.keys.sorted().joined(separator: "\u{0}"))|\(marked.hashValue)|" + String(marked.characters)
             let piece: TranscriptProseText
             if let cached = TranscriptProse.texts.object(forKey: key as NSString) {
                 piece = cached
             } else {
                 let colors = ConversationParagraph.Colors(text: muted ? style.muted : style.text, link: style.link, linkLine: style.linkLine, code: muted ? style.codeMuted : style.code)
-                let attributed = ConversationFormulaText.attributed(marked, images: images, fontSize: size, heading: heading, colors: colors, lineHeight: (size * leading).rounded(), maximumWidth: width)
+                let attributed = ConversationFormulaText.attributed(marked, images: images, fontSize: size, bold: bold, heading: heading, colors: colors, lineHeight: (size * leading).rounded(), alignment: alignment, maximumWidth: width)
                 piece = TranscriptProseText(layout: TextLayout(Self.drawable(attributed), width: width), selectable: attributed, heading: heading)
                 TranscriptProse.texts.setObject(piece, forKey: key as NSString, cost: max(1, attributed.length * 64))
             }
-            pieces.append(.init(frame: CGRect(x: x, y: y, width: width, height: piece.height), kind: .text(piece)))
-            return y + piece.height
+            return piece
         }
 
         /// Links move to `.transcriptLink`: TextKit outside a text view paints `.link` runs in its own colour.

@@ -212,6 +212,8 @@ export interface PluginApprovalHandler {
 }
 
 export interface PluginQueryContext {
+  /** Authenticated peer that forwarded this query over a server link. Only available in process. Absent for direct requests. */
+  readonly linkedServerId?: string;
   readonly projectId?: string;
   readonly sessionId?: string;
   /** Plain JSON parameters sent by the view; validated by the query handler. */

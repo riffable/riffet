@@ -24,7 +24,11 @@ const decode = (value: string) => { try { return decodeURIComponent(value); } ca
  * non-ASCII names), so the path is decoded back to what is on disk.
  */
 export function localImagePath(src: string): string | undefined {
-  const value = src.trim();
+  let value = src.trim();
+  // Codex prefixes absolute file references (links and images) with sandbox:.
+  if (/^sandbox:\//i.test(value)) {
+    value = value.slice('sandbox:'.length);
+  }
   // servers-rules: allow pure path classification to exclude server URLs from local image resolution
   if (!value || value.startsWith('//') || value.startsWith('/api/') || value.startsWith('#') || value.startsWith('?')) return undefined;
   if (/^file:\/\//i.test(value)) {

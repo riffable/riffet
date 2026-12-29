@@ -129,8 +129,16 @@ final class Workbench {
     /// The optimistic "停止中" is the store's; the server's later state is what the row finally shows.
     func stop(activity id: String) async { await perform { _ = try await store.stopActivity(activityId: id) } }
     func text(of blobRef: String) async -> String? { try? await store.activityText(blobRef: blobRef) }
-    /// Replaces a row sent as a preview (`truncated`) with all of it; false when it was whole or cannot be read.
-    func expand(row key: String) async -> Bool { (try? await store.expandRow(key: key))?.boolValue ?? false }
+    private(set) var transcriptEpoch: Int32?
+
+    /// SKIE cancels the Kotlin reader when SwiftUI retires the detail task.
+    func holdExpandedRow(_ key: String, laneID: String?) async {
+        if let laneID {
+            try? await store.holdExpandedSubagentRow(toolCallId: laneID, key: key)
+        } else {
+            try? await store.holdExpandedRow(key: key)
+        }
+    }
     private(set) var backends: [NativeBackendCatalogEntry] = []
     private(set) var backendError: String?
     /// The first agent list has been read (or failed); until then "no agent" is not yet an answer.
@@ -237,7 +245,7 @@ final class Workbench {
         subscriptions.observe(store.subagentError) { [weak self] in self?.subagentError = $0 }
         subscriptions.observe(store.unauthenticated) { value in if value.boolValue { signedOut() } }
         if let presenter = host.presenter {
-            subscriptions.observe(presenter.presentation) { [weak self] in self?.publishTranscript($0) }
+            subscriptions.observe(presenter.content) { [weak self] in self?.publishTranscript($0) }
         }
         subscriptions.observe(store.activity) { [weak self] activity in
             guard let self else { return }
@@ -276,6 +284,8 @@ final class Workbench {
 
     /// Update control together with the conversation and connection it describes.
     private func applyForeground(_ state: OpenSessionState) {
+        let visit = state.sessionId == nil ? nil : state.epoch
+        if transcriptEpoch != visit { transcriptEpoch = visit }
         if let previous = selected?.id, previous != state.selected?.id {
             drafts.cancelUploads(for: "session.\(previous)")
         }
@@ -293,6 +303,7 @@ final class Workbench {
     func close() {
         backendRetryGeneration += 1
         subscriptions.cancelAll()
+        resources.invalidateTranscriptImages()
         plugins.close()
         inbox.close()
         transcriptScrollOwner = nil
@@ -390,8 +401,10 @@ final class Workbench {
     func open(_ session: Session) { store.select(session: session) }
     func open(sessionID: String) async {
         if let session = listedSession(sessionID) { open(session); return }
+        if let selected, selected.id == sessionID { open(selected); return }
         await perform {
-            guard let session = try await api?.session(id: sessionID) else { throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet)) }
+            let target = store.serverOf(objectId: sessionID) ?? ""
+            guard let session = try await apiForServer(target)?.session(id: sessionID) else { throw ClientFailure(String(localized: "会话不存在或已移除", bundle: .riffet)) }
             open(session)
         }
     }
@@ -484,6 +497,7 @@ final class Workbench {
         }
     }
     private func sessionsRemoved(_ ids: [String]) {
+        resources.invalidateTranscriptImages(removed: ids)
         let gone = Set(ids)
         if let deletion, gone.contains(deletion.session.id) { self.deletion = nil }
         for id in gone { drafts.discard("session.\(id)"); drafts.setReadingAnchor(nil, for: id) }

@@ -74,7 +74,7 @@ struct ConversationView: View {
     @State var outline = false
     @State var turnQuery = ""
     @State var jumpTarget: String?
-    @State var pendingJumpPos: Int64?
+    @State var pendingJump: (request: TurnJump, turn: TurnOutlineV3)?
     @State private var lastNewerPageKey: String?
     @State var information = false
     /// What the details panel asked for, run once the panel has been dismissed.
@@ -115,7 +115,7 @@ struct ConversationView: View {
         guard let state = workbench.outline, state.sessionId == sessionID else { return [] }
         return state.turns
     }
-    var hasAnyTurns: Bool { !fullOutlineTurns.isEmpty || workbench.presentation?.turns.isEmpty == false }
+    var hasAnyTurns: Bool { session?.readingTurn != nil || !fullOutlineTurns.isEmpty || workbench.presentation?.turns.isEmpty == false }
     var blockage: SessionBlockage? {
         guard workbench.selected?.id == sessionID, session?.archivedAt == nil else { return nil }
         return workbench.control?.blockage
@@ -167,7 +167,7 @@ struct ConversationView: View {
             // in the same update; only a page still shown after that update is the one in front.
             DispatchQueue.main.async { if presence.shown { workbench.visibleSessionID = sessionID } }
         }
-        .onDisappear { presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }.modifier(ConversationCollaborationHost(workbench: workbench, sessionID: sessionID, collaboration: collaboration, openSession: sessionNavigator.open))
+        .onDisappear { cancelPendingJump(); presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }.modifier(ConversationCollaborationHost(workbench: workbench, sessionID: sessionID, collaboration: collaboration, openSession: sessionNavigator.open))
         .onChange(of: feedbackSource, initial: true) { _, _ in updateFeedback() }
         .onChange(of: feedbackVisible) { _, _ in updateFeedback() }
         .onChange(of: seenActivity, initial: true) { _, activity in
@@ -191,7 +191,7 @@ struct ConversationView: View {
         }
         .modifier(DismissOnRemoval(workbench: workbench, sessionID: sessionID))
         // A conversation already loaded is ready before `onAppear` makes this page the visible one.
-        .onChange(of: workbench.visibleSessionID) { _, id in if id == sessionID { restore() } }
+        .onChange(of: workbench.visibleSessionID) { _, id in if id == sessionID { restore() } else { cancelPendingJump() } }
         .task(id: catalogKey) { if let session { await loadCatalog(session) } }
     }
 
@@ -223,8 +223,7 @@ struct ConversationView: View {
                     onBeginDragging: {
                         // A late history page or find pass must not reclaim the reader's position.
                         pendingFind = nil
-                        pendingJumpPos = nil
-                        jumpTarget = nil
+                        cancelPendingJump()
                         if focusSequence != nil { didFocusMessage = true; focusPage = nil }
                         userScrolled = true
                         followsTail = false
@@ -300,7 +299,6 @@ struct ConversationView: View {
         }
         .onChange(of: rows.first?.key) { _, _ in
             if focusSequence != nil && !didFocusMessage { focusMessage() }
-            resolvePendingJump()
         }
         .onChange(of: rows.last?.key) { _, _ in lastNewerPageKey = nil }
         .onChange(of: workbench.newerHistoryError) { _, error in if error != nil { lastNewerPageKey = nil } }
@@ -323,7 +321,7 @@ struct ConversationView: View {
             if !newer { lastNewerPageKey = nil }
         }
         .onChange(of: jumpTarget) { _, key in
-            guard let key else { return }
+            guard let key, workbench.visibleSessionID == sessionID else { return }
             followsTail = false; focusedRow = key; userScrolled = true; processExpansion[key] = true
             scrollRequest = .init(target: key, anchor: .top); jumpTarget = nil
         }
@@ -615,17 +613,9 @@ struct ConversationView: View {
     private func prepareProseActions(_ session: Session, draft: MessageDraft) -> TranscriptProseActions {
         let actions = proseActions
         let projectID = session.projectId
-        actions.open = { [workbench] url in
-            switch ConversationLinkTarget.route(url, workbench: workbench, projectID: projectID) {
-            case let .some(.page(target)): linkTarget = target
-            case .some(.system): UIApplication.shared.open(url)
-            case nil: break
-            }
-        }
+        actions.configure(workbench: workbench, projectID: projectID, linkTarget: $linkTarget, selection: $selection)
         actions.quote = { quote($0, into: draft) }
-        actions.selectText = { selection = ConversationSelection(text: $0) }
         actions.toggleMark = { key in toggleReplyMark(key: key) }
-        actions.block = { [workbench] block in TranscriptNativeRow.proseBlock(block, workbench: workbench, projectID: projectID) }
         return actions
     }
 

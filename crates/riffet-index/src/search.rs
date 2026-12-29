@@ -7,7 +7,7 @@
 //! - [`search_scan`] searches every file in a [`PathTable`].
 
 use crate::paths::PathTable;
-use crate::scope::is_safe_relative;
+use crate::scope::{is_safe_relative, ScanRoot};
 use grep_matcher::Matcher;
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
@@ -372,14 +372,14 @@ impl<'a> Sink for CollectSink<'a> {
 /// `map_init` so neither is rebuilt/reallocated across hundreds of thousands of
 /// files.
 fn verify_file(
-    root: &Path,
+    root: &ScanRoot,
     rel: &str,
     matcher: &RegexMatcher,
     cap: usize,
     searcher: &mut Searcher,
     buf: &mut Vec<u8>,
 ) -> Option<Vec<RawHit>> {
-    match crate::scope::read_regular_within_into(root, rel, MAX_FILE_BYTES, buf) {
+    match root.read_into(rel, MAX_FILE_BYTES, buf) {
         Ok(Some(_meta)) => verify_bytes(rel, buf, matcher, cap, searcher),
         Ok(None) | Err(_) => None,
     }
@@ -441,8 +441,7 @@ fn filter_candidate_refs<'a>(
         .collect()
 }
 
-/// Stream ordered candidate slices in chunks of 256 so common queries stop on the
-/// very first chunk without cloning/allocating all 500k candidate paths.
+/// Scan ordered candidates in growing batches, retaining only the requested page and lookahead.
 fn search_ordered_chunks<'a, I>(
     root: &Path,
     iter: I,
@@ -456,6 +455,8 @@ where
     I: Iterator<Item = &'a str>,
 {
     let started = Instant::now();
+    // As for individual files, an unreadable root yields no matches.
+    let root = ScanRoot::open(root).ok().flatten();
     let deadline = started + req.timeout();
     let want = req.limit.saturating_add(req.offset);
     let cap = want.saturating_add(1).max(1);
@@ -479,13 +480,11 @@ where
             timed_out = true;
             break;
         }
-        // Dynamic chunk sizing: the first chunk is small (256) so common words
-        // stop in ~1-2 ms; the second grows to 1024 and later chunks to 4096,
-        // cutting the number of Rayon barriers on a 500k-file scan from ~2000
-        // to ~125.
+        // One matching line per candidate can fill a page. Ramp up for sparse matches.
         let chunk_size = match chunk_index {
-            0 => 256,
-            1 => 1024,
+            0 => cap.min(256),
+            1 => 256,
+            2 => 1024,
             _ => 4096,
         };
         chunk_index += 1;
@@ -501,6 +500,7 @@ where
         }
         let chunk_cancelled = AtomicBool::new(false);
         let chunk_timed_out = AtomicBool::new(false);
+        let remaining = cap - raw.len();
         let results: Vec<Option<Vec<RawHit>>> = chunk
             .par_iter()
             .map_init(
@@ -522,13 +522,12 @@ where
                         chunk_timed_out.store(true, Ordering::Relaxed);
                         return None;
                     }
-                    verify_file(root, rel, matcher, cap, searcher, buf)
+                    verify_file(root.as_ref()?, rel, matcher, cap, searcher, buf)
                 },
             )
             .collect();
-        for result in results.into_iter().flatten() {
-            raw.extend(result);
-        }
+        // Rayon collect preserves candidate order, and grep emits matches in line order.
+        raw.extend(results.into_iter().flatten().flatten().take(remaining));
         if chunk_cancelled.load(Ordering::Relaxed) {
             cancelled = true;
         }
@@ -546,8 +545,6 @@ where
     if !timed_out && !cancelled && iter.peek().is_some() && Instant::now() >= deadline && raw.len() <= want {
         timed_out = true;
     }
-
-    raw.sort_by(|a, b| a.path.cmp(&b.path).then(a.line.cmp(&b.line)));
 
     let more = raw.len() > want;
     let hits: Vec<SearchHit> = raw
@@ -636,7 +633,7 @@ pub fn search_scan(
 
 /// Zero-copy orchestration over [`crate::trigram::CandidateSet`]: streams
 /// `BaseOnly` directly from the `RoaringBitmap` without allocating candidate
-/// `String`s, so common words stop after the first 256-file chunk.
+/// `String`s, so common words can stop after the first page.
 pub fn search_with_candidate_set(
     root: &Path,
     table: &PathTable,

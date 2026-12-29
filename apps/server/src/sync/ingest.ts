@@ -331,6 +331,8 @@ export class TranscriptIngest {
   }
 
   private linger(sessionId: string, entry: Followed): void {
+    // A stream can release after retirement, deletion or shutdown has already stopped this entry.
+    if (entry.abort.signal.aborted) return;
     if (entry.linger) clearTimeout(entry.linger);
     entry.linger = setTimeout(() => {
       entry.linger = undefined;

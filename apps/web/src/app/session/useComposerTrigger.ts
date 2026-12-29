@@ -15,11 +15,12 @@ const NO_FILES: FileEntry[] = [];
 /** ASCII local-part / identifier chars that precede `@` in emails or handles (`alice@example.com`), never a mention trigger. */
 const MENTION_BEFORE_REJECT = /[A-Za-z0-9._%+-]/;
 
-function detectMentionTrigger(text: string, caret: number, committed: readonly { start: number; end: number }[]): Trigger | null {
+function detectMentionTrigger(text: string, caret: number, references: readonly PromptContextReference[]): Trigger | null {
   for (let index = caret - 1; index >= 0; index -= 1) {
     const char = text[index]!;
     if (/\s/.test(char)) return null;
     if (char !== '@') continue;
+    const committed = inlineMentionRanges(text, references);
     // A `@` that already opens a committed inline mention must not reopen autocomplete (e.g. `@Claude` or `@理财帮我看下`).
     if (committed.some(range => index >= range.start && index < range.end)) return null;
     if (index > 0 && MENTION_BEFORE_REJECT.test(text[index - 1]!) && !committed.some(range => range.end === index)) return null;
@@ -29,9 +30,8 @@ function detectMentionTrigger(text: string, caret: number, committed: readonly {
 }
 
 function detectTrigger(text: string, caret: number, references: readonly PromptContextReference[], mentions = true): Trigger | null {
-  if (mentions) {
-    const committed = inlineMentionRanges(text, references);
-    const mention = detectMentionTrigger(text, caret, committed);
+  if (mentions && text.includes('@')) {
+    const mention = detectMentionTrigger(text, caret, references);
     if (mention) return mention;
   }
   const slash = detectSlashTrigger(text, caret);

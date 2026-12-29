@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import type { SurfaceTraceEvent, SurfaceTraceHeader } from '@riffet/plugin-api/kit';
+import { basename, join, resolve } from 'node:path';
+import { replaySurfaceFrames, replaySurfaceTrace, type SurfaceTraceEvent, type SurfaceTraceHeader, type TuiSurfaceProfile } from '@riffet/plugin-api/kit';
 import { compareVersions, parseVersion } from '../../packages/plugin-api/src/kit/cli-version.js';
 import { REPO_ROOT } from './manifest.js';
 import {
   captureTerminalFailureTrace,
+  replayTraceWithMux,
+  serializeSurfaceFrameToVt,
+  type MockSurfaceHistory,
   writeRedactedSurfaceTrace,
   type CapturedFailureTrace,
   type FailureTraceTerminal,
@@ -638,4 +641,76 @@ export async function exportSurfaceFailureTrace(
     ...(options.redactTerms ? { redactTerms: options.redactTerms } : {}),
   });
   return { ...written, header, frameCaptured: false };
+}
+
+export interface ScenarioTrace {
+  file?: string;
+  actions?: number;
+  status: 'no-frame' | 'password' | 'capture-error' | 'truncated' | 'replay-error' | 'matched' | 'mismatch';
+}
+
+type FailureTraceMeta = Pick<ExportSurfaceFailureTraceOptions, 'outDir' | 'backendId' | 'version' | 'scenario' | 'redactTerms'>;
+
+/** A scenario owns one recording. Reserve it before awaiting I/O, including across parallel paste batches. */
+export function scenarioFailureCapture(
+  trackedSessions: ReadonlySet<string>,
+  captureSession: (id: string) => Promise<ScenarioTrace>,
+) {
+  let first: Promise<ScenarioTrace> | undefined;
+  async function capture(sessionId?: string): Promise<ScenarioTrace> {
+    if (!sessionId && trackedSessions.size === 1) sessionId = trackedSessions.values().next().value;
+    if (!sessionId || !trackedSessions.has(sessionId)) return { status: 'no-frame' };
+    return captureSession(sessionId);
+  }
+  // Capture errors must not replace the failure being diagnosed.
+  return (sessionId?: string) => first ??= capture(sessionId).catch((): ScenarioTrace => ({ status: 'capture-error' }));
+}
+
+/** Check each observed precondition and the failure frame before sandbox teardown. */
+export async function captureMockFailure(
+  terminal: FailureTraceTerminal,
+  terminalId: string,
+  profile: TuiSurfaceProfile,
+  meta: FailureTraceMeta,
+  history?: MockSurfaceHistory,
+): Promise<ScenarioTrace> {
+  const { actions, issue } = history?.forTerminal(terminalId) ?? { actions: [] };
+  if (issue === 'password') return { status: 'password' };
+  const frame = await terminal.surfaceFrame(terminalId, { fresh: true });
+  if (!frame || frame.terminalId !== terminalId) return { status: 'no-frame' };
+  if (frame.passwordInput) return { status: 'password' };
+
+  const frames = [...actions.map(step => step.frame), frame];
+  const first = frames[0]!;
+  const events: SurfaceTraceEvent[] = [];
+  const decisions = replaySurfaceFrames(frames, profile).map(({ reading }, frameIndex) => {
+    const current = frames[frameIndex]!;
+    const before = frames[frameIndex - 1];
+    const ts = Math.max(events.at(-1)?.[0] ?? 0, (current.capturedAt - first.capturedAt) / 1000);
+    if (before && (current.cols !== before.cols || current.rows !== before.rows)) {
+      events.push([ts, 'r', current.cols + 'x' + current.rows]);
+    }
+    // Each snapshot describes all modes. Reset the VT before applying it so a
+    // previous frame's alternate buffer or paste mode cannot survive a transition.
+    events.push([ts, 'o', '\x1bc' + serializeSurfaceFrameToVt(current)]);
+    const kind = actions[frameIndex]?.kind;
+    if (kind) events.push([ts, kind, kind === 'p' ? '' : '[]']);
+    const { keyboard, foreground, background, draft, reason } = reading;
+    const action = kind === 'p' ? 'pre-paste' : kind === 'k' ? 'pre-keys' : 'failure-snapshot';
+    return { ts, frameIndex, action, keyboard, foreground, background, draft, reason: reason ?? null };
+  });
+  const saved = await exportSurfaceFailureTrace({
+    ...meta, events, decisions, header: { version: 2, width: first.cols, height: first.rows },
+  });
+  const detail = { file: basename(saved.filePath), actions: actions.length };
+  if (saved.truncated || frames.some(f => f.truncated)) return { ...detail, status: 'truncated' };
+  if (issue) return { ...detail, status: issue };
+  try {
+    const replayed = replayTraceWithMux(saved.filePath, { atActions: true });
+    const replay = replaySurfaceTrace(readFileSync(saved.filePath, 'utf8'), replayed, profile);
+    const matched = replayed.length === frames.length && replay.decisions.length === frames.length && replay.allMatched;
+    return { ...detail, status: matched ? 'matched' : 'mismatch' };
+  } catch {
+    return { ...detail, status: 'replay-error' };
+  }
 }

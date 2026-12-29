@@ -51,6 +51,15 @@ export const DEVICE_BUDGET = {
   photoMaxBytes: 12 * MIB,
 } as const;
 
+/** Session alerts announced to a linked server (docs/DEVICES.md). */
+export const LINK_PUSH_BUDGET = {
+  pendingAlerts: 256,
+  claimMaxAgeMs: 30_000,
+  addressesPerClaim: 32,
+  addressesPerAlert: 256,
+  eventLineBytes: 256,
+} as const;
+
 /** Android virtual-screen / T2 bridge: loopback frame framing and captured-image decode ceilings. */
 export const VIRTUAL_SCREEN_BUDGET = {
   /** Largest declared VS2 frame the incremental framer accepts before it resyncs (64 MiB). */
@@ -59,6 +68,36 @@ export const VIRTUAL_SCREEN_BUDGET = {
   maxInputPixels: 64 * MIB,
   /** WebSocket ceiling for H.264 IDR frames, shared by the server upgrade and the Mac/phone client (8 MiB). */
   wsMaxMessageBytes: 8 * MIB,
+} as const;
+
+/** Realtime canvas mode (`:plugins:realtime-canvas` & `riffet-mcp/realtime-canvas.ts`): L0 frame, touch and L1 intent ceilings. */
+export const REALTIME_CANVAS_BUDGET = {
+  /** Default RFR1 frame dimensions for on-device L0 perception. */
+  defaultFrameWidth: 480,
+  defaultFrameHeight: 270,
+  /** Maximum frame dimensions accepted on `device_realtime_start`. */
+  maxFrameWidth: 1_280,
+  maxFrameHeight: 720,
+  /** Maximum L0 frame / tick rate (Hz). */
+  maxFps: 60,
+  /** Default and ceiling multi-touch watchdog lease (ms). */
+  defaultLeaseMs: 500,
+  maxLeaseMs: 2_000,
+  /** Default and bounds for L0↔L1 heartbeat interval (ms). */
+  defaultHeartbeatMs: 2_000,
+  minHeartbeatMs: 500,
+  maxHeartbeatMs: 15_000,
+  /** Maximum concurrent multi-touch pointer slots. */
+  maxSlots: 10,
+  /** Maximum serialized byte size of one `L0StateSummary v1` JSON payload (never carries raw frames). */
+  maxSummaryBytes: 8 * KIB,
+  /** Maximum serialized byte size of one `L1TacticalIntent v1` JSON payload. */
+  maxIntentBytes: 4 * KIB,
+  /** Minimum and maximum TTL (ms) for an L1 tactical intent before safe fallback. */
+  minIntentTtlMs: 1_500,
+  maxIntentTtlMs: 15_000,
+  /** Maximum acceptable `currentSeq - basedOnSeq` lag before rejecting a stale intent. */
+  maxIntentSeqLag: 3,
 } as const;
 
 /** Web in-memory hot session runtime pool: keeps recent conversations warm across switches without starving HTTP/1.1 connection slots. */
@@ -71,7 +110,7 @@ export const SESSION_RUNTIME_POOL = {
 
 /**
  * Decoded images kept for drawing, and the encoded bytes kept for a viewer or a save. `diskBytes`:
- * attachment bytes the iPhone keeps on disk across launches (attachments never change); a response
+ * immutable attachment bytes on iPhone and scoped immutable previews and originals on Android; a response
  * over 5% of it is not kept.
  */
 export const IMAGE_CACHE = {
@@ -289,6 +328,9 @@ export const ANDROID_TEMPO = {
   /** Prepare whole documents from the tail until either limit is reached. */
   markdownTailDocs: 24,
   markdownTailChars: 2_400,
+  /** Maximum prose blocks or table cells to measure together in one transcript item. */
+  prosePageBlocks: 8,
+  prosePageCells: 24,
   /** Cold-path operations and recurring work have different units of completion. */
   runMs: {
     RESTORE: 300,
@@ -1156,6 +1198,8 @@ export const PLUGIN_PAGE_BUDGET = {
   textChars: 4_096,
   /** Extension-point rows shown inline before linking to a full-list subpage. */
   summaryRows: 5,
+  /** List → object → object-specific settings, below the root page. */
+  subpageDepth: 3,
   /** Row count above which a subpage adds a local filter input. */
   filterThreshold: 12,
   /** Characters of a subpage path (`PluginPageContext.path`). */
@@ -1176,6 +1220,9 @@ export const PLUGIN_VIEW_ICON_BUDGET = {
 export const LINK_BUDGET = {
   /** A link string is accepted this long after it was made, once. */
   inviteTtlMs: 5 * 60_000,
+  /** Single-use browser sign-ins per peer, held in memory only. */
+  webLoginTtlMs: 60_000,
+  pendingWebLogins: 8,
   /** Link strings waiting to be used at once; the oldest is dropped beyond this. */
   pendingInvites: 8,
   /** A tunnel's TLS handshake and its first control exchange must finish within this. */

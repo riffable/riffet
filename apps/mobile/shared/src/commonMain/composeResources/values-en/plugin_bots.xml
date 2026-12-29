@@ -1,0 +1,7 @@
+<resources>
+    <string name="plugin_bot_add">Add bot</string>
+    <string name="plugin_bot_all">All bots</string>
+    <string name="plugin_bot_connected">Connected</string>
+    <string name="plugin_bot_connecting">Connecting</string>
+    <string name="plugin_bot_failed">Connection failed</string>
+</resources>

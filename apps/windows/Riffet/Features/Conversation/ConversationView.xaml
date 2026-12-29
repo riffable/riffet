@@ -4,63 +4,89 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:transcript="using:Riffet.Features.Transcript"
     xmlns:composer="using:Riffet.Features.Composer"
-    xmlns:theme="using:Riffet.Theme.Controls">
+    xmlns:tokens="using:Riffet.Theme.Generated"
+    xmlns:controls="using:Riffet.Theme.Controls"
+    xmlns:theme="using:Riffet.Theme">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-        <Border x:Name="Header" BorderBrush="{ThemeResource RiffetLineBrush}" BorderThickness="0,0,0,1">
-            <Grid x:Name="HeaderGrid">
+        <Grid x:Name="Header" ColumnSpacing="{x:Bind tokens:Space.Sm}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid x:Name="TitleRow">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-                <StackPanel x:Name="Identity" VerticalAlignment="Center">
-                    <TextBlock x:Name="SessionTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <theme:StatusBadge x:Name="BackendStatus" />
-                </StackPanel>
-                <StackPanel x:Name="HeaderActions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Click="OnChanges" Style="{StaticResource RiffetIconButtonStyle}"
-                            AutomationProperties.Name="变更" ToolTipService.ToolTip="变更">
-                        <FontIcon x:Name="ChangesIcon" Glyph="&#xE8A1;" />
-                    </Button>
-                    <Button Click="OnFiles" Style="{StaticResource RiffetIconButtonStyle}"
-                            AutomationProperties.Name="文件" ToolTipService.ToolTip="文件">
-                        <FontIcon x:Name="FilesIcon" Glyph="&#xE8B7;" />
-                    </Button>
-                    <Button Click="OnTerminal" Style="{StaticResource RiffetIconButtonStyle}"
-                            AutomationProperties.Name="终端" ToolTipService.ToolTip="终端">
-                        <FontIcon x:Name="TerminalIcon" Glyph="&#xE756;" />
-                    </Button>
-                    <Button x:Name="WebButton" Content="在 Web 中打开" Click="OnOpenWeb"
-                            Style="{StaticResource RiffetChipButtonStyle}" />
-                    <Button Style="{StaticResource RiffetIconButtonStyle}"
-                            AutomationProperties.Name="会话操作" ToolTipService.ToolTip="会话操作">
-                        <FontIcon x:Name="MoreIcon" Glyph="&#xE712;" />
-                        <Button.Flyout>
-                            <MenuFlyout>
-                                <MenuFlyoutItem x:Name="RenameItem" Text="重命名" Click="OnRename" />
-                                <MenuFlyoutItem x:Name="PinItem" Text="置顶" Click="OnPin" />
-                                <MenuFlyoutItem x:Name="ArchiveItem" Text="归档" Click="OnArchive" />
-                                <MenuFlyoutItem x:Name="ExportItem" Text="导出" Click="OnExport" />
-                            </MenuFlyout>
-                        </Button.Flyout>
-                    </Button>
-                </StackPanel>
+                <Border x:Name="TabSlot" />
+                <Border x:Name="DragArea" Grid.Column="1" Background="Transparent">
+                    <Grid x:Name="Caption" ColumnSpacing="{x:Bind tokens:Space.Sm}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <theme:RiffetIcon NameKey="Bot" Foreground="{ThemeResource RiffetAccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock x:Name="SessionTitle" Grid.Column="1" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource RiffetFgBrush}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Border>
             </Grid>
-        </Border>
-
-        <StackPanel x:Name="Overview" Grid.Row="1" Orientation="Horizontal" Visibility="Collapsed"
-                    AutomationProperties.LiveSetting="Polite">
-            <ProgressRing x:Name="WorkingIndicator" IsActive="False" Visibility="Collapsed" />
-            <TextBlock x:Name="RunStatus" VerticalAlignment="Center" />
-        </StackPanel>
-
-        <transcript:TranscriptView x:Name="Transcript" Grid.Row="2" HorizontalAlignment="Stretch" />
-        <composer:ComposerView x:Name="Composer" Grid.Row="3" HorizontalAlignment="Stretch" />
-        <InfoBar x:Name="ActionError" Grid.Row="2" VerticalAlignment="Top" Severity="Error" />
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="{x:Bind tokens:Space.Xs}">
+                <Button x:Name="TerminalButton" Click="OnTerminal" Style="{StaticResource RiffetIconButtonStyle}"
+                        AutomationProperties.Name="终端" ToolTipService.ToolTip="终端">
+                    <theme:RiffetIcon NameKey="SquareTerminal" />
+                </Button>
+                <Button x:Name="ChangesButton" Click="OnChanges" Style="{StaticResource RiffetIconButtonStyle}"
+                        AutomationProperties.Name="变更" ToolTipService.ToolTip="变更">
+                    <theme:RiffetIcon NameKey="GitBranch" />
+                </Button>
+                <Button Style="{StaticResource RiffetIconButtonStyle}"
+                        AutomationProperties.Name="会话操作" ToolTipService.ToolTip="会话操作">
+                    <theme:RiffetIcon NameKey="Ellipsis" />
+                    <Button.Flyout>
+                        <MenuFlyout>
+                            <MenuFlyoutItem x:Name="RenameItem" Text="重命名" Click="OnRename" />
+                            <MenuFlyoutItem x:Name="PinItem" Text="置顶" Click="OnPin" />
+                            <MenuFlyoutItem x:Name="ArchiveItem" Text="归档" Click="OnArchive" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem x:Name="NewWindowItem" Text="在新窗口中打开" KeyboardAcceleratorTextOverride="Ctrl+Alt+O" Click="OnNewWindow" />
+                            <MenuFlyoutItem x:Name="FilesItem" Text="文件" Click="OnFiles" />
+                            <MenuFlyoutItem x:Name="ExportItem" Text="导出" Click="OnExport" />
+                            <MenuFlyoutItem x:Name="WebButton" Text="在 Web 中打开" Click="OnOpenWeb" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+                <Button x:Name="InspectorButton" Click="OnInspector" Style="{StaticResource RiffetIconButtonStyle}"
+                        AutomationProperties.Name="检查器" ToolTipService.ToolTip="检查器">
+                    <theme:RiffetIcon NameKey="PanelRight" />
+                </Button>
+            </StackPanel>
+        </Grid>
+        <Grid x:Name="ReadingColumn" Grid.Row="1" HorizontalAlignment="Stretch">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <transcript:TranscriptView x:Name="Transcript" />
+            <Grid x:Name="Overview" Grid.Row="1" ColumnSpacing="{x:Bind tokens:Space.Sm}"
+                  Visibility="Collapsed" AutomationProperties.LiveSetting="Polite">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <ProgressRing x:Name="WorkingIndicator" IsActive="False" Visibility="Collapsed"
+                              Foreground="{ThemeResource RiffetFg3Brush}" />
+                <TextBlock x:Name="RunStatus" Grid.Column="1" VerticalAlignment="Center"
+                           Foreground="{ThemeResource RiffetFg3Brush}" TextTrimming="CharacterEllipsis" />
+            </Grid>
+            <composer:ComposerView x:Name="Composer" Grid.Row="2" />
+            <controls:NoticeBar x:Name="ActionError" VerticalAlignment="Top" Tone="Danger" IsDismissible="True"
+                                Background="{ThemeResource RiffetBgBrush}" Visibility="Collapsed" />
+        </Grid>
     </Grid>
 </UserControl>

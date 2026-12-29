@@ -49,6 +49,14 @@
     <string name="session_turn_plan">计划</string>
     <string name="session_turn_image">图片</string>
     <string name="session_turn_locator">消息定位</string>
+    <string name="reading_save">记住当前轮次</string>
+    <string name="reading_saved">已保存，可在其他设备继续阅读</string>
+    <string name="reading_resume">继续阅读</string>
+    <string name="reading_clear">清除阅读位置</string>
+    <string name="reading_cleared">已清除阅读位置</string>
+    <string name="reading_unavailable">无法加载该轮次</string>
+    <string name="reading_missing">找不到保存的轮次</string>
+    <string name="reading_failed">无法更新阅读位置</string>
     <string name="session_jump_messages">跳到消息</string>
     <string name="session_jump_latest_unread">有新内容，回到最新</string>
     <string name="session_jump_latest">回到最新</string>

@@ -89,7 +89,7 @@ export interface MachineState { readonly durable: DurableView; readonly memory: 
 
 export type MachineEvent =
   | { type: 'events'; events: NativeWorkbenchEvent[] }
-  | { type: 'status'; status: NativeStatus; recheckDelivery?: boolean }
+  | { type: 'status'; status: NativeStatus; recheckDelivery?: boolean; idleUnverified?: boolean }
   /**
    * The wake looked at a run whose input was written and has no receipt yet (`run` as the caller listed it). Past the
    * confirmation window it is unconfirmed, unless the CLI visibly works on it.
@@ -993,10 +993,11 @@ function observe(c: Ctx, message: Exclude<MachineEvent, { type: 'delivery_check'
           }, { state: 'interrupted', ...runFailure('RUN_CONNECTION_LOST') });
         }
       }
-      reconcileIdleRun(c, run.id, message.status);
+      if (message.idleUnverified) mem.idleSince.delete(run.id);
+      else reconcileIdleRun(c, run.id, message.status);
     }
   }
-  c.effects.push({ type: 'release_ended_steers', ...(message.type === 'status' ? { status: message.status } : {}) });
+  c.effects.push({ type: 'release_ended_steers', ...(message.type === 'status' && !message.idleUnverified ? { status: message.status } : {}) });
 }
 
 /**

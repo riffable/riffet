@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { NativeRuntimeNotice, NativeStatus } from '@contracts';
-import type { AgentConfigurePatch, AgentContext, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
+import type { AgentConfigurePatch, AgentContext, AgentDispatchHold, AgentHost, AgentOpenResult } from '@riffet/plugin-api/experimental/agent';
 import { readJson } from './bridge.js';
 import { sha, type AgySurfaceReader } from './composer.js';
 import type { PreparedAgySession } from './config.js';
@@ -30,7 +30,8 @@ export interface Launch extends PreparedAgySession {
 }
 
 export interface Runtime {
-  terminalBlocked?: boolean;
+  /** Input hold from the current terminal reading while the native foreground is idle. */
+  surfaceHold?: NonNullable<AgentDispatchHold>;
   pendingSubmit?: { at: number; users: number; conversationId?: string };
   surface: AgySurfaceReader;
   surfaceEscalationSince?: number;
@@ -194,7 +195,7 @@ export function changed(hub: Hub, runtime: Runtime): void {
           ...(stoppable ? { actions: [{ id: 'stop-current', label: STOP_LABEL }] } : {}),
         }
       : undefined;
-  const statusJson = JSON.stringify(runtime.status);
+  const statusJson = JSON.stringify([runtime.status, runtime.surfaceHold]);
   if (statusJson !== runtime.lastStatusJson) {
     runtime.lastStatusJson = statusJson;
     runtime.host.emit(runtime.context.session.id, { type: 'status', status: runtime.status });

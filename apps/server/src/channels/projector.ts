@@ -32,6 +32,20 @@ export const isTerminalRun = (run: Run): boolean => {
   return life ? !unended(life) : legacy;
 };
 
+/** Still waiting in the session queue before the dispatcher has claimed or started delivering it. */
+export const isQueuedRun = (run: Pick<Run, 'state' | 'native'>): boolean => {
+  const life = lifecycleOf(run as Run);
+  return life ? life.ingress.kind === 'queued' : run.state === 'queued';
+};
+
+/** The model selection this turn actually ran with: fenced `resolvedConfig`, else its accepted config, else `session.model`. */
+export function turnModelSelection(session: Pick<Session, 'model' | 'configPending'>, run: Pick<Run, 'state' | 'native'>): string | undefined {
+  const resolved = run.native?.resolvedConfig?.model;
+  if (resolved) return resolved;
+  if (isQueuedRun(run) && !session.configPending) return session.model ?? run.native?.config?.model;
+  return run.native?.config?.model ?? session.model;
+}
+
 /** An inferred end releases the CLI, but a later provider outcome can still correct the card. */
 export function inferredEnd(run: Run): boolean {
   const life = lifecycleOf(run);
@@ -453,9 +467,15 @@ export function projectTurn(input: ProjectInput): TurnView {
     else if (input.stop || lifeExecution.by === 'user_stop') reason ||= '已停止';
   }
   const error = !completed && reason ? describeFailure(redacted(reason)).message : undefined;
+  const createdAt = Date.parse(run.createdAt);
+  const dispatchedAt = run.native?.timings?.dispatchAt ?? run.native?.timings?.inputSentAt;
+  const start = typeof dispatchedAt === 'number' && Number.isFinite(dispatchedAt) && (!Number.isFinite(createdAt) || dispatchedAt >= createdAt)
+    ? dispatchedAt
+    : createdAt;
   const end = terminal ? Date.parse(run.updatedAt) : (input.now ?? Date.now());
-  const elapsedMs = Math.max(0, end - Date.parse(run.createdAt));
-  const selection = session.model ? parseSelection(readSelection(input.models, session.model)) : undefined;
+  const elapsedMs = Math.max(0, end - start);
+  const rawModel = turnModelSelection(session, run);
+  const selection = rawModel ? parseSelection(readSelection(input.models, rawModel)) : undefined;
   const context = input.context && input.context.size > 0 && input.context.used > 0 ? input.context : undefined;
   // The context reading names the window's size ("36.7k/1M"), so the model needs no "1M" beside it.
   const marks = selection ? modelMarks(selection.params).filter(mark => !(context && mark === '1M')) : [];

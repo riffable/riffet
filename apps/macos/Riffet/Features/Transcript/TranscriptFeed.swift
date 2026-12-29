@@ -137,6 +137,8 @@ struct TranscriptFocus: Equatable {
     /// lands) leaves it alone. Nil for whichever is open.
     var sessionId: String?
     var sequence: Int64?
+    /// When set, both this Sync V3 turn and the start position must match.
+    var readingTurn: String?
     /// Native ids of the message, matched before the sequence.
     var messageIds: [String] = []
     var runId: String?
@@ -155,6 +157,7 @@ enum TranscriptFocusMatch {
     case row(String, item: String?)
     /// Older than the loaded part: read another page.
     case older
+    case missing
 }
 
 /// The transcript's scroll state for the SwiftUI around it (turn rail, back-to-bottom button).

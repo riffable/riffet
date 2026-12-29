@@ -21,7 +21,7 @@ import { workflowHost } from '../plugins/workflows.js';
 const step = (id: string, fields: Partial<WorkflowStep> = {}): WorkflowStep => ({ id, title: id, prompt: id, agent: 'test', ...fields });
 
 /** Use the real native submission and lifecycle. Only the external backend launch, answer and interrupt are simulated. */
-function harness(workspace?: { cwd: string; git: GitService; changes: ChangesClient }) {
+function harness(workspace?: { cwd: string; git: GitService; changes?: ChangesClient }) {
   const store = new Store(':memory:');
   ensureStatsSchema(store.db);
   const project = store.createProject(workspace?.cwd ?? '/tmp/workflow', 'Workflow');
@@ -104,7 +104,7 @@ describe('WorkflowService', () => {
       const { projectId, plan } = h.spec([
         step('write', { mode: 'work', worktree: true }),
         step('peer', { mode: 'work', worktree: true, dependsOn: ['write'] }),
-        step('review', { dependsOn: ['write', 'peer'] }),
+        step('review', { dependsOn: ['write', 'peer'], repeat: { from: 'review', verdict: 'fail', limit: 1 } }),
       ]);
       const plugin = workflowHost(() => service, 'acme.review', new AbortController().signal);
       const saved = service.save({ projectId, plan: { ...plan, allowedPlugins: ['acme.review'], deliveryPlugins: ['acme.review'] } });
@@ -114,6 +114,19 @@ describe('WorkflowService', () => {
       const workspace = h.store.getProject(original.worktreeProjectId!);
       expect(original.worktreeBase).toBe(start);
       await writeFile(path.join(workspace.cwd, 'file.txt'), 'A\n');
+      const at = new Date().toISOString();
+      // A complete turn imported in one batch can end before the receipt binds its start.
+      const startRow = { kind: 'meta.turn_started', nativeId: 'meta:turn:work:started', turnId: 'work', at };
+      h.store.journal.append(original.sessionId, [
+        { ...startRow, payload: { turnId: 'work' } },
+        { kind: 'user_message_chunk', nativeId: 'prompt', turnId: 'work', at,
+          payload: { runId: 'provider-run', data: { commandId: original.commandId } } },
+        ...['work', 'other'].map(turnId => ({
+          kind: 'tool_call', nativeId: turnId, turnId, at,
+          payload: { type: 'tool_call', runId: 'provider-run', data: { toolCallId: turnId, kind: 'execute', command: 'pnpm test ' + turnId, status: 'failed', exitCode: 2 } },
+        })),
+      ]);
+      seedNativeRun(h.store, original.runId!, ['queued'], { delivery: 'observed', nativeMessageId: 'prompt', nativeTurnId: 'work' }, { state: 'running' });
       h.finish(0, 'first delivery');
       await vi.waitFor(() => expect(h.submitted).toHaveLength(2));
       const a = service.get(id).attempts[0].delivery!;
@@ -124,6 +137,14 @@ describe('WorkflowService', () => {
       const p = service.get(id).attempts[1].delivery!;
       const reviewer = h.session(2);
       expect(h.submitted[2].prompt).toContain(a.versionId);
+      await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: p.versionId, path: 'missing.txt' }))
+        .resolves.toMatchObject({ status: 'no_overlap' });
+      await expect(service.tool(reviewer, 'changes_list', { versionId: a.versionId, offset: 100 }))
+        .resolves.toMatchObject({ files: [] });
+      await expect(service.tool(reviewer, 'changes_compare', { versionId: a.versionId, baseVersionId: p.versionId, offset: 100 }))
+        .resolves.toMatchObject({ files: [] });
+      expect(service.get(id).attempts[2].reviewedVersionIds ?? []).toEqual([]);
+      await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
       await expect(service.tool(reviewer, 'changes_diff', { versionId: a.versionId, path: 'file.txt' }))
         .resolves.toMatchObject({ before: 'start\n', after: 'A\n' });
       await expect(service.tool(reviewer, 'changes_history', { path: 'file.txt' }))
@@ -133,9 +154,22 @@ describe('WorkflowService', () => {
       await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: p.versionId, path: 'file.txt' }))
         .resolves.toMatchObject({ path: 'file.txt', status: 'overlap', leftRanges: [{ beforeStart: 0, beforeEnd: 1 }], rightRanges: [{ beforeStart: 0, beforeEnd: 1 }] });
 
+      await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass', summary: 'Original version passed' })).resolves.toMatchObject({ recorded: true });
       await writeFile(path.join(workspace.cwd, 'file.txt'), 'start\n');
       const { delivery: b } = await service.refreshDelivery(projectId, id, original.id);
       expect(b.files).toBe(0);
+      const page = (versionId: string) => service.deliveries.diff(projectId, id, original.id, versionId, { includeCommands: true });
+      const imported = (await page(a.versionId)).commands;
+      expect(imported).toMatchObject([{ command: 'pnpm test work', exitCode: 2, result: 'failed' }]);
+      h.store.journal.append(original.sessionId, [{ ...startRow, payload: { runId: 'another-run' } }]);
+      expect((await page(a.versionId)).commands).toBeUndefined();
+      h.store.journal.append(original.sessionId, [{ ...startRow, payload: { runId: original.runId } }]);
+      expect((await page(a.versionId)).commands).toEqual(imported);
+      expect((await page(b.versionId)).commands).toBeUndefined();
+      expect((await service.deliveries.diff(projectId, id, original.id, a.versionId, {})).commands).toBeUndefined();
+      await expect(service.tool(reviewer, 'workflow_report', { verdict: 'pass' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+      await service.tool(reviewer, 'workflow_report', { verdict: 'unclear' });
+      expect(service.get(id).attempts[2].reportedSummary).toBeUndefined();
       await expect(service.tool(reviewer, 'changes_list', { versionId: b.versionId })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
       await expect(service.tool(reviewer, 'changes_compare', { versionId: b.versionId, baseVersionId: a.versionId })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
       await expect(service.tool(reviewer, 'changes_conflicts', { leftId: a.versionId, rightId: b.versionId, path: 'file.txt' })).rejects.toMatchObject({ code: 'AGENT_NOT_ALLOWED' });
@@ -208,6 +242,32 @@ describe('WorkflowService', () => {
     h.finish(1, 'published');
     await dispatched();
     expect(service.get(id).status).toBe('completed');
+  });
+
+  it('rechecks a claimed but not yet submitted step when the reviewed version changed', async () => {
+    const engine = new WorkflowEngine(h.store);
+    const { id } = engine.start(h.spec([
+      step('write', { mode: 'work', worktree: true }),
+      step('review', { dependsOn: ['write'] }),
+      step('next', { when: { stepId: 'review', verdict: 'pass' } }),
+    ]));
+    const [write] = engine.claim(id);
+    const delivery = { versionId: 'A', files: 1, complete: true, createdAt: write.createdAt,
+      base: 'base', branch: 'branch', head: 'head', indexTree: 'index', indexHash: 'hash', tree: 'tree', pending: true };
+    engine.execution.receive(id, write.id, a => { a.worktreeProjectId = 'worktree'; });
+    engine.settle(id, write.id, { status: 'completed', delivery });
+    const [review] = engine.claim(id);
+    engine.execution.receive(id, review.id, a => {
+      a.inputDeliveries = [{ attemptId: write.id, workspaceId: 'worktree', sessionId: write.sessionId, delivery }];
+      a.reviewedVersionIds = ['A'];
+    });
+    engine.settle(id, review.id, { status: 'completed', verdict: 'pass' });
+    expect(engine.claim(id)).toMatchObject([{ stepId: 'next' }]);
+    engine.execution.update(id, run => { run.attempts[0].delivery = { ...delivery, versionId: 'B' }; });
+    service.recover();
+    await dispatched();
+    expect(h.submitted).toHaveLength(0);
+    expect(service.get(id).attempts[2].status).toBe('failed');
   });
 
   it('persists an owner decision, dispatches only the matching branch, and stops exactly the active run', async () => {
@@ -289,6 +349,30 @@ describe('WorkflowService', () => {
     h.finish(3, 'summary');
     await dispatched();
     expect(service.get(id).status).toBe('completed');
+  });
+
+  it('does not advance a review when capturing the worktree failed', async () => {
+    const git = new GitService({ stateDir: tmpdir() });
+    vi.spyOn(git, 'createWorktree').mockResolvedValue({ path: '/tmp/workflow-peer', head: '1'.repeat(40), branch: 'peer' });
+    await service.close();
+    h.store.close();
+    h = harness({ cwd: '/tmp/workflow', git });
+    service = h.open();
+    vi.spyOn(service.deliveries, 'capture').mockRejectedValueOnce(new Error('capture failed'));
+    const { id } = service.start(h.spec([
+      step('write', { mode: 'work', worktree: true }),
+      step('review', { dependsOn: ['write'] }),
+      step('next', { when: { stepId: 'review', verdict: 'pass' } }),
+    ]));
+    await dispatched();
+    h.finish(0, 'implemented');
+    await vi.waitFor(() => expect(h.submitted).toHaveLength(2));
+    expect(service.get(id).attempts[0].deliveryError).toBe('capture failed');
+    await expect(service.tool(h.session(1), 'workflow_report', { verdict: 'pass' })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    h.finish(1, 'WORKFLOW_RESULT pass');
+    await vi.waitFor(() => expect(service.get(id).status).toBe('failed'));
+    expect(service.get(id).attempts[1].verdict).toBeUndefined();
+    expect(h.submitted).toHaveLength(2);
   });
 
   it('prevents a missing verdict from silently bypassing a conditional check', async () => {

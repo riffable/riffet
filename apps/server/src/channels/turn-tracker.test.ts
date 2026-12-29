@@ -280,3 +280,190 @@ describe('ChannelTurnTracker terminal corrections', () => {
     expect(live.send).not.toHaveBeenCalled();
   });
 });
+
+describe('ChannelTurnTracker footer model & queued turn serialization', () => {
+  beforeEach(() => vi.useFakeTimers({ now: new Date('2026-12-25T06:10:00.000Z') }));
+  afterEach(() => vi.useRealTimers());
+
+  function multiRunFixture() {
+    const runs = new Map<string, Run>();
+    const settings = new Map<string, string>();
+    const bindings = new ChannelBindings({
+      getSetting(key: string, fallback: unknown) { return settings.has(key) ? JSON.parse(settings.get(key)!) : fallback; },
+      setSetting(key: string, value: unknown) { settings.set(key, JSON.stringify(value)); },
+    } as Store);
+    const session: Session = {
+      id: 'session-q', projectId: 'project', kind: 'native', backendId: 'claude', state: 'running', title: 'Topic',
+      model: 'gemini-4-neon[effort=high]', tags: [], mode: 'agent',
+      createdAt: '2026-12-25T06:00:00.000Z', updatedAt: '2026-12-25T06:10:00.000Z',
+    };
+    bindings.bind(address, false, session.id);
+
+    const events: string[] = [];
+    const finishHooks = new Map<string, () => Promise<void>>();
+    const finishedViews: TurnView[] = [];
+    const openTurn = vi.fn<ChannelConnection['openTurn']>(async (_addr, view) => {
+      events.push(`open:${view.runId}`);
+      return {
+        update: () => undefined,
+        async finish(finalView) {
+          events.push(`finish-start:${finalView.runId}`);
+          await finishHooks.get(finalView.runId)?.();
+          finishedViews.push(finalView);
+          events.push(`finish-end:${finalView.runId}`);
+        },
+        state: () => ({ kind: 'feishu', data: { messageId: `card-${view.runId}` } }),
+      };
+    });
+    const acknowledge = vi.fn<ChannelConnection['acknowledge']>().mockResolvedValue(undefined);
+    const connection = { openTurn, resumeTurn: vi.fn(), acknowledge, send: vi.fn() } as unknown as ChannelConnection;
+    let statusPhase: 'idle' | 'busy' = 'busy';
+    const state = {
+      deps: {
+        store: {
+          getRun: (id: string) => { const found = runs.get(id); if (!found) throw new Error('missing'); return found; },
+          getSession: () => session,
+          listActiveRuns: () => [...runs.values()].filter(item => item.state === 'queued' || item.state === 'running'),
+          getNativeContext: () => undefined,
+        },
+        lastPromptTokens: () => undefined,
+        ingest: { read: async () => undefined, follow: () => () => undefined },
+        timeline: {
+          ready: async () => undefined, subscribe: () => () => undefined,
+          runTurn: (run: Run) => ({ runId: run.id, turn: run.id, startPos: 1 }),
+          page: () => ({ rows: [] }), turnText: (_sid: string, turn: string) => ({ answer: `answer:${turn}` }),
+        },
+        nativeBackends: {
+          status: () => ({ phase: statusPhase }),
+          watchControl: () => ({ status: () => ({ phase: statusPhase }), context: () => undefined, close: () => undefined }),
+          catalog: {
+            entry: async () => ({
+              label: 'Claude Code',
+              models: [
+                { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
+                { value: 'auto_model/sprout-beta', name: 'sprout-beta' },
+              ],
+            }),
+          },
+        },
+      },
+      bindings,
+      identities: { isBound: () => true },
+      runtimes: new Map([[address.account, { resumed: true, provider: { capabilities: { queuedAck: true }, meta: { card: { mentionOnComplete: false } } } }]]),
+      trackers: new Map(),
+      follows: new Map(),
+      refs: new Map(),
+      anchors: new Map(),
+      modelNames: new Map(),
+      isClosed: () => false,
+      connectionOf: () => connection,
+      projectOf: () => undefined,
+      addRef: () => 'stop',
+      threadAnchor: () => undefined,
+    } as unknown as ChannelSharedState;
+    const tracker = new ChannelTurnTracker(state, new ChannelModelPicker(state, () => undefined));
+    return {
+      session, runs, events, finishHooks, finishedViews, openTurn, acknowledge, state, tracker,
+      setPhase(phase: 'idle' | 'busy') { statusPhase = phase; },
+      put(run: Run, opts?: { anchor?: ReplyAnchor; queuedAck?: boolean }) {
+        runs.set(run.id, run);
+        if (opts?.anchor) state.anchors.set(anchorKey(address, run.commandId), { anchor: opts.anchor, ...(opts.queuedAck ? { queuedAck: true } : {}) });
+        tracker.runChanged(run);
+      },
+    };
+  }
+
+  it('uses each turn’s resolved model and dispatch start time in the footer even after a session model switch', async () => {
+    const h = multiRunFixture();
+    const base = nativeRun({ state: 'running', delivery: 'observed', stage: 'executing', id: true, turn: true });
+    const r1: Run = {
+      ...base, id: 'r1', sessionId: h.session.id, commandId: 'm1',
+      createdAt: '2026-12-25T06:10:00.000Z', updatedAt: '2026-12-25T06:10:00.000Z',
+      native: { ...base.native!, config: { mode: 'agent', model: 'gemini-4-neon[effort=high]' }, resolvedConfig: { mode: 'agent', model: 'gemini-4-neon[effort=high]' } },
+    };
+    h.put(r1, { anchor: { messageId: 'm1', inThread: true } });
+    await vi.advanceTimersByTimeAsync(500);
+
+    // Mid-turn model switch marks session with the next model while r1 is still running on gemini-4-neon.
+    h.session.model = 'auto_model/sprout-beta[context=default]';
+    h.session.configPending = true;
+
+    const r1Done = nativeRun({ state: 'completed', delivery: 'observed', stage: 'completed', id: true, turn: true });
+    h.put({
+      ...r1Done, id: 'r1', sessionId: h.session.id, commandId: 'm1',
+      createdAt: '2026-12-25T06:10:00.000Z', updatedAt: '2026-12-25T06:10:30.000Z',
+      native: { ...r1Done.native!, config: { mode: 'agent', model: 'gemini-4-neon[effort=high]' }, resolvedConfig: { mode: 'agent', model: 'gemini-4-neon[effort=high]' } },
+    });
+    await vi.runAllTimersAsync();
+
+    expect(h.finishedViews[0]!.footer).toMatchObject({
+      agent: 'Claude Code',
+      model: 'Gemini 4 Neon',
+      modelMarks: ['high'],
+      elapsedMs: 30_000,
+    });
+
+    // Next turn waited 2 minutes in queue before dispatching and ran for 15 seconds on sprout-beta.
+    h.session.configPending = false;
+    const dispatchAt = Date.parse('2026-12-25T06:12:00.000Z');
+    const r2Done = nativeRun({ state: 'completed', delivery: 'observed', stage: 'completed', id: true, turn: true });
+    h.put({
+      ...base, id: 'r2', sessionId: h.session.id, commandId: 'm2',
+      createdAt: '2026-12-25T06:10:00.000Z', updatedAt: '2026-12-25T06:12:00.000Z',
+      native: { ...base.native!, config: { mode: 'agent', model: 'gemini-4-neon[effort=high]' }, resolvedConfig: { mode: 'agent', model: 'auto_model/sprout-beta[context=default]' }, timings: { dispatchAt } },
+    }, { anchor: { messageId: 'm2', inThread: true } });
+    h.put({
+      ...r2Done, id: 'r2', sessionId: h.session.id, commandId: 'm2',
+      createdAt: '2026-12-25T06:10:00.000Z', updatedAt: '2026-12-25T06:12:15.000Z',
+      native: { ...r2Done.native!, config: { mode: 'agent', model: 'gemini-4-neon[effort=high]' }, resolvedConfig: { mode: 'agent', model: 'auto_model/sprout-beta[context=default]' }, timings: { dispatchAt } },
+    });
+    await vi.runAllTimersAsync();
+
+    expect(h.finishedViews[1]!.footer).toMatchObject({
+      agent: 'Claude Code',
+      model: 'sprout-beta',
+      elapsedMs: 15_000,
+    });
+    expect(h.finishedViews[1]!.footer.modelMarks).toBeUndefined();
+  });
+
+  it('keeps queued turns off the surface and waits for the prior turn to finish finalizing before opening the next COT', async () => {
+    const h = multiRunFixture();
+    const runningBase = nativeRun({ state: 'running', delivery: 'observed', stage: 'executing', id: true, turn: true });
+    const queuedBase = nativeRun({ state: 'queued', delivery: 'queued', stage: 'queued' });
+    const doneBase = nativeRun({ state: 'completed', delivery: 'observed', stage: 'completed', id: true, turn: true });
+
+    const r1: Run = { ...runningBase, id: 'r1', sessionId: h.session.id, commandId: 'm1' };
+    const r2Queued: Run = { ...queuedBase, id: 'r2', sessionId: h.session.id, commandId: 'm2' };
+    const m2Anchor: ReplyAnchor = { messageId: 'm2', inThread: true };
+
+    h.put(r1, { anchor: { messageId: 'm1', inThread: true } });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(h.events).toEqual(['open:r1']);
+
+    // A second message arrives while r1 is still running: it stays queued with no surface opened.
+    h.put(r2Queued, { anchor: m2Anchor, queuedAck: true });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(h.events).toEqual(['open:r1']);
+    expect(h.openTurn).toHaveBeenCalledTimes(1);
+
+    // r1 completes, but its final card/COT close takes time; meanwhile dispatch starts r2 300ms later.
+    let releaseR1Finish!: () => void;
+    h.finishHooks.set('r1', () => new Promise<void>(resolve => { releaseR1Finish = resolve; }));
+    h.put({ ...doneBase, id: 'r1', sessionId: h.session.id, commandId: 'm1' });
+    await vi.advanceTimersByTimeAsync(50);
+    expect(h.events).toEqual(['open:r1', 'finish-start:r1']);
+
+    h.put({ ...runningBase, id: 'r2', sessionId: h.session.id, commandId: 'm2' });
+    await vi.advanceTimersByTimeAsync(1000);
+    // r2 must NOT open its COT/surface while r1 is still finalizing its final answer card.
+    expect(h.events).toEqual(['open:r1', 'finish-start:r1']);
+    expect(h.acknowledge).not.toHaveBeenCalledWith(m2Anchor, 'received');
+
+    // Once r1 finishes posting its final card, r2 upgrades its reaction and opens its COT strictly after r1.
+    releaseR1Finish();
+    await vi.runAllTimersAsync();
+    expect(h.events).toEqual(['open:r1', 'finish-start:r1', 'finish-end:r1', 'open:r2']);
+    expect(h.acknowledge).toHaveBeenCalledWith(m2Anchor, 'received');
+  });
+});

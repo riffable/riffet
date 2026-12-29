@@ -38,7 +38,7 @@
 
 ### 键盘与无障碍
 
-原生 `<button type="button">`（`asChild` 时由子元素承担）；Enter / Space 触发。文字按钮的名称就是标签；图标按钮必须同时有 `aria-label` 和 `Tip`，快捷键放 `Tip kbd`。触屏上 `no-hover` 的最小点击区 44，但 `Button` 本身没有放大，见现状。
+原生 `<button type="button">`（`asChild` 时由子元素承担）；Enter / Space 触发。文字按钮的名称就是标签；图标按钮必须同时有 `aria-label` 和 `Tip`，快捷键放 `Tip kbd`。无悬停能力或主要指针为触控时，`Button` 的点击区至少 44 × 44，含支持悬停的触屏设备。
 
 ### 文案
 
@@ -53,7 +53,6 @@
 ### 现状
 
 - 原生 `<button>` 约 230 处，`Button` 约 520 处（`components/ui/button` 被 110 个文件导入）；剩余原生按钮多为有定制外观或特殊键盘模型的控件（如页签关闭钮、圆形发送钮），各自写样式。
-- 触屏点击区：`Button` 各尺寸在 `no-hover` 下没有最小 44 的约束，手机上靠调用方加 `min-h-11`（如 `SettingsRow` 的 `max-md:[&_button:not([role=switch])]:min-h-11`）。
 - 进行中的 `Button` 已改用 `busy`；非 `Button` 的元素（如 `QuickCreate` 的圆形发送钮）仍自己换 `Spinner`。
 
 ## StatusPill
