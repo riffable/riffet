@@ -131,13 +131,6 @@ public sealed partial class ConversationView : UserControl
         RefreshHeader();
     }
 
-    public void UpdateTranscriptRow(ConversationTarget target, TranscriptRow row)
-    {
-        if (_target != target) return;
-        Transcript.UpsertRow(row);
-        RefreshHeader();
-    }
-
     private void Subscribe()
     {
         if (_subscribed || _model is null) return;
@@ -247,7 +240,9 @@ public sealed partial class ConversationView : UserControl
 
     private void RefreshWidth()
     {
-        var width = _model?.Preferences.ReadingColumnWidth ?? new LocalPreferences().ReadingColumnWidth;
+        var preferences = _model?.Preferences ?? new LocalPreferences();
+        Transcript.SetTextScale(preferences.FontScale);
+        var width = preferences.ReadingColumnWidth;
         ReadingColumn.MaxWidth = Math.Clamp(width, 640, 1600);
     }
 

@@ -35,7 +35,9 @@ import riffet.contracts.TERMINAL_KEPT_ROWS_MAC
 import riffet.contracts.TerminalAppearance
 import riffet.contracts.TerminalClipboardWrite
 import riffet.contracts.WORKSPACE_PANE_BUDGET_MAX_PANES
+import riffet.core.ReasoningChannel
 import riffet.core.TimelineItem
+import riffet.core.splitToolPath
 import riffet.i18n.L10n
 import riffet.shared.AppLog
 import riffet.shared.DeviceTokenStore
@@ -729,7 +731,7 @@ class WinHost(
                 put("text", item.text)
             }
             is TimelineItem.Thought -> {
-                put("kind", "thinking")
+                put("kind", if (item.channel == ReasoningChannel.NARRATION) "narration" else "thinking")
                 put("text", item.text)
             }
             is TimelineItem.Tool -> {
@@ -738,9 +740,28 @@ class WinHost(
                 put("title", view.title)
                 put("running", view.running)
                 if (view.failed) put("status", "failed")
+                if (!view.opensSubagent) put("tool", buildJsonObject {
+                    val row = view.row
+                    put("icon", row.icon)
+                    put("verb", row.verb)
+                    put("primaryKind", row.primaryKind)
+                    put("primary", if (row.primaryKind == "path") splitToolPath(row.primary).name else row.primary)
+                    if (row.primaryKind == "path") put("path", row.primary)
+                    row.prefix?.let { put("prefix", it) }
+                    row.secondary?.let { put("secondary", it) }
+                    row.lineRange?.let { put("lineRange", it) }
+                    row.lineCount?.let { put("lineCount", it) }
+                    row.extraCommands?.let { put("extraCommands", it) }
+                    row.extraFiles?.let { put("extraFiles", it) }
+                    if (view.dangling) put("dangling", true)
+                    if (view.showsDiffStats) {
+                        put("added", view.added)
+                        put("removed", view.removed)
+                    }
+                })
                 val body = buildList {
                     view.detail?.let { add(it) }
-                    view.command?.takeIf { it != view.title }?.let { add(it) }
+                    view.command?.let { add(it) }
                     if (view.showsDiffStats) add("+${view.added} −${view.removed}")
                     for (location in view.locations) add(location.path + (location.line?.let { ":$it" } ?: ""))
                     for (block in view.blocks) when (block) {

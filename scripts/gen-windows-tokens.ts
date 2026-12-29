@@ -3,7 +3,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BROWSER_PLUGIN_BUDGET, FILE_BUDGET, WORKSPACE_PANE_BUDGET } from '../packages/contracts/src/budgets.js';
 import { DESKTOP_TEXT, MAC_MOTION, MOTION_DURATION, SPACE } from '../packages/contracts/src/design-tokens.js';
-import { DESKTOP_STYLE, type DesktopStyleLength } from '../packages/contracts/src/interface-styles.js';
+import { DESKTOP_STYLE, WEB_CORNER_STYLES, type DesktopStyleLength } from '../packages/contracts/src/interface-styles.js';
 import { SHORTCUTS, type ShortcutDefinition } from '../packages/contracts/src/shortcuts.js';
 import { DEFAULT_WEB_THEME_ID, parseColor, THEME_ROLES, WEB_BUILTIN_THEMES } from '../packages/contracts/src/theme.js';
 import { lucideNodes, toPath } from './svg-icon-path.js';
@@ -208,6 +208,8 @@ function renderInterfaceStyles(): string {
   const properties: [name: string, value: string, type?: string][] = [
     ...Object.entries(layout).map(([name, value]): [string, string] => [pascal(name), String(value)]),
     ...Object.entries(radii).map(([name, value]): [string, string] => [`${pascal(name)}Radius`, length(value)]),
+    ['BubbleRadius', String(WEB_CORNER_STYLES.standard.bubble)],
+    ['SmallRadius', String(WEB_CORNER_STYLES.standard.small)],
   ];
   for (const [role, size] of Object.entries(text)) {
     const name = pascal(role);
@@ -276,11 +278,11 @@ ${SHORTCUTS.flatMap(renderShortcut).join('\n')}
 
 function renderIcons(): string {
   const names = [
-    'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Bell', 'Blocks', 'Bot', 'Check',
+    'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'Bell', 'Blocks', 'Bot', 'Brain', 'Check',
     'ChevronDown', 'ChevronRight', 'CircleAlert', 'Copy', 'Ellipsis', 'Eraser', 'ExternalLink',
-    'Eye', 'FileCode', 'Files', 'Filter', 'Folder', 'FolderOpen', 'FolderPlus',
-    'GitBranch', 'GitCompare', 'Globe', 'Globe2', 'HardDrive', 'Inbox', 'Info',
-    'Keyboard', 'ListFilter', 'Maximize', 'Mic', 'Minus', 'Monitor', 'Network',
+    'Eye', 'FileCode', 'FileText', 'Files', 'Filter', 'Folder', 'FolderOpen', 'FolderPlus',
+    'GitBranch', 'GitCompare', 'Globe', 'Globe2', 'HardDrive', 'Image', 'Inbox', 'Info',
+    'Keyboard', 'ListChecks', 'ListFilter', 'Maximize', 'MessageSquare', 'Mic', 'Minus', 'Monitor', 'Network',
     'Palette', 'PanelLeft', 'PanelRight', 'PanelsTopLeft', 'Pin', 'Plus', 'RefreshCw',
     'Search', 'Settings', 'Settings2', 'ShieldCheck', 'Square', 'SquarePen', 'SquareTerminal',
     'TriangleAlert', 'X',

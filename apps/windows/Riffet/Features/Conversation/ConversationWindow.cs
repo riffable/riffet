@@ -1,5 +1,6 @@
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Riffet.Features.Conversation;
 using Riffet.Theme;
 
@@ -27,16 +28,11 @@ internal sealed class ConversationWindow : Window
         Target = target;
         _tabIndex = model.Workbench.OpenTabs.IndexOf(target.SessionId);
         State = new WorkbenchState(model.Workbench, target.SessionId);
-        Content = _view;
+        var root = new Grid { Children = { _view } };
+        Content = root;
         _view.Bind(model, State);
         RefreshTitle();
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(_view.TitleBarDragArea);
-        _view.SizeChanged += (_, _) =>
-        {
-            var inset = AppWindow.TitleBar.RightInset;
-            _view.HeaderInset = inset > 0 ? inset / (_view.XamlRoot?.RasterizationScale ?? 1) : 140;
-        };
+        _view.HeaderInset = new WindowFrame(this, root, _view.TitleBarDragArea).Inset;
         WindowRouter.SetInitialBounds(this, (int)model.Preferences.ReadingColumnWidth, 800);
         ApplyTheme();
         ThemeManager.Current.Changed += ApplyTheme;
@@ -128,7 +124,5 @@ internal sealed class ConversationWindow : Window
         var theme = ThemeManager.Current;
         _view.RequestedTheme = theme.IsDark ? ElementTheme.Dark : ElementTheme.Light;
         _view.Background = ThemeManager.Brush("RiffetBgBrush");
-        if (AppWindowTitleBar.IsCustomizationSupported())
-            AppWindow.TitleBar.ButtonForegroundColor = ThemeManager.ToWinColor(theme.Palette.Fg);
     }
 }

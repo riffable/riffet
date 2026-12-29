@@ -28,7 +28,7 @@ public sealed partial class CommandPaletteOverlay : UserControl
     private Control? _previousFocus;
     private bool _composing;
 
-    public Thickness PanelMargin => new(Space.Lg, Space.Xxl, Space.Lg, Space.Xxl);
+    public Thickness PanelMargin => new(Space.Lg, InterfaceStyles.Riffet.Header + Space.Sm, Space.Lg, Space.Xxl);
     public Thickness PanelPadding => new(Space.Md);
     public double PanelWidth => InterfaceStyles.Riffet.SidebarWidth * 2 + Space.Xxl * 2;
     public CornerRadius PanelRadius => new(InterfaceStyles.Riffet.FloatingRadius);

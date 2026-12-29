@@ -13,7 +13,7 @@
                 <StackPanel x:Name="AttachmentChips" Orientation="Horizontal" />
             </ScrollViewer>
             <TextBox x:Name="Prompt" AcceptsReturn="True" TextWrapping="Wrap"
-                     MinHeight="52" MaxHeight="240" PlaceholderText="输入消息"
+                     MinHeight="52" MaxHeight="240" UseSystemFocusVisuals="False" PlaceholderText="输入消息"
                      AutomationProperties.Name="消息" Style="{StaticResource RiffetPlainTextBoxStyle}"
                      TextChanged="OnPromptChanged" Paste="OnPaste" />
             <TextBlock x:Name="Status" Foreground="{ThemeResource RiffetDangerBrush}" Visibility="Collapsed" TextWrapping="Wrap"
@@ -21,54 +21,43 @@
             <Grid x:Name="ToolBar" ColumnSpacing="{x:Bind tokens:Space.Xs}">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Button x:Name="AttachButton" Click="OnAdd" Style="{StaticResource RiffetIconButtonStyle}"
-                        ToolTipService.ToolTip="添加附件" AutomationProperties.Name="添加附件">
-                    <theme:RiffetIcon NameKey="Plus" />
+                        VerticalAlignment="Center" ToolTipService.ToolTip="添加附件" AutomationProperties.Name="添加附件">
+                    <theme:RiffetIcon NameKey="Plus" Width="{x:Bind tokens:FontSize.Xl}" Height="{x:Bind tokens:FontSize.Xl}" />
                 </Button>
-                <Grid Grid.Column="1">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Button x:Name="ApprovalButton" Click="OnApproval" HorizontalAlignment="Left"
-                            Style="{StaticResource RiffetChipButtonStyle}" Background="Transparent">
-                        <Grid ColumnSpacing="{x:Bind tokens:Space.Xs}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <theme:RiffetIcon NameKey="ShieldCheck" />
-                            <TextBlock Grid.Column="1" x:Name="ApprovalName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <theme:RiffetIcon Grid.Column="2" NameKey="ChevronDown"
-                                              Width="{x:Bind tokens:Space.Md}" Height="{x:Bind tokens:Space.Md}" />
-                        </Grid>
-                    </Button>
-                    <Button x:Name="ModelButton" Grid.Column="1" Click="OnModel" HorizontalAlignment="Right"
-                            Style="{StaticResource RiffetChipButtonStyle}" Background="Transparent">
-                        <Grid ColumnSpacing="{x:Bind tokens:Space.Xs}">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="Auto" />
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <theme:RiffetIcon NameKey="Bot" Foreground="{ThemeResource RiffetAccentBrush}" />
-                            <TextBlock Grid.Column="1" x:Name="ModelName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <theme:RiffetIcon Grid.Column="2" NameKey="ChevronDown"
-                                              Width="{x:Bind tokens:Space.Md}" Height="{x:Bind tokens:Space.Md}" />
-                        </Grid>
-                    </Button>
-                </Grid>
-                <Button x:Name="DictationButton" Grid.Column="2" Click="OnDictation" Style="{StaticResource RiffetIconButtonStyle}"
-                        ToolTipService.ToolTip="语音输入" AutomationProperties.Name="语音输入">
-                    <theme:RiffetIcon NameKey="Mic" />
+                <Button x:Name="DictationButton" Grid.Column="1" Click="OnDictation" Style="{StaticResource RiffetIconButtonStyle}"
+                        VerticalAlignment="Center" ToolTipService.ToolTip="语音输入" AutomationProperties.Name="语音输入">
+                    <theme:RiffetIcon NameKey="Mic" Width="{x:Bind tokens:FontSize.Xl}" Height="{x:Bind tokens:FontSize.Xl}" />
                 </Button>
-                <Button x:Name="SendButton" Grid.Column="3" Click="OnSendOrStop" Style="{StaticResource RiffetSendButtonStyle}"
-                        AutomationProperties.Name="发送">
+                <Button x:Name="ApprovalButton" Grid.Column="2" Click="OnApproval"
+                        VerticalAlignment="Center" Style="{StaticResource RiffetIconButtonStyle}">
+                    <theme:RiffetIcon x:Name="ApprovalIcon" NameKey="ShieldCheck"
+                                      Width="{x:Bind tokens:FontSize.Xl}" Height="{x:Bind tokens:FontSize.Xl}" />
+                </Button>
+                <Button x:Name="ModelButton" Grid.Column="3" Click="OnModel" HorizontalAlignment="Right"
+                        VerticalAlignment="Center" Style="{StaticResource RiffetChipButtonStyle}"
+                        Background="Transparent" Foreground="{ThemeResource RiffetFg3Brush}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <theme:RiffetIcon x:Name="ModelIcon" NameKey="Bot" VerticalAlignment="Center"
+                                          Foreground="{ThemeResource RiffetAccentBrush}" Visibility="Collapsed" />
+                        <TextBlock Grid.Column="1" x:Name="ModelName" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        <theme:RiffetIcon Grid.Column="2" x:Name="ModelArrow" NameKey="ChevronDown" VerticalAlignment="Center"
+                                          Foreground="{ThemeResource RiffetFg3Brush}"
+                                          Width="{x:Bind tokens:Space.Md}" Height="{x:Bind tokens:Space.Md}" />
+                    </Grid>
+                </Button>
+                <Button x:Name="SendButton" Grid.Column="4" Click="OnSendOrStop" Style="{StaticResource RiffetSendButtonStyle}"
+                        VerticalAlignment="Center" AutomationProperties.Name="发送">
                     <theme:RiffetIcon x:Name="SendIcon" NameKey="ArrowUp" Foreground="{ThemeResource RiffetPrimaryFgBrush}" />
                 </Button>
             </Grid>

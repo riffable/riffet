@@ -22,14 +22,14 @@ internal static class ProseBlockRenderer
     private static readonly Lazy<bool> UsesBinaryWire = new(() =>
         ProseEngine.ParseJson("Riffet", RiffetProseFlags.None)?.StartsWith("RPRS", StringComparison.Ordinal) == true);
 
-    public static FrameworkElement RenderAnswer(AssistantMessageRow message)
+    public static FrameworkElement RenderAnswer(AssistantMessageRow message, double scale)
     {
-        var answer = Render(message.Markdown, message.IsStreaming);
+        var answer = Render(message.Markdown, message.IsStreaming, scale);
         if (message.IsStreaming || string.IsNullOrEmpty(message.Markdown)) return answer;
         return new StackPanel { Spacing = Space.Sm, Children = { answer, CopyButton(message.Markdown, "复制回答") } };
     }
 
-    public static FrameworkElement Render(string markdown, bool streaming = false)
+    public static FrameworkElement Render(string markdown, bool streaming = false, double scale = 1, bool muted = false)
     {
         try
         {
@@ -42,11 +42,11 @@ internal static class ProseBlockRenderer
                 var panel = new StackPanel();
                 foreach (var block in blocks)
                 {
-                    var item = RenderBlock(block);
+                    var item = RenderBlock(block, scale, muted);
                     if (panel.Children.Count > 0)
                     {
                         var margin = item.Margin;
-                        var top = block.ListDepth > 0 || block.Marker > 0 ? Space.Xs : Space.Lg;
+                        var top = block.ListDepth > 0 || block.Marker > 0 ? Space.Xs : muted ? Space.Sm : Space.Md + Space.Xxs;
                         item.Margin = new Thickness(margin.Left, top, margin.Right, margin.Bottom);
                     }
                     panel.Children.Add(item);
@@ -61,26 +61,26 @@ internal static class ProseBlockRenderer
             // Keep the original text readable with an incompatible or missing native library.
         }
 
-        return PlainText(markdown);
+        return PlainText(markdown, scale, muted);
     }
 
-    internal static TextBlock PlainText(string text) => new()
+    internal static TextBlock PlainText(string text, double scale = 1, bool muted = false) => new()
     {
         Text = text,
         TextWrapping = TextWrapping.Wrap,
-        FontSize = FontSize.Base,
+        FontSize = (muted ? FontSize.Sm : FontSize.Base) * scale,
         FontFamily = RiffetFont.UiFamily,
-        Foreground = ThemeManager.Brush("RiffetFgBrush"),
-        LineHeight = InterfaceStyles.Riffet.ReadingLineHeight,
+        Foreground = ThemeManager.Brush(muted ? "RiffetFg3Brush" : "RiffetFgBrush"),
+        LineHeight = (muted ? FontSize.SmLineHeight : InterfaceStyles.Riffet.ReadingLineHeight) * scale,
         IsTextSelectionEnabled = true,
     };
 
-    private static FrameworkElement RenderBlock(ProseBlock block)
+    private static FrameworkElement RenderBlock(ProseBlock block, double scale, bool muted)
     {
         FrameworkElement content;
         if (block.Kind == "code")
         {
-            content = RenderCode(block.Text, block.Language);
+            content = RenderCode(block.Text, block.Language, scale);
         }
         else if (block.Kind == "rule")
         {
@@ -92,21 +92,21 @@ internal static class ProseBlockRenderer
             {
                 IsTextSelectionEnabled = true,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = FontSize.Base,
+                FontSize = (muted ? FontSize.Sm : FontSize.Base) * scale,
                 FontFamily = RiffetFont.UiFamily,
-                Foreground = ThemeManager.Brush("RiffetFgBrush"),
-                LineHeight = InterfaceStyles.Riffet.ReadingLineHeight,
+                Foreground = ThemeManager.Brush(muted ? "RiffetFg3Brush" : "RiffetFgBrush"),
+                LineHeight = (muted ? FontSize.SmLineHeight : InterfaceStyles.Riffet.ReadingLineHeight) * scale,
             };
             var paragraph = new Paragraph();
-            if (block.Kind == "heading")
+            if (!muted && block.Kind == "heading")
             {
                 paragraph.FontWeight = FontWeights.Medium;
-                paragraph.FontSize = block.Level switch
+                paragraph.FontSize = scale * (block.Level switch
                 {
                     1 => FontSize.Xxl, 2 => FontSize.Xl, 3 => FontSize.Lg, _ => FontSize.Base,
-                };
+                });
             }
-            foreach (var run in block.Runs) paragraph.Inlines.Add(RenderInline(run));
+            foreach (var run in block.Runs) paragraph.Inlines.Add(RenderInline(run, scale));
             rich.Blocks.Add(paragraph);
             content = rich;
         }
@@ -130,8 +130,8 @@ internal static class ProseBlockRenderer
             };
             listLine.Children.Add(new TextBlock
             {
-                Text = marker, MinWidth = Space.Lg, FontSize = FontSize.Base,
-                LineHeight = InterfaceStyles.Riffet.ReadingLineHeight, Foreground = ThemeManager.Brush("RiffetFg2Brush"),
+                Text = marker, MinWidth = Space.Lg, FontSize = (muted ? FontSize.Sm : FontSize.Base) * scale,
+                LineHeight = (muted ? FontSize.SmLineHeight : InterfaceStyles.Riffet.ReadingLineHeight) * scale, Foreground = ThemeManager.Brush("RiffetFg2Brush"),
             });
             Grid.SetColumn(content, 1);
             listLine.Children.Add(content);
@@ -152,7 +152,7 @@ internal static class ProseBlockRenderer
         return content;
     }
 
-    private static Inline RenderInline(ProseRun value)
+    private static Inline RenderInline(ProseRun value, double scale)
     {
         if (value.Kind == "break") return value.Hard ? new LineBreak() : new Run { Text = " " };
         var run = new Run { Text = value.Text };
@@ -162,7 +162,7 @@ internal static class ProseBlockRenderer
         if (value.Kind is "code" or "kbd")
         {
             run.FontFamily = RiffetFont.MonoFamily;
-            run.FontSize = FontSize.Sm;
+            run.FontSize = FontSize.Sm * scale;
             run.Foreground = ThemeManager.Brush("RiffetFg2Brush");
         }
         if (!WebHandoffRoutes.IsSafeExternalUrl(value.Url)) return run;
@@ -214,7 +214,7 @@ internal static class ProseBlockRenderer
         return button;
     }
 
-    private static Border RenderCode(string text, string? language)
+    private static Border RenderCode(string text, string? language, double scale)
     {
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -230,7 +230,7 @@ internal static class ProseBlockRenderer
         header.Children.Add(copy);
 
         var code = PlainText(text);
-        RiffetFont.Code().ApplyTo(code);
+        RiffetFont.Code(scale).ApplyTo(code);
         code.TextWrapping = TextWrapping.NoWrap;
         return new Border
         {

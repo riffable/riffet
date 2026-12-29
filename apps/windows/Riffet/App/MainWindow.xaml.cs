@@ -19,6 +19,7 @@ public sealed partial class MainWindow : Window
 {
     private readonly AppModel _model;
     private readonly SessionTabsBar _sessionTabs;
+    private readonly WindowFrame _frame;
     private bool _allowClose;
     private bool _compactSidebar;
     private bool _showCompactSidebar;
@@ -29,6 +30,7 @@ public sealed partial class MainWindow : Window
         _sessionTabs = new SessionTabsBar(model.Workbench);
         InitializeComponent();
 
+        _frame = new WindowFrame(this, RootGrid, TitleBarDragArea, Space.Sm);
         ConfigureChrome();
         ApplyTheme();
         ThemeManager.Current.Changed += ApplyTheme;
@@ -59,8 +61,6 @@ public sealed partial class MainWindow : Window
 
     private void ConfigureChrome()
     {
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(TitleBarDragArea);
         var gap = Space.Sm;
         var header = InterfaceStyles.Riffet.Header;
         WorkbenchGrid.Padding = new Thickness(0, gap, gap, gap);
@@ -84,8 +84,6 @@ public sealed partial class MainWindow : Window
     {
         var theme = ThemeManager.Current;
         RootGrid.RequestedTheme = theme.IsDark ? ElementTheme.Dark : ElementTheme.Light;
-        if (AppWindowTitleBar.IsCustomizationSupported())
-            AppWindow.TitleBar.ButtonForegroundColor = ThemeManager.ToWinColor(theme.Palette.Fg);
     }
 
     private void BindComponents()
@@ -203,6 +201,8 @@ public sealed partial class MainWindow : Window
 
     public void ShowAndBringToFront()
     {
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
         AppWindow.Show();
         Activate();
     }
@@ -333,15 +333,11 @@ public sealed partial class MainWindow : Window
         HomeHost.Visibility = HomeHeader.Visibility = hasSession ? Visibility.Collapsed : Visibility.Visible;
         ConversationHost.Visibility = hasSession ? Visibility.Visible : Visibility.Collapsed;
 
-        // Caption buttons remain owned by Windows. The rightmost header reserves their physical width.
-        var scale = RootGrid.XamlRoot?.RasterizationScale ?? 1;
-        var inset = AppWindow.TitleBar.RightInset;
-        var caption = inset > 0 ? inset / scale : 140;
         var leading = pinned ? 0 : _showCompactSidebar ? sidebarWidth : 2 * Space.Xxl;
         ConversationHost.HeaderLeftInset = leading;
-        var trailing = docked ? 0 : caption;
+        var trailing = docked ? 0 : _frame.Inset;
         ConversationHost.HeaderInset = trailing;
-        InspectorHost.HeaderInset = docked ? caption : 0;
+        if (docked) InspectorHost.HeaderInset = _frame.Inset;
         HomeHeader.Padding = new Thickness(leading + gap, 0, trailing + gap, 0);
         if (changeTitleBar || changedPane)
             SetTitleBar(inspectorOnly ? InspectorHost.TitleBarDragArea :

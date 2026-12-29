@@ -48,8 +48,8 @@ public sealed partial class SettingsWindow : Window
     {
         _model = model;
         InitializeComponent();
-        ExtendsContentIntoTitleBar = true;
-        SetTitleBar(TitleBar);
+        var frame = new WindowFrame(this, Root, TitleBar);
+        TitleBar.Margin = new Thickness(0, 0, frame.Inset, 0);
         TitleBar.Height = InterfaceStyles.Riffet.Header;
         WindowTitle.Margin = new Thickness(Space.Xl, 0, 0, 0);
         RiffetFont.BarTitle().ApplyTo(WindowTitle);
@@ -130,8 +130,6 @@ public sealed partial class SettingsWindow : Window
         var dark = ThemeManager.Current.IsDark;
         Root.RequestedTheme = dark ? ElementTheme.Dark : ElementTheme.Light;
         PageSurface.Background = ThemeManager.Brush(dark ? "RiffetBgBrush" : "RiffetBgSubtleBrush");
-        if (Microsoft.UI.Windowing.AppWindowTitleBar.IsCustomizationSupported())
-            AppWindow.TitleBar.ButtonForegroundColor = ThemeManager.ToWinColor(ThemeManager.Current.Palette.Fg);
     }
 
     private void ModelChanged(object? sender, PropertyChangedEventArgs e)

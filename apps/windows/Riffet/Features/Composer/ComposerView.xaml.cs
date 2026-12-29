@@ -82,7 +82,19 @@ public sealed partial class ComposerView : UserControl
         Card.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.FloatingRadius);
         Body.Spacing = AttachmentChips.Spacing = Space.Xs;
         RecordingBar.ColumnSpacing = Space.Sm;
+        // The editor starts 16 DIP from the edge; toolbar buttons keep their own hit padding.
+        Prompt.Margin = new Thickness(Space.Sm, Space.Xs + Space.Xxs, Space.Sm, 0);
+        Status.Margin = new Thickness(Space.Sm, 0, Space.Sm, 0);
+        AttachmentBar.Margin = new Thickness(Space.Xs, Space.Xs, Space.Xs, 0);
+        Prompt.FontFamily = RiffetFont.UiFamily;
         Prompt.FontSize = TypeSize.Base;
+        Prompt.GotFocus += (_, _) => Card.BorderBrush = ThemeManager.Brush("RiffetAccentBrush");
+        Prompt.LostFocus += (_, _) => Card.BorderBrush = ThemeManager.Brush("RiffetLineStrongBrush");
+        ModelButton.Height = AttachButton.Height;
+        ModelButton.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.FloatingRadius);
+        ModelIcon.Margin = new Thickness(0, 0, Space.Xs, 0);
+        ModelArrow.Margin = new Thickness(Space.Xs, 0, 0, 0);
+        RiffetFont.Label().ApplyTo(ModelName);
         RecordingDuration.FontSize = TypeSize.Xs;
         RiffetFont.Caption().ApplyTo(Status);
         _input = new ComposerInput(Prompt, OnEnter, RefreshButtons);
@@ -187,6 +199,10 @@ public sealed partial class ComposerView : UserControl
             _homeProject = project;
             _draft = new Draft { Text = keepText ? Prompt.Text : "" };
             Prompt.PlaceholderText = "描述你要做的事";
+            Prompt.MinHeight = 76;
+            Prompt.MaxHeight = 320;
+            ModelButton.HorizontalAlignment = HorizontalAlignment.Left;
+            ModelIcon.Visibility = Visibility.Visible;
             Prompt.Text = _draft.Text;
             RenderAttachments();
             RefreshChoices();
@@ -202,6 +218,8 @@ public sealed partial class ComposerView : UserControl
     {
         if (_listening || _model is null) return;
         _listening = true;
+        _model.PropertyChanged += OnPreferencesChanged;
+        Prompt.FontSize = RiffetFont.Body(_model.Preferences.FontScale).Size;
         _workbench.PropertyChanged += OnWorkbenchChanged;
         _workbench.OpenTabs.CollectionChanged += OnTabsChanged;
         PruneDrafts();
@@ -215,9 +233,16 @@ public sealed partial class ComposerView : UserControl
     {
         if (!_listening || _model is null) return;
         _listening = false;
+        _model.PropertyChanged -= OnPreferencesChanged;
         _workbench.PropertyChanged -= OnWorkbenchChanged;
         _workbench.OpenTabs.CollectionChanged -= OnTabsChanged;
         _model.Dictation.RecordingChanged -= OnDictationStateChanged;
+    }
+
+    private void OnPreferencesChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AppModel.Preferences) && _model is { } model)
+            Prompt.FontSize = RiffetFont.Body(model.Preferences.FontScale).Size;
     }
 
     private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -280,8 +305,15 @@ public sealed partial class ComposerView : UserControl
         ModelName.Text = label ?? (_homeServer is not null ? "Agent 与模型" : "模型");
         ToolTipService.SetToolTip(ModelButton, ModelName.Text);
         ApprovalButton.Visibility = choices is { ApprovalModes.Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
-        ApprovalName.Text = choices?.ApprovalModes.FirstOrDefault(mode => mode.Id == choices.Approval)?.Label ?? "审批方式";
-        AutomationProperties.SetName(ApprovalButton, ApprovalName.Text);
+        var approval = choices?.ApprovalModes.FirstOrDefault(mode => mode.Id == choices.Approval);
+        var approvalLabel = approval?.Label ?? "审批方式";
+        // Same permission tiers as Mac's PermissionControls. Only unrestricted access is amber.
+        var unrestricted = approval?.Id is "unrestricted" or "bypassPermissions" or "danger-full-access"
+            or "always-proceed" or "high" or "never";
+        ApprovalIcon.NameKey = approval?.Id is "read-only" or "plan" ? "Eye" : "ShieldCheck";
+        ApprovalIcon.Foreground = ThemeManager.Brush(unrestricted ? "RiffetWarningBrush" : "RiffetFg2Brush");
+        ToolTipService.SetToolTip(ApprovalButton, approvalLabel);
+        AutomationProperties.SetName(ApprovalButton, approvalLabel);
         AutomationProperties.SetName(ModelButton, ModelName.Text);
         const string addLabel = "附件与工具";
         AutomationProperties.SetName(AttachButton, addLabel);
@@ -291,6 +323,8 @@ public sealed partial class ComposerView : UserControl
     private void RefreshButtons()
     {
         SendButton.IsEnabled = IsWorking ? CanStop : CanSend;
+        SendButton.Background = ThemeManager.Brush(SendButton.IsEnabled ? "RiffetPrimaryBrush" : "RiffetLineStrongBrush");
+        SendIcon.Foreground = ThemeManager.Brush(SendButton.IsEnabled ? "RiffetPrimaryFgBrush" : "RiffetFg2Brush");
         SendIcon.NameKey = IsWorking ? "Square" : "ArrowUp";
         AutomationProperties.SetName(SendButton, IsWorking ? "停止" : "发送");
         ToolTipService.SetToolTip(SendButton, IsWorking ? "停止 (Ctrl+.)" : "发送 (Enter)");

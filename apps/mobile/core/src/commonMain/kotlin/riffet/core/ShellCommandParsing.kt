@@ -562,7 +562,7 @@ internal fun joinShellContinuations(text: String): List<String> {
         val line = rawLine.trim()
         buffer = if (buffer.isEmpty()) line else "$buffer $line"
         val trimmed = buffer.trimEnd()
-        val continues = trimmed.endsWith('\\') || trimmed.lastOrNull() in "|<>".toSet() || trimmed.endsWith("&&")
+        val continues = trimmed.endsWith('\\') || trimmed.charOr(trimmed.lastIndex) in "|<>" || trimmed.endsWith("&&")
         if (continues) {
             if (trimmed.endsWith('\\')) buffer = trimmed.dropLast(1)
             continue

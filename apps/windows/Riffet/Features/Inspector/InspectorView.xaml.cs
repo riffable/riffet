@@ -201,14 +201,14 @@ public sealed partial class InspectorView : UserControl
         if (_window is null)
         {
             DockHost.Children.Remove(InspectorContent);
-            _window = new InspectorFloatWindow(InspectorContent, model.Preferences.RightPanelWidth);
+            _window = new InspectorFloatWindow(InspectorContent, HeaderDragArea, model.Preferences.RightPanelWidth);
             _window.Closed += DetachedClosed;
-            _window.SetPlacement(placement);
+            HeaderInset = _window.SetPlacement(placement);
             _window.Activate();
         }
         else
         {
-            _window.SetPlacement(placement);
+            HeaderInset = _window.SetPlacement(placement);
         }
 
         Visibility Show(InspectorTab candidate) => tab == candidate ? Visibility.Visible : Visibility.Collapsed;
@@ -219,14 +219,14 @@ public sealed partial class InspectorView : UserControl
         if (_window is not { } window) return;
         _window = null;
         window.Closed -= DetachedClosed;
-        window.Content = null;
+        window.Detach(InspectorContent);
         window.Close();
     }
 
     private void DetachedClosed(object sender, WindowEventArgs e)
     {
         if (!ReferenceEquals(sender, _window) || _window is not { } window) return;
-        window.Content = null;
+        window.Detach(InspectorContent);
         _window = null;
         if (_model is not null) _model.Workbench.IsInspectorOpen = false;
     }

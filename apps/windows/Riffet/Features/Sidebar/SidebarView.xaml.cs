@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
@@ -22,6 +23,11 @@ public sealed partial class SidebarView : UserControl
 {
     private static readonly string[] TimeBuckets = ["进行中", "今天", "昨天", "近 7 天", "近 30 天", "更早"];
     private readonly HashSet<string> _collapsedProjects = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedMatches = new(StringComparer.Ordinal);
+    private sealed record SidebarRow(SavedServerEntry Server, string Title, SessionSummaryDto? Session = null,
+        DateTimeOffset Updated = default, string? ProjectKey = null, bool Expanded = false);
+    private ObservableCollection<SidebarRow> _rows = [];
+    private SessionListSortMode _sortMode;
     private readonly Button _newSession;
     private readonly Button _more;
     private readonly Button _inbox;
@@ -65,6 +71,8 @@ public sealed partial class SidebarView : UserControl
         _model = model;
         _serverId = model.ActiveServer?.Id;
         _collapsedProjects.Clear();
+        _collapsedMatches.Clear();
+        _rows.Clear();
         if (IsLoaded) Subscribe();
         RefreshFilter();
         RefreshServer();
@@ -118,7 +126,8 @@ public sealed partial class SidebarView : UserControl
             {
                 _serverId = nextId;
                 _collapsedProjects.Clear();
-                SessionGroups.Children.Clear();
+                _collapsedMatches.Clear();
+                _rows.Clear();
             }
             RefreshServer();
         }
@@ -141,8 +150,9 @@ public sealed partial class SidebarView : UserControl
                 SessionActionError.Visibility = error is null ? Visibility.Collapsed : Visibility.Visible;
                 break;
             case nameof(WorkbenchState.SidebarSearchQuery):
+                _collapsedMatches.Clear();
                 RefreshFilter();
-                RebuildSessions();
+                RebuildSessions(reset: true);
                 break;
         }
     }
@@ -176,17 +186,20 @@ public sealed partial class SidebarView : UserControl
         else RefreshFilter();
     }
 
-    private void RebuildSessions()
+    private void RebuildSessions(bool reset = false)
     {
         if (_model is not { } model) return;
-        SessionGroups.Children.Clear();
         var grouped = model.Preferences.SessionSortMode == SessionListSortMode.ProjectGrouped;
         ListTitle.Text = grouped ? "项目" : "会话";
         var mode = grouped ? "按时间排列" : "按项目分组";
         ToolTipService.SetToolTip(SortMode, mode);
         AutomationProperties.SetName(SortMode, mode);
         Highlight(_newSession, model.Workbench.SelectedSessionId is null);
-        if (model.ActiveServer is null) return;
+        if (model.ActiveServer is not { } server || server != model.Workbench.CurrentServer)
+        {
+            _rows.Clear();
+            return;
+        }
 
         var filter = model.Workbench.SidebarSearchQuery.Trim();
         var projectNames = model.Workbench.Projects.ToDictionary(project => project.Id, project => project.Name);
@@ -200,6 +213,13 @@ public sealed partial class SidebarView : UserControl
             .ThenByDescending(row => row.Updated)
             .ToArray();
 
+        var rows = new List<SidebarRow>(sessions.Length);
+        void AddSessions(IEnumerable<(SessionSummaryDto Session, DateTimeOffset Updated)> group)
+        {
+            foreach (var (session, updated) in group)
+                rows.Add(new SidebarRow(server, SessionTitle(session), session, updated));
+        }
+
         if (grouped)
         {
             var groups = sessions.GroupBy(row => row.Session.ProjectId ?? string.Empty)
@@ -208,26 +228,9 @@ public sealed partial class SidebarView : UserControl
             {
                 var key = group.Key;
                 var name = projectNames.GetValueOrDefault(key, "无项目");
-                var folder = new RiffetIcon();
-                var header = MakeRow(name, folder);
-                var rows = SessionRows(model, group);
-                void Expand(bool open)
-                {
-                    folder.NameKey = open ? "FolderOpen" : "Folder";
-                    rows.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-                    AutomationProperties.SetName(header, $"{name}，{(open ? "已展开" : "已折叠")}");
-                }
-                Expand(filter.Length > 0 || !_collapsedProjects.Contains(key));
-                header.Click += (_, _) =>
-                {
-                    var open = rows.Visibility != Visibility.Visible;
-                    Expand(open);
-                    if (filter.Length > 0) return;
-                    if (open) _collapsedProjects.Remove(key);
-                    else _collapsedProjects.Add(key);
-                };
-                SessionGroups.Children.Add(header);
-                SessionGroups.Children.Add(rows);
+                var expanded = !(filter.Length == 0 ? _collapsedProjects : _collapsedMatches).Contains(key);
+                rows.Add(new SidebarRow(server, name, ProjectKey: key, Expanded: expanded));
+                if (expanded) AddSessions(group);
             }
         }
         else
@@ -235,116 +238,170 @@ public sealed partial class SidebarView : UserControl
             var today = DateTime.Today;
             foreach (var group in sessions.GroupBy(row => TimeBucket(row.Session, row.Updated, today)).OrderBy(g => g.Key))
             {
-                SessionGroups.Children.Add(new TextBlock
-                {
-                    Text = TimeBuckets[group.Key],
-                    FontSize = TypeSize.Xs,
-                    Margin = HeadingPadding,
-                    Foreground = ThemeManager.Brush("RiffetFg3Brush"),
-                });
-                SessionGroups.Children.Add(SessionRows(model, group));
+                rows.Add(new SidebarRow(server, TimeBuckets[group.Key]));
+                AddSessions(group);
             }
         }
 
-        if (filter.Length > 0 && sessions.Length == 0)
+        if (filter.Length > 0 && rows.Count == 0)
+            rows.Add(new SidebarRow(server, "没有匹配的会话"));
+        if (reset || _rows.Count == 0 || _sortMode != model.Preferences.SessionSortMode)
         {
-            SessionGroups.Children.Add(new TextBlock { Text = "没有匹配的会话", FontSize = TypeSize.Xs });
+            _sortMode = model.Preferences.SessionSortMode;
+            _rows = new ObservableCollection<SidebarRow>(rows);
+            SessionGroups.ItemsSource = _rows;
         }
+        else ApplyRows(rows);
     }
 
-    private StackPanel SessionRows(AppModel model, IEnumerable<(SessionSummaryDto Session, DateTimeOffset Updated)> sessions)
+    private void ApplyRows(List<SidebarRow> rows)
     {
-        var rows = new StackPanel();
-        if (model.ActiveServer is not { } server) return rows;
-        foreach (var (session, updated) in sessions)
+        // Keep the list and its scroll offset across live snapshots. Insertions near the top
+        // must not invalidate every unchanged row below the changed range.
+        var first = 0;
+        var end = _rows.Count;
+        var nextEnd = rows.Count;
+        while (first < end && first < nextEnd && _rows[first] == rows[first]) first++;
+        while (end > first && nextEnd > first && _rows[end - 1] == rows[nextEnd - 1])
         {
-            var (status, indicator) = session.Status switch
-            {
-                "waiting" => ("等待处理", "○"),
-                "starting" or "running" or "cancelling" => ("进行中", "●"),
-                _ => ((string?)null, (string?)null),
-            };
-            var title = SessionTitle(session);
-            var mark = indicator is null ? null : Metadata(indicator);
-            if (mark is not null)
-                mark.Foreground = ThemeManager.Brush(session.Status == "waiting" ? "RiffetWarningBrush" : "RiffetFg3Brush");
-            var row = MakeRow(title, mark, session.Pinned ? new RiffetIcon { NameKey = "Pin" }
-                : Metadata(RelativeTime(updated)));
-            row.Tag = session.Id;
-            Highlight(row, session.Id == model.Workbench.SelectedSessionId);
-            AutomationProperties.SetName(row, string.Join("，", new[] { title, status, session.Pinned ? "已置顶" : null }
-                .OfType<string>()));
-            ToolTipService.SetToolTip(row, AutomationProperties.GetName(row));
-            row.Click += (_, _) =>
-            {
-                if (server == model.ActiveServer) model.Workbench.SelectSession(session.Id);
-            };
-
-            var menu = new MenuFlyout();
-            AddAction(session.Pinned ? "取消置顶" : "置顶", _ =>
-                model.Host.UpdateSession(server.BaseUrl, session.Id, pinned: !session.Pinned));
-            AddAction("归档", _ => model.Host.UpdateSession(server.BaseUrl, session.Id, archived: true));
-            AddAction("重命名", name => model.Host.UpdateSession(server.BaseUrl, session.Id, title: name), rename: true);
-            var window = new MenuFlyoutItem { Text = "在新窗口中打开" };
-            window.Click += (_, _) =>
-            {
-                if (server == model.ActiveServer) model.Workbench.OpenWindow?.Invoke(session.Id);
-            };
-            menu.Items.Add(window);
-            var openWeb = new MenuFlyoutItem { Text = "在 Web 中打开" };
-            openWeb.Click += (_, _) =>
-            {
-                if (server == model.ActiveServer) OpenWeb("/c/" + Uri.EscapeDataString(session.Id));
-            };
-            menu.Items.Add(openWeb);
-            AddAction("删除", _ => model.Host.DeleteSession(server.BaseUrl, session.Id), deleting: true);
-            row.ContextFlyout = menu;
-            rows.Children.Add(row);
-
-            void AddAction(string label, Func<string?, HostResponse> command, bool rename = false, bool deleting = false)
-            {
-                var item = new MenuFlyoutItem { Text = label };
-                menu.Opening += (_, _) => item.IsEnabled = model.Workbench.IsConnected && !_editingSession;
-                item.Click += async (_, _) =>
-                {
-                    if (_editingSession || server != model.ActiveServer || !model.Workbench.IsConnected) return;
-                    _editingSession = true;
-                    var nameInput = rename ? new TextBox { Text = title, Style = (Style)Application.Current.Resources["RiffetFieldStyle"] } : null;
-                    model.Workbench.LastErrorBanner = null;
-                    try
-                    {
-                        if (deleting || nameInput is not null)
-                        {
-                            var dialog = new ContentDialog
-                            {
-                                XamlRoot = XamlRoot,
-                                Title = deleting ? "删除会话" : "重命名会话",
-                                Content = (object?)nameInput ?? $"删除「{title}」后无法撤销。",
-                                PrimaryButtonText = deleting ? "删除" : "保存",
-                                CloseButtonText = "取消",
-                                DefaultButton = deleting ? ContentDialogButton.Close : ContentDialogButton.Primary,
-                            };
-                            if (nameInput is not null) dialog.Opened += (_, _) => nameInput.SelectAll();
-                            if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
-                                server != model.ActiveServer || nameInput is not null && string.IsNullOrWhiteSpace(nameInput.Text)) return;
-                        }
-                        // Read WinUI controls before dispatching to the background thread.
-                        var newTitle = nameInput?.Text.Trim();
-                        var result = await Task.Run(() => command(newTitle));
-                        if (server != model.ActiveServer) return;
-                        result.EnsureSuccess();
-                        if (deleting) model.Workbench.OpenTabs.Remove(session.Id);
-                    }
-                    catch (Exception ex)
-                    {
-                        if (server == model.ActiveServer) model.Workbench.LastErrorBanner = ex.Message;
-                    }
-                    finally { _editingSession = false; }
-                };
-                menu.Items.Add(item);
-            }
+            end--;
+            nextEnd--;
         }
-        return rows;
+        for (var i = first; i < Math.Min(end, nextEnd); i++)
+            if (_rows[i] != rows[i]) _rows[i] = rows[i];
+        for (var i = end - 1; i >= nextEnd; i--) _rows.RemoveAt(i);
+        for (var i = end; i < nextEnd; i++) _rows.Insert(i, rows[i]);
+    }
+
+    private void OnRowDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
+    {
+        if (sender is not ContentControl container) return;
+        container.Content = args.NewValue is SidebarRow item && _model is { } model && item.Server == model.ActiveServer
+            ? RenderRow(model, item) : null;
+    }
+
+    private FrameworkElement RenderRow(AppModel model, SidebarRow item)
+    {
+        var server = item.Server;
+        if (item.ProjectKey is { } key)
+        {
+            var header = MakeRow(item.Title, new RiffetIcon { NameKey = item.Expanded ? "FolderOpen" : "Folder" });
+            header.Margin = new Thickness(0, Space.Xs, 0, Space.Xs);
+            AutomationProperties.SetName(header, $"{item.Title}，{(item.Expanded ? "已展开" : "已折叠")}");
+            header.Click += (_, _) =>
+            {
+                if (server != model.ActiveServer) return;
+                var collapsed = string.IsNullOrWhiteSpace(model.Workbench.SidebarSearchQuery) ? _collapsedProjects : _collapsedMatches;
+                if (item.Expanded) collapsed.Add(key);
+                else collapsed.Remove(key);
+                RebuildSessions();
+            };
+            return header;
+        }
+        if (item.Session is not { } session)
+            return new TextBlock
+            {
+                Text = item.Title, FontSize = TypeSize.Xs,
+                Margin = new Thickness(Space.Sm, Space.Md, 0, Space.Xs),
+                Foreground = ThemeManager.Brush("RiffetFg3Brush"),
+            };
+
+        var (status, indicator) = session.Status switch
+        {
+            "waiting" => ("等待处理", "○"),
+            "starting" or "running" or "cancelling" => ("进行中", "●"),
+            _ => ((string?)null, (string?)null),
+        };
+        var title = item.Title;
+        var mark = indicator is null ? null : Metadata(indicator);
+        if (mark is not null)
+            mark.Foreground = ThemeManager.Brush(session.Status == "waiting" ? "RiffetWarningBrush" : "RiffetFg3Brush");
+        var row = MakeRow(title, mark, session.Pinned ? new RiffetIcon { NameKey = "Pin" }
+            : Metadata(RelativeTime(item.Updated)));
+        Highlight(row, session.Id == model.Workbench.SelectedSessionId);
+        AutomationProperties.SetName(row, string.Join("，", new[] { title, status, session.Pinned ? "已置顶" : null }
+            .OfType<string>()));
+        ToolTipService.SetToolTip(row, AutomationProperties.GetName(row));
+        row.Click += (_, _) =>
+        {
+            if (server == model.ActiveServer) model.Workbench.SelectSession(session.Id);
+        };
+
+        row.ContextRequested += (_, args) =>
+        {
+            if (server != model.ActiveServer) return;
+            var menu = SessionMenu(model, server, session, title);
+            if (args.TryGetPosition(row, out var point)) menu.ShowAt(row, point);
+            else menu.ShowAt(row);
+            args.Handled = true;
+        };
+        return row;
+    }
+
+    private MenuFlyout SessionMenu(AppModel model, SavedServerEntry server, SessionSummaryDto session, string title)
+    {
+        var menu = new MenuFlyout();
+        AddAction(session.Pinned ? "取消置顶" : "置顶", _ =>
+            model.Host.UpdateSession(server.BaseUrl, session.Id, pinned: !session.Pinned));
+        AddAction("归档", _ => model.Host.UpdateSession(server.BaseUrl, session.Id, archived: true));
+        AddAction("重命名", name => model.Host.UpdateSession(server.BaseUrl, session.Id, title: name), rename: true);
+        var window = new MenuFlyoutItem { Text = "在新窗口中打开" };
+        window.Click += (_, _) =>
+        {
+            if (server == model.ActiveServer) model.Workbench.OpenWindow?.Invoke(session.Id);
+        };
+        menu.Items.Add(window);
+        var openWeb = new MenuFlyoutItem { Text = "在 Web 中打开" };
+        openWeb.Click += (_, _) =>
+        {
+            if (server == model.ActiveServer) OpenWeb("/c/" + Uri.EscapeDataString(session.Id));
+        };
+        menu.Items.Add(openWeb);
+        AddAction("删除", _ => model.Host.DeleteSession(server.BaseUrl, session.Id), deleting: true);
+        return menu;
+
+        void AddAction(string label, Func<string?, HostResponse> command, bool rename = false, bool deleting = false)
+        {
+            var item = new MenuFlyoutItem { Text = label };
+            item.IsEnabled = model.Workbench.IsConnected && !_editingSession;
+            item.Click += async (_, _) =>
+            {
+                if (_editingSession || server != model.ActiveServer || !model.Workbench.IsConnected) return;
+                _editingSession = true;
+                var nameInput = rename ? new TextBox { Text = title, Style = (Style)Application.Current.Resources["RiffetFieldStyle"] } : null;
+                model.Workbench.LastErrorBanner = null;
+                try
+                {
+                    if (deleting || nameInput is not null)
+                    {
+                        var dialog = new ContentDialog
+                        {
+                            XamlRoot = XamlRoot,
+                            Title = deleting ? "删除会话" : "重命名会话",
+                            Content = (object?)nameInput ?? $"删除「{title}」后无法撤销。",
+                            PrimaryButtonText = deleting ? "删除" : "保存",
+                            CloseButtonText = "取消",
+                            DefaultButton = deleting ? ContentDialogButton.Close : ContentDialogButton.Primary,
+                        };
+                        if (nameInput is not null) dialog.Opened += (_, _) => nameInput.SelectAll();
+                        if (await dialog.ShowAsync() != ContentDialogResult.Primary ||
+                            server != model.ActiveServer || nameInput is not null && string.IsNullOrWhiteSpace(nameInput.Text)) return;
+                    }
+                    // Read WinUI controls before dispatching to the background thread.
+                    var newTitle = nameInput?.Text.Trim();
+                    var result = await Task.Run(() => command(newTitle));
+                    if (server != model.ActiveServer) return;
+                    result.EnsureSuccess();
+                    if (deleting) model.Workbench.OpenTabs.Remove(session.Id);
+                }
+                catch (Exception ex)
+                {
+                    if (server == model.ActiveServer) model.Workbench.LastErrorBanner = ex.Message;
+                }
+                finally { _editingSession = false; }
+            };
+            menu.Items.Add(item);
+        }
     }
 
     private void ShowInbox(object sender, RoutedEventArgs e)
@@ -440,9 +497,11 @@ public sealed partial class SidebarView : UserControl
     {
         var selected = _model?.Workbench.SelectedSessionId;
         Highlight(_newSession, selected is null);
-        foreach (var rows in SessionGroups.Children.OfType<StackPanel>())
-            foreach (var row in rows.Children.OfType<Button>())
-                Highlight(row, Equals(row.Tag, selected));
+        if (SessionGroups.ItemsPanelRoot is not { } panel) return;
+        foreach (var container in panel.Children.OfType<ListViewItem>())
+            if (container.Content is SidebarRow { Session: { } session } &&
+                container.ContentTemplateRoot is ContentControl { Content: Button row })
+                Highlight(row, session.Id == selected);
     }
 
     private static void Highlight(Button row, bool selected)

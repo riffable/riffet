@@ -15,14 +15,27 @@ namespace Riffet.Features.Transcript;
 
 public sealed partial class TranscriptView : UserControl
 {
-    private readonly ObservableCollection<TranscriptRow> _rows = [];
-    private readonly Dictionary<string, int> _indices = new(StringComparer.Ordinal);
+    private ObservableCollection<TranscriptRow> _rows = [];
+    // Child rows share the list's viewport. A long process must never build a second tree of controls.
+    private sealed record ProcessChild(TranscriptRow Item) : TranscriptRow(Item.Id);
     private readonly Dictionary<string, bool> _expansion = [];
     private ScrollViewer? _scroll;
     private long _extentToken;
     private bool _following = true;
     private bool _alignmentQueued;
     private bool _aligning;
+    private double _scale = 1;
+
+    internal void SetTextScale(double scale)
+    {
+        if (_scale == scale) return;
+        _scale = scale;
+        if (MessageList.ItemsPanelRoot is not { } panel) return;
+        foreach (var item in panel.Children.OfType<ListViewItem>())
+            if (item.ContentTemplateRoot is ContentControl host && item.Content is TranscriptRow row)
+                BindRow(host, row);
+        QueueAlignment();
+    }
     // A persistent list footer keeps unsubmitted selections and IME composition alive across streaming
     // frames and list virtualization. A new request revision always gets a fresh editor.
     private readonly StackPanel _requests = new()
@@ -89,8 +102,8 @@ public sealed partial class TranscriptView : UserControl
             RefreshLatestButton();
             QueueAlignment();
         };
-        LatestButton.Margin = new Thickness(0, 0, 0, Space.Sm);
-        MessageList.ItemsSource = _rows;
+        LatestButton.Margin = new Thickness(0, 0, 0, Space.Md);
+        LatestButton.CornerRadius = new CornerRadius(InterfaceStyles.Riffet.FloatingRadius);
         Loaded += (_, _) => AttachScrollViewer();
         Unloaded += (_, _) =>
         {
@@ -107,26 +120,37 @@ public sealed partial class TranscriptView : UserControl
         _requests.Children.Clear();
         MessageList.Footer = null;
         _rows.Clear();
-        _indices.Clear();
         _expansion.Clear();
         FollowLatest();
     }
 
     // The caller passes display rows from the shared timeline, in their visible order.
-    public void ApplyRows(IReadOnlyList<TranscriptRow> rows)
+    public void ApplyRows(IReadOnlyList<TranscriptRow> source)
     {
+        var rows = new List<TranscriptRow>(source.Count);
         var ids = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var row in rows)
+        foreach (var row in source)
         {
-            if (!ids.Add(row.Id)) throw new ArgumentException("Transcript row IDs must be unique.", nameof(rows));
+            if (!ids.Add(row.Id)) throw new ArgumentException("Transcript row IDs must be unique.", nameof(source));
+            rows.Add(row);
+            if (row is not ProcessRow process) continue;
+            var expanded = _expansion.GetValueOrDefault(process.Id, process.Expanded);
+            foreach (var item in process.Items)
+            {
+                ids.Add(item.Id);
+                if (expanded) rows.Add(new ProcessChild(item));
+            }
         }
+        foreach (var id in _expansion.Keys.ToArray())
+            if (!ids.Contains(id)) _expansion.Remove(id);
 
-        if (_expansion.Count > 0)
+        if (_rows.Count == 0 && rows.Count > 0)
         {
-            foreach (var process in rows.OfType<ProcessRow>())
-                foreach (var item in process.Items) ids.Add(item.Id);
-            foreach (var id in _expansion.Keys.ToArray())
-                if (!ids.Contains(id)) _expansion.Remove(id);
+            _rows = new ObservableCollection<TranscriptRow>(rows);
+            MessageList.ItemsSource = _rows;
+            QueueAlignment();
+            RefreshLatestButton();
+            return;
         }
 
         var prefix = 0;
@@ -142,13 +166,8 @@ public sealed partial class TranscriptView : UserControl
 
         // Preserve containers at both ends when a history page is added or display groups change.
         var removeEnd = _rows.Count - suffix;
-        for (var i = removeEnd - 1; i >= prefix; i--)
-        {
-            _indices.Remove(_rows[i].Id);
-            _rows.RemoveAt(i);
-        }
+        for (var i = removeEnd - 1; i >= prefix; i--) _rows.RemoveAt(i);
         for (var i = prefix; i < rows.Count - suffix; i++) _rows.Insert(i, rows[i]);
-        for (var i = prefix; i < _rows.Count; i++) _indices[_rows[i].Id] = i;
 
         for (var i = 0; i < rows.Count; i++)
         {
@@ -158,25 +177,9 @@ public sealed partial class TranscriptView : UserControl
         RefreshLatestButton();
     }
 
-    // Streaming deltas use the stable display row ID so completed rows stay realized as-is.
-    public void UpsertRow(TranscriptRow row)
-    {
-        if (_indices.TryGetValue(row.Id, out var index))
-        {
-            if (SameContent(_rows[index], row)) return;
-            _rows[index] = row;
-        }
-        else
-        {
-            _indices.Add(row.Id, _rows.Count);
-            _rows.Add(row);
-        }
-        QueueAlignment();
-        RefreshLatestButton();
-    }
-
     private static bool SameContent(TranscriptRow current, TranscriptRow next) =>
         current == next ||
+        current is ProcessChild left && next is ProcessChild right && SameContent(left.Item, right.Item) ||
         current is UserMessageRow user && next is UserMessageRow incoming &&
             (user with { Attachments = incoming.Attachments }) == incoming &&
             (user.Attachments ?? []).SequenceEqual(incoming.Attachments ?? []) ||
@@ -188,46 +191,61 @@ public sealed partial class TranscriptView : UserControl
 
     private void OnRowDataContextChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
-        if (sender is not ContentControl container) return;
-        var gap = args.NewValue switch
-        {
-            UserMessageRow or AssistantMessageRow => Space.Xl,
-            ProcessRow => Space.Lg,
-            _ => Space.Sm,
-        };
-        container.Margin = new Thickness(0, 0, 0, gap);
-        container.Content = RenderRow(args.NewValue as TranscriptRow);
+        if (sender is ContentControl container) BindRow(container, args.NewValue as TranscriptRow);
     }
 
-    private FrameworkElement? RenderRow(TranscriptRow? row) =>
-        row switch
+    private void BindRow(ContentControl container, TranscriptRow? source)
+    {
+        var row = source is ProcessChild child ? child.Item : source;
+        var gap = row switch
         {
-            UserMessageRow message => new Border
-            {
-                HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(Space.Xxl, 0, 0, 0),
-                Background = ThemeManager.Brush("RiffetAccentSoftBrush"),
-                CornerRadius = new CornerRadius(InterfaceStyles.Riffet.FloatingRadius),
-                Padding = new Thickness(Space.Lg, Space.Sm, Space.Lg, Space.Sm),
-                Child = UserContent(message),
-            },
-            AssistantMessageRow message => ProseBlockRenderer.RenderAnswer(message),
-            ThinkingRow thinking => Disclosure(thinking.Id, "思考过程", thinking.Markdown, markdown: true),
+            UserMessageRow => Space.Xl,
+            AssistantMessageRow when source is not ProcessChild => Space.Xl,
+            AssistantMessageRow or ThinkingRow { Narration: true } => Space.Sm,
+            ProcessRow process => _expansion.GetValueOrDefault(process.Id, process.Expanded) ? Space.Xs : Space.Md,
+            _ => 0,
+        };
+        var prose = source is ProcessChild && row is AssistantMessageRow or ThinkingRow { Narration: true };
+        container.Margin = new Thickness(0, prose ? Space.Sm : 0, 0, gap);
+        container.Content = row switch
+        {
+            UserMessageRow message => Bubble(message),
+            AssistantMessageRow message when prose => ProseBlockRenderer.Render(message.Markdown, message.IsStreaming, _scale, muted: true),
+            AssistantMessageRow message => ProseBlockRenderer.RenderAnswer(message, _scale),
+            ThinkingRow { Narration: true } thinking => ProseBlockRenderer.Render(thinking.Markdown, scale: _scale, muted: true),
+            ThinkingRow thinking => RenderThought(thinking),
             ToolCallRow tool => RenderTool(tool),
-            SubAgentRow agent => Disclosure(agent.Id, agent.Title, agent.Details),
+            SubAgentRow agent => ToolDisclosure(agent.Id, new ToolSummary("agent", "Agent", agent.Title, "prose"), agent.Details),
             ImageRow image => InlineImage(image.Source),
-            StatusRow status => Disclosure(status.Id, status.Text, status.Detail, danger: status.Danger),
+            StatusRow status => RenderStatus(status),
             ProcessRow process => RenderProcess(process),
             _ => null,
         };
+    }
+
+    private FrameworkElement Bubble(UserMessageRow message)
+    {
+        var bubble = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Background = ThemeManager.Brush("RiffetBgBubbleBrush"),
+            CornerRadius = new CornerRadius(InterfaceStyles.Riffet.BubbleRadius),
+            Padding = new Thickness(Space.Lg, Space.Sm + Space.Xxs, Space.Lg, Space.Sm + Space.Xxs),
+            Child = UserContent(message),
+        };
+        // design-rules: allow the desktop message width cap in surfaces §1.3.
+        var line = new Grid { Children = { bubble } };
+        line.SizeChanged += (_, e) => bubble.MaxWidth = Math.Min(e.NewSize.Width * 0.82, 560);
+        return line;
+    }
 
     private FrameworkElement UserContent(UserMessageRow message)
     {
         if (message.Sender is null && message.References is null && message.Attachments is not { Count: > 0 })
-            return ProseBlockRenderer.PlainText(message.Text);
+            return ProseBlockRenderer.PlainText(message.Text, _scale);
         var box = new StackPanel { Spacing = Space.Xs };
         if (!string.IsNullOrWhiteSpace(message.Sender)) box.Children.Add(Caption(message.Sender));
-        if (!string.IsNullOrWhiteSpace(message.Text)) box.Children.Add(ProseBlockRenderer.PlainText(message.Text));
+        if (!string.IsNullOrWhiteSpace(message.Text)) box.Children.Add(ProseBlockRenderer.PlainText(message.Text, _scale));
         if (message.References is not null) box.Children.Add(Caption(message.References));
         if (message.Attachments is { } files)
             foreach (var file in files) box.Children.Add(AttachmentRow(file));
@@ -244,7 +262,8 @@ public sealed partial class TranscriptView : UserControl
 
     private FrameworkElement RenderTool(ToolCallRow tool)
     {
-        var row = Disclosure(tool.Id, tool.Title, tool.Details);
+        var summary = tool.Summary ?? new ToolSummary("other", "Tool", tool.Title, "prose");
+        var row = ToolDisclosure(tool.Id, summary, tool.Details, tool.Running, tool.Failed);
         if (tool.Images is not { Count: > 0 }) return row;
         var stack = new StackPanel { Spacing = Space.Sm, Children = { row } };
         foreach (var image in tool.Images) stack.Children.Add(InlineImage(image));
@@ -284,69 +303,6 @@ public sealed partial class TranscriptView : UserControl
             }
         }
         return holder;
-    }
-
-    private FrameworkElement RenderProcess(ProcessRow process)
-    {
-        var label = process.Stopped ? "已停止" : process.Running ? "执行中" : "执行过程";
-        var title = process.ToolCount > 0 ? $"{label} · {process.ToolCount} 次工具调用" : label;
-        if (process.IssueCount > 0) title += $" · {process.IssueCount} 个问题";
-        return Disclosure(process.Id, title, () =>
-        {
-            var details = new StackPanel { Spacing = Space.Sm };
-            foreach (var item in process.Items)
-            {
-                if (RenderRow(item) is { } child) details.Children.Add(child);
-            }
-            return details;
-        }, process.Running, process.Expanded);
-    }
-
-    private FrameworkElement Disclosure(string id, string title, string? details, bool markdown = false, bool danger = false)
-    {
-        if (!string.IsNullOrWhiteSpace(details))
-            return Disclosure(id, title, () => markdown ? ProseBlockRenderer.Render(details) : ProseBlockRenderer.PlainText(details),
-                danger: danger);
-        var body = ProseBlockRenderer.PlainText(title);
-        if (danger) body.Foreground = ThemeManager.Brush("RiffetDangerBrush");
-        return body;
-    }
-
-    private FrameworkElement Disclosure(string id, string title, Func<FrameworkElement> buildDetails, bool active = false,
-        bool expanded = false, bool danger = false)
-    {
-        var arrow = new RiffetIcon { NameKey = "ChevronRight", Width = Space.Md, Height = Space.Md };
-        var label = new TextBlock
-        {
-            Text = title,
-            VerticalAlignment = VerticalAlignment.Center,
-            TextTrimming = TextTrimming.CharacterEllipsis,
-        };
-        RiffetFont.Label().ApplyTo(label);
-        var header = new Grid { ColumnSpacing = Space.Sm };
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        Grid.SetColumn(label, 1);
-        header.Children.Add(arrow);
-        header.Children.Add(label);
-        var expander = new Expander
-        {
-            Template = (ControlTemplate)Application.Current.Resources["RiffetDisclosureTemplate"],
-            Header = header,
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-        };
-        label.Foreground = ThemeManager.Brush(danger ? "RiffetDangerBrush" : active ? "RiffetFgBrush" : "RiffetFg3Brush");
-        AutomationProperties.SetName(expander, title);
-        expander.Expanding += (_, _) =>
-        {
-            expander.Content ??= buildDetails();
-            arrow.NameKey = "ChevronDown";
-        };
-        expander.Collapsed += (_, _) => arrow.NameKey = "ChevronRight";
-        expander.IsExpanded = _expansion.GetValueOrDefault(id, expanded);
-        expander.Expanding += (_, _) => _expansion[id] = true;
-        expander.Collapsed += (_, _) => _expansion[id] = false;
-        return expander;
     }
 
     private void AttachScrollViewer()
@@ -436,10 +392,18 @@ public sealed partial class TranscriptView : UserControl
         }
     }
 
+    private readonly RiffetIcon _latestIcon = new() { NameKey = "ArrowDown" };
+
     private void RefreshLatestButton()
     {
         var pending = _requests.Children.Count != 0;
-        LatestButton.Content = pending ? "需要确认 · 查看" : "回到最新消息";
+        if (pending != (LatestButton.Content is string))
+        {
+            var title = pending ? "需要确认 · 查看" : "回到最新消息";
+            LatestButton.Content = pending ? title : _latestIcon;
+            AutomationProperties.SetName(LatestButton, title);
+            ToolTipService.SetToolTip(LatestButton, title);
+        }
         var show = !_following && (pending || HasRows);
         if (show && pending && _requests.IsLoaded && _scroll is { } scroll)
         {

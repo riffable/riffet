@@ -40,7 +40,7 @@ co-change:
 
 ## 排障
 
-- Mac 打开带引号的命令时若报 `Unexpected receiver type: kotlin.Char`，检查 `ShellCommandParsing.kt` 的引号状态是否都用 `NO_QUOTE`。用默认的 Mac 测试构建验证，JVM 和 Debug Kotlin 框架无法复现这个优化问题。
+- Windows 或 Mac 发布版打开带引号的命令时若报 `Unexpected receiver type: kotlin.Char`，检查 `ShellCommandParsing.kt` 的引号状态是否都用 `NO_QUOTE`，越界预读用 `charOr`。用 Windows Release 或默认的 Mac 测试构建验证，JVM 和 Debug Kotlin 框架无法复现这个优化问题。
 
 - 长命令触发栈溢出时，检查 `cleanSegment` 和 `extractScriptFiles`。环境变量逐个消费，路径分段单独校验，避免正则按变量或目录层级递归。
 - 跨端工具图标或标题不一致：对照 `ToolRowPresentation.kt#describeToolRow` 与 `packages/timeline/src/toolPresentation.ts#describeToolRow`，并运行 `./gradlew :core:jvmTest`。

@@ -99,6 +99,7 @@ public sealed class ThemeManager
         SetBrush("RiffetPrimaryFgBrush", p.PrimaryFg);
         SetBrush("RiffetAccentBrush", p.Accent);
         SetBrush("RiffetAccentSoftBrush", p.AccentSoft);
+        SetBrush("RiffetBgBubbleBrush", p.BgBubble);
         SetBrush("RiffetSuccessBrush", p.Success);
         SetBrush("RiffetSuccessSoftBrush", p.SuccessSoft);
         SetBrush("RiffetWarningBrush", p.Warning);

@@ -20,8 +20,9 @@
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
-        <Button x:Name="LatestButton" Content="回到最新消息" Click="OnLatestClick"
-                Background="{ThemeResource RiffetBgMutedBrush}" Style="{StaticResource RiffetChipButtonStyle}"
+        <Button x:Name="LatestButton" Content="需要确认 · 查看" Click="OnLatestClick"
+                Background="{ThemeResource RiffetSurfaceBrush}" Style="{StaticResource RiffetButtonBaseStyle}"
+                Padding="8,0" BorderThickness="1" BorderBrush="{ThemeResource RiffetLineBrush}"
                 HorizontalAlignment="Center" VerticalAlignment="Bottom" Visibility="Collapsed" />
     </Grid>
 </UserControl>

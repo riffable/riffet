@@ -12,48 +12,63 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
         <StackPanel x:Name="Navigation" Spacing="{x:Bind tokens:Space.Xxs}" />
-        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel Spacing="{x:Bind tokens:Space.Sm}">
-                <controls:NoticeBar x:Name="SessionActionError" Visibility="Collapsed" Tone="Danger" IsDismissible="True" />
-                <Grid x:Name="TeamHeader" Padding="{x:Bind HeadingPadding}">
-                    <TextBlock Text="团队" VerticalAlignment="Center"
-                               Foreground="{ThemeResource RiffetFg3Brush}" FontSize="{x:Bind tokens:FontSize.Xs}" />
-                    <Button Click="OnCreateMember" HorizontalAlignment="Right"
-                            Style="{StaticResource RiffetIconButtonStyle}" ToolTipService.ToolTip="创建成员"
-                            AutomationProperties.Name="创建成员">
-                        <theme:RiffetIcon NameKey="Plus" />
-                    </Button>
-                </Grid>
-                <Grid x:Name="ListHeader" Padding="{x:Bind HeadingPadding}">
-                    <TextBlock x:Name="ListTitle" VerticalAlignment="Center"
-                               Foreground="{ThemeResource RiffetFg3Brush}" FontSize="{x:Bind tokens:FontSize.Xs}" />
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="{x:Bind tokens:Space.Xs}">
-                        <Button x:Name="ShowFilter" Style="{StaticResource RiffetIconButtonStyle}"
-                                Click="OnToggleFilter" ToolTipService.ToolTip="筛选会话" AutomationProperties.Name="筛选会话">
-                            <theme:RiffetIcon NameKey="Search" />
+        <ListView x:Name="SessionGroups" Grid.Row="1" SelectionMode="None" IsItemClickEnabled="False"
+                  HorizontalContentAlignment="Stretch" Background="Transparent"
+                  ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                  ItemContainerStyle="{StaticResource RiffetReadOnlyItemStyle}" AutomationProperties.Name="会话">
+            <ListView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsStackPanel ItemsUpdatingScrollMode="KeepScrollOffset" />
+                </ItemsPanelTemplate>
+            </ListView.ItemsPanel>
+            <ListView.ItemTemplate>
+                <DataTemplate>
+                    <ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"
+                                    DataContextChanged="OnRowDataContextChanged" />
+                </DataTemplate>
+            </ListView.ItemTemplate>
+            <ListView.Header>
+                <StackPanel Spacing="{x:Bind tokens:Space.Sm}">
+                    <controls:NoticeBar x:Name="SessionActionError" Visibility="Collapsed" Tone="Danger" IsDismissible="True" />
+                    <Grid x:Name="TeamHeader" Padding="{x:Bind HeadingPadding}">
+                        <TextBlock Text="团队" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource RiffetFg3Brush}" FontSize="{x:Bind tokens:FontSize.Xs}" />
+                        <Button Click="OnCreateMember" HorizontalAlignment="Right"
+                                Style="{StaticResource RiffetIconButtonStyle}" ToolTipService.ToolTip="创建成员"
+                                AutomationProperties.Name="创建成员">
+                            <theme:RiffetIcon NameKey="Plus" />
                         </Button>
-                        <Button x:Name="SortMode" Style="{StaticResource RiffetIconButtonStyle}" Click="OnSortModeClick">
-                            <theme:RiffetIcon NameKey="ListFilter" />
-                        </Button>
-                    </StackPanel>
-                </Grid>
-                <TextBox x:Name="Filter" Style="{StaticResource RiffetFieldStyle}" Visibility="Collapsed" PlaceholderText="筛选会话"
-                         AutomationProperties.Name="筛选会话" TextChanged="OnFilterChanged" KeyDown="OnFilterKeyDown" />
-                <Button x:Name="FilterChip" Style="{StaticResource RiffetChipButtonStyle}" Visibility="Collapsed"
-                        Background="{ThemeResource RiffetBgActiveBrush}" Click="OnClearFilter"
-                        AutomationProperties.Name="清除筛选" ToolTipService.ToolTip="清除筛选">
-                    <Grid ColumnSpacing="{x:Bind tokens:Space.Xs}">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="FilterLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        <theme:RiffetIcon Grid.Column="1" NameKey="X" />
                     </Grid>
-                </Button>
-                <StackPanel x:Name="SessionGroups" Spacing="{x:Bind tokens:Space.Xs}" />
-            </StackPanel>
-        </ScrollViewer>
+                    <Grid x:Name="ListHeader" Padding="{x:Bind HeadingPadding}">
+                        <TextBlock x:Name="ListTitle" VerticalAlignment="Center"
+                                   Foreground="{ThemeResource RiffetFg3Brush}" FontSize="{x:Bind tokens:FontSize.Xs}" />
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="{x:Bind tokens:Space.Xs}">
+                            <Button x:Name="ShowFilter" Style="{StaticResource RiffetIconButtonStyle}"
+                                    Click="OnToggleFilter" ToolTipService.ToolTip="筛选会话" AutomationProperties.Name="筛选会话">
+                                <theme:RiffetIcon NameKey="Search" />
+                            </Button>
+                            <Button x:Name="SortMode" Style="{StaticResource RiffetIconButtonStyle}" Click="OnSortModeClick">
+                                <theme:RiffetIcon NameKey="ListFilter" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                    <TextBox x:Name="Filter" Style="{StaticResource RiffetFieldStyle}" Visibility="Collapsed" PlaceholderText="筛选会话"
+                             AutomationProperties.Name="筛选会话" TextChanged="OnFilterChanged" KeyDown="OnFilterKeyDown" />
+                    <Button x:Name="FilterChip" Style="{StaticResource RiffetChipButtonStyle}" Visibility="Collapsed"
+                            Background="{ThemeResource RiffetBgActiveBrush}" Click="OnClearFilter"
+                            AutomationProperties.Name="清除筛选" ToolTipService.ToolTip="清除筛选">
+                        <Grid ColumnSpacing="{x:Bind tokens:Space.Xs}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="FilterLabel" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <theme:RiffetIcon Grid.Column="1" NameKey="X" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+            </ListView.Header>
+        </ListView>
         <Grid Grid.Row="2" ColumnSpacing="{x:Bind tokens:Space.Xs}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />

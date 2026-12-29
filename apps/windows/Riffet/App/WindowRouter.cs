@@ -29,7 +29,7 @@ public sealed class WindowRouter
     public MainWindow? MainWindow => _mainWindow;
 
     [DllImport("user32.dll")]
-    private static extern uint GetDpiForWindow(nint hwnd);
+    internal static extern uint GetDpiForWindow(nint hwnd);
 
     // AppWindow takes physical pixels. Keep the initial layout in DIPs on scaled displays.
     internal static void SetInitialBounds(Window window, int width, int height)

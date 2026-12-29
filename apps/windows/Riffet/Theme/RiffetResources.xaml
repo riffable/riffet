@@ -25,6 +25,7 @@
     <SolidColorBrush x:Key="RiffetPrimaryHoverBrush" Color="#27428A" />
     <SolidColorBrush x:Key="RiffetPrimaryFgBrush" Color="#FFFFFF" />
     <SolidColorBrush x:Key="RiffetAccentBrush" Color="#4968B4" />
+    <SolidColorBrush x:Key="RiffetBgBubbleBrush" Color="#EEF3FD" />
     <SolidColorBrush x:Key="RiffetAccentSoftBrush" Color="#1A4968B4" />
     <SolidColorBrush x:Key="RiffetSuccessBrush" Color="#1F9D55" />
     <SolidColorBrush x:Key="RiffetSuccessSoftBrush" Color="#1A1F9D55" />
@@ -75,7 +76,7 @@
         <Setter Property="MinWidth" Value="0" />
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="MinHeight" Value="32" />
-        <Setter Property="FontFamily" Value="Segoe UI Variable, Microsoft YaHei UI" />
+        <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, Microsoft YaHei UI" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="FontWeight" Value="Medium" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -197,28 +198,39 @@
         </Setter>
     </Style>
 
-    <ControlTemplate x:Key="RiffetDisclosureTemplate" TargetType="Expander">
-        <StackPanel>
-            <VisualStateManager.VisualStateGroups>
-                <VisualStateGroup x:Name="ExpandStates">
-                    <VisualState x:Name="CollapseUp" />
-                    <VisualState x:Name="ExpandDown">
-                        <VisualState.Setters>
-                            <Setter Target="ExpanderContent.Visibility" Value="Visible" />
-                        </VisualState.Setters>
-                    </VisualState>
-                </VisualStateGroup>
-            </VisualStateManager.VisualStateGroups>
-            <ToggleButton x:Name="ExpanderHeader" Content="{TemplateBinding Header}" HorizontalAlignment="Left"
-                          Style="{StaticResource RiffetToggleIconStyle}" Width="Auto" Height="24"
-                          IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" />
-            <Border x:Name="ExpanderContentClip">
-                <Border x:Name="ExpanderContent" Visibility="Collapsed" Padding="24,8,0,8">
-                    <ContentPresenter Content="{TemplateBinding Content}" HorizontalContentAlignment="Stretch" />
-                </Border>
-            </Border>
-        </StackPanel>
-    </ControlTemplate>
+    <!-- An open disclosure has a direction, not a persistent selection background. -->
+    <Style x:Key="RiffetDisclosureStyle" TargetType="ToggleButton" BasedOn="{StaticResource RiffetFocus}">
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Grid x:Name="Surface" Background="Transparent" CornerRadius="{TemplateBinding CornerRadius}">
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+                                <VisualState x:Name="Checked" />
+                                <VisualState x:Name="PointerOver">
+                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource RiffetBgHoverBrush}" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPointerOver">
+                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource RiffetBgHoverBrush}" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="Pressed">
+                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource RiffetBgActiveBrush}" /></VisualState.Setters>
+                                </VisualState>
+                                <VisualState x:Name="CheckedPressed">
+                                    <VisualState.Setters><Setter Target="Surface.Background" Value="{ThemeResource RiffetBgActiveBrush}" /></VisualState.Setters>
+                                </VisualState>
+                            </VisualStateGroup>
+                        </VisualStateManager.VisualStateGroups>
+                        <ContentPresenter Content="{TemplateBinding Content}" Padding="{TemplateBinding Padding}"
+                                          HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
 
     <Style x:Key="RiffetFieldStyle" TargetType="TextBox" BasedOn="{StaticResource RiffetFocus}">
         <Setter Property="CornerRadius" Value="8" />
@@ -227,7 +239,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="SelectionHighlightColor" Value="{ThemeResource RiffetAccentBrush}" />
         <Setter Property="Foreground" Value="{ThemeResource RiffetFgBrush}" />
-        <Setter Property="FontFamily" Value="Segoe UI Variable, Microsoft YaHei UI" />
+        <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, Microsoft YaHei UI" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="Padding" Value="12,8" />
         <Setter Property="MinWidth" Value="0" />
@@ -304,7 +316,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="SelectionHighlightColor" Value="{ThemeResource RiffetAccentBrush}" />
         <Setter Property="Foreground" Value="{ThemeResource RiffetFgBrush}" />
-        <Setter Property="FontFamily" Value="Segoe UI Variable, Microsoft YaHei UI" />
+        <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, Microsoft YaHei UI" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="Padding" Value="12,8" />
         <Setter Property="MinWidth" Value="0" />
@@ -454,7 +466,7 @@
 
     <Style x:Key="RiffetMenuRow" TargetType="MenuFlyoutItemBase" BasedOn="{StaticResource RiffetFocus}">
         <Setter Property="Foreground" Value="{ThemeResource RiffetFgBrush}" />
-        <Setter Property="FontFamily" Value="Segoe UI Variable, Microsoft YaHei UI" />
+        <Setter Property="FontFamily" Value="Segoe UI Variable, Segoe UI, Microsoft YaHei UI" />
         <Setter Property="FontSize" Value="13" />
         <Setter Property="MinHeight" Value="32" />
         <Setter Property="CornerRadius" Value="8" />

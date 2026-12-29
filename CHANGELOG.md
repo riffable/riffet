@@ -13,6 +13,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Workflow shortcuts on Mac and Windows now open Agent collaboration on the Web with the relevant project when available.
 - Web and Mac browsers now show site icons hosted on other domains or updated after page load. Icons refresh in the address bar, tab list, bookmarks, and history.
 - Web and Mac browsers now group page tabs beside the address bar. The plus button in the panel header always opens a workbench tab. Organize bookmarks and see the five most recent pages on the start page.
+- Windows conversations with quoted shell commands now load correctly. Tool rows align actions and targets, long lists scroll more smoothly, and text follows the font size setting. Tabs and the composer use tighter spacing.
 - Floating panels and browser bookmarks now use distinct corner sizes. Browser tabs and suggestions follow the selected Web corner style.
 - Web and Mac can now close idle terminals without asking for confirmation when Bash switches to zsh at startup.
 - With the updated Local speech recognition plugin, a model on this server or an authorized linked computer can refine dictation. If it fails, the local transcript is kept.

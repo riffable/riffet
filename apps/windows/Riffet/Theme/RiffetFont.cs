@@ -8,7 +8,7 @@ namespace Riffet.Theme;
 
 public static class RiffetFont
 {
-    public static FontFamily UiFamily { get; } = new("Segoe UI Variable, Microsoft YaHei UI");
+    public static FontFamily UiFamily { get; } = new("Segoe UI Variable, Segoe UI, Microsoft YaHei UI");
     public static FontFamily MonoFamily { get; } = new("Cascadia Mono, Consolas");
 
     public readonly record struct TextStyle(FontFamily Family, double Size, double LineHeight, FontWeight Weight)

@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml.Input;
 using Riffet.Shell;
 using Riffet.Theme;
 using Riffet.Theme.Generated;
+using TypeSize = Riffet.Theme.Generated.FontSize;
 
 namespace Riffet.Features.Workbench;
 
@@ -87,6 +88,7 @@ internal sealed class SessionTabsBar(WorkbenchState state)
             {
                 Content = $"+{_items.Length - shown.Length}",
                 Style = (Style)Application.Current.Resources["RiffetChipButtonStyle"],
+                VerticalAlignment = VerticalAlignment.Center,
                 Width = overflowWidth,
                 Padding = new Thickness(0),
                 Flyout = menu,
@@ -108,33 +110,61 @@ internal sealed class SessionTabsBar(WorkbenchState state)
 
     private Grid TabButton(Tab item, double width)
     {
+        // The allocation caps long titles. Short ones leave the remaining space draggable.
+        const double leading = Space.Sm + Space.Xxs;
+        const double gap = Space.Xs + Space.Xxs;
+        const double closeSize = Space.Xl;
+        var trailing = item.Selected ? Space.Xs : leading;
+        var closeWidth = item.Selected ? closeSize + Space.Xxs : 0;
+        var iconSize = item.Running ? Space.Md : TypeSize.Base;
         var row = new Grid
         {
-            Width = width,
+            Height = InterfaceStyles.Riffet.SidebarRow,
+            VerticalAlignment = VerticalAlignment.Center,
             CornerRadius = new CornerRadius(InterfaceStyles.Riffet.ControlRadius),
         };
-        if (item.Selected) row.Background = ThemeManager.Brush("RiffetBgActiveBrush");
-        row.ColumnDefinitions.Add(new ColumnDefinition());
+        if (item.Selected)
+        {
+            row.Background = ThemeManager.Brush("RiffetBgSubtleBrush");
+            row.BorderBrush = ThemeManager.Brush("RiffetLineStrongBrush");
+            row.BorderThickness = new Thickness(1);
+        }
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var label = new TextBlock { Text = item.Title, TextTrimming = TextTrimming.CharacterEllipsis };
-        RiffetFont.Label().ApplyTo(label);
-        var content = new Grid { ColumnSpacing = Space.Sm };
-        content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        content.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var label = new TextBlock
+        {
+            Text = item.Title,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = Math.Max(0, width - leading - trailing - closeWidth - iconSize - gap - 2 * row.BorderThickness.Left),
+        };
+        (item.Selected ? RiffetFont.BarTitle() : RiffetFont.Label()).ApplyTo(label);
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = gap, VerticalAlignment = VerticalAlignment.Center,
+        };
         content.Children.Add(item.Running
-            ? new ProgressRing { Width = Space.Lg, Height = Space.Lg, IsActive = true, Foreground = ThemeManager.Brush("RiffetFg3Brush") }
-            : new RiffetIcon { NameKey = "Bot", Foreground = ThemeManager.Brush("RiffetAccentBrush") });
-        Grid.SetColumn(label, 1);
+            ? new ProgressRing
+            {
+                Width = iconSize, Height = iconSize, MinWidth = 0, MinHeight = 0, IsActive = true,
+                VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeManager.Brush("RiffetFg3Brush"),
+            }
+            : new RiffetIcon
+            {
+                NameKey = "Bot", Width = iconSize, Height = iconSize, VerticalAlignment = VerticalAlignment.Center,
+                Foreground = ThemeManager.Brush(item.Selected ? "RiffetAccentBrush" : "RiffetFg3Brush"),
+            });
         content.Children.Add(label);
 
         var select = new Button
         {
             Content = content,
             Style = (Style)Application.Current.Resources["RiffetButtonBaseStyle"],
-            Padding = new Thickness(Space.Sm, 0, Space.Sm, 0),
-            HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Foreground = ThemeManager.Brush(item.Selected ? "RiffetFgBrush" : "RiffetFg2Brush"),
+            Padding = new Thickness(leading, 0, trailing, 0),
+            MinHeight = 0,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Foreground = ThemeManager.Brush(item.Selected ? "RiffetFgBrush" : "RiffetFg3Brush"),
         };
         Label(select, item.Title);
         select.Click += (_, _) => Activate(item);
@@ -152,8 +182,11 @@ internal sealed class SessionTabsBar(WorkbenchState state)
         {
             var button = new Button
             {
-                Content = new RiffetIcon { NameKey = "X" },
+                Content = new RiffetIcon { NameKey = "X", Width = TypeSize.Base, Height = TypeSize.Base },
                 Style = (Style)Application.Current.Resources["RiffetIconButtonStyle"],
+                Width = closeSize, Height = closeSize, MinHeight = 0,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, Space.Xxs, 0),
             };
             Label(button, "关闭标签");
             button.Click += (_, _) => state.CloseTab(item.Id);
