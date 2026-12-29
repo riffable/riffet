@@ -12,7 +12,7 @@ KMP `:t2-wireless`：Apache-2.0 纯净实现的 ADB 线协议编解码（`CNXN`/
 
 - ADB 24 字节消息帧编解码与校验和 → `src/commonMain/kotlin/riffet/mobile/t2/wireless/AdbWireProtocol.kt`。
 - 无线调试 mDNS 端点模型、配对状态机与 T2 自举命令生成 → `src/commonMain/kotlin/riffet/mobile/t2/wireless/WirelessAdbSession.kt`。
-- BoringSSL 兼容 SPAKE25519、RSA-2048/X.509 mTLS 证书、AOSP 无线配对协议与本地 T2 客户端 → `src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/Spake25519.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/AdbCrypto.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/AdbPairingProtocol.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/T2LocalClient.kt`。
+- BoringSSL 兼容 SPAKE25519、RSA-2048/X.509 mTLS 证书、AOSP 无线配对协议与本地 T2 客户端（control / VS2 `media` / 单指 `input` / RFR1 `rawframe` / 10-Slot `mt_input`）→ `src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/Spake25519.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/AdbCrypto.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/AdbPairingProtocol.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/T2LocalClient.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/T2MediaClient.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/T2InputClient.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/T2RawFrameClient.kt`、`src/jvmAndAndroidMain/kotlin/riffet/mobile/t2/wireless/T2MtInputClient.kt`。
 
 ## 不变量
 

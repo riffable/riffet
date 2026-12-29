@@ -882,6 +882,7 @@ const targets: Readonly<Record<string, ErrorRecoveryTarget | undefined>> = {
   STEER_REJECTED: undefined,
   STEER_TARGET_CHANGED: undefined,
   STEER_UNSUPPORTED: undefined,
+  SUMMARY_BUDGET_EXCEEDED: undefined,
   SUMMARY_TOO_LARGE: undefined,
   SUPERVISION_LIMIT: undefined,
   SYNC_FAILED: undefined,

@@ -42,6 +42,7 @@ include(":features:netcap-api")
 include(":plugins:reflex")
 include(":plugins:notifications")
 include(":plugins:screen-agent")
+include(":plugins:realtime-canvas")
 include(":shared")
 include(":androidApp")
 

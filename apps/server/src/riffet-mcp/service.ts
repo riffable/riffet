@@ -24,6 +24,7 @@ import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHe
 import { isPluginCallDevice, PLUGIN_CALL_TOOLS } from './plugin-call.js';
 import { T2Bridge } from './t2-bridge.js';
 import { callT2Tool, T2_TOOL_NAMES, t2ToolDefinitions } from './t2-tools.js';
+import { callRealtimeCanvasTool, hasRealtimeCanvasDevice, REALTIME_CANVAS_PLUGIN_ID, REALTIME_CANVAS_TOOL_NAMES, realtimeCanvasToolDefinitions } from './realtime-canvas.js';
 import { callAgentMemberTool, type AgentMemberMcpTeam } from './agent-member.js';
 import { SESSION_LIST_TOOL, SESSION_SEND_TOOL, type SessionMessageTools } from './session-tools.js';
 import { IM_TOOLS, type ImReadingTools } from './im-tools.js';
@@ -144,7 +145,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   registerCapabilities(catalog: CapabilityCatalog): void {
     const reserved = new Set([...CORE_NAMES, ...TASK_NAMES, ...TERMINAL_NAMES, ...this.deps.assistant?.()?.tools.keys() ?? [],
       ...DEVICE_TOOLS.map(tool => tool.name), ...WINDOW_TOOLS.map(tool => tool.name), ...SCREEN_TOOLS.map(tool => tool.name), SCREEN_HELP_TOOL.name,
-      ...PLUGIN_CALL_TOOLS.map(tool => tool.name), ...T2_TOOL_NAMES]);
+      ...PLUGIN_CALL_TOOLS.map(tool => tool.name), ...T2_TOOL_NAMES, ...REALTIME_CANVAS_TOOL_NAMES]);
     for (const name of catalog.commands.keys()) {
       if (reserved.has(name)) throw new Error(`Duplicate Riffet tool: ${name}`);
     }
@@ -328,6 +329,11 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return this.devicesOf(session).some(id => this.deps.auth.device(id)?.platform === 'android');
   }
 
+  /** Paired Android devices in the snapshot that explicitly report an enabled `riffet.mobile.realtime-canvas` plugin. */
+  private realtimeCanvasDevices(session: Session): string[] {
+    return this.devicesOf(session).filter(id => hasRealtimeCanvasDevice(this.deps.auth.device(id)));
+  }
+
   /** The snapshot's plugin groups whose plugin is on now, in the snapshot's order. */
   private pluginGroupsOf(session: Session) {
     const selected = session.toolGroups ?? [];
@@ -337,7 +343,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
   }
 
   private reserved(name: string): boolean {
-    return CORE_NAMES.has(name) || TERMINAL_NAMES.has(name) || T2_TOOL_NAMES.has(name) || this.deps.assistant?.()?.tools.has(name) === true || this.catalog?.commands.has(name) === true;
+    return CORE_NAMES.has(name) || TERMINAL_NAMES.has(name) || T2_TOOL_NAMES.has(name) || REALTIME_CANVAS_TOOL_NAMES.has(name) || this.deps.assistant?.()?.tools.has(name) === true || this.catalog?.commands.has(name) === true;
   }
 
   pluginToolGroups(session: Session): Array<{ id: string; tools: string[] }> {
@@ -451,6 +457,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       timeoutSeconds: { type: 'number', description: 'How long to wait for the device, in seconds.' },
     };
     const screen = this.screenTools(session), windows = this.windowTools(session), pluginCalls = this.pluginCallTools(session), virtual = this.virtualTools(session);
+    const realtimeDevices = this.realtimeCanvasDevices(session);
     const listed = (tool: DeviceTool, errors: string) => ({
       name: tool.name,
       description: `${tool.description} Errors: ${errors}.`,
@@ -462,6 +469,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       ...(screen ? [...SCREEN_TOOLS.map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL] : []),
       ...(pluginCalls ? PLUGIN_CALL_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
       ...(virtual ? t2ToolDefinitions(devices, names) : []),
+      ...(realtimeDevices.length ? realtimeCanvasToolDefinitions(realtimeDevices, names) : []),
     ];
   }
 
@@ -587,6 +595,26 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
       try {
         return await callT2Tool({ bridge: this.t2Bridge(), devices: t2Devices, name: raw.name, args, signal, sessionId: session.id });
+      } catch (error) {
+        if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+        throw error;
+      }
+    }
+    if (typeof raw.name === 'string' && REALTIME_CANVAS_TOOL_NAMES.has(raw.name)) {
+      const rtDevices = this.realtimeCanvasDevices(session);
+      if (!rtDevices.length) {
+        return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} requires a paired Android device with ${REALTIME_CANVAS_PLUGIN_ID} enabled`);
+      }
+      try {
+        return await callRealtimeCanvasTool({
+          auth: this.deps.auth,
+          devicesChannel: this.deps.devices,
+          devices: rtDevices,
+          sessionId: session.id,
+          name: raw.name,
+          args,
+          signal,
+        });
       } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
         throw error;

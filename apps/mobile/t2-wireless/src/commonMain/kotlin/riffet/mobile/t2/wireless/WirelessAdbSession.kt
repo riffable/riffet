@@ -52,6 +52,10 @@ data class T2DaemonReady(
     val ownFocus: Boolean = false,
     val frameReady: Boolean = false,
     val inputReady: Boolean = false,
+    val vstreamV2: Boolean = false,
+    val rfr1V1: Boolean = false,
+    val mtInputV1: Boolean = false,
+    val rotation: Int = 0,
 )
 
 /**
@@ -100,6 +104,10 @@ object T2BootstrapCommands {
             ownFocus = (obj["ownFocus"] as? JsonPrimitive)?.booleanOrNull ?: false,
             frameReady = (obj["frameReady"] as? JsonPrimitive)?.booleanOrNull ?: false,
             inputReady = (obj["inputReady"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            vstreamV2 = (obj["vstreamV2"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            rfr1V1 = (obj["rfr1V1"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            mtInputV1 = (obj["mtInputV1"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            rotation = (obj["rotation"] as? JsonPrimitive)?.intOrNull ?: 0,
         )
     }
 

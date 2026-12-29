@@ -4408,6 +4408,11 @@ msgid "error.STEER_UNSUPPORTED"
 msgstr "This agent does not support follow-up messages during a task"
 
 #. js-lingui-explicit-id
+#: ../../i18n/errors/devices.json
+msgid "error.SUMMARY_BUDGET_EXCEEDED"
+msgstr "The device's realtime state summary exceeded the size limit or included raw frame data"
+
+#. js-lingui-explicit-id
 #: ../../i18n/errors/native.json
 msgid "error.SUMMARY_TOO_LARGE"
 msgstr "The summary can't exceed 16,000 characters; shorten it before saving"
