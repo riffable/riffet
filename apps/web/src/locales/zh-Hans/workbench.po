@@ -3999,6 +3999,10 @@ msgid "通用"
 msgstr "通用"
 
 #: src/app/Sidebar.tsx
+msgid "通过机器人创建"
+msgstr "通过机器人创建"
+
+#: src/app/Sidebar.tsx
 #: src/app/Workbench.tsx
 msgid "邮箱"
 msgstr "邮箱"

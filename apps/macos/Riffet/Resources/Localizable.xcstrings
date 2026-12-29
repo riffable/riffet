@@ -1281,6 +1281,16 @@
         }
       }
     },
+    "通过机器人创建": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Created via a bot"
+          }
+        }
+      }
+    },
     "通过": {
       "localizations": {
         "en": {

@@ -3,7 +3,7 @@ import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { Notice } from '@/components/ui/notice';
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconChevronRight, IconCodebase, IconColumns2, IconEllipsis, IconExternalLink, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconInbox, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBookmarkFilled, IconBot, IconChevronRight, IconCodebase, IconColumns2, IconEllipsis, IconExternalLink, IconEyeOff, IconFolderClosed, IconFolderOpen, IconFolderPlus, IconInbox, IconLink, IconList, IconListFilter, IconPanelLeft, IconMessageCirclePlus, IconPencilLine, IconPin, IconPinOff, IconPlus, IconSearch, IconSettings2, IconSquareKanban, IconSquarePen, IconSquareTerminal, IconTag, IconTrash2, IconX } from '@/components/icons';
 import { isDoneUnseen, WORK_ITEM_STATUSES, type AgentMember, type LinkedTeamMember, type NativeBackendCatalogEntry, type Session, type WorkItemStatus } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -178,9 +178,9 @@ function offlineLabel(savedAt: number): string {
 /**
  * Leading status slot of a conversation row. One mark occupies the 16px icon column so titles stay
  * vertically aligned with the sidebar's navigation labels: terminal hold, running (task ring turns
- * in place of a separate spinner), waiting, unread, or the task's status ring.
+ * in place of a separate spinner), waiting, unread, the task's status ring, then the bot origin.
  */
-function SessionIndicator({ session, mobile, selected, taskStatus, suppressTip = false }: { session: Session; mobile: boolean; selected: boolean; taskStatus?: WorkItemStatus; suppressTip?: boolean }) {
+function SessionIndicator({ session, mobile, selected, taskStatus, showOrigin = false, suppressTip = false }: { session: Session; mobile: boolean; selected: boolean; taskStatus?: WorkItemStatus; showOrigin?: boolean; suppressTip?: boolean }) {
   const { t } = useLingui();
   const running = session.state === 'running' || session.state === 'starting';
   // Finished while nobody looked; the open conversation is being read. A failure once read is shown
@@ -201,6 +201,10 @@ function SessionIndicator({ session, mobile, selected, taskStatus, suppressTip =
   if (unread && session.state === 'failed') return <StatusDot tone="danger" label={t`运行失败`} className={mobile ? 'size-2' : undefined} />;
   if (unread) return <StatusDot tone="accent" label={t`未读`} className={mobile ? 'size-2' : undefined} />;
   if (taskStatus) return <StatusIcon status={taskStatus} />;
+  if (showOrigin && session.origin?.kind === 'channel') {
+    const label = t`通过机器人创建`;
+    return <Tip label={label} disabled={suppressTip}><span role="img" aria-label={label} className="inline-flex text-fg-3"><IconBot className="size-3.5" /></span></Tip>;
+  }
   return null;
 }
 
@@ -315,7 +319,7 @@ export const SessionRow = memo(function SessionRow({ session, selected, mobile, 
       }}
       selected={selected}
       aria-current={selected ? 'page' : undefined}
-      leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} suppressTip={!mobile} />}
+      leading={<SessionIndicator session={session} mobile={mobile} selected={selected} taskStatus={taskStatus} showOrigin suppressTip={!mobile} />}
       className={cn('cursor-default', mobile ? 'text-fg hover:text-fg' : desktopRowInsets, member && !selected && 'text-fg-3', session.archivedAt && 'opacity-60')}
       // Decoration, not controls: in `actions` a click on them would stay theirs and never open the row.
       trailing={<>

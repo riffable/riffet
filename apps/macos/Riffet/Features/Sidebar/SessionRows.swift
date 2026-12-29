@@ -183,7 +183,7 @@ struct SessionStateMark: View {
 
 /// The 16-wide slot before a sidebar conversation's title (web `SessionIndicator`, patterns.md 「侧栏导航」):
 /// one mark by priority — in the terminal, running, waiting, a failure or a result not yet seen, the
-/// task's status ring — so every title starts on the same line as the navigation labels.
+/// task's status ring, then the bot origin — so every title starts on the same line as the navigation labels.
 struct SessionLeadingMark: View {
     let session: Session
     let unread: Bool
@@ -212,6 +212,12 @@ struct SessionLeadingMark: View {
                 dot(session.state == .failed ? palette.danger : palette.accent).accessibilityLabel("未读")
             } else if let taskStatus {
                 WorkItemStatusIcon(status: taskStatus)
+            } else if session.origin?.kind == "channel" {
+                Image(icon: "person.crop.square")
+                    .font(.riffet(size: S(DisplayPreferences.shared.style.text.label - 1)))
+                    .foregroundStyle(palette.fg3)
+                    .tip("通过机器人创建")
+                    .accessibilityLabel("通过机器人创建")
             }
         }
         .frame(width: 16, height: 16)
