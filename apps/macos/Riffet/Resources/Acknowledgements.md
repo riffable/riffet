@@ -41,6 +41,7 @@ Package.resolved or RiffetKit's Kotlin dependencies contain a library this file 
 | libghostty-vt (bundled in `riffet-mux`) | `libghostty-vt` | 1.0.2 | MIT | https://github.com/ghostty-org/ghostty | `server/bin/MUX-LICENSES/libghostty-vt.txt` |
 | uucode (bundled in `riffet-mux` via libghostty-vt) | `uucode` | 0.2.0 | MIT AND Unicode-3.0 | https://github.com/jacobsandlund/uucode | `server/bin/MUX-LICENSES/uucode.txt` |
 | libc (statically linked in `riffet-mux`, `riffet-process`, and `riffet-index`) | `libc` | 0.2.191 | MIT OR Apache-2.0 | https://github.com/rust-lang/libc | `server/bin/THIRD_PARTY_NOTICES.md` |
+| memchr (statically linked in `riffet-mux`) | `memchr` | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr | `server/bin/THIRD_PARTY_NOTICES.md` |
 | serde (statically linked in `riffet-mux`, `riffet-process`, and `riffet-index`) | `serde` | 1.0.230 | MIT OR Apache-2.0 | https://github.com/serde-rs/serde | `server/bin/THIRD_PARTY_NOTICES.md` |
 | serde_json (statically linked in `riffet-mux`, `riffet-process`, and `riffet-index`) | `serde_json` | 1.0.157 | MIT OR Apache-2.0 | https://github.com/serde-rs/json | `server/bin/THIRD_PARTY_NOTICES.md` |
 | encoding_rs (statically linked in `riffet-index` via grep-searcher) | `encoding_rs` | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause | https://github.com/hsivonen/encoding_rs | `server/bin/THIRD_PARTY_NOTICES.md` |
