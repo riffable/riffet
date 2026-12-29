@@ -289,11 +289,15 @@ final class KmpBridgeScalingTests: XCTestCase {
     }
 
     func testPadLayoutKeepsPhoneLandscapeOutOfTabletMode() {
-        XCTAssertFalse(PadLayout(width: 852, height: 393, isPad: false).isTablet)
-        XCTAssertFalse(PadLayout(width: 932, height: 430, isPad: false).isTablet)
-        XCTAssertFalse(PadLayout(width: 667, height: 375, isPad: true).isTablet)
-        XCTAssertTrue(PadLayout(width: 820, height: 1180, isPad: true).isTablet)
-        XCTAssertFalse(PadLayout(width: 390, height: 844, isPad: true).isTablet)
+        XCTAssertFalse(PadLayout(width: 852, height: 393, isPad: false, connected: true, regular: false).isTablet)
+        XCTAssertFalse(PadLayout(width: 932, height: 430, isPad: false, connected: true, regular: false).isTablet)
+        XCTAssertFalse(PadLayout(width: 667, height: 375, isPad: true, connected: true).isTablet)
+        XCTAssertTrue(PadLayout(width: 820, height: 1180, isPad: true, connected: true).isTablet)
+        XCTAssertFalse(PadLayout(width: 390, height: 844, isPad: true, connected: true).isTablet)
+    }
+
+    func testPadLayoutWaitsForWorkbenchBeforeTabletMode() {
+        XCTAssertFalse(PadLayout(width: 820, height: 1180, isPad: true, connected: false).isTablet)
     }
 
     @MainActor
