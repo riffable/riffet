@@ -103,6 +103,21 @@ describe('server links', () => {
     expect((await a.call('GET', `${peer}/integrations/updates`)).status).toBe(403);
   });
 
+  it('identifies a query peer by its link even when the caller supplies a different identity', async () => {
+    const query = vi.spyOn(b.plugins, 'query').mockReturnValue({
+      declaration: { id: 'example.source/who' }, signal: new AbortController().signal,
+      handler: { run: ({ linkedServerId }) => ({ linkedServerId }) },
+    });
+    try {
+      const path = '/integrations/example.source/queries/who';
+      const body = { linkedServerId: 'forged', params: { linkedServerId: 'forged' } };
+      const headers = { 'x-riffet-link': 'forged', 'x-riffet-link-origin': 'forged' };
+      expect(await b.call('POST', '/api' + path, body, headers)).toEqual({ status: 200, body: {} });
+      expect(await a.call('POST', `/api/servers/${b.serverId}${path}`, body, headers))
+        .toEqual({ status: 200, body: { linkedServerId: a.serverId } });
+    } finally { query.mockRestore(); }
+  });
+
   it('lists both sides with their directions', async () => {
     const servers = (await a.call<{ servers: Array<{ id: string; self?: boolean; outbound: boolean; inbound: boolean; online: boolean }> }>('GET', '/api/servers')).body.servers;
     expect(servers[0]).toMatchObject({ id: a.serverId, self: true });
