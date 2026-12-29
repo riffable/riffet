@@ -14,6 +14,7 @@ enum ToolSymbols {
         case "fetch": "globe"
         case "switch_mode": "repeat"
         case "image": "photo"
+        case "skill": "sparkles"
         case "agent": "person.crop.circle"
         case "message": "paperplane"
         case "question": "questionmark.bubble"

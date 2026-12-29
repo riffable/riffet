@@ -577,6 +577,7 @@ internal fun toolIcon(kind: String): ImageVector = when (kind) {
     "switch_mode" -> RiffetIcons.Repeat
     "image" -> RiffetIcons.Image
     "agent" -> RiffetIcons.Bot
+    "skill" -> RiffetIcons.Zap
     "message" -> RiffetIcons.Send
     "question" -> RiffetIcons.MessageQuestion
     "goal" -> RiffetIcons.Target

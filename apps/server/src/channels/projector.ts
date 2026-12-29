@@ -134,7 +134,7 @@ function toolStepIcon(p: ToolRowPresentation, rawName: string): TurnToolIcon {
     case 'search': case 'fetch': return 'search';
     case 'execute': case 'git': return 'bash';
     case 'agent': return 'task';
-    case 'plan': case 'message': return 'doc';
+    case 'skill': case 'plan': case 'message': return 'doc';
     default: break;
   }
   const haystack = `${rawName} ${p.primary}`;

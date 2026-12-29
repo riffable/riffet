@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Conversation timelines and Feishu progress cards now show skill names. Tool groups count Skill calls separately.
 - Web now uses the conversation’s server for share previews, PDF exports, revoking shares, and bookmarks. Each split pane keeps its own conversation’s bookmarks.
 - The Web task board now combines tasks from linked servers and labels task numbers with the server name. Tasks created from conversations stay visible after a refresh, and changes to the same task apply in order.
 - Workflow shortcuts on Mac and Windows now open Agent collaboration on the Web with the relevant project when available.

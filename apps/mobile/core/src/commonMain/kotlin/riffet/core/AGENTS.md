@@ -35,6 +35,7 @@ co-change:
 ## 外部行为
 
 - 为 Android Compose、iOS SwiftUI 与 macOS AppKit 共同提供工具行展示模型。
+- `Skill` 调用按次统计，工具行只取输入中的 `skill` 名称，省略调用参数。
 - `Subagents.kt#subagentEntries` 按最近一轮的开始时间倒序列出子 Agent。缺少开始时间时用父会话工具调用的时间，同时间保持原顺序。
 
 ## 排障

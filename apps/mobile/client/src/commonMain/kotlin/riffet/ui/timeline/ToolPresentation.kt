@@ -401,6 +401,7 @@ private fun toolRunVerb(bucket: String): String = when (bucket) {
     "search" -> "Search"
     "execute" -> "Run"
     "fetch" -> "Fetch"
+    "skill" -> "Skill"
     else -> "Tool"
 }
 
@@ -410,6 +411,7 @@ private fun bucketForRow(row: ToolRowPresentation): String = when {
     row.icon == "edit" || row.icon == "delete" || row.icon == "move" -> "edit"
     row.icon == "search" -> "search"
     row.icon == "fetch" -> "fetch"
+    row.icon == "skill" -> "skill"
     row.icon == "execute" || row.icon == "git" -> "execute"
     else -> "other"
 }

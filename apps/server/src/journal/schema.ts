@@ -202,7 +202,7 @@ export function previewOf(payload: unknown): Record<string, unknown> {
     }
     if (isPlainRecord(data.rawInput)) {
       const input: Record<string, unknown> = {};
-      for (const key of ['command', 'file_path', 'path', 'filePath']) {
+      for (const key of ['command', 'file_path', 'path', 'filePath', 'skill']) {
         if (typeof data.rawInput[key] === 'string' && data.rawInput[key]) input[key] = clip(data.rawInput[key] as string, 256);
       }
       if (isPlainRecord(data.rawInput.changes)) {

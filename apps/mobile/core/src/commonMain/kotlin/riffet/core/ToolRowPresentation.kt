@@ -478,6 +478,9 @@ fun describeToolRow(
     if (kind == "agent") {
         return ToolRowPresentation(icon = "agent", verb = "Agent", primary = rawTitle.ifEmpty { fallbackTitle }, primaryKind = "prose")
     }
+    if (rawToolName.equals("Skill", ignoreCase = true)) {
+        return ToolRowPresentation(icon = "skill", verb = "Skill", primary = str(input?.get("skill"))?.trim().orEmpty(), primaryKind = "code")
+    }
     // 2. MCP tools (` · ` heuristic restricted to other/mcp without a shell command)
     parseMcpTool(rawToolName.ifEmpty { rawTitle }, input, command == null && (kind == "other" || kind == "mcp"))?.let { return it }
 

@@ -3,7 +3,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import {
   IconArrowRightLeft, IconArrowUp, IconBot, IconBrain, IconChevronDown, IconEye, IconFilePenLine, IconFileText, IconGitBranch,
   IconGlobe, IconImage, IconListChecks, IconMessageCircleQuestion, IconRepeat, IconSearch,
-  IconSend, IconSquareTerminal, IconTrash2, IconWrench,
+  IconSend, IconSparkles, IconSquareTerminal, IconTrash2, IconWrench,
 } from '@/components/icons';
 import type { NativeJob } from '@contracts';
 import { Button } from '@/components/ui/button';
@@ -36,7 +36,7 @@ import { ZoomableImage } from './ImageViewer';
 export const toolIcons: Record<string, typeof IconWrench> = {
   read: IconFileText, edit: IconFilePenLine, delete: IconTrash2, move: IconArrowRightLeft, search: IconSearch,
   execute: IconSquareTerminal, git: IconGitBranch, mcp: IconWrench, think: IconBrain, fetch: IconGlobe, switch_mode: IconRepeat, image: IconImage, agent: IconBot, message: IconSend, question: IconMessageCircleQuestion,
-  plan: IconListChecks,
+  plan: IconListChecks, skill: IconSparkles,
 };
 
 /**

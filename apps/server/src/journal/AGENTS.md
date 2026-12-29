@@ -45,6 +45,7 @@ co-change:
 
 ## 外部行为
 
+- 工具输入超过内联上限时，`schema.ts#previewOf` 保留 `rawInput.skill`，时间线可直接显示技能名。
 - 成员记忆通过 `Journal.messageReferences` 按消息首次出现的顺序读取现行版本，选中片段后才读正文。进度记录使用原生消息 ID 和内容版本，日志重建可调整序号。
 
 - 存储在 `journal.db`（`journal_heads`、`journal_events`、`blobs`、`session_blobs`）与同级的 blobs 目录，上限取自 `packages/contracts/src/budgets.ts#STORAGE_BUDGET`；`<= blobDictMaxBytes` 的 JSON 对象用静态字典 `zstd-d1` 压缩，更大载荷用 `zstd`，`journal_turn` 为排除 `{}` 空壳的部分索引；旧库升级由 `storage-migration.ts#migrateStorageLayout` 完成，磁盘空间不足时拒绝迁移。

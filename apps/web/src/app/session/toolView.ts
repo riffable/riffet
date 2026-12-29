@@ -154,7 +154,7 @@ export function memberMemoryReadTarget(data: Record<string, unknown>): MemoryRea
 
 export const activeToolStates = new Set(['pending', 'in_progress', 'running', 'queued']);
 
-type RunBucket = 'execute' | 'read' | 'edit' | 'search' | 'fetch' | 'other';
+type RunBucket = 'execute' | 'read' | 'edit' | 'search' | 'fetch' | 'skill' | 'other';
 
 function bucketForPresentation(presentation: ToolRowPresentation): RunBucket {
   if (presentation.verb === 'List') return 'search';
@@ -165,6 +165,7 @@ function bucketForPresentation(presentation: ToolRowPresentation): RunBucket {
     case 'move': return 'edit';
     case 'search': return 'search';
     case 'fetch': return 'fetch';
+    case 'skill': return 'skill';
     case 'execute':
     case 'git': return 'execute';
     default: return 'other';
@@ -172,7 +173,7 @@ function bucketForPresentation(presentation: ToolRowPresentation): RunBucket {
 }
 
 /** The rows' own verbs, so the run's header reads like its rows: `Read 3 · Search 2`. */
-const RUN_VERB: Record<RunBucket, string> = { execute: 'Run', read: 'Read', edit: 'Edit', search: 'Search', fetch: 'Fetch', other: 'Tool' };
+const RUN_VERB: Record<RunBucket, string> = { execute: 'Run', read: 'Read', edit: 'Edit', search: 'Search', fetch: 'Fetch', skill: 'Skill', other: 'Tool' };
 
 /**
  * Verbs and counts for a tool run, derived from the same unified row presentation

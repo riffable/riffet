@@ -44,6 +44,7 @@ export type ToolVerb =
   | 'Send'
   | 'Mode'
   | 'Image'
+  | 'Skill'
   | 'Agent'
   | 'Tool';
 
@@ -57,6 +58,7 @@ export type ToolIconKind =
   | 'git'
   | 'fetch'
   | 'mcp'
+  | 'skill'
   | 'agent'
   | 'message'
   | 'question'
@@ -392,6 +394,10 @@ export function describeToolRow(
   // 1. Subagents keep their dedicated prose row (handled specially by RegularToolRow).
   if (kind === 'agent') {
     return { icon: 'agent', verb: 'Agent', primary: rawTitle || fallbackTitle, primaryKind: 'prose' };
+  }
+
+  if (rawToolName.toLowerCase() === 'skill') {
+    return { icon: 'skill', verb: 'Skill', primary: str(input?.skill)?.trim() ?? '', primaryKind: 'code' };
   }
 
   // 2. MCP tools (before generic fallback; ` · ` heuristic is restricted to other/mcp without a command).
