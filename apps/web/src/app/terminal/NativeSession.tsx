@@ -56,7 +56,7 @@ import { useSessionSync } from '../session/useSessionSync';
 import { useSlashCatalog } from '../session/useSlashCatalog';
 import { HandoffDialog, SaveAutomationDialog } from '../session/SessionHandoff';
 import { AttemptStrip } from '../session/Attempts';
-import { promptBefore, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
+import { promptBefore, shareMessages, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 import { MessageCommandsContext } from '../session/messageCommands';
 import { useLists, useStores, useUi } from '../state/stores';
 import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '../state/uiStore';
@@ -425,6 +425,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const hasActiveCalls = useMemo(() => calledSessions.some(isActiveSession), [calledSessions]);
   const shareSession = useMemo<ShareSession>(() => ({
     title: session.title || t`未命名会话`, backendId, ...(projectName ? { projectName } : {}),
+    messages: () => shareMessages(timelineRef.current),
     turnBefore: (at) => {
       const item = promptBefore(timelineRef.current, at);
       const prompt = item?.text;

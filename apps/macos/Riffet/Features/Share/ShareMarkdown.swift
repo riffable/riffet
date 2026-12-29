@@ -148,16 +148,16 @@ private struct BlockStack: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
                 BlockView(block: block, context: context)
-                    .padding(.top, index == 0 ? 0 : max(Self.margins(blocks[index - 1]).bottom, Self.margins(block).top))
+                    .padding(.top, index == 0 ? 0 : max(margins(blocks[index - 1]).bottom, margins(block).top))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    static func margins(_ block: MarkdownBlock) -> (top: CGFloat, bottom: CGFloat) {
-        let base = ShareMarkdown.base
+    private func margins(_ block: MarkdownBlock) -> (top: CGFloat, bottom: CGFloat) {
+        let base = context.type.size
         switch block {
-        case .paragraph, .list: return (0, base * 0.95)
+        case .paragraph, .list: return (0, base * context.type.paragraph)
         case let .heading(level, _):
             let size = BlockView.headingSize(level)
             return level <= 1 ? (size * 1.4, size * 0.6) : level == 2 ? (size * 1.5, size * 0.55) : (size * 1.4, size * 0.45)
@@ -215,16 +215,16 @@ private struct BlockView: View {
     }
 
     private func paragraph(_ text: AttributedString) -> some View {
-        let size = ShareMarkdown.base
+        let size = type.size
         let font = type.body(size)
         return Text(inline(text, size: size, weight: .regular, color: context.body))
-            .shareLines(type.lineGap(font, lineHeight: size * 1.8))
+            .shareLines(type.lineGap(font, lineHeight: size * type.leading))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func heading(_ level: Int, _ text: AttributedString) -> some View {
-        let size = Self.headingSize(level)
+        let size = Self.headingSize(level) * type.size / ShareMarkdown.base
         let weight: NSFont.Weight = type.serif ? .bold : .semibold
         let font = type.body(size, weight)
         return Text(inline(text, size: size, weight: weight, color: colors.ink, tracking: 0))
@@ -234,7 +234,7 @@ private struct BlockView: View {
     }
 
     private func list(ordered: Bool, start: Int, items: [MarkdownListItem]) -> some View {
-        let size = ShareMarkdown.base
+        let size = type.size
         let gutter = size * 1.5
         return VStack(alignment: .leading, spacing: size * 0.28) {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
@@ -250,7 +250,7 @@ private struct BlockView: View {
 
     @ViewBuilder
     private func marker(ordered: Bool, number: Int, checkbox: Bool?) -> some View {
-        let size = ShareMarkdown.base
+        let size = type.size
         if let checked = checkbox {
             Image(icon: checked ? "checkmark.square" : "square")
                 .font(.riffet(size: size * 0.85))
@@ -317,12 +317,17 @@ private struct BlockView: View {
     }
 
     private func code(_ text: String, language: String?) -> some View {
-        let font = ShareType.mono(13)
+        let font = ShareType.mono(type.size * 13 / ShareMarkdown.base)
         let source = text.replacingOccurrences(of: "\t", with: "    ")
-        return Text(highlighted(source, language: language, font: font))
-            .shareLines(ShareType(serif: false).lineGap(font, lineHeight: 13 * 1.65))
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        return VStack(alignment: .leading, spacing: Space.sm) {
+            if type.showLanguage, let language, !language.isEmpty {
+                Text(language).font(Font(ShareType.mono(11))).foregroundStyle(colors.ink3)
+            }
+            Text(highlighted(source, language: language, font: font))
+                .shareLines(ShareType(serif: false).lineGap(font, lineHeight: font.pointSize * 1.65))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
             .padding(.vertical, context.wide ? 16 : 14)
             .padding(.horizontal, context.wide ? 20 : 16)
             .background(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).fill(colors.code))
@@ -357,7 +362,7 @@ private struct BlockView: View {
 
     private func table(header: [AttributedString], rows: [[AttributedString]], alignments: [MarkdownTableAlignment]) -> some View {
         let columns = max(header.count, rows.map(\.count).max() ?? 0)
-        let size: CGFloat = 14
+        let size = type.size * 14 / ShareMarkdown.base
         let gap = ShareType(serif: false).lineGap(ShareType.sans(size), lineHeight: size * 1.6)
         func frameAlignment(_ column: Int) -> Alignment {
             guard column < alignments.count else { return .leading }
@@ -405,6 +410,7 @@ private struct BlockView: View {
                         cell(column < row.count ? row[column] : nil, header: false, column: column).padding(.vertical, 9)
                     }
                 }
+                .background(type.striped && index.isMultiple(of: 2) ? colors.hair : .clear)
                 if index < rows.count - 1 { Rectangle().fill(colors.hair).frame(height: 1) }
             }
         }
@@ -501,6 +507,13 @@ enum ShareSpan {
         }
         if last.rank < counts[last.block] - 1, result.count > 1, case let .paragraph(text) = result[result.count - 1] {
             result[result.count - 1] = .paragraph(slice(text, from: nil, to: last.offset + 1))
+        }
+        // Structural blocks are otherwise exported whole. Letter-only matching can
+        // locate them, but cannot establish that their other rows belong to the selection.
+        for block in result {
+            if case .paragraph = block { continue }
+            let text = plain(block).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty && !exact.contains(text) { return nil }
         }
         return result
     }

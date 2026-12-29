@@ -1,6 +1,6 @@
 # 输入
 
-取得一个值的控件：`Input` `Textarea` `Field` `Select` `Switch` `Segmented`（`apps/web/src/components/ui/controls.tsx`），以及 `SearchField` `SecretInput` `Checkbox` `RadioGroup` `Slider`（同目录各自的文件）。画面在 `/design/components/inputs`。选用规则（值、视图、对象各用哪个）在 [patterns.md](../patterns.md) 的选择一节。
+取得一个值的控件：`Input` `Textarea` `Field` `Select` `Switch` `Segmented`（`apps/web/src/components/ui/controls.tsx`），以及 `SearchField` `SecretInput` `Checkbox` `RadioGroup` `Slider` `ColorPicker`（同目录各自的文件）。画面在 `/design/components/inputs`。选用规则（值、视图、对象各用哪个）在 [patterns.md](../patterns.md) 的选择一节。
 
 字段共用 `fieldClass`（`controls.tsx:9`）：`rounded-control`、`border-line-strong`、`bg-elevated`；悬停边框加深；聚焦时边框 `accent`，外加 `ring-3 accent/15`；禁用不透明度 50%。
 
@@ -345,3 +345,33 @@ Radix `role="checkbox"`；Space 切换。用 `<label>` 包住复选框与文字�
 
 - 用原生 `<input type="range">`。
 - 需要精确输入的数值用 `Input`，不用滑块。
+
+## ColorPicker
+
+### 用途与结构
+
+为图片和标注选择不透明的 sRGB 颜色。触发器打开 `Popover`，依次放明度与饱和度平面、色相条、HEX 或 RGB 输入框、可用时的屏幕取色按钮和常用色。
+
+### 变体与尺寸
+
+标准触发器显示色样、色值和展开箭头。工具栏用 `compact`，只显示色样。两种形态都显示实际颜色，色样用内描边区分接近背景的颜色。
+
+### 状态与交互
+
+拖动即时预览，松手结束一次调整。移动到无彩色区域时保留色相。常用色选中后加外圈。输入时允许不完整的值，失焦或回车时只接受有效色值，否则恢复当前颜色。关闭弹层时结束屏幕取色。
+
+### 键盘与无障碍
+
+Tab 进入平面后，左右调整饱和度，上下调整明度，Shift 加快调整。色相条沿用滑块的键盘行为。焦点用 `focus` 环标记。读屏可获取当前色值和各轴取值，Esc 关闭弹层。触屏可以直接拖动平面和色相条。
+
+### 文案
+
+无障碍名称使用颜色的用途。常用色显示色样，读屏读出色值。
+
+### 风格取值与实现
+
+Web 各风格共用 `components/ui/color-picker.tsx`。标准触发器高 32，紧凑触发器 28，触屏命中区至少 44。面板宽 256，窄屏使用底部面板。色相条使用 Radix Slider，色域、色样及其指示点按实际 sRGB 颜色绘制。Mac 的标注颜色沿用系统 ColorPicker。Android 与 iOS 原生端尚无图片编辑器。
+
+### 迁移与边界
+
+图片分享的背景、强调色和标注共用此控件。主题编辑器保留可输入透明度的颜色字段。

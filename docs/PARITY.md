@@ -47,7 +47,7 @@
 | 任务前置依赖等待与跨 Agent 核验结论在移动端的原生展示（Mac 任务看板走 Web） | done | web | todo | todo | `apps/web/src/app/work-items/WorkItemPanel.tsx` | 2026-12-21 |
 | 提供商和渠道的已保存密钥掩码显示并可按需揭示、复制 | done | done | todo | todo | `apps/web/src/components/ui/secret-input.tsx` | 2026-12-21 |
 | 跨 Agent 对话规则可编辑，规则在上下文压缩后重新注入 | done | web | todo | todo | `apps/web/src/app/settings/ConversationRulesSection.tsx` | 2026-12-21 |
-| 收藏标记分享为排版图片（摘录节选与自适应尺寸） | done | done | todo | todo | `apps/web/src/app/marks/ShareImage.tsx` | 2026-12-21 |
+| 会话与收藏导出图片（多轮选择、排版、脱敏、标注、裁剪、分页保存） | done | done | todo | todo | `apps/web/src/app/marks/ShareImage.tsx` | 2026-12-30 |
 | IM 机器人按机器人与会话规则把消息交给 Agent 或成员，并回读该会话 | done | web | todo | todo | `apps/web/src/app/settings/channels/ChatRules.tsx` | 2026-12-21 |
 | 上下文用量圆环与无参命令设置自动压缩阈值 | done | done | todo | todo | `apps/web/src/app/session/ComposerPickers.tsx` | 2026-12-24 |
 | 斜杠命令的结构化结果卡片（`/context` 用量分类、`/cost` 成本）在会话内联展示 | done | done | todo | todo | `apps/web/src/app/session/CommandResults.tsx` | 2026-12-21 |

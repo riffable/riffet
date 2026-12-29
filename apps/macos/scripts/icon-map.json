@@ -1,5 +1,17 @@
 {
-  "system": [],
+  "system": [
+    "1.circle",
+    "arrow.uturn.forward",
+    "checkerboard.rectangle",
+    "crop",
+    "cursorarrow",
+    "drop",
+    "oval",
+    "paintbrush.pointed",
+    "rectangle",
+    "rectangle.fill",
+    "textformat"
+  ],
   "ignore": [
     "app",
     "clear",

@@ -7,6 +7,12 @@ import RiffetKit
 struct ShareSource {
     enum Kind { case span, message }
 
+    struct Message {
+        let text: String
+        let user: Bool
+        let current: Bool
+    }
+    var messages: (() -> [Message])?
     var kind: Kind
     /// The passage, or the answer's Markdown.
     var text: String
@@ -59,39 +65,53 @@ extension ShareSource {
     }
 }
 
-enum ShareTheme: String, CaseIterable {
-    case paper, ink, theme
+enum ShareTheme: String, CaseIterable, Codable {
+    case paper, plain, book, slate, dawn, blue, ink, terminal, clear, theme
 
     var title: String {
         switch self {
         case .paper: String(localized: "纸白")
+        case .plain: String(localized: "纯白")
+        case .book: String(localized: "书页")
+        case .slate: String(localized: "暖灰")
+        case .dawn: String(localized: "晨曦")
+        case .blue: String(localized: "蓝图")
+        case .terminal: String(localized: "终端")
+        case .clear: String(localized: "透明背景")
         case .ink: String(localized: "墨黑")
         case .theme: String(localized: "跟随主题")
         }
     }
 }
 
-enum ShareFace: String, CaseIterable {
-    case sans, serif
+enum ShareFace: String, CaseIterable, Codable {
+    case sans, serif, mono
 
-    var title: String { self == .sans ? String(localized: "黑体") : String(localized: "宋体") }
+    var title: String {
+        switch self {
+        case .sans: String(localized: "黑体")
+        case .serif: String(localized: "宋体")
+        case .mono: String(localized: "等宽")
+        }
+    }
 }
 
-enum ShareWidth: String, CaseIterable {
-    case auto, narrow, wide
+enum ShareWidth: String, CaseIterable, Codable {
+    case auto, narrow, wide, extra
 
     var title: String {
         switch self {
         case .auto: String(localized: "自动")
         case .narrow: String(localized: "竖版")
         case .wide: String(localized: "宽版")
+        case .extra: String(localized: "超宽")
         }
     }
 }
 
 /// The export panel's choices. Theme, face, width and the source items are remembered; the question
 /// and the note start off every time.
-struct ShareOptions: Equatable {
+struct ShareOptions: Equatable, Codable {
     var theme: ShareTheme
     var face: ShareFace
     var width: ShareWidth
@@ -102,6 +122,31 @@ struct ShareOptions: Equatable {
     var date = true
     var ask = false
     var note = false
+    var logo = true
+    var fontSize = 16.0
+    var lineHeight = 1.8
+    var inset = 1.0
+    var page = SharePageFormat()
+    var radius = 16.0
+    var shadow = true
+    var showLanguage = false
+    var striped = false
+    var paragraph = 0.95
+    var pageNumber = true
+
+    static var template: ShareOptions? {
+        get {
+            guard let data = UserDefaults.standard.data(forKey: prefix + "template"),
+                  let result = try? JSONDecoder().decode(Self.self, from: data), result.page.valid else { return nil }
+            return result
+        }
+        set {
+            guard var next = newValue, next.page.valid else { return }
+            next.note = false
+            next.ask = false
+            UserDefaults.standard.set(try? JSONEncoder().encode(next), forKey: prefix + "template")
+        }
+    }
 
     private static let prefix = "riffet.share."
 
@@ -114,7 +159,7 @@ struct ShareOptions: Equatable {
             theme: defaults.string(forKey: prefix + "theme").flatMap(ShareTheme.init) ?? .paper,
             face: defaults.string(forKey: prefix + "font").flatMap(ShareFace.init) ?? .sans,
             width: defaults.string(forKey: prefix + "width").flatMap(ShareWidth.init) ?? .auto,
-            title: item("title"), agent: item("agent"), model: item("model"), project: item("project"), date: item("date")
+            title: item("title"), agent: item("agent"), model: item("model"), project: item("project"), date: item("date"), logo: defaults.object(forKey: prefix + "show.logo") as? Bool ?? true
         )
     }
 
@@ -123,79 +168,24 @@ struct ShareOptions: Equatable {
         defaults.set(theme.rawValue, forKey: Self.prefix + "theme")
         defaults.set(face.rawValue, forKey: Self.prefix + "font")
         defaults.set(width.rawValue, forKey: Self.prefix + "width")
-        for (name, on) in [("title", title), ("agent", agent), ("model", model), ("project", project), ("date", date)] {
+        for (name, on) in [("title", title), ("agent", agent), ("model", model), ("project", project), ("date", date), ("logo", logo)] {
             defaults.set(on, forKey: Self.prefix + "show." + name)
         }
     }
 }
 
-/// What the card shows of a source: the passage or the (possibly cut) Markdown, and the size it
-/// is exported at.
 struct ShareContent {
     let text: String
-    /// "全文约 3,200 字" when a long answer was cut.
-    let excerpt: String?
-    let suggestsWide: Bool
-    /// A passage's own Markdown structure, when it has one; nil sets it as a large quotation.
-    let structure: [MarkdownBlock]?
-
-    static let limit = 3000
-    static let maxPixels: CGFloat = 16384
+    let blocks: [MarkdownBlock]?
+    var suggestsWide: Bool { blocks.map(Self.needsWide(blocks:)) ?? false }
 
     init(_ source: ShareSource) {
         let trimmed = source.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard source.kind == .message else {
-            text = trimmed
-            excerpt = nil
-            let blocks = source.fullText.flatMap { ShareSpan.blocks(of: trimmed, prefix: source.quote?.prefix ?? "", suffix: source.quote?.suffix ?? "", in: $0) }
-            structure = blocks
-            suggestsWide = blocks.map(Self.needsWide(blocks:)) ?? false
-            return
-        }
-        structure = nil
-        // Lengths are counted in UTF-16 units, as the web counts them.
-        if trimmed.utf16.count > Self.limit {
-            let head = String(trimmed.utf16.prefix(Self.limit)) ?? String(trimmed.prefix(Self.limit))
-            // A paragraph break only counts when it still leaves most of the excerpt: a short intro
-            // followed by one long paragraph would otherwise export the intro alone.
-            let floor = Self.limit / 3
-            var cut = head
-            if let paragraph = head.range(of: "\n\n", options: .backwards), Self.offset(of: paragraph.lowerBound, in: head) >= floor {
-                cut = String(head[..<paragraph.lowerBound])
-            } else if let line = head.range(of: "\n", options: .backwards), Self.offset(of: line.lowerBound, in: head) >= floor {
-                cut = String(head[..<line.lowerBound])
-            }
-            let fences = cut.components(separatedBy: "\n").filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }.count
-            if fences % 2 == 1 { cut += "\n```" }
-            text = cut
-            excerpt = String(localized: "全文约 \(Self.roundedCount(trimmed)) 字")
+        text = trimmed
+        if source.kind == .message {
+            blocks = ShareMarkdown.blocks(trimmed)
         } else {
-            text = trimmed
-            excerpt = nil
-        }
-        suggestsWide = Self.needsWide(text)
-    }
-
-    /// [index]'s distance from the start of [text], in UTF-16 units — the unit the limit counts in.
-    private static func offset(of index: String.Index, in text: String) -> Int {
-        text[..<index].utf16.count
-    }
-
-    /// Non-whitespace characters, to the nearest hundred, with thousands separators.
-    private static func roundedCount(_ text: String) -> String {
-        let count = text.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) }.reduce(0) { $0 + String($1).utf16.count }
-        let rounded = Int((Double(count) / 100).rounded()) * 100
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .decimal
-        formatter.locale = Locale(identifier: "en_US")
-        return formatter.string(from: NSNumber(value: rounded)) ?? String(rounded)
-    }
-
-    /// A table, or a code line longer than 60 characters, reads badly at the narrow width.
-    private static func needsWide(_ markdown: String) -> Bool {
-        MarkdownModel.segments(markdown).contains { segment in
-            if case let .blocks(parts) = segment { return needsWide(blocks: ShareMarkdown.flatten(parts)) }
-            return false
+            blocks = source.fullText.flatMap { ShareSpan.blocks(of: trimmed, prefix: source.quote?.prefix ?? "", suffix: source.quote?.suffix ?? "", in: $0) }
         }
     }
 
@@ -215,25 +205,16 @@ struct ShareContent {
 /// Sizes of the card at one width.
 struct ShareMetrics {
     let wide: Bool
-    var width: CGFloat { wide ? 720 : 480 }
+    let width: CGFloat
     var pad: CGFloat { wide ? 28 : 20 }
     var cardX: CGFloat { wide ? 48 : 36 }
-    var cardTop: CGFloat { wide ? 48 : 40 }
-    var scale: CGFloat { wide ? 2 : 3 }
-
-    init(kind: ShareSource.Kind, width: ShareWidth, content: ShareContent) {
-        switch width {
+    init(options: ShareOptions, content: ShareContent) {
+        switch options.width {
         case .narrow: wide = false
-        case .wide: wide = true
-        case .auto: wide = content.suggestsWide
+        case .wide, .extra: wide = true
+        case .auto: wide = content.suggestsWide || (options.page.ratio != .long && options.page.width > options.page.height)
         }
-    }
-
-    /// The export scale for a card [height] points tall: lowered so the picture stays within the
-    /// largest bitmap image viewers reliably open.
-    func scale(height: CGFloat) -> CGFloat {
-        guard height > 0 else { return scale }
-        return min(scale, floor(ShareContent.maxPixels / height * 100) / 100)
+        width = options.width == .extra ? 960 : wide ? 720 : 480
     }
 }
 
@@ -256,17 +237,28 @@ struct ShareColors {
             Color(.sRGB, red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255, opacity: alpha)
         }
         switch theme {
-        case .paper:
+        case .paper, .plain, .clear, .book, .slate, .blue, .dawn:
             dark = false
             inkHex = "#1C1B19"
-            canvas = hex(0xEFECE6); card = hex(0xFBFAF7); ink = hex(0x1C1B19); ink2 = hex(0x4A4740); ink3 = hex(0x6F6B64); ink4 = hex(0xA29D94)
+            switch theme {
+            case .clear: canvas = .clear; card = .white
+            case .plain: canvas = .white; card = .white
+            case .book: canvas = hex(0xE7DCC4); card = hex(0xFFFAEC)
+            case .slate: canvas = hex(0xD7D5D2); card = hex(0xEFEEEB)
+            case .blue: canvas = hex(0xC7D9F4); card = hex(0xF4F9FF)
+            case .dawn: canvas = hex(0xFFDDC3); card = .white
+            default: canvas = hex(0xEFECE6); card = hex(0xFBFAF7)
+            }
+            ink = hex(0x1C1B19); ink2 = hex(0x4A4740); ink3 = hex(0x6F6B64); ink4 = hex(0xA29D94)
             hair = hex(0x1C1B19, 0.08); hair2 = hex(0x1C1B19, 0.16); code = hex(0xF2EFE9)
             keyword = hex(0x9A4D8C); string = hex(0x4F7F3A); number = hex(0xB5622C); comment = hex(0xA29D94); function = hex(0x2F5D9E); punctuation = hex(0x6F6B64)
             ring = hex(0x1C1B19, 0.06); near = hex(0x1C1B19, 0.04); far = (hex(0x3C2D14, 0.22), 40, 18, -20)
-        case .ink:
+        case .ink, .terminal:
             dark = true
-            inkHex = "#ECEAE6"
-            canvas = hex(0x0E0E0F); card = hex(0x18181A); ink = hex(0xECEAE6); ink2 = hex(0xC9C6C0); ink3 = hex(0xA09D97); ink4 = hex(0x6E6B66)
+            inkHex = theme == .terminal ? "#BCF9DD" : "#ECEAE6"
+            canvas = hex(0x0E0E0F)
+            card = theme == .terminal ? hex(0x0B1C1B) : hex(0x18181A)
+            ink = theme == .terminal ? hex(0xBCF9DD) : hex(0xECEAE6); ink2 = hex(0xC9C6C0); ink3 = hex(0xA09D97); ink4 = hex(0x6E6B66)
             hair = hex(0xFFFFFF, 0.07); hair2 = hex(0xFFFFFF, 0.14); code = hex(0x212123)
             keyword = hex(0xD49BD0); string = hex(0xA8C98A); number = hex(0xE3A578); comment = hex(0x6E6B66); function = hex(0x8FB4E8); punctuation = hex(0xA09D97)
             ring = hex(0xFFFFFF, 0.06); near = nil; far = (hex(0x000000, 0.7), 56, 24, -24)
@@ -314,9 +306,16 @@ struct ShareColors {
 /// with a wide gap after it. Mono is JetBrains Mono when installed, SF Mono otherwise.
 struct ShareType {
     let serif: Bool
+    var size: CGFloat = 16
+    var leading: CGFloat = 1.8
+    var fixed = false
+    var showLanguage = false
+    var striped = false
+    var paragraph: CGFloat = 0.95
 
     func body(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
-        serif ? Self.serif(size, weight) : Self.sans(size, weight)
+        if fixed { return .monospacedSystemFont(ofSize: size, weight: weight) }
+        return serif ? Self.serif(size, weight) : Self.sans(size, weight)
     }
 
     static func sans(_ size: CGFloat, _ weight: NSFont.Weight = .regular) -> NSFont {
@@ -366,7 +365,10 @@ struct ShareCard: View {
     /// The model's display name, when there is one.
     let model: String?
 
-    private var type: ShareType { ShareType(serif: options.face == .serif) }
+    private var type: ShareType {
+        ShareType(serif: options.face == .serif, size: options.fontSize, leading: options.lineHeight,
+                  fixed: options.face == .mono, showLanguage: options.showLanguage, striped: options.striped, paragraph: options.paragraph)
+    }
     private var note: String? { options.note ? source.note : nil }
 
     var body: some View {
@@ -374,30 +376,36 @@ struct ShareCard: View {
             if let prompt, source.kind == .message { ask(prompt).padding(.bottom, 26) }
             switch source.kind {
             case .span: passage
-            case .message: answer
+            case .message:
+                ShareMarkdown(blocks: content.blocks ?? [], colors: colors, type: type, wide: metrics.wide, projectId: source.projectId)
             }
             if let note { noteBlock(note).padding(.top, 30) }
-            footer.padding(.top, 34)
+            if options.logo || title != nil || !sublineParts.isEmpty { footer.padding(.top, 34) }
         }
-        .padding(EdgeInsets(top: metrics.cardTop, leading: metrics.cardX, bottom: 26, trailing: metrics.cardX))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackground)
-        .padding(metrics.pad)
-        .frame(width: metrics.width)
-        .background(colors.canvas)
+        .frame(width: metrics.width - 2 * (metrics.pad + metrics.cardX * options.inset), alignment: .leading)
         .environment(\.colorScheme, colors.dark ? .dark : .light)
     }
 
-    private var cardBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
+    @ViewBuilder var cardBackground: some View {
+        if options.theme == .plain {
+            colors.card
+        } else if options.theme == .dawn {
+            paper.padding(metrics.pad).background(LinearGradient(colors: [colors.canvas, colors.function.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing).background(.white))
+        } else {
+            paper.padding(metrics.pad).background(colors.canvas)
+        }
+    }
+
+    private var paper: some View {
+        let shape = RoundedRectangle(cornerRadius: options.radius, style: .continuous)
         return ZStack {
             // A negative spread shrinks the shadow's shape, so only its lower edge shows past the card.
-            RoundedRectangle(cornerRadius: max(0, 16 + colors.far.spread), style: .continuous)
+            RoundedRectangle(cornerRadius: max(0, options.radius + colors.far.spread), style: .continuous)
                 .fill(colors.card)
                 .padding(-colors.far.spread)
-                .shadow(color: colors.far.color, radius: colors.far.blur / 2, y: colors.far.y)
+                .shadow(color: options.shadow ? colors.far.color : .clear, radius: colors.far.blur / 2, y: colors.far.y)
             shape.fill(colors.card)
-                .shadow(color: colors.near ?? .clear, radius: 1, y: 1)
+                .shadow(color: options.shadow ? colors.near ?? .clear : .clear, radius: 1, y: 1)
             shape.stroke(colors.ring, lineWidth: 1).padding(-0.5)
         }
     }
@@ -422,7 +430,6 @@ struct ShareCard: View {
             Text(prompt.trimmingCharacters(in: .whitespacesAndNewlines))
                 .font(Font(font))
                 .foregroundStyle(colors.ink3)
-                .lineLimit(3)
                 .shareLines(type.lineGap(font, lineHeight: 14 * 1.75))
                 .fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(colors.hair2).frame(width: 20, height: 1).padding(.top, 22)
@@ -431,33 +438,21 @@ struct ShareCard: View {
 
     private var passage: some View {
         let count = content.text.utf16.count
-        let (size, height): (CGFloat, CGFloat) = count <= 60 ? (26, 1.62) : count <= 160 ? (21, 1.72) : (18, 1.8)
+        let (base, height): (CGFloat, CGFloat) = count <= 60 ? (26, 1.62) : count <= 160 ? (21, 1.72) : (18, 1.8)
+        let size = base * type.size / 16
         let font = type.body(size)
         return VStack(alignment: .leading, spacing: 0) {
             QuoteGlyph(color: (colors.accent(source.color) ?? colors.ink3).opacity(0.85))
                 .padding(.bottom, 14)
-            if let structure = content.structure {
+            if let structure = content.blocks {
                 ShareMarkdown(blocks: structure, colors: colors, type: type, wide: metrics.wide, projectId: source.projectId)
             } else {
                 Text(content.text)
                     .font(Font(font))
                     .tracking(size * (type.serif ? 0.02 : 0.01))
                     .foregroundStyle(colors.ink)
-                    .shareLines(type.lineGap(font, lineHeight: size * height))
+                    .shareLines(type.lineGap(font, lineHeight: size * height * type.leading / 1.8))
                     .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var answer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ShareMarkdown(source: content.text, colors: colors, type: type, wide: metrics.wide, projectId: source.projectId)
-            if content.excerpt != nil {
-                Text("……")
-                    .font(Font(ShareType.sans(15)))
-                    .tracking(15 * 0.2)
-                    .foregroundStyle(colors.ink4)
-                    .padding(.top, 6)
             }
         }
     }
@@ -500,19 +495,21 @@ struct ShareCard: View {
                 } else {
                     Spacer(minLength: 0)
                 }
-                RiffetWordmark()
-                    .stroke(colors.ink4, style: StrokeStyle(lineWidth: 2.8 * RiffetWordmark.height / 22, lineCap: .round, lineJoin: .round))
-                    .frame(width: RiffetWordmark.width, height: RiffetWordmark.height)
-                    .padding(.bottom, 3)
+                if options.logo {
+                    RiffetWordmark()
+                        .stroke(colors.ink4, style: StrokeStyle(lineWidth: 2.8 * RiffetWordmark.height / 22, lineCap: .round, lineJoin: .round))
+                        .frame(width: RiffetWordmark.width, height: RiffetWordmark.height)
+                        .padding(.bottom, 3)
+                }
             }
             .padding(.top, Space.lg)
         }
     }
 
-    /// Agent · model · project · date, then the excerpt note: what is on and has a value.
+    /// Agent · model · project · date, what is on and has a value.
     private var sublineParts: [String] {
         [options.agent ? source.agent : nil, options.model ? model : nil, options.project ? source.project : nil,
-         options.date ? source.at.map(Self.date) : nil, content.excerpt.map { String(localized: "节选 · \($0)") }]
+         options.date ? source.at.map(Self.date) : nil]
             .compactMap { $0 }.filter { !$0.isEmpty }
     }
 

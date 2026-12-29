@@ -172,7 +172,21 @@ extension TranscriptController {
                 break
             }
         }
-        return ShareSource(kind: kind, text: text, projectId: feed?.projectId, at: at, fullText: fullText, runId: runId, prompt: { [question] in (question, nil) })
+        var source = ShareSource(kind: kind, text: text, projectId: feed?.projectId, at: at, fullText: fullText, runId: runId, prompt: { [question] in (question, nil) })
+        if kind == .message {
+            source.messages = { [entries] in
+                entries.compactMap { entry in
+                    guard case let .timeline(row, _, _) = entry.source else { return nil }
+                    if let user = (row as? TimelineRowSingle)?.item as? TimelineItemUser {
+                        return ShareSource.Message(text: user.text, user: true, current: false)
+                    }
+                    if entry.key == key { return ShareSource.Message(text: text, user: false, current: true) }
+                    guard let settled = Self.answer(of: row) else { return nil }
+                    return ShareSource.Message(text: settled.text, user: false, current: false)
+                }
+            }
+        }
+        return source
     }
 
     /// The settled answer of [row] and its run: what a plugin command runs on and a result is matched by.

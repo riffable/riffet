@@ -4325,6 +4325,10 @@ msgstr "导入终端主题"
 msgid "导出"
 msgstr "导出"
 
+#: src/app/design/patterns/OverlayChapter.tsx
+msgid "导出图片"
+msgstr "导出图片"
+
 #: src/app/settings/SupportSections.tsx
 msgid "导出诊断信息"
 msgstr "导出诊断信息"
@@ -4531,6 +4535,10 @@ msgstr "工作室"
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "工作目录"
 msgstr "工作目录"
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "工具栏"
+msgstr "工具栏"
 
 #: src/app/design/mac/PlatformChapter.tsx
 msgid "工具栏的命令在菜单栏都有对应项"
@@ -9981,6 +9989,7 @@ msgstr "设计原则"
 
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
+#: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/settingsSections.ts
 msgid "设计规范"
 msgstr "设计规范"
@@ -11621,6 +11630,7 @@ msgid "预设命令"
 msgstr "预设命令"
 
 #: src/app/design/catalog.tsx
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/ColorChapter.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "颜色"
@@ -11851,6 +11861,10 @@ msgstr "默认模型"
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "默认菜单"
 msgstr "默认菜单"
+
+#: src/app/design/patterns/OverlayChapter.tsx
+msgid "默认设置"
+msgstr "默认设置"
 
 #: src/app/design/android/notes.ts
 msgid "默认风格。墨色代替强调色，分层靠明度不靠线，行用常规字重，标题和未读才加重。"

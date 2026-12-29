@@ -1648,6 +1648,8 @@ export const PROSE_BUDGET = {
   /** Maximum height and total pixel area for rasterized share-image prose exports. */
   shareMaxPixelsTall: 16_384,
   shareMaxPixelsArea: 12_000_000,
+  /** Undo history retained in one image export editor. */
+  shareUndoSteps: 64,
   /** Target reading measure in characters for Latin and CJK prose columns. */
   proseMeasureLatinChars: 72,
   proseMeasureCjkChars: 38,

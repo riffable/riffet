@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Web and Mac image exports now let you redact text, pixelate areas, annotate and crop. Pick colors, customize the image size and save multiple pages. The preview stays visible as you change layouts.
 - Directory sync handles longer filenames and stops if a source file shrinks during transfer. An incomplete archive no longer triggers deletions.
 - Command changes no longer show false deletions for long lines or newly ignored files. Remote log searches keep literal braces and report clipped lines. Conversation search drops cleared results.
 - Agents capture multi-file command changes faster, including edits staged during a command. Finding definitions and loading long histories also take less time.

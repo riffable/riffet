@@ -17,6 +17,7 @@ import { SIDEBAR_DESTINATION_META, type WebSidebarDestination } from '../../side
 import { useStores } from '../../state/stores';
 import { UpdateNotice } from '../../SidebarUpdateButton';
 import { SidebarSettingsButton, SidebarUserMenu } from '../../SidebarUserMenu';
+import { ShareImageDialog } from '../../marks/ShareImage';
 import { Chapter, Family, Frame, Plate, Specimen } from '../specimen';
 
 function MenuDemo() {
@@ -73,6 +74,16 @@ function PopoverDemo() {
       </PopoverContent>
     </Popover>
   );
+}
+
+function ExportDemo() {
+  const { t } = useLingui();
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button onClick={() => setOpen(true)}>{t`导出图片`}</Button>
+    <ShareImageDialog open={open} onOpenChange={setOpen} source={{ kind: 'message', title: t`设计规范`, at: '2026-12-30',
+      text: '## Riffet\n\n' + t`工作区` + '\n\n> ' + t`默认设置` + '\n\n```ts\nconst width = 1080;\n```' }} />
+  </>;
 }
 
 function DialogDemo() {
@@ -191,6 +202,7 @@ export function OverlayChapter() {
       </Plate>
       <Plate number={3} title={t`弹窗宽度`} note={t`四档宽度按内容选择；工作区弹窗带自己的导航。`}>
         <Widths />
+        <ExportDemo />
       </Plate>
     </Chapter>
   );

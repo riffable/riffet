@@ -390,7 +390,7 @@ export function MarkLayer({ scrollRef, onDiscuss, onQuote }: { scrollRef: RefObj
       ...(quote ? { answer: { markdown, quote } } : {}),
       ...(session.backendId ? { backendId: session.backendId } : {}),
       ...(session.projectName ? { projectName: session.projectName } : {}),
-      turn: async () => session.turnBefore(at),
+      messages: session.messages, turn: async () => session.turnBefore(at),
     });
     setSharingOpen(true);
   };

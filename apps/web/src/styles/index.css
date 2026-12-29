@@ -2300,8 +2300,6 @@ html:root {
   --card-add: #2ea121;
   --card-del: #f54a45;
 }
-.share-stage-ink { background-color: #2a2b2e; }
-.share-stage-paper { background-color: #e4e3df; }
 
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -3090,10 +3088,8 @@ html[data-corner-style='soft'] {
   --share-sans: "Inter Variable", "Inter", "Inter Fallback", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
   --share-serif: ui-serif, "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, Georgia, serif;
   --share-body: var(--share-sans);
-  --share-accent: var(--fg-3);
+  --share-accent: var(--fg);
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", "JetBrains Mono Fallback", "SF Mono", ui-monospace, Menlo, Consolas, "PingFang SC", monospace;
-  width: 480px;
-  padding: 20px;
   background: var(--share-canvas);
   color: var(--fg);
   font-family: var(--share-sans);
@@ -3101,7 +3097,7 @@ html[data-corner-style='soft'] {
   -webkit-font-smoothing: antialiased;
   font-kerning: normal;
 }
-.share-card.share-wide { width: 720px; padding: 28px; }
+
 .share-card.share-serif { --share-body: var(--share-serif); }
 .share-card.share-paper {
   --share-canvas: #efece6; --share-sheet: #fbfaf7;
@@ -3141,8 +3137,48 @@ html[data-corner-style='soft'] {
 .share-card [data-image-thumb] { opacity: 1 !important; transition: none !important; }
 .share-card [data-image-thumb][data-pending] { width: auto !important; height: auto !important; }
 
-.share-sheet { padding: 40px 36px 26px; border-radius: 16px; background: var(--share-sheet); box-shadow: var(--share-shadow); }
-.share-wide .share-sheet { padding: 48px 48px 26px; }
+
+/* Export artwork has its own palette and metrics, independent of the editor theme (MARKS §6.1). */
+/* The texture is on the editor surface only. It must not be baked into the artwork. */
+.share-stage {
+  background-image: radial-gradient(circle, var(--line) 1px, transparent 1px);
+  background-size: calc(var(--spacing) * 4) calc(var(--spacing) * 4);
+}
+.share-checker { background: repeating-conic-gradient(#e5e5e5 0 25%, #fff 0 50%) 0 / 16px 16px; }
+.share-swatch { background: #efece6; color: #1c1b19; --share-sheet: #fbfaf7; font: 600 13px/1 ui-sans-serif, sans-serif; }
+.share-sample { background: var(--share-sheet); color: var(--share-accent, inherit); box-shadow: var(--shadow-soft); }
+.share-swatch.share-ink { background: #0e0e0f; --share-sheet: #18181a; color: #eceae6; }
+.share-swatch.share-theme { background: var(--bg-muted); --share-sheet: var(--bg-elevated); color: var(--fg); }
+.share-swatch.share-transparent { --share-sheet: transparent; background: repeating-conic-gradient(#ddd 0 25%, #fff 0 50%) 0 / 12px 12px; }
+.share-swatch.share-white, .share-card.share-white { --share-canvas: #ffffff; background: var(--share-canvas); --share-sheet: white; }
+.share-swatch.share-book, .share-card.share-book { --share-canvas: #e7d9bd; background: var(--share-canvas); --share-sheet: #fff6df; --fg: #362b22; --share-accent: #926440; }
+.share-swatch.share-book { font-family: Georgia, serif; }
+.share-swatch.share-slate, .share-card.share-slate { --share-canvas: #d3d1cd; background: var(--share-canvas); --share-sheet: #f4f2ef; }
+.share-swatch.share-blue, .share-card.share-blue { --share-canvas: #dae7f7; background: var(--share-canvas); --share-sheet: #f6faff; --fg: #1d304d; --share-accent: #3363ad; --bg-subtle: #e8eff9; }
+.share-swatch.share-dawn, .share-card.share-dawn { --share-canvas: #f8d7bc; background: linear-gradient(130deg, #f8d7bc, #eacde2 55%, #c5d5f3); --share-sheet: #fffafb; --share-accent: #9d4557; }
+.share-swatch.share-terminal, .share-card.share-terminal { --share-canvas: #0c1820; background: var(--share-canvas); color: #cdeedf; --share-sheet: #12252e; --fg: #cdeedf; --share-accent: #81dbb0; --bg-subtle: #0e1c24; }
+.share-swatch.share-terminal { font-family: monospace; }
+.share-card.share-transparent { background: transparent; --share-sheet: transparent; --share-shadow: none; }
+.share-card.share-mono { --share-body: var(--font-mono); }
+.share-sheet { position: relative; display: flex; flex-direction: column; background: var(--share-sheet); box-shadow: var(--share-shadow); }
+.share-flow { display: flow-root; flex: none; }
+.share-turn + .share-turn { margin-top: 1.6em; }
+.share-turn[data-role="user"] { border-left: 2px solid var(--share-accent); padding-left: 1em; }
+.share-turn[data-role="user"] p { white-space: pre-wrap; font-size: var(--share-type); line-height: var(--share-leading); }
+.share-turn .share-label { color: var(--fg-3); }
+.share-sheet .share-foot { flex: none; }
+.share-sheet .share-spacer { flex: 1 0 0; }
+.share-flow img, .share-flow .share-diagram svg { max-width: 100%; max-height: var(--share-media-height, none); height: auto; object-fit: contain; }
+.share-flow .share-print-image { display: block; margin: auto; border-radius: 8px; }
+.share-flow .md.share-md :is(th,td) { white-space: normal; overflow-wrap: anywhere; }
+.share-card.share-numbers .md.share-md .md-code pre { position: relative; padding-left: 4em; }
+.share-language .md.share-md .md-code-head { display: flex; }
+.share-language .md.share-md .md-code-head > :last-child { display: none; }
+.share-stripes .md.share-md tbody tr:nth-child(even) { background: var(--bg-subtle); }
+.share-indent .md.share-md > p { text-indent: 2em; }
+.share-justify .md.share-md p { text-align: justify; }
+.share-flow .md.share-md :is(h1,h2) { color: var(--share-accent, var(--fg)); text-wrap: balance; }
+
 /* Space between Han and Latin, squeezed CJK punctuation hung past the line end, no orphans. */
 .share-text {
   font-family: var(--share-body);
@@ -3155,14 +3191,14 @@ html[data-corner-style='soft'] {
 }
 .share-label { margin-bottom: 7px; color: var(--fg-4); font-family: var(--share-sans); font-size: 11px; font-weight: 600; letter-spacing: 0.12em; }
 .share-ask { margin-bottom: 26px; }
-.share-ask p { display: -webkit-box; margin: 0; overflow: hidden; color: var(--fg-3); font-size: 14px; line-height: 1.75; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.share-ask p { margin: 0; white-space: pre-wrap; color: var(--fg-2); font-size: var(--share-type); line-height: var(--share-leading); }
 .share-ask::after { content: ""; display: block; width: 20px; height: 1px; margin-top: 22px; background: var(--line-strong); }
 .share-qmark { height: 34px; margin: -4px 0 14px -3px; color: var(--share-accent); font-family: Georgia, "Times New Roman", serif; font-size: 68px; line-height: 1; opacity: 0.85; user-select: none; }
 .share-quote { margin: 0; color: var(--fg); font-weight: 400; letter-spacing: 0.01em; white-space: pre-line; }
 .share-serif .share-quote { letter-spacing: 0.02em; }
-.share-quote-l { font-size: 26px; line-height: 1.62; text-wrap: balance; }
-.share-quote-m { font-size: 21px; line-height: 1.72; }
-.share-quote-s { font-size: 18px; line-height: 1.8; }
+.share-quote-l { font-size: calc(var(--share-type) * 1.625); line-height: var(--share-leading); text-wrap: balance; }
+.share-quote-m { font-size: calc(var(--share-type) * 1.3125); line-height: var(--share-leading); }
+.share-quote-s { font-size: calc(var(--share-type) * 1.125); line-height: var(--share-leading); }
 /* A passage keeps its inline Markdown; line breaks are the answer's, not the source text's. */
 .share-quote-rich { white-space: normal; }
 .share-quote-rich code { padding: 0.12em 0.36em; border-radius: 5px; background: var(--bg-subtle); color: var(--fg-2); font-size: 0.8em; letter-spacing: 0; }
@@ -3171,7 +3207,7 @@ html[data-corner-style='soft'] {
 .share-more { margin-top: 0.4em; color: var(--fg-4); font-size: 15px; letter-spacing: 0.2em; }
 .share-note { margin-top: 30px; padding-left: 14px; border-left: 2px solid var(--share-accent); }
 .share-note p { margin: 0; color: var(--fg-2); font-size: 14px; line-height: 1.75; white-space: pre-wrap; }
-.share-foot { display: flex; align-items: flex-end; gap: 20px; margin-top: 34px; padding-top: 16px; border-top: 1px solid var(--line); font-family: var(--share-sans); }
+.share-foot { display: flex; align-items: flex-end; gap: 20px; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); font-family: var(--share-sans); }
 .share-foot-bare { justify-content: flex-end; }
 .share-meta { flex: 1; min-width: 0; }
 .share-title { overflow: hidden; color: var(--fg-2); font-size: 13px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
@@ -3180,12 +3216,12 @@ html[data-corner-style='soft'] {
 .share-foot svg { flex: none; width: auto; height: 12px; margin-bottom: 3px; color: var(--fg-4); }
 
 /* The answer, typeset for reading on a phone rather than in the transcript's column. */
-.md.share-md { color: var(--fg); font-size: 16px; line-height: 1.8; letter-spacing: 0.01em; }
-.md.share-md p { margin: 0 0 0.95em; }
+.md.share-md { color: var(--fg); font-size: var(--share-type); line-height: var(--share-leading); letter-spacing: 0.01em; }
+.md.share-md p { margin: 0 0 var(--share-gap); }
 .md.share-md :is(h1, h2, h3, h4, h5, h6) { color: var(--fg); font-family: var(--share-sans); font-weight: 600; letter-spacing: 0; line-height: 1.45; }
 .share-serif .md.share-md :is(h1, h2, h3, h4, h5, h6) { font-family: var(--share-serif); font-weight: 700; }
-.md.share-md h1 { margin: 1.4em 0 0.6em; font-size: 22px; }
-.md.share-md h2 { margin: 1.5em 0 0.55em; font-size: 19px; }
+.md.share-md h1 { margin: 1.4em 0 0.6em; font-size: 1.45em; }
+.md.share-md h2 { margin: 1.5em 0 0.55em; font-size: 1.24em; }
 .md.share-md :is(h3, h4, h5, h6) { margin: 1.4em 0 0.45em; font-size: 16.5px; }
 .md.share-md em { color: var(--fg-2); font-style: normal; text-emphasis: filled dot; text-emphasis-position: under right; }
 .md.share-md a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-strong); text-decoration-thickness: 1px; text-underline-offset: 3px; }
@@ -3197,7 +3233,7 @@ html[data-corner-style='soft'] {
 .md.share-md .md-file-mention > code { border-bottom: 0; }
 .md.share-md .md-code { margin: 0 0 1em; border-radius: 10px; background: var(--bg-subtle); }
 .md.share-md .md-code-head { display: none; }
-.md.share-md .md-code pre { overflow: visible; padding: 14px 16px; color: var(--fg-2); font-size: 13px; line-height: 1.65; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md.share-md .md-code pre { overflow: visible; padding: 14px 16px; color: var(--fg-2); font-size: 0.84em; line-height: 1.65; letter-spacing: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .share-wide .md.share-md .md-code pre { padding: 16px 20px; }
 .md.share-md .md-table { margin: 0 0 1.1em; overflow: visible; mask-image: none; }
 .md.share-md table { display: table; width: 100%; margin: 0 0 1.1em; overflow: visible; border: 0; border-collapse: collapse; border-radius: 0; font-family: var(--share-sans); font-size: 14px; line-height: 1.6; }

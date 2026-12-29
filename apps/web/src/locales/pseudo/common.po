@@ -349,6 +349,10 @@ msgstr ""
 msgid "导出失败"
 msgstr ""
 
+#: src/components/ui/color-picker.tsx
+msgid "屏幕取色"
+msgstr ""
+
 #: src/lib/theme-role-labels.ts
 msgid "属性名"
 msgstr ""
@@ -793,6 +797,10 @@ msgstr ""
 msgid "自定义主题"
 msgstr ""
 
+#: src/components/ui/color-picker.tsx
+msgid "色相"
+msgstr ""
+
 #: src/lib/theme-role-labels.ts
 msgid "蓝"
 msgstr ""
@@ -955,6 +963,14 @@ msgstr ""
 
 #: src/lib/shares.ts
 msgid "预览连接已中断，请重试"
+msgstr ""
+
+#: src/components/ui/color-picker.tsx
+msgid "饱和度 {saturation}%，明度 {brightness}%"
+msgstr ""
+
+#: src/components/ui/color-picker.tsx
+msgid "饱和度与明度"
 msgstr ""
 
 #: src/lib/stats-series.ts

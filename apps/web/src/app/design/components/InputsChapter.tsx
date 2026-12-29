@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconFolder, IconInfinity, IconListTodo, IconSearch } from '@/components/icons';
 import { AgentLogo } from '@/components/AgentLogo';
+import { ColorPicker } from '@/components/ui/color-picker';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Field, Input, Kbd, Segmented, Select, Switch, Textarea } from '@/components/ui/controls';
 import { ChoiceCards } from '@/components/ui/choice-card';
@@ -30,6 +31,7 @@ export function InputsChapter() {
   const all = picks.length === 2 ? true : picks.length > 0 ? 'indeterminate' : false;
   const [radio, setRadio] = useState('local');
   const [card, setCard] = useState('claude');
+  const [color, setColor] = useState('#3676ef'); // design-rules: allow sample artwork color
   const [margin, setMargin] = useState(12);
   const modes = [{ value: 'system', label: t`跟随系统` }, { value: 'light', label: t`浅色` }, { value: 'dark', label: t`深色` }];
   const sizes = [{ value: 'small', label: t`小` }, { value: 'standard', label: t`标准` }, { value: 'large', label: t`大` }];
@@ -178,6 +180,14 @@ export function InputsChapter() {
             { value: 'codex', label: 'Codex', tile: <AgentLogo backend="codex" size={20} /> },
             { value: 'cursor', label: 'Cursor', description: t`未登录`, tile: <AgentLogo backend="cursor" size={20} />, disabled: true },
           ]} />
+        </Specimen>
+      </Family>
+      <Family title="ColorPicker">
+        <Specimen name={t`字段`} prop="value">
+          <ColorPicker label={t`颜色`} value={color} onChange={setColor} />
+        </Specimen>
+        <Specimen name={t`工具栏`} prop="compact">
+          <ColorPicker compact label={t`颜色`} value={color} onChange={setColor} />
         </Specimen>
       </Family>
       <Family title="Slider">

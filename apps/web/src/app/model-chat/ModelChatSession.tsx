@@ -498,6 +498,11 @@ export function ModelChatSession({
 
   const shareSession = useMemo<ShareSession>(() => ({
     title: session.title,
+    messages: () => turns.flatMap(({ userNode, activeAssistant }) => [
+      { role: 'user' as const, at: userNode.at, text: userNode.text },
+      ...(activeAssistant?.text && !activeAssistant.streaming
+        ? [{ role: 'assistant' as const, at: activeAssistant.at, text: activeAssistant.text }] : []),
+    ]),
     turnBefore: (at) => {
       const matched = at
         ? [...turns].reverse().find((turn) => turn.userNode.at <= at)

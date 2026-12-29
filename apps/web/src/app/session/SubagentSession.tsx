@@ -21,7 +21,7 @@ import { showsRunningCompaction } from './Activities';
 import { SessionAside } from './SessionAside';
 import type { SessionOutput } from './sessionAsideModel';
 import { useTimelineDigest } from './useSessionTranscript';
-import { promptBefore, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
+import { promptBefore, shareMessages, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 
 /** Project the real spawning task before the current native window, without storing a fake event. */
 export function subagentEvents(events: WorkbenchEvent[], toolCallId: string, prompt?: string, sessionId?: string): WorkbenchEvent[] {
@@ -131,6 +131,7 @@ export function SubagentSession({ stack, presentation, aside, projectId, outputs
   latestTimeline.current = timeline;
   const share = useMemo<ShareSession | undefined>(() => conversationShare && {
     ...conversationShare, title,
+    messages: () => shareMessages(latestTimeline.current),
     turnBefore: (at) => {
       const prompt = promptBefore(latestTimeline.current, at)?.text;
       const name = shareModelName(model);

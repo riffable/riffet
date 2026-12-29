@@ -4323,6 +4323,10 @@ msgstr ""
 msgid "导出"
 msgstr ""
 
+#: src/app/design/patterns/OverlayChapter.tsx
+msgid "导出图片"
+msgstr ""
+
 #: src/app/settings/SupportSections.tsx
 msgid "导出诊断信息"
 msgstr ""
@@ -4528,6 +4532,10 @@ msgstr ""
 #: src/app/design/patterns/FormsChapter.tsx
 #: src/app/design/patterns/SelectionChapter.tsx
 msgid "工作目录"
+msgstr ""
+
+#: src/app/design/components/InputsChapter.tsx
+msgid "工具栏"
 msgstr ""
 
 #: src/app/design/mac/PlatformChapter.tsx
@@ -9977,6 +9985,7 @@ msgstr ""
 
 #: src/app/design/DesignPage.tsx
 #: src/app/design/overview/Opening.tsx
+#: src/app/design/patterns/OverlayChapter.tsx
 #: src/app/settings/settingsSections.ts
 msgid "设计规范"
 msgstr ""
@@ -11617,6 +11626,7 @@ msgid "预设命令"
 msgstr ""
 
 #: src/app/design/catalog.tsx
+#: src/app/design/components/InputsChapter.tsx
 #: src/app/design/foundations/ColorChapter.tsx
 #: src/app/settings/ThemeEditor.tsx
 msgid "颜色"
@@ -11846,6 +11856,10 @@ msgstr ""
 
 #: src/app/settings/TerminalSettingsSection.tsx
 msgid "默认菜单"
+msgstr ""
+
+#: src/app/design/patterns/OverlayChapter.tsx
+msgid "默认设置"
 msgstr ""
 
 #: src/app/design/android/notes.ts

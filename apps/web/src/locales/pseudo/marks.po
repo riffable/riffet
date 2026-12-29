@@ -11,21 +11,74 @@ msgstr ""
 msgid "{total} 条"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
-msgid "主题"
+#: src/app/marks/ShareSettings.tsx
+msgid "Riffet 字标"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "上一页"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "下一页"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "两端对齐"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "书页"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "仅保留所选段落"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "仅匹配常见格式，导出前请检查预览。"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
 msgid "仍未找到原文"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "代码行号"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "代码语言"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+#: src/app/marks/ShareStudio.tsx
 msgctxt "share-image-meta"
 msgid "会话标题"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
-msgid "保存 PNG"
+#: src/app/marks/ShareStudio.tsx
+msgid "保存全部"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "保存图片"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "保存本页"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "保存模板"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "全不选"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "全选"
 msgstr ""
 
 #: src/app/marks/MarksNav.tsx
@@ -42,6 +95,14 @@ msgstr ""
 
 #: src/app/marks/MarksNav.tsx
 msgid "全部项目"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "内容"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "内边距"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -77,6 +138,10 @@ msgstr ""
 msgid "删除收藏"
 msgstr ""
 
+#: src/app/marks/ShareAnnotations.tsx
+msgid "删除标注"
+msgstr ""
+
 #: src/app/marks/MarkDetailDialog.tsx
 #: src/app/marks/MarksPage.tsx
 msgid "前往原会话"
@@ -86,11 +151,23 @@ msgstr ""
 msgid "原会话已删除或原文发生偏移，此处保留完整快照。"
 msgstr ""
 
+#: src/app/marks/ShareAnnotations.tsx
+msgid "取消裁剪"
+msgstr ""
+
 #: src/app/marks/MarkDetailDialog.tsx
 #: src/app/marks/MarksNav.tsx
 #: src/app/marks/MarksPage.tsx
 msgctxt "marks-replies-tab"
 msgid "回复"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "回答"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "图片"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -106,6 +183,18 @@ msgctxt "marks-images-tab"
 msgid "图片"
 msgstr ""
 
+#: src/app/marks/ShareStudio.tsx
+msgid "图片总大小超出限制，请逐页保存"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "图片标注"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "圆角"
+msgstr ""
+
 #: src/app/marks/MarksPage.tsx
 msgid "在回复菜单里收藏，或选中文字高亮。收藏会保留原文和图片。"
 msgstr ""
@@ -119,8 +208,12 @@ msgstr ""
 msgid "复制内容"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "复制图片"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "复制标注"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -128,15 +221,32 @@ msgstr ""
 msgid "复制路径"
 msgstr ""
 
+#: src/app/marks/ShareSettings.tsx
+msgid "外边距"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "多轮对话"
+msgstr ""
+
 #: src/app/marks/MarksPage.tsx
 msgid "失联"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "套用模板"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "字体"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareAnnotations.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "字号"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "宋体"
 msgstr ""
 
@@ -145,17 +255,34 @@ msgctxt "marks-done-action"
 msgid "完成"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
 msgid "宽度"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "宽度 (px)"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "宽版"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "密钥"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
 #: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "导出图片"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "导出宽度"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "尺寸"
 msgstr ""
 
 #. placeholder {0}: removed.length
@@ -167,7 +294,7 @@ msgstr ""
 msgid "已删除收藏"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "已复制图片"
 msgstr ""
 
@@ -179,8 +306,28 @@ msgstr ""
 msgid "已重新定位到原会话"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareAnnotations.tsx
+msgid "平移画布"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "序号"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "应用"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "强调色"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
 msgid "当前连接不支持复制图片，请改用保存"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "手机号"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -188,8 +335,14 @@ msgstr ""
 msgid "打开文件"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareCard.tsx
+#: src/app/marks/ShareContentEditor.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "批注"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "批量遮盖"
 msgstr ""
 
 #: src/app/marks/MarksNav.tsx
@@ -197,8 +350,26 @@ msgstr ""
 msgid "找不到原文"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "技术"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "排版"
+msgstr ""
+
+#: src/app/marks/ShareCard.tsx
+#: src/app/marks/ShareContentEditor.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "提问"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "插入分页"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "搜索已加载的消息"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
@@ -210,15 +381,24 @@ msgid "搜索收藏的内容、备注或会话"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
+#: src/app/marks/ShareAnnotations.tsx
 msgid "撤销"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
-msgid "收藏"
+#: src/app/marks/ShareContentEditor.tsx
+msgid "撤销上次编辑"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
 msgid "收藏夹"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "放大"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "敏感信息"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -226,6 +406,19 @@ msgstr ""
 #: src/app/marks/MarksPage.tsx
 msgctxt "marks-files-tab"
 msgid "文件"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "文件路径"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgctxt "share-image-meta"
+msgid "文字"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "文章"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
@@ -236,7 +429,7 @@ msgstr ""
 msgid "无法加载更多收藏"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "无法复制图片"
 msgstr ""
 
@@ -244,16 +437,24 @@ msgstr ""
 msgid "无法定位这条收藏"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "无法生成图片"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "日期"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
-msgid "显示"
+#: src/app/marks/ShareSettings.tsx
+msgid "晨光"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "暖灰"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "更新模板"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -261,16 +462,77 @@ msgstr ""
 msgid "未命名会话"
 msgstr ""
 
+#: src/app/marks/ShareSettings.tsx
+msgid "极简"
+msgstr ""
+
 #: src/app/marks/MarkDetailDialog.tsx
 msgid "查看大图"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareStudio.tsx
+msgid "标注已锁定排版"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "标注画布"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "标注颜色"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "样式"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "格式"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "椭圆"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "模型"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "模糊"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "模糊程度"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "正文"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "正文宽度"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "段距"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
 msgid "没有符合条件的收藏"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "海报"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "添加"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "添加文字"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
@@ -282,20 +544,96 @@ msgstr ""
 msgid "清空筛选"
 msgstr ""
 
+#: src/app/marks/ShareStudio.tsx
+msgid "清除并解锁"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "清除所有页面的标注和裁剪？"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "画布"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "画布容不下正文，请调整尺寸或边距"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "画布比例"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "画笔"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "直线"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "矩形"
+msgstr ""
+
 #: src/app/marks/MarksPage.tsx
 msgid "视图方式"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "移除背景图片"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "竖版"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "等宽"
 msgstr ""
 
 #: src/app/marks/MarksNav.tsx
 msgid "筛选收藏"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareContentEditor.tsx
+msgid "筛选段落"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "箭头"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "粗细"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "纯白"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "纯色遮盖"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "纸白"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "终端"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "编辑内容"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "编辑文字"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "缩小"
 msgstr ""
 
 #: src/app/marks/MarksPage.tsx
@@ -303,16 +641,63 @@ msgctxt "marks-view-mode"
 msgid "网格"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareContentEditor.tsx
+msgid "署名"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "背景图片"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "背景色"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "自动"
 msgstr ""
 
-#. placeholder {0}: formatNumber(excerpt.total)
-#: src/app/marks/ShareImage.tsx
-msgid "节选 · 全文约 {0} 字"
+#: src/app/marks/ShareSettings.tsx
+msgid "自定义"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareAnnotations.tsx
+msgid "自由裁剪"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "自适应长图"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "荧光笔"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "蓝图"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "行距"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "表格间隔色"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "裁剪"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "请使用不超过 10 MB 的 PNG、JPEG 或 WebP 图片"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "超宽"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "跟随主题"
 msgstr ""
 
@@ -328,17 +713,86 @@ msgstr ""
 msgid "选择收藏"
 msgstr ""
 
+#: src/app/marks/ShareAnnotations.tsx
+msgid "选择标注"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "透明"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "遮盖所有相同内容"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgid "遮盖选区"
+msgstr ""
+
+#: src/app/marks/ShareContentEditor.tsx
+msgctxt "share-image-meta"
+msgid "邮箱"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "重做"
+msgstr ""
+
 #: src/app/marks/MarkDetailDialog.tsx
 msgid "重新定位"
 msgstr ""
 
+#: src/app/marks/ShareSettings.tsx
+msgid "重置"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "重置样式"
+msgstr ""
+
+#: src/app/marks/ShareStudio.tsx
+msgid "重置缩放"
+msgstr ""
+
 #: src/app/marks/MarksPage.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "重试"
 msgstr ""
 
+#: src/app/marks/ShareContentEditor.tsx
+msgid "链接"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgctxt "share-image-meta"
+msgid "阴影"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+#: src/app/marks/ShareStudio.tsx
+msgid "页码"
+msgstr ""
+
 #: src/app/marks/MarksNav.tsx
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareContentEditor.tsx
+#: src/app/marks/ShareStudio.tsx
 msgid "项目"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "颗粒大小"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
+msgid "首行缩进"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "马赛克"
+msgstr ""
+
+#: src/app/marks/ShareAnnotations.tsx
+msgid "马赛克笔"
 msgstr ""
 
 #: src/app/marks/MarkDetailDialog.tsx
@@ -352,10 +806,14 @@ msgstr ""
 msgid "高亮颜色"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
+msgid "高度 (px)"
+msgstr ""
+
+#: src/app/marks/ShareSettings.tsx
 msgid "黑体"
 msgstr ""
 
-#: src/app/marks/ShareImage.tsx
+#: src/app/marks/ShareSettings.tsx
 msgid "墨黑"
 msgstr ""
