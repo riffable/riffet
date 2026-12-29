@@ -4,6 +4,21 @@ import RiffetKit
 @testable import Riffet
 
 final class RiffetTests: XCTestCase {
+    // Exercise the optimized Kotlin/Native parser through Swift. A boxed Char comparison can
+    // abort the host here even when the same inputs pass on the JVM and in debug Kotlin builds.
+    func testNativeShellParserHandlesQuotedAndTruncatedCommands() {
+        for command in [
+            #"ls missing || find . -name "*.swift" | head"#,
+            "FOO='two words' npm test",
+            "echo $(echo 'x')",
+            "cat > 'out file' <<'EOF'\ntext\nEOF",
+            "sh -c '",
+            "echo $(echo \"partial\\",
+        ] {
+            XCTAssertFalse(describeJobRow(title: nil, command: command, root: nil).primary.isEmpty, command)
+        }
+    }
+
     @MainActor
     func testSharedHomeDraftMigratesOnceAndPreservesUnsentEdits() throws {
         let scope = "test.\(UUID().uuidString)"

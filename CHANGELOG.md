@@ -57,6 +57,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Fixes
 
+- Fixed a Mac crash when opening conversations containing shell commands with quoted arguments.
 - Answered Claude questions no longer leave conversations waiting for terminal input. Cursor, Antigravity and Grok can recover from an unreadable prompt without asking you to open the terminal unless a message or settings change is blocked.
 - Opening multiple Web conversations keeps HTTP connections available for the sidebar and sending messages. The sidebar verifies a failed background request against the session list before showing the server as offline. Retrying replaces a stalled list request.
 - In the web sidebar, the up and down arrow keys move focus between conversations again.

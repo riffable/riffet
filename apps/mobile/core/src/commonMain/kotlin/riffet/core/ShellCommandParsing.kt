@@ -38,7 +38,7 @@ internal fun unwrapShell(raw: String): String {
     val trimmed = raw.trim()
     val match = SHELL_WRAPPER_RE.matchEntire(trimmed) ?: return trimmed
     val inner = match.groupValues[1].trim()
-    if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith("\"") && inner.endsWith("\""))) {
+    if (inner.length >= 2 && ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith("\"") && inner.endsWith("\"")))) {
         return inner.substring(1, inner.length - 1).replace(ESCAPED_QUOTE_RE, "$1")
     }
     return inner
@@ -144,12 +144,12 @@ internal fun shellWords(segment: String): List<String> {
         if (ch == '$' && segment.charOr(i + 1) == '(') {
             var j = i + 2
             var depth = 1
-            var substQuote: Char? = null
+            var substQuote = NO_QUOTE
             while (j < segment.length && depth > 0) {
                 val c = segment[j]
-                if (substQuote == '\'') { if (c == '\'') substQuote = null; j += 1; continue }
+                if (substQuote == '\'') { if (c == '\'') substQuote = NO_QUOTE; j += 1; continue }
                 if (substQuote == '"') {
-                    if (c == '"') substQuote = null else if (c == '\\') j += 1
+                    if (c == '"') substQuote = NO_QUOTE else if (c == '\\' && j + 1 < segment.length) j += 1
                     j += 1
                     continue
                 }
@@ -275,14 +275,14 @@ internal fun stripLeadingAssignments(seg: String): String {
         removed = true
         val eq = seg.indexOf('=', i)
         i = eq + 1
-        var quote: Char? = null
+        var quote = NO_QUOTE
         var depth = 0
         while (i < seg.length) {
             val c = seg[i]
-            if (quote == '\'') { if (c == '\'') quote = null; i += 1; continue }
+            if (quote == '\'') { if (c == '\'') quote = NO_QUOTE; i += 1; continue }
             if (quote == '"') {
                 if (c == '\\' && i + 1 < seg.length) { i += 2; continue }
-                if (c == '"') quote = null
+                if (c == '"') quote = NO_QUOTE
                 i += 1
                 continue
             }
@@ -378,14 +378,14 @@ internal data class PickedSegment(val primary: String, val fetchRef: String?)
 internal fun isPureAssignmentSegment(segment: String): Boolean {
     val s = segment.trim()
     if (!ASSIGNMENT_PREFIX_RE.containsMatchIn(s)) return false
-    var quote: Char? = null
+    var quote = NO_QUOTE
     var depth = 0
     var i = 0
     while (i < s.length) {
         val ch = s[i]
-        if (quote == '\'') { if (ch == '\'') quote = null; i += 1; continue }
+        if (quote == '\'') { if (ch == '\'') quote = NO_QUOTE; i += 1; continue }
         if (ch == '\\' && quote != '"' && i + 1 < s.length) { i += 2; continue }
-        if (quote == '"') { if (ch == '"') quote = null; i += 1; continue }
+        if (quote == '"') { if (ch == '"') quote = NO_QUOTE; i += 1; continue }
         if (ch == '\'' || ch == '"') { quote = ch; i += 1; continue }
         if (ch == '(' && s.charOr(i - 1) == '$') depth += 1
         else if (ch == '{' && s.charOr(i - 1) == '$') depth += 1
@@ -473,13 +473,13 @@ internal fun findUnquotedHeredoc(segment: String): HeredocRef? {
  */
 internal fun stripHeredocIntroducers(segment: String): String {
     val out = StringBuilder()
-    var quote: Char? = null
+    var quote = NO_QUOTE
     var i = 0
     while (i < segment.length) {
         val ch = segment[i]
-        if (quote == '\'') { out.append(ch); if (ch == '\'') quote = null; i += 1; continue }
+        if (quote == '\'') { out.append(ch); if (ch == '\'') quote = NO_QUOTE; i += 1; continue }
         if (ch == '\\' && quote != '"' && i + 1 < segment.length) { out.append(ch).append(segment[i + 1]); i += 2; continue }
-        if (quote == '"') { out.append(ch); if (ch == '"') quote = null; i += 1; continue }
+        if (quote == '"') { out.append(ch); if (ch == '"') quote = NO_QUOTE; i += 1; continue }
         if (ch == '\'' || ch == '"') { quote = ch; out.append(ch); i += 1; continue }
         if (ch == '<' && segment.charOr(i + 1) == '<') {
             if (segment.charOr(i + 2) == '<') {
@@ -513,13 +513,13 @@ internal fun stripHeredocIntroducers(segment: String): String {
 
 /** Target of the first top-level output redirection (`> file` / `>> file`); FD targets ignored. */
 internal fun extractOutputRedirectTarget(segment: String): String? {
-    var quote: Char? = null
+    var quote = NO_QUOTE
     var i = 0
     while (i < segment.length) {
         val ch = segment[i]
-        if (quote == '\'') { if (ch == '\'') quote = null; i += 1; continue }
+        if (quote == '\'') { if (ch == '\'') quote = NO_QUOTE; i += 1; continue }
         if (ch == '\\' && i + 1 < segment.length) { i += 2; continue }
-        if (quote == '"') { if (ch == '"') quote = null; i += 1; continue }
+        if (quote == '"') { if (ch == '"') quote = NO_QUOTE; i += 1; continue }
         if (ch == '\'' || ch == '"') { quote = ch; i += 1; continue }
         if (ch == '>' && segment.charOr(i - 1) != '<' && !segment.charOr(i - 1).isDigit()) {
             var j = i + 1
@@ -530,12 +530,12 @@ internal fun extractOutputRedirectTarget(segment: String): String? {
             }
             while (j < segment.length && segment[j].isWhitespace()) j += 1
             val target = StringBuilder()
-            var targetQuote: Char? = null
+            var targetQuote = NO_QUOTE
             while (j < segment.length) {
                 val c = segment[j]
-                if (targetQuote == '\'') { if (c == '\'') targetQuote = null else target.append(c); j += 1; continue }
+                if (targetQuote == '\'') { if (c == '\'') targetQuote = NO_QUOTE else target.append(c); j += 1; continue }
                 if (targetQuote == '"') {
-                    if (c == '"') targetQuote = null
+                    if (c == '"') targetQuote = NO_QUOTE
                     else if (c == '\\' && j + 1 < segment.length) { target.append(segment[j + 1]); j += 2; continue }
                     else target.append(c)
                     j += 1

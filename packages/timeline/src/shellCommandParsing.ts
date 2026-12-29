@@ -16,7 +16,7 @@ export function unwrapShell(raw: string): string {
   const match = SHELL_WRAPPER.exec(trimmed);
   if (!match) return trimmed;
   const inner = match[1]!.trim();
-  if ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"'))) {
+  if (inner.length >= 2 && ((inner.startsWith("'") && inner.endsWith("'")) || (inner.startsWith('"') && inner.endsWith('"')))) {
     return inner.slice(1, -1).replace(/\\(["'\\])/g, '$1');
   }
   return inner;
@@ -108,7 +108,7 @@ export function shellWords(segment: string): string[] {
         if (substQuote === "'") { if (c === "'") substQuote = null; j += 1; continue; }
         if (substQuote === '"') {
           if (c === '"') substQuote = null;
-          else if (c === '\\') j += 1;
+          else if (c === '\\' && j + 1 < segment.length) j += 1;
           j += 1;
           continue;
         }
