@@ -1,7 +1,8 @@
-import type { IncomingHttpHeaders } from 'node:http';
+import type { IncomingMessage } from 'node:http';
 import type { FastifyInstance } from 'fastify';
 import { PLUGIN_QUERY_BUDGET, type Project, type Session } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
+import { linkOfRequest } from '../links/socket.js';
 import { requireProjectVisibleToClient, requireSessionVisibleToClient } from '../native/client-features.js';
 import type { RouteDeps } from '../routes/deps.js';
 import type { PluginRegistry } from './registry.js';
@@ -27,10 +28,12 @@ export class QueryService {
     pluginId: string,
     name: string,
     body: unknown,
-    headers: IncomingHttpHeaders | undefined,
+    request: Pick<IncomingMessage, 'headers' | 'socket'>,
     requestSignal?: AbortSignal,
   ): Promise<string> {
     const queryId = `${pluginId}/${name}`;
+    const { headers } = request;
+    const linkedServerId = linkOfRequest(request);
 
     const payload = body === undefined || body === null ? {} : body;
     if (!isRecord(payload)) throw new AppError('INVALID_INPUT', 'Expected an object');
@@ -73,6 +76,7 @@ export class QueryService {
       value = await Promise.race([
         aborted,
         Promise.resolve().then(() => handler.run({
+          ...(linkedServerId ? { linkedServerId } : {}),
           ...(projectId ? { projectId } : {}),
           ...(sessionId ? { sessionId } : {}),
           params,
@@ -108,7 +112,7 @@ export function registerQueryRoutes(app: FastifyInstance, deps: Pick<RouteDeps, 
     if (response.destroyed) onClose();
     else response.once('close', onClose);
     try {
-      const json = await queries.run(request.params.id, request.params.name, request.body, request.headers, controller.signal);
+      const json = await queries.run(request.params.id, request.params.name, request.body, request.raw, controller.signal);
       return reply.type('application/json; charset=utf-8').send(json);
     } finally {
       response.off('close', onClose);
