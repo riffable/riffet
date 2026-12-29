@@ -801,7 +801,7 @@ async function remoteSync(
         origin,
       });
       applied = await readStreamJson<RemoteSyncApplyResult>(res);
-      await packed.stats.catch(() => undefined);
+      await packed.stats;
     }
 
     let filesDeleted = applied.filesDeleted;

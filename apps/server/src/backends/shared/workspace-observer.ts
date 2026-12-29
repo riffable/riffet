@@ -132,8 +132,9 @@ type Changed = {
   binary: boolean;
   added: number;
   removed: number;
-  oidA: string;
-  oidB: string;
+  /** Absent when Git checkout filters prevent a byte-exact comparison. */
+  oidA?: string;
+  oidB?: string;
   hunks: DiffHunk[];
 };
 
@@ -381,9 +382,9 @@ export class WorkspaceObserver {
           for (const [index, { item, owner }] of assigned.entries()) {
             if (index % batchSize === 0) {
               wanted = this.snapshotStore && blobBudget && Date.now() < blobDeadline
-                ? assigned.slice(index, index + batchSize).filter(row => row.owner.scope && !row.item.binary)
+                ? assigned.slice(index, index + batchSize).filter(row => row.owner.scope && !row.item.binary && row.item.oidA && row.item.oidB)
                   .slice(0, blobBudget).map(row => row.item) : [];
-              const oids = wanted.flatMap(row => [row.oidA, row.oidB]).filter(oid => !ZERO_OID.test(oid));
+              const oids = wanted.flatMap(row => [row.oidA!, row.oidB!]).filter(oid => !ZERO_OID.test(oid));
               if (oids.length) blobs = await this.readGitBlobs(repo, oids, blobDeadline);
             }
             // Edit notifications can arrive while cat-file is reading this batch.
@@ -719,7 +720,8 @@ export class WorkspaceObserver {
           repo.scratch = await mkdtemp(join(parent, hash(repo.root) + '-'));
         }
         const { tree } = await runChangesCommand<{ tree: string }>(this.changesBin, 'command-snapshot',
-          { root: repo.root, folder: repo.scratch, state: dirname(this.dir), index: first ? repo.index : undefined }, timeout, gitEnv({}));
+          { root: repo.root, folder: repo.scratch, state: dirname(this.dir),
+            index: first ? repo.index : undefined, before: first ? undefined : repo.trees.get(repo.seq) }, timeout, gitEnv({}));
         if (!/^[a-f0-9]{64}$/.test(tree)) return undefined;
         repo.trees.set(++repo.seq, tree);
         repo.takenAt.set(repo.seq, startedAt);
@@ -804,6 +806,7 @@ export class WorkspaceObserver {
 
   private buildObservedSnapshot(scope: string, fullPath: string, item: Changed, blobs?: Map<string, Buffer>): FileSnapshotRecord | undefined {
     if (!this.snapshotStore) return undefined;
+    if (!item.oidA || !item.oidB) return { path: fullPath, status: item.status, added: 0, removed: 0, observed: true };
     let preHash: string | null | undefined = ZERO_OID.test(item.oidA) ? null : undefined;
     let postHash: string | null | undefined = ZERO_OID.test(item.oidB) ? null : undefined;
     let binary = item.binary;

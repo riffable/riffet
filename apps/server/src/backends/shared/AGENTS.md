@@ -60,6 +60,7 @@ verify:
 ## 排障
 
 - `riffet-changes version` 缺 `commandSnapshots` 时才用影子 Git。原生采集的临时文件在最后一个窗口关闭时清理。
+- 未跟踪文件从 Git 列表消失时，先核对路径是否仍在，避免把忽略规则变化记成删除。差异正文超限时只保留统计，避免只显示一侧。
 - Agent 被标记为未安装：`packages/plugin-api/src/kit/cli-resolve.ts#isCliMissing` 会逐个核对已搜索的路径，文件权限或损坏的符号链接会保留为运行故障。
 - 预热命中率低，服务日志持续出现 `prewarm: a new session did not match`：比较两侧的键，看 `launch-input.ts#sessionLaunchInput` 与各后端的 `warmKey` 派生。
 - 等待在服务繁忙时偶发超时：先确认调用走的是 `wait-for.ts#waitFor` 而不是裸 `setTimeout`。

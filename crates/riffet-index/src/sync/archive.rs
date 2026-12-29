@@ -126,7 +126,10 @@ pub(super) fn pack(
             header(out, path, meta.mode(), size, meta.mtime(), b'0', "")?;
             let written = io::copy(&mut file.take(size), out)?;
             if written < size {
-                io::copy(&mut io::repeat(0).take(size - written), out)?;
+                return Err(AppError::new(
+                    "IO_ERROR",
+                    "Sync source file shrank during transfer",
+                ));
             }
             pad(out, size)?;
         } else {

@@ -40,6 +40,8 @@ co-change:
 
 ## 外部行为
 
+- `kit/context-transcript.ts#projectTranscript` 接受递归字段投影，无法编码成 JSON 时按行读取。
+
 - `kit/surface.ts#surfaceNeedsTerminalAction` 判断当前画面是否要求用户操作。`escalationReady` 只说明画面持续无法识别，可用于报告诊断和提示受阻的操作。
 
 - `actKeys` 和 `actPaste` 按调用方传入的 `expectOutputRevision` 核对输出版本并交由宿主写入时再次核对。普通输出可能只改变该版本，画面 epoch 保持不变。

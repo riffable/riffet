@@ -81,4 +81,5 @@ verify:
 - 越层导入：`node scripts/check-layers.mjs --list` 按模块列出越层导入及所在文件。
 - 被调用会话（`origin.kind === 'call'`）不生成标题或混入 `[Riffet 调用]` 导语：`agent-calls/service.ts` 传占位 `title` 须经 `orchestration.start` 标 `titleSource: 'prompt'`（避免误标 `'user'`），`Store.firstUserMessage` 对 `call` 会话优先读 `agent_call_turns.prompt`；旧库由 `store/maintenance.ts#repairAgentCallTitles` 启动恢复。
 - 被调用会话进入 `waiting` 的提醒：`agent-calls/delivery.ts#DeliveryCoordinator` 以幂等键 `call-waiting:<calleeId>` 写往 `callee.id`（`kind: 'waiting'`），跳过 `app.ts#stopNoticePush` 以免与 `PushService.sendWaiting` 重复；离开 `waiting`、调用结束或重启对账时由 `reconcileWaitingNotices` 撤回。
+- 远程日志按 JS 正则匹配。目录同步短读即停，归档校验通过才删除。
 - 远程后台作业通知堆积进「排队消息」或停止后仍回投：`riffet-mcp/remote-delivery.ts#RemoteJobDelivery` 运行中优先走 `orchestration.steer` 注入当前回合，暂不可 steer 时先挂内存而非落入 `runs` 队列，空闲时合并未消费通知单次唤醒，`user_stop` 时丢弃；`remote_wait`/`remote_stop`/`remote_read` 均持前台租约并在终态或 `REMOTE_JOB_NOT_FOUND` 时 `consume()` 并撤回同 `jobId` 未派发的队列 Run。

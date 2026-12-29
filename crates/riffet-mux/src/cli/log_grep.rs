@@ -43,6 +43,7 @@ impl Results {
         if separate {
             self.output.extend_from_slice(b"--\n");
         }
+        self.truncated |= line.len() > available;
         self.output
             .extend_from_slice(&line[..line.len().min(available)]);
         self.output.push(b'\n');

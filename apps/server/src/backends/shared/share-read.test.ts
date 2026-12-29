@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SERVER_BUDGET, SESSION_REFERENCE_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
-import { projectTranscript as sdkProject } from '@riffet/plugin-api/kit';
+import { projectTranscript as sdkProject, type Projection } from '@riffet/plugin-api/kit';
 import { setTranscriptProjector } from '../../../../../packages/plugin-api/src/kit/context-transcript.js';
 import { nativeProjectJsonLines } from '../../process/index.js';
 import * as claudeFiles from '../claude/transcript-files.js';
@@ -52,6 +52,21 @@ describe('bounded static history', () => {
       }
       setTranscriptProjector(undefined);
       expect(await collect(sdkProject)).toEqual(server);
+    } finally { setTranscriptProjector(nativeProjectJsonLines); }
+  });
+
+  it('streams recursive plugin projections when native batching is enabled', async () => {
+    const schema: Record<string, Projection> = { name: true };
+    schema.child = schema;
+    const chunks = async function* () { yield Buffer.from('{"name":"one","child":{"name":"two","unused":1}}\n'.repeat(8)); };
+    const native = vi.fn(() => undefined);
+    try {
+      setTranscriptProjector(native);
+      const rows = [];
+      for await (const row of sdkProject(chunks(), schema)) rows.push(row);
+      expect(rows).toHaveLength(8);
+      expect(rows[0]).toEqual({ line: 0, row: { name: 'one', child: { name: 'two' } }, bytes: 56 });
+      expect(native).not.toHaveBeenCalled();
     } finally { setTranscriptProjector(nativeProjectJsonLines); }
   });
 

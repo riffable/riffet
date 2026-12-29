@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -12,7 +12,7 @@ it.skipIf(!indexExecutable())('keeps sync manifests, hash decisions and uncompre
   const temp = await mkdtemp(join(tmpdir(), 'riffet-sync-compatible-'));
   const root = join(temp, 'source');
   const dest = join(temp, 'target');
-  const long = 'sub/' + '目录'.repeat(22);
+  const long = 'sub/' + '目录'.repeat(36);
   const bytes = Buffer.from([1, 255, 10, 0]);
   try {
     await mkdir(join(root, 'sub'), { recursive: true });
@@ -54,20 +54,26 @@ it.skipIf(!indexExecutable())('keeps sync manifests, hash decisions and uncompre
   }
 });
 
-it.skipIf(!indexExecutable())('cleans up partial sync entries and waits for archive and compression integrity before deleting', async () => {
+const backends = indexExecutable() ? ['legacy', 'native'] : ['legacy'];
+
+it.each(backends)('cleans up partial sync entries and waits for archive and compression integrity before deleting (%s)', async backend => {
   const temp = await mkdtemp(join(tmpdir(), 'riffet-sync-truncated-'));
   const dest = join(temp, 'target');
   try {
-    vi.stubEnv('RIFFET_INDEX_BACKEND', 'native');
+    vi.stubEnv('RIFFET_INDEX_BACKEND', backend);
     await mkdir(dest);
     await writeFile(join(dest, 'keep'), 'original');
     await writeFile(join(temp, 'new'), Buffer.alloc(128 * 1024, 1));
     const packed = packSyncArchive(temp, ['new'], { encoding: 'identity' });
     const tar = await buffer(packed.stream);
     await packed.stats;
-    await expect(applySyncArchive(dest, Readable.from([tar.subarray(0, 65536)]), {
-      encoding: 'identity', deletePaths: ['keep'],
-    })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    const badHeader = Buffer.from(tar);
+    badHeader[0] ^= 1;
+    for (const invalid of [tar.subarray(0, 65536), Buffer.alloc(512), badHeader]) {
+      await expect(applySyncArchive(dest, Readable.from([invalid]), {
+        encoding: 'identity', deletePaths: ['keep'],
+      })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    }
     expect(await readdir(dest)).toEqual(['keep']);
     const damaged = gzipSync(tar);
     damaged[damaged.length - 1] ^= 1;
@@ -76,6 +82,37 @@ it.skipIf(!indexExecutable())('cleans up partial sync entries and waits for arch
     })).rejects.toBeDefined();
     expect(await readFile(join(dest, 'keep'), 'utf8')).toBe('original');
     expect((await readdir(dest)).some(name => name.includes('.riffet-sync-tmp-'))).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(temp, { recursive: true, force: true });
+  }
+});
+
+it.each(backends)('keeps the previous destination when a file shrinks during packing (%s)', async backend => {
+  const temp = await mkdtemp(join(tmpdir(), 'riffet-sync-shrink-'));
+  const dest = join(temp, 'target');
+  const file = join(temp, 'item');
+  try {
+    vi.stubEnv('RIFFET_INDEX_BACKEND', backend);
+    await mkdir(dest);
+    await writeFile(join(dest, 'item'), 'original');
+    await writeFile(file, '');
+    await truncate(file, 8 * 1024 * 1024);
+    const packed = packSyncArchive(temp, ['item'], { encoding: 'identity' });
+    async function* transfer() {
+      let first = true;
+      for await (const chunk of packed.stream) {
+        if (first) { first = false; await truncate(file, 0); }
+        yield chunk;
+      }
+    }
+    const applied = applySyncArchive(dest, Readable.from(transfer()), { encoding: 'identity' });
+    await Promise.all([
+      expect(packed.stats).rejects.toMatchObject({ code: 'SYNC_FAILED' }),
+      expect(applied).rejects.toBeDefined(),
+    ]);
+    expect(await readFile(join(dest, 'item'), 'utf8')).toBe('original');
+    expect(await readdir(dest)).toEqual(['item']);
   } finally {
     vi.unstubAllEnvs();
     await rm(temp, { recursive: true, force: true });

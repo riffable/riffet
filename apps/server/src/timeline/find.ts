@@ -17,7 +17,7 @@ import { rowOf, type TimelineTables } from './tables.js';
  */
 
 interface Text { pos: number; turn: string; text: string }
-interface LaneTexts { generation: string; headSeq: number; root: string | undefined; rows: Map<string, Text> }
+interface LaneTexts { generation: string; headSeq: number; root: string | undefined; rows: Map<string, Text>; dropped?: boolean }
 
 /** Lanes whose texts are kept between finds: one reader's conversation and the few they switch between. */
 const KEPT_LANES = 6;
@@ -47,35 +47,46 @@ function rowFindableText(row: TimelineRow, root?: string): string {
 
 export class LaneFinder {
   private readonly lanes = new Map<string, LaneTexts>();
-  private readonly reading = new Map<string, Promise<LaneTexts>>();
+  private readonly reading = new Map<string, { texts: LaneTexts; done: Promise<void> }>();
 
   constructor(private readonly tables: TimelineTables, private readonly stepRows = STEP_ROWS) {}
+
+  forget(sessionId: string): void {
+    const prefix = `${sessionId}\n`;
+    for (const [id, texts] of this.lanes) if (id.startsWith(prefix)) {
+      texts.dropped = true;
+      this.lanes.delete(id);
+    }
+    // A run-only lane can be recreated with the same generation before a pending find resumes.
+    for (const [at, read] of this.reading) if (at.startsWith(prefix)) {
+      read.texts.dropped = true;
+      this.reading.delete(at);
+    }
+  }
 
   /** The lane's rows holding [query] as of [head]; nothing is counted for a blank query. */
   async find(sessionId: string, lane: SyncLane, head: { generation: string; headSeq: number }, query: string, root?: string): Promise<LaneFind> {
     const needle = findNeedle(query);
-    if (!needle) return { generation: head.generation, headSeq: head.headSeq, total: 0, hits: [] };
+    if (!needle || head.headSeq === 0) return { generation: head.generation, headSeq: head.headSeq, total: 0, hits: [] };
     const { generation } = head;
     const id = `${sessionId}\n${lane}`;
     const at = `${id}\n${generation}\n${root ?? ''}`;
-    let texts = this.lanes.get(id);
-    // A shared page can already be complete when a newer query arrives in the same tick.
-    // Wait for its owner to publish the cursor, then catch up to the requesting query's head.
-    let reading = this.reading.get(at);
-    while (reading) {
-      texts = await reading;
-      reading = this.reading.get(at);
-      if (!reading && texts.headSeq < head.headSeq) head = this.currentHead(sessionId, lane, generation);
-    }
+    const cached = this.lanes.get(id);
     // A new generation may reuse keys at lower revisions, and a new root shortens paths differently.
-    if (!texts || texts.generation !== generation || texts.root !== root) {
-      texts = { generation, headSeq: 0, root, rows: new Map() };
-    }
-    if (texts.headSeq < head.headSeq) {
-      const read = this.read(sessionId, lane, texts, head.headSeq);
-      this.reading.set(at, read);
-      try { texts = await read; }
-      finally { this.reading.delete(at); }
+    let texts: LaneTexts = cached && cached.generation === generation && cached.root === root
+      ? cached : { generation, headSeq: 0, root, rows: new Map() };
+    for (;;) {
+      const shared = this.reading.get(at);
+      if (!shared && texts.headSeq >= head.headSeq) break;
+      const read = shared ?? { texts, done: this.read(sessionId, lane, texts, head.headSeq) };
+      if (!shared) this.reading.set(at, read);
+      try { await read.done; }
+      finally { if (!shared && !read.texts.dropped) this.reading.delete(at); }
+      texts = read.texts;
+      head = this.currentHead(sessionId, lane, texts);
+      // A newer query may have arrived after the shared page was read. Only its owner
+      // returns the original snapshot; waiters catch up before consuming the map.
+      if (!shared) break;
     }
     this.lanes.delete(id);
     this.lanes.set(id, texts);
@@ -98,9 +109,9 @@ export class LaneFinder {
     return { generation: texts.generation, headSeq: texts.headSeq, total, hits: truncated ? hits.slice(0, FIND_MAX_ROWS) : hits, ...(truncated ? { truncated } : {}) };
   }
 
-  private currentHead(sessionId: string, lane: SyncLane, generation: string) {
+  private currentHead(sessionId: string, lane: SyncLane, texts: LaneTexts) {
     const head = this.tables.head(sessionId, lane);
-    if (!head || head.generation !== generation) {
+    if (texts.dropped || !head || head.generation !== texts.generation) {
       throw new AppError('SYNC_GENERATION_CHANGED', 'The lane started over under a new generation', 409, { generation: head?.generation });
     }
     return head;
@@ -108,7 +119,7 @@ export class LaneFinder {
 
   /** The latest version of each key has its own lane seq, including moves and deletions. A row
    * changed while a page yields moves ahead of the cursor and will be read again. */
-  private async read(sessionId: string, lane: SyncLane, texts: LaneTexts, headSeq: number): Promise<LaneTexts> {
+  private async read(sessionId: string, lane: SyncLane, texts: LaneTexts, headSeq: number): Promise<void> {
     for (;;) {
       const slice = this.tables.findRows(sessionId, lane, texts.headSeq, this.stepRows);
       for (const entry of slice) {
@@ -119,9 +130,9 @@ export class LaneFinder {
         }
       }
       texts.headSeq = slice.at(-1)?.seq ?? headSeq;
-      if (texts.headSeq >= headSeq || slice.length < this.stepRows) return texts;
+      if (texts.headSeq >= headSeq || slice.length < this.stepRows) return;
       await yieldLoop();
-      headSeq = this.currentHead(sessionId, lane, texts.generation).headSeq;
+      headSeq = this.currentHead(sessionId, lane, texts).headSeq;
     }
   }
 }

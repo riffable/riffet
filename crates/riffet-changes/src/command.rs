@@ -43,6 +43,10 @@ fn invalid() -> io::Error {
     io::Error::other("Incomplete command snapshot")
 }
 type Tree = BTreeMap<String, String>;
+enum Checkout {
+    Plain,
+    Crlf,
+}
 
 // The caller serializes access to a private scratch folder. Limit the sum of
 // all overlapping windows, including the frozen index and retained objects.
@@ -219,28 +223,25 @@ impl Request {
                         space.write(&self.folder, &id, &content)?;
                         tree.insert(path.to_owned(), if tracked { format!("@{id}") } else { id });
                     }
-                    Err(_) => match fs::symlink_metadata(self.root.join(path)) {
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                            ) =>
-                        {
-                            if tracked {
-                                tree.insert(path.to_owned(), "@0".into());
-                            }
+                    Err(_) if root.file_missing(path) => {
+                        if tracked {
+                            tree.insert(path.to_owned(), "@0".into());
                         }
-                        Ok(m) if m.is_dir() => {
-                            if tracked {
-                                tree.insert(path.to_owned(), "@0".into());
-                            }
-                        }
-                        // A socket, unreadable file or oversized body is a gap,
-                        // never an addition or deletion on the other side.
-                        _ => {
-                            tree.insert(path.to_owned(), "!".into());
-                        }
-                    },
+                    }
+                    // A socket, unreadable file or oversized body is a gap.
+                    Err(_) => {
+                        tree.insert(path.to_owned(), if tracked { "@!" } else { "!" }.into());
+                    }
+                }
+            }
+        }
+        // A changed ignore rule can hide a previously untracked file from
+        // ls-files. Carry the gap through overlapping windows until it is gone.
+        if !self.before.is_empty() {
+            let previous: Tree = serde_json::from_slice(&self.saved(&self.before, true)?)?;
+            for (path, id) in previous {
+                if !id.starts_with('@') && !tree.contains_key(&path) && !root.file_missing(&path) {
+                    tree.insert(path, "!".into());
                 }
             }
         }
@@ -278,27 +279,47 @@ impl Request {
 
     // A clean blob can use LF even though checkout uses CRLF. Query the
     // pinned attributes, without running any external checkout filters.
-    fn crlf_paths(&self, a: &Tree, b: &Tree) -> BTreeSet<String> {
-        let mut paths = BTreeSet::new();
-        let candidates: Vec<_> = a
-            .iter()
-            .filter(|(p, _)| !b.contains_key(*p))
-            .chain(b.iter().filter(|(p, _)| !a.contains_key(*p)))
-            .filter(|(_, id)| id.starts_with('@'))
-            .map(|(p, _)| p)
-            .take(self.max_changes)
-            .collect();
+    fn checkout(&self, candidates: &[&String]) -> BTreeMap<String, Checkout> {
+        let mut paths = BTreeMap::new();
         if candidates.is_empty() {
             return paths;
         }
-        let auto = git(&self.root)
-            .args(["config", "--bool", "--get", "core.autocrlf"])
+        let mut auto = false;
+        let mut input = false;
+        let mut crlf = false;
+        if let Ok(config) = git(&self.root)
+            .args(["config", "--get-regexp", r"^core\.(autocrlf|eol)$"])
             .output()
-            .is_ok_and(|v| v.status.success() && v.stdout == b"true\n");
+        {
+            for line in String::from_utf8_lossy(&config.stdout).lines() {
+                let (key, value) = line.split_once(' ').unwrap_or((line, "true"));
+                match key {
+                    "core.autocrlf" => {
+                        auto = matches!(
+                            value.to_ascii_lowercase().as_str(),
+                            "true" | "yes" | "on" | "1"
+                        );
+                        input = value.eq_ignore_ascii_case("input");
+                    }
+                    "core.eol" => crlf = value.eq_ignore_ascii_case("crlf"),
+                    _ => {}
+                }
+            }
+        }
         for batch in candidates.chunks(32) {
             let Ok(output) = git(&self.root)
                 .env("GIT_INDEX_FILE", self.folder.join("index"))
-                .args(["check-attr", "--cached", "-z", "eol", "text", "--"])
+                .args([
+                    "check-attr",
+                    "--cached",
+                    "-z",
+                    "eol",
+                    "text",
+                    "filter",
+                    "working-tree-encoding",
+                    "ident",
+                    "--",
+                ])
                 .args(batch)
                 .output()
             else {
@@ -308,11 +329,27 @@ impl Request {
                 continue;
             }
             let fields = output.stdout.split(|byte| *byte == 0).collect::<Vec<_>>();
-            for row in fields.chunks_exact(6) {
-                if row[5] != b"unset" && (row[2] == b"crlf" || auto && row[2] == b"unspecified") {
-                    if let Ok(path) = std::str::from_utf8(row[0]) {
-                        paths.insert(path.to_owned());
-                    }
+            for row in fields.chunks_exact(15) {
+                // The index contains a clean blob, not the original checkout.
+                // Preserve only status when reconstructing it needs a filter.
+                if [row[8], row[11], row[14]]
+                    .iter()
+                    .any(|v| !matches!(*v, b"unset" | b"unspecified"))
+                {
+                    continue;
+                }
+                let default_crlf = auto || (!input && crlf && matches!(row[5], b"set" | b"auto"));
+                let expand = row[5] != b"unset"
+                    && (row[2] == b"crlf" || default_crlf && row[2] == b"unspecified");
+                if let Ok(path) = std::str::from_utf8(row[0]) {
+                    paths.insert(
+                        path.to_owned(),
+                        if expand {
+                            Checkout::Crlf
+                        } else {
+                            Checkout::Plain
+                        },
+                    );
                 }
             }
         }
@@ -323,17 +360,27 @@ impl Request {
         let a: Tree = serde_json::from_slice(&self.saved(&self.before, true)?)?;
         let b: Tree = serde_json::from_slice(&self.saved(&self.after, true)?)?;
         let mut space = Space::open(self)?;
-        let crlf = self.crlf_paths(&a, &b);
+        let paths = a.keys().chain(b.keys()).collect::<BTreeSet<_>>();
+        let clean: Vec<_> = paths
+            .iter()
+            .copied()
+            .filter(|path| match (a.get(*path), b.get(*path)) {
+                (Some(id), None) | (None, Some(id)) => id.starts_with('@') && id != "@!",
+                _ => false,
+            })
+            .take(self.max_changes)
+            .collect();
+        let checkout = self.checkout(&clean);
         let mut git_blobs = None;
         let mut changes = vec![];
         let mut patch = self.patch_bytes;
         let mut left = self.total_bytes;
-        for path in a.keys().chain(b.keys()).collect::<BTreeSet<_>>() {
+        for path in paths {
             if a.get(path) == b.get(path)
                 || [a.get(path), b.get(path)]
                     .into_iter()
                     .flatten()
-                    .any(|id| id == "!")
+                    .any(|id| id.ends_with('!'))
             {
                 continue;
             }
@@ -349,6 +396,21 @@ impl Request {
                 .get(path)
                 .or(b.get(path))
                 .is_some_and(|v| v.starts_with('@'));
+            let absent = |tree: &Tree| tree.get(path).map_or(!tracked, |id| id == "@0");
+            let status = if absent(&a) {
+                "created"
+            } else if absent(&b) {
+                "deleted"
+            } else {
+                "modified"
+            };
+            if tracked
+                && (!a.contains_key(path) || !b.contains_key(path))
+                && !checkout.contains_key(path)
+            {
+                changes.push(json!({"path":path,"status":status,"binary":false,"added":0,"removed":0,"hunks":[]}));
+                continue;
+            }
             let mut resolve = |id: Option<&String>| -> io::Result<(String, Vec<u8>)> {
                 let bytes = match id.map(String::as_str) {
                     Some("@0") => return Ok(("0".into(), vec![])),
@@ -362,7 +424,7 @@ impl Request {
                             .as_mut()
                             .unwrap()
                             .read(path, self.file_bytes.min(left))?;
-                        if crlf.contains(path)
+                        if matches!(checkout.get(path), Some(Checkout::Crlf))
                             && !bytes.contains(&0)
                             && !bytes.windows(2).any(|w| w == b"\r\n")
                         {
@@ -397,13 +459,6 @@ impl Request {
             if pre == post {
                 continue;
             }
-            let status = if pre == "0" {
-                "created"
-            } else if post == "0" {
-                "deleted"
-            } else {
-                "modified"
-            };
             let binary = [&before, &after]
                 .iter()
                 .any(|s| s[..s.len().min(8192)].contains(&0));

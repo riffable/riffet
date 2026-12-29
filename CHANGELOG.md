@@ -6,6 +6,8 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Directory sync handles longer filenames and stops if a source file shrinks during transfer. An incomplete archive no longer triggers deletions.
+- Command changes no longer show false deletions for long lines or newly ignored files. Remote log searches keep literal braces and report clipped lines. Conversation search drops cleared results.
 - Agents capture multi-file command changes faster, including edits staged during a command. Finding definitions and loading long histories also take less time.
 - Directory sync, searches in remote task logs and previews of large tables and JSON arrays are faster.
 - Finding references in large projects and searching long conversations are faster. Long conversations also update faster while an Agent is working.

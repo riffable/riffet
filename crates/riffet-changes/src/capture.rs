@@ -627,8 +627,7 @@ impl Root {
         Ok(())
     }
 
-    fn parent(&self, path: &str) -> Result<(File, CString)> {
-        let path = valid_path(path)?;
+    fn validated_parent(&self, path: &str) -> io::Result<(File, CString)> {
         let mut parts = path.split('/').peekable();
         let mut current = self.file.try_clone()?;
         while let Some(part) = parts.next() {
@@ -638,7 +637,25 @@ impl Root {
             }
             current = open_at(&current, &name, libc::O_RDONLY | libc::O_DIRECTORY)?;
         }
-        Err(Error::new("PATH_DENIED", "Invalid workspace path"))
+        Err(io::ErrorKind::InvalidInput.into())
+    }
+
+    // Distinguish absent files from ignored or unreadable files without opening
+    // their contents or following a symlink in a replaced parent directory.
+    pub(crate) fn file_missing(&self, path: &str) -> bool {
+        let Ok(path) = valid_path(path) else {
+            return false;
+        };
+        match self
+            .validated_parent(path)
+            .and_then(|(parent, name)| stat_at(&parent, &name))
+        {
+            Ok(stat) => stat.st_mode & libc::S_IFMT == libc::S_IFDIR,
+            Err(e) => matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ),
+        }
     }
 
     pub(crate) fn read(&self, path: &str, limit: usize) -> Result<(Vec<u8>, &'static str)> {
@@ -651,7 +668,8 @@ impl Root {
         path: &str,
         limit: usize,
     ) -> Result<(Vec<u8>, &'static str, u32)> {
-        let (parent, name) = self.parent(path)?;
+        let path = valid_path(path)?;
+        let (parent, name) = self.validated_parent(path)?;
         let initial = stat_at(&parent, &name)?;
         let mode = initial.st_mode & libc::S_IFMT;
         let (bytes, file_mode) = if mode == libc::S_IFLNK {
@@ -699,7 +717,7 @@ impl Root {
                 "Only regular files and symbolic links are captured",
             ));
         };
-        let (resolved_parent, resolved_name) = self.parent(path)?;
+        let (resolved_parent, resolved_name) = self.validated_parent(path)?;
         let current = stat_at(&resolved_parent, &resolved_name)?;
         if !same_stat(&initial, &current) {
             return Err(Error::new(

@@ -622,6 +622,7 @@ export class TimelineService {
   /** Lets go of everything held in memory for the session; `queued` also drops pending work. */
   private forget(sessionId: string, queued = true): void {
     const owned = (id: string) => id.startsWith(`${sessionId}\n`);
+    this.finder.forget(sessionId);
     for (const id of [...this.hot.keys()]) if (owned(id)) this.hot.delete(id);
     if (queued) {
       for (const [id, timer] of [...this.timers]) if (owned(id)) { clearTimeout(timer); this.timers.delete(id); }

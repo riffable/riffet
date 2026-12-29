@@ -129,6 +129,22 @@ describe('WorkspaceObserver', () => {
     await expect(readdir(join(state, 'repos'))).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  it.skipIf(!changesExecutable())('distinguishes ignored files from deletions across overlapping windows', async () => {
+    const observer = new WorkspaceObserver(state);
+    const ignored = join(project, 'local.txt');
+    const removed = join(project, 'removed.txt');
+    await writeFile(ignored, 'local\n');
+    await writeFile(removed, 'removed\n');
+    await observer.begin('outer', project);
+    await writeFile(join(project, '.gitignore'), 'ignored/\nlocal.txt\n');
+    await rm(removed);
+    await observer.begin('inner', project);
+    observer.discard('inner');
+    expect((await observer.end('outer'))?.map(change => [change.path, change.status])).toEqual([
+      [join(project, '.gitignore'), 'modified'], [removed, 'deleted'],
+    ]);
+  });
+
   it.skipIf(!changesExecutable())('keeps checkout line endings and changed paths when a large patch exceeds its budget', async () => {
     const observer = new WorkspaceObserver(state);
     const snaps = new SessionFileSnapshots(join(state, 'snapshots'));
@@ -136,17 +152,28 @@ describe('WorkspaceObserver', () => {
     snaps.configure({ putBlob: (_, bytes) => digest(bytes) });
     observer.attachSnapshots(snaps);
     const file = join(project, 'dos.txt');
-    await writeFile(join(project, '.gitattributes'), 'dos.txt text eol=crlf\n');
+    git(project, 'config', 'core.autocrlf', 'false');
+    git(project, 'config', 'core.eol', 'crlf');
+    const filtered = join(project, 'filtered.txt');
+    await writeFile(join(project, '.gitattributes'), 'dos.txt text\nfiltered.txt ident\n');
     await writeFile(file, 'first\r\n');
-    git(project, 'add', '.gitattributes', 'dos.txt');
+    await writeFile(filtered, '$Id: original $\n');
+    git(project, 'add', '.gitattributes', 'dos.txt', 'filtered.txt');
     await observer.begin('rewrite', project, 'pnpm gen', 'session');
     await writeFile(file, 'first\r\nsecond\r\n');
+    await writeFile(filtered, 'changed\n');
     await writeFile(join(project, 'a.txt'), 'replacement\n'.repeat(100_000));
-    await observer.end('rewrite');
+    expect(await observer.end('rewrite')).toMatchObject([
+      { path: join(project, 'a.txt'), oldText: '', newText: '', added: 100_000, removed: 3 },
+      { path: file, oldText: 'first', newText: 'first\nsecond' },
+      { path: filtered, status: 'modified', oldText: '', newText: '' },
+    ]);
     expect(observer.snapshots('session', 'rewrite')).toMatchObject([
       { path: join(project, 'a.txt'), status: 'modified', added: 100_000, removed: 3 },
       { path: file, added: 1, removed: 0, preHash: digest(Buffer.from('first\r\n')) },
+      { path: filtered, status: 'modified' },
     ]);
+    expect(observer.snapshots('session', 'rewrite')?.at(-1)).not.toHaveProperty('preHash');
   });
 
   it('prunes orphaned change logs and shadow repos of deleted git repositories while keeping active ones', async () => {

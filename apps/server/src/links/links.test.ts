@@ -674,7 +674,7 @@ describe('server links', () => {
 
     // Direct argv + env + stdin (including newline-only stdin preservation).
     const direct = await mcpA('remote_exec', {
-      server: 'mac-mini',
+      server: b.serverId,
       argv: [process.execPath, '-e', 'const fs=require("fs"); process.stdout.write(process.env.GREETING + ":" + fs.readFileSync(0,"utf8"));'],
       env: { GREETING: 'hi' },
       stdin: 'world\n',
@@ -684,11 +684,12 @@ describe('server links', () => {
 
     // >16 KiB output preserves both head and tail (never loses final compiler error) and supports offset/tail/grep + ANSI strip.
     const big = await mcpA('remote_exec', {
-      server: 'mac-mini',
+      server: b.serverId,
       argv: [process.execPath, '-e', [
         'console.log("HEAD_MARKER");',
         'process.stderr.write("different stream\\n");',
         'process.stdout.write("pad\\r\\n".repeat(60000));',
+        'console.log("x{ 4}");',
         'for (let i = 0; i < 600; i++) console.log("pad line " + i + " " + "x".repeat(40));',
         'console.log("\\x1b[31mERROR: Build failed at SwiftFile.swift:42\\x1b[0m");',
         'console.log("TAIL_MARKER");',
@@ -703,7 +704,7 @@ describe('server links', () => {
     expect(String(bigRes.preview)).toContain('SwiftFile.swift:42');
 
     const bigJobId = String(bigRes.jobId);
-    const grepped = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'grep', pattern: 'SwiftFile\\.swift:\\d+', contextLines: 1 });
+    const grepped = await mcpA('remote_read', { server: b.serverId, jobId: bigJobId, mode: 'grep', pattern: 'SwiftFile\\.swift:\\d+', contextLines: 1 });
     expect(grepped.isError).not.toBe(true);
     expect(grepped.structuredContent?.matches).toBe(1);
     const grepText = String(grepped.structuredContent?.content);
@@ -711,44 +712,54 @@ describe('server links', () => {
     expect(grepText).not.toContain('\x1b[31m');
     // Lookbehind needs ECMAScript matching. Context, line endings and ANSI stripping must agree.
     const lookbehind = await mcpA('remote_read', {
-      server: 'mac-mini', jobId: bigJobId, mode: 'grep', pattern: '(?<=at )SwiftFile\\.swift:\\d+', contextLines: 1,
+      server: b.serverId, jobId: bigJobId, mode: 'grep', pattern: '(?<=at )SwiftFile\\.swift:\\d+', contextLines: 1,
     });
     expect(lookbehind.structuredContent).toEqual(grepped.structuredContent);
+    const literal = await mcpA('remote_read', {
+      server: b.serverId, jobId: bigJobId, mode: 'grep', pattern: 'x{ 4}', contextLines: 0,
+    });
+    expect(literal.structuredContent).toMatchObject({ matches: 1, content: 'x{ 4}\n' });
+    for (const pattern of ['TAIL_MARKER', '(?:TAIL_MARKER)']) {
+      const clipped = await mcpA('remote_read', {
+        server: b.serverId, jobId: bigJobId, mode: 'grep', pattern, contextLines: 0, limitBytes: 5,
+      });
+      expect(clipped.structuredContent).toMatchObject({ matches: 1, content: 'TAIL\n', truncated: true });
+    }
 
-    const paged = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'offset', offset: 0, limitBytes: 64 });
+    const paged = await mcpA('remote_read', { server: b.serverId, jobId: bigJobId, mode: 'offset', offset: 0, limitBytes: 64 });
     expect(paged.isError).not.toBe(true);
     expect(String(paged.structuredContent?.content)).toContain('HEAD_MARKER');
     expect(paged.structuredContent?.eof).toBe(false);
 
     // Seek across multiple spool checkpoints. Stderr and frame headers never count as stdout bytes.
-    const last = await mcpA('remote_read', { server: 'mac-mini', jobId: bigJobId, stream: 'stdout', tailLines: 1 });
+    const last = await mcpA('remote_read', { server: b.serverId, jobId: bigJobId, stream: 'stdout', tailLines: 1 });
     expect(last.structuredContent?.content).toBe('TAIL_MARKER\n');
     const suffix = await mcpA('remote_read', {
-      server: 'mac-mini', jobId: bigJobId, stream: 'stdout', offset: Number(last.structuredContent?.totalBytes) - 'TAIL_MARKER\n'.length,
+      server: b.serverId, jobId: bigJobId, stream: 'stdout', offset: Number(last.structuredContent?.totalBytes) - 'TAIL_MARKER\n'.length,
     });
     expect(suffix.structuredContent).toMatchObject({ content: 'TAIL_MARKER\n', eof: true });
 
     // Cross-session isolation: Session B cannot read or stop Session A's job.
-    const foreign = await mcpB('remote_read', { server: 'mac-mini', jobId: bigJobId, mode: 'tail' });
+    const foreign = await mcpB('remote_read', { server: b.serverId, jobId: bigJobId, mode: 'tail' });
     expect(foreign.isError).toBe(true);
     expect(foreign.content[0]?.text).toContain('REMOTE_JOB_NOT_FOUND');
 
     // Background launch (waitSeconds: 0) + remote_wait + remote_stop cleanly terminates process group.
     const bg = await mcpA('remote_exec', {
-      server: 'mac-mini',
+      server: b.serverId,
       command: 'sleep 0.3; echo DONE_BG',
       waitSeconds: 0,
       notifyOnExit: false,
     });
     expect(bg.isError).not.toBe(true);
     expect(bg.structuredContent?.status).toBe('running');
-    const waited = await mcpA('remote_wait', { server: 'mac-mini', jobId: String(bg.structuredContent?.jobId), waitSeconds: 10 });
+    const waited = await mcpA('remote_wait', { server: b.serverId, jobId: String(bg.structuredContent?.jobId), waitSeconds: 10 });
     expect(waited.isError).not.toBe(true);
     expect(waited.structuredContent).toMatchObject({ status: 'exited', exitCode: 0, stdout: 'DONE_BG\n' });
 
-    const sleeper = await mcpA('remote_exec', { server: 'mac-mini', command: 'sleep 30', waitSeconds: 0, notifyOnExit: false });
+    const sleeper = await mcpA('remote_exec', { server: b.serverId, command: 'sleep 30', waitSeconds: 0, notifyOnExit: false });
     expect(sleeper.structuredContent?.status).toBe('running');
-    const stopped = await mcpA('remote_stop', { server: 'mac-mini', jobId: String(sleeper.structuredContent?.jobId) });
+    const stopped = await mcpA('remote_stop', { server: b.serverId, jobId: String(sleeper.structuredContent?.jobId) });
     expect(stopped.isError).not.toBe(true);
     expect(stopped.structuredContent?.status).toBe('stopped');
 
@@ -756,7 +767,7 @@ describe('server links', () => {
     if (muxExecutable()) {
       expect(peer?.capabilities).toEqual(expect.arrayContaining(['pty-jobs-v1']));
       const ptyJob = await mcpA('remote_exec', {
-        server: 'mac-mini',
+        server: b.serverId,
         argv: [process.execPath, '-e', [
           'const rl = require("readline").createInterface({ input: process.stdin, output: process.stdout });',
           'process.stdout.write("TTY=" + Boolean(process.stdout.isTTY) + " COLS=" + process.stdout.columns + "\\nPROMPT>");',
@@ -771,12 +782,12 @@ describe('server links', () => {
       const ptyId = String(ptyJob.structuredContent?.jobId);
 
       // Wait until the prompt arrives, resize PTY, send interactive line, then wait for exit.
-      const promptReady = await mcpA('remote_wait', { server: 'mac-mini', jobId: ptyId, waitSeconds: 10, fromOffset: 0 });
+      const promptReady = await mcpA('remote_wait', { server: b.serverId, jobId: ptyId, waitSeconds: 10, fromOffset: 0 });
       expect(promptReady.isError).not.toBe(true);
-      const fed = await mcpA('remote_input', { server: 'mac-mini', jobId: ptyId, resize: { cols: 132, rows: 40 }, data: 'hello-pty\n' });
+      const fed = await mcpA('remote_input', { server: b.serverId, jobId: ptyId, resize: { cols: 132, rows: 40 }, data: 'hello-pty\n' });
       expect(fed.isError, JSON.stringify(fed)).not.toBe(true);
 
-      const ptyDone = await mcpA('remote_wait', { server: 'mac-mini', jobId: ptyId, waitSeconds: 10 });
+      const ptyDone = await mcpA('remote_wait', { server: b.serverId, jobId: ptyId, waitSeconds: 10 });
       expect(ptyDone.isError).not.toBe(true);
       expect(ptyDone.structuredContent?.status).toBe('exited');
       expect(ptyDone.structuredContent?.exitCode).toBe(0);

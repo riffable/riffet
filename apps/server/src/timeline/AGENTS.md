@@ -38,6 +38,8 @@ co-change:
 
 ## 外部行为
 
+- 删除会话或清理冷会话时释放查找缓存。读完最后一页时车道已删除或换代，查找返回 `SYNC_GENERATION_CHANGED`。
+
 - `evidence.ts#collectEvidence` 指定 Run 时只取主会话命令。回合归属缺失时核对投递回执。
 
 - 截存 PNG 和 GIF 时补齐尺寸，重读沿用快照尺寸，避免产生新版本。

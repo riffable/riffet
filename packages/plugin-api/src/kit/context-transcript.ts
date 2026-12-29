@@ -272,8 +272,12 @@ function batchRows(project: ProjectJsonLines, chunk: Buffer, config: Buffer, max
 export async function* projectTranscript(chunks: AsyncIterable<Buffer>, schema: LineProjection, options: { includeUnterminated?: boolean; maxRowBytes?: number } = {}): AsyncGenerator<ProjectedRow> {
   const batch = nativeProject;
   const maxBytes = options.maxRowBytes ?? SESSION_REFERENCE_BUDGET.snapshotBytes;
-  const config = batch && typeof schema !== 'function' && Number.isSafeInteger(maxBytes) && maxBytes >= 0 && maxBytes <= 0xffff_ffff
-    ? Buffer.from(JSON.stringify(schema)) : undefined;
+  let config: Buffer | undefined;
+  if (batch && typeof schema !== 'function' && Number.isSafeInteger(maxBytes) && maxBytes >= 0 && maxBytes <= 0xffff_ffff) {
+    // A plugin may select recursively nested fields with a self-referencing projection.
+    try { config = Buffer.from(JSON.stringify(schema)); }
+    catch { /* ProjectedLine follows the schema directly. */ }
+  }
   const projectLine = (line: number) => {
     const fields = typeof schema === 'function' ? schema(line) : schema;
     return fields && new ProjectedLine(fields, maxBytes);

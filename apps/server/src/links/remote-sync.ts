@@ -393,10 +393,17 @@ function writeOctal(buf: Buffer, offset: number, length: number, value: number):
 }
 
 function parseOctal(buf: Buffer, offset: number, length: number): number {
-  const text = buf.subarray(offset, offset + length).toString('ascii').replace(/\0.*$/, '').trim();
+  const text = buf.subarray(offset, offset + length).toString('latin1').split('\0', 1)[0]!.trim();
   if (!text) return 0;
-  const value = Number.parseInt(text, 8);
-  return Number.isFinite(value) ? value : 0;
+  if (!/^[0-7]+$/.test(text)) throw new AppError('INVALID_INPUT', 'Invalid sync header', 400);
+  return Number.parseInt(text, 8);
+}
+
+function tarChecksum(header: Buffer): number {
+  // The eight checksum bytes count as spaces regardless of the stored value.
+  let sum = 8 * 0x20;
+  for (let i = 0; i < header.length; i++) if (i < 148 || i >= 156) sum += header[i]!;
+  return sum;
 }
 
 function buildPaxRecords(records: Record<string, string>): Buffer {
@@ -417,19 +424,22 @@ function buildPaxRecords(records: Record<string, string>): Buffer {
 }
 
 function parsePaxRecords(buf: Buffer): Record<string, string> {
-  const out: Record<string, string> = {};
+  const out: Record<string, string> = Object.create(null);
   let pos = 0;
   while (pos < buf.length) {
     const space = buf.indexOf(0x20, pos);
-    if (space < 0) break;
-    const len = Number.parseInt(buf.subarray(pos, space).toString('ascii'), 10);
-    if (!Number.isFinite(len) || len <= 0 || pos + len > buf.length) break;
-    const rec = buf.subarray(space + 1, pos + len).toString('utf8');
-    const trimmed = rec.endsWith('\n') ? rec.slice(0, -1) : rec;
-    const eq = trimmed.indexOf('=');
-    if (eq > 0) out[trimmed.slice(0, eq)] = trimmed.slice(eq + 1);
+    const prefix = space < 0 ? '' : buf.subarray(pos, space).toString('latin1');
+    const len = Number(prefix);
+    if (!/^\d+$/.test(prefix) || pos + len <= space + 1 || pos + len > buf.length || buf[pos + len - 1] !== 10) {
+      throw new AppError('INVALID_INPUT', 'Invalid PAX length', 400);
+    }
+    const rec = buf.subarray(space + 1, pos + len - 1).toString('utf8');
+    const eq = rec.indexOf('=');
+    if (eq <= 0) throw new AppError('INVALID_INPUT', 'Invalid PAX record', 400);
+    out[rec.slice(0, eq)] = rec.slice(eq + 1);
     pos += len;
   }
+  if (out.size !== undefined && !/^\d+$/.test(out.size)) throw new AppError('INVALID_INPUT', 'Invalid PAX size', 400);
   return out;
 }
 
@@ -445,16 +455,12 @@ function buildTarHeader(fields: { name: string; mode: number; size: number; mtim
   writeOctal(header, 116, 8, 0);
   writeOctal(header, 124, 12, fields.size);
   writeOctal(header, 136, 12, fields.mtimeSec);
-  // Checksum field is filled with 8 spaces while computing the sum.
-  header.fill(0x20, 148, 156);
   header.write(fields.typeflag, 156, 1, 'ascii');
   if (fields.linkname) header.write(fields.linkname.slice(0, 99), 157, 99, 'utf8');
   header.write('ustar\0', 257, 6, 'ascii');
   header.write('00', 263, 2, 'ascii');
 
-  let sum = 0;
-  for (let i = 0; i < TAR_BLOCK; i++) sum += header[i]!;
-  const chk = sum.toString(8).padStart(6, '0').slice(-6);
+  const chk = tarChecksum(header).toString(8).padStart(6, '0').slice(-6);
   header.write(chk, 148, 6, 'ascii');
   header[154] = 0;
   header[155] = 0x20;
@@ -609,10 +615,7 @@ export function packSyncArchive(
       } finally {
         rs.destroy();
       }
-      if (written < st.size) {
-        // Pad with zeros if file shrank mid-read so the archive remains structurally sound.
-        await writeChunk(tarStream, Buffer.alloc(st.size - written, 0));
-      }
+      if (written < st.size) throw new AppError('SYNC_FAILED', 'Sync source file shrank during transfer', 500);
       const pad = (TAR_BLOCK - (st.size % TAR_BLOCK)) % TAR_BLOCK;
       if (pad) await writeChunk(tarStream, Buffer.alloc(pad, 0));
       filesPacked++;
@@ -732,7 +735,10 @@ export async function applySyncArchive(
     for await (const rawChunk of source) {
       if (options?.signal?.aborted) throw new AppError('ABORTED', 'Sync apply cancelled', 499);
       const buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
-      if (doneArchive) continue;
+      if (doneArchive) {
+        if (buf.some(byte => byte !== 0)) throw new AppError('INVALID_INPUT', 'Trailing sync data', 400);
+        continue;
+      }
       pending = pending.length ? Buffer.concat([pending, buf]) : buf;
 
       while (!doneArchive) {
@@ -752,14 +758,16 @@ export async function applySyncArchive(
           } else {
             if (pending.length < TAR_BLOCK) break;
             const header = pending.subarray(0, TAR_BLOCK);
-            pending = pending.subarray(TAR_BLOCK);
-
-            // All-zero block signals end of archive.
-            let zero = true;
-            for (let i = 0; i < TAR_BLOCK; i++) {
-              if (header[i] !== 0) { zero = false; break; }
+            if (header.every(byte => byte === 0)) {
+              if (pending.length < TAR_BLOCK * 2) break;
+              if (nextPax || pending.subarray(TAR_BLOCK).some(byte => byte !== 0)) {
+                throw new AppError('INVALID_INPUT', 'Invalid sync archive ending', 400);
+              }
+              doneArchive = true;
+              break;
             }
-            if (zero) { doneArchive = true; break; }
+            if (tarChecksum(header) !== parseOctal(header, 148, 8)) throw new AppError('INVALID_INPUT', 'Invalid sync header checksum', 400);
+            pending = pending.subarray(TAR_BLOCK);
 
             typeflag = String.fromCharCode(header[156] || 0x30);
             const rawName = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
@@ -772,7 +780,7 @@ export async function applySyncArchive(
             const pad = (TAR_BLOCK - (size % TAR_BLOCK)) % TAR_BLOCK;
 
             if (typeflag === 'x') {
-              if (size === 0 || size > 64 * 1024) throw new AppError('INVALID_INPUT', 'PAX header too large', 400);
+              if (nextPax || size === 0 || size > 64 * 1024) throw new AppError('INVALID_INPUT', 'Invalid PAX header', 400);
               paxChunks = [];
               remaining = size;
               padAfter = pad;
@@ -807,7 +815,7 @@ export async function applySyncArchive(
             if (!isInsideRoot(realRoot, resolvedLink)) {
               skippedSymlinks.push(rel);
             } else {
-              const tmpLink = `${destPath}.riffet-sync-tmp-${randomUUID()}`;
+              const tmpLink = join(dirname(destPath), `.riffet-sync-tmp-${randomUUID()}`);
               await symlink(linkTarget, tmpLink);
               await rename(tmpLink, destPath).catch(async err => {
                 await unlink(tmpLink).catch(() => undefined);
@@ -824,7 +832,7 @@ export async function applySyncArchive(
             if (rawBytes > LINK_BUDGET.syncMaxTransferBytes) {
               throw new AppError('SYNC_TOO_LARGE', `Sync archive exceeds ${LINK_BUDGET.syncMaxTransferBytes} bytes`, 413);
             }
-            const tmpPath = `${destPath}.riffet-sync-tmp-${randomUUID()}`;
+            const tmpPath = join(dirname(destPath), `.riffet-sync-tmp-${randomUUID()}`);
             const out = await open(tmpPath, 'wx', 0o600);
             currentFile = { tmpPath, destPath, mode, mtimeSec, out };
             if (entrySize === 0) {

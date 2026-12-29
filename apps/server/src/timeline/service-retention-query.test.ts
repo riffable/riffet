@@ -550,6 +550,29 @@ describe('timeline service', () => {
     env.close();
   });
 
+  it('drops cached and in-flight searches even for runs with no journal generation', async () => {
+    const env = open();
+    try {
+      env.setRun(nativeRun('r1', 'completed', 'needle', {}));
+      await env.ready();
+      expect((await env.service.find(S, 'main', 'needle')).total).toBe(1);
+      const tables = new TimelineTables(env.db);
+      const head = tables.head(S, 'main')!;
+      const row = env.all()[0]!;
+      const state = tables.rowState(S, 'main', row.key)!;
+      const pending = ['needle', 'need'].map(query => env.service.find(S, 'main', query, '/work'));
+      env.service.drop(S);
+      const empty = env.service.find(S, 'main', 'needle');
+      tables.putHead(head);
+      tables.putRow(S, 'main', state, JSON.stringify({ ...row, text: 'new' }));
+      const rebuilt = env.service.find(S, 'main', 'new', '/work');
+      await Promise.all(pending.map(search => expect(search).rejects.toMatchObject({ code: 'SYNC_GENERATION_CHANGED' })));
+      expect(await empty).toMatchObject({ headSeq: 0, total: 0, hits: [] });
+      expect(await rebuilt).toMatchObject({ headSeq: head.headSeq, total: 1 });
+      expect((await env.service.find(S, 'main', 'needle', '/work')).total).toBe(0);
+    } finally { env.close(); }
+  });
+
   it('catches up a concurrent find whose requested head advanced after the shared page was read', async () => {
     const env = open();
     try {

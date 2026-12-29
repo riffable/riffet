@@ -336,6 +336,9 @@ pub(crate) fn command_hunks(
             removed += op.old_range().len();
         }
     }
+    // Reserve both sides together. A partial replacement would look like a
+    // deletion. Fall back to the file's counts and leave space for later files.
+    let mut left_bytes = *budget;
     let mut hunks = vec![];
     for group in similar::group_diff_ops(ops, 3) {
         let (Some(start), Some(last)) = (group.first(), group.last()) else {
@@ -343,23 +346,23 @@ pub(crate) fn command_hunks(
         };
         let old = start.old_range().start;
         let new = start.new_range().start;
-        let mut take = |lines: &[&str]| {
+        let mut take = |lines: &[&str]| -> Option<String> {
             let mut text = String::new();
             for line in lines {
-                if line.len() > *budget {
-                    *budget = 0;
-                    break;
-                }
-                *budget -= line.len();
+                left_bytes = left_bytes.checked_sub(line.len())?;
                 let line = line.strip_suffix('\n').unwrap_or(line);
                 text.push_str(line.strip_suffix('\r').unwrap_or(line));
                 text.push('\n');
             }
             text.pop();
-            text
+            Some(text)
         };
-        let old_text = take(&left[old..last.old_range().end]);
-        let new_text = take(&right[new..last.new_range().end]);
+        let Some(old_text) = take(&left[old..last.old_range().end]) else {
+            return (added, removed, vec![]);
+        };
+        let Some(new_text) = take(&right[new..last.new_range().end]) else {
+            return (added, removed, vec![]);
+        };
         if !old_text.is_empty() || !new_text.is_empty() {
             let mut h = json!({"oldText":old_text,"newText":new_text});
             if old > 0 {
@@ -370,9 +373,7 @@ pub(crate) fn command_hunks(
             }
             hunks.push(h);
         }
-        if *budget == 0 {
-            break;
-        }
     }
+    *budget = left_bytes;
     (added, removed, hunks)
 }

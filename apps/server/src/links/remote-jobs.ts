@@ -158,6 +158,12 @@ function nativeLogPattern(pattern: string): string | undefined {
       if (!simple || simple.includes('--')) return undefined;
       out += simple;
       i += simple.length - 1;
+    } else if (ch === '{') {
+      // Rust accepts spaces inside a quantifier. JS treats those braces as literals.
+      const repeat = /^\{\d+(?:,\d*)?\}/.exec(pattern.slice(i))?.[0];
+      if (!repeat) return undefined;
+      out += repeat;
+      i += repeat.length - 1;
     } else if (ch === '(' && pattern[i + 1] === '?') return undefined;
     else out += ch;
   }
@@ -1218,7 +1224,7 @@ export class RemoteJobManager {
     const output: Buffer[] = [];
     let outputBytes = 0;
     let matches = 0;
-    let moreMatches = false;
+    let truncated = false;
     let lineIndex = 0;
     let afterLeft = 0;
     let lastEmittedIndex = -1;
@@ -1232,6 +1238,7 @@ export class RemoteJobManager {
       const sepBytes = needSep ? SEPARATOR.length : 0;
       const avail = byteCap - outputBytes - sepBytes - 1;
       if (avail <= 0) return false;
+      if (line.length > avail) truncated = true;
       const sized = line.length > avail ? line.subarray(0, avail) : line;
       if (needSep) {
         output.push(SEPARATOR);
@@ -1261,7 +1268,7 @@ export class RemoteJobManager {
           if (!appendLine(index, line)) { stopped = true; return; }
           afterLeft = contextLines;
         } else {
-          moreMatches = true;
+          truncated = true;
           if (afterLeft > 0) {
             afterLeft--;
             if (!appendLine(index, line)) { stopped = true; return; }
@@ -1301,7 +1308,7 @@ export class RemoteJobManager {
       nextOffset: totalBytes,
       totalBytes,
       eof: true,
-      truncated: job.logTruncated || stopped || moreMatches,
+      truncated: job.logTruncated || stopped || truncated,
       matches,
     };
   }
