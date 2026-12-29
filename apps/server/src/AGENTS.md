@@ -36,7 +36,7 @@ verify:
 - 通道上下文为零时，`stats/ledger.ts#lastPromptTokens` 按结束时间截断，后台续跑可能复用回合 ID 和回执。
 - 成员导出预览和打包共用 `assistant/member-package.ts#gatherMemberPackage`。清单计入文件数和解压大小，记忆经 `MemberMemoryService.exportFiles` 排除已忘掉的主题。
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
-- `riffet-mcp/devices.ts#boundAction` 绑定主屏、启动、预授权和实时画布，断线不重发。
+- `riffet-mcp/devices.ts#boundAction` 绑定主屏、启动、预授权和实时画布，断线不重发；`device_plugin_call` 拒绝虚拟屏 `target: main`。
 - `wait_change.identity` 限 `tap(ref)` 后复查，须带 `observe: true`，勿去身份重发。
 - 各来源独立读登录状态，未激活只给静态信息。
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。

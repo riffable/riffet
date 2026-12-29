@@ -7,7 +7,9 @@ import type { DeviceTool } from './tool-catalog.js';
  * Generic mobile-plugin bridge (`plugin.call`): one stable tool for every plugin a phone hosts. The
  * server knows no plugin-specific ops; `pluginId`/`op`/`args` are forwarded as the call's args and
  * the device's plugin gate (and its declared permissions in `DeviceInfo.mobilePlugins`) decides what
- * may run. File and image results go through the same attachment handling as every other device tool.
+ * may run. Main-screen targeting is the exception: Agent actions there belong to the screened device
+ * tools, while internal device-channel callers can still use it. File and image results go through
+ * the same attachment handling as every other device tool.
  */
 
 const PLUGIN_CALL_CAPABILITY: readonly DeviceCapability[] = ['plugin.call'];
@@ -43,6 +45,9 @@ export const PLUGIN_CALL_TOOLS: readonly DeviceTool[] = [
       if (input.args !== undefined && input.args !== null) {
         if (typeof input.args !== 'object' || Array.isArray(input.args)) throw invalid('args must be an object');
         args = input.args as Record<string, unknown>;
+        if (pluginId === 'riffet.mobile.virtual-screen' && args.target === 'main') {
+          throw new AppError('DEVICE_NOT_ALLOWED', 'Main-screen actions must use device_observe, device_act, or device_launch_app. Use device_virtual_* for the virtual screen.', 403);
+        }
         if (Buffer.byteLength(JSON.stringify(args), 'utf8') > MAX_ARGS_BYTES) throw invalid(`args must serialize to at most ${MAX_ARGS_BYTES} bytes`);
       }
       return { pluginId, op, args };

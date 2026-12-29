@@ -143,6 +143,44 @@ describe('device_plugin_call calls', () => {
     } finally { await booted.close(); }
   });
 
+  it('rejects virtual-screen main targets before dispatch without limiting other ops or plugins', async () => {
+    const booted = await boot();
+    try {
+      const pluginId = 'riffet.mobile.virtual-screen';
+      const phone = await booted.device({ ...ANDROID, mobilePlugins: [...PLUGINS, {
+        ...PLUGINS[0]!, id: pluginId, ops: ['tap', 'status', 'stream', 'stop'],
+      }] }, () => ({ ok: true }));
+      const { rpc } = booted.mcp(phone.id);
+      const invoke = (id: string, op: string, args?: Record<string, unknown>) => rpc('tools/call', {
+        name: 'device_plugin_call',
+        arguments: { pluginId: id, op, ...(args === undefined ? {} : { args }) },
+      });
+
+      const denied = await invoke(pluginId, 'tap', { target: 'main', x: 10, y: 20 });
+      expect(denied.isError).toBe(true);
+      expect(denied.content[0].text).toMatch(/^DEVICE_NOT_ALLOWED/);
+      for (const tool of ['device_observe', 'device_act', 'device_launch_app', 'device_virtual_*']) {
+        expect(denied.content[0].text).toContain(tool);
+      }
+      expect(phone.calls).toHaveLength(0);
+
+      const allowed = [
+        { pluginId, op: 'status' },
+        { pluginId, op: 'stream' },
+        { pluginId, op: 'stop' },
+        { pluginId, op: 'tap', args: { target: 'virtual', x: 10, y: 20 } },
+        { pluginId: 'riffet.mobile.reflex', op: 'snapshot', args: { target: 'main' } },
+      ];
+      for (const call of allowed) {
+        const result = await invoke(call.pluginId, call.op, call.args);
+        expect(result.isError).toBeUndefined();
+      }
+      expect(phone.calls.map(call => call.args)).toEqual(allowed.map(call => ({
+        pluginId: call.pluginId, op: call.op, args: call.args ?? {},
+      })));
+    } finally { await booted.close(); }
+  });
+
   it('defaults args to an empty object and validates pluginId/op/args', async () => {
     const booted = await boot();
     try {

@@ -99,6 +99,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - On phones, plugins open their main view first, with settings under the puzzle icon at the top right. Android shows selected team members and iPhone keeps edits when saving fails. Web opens the selected bot, Mac offers download cancellation, and device rule totals distinguish missing readings from zero.
 - On Android, hold-to-talk centers the waveform, keeps the timer on the right and shows the latest words during long recordings. If the recognizer restarts, you can keep the text or retry without restarting the app.
 - Plugin index and package downloads now try the next resolved IP when one address fails during connection or TLS, avoiding timeouts on dual-stack networks with a broken IPv6 path.
+- Fixed agents bypassing main-screen confirmations through the virtual-screen plugin.
 
 ## 0.17.0 - 2026-12-24
 
