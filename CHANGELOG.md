@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- iPhone has a taller glass tab bar that shares a surface with the new session and team composers. The selection slides even on the first switch after launch and follows your finger when you drag across the bar. On iPhone Duo, tabs appear as separate glass buttons along the side. The session list stays beside the conversation when you unfold the phone in landscape.
 - With the updated Local speech recognition plugin, a model on this server or an authorized linked computer can refine dictation. If it fails, the local transcript is kept.
 - Link servers in a browser or from a saved Mac connection. Each server can allow a trusted peer to open its web app without signing in again.
 - An iPhone paired with one server can receive alerts from linked servers, open the original session and respond there. Multiple connections to the same phone share one alert.
@@ -27,6 +28,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### iPhone
 
+- Opening a conversation no longer leaves tab icons briefly visible over the reply controls.
 - Review workflow deliveries, compare revisions, see command results and preview merges. From task details, preview and undo submitted file changes.
 - Long replies, tables and grouped tools load in smaller sections. Image previews load first, and reopening a picture reuses cached content when available.
 

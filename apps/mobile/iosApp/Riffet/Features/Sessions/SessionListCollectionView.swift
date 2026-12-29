@@ -76,6 +76,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
     let openSessionID: String?
     let sidebar: Bool
     let phone: Bool
+    let dockInset: CGFloat
     let scrollToTop: Int
     let actions: SessionRowActions
     let palette: Palette
@@ -187,7 +188,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
             let cv = UICollectionView(frame: .zero, collectionViewLayout: layout)
             cv.backgroundColor = .clear
             cv.alwaysBounceVertical = true
-            if config.phone { cv.contentInset.bottom = RiffetHomeTabs.standaloneHeight }
+            cv.contentInset.bottom = config.dockInset
             cv.keyboardDismissMode = .interactive
             cv.delegate = self
             cv.accessibilityIdentifier = "sessionListCollection"
@@ -220,7 +221,8 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
                     underProject: underProject,
                     showsProject: self.config.showsProjectScope && !underProject,
                     isOpen: self.config.openSessionID == session.id,
-                    sidebar: self.config.sidebar,
+                    // Duo keeps the phone search and filters but uses compact rows beside a session.
+                    sidebar: self.config.sidebar || self.hostEnvironment.padLayout.sessionColumns != nil,
                     phone: self.config.phone,
                     workbench: self.config.workbench,
                     presentation: self.config.presentation,
@@ -292,6 +294,7 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
             hostEnvironment = environment
             guard isViewLoaded else { return }
 
+            if collectionView.contentInset.bottom != next.dockInset { collectionView.contentInset.bottom = next.dockInset }
             if next.scrollToTop != prevScrollToTop {
                 lastScrollToTop = next.scrollToTop
                 collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: !UIAccessibility.isReduceMotionEnabled)
@@ -374,6 +377,10 @@ struct SessionListCollectionView: UIViewControllerRepresentable {
 
         func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
             collectionView.deselectItem(at: indexPath, animated: false)
+        }
+
+        // Navigation belongs to activation, including a pointer click or keyboard activation in a split view.
+        func collectionView(_ collectionView: UICollectionView, performPrimaryActionForItemAt indexPath: IndexPath) {
             guard let id = dataSource.itemIdentifier(for: indexPath),
                   let item = config.cache.itemsByID[id] else { return }
             switch item {

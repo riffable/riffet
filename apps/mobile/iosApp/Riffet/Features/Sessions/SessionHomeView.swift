@@ -90,6 +90,7 @@ struct SessionHomeView: View {
         _collapsedProjects = State(initialValue: Set(AppStateDefaults.object(forKey: key + "collapsedProjects") as? [String] ?? []))
         _tag = State(initialValue: AppStateDefaults.string(forKey: key + "tag"))
     }
+    private var bottomDock: Bool { !sidebar && padLayout.usesBottomTabs }
     private var phoneList: Bool { !sidebar && !padLayout.isPad }
     private var peerServers: [ServerInfo] {
         list.servers.filter { !$0.isSelf && $0.outbound && $0.compatible }
@@ -393,6 +394,7 @@ struct SessionHomeView: View {
             openSessionID: openSessionID,
             sidebar: sidebar,
             phone: phoneList,
+            dockInset: bottomDock ? RiffetHomeTabs.standaloneHeight : 0,
             scrollToTop: scrollToTop,
             actions: rowActions,
             palette: palette,
@@ -550,8 +552,8 @@ struct SessionHomeView: View {
         }
         return sessionList
             // Extend the viewport behind the bars. The collection reserves room for the dock at the end.
-            .ignoresSafeArea(.container, edges: phoneList ? .vertical : .top)
-            .background(palette.bg)
+            .ignoresSafeArea(.container, edges: bottomDock ? .vertical : .top)
+            .background(padLayout.sessionColumns == nil ? palette.bg : palette.bgSidebar)
             .scrollDismissesKeyboard(.interactively)
             // Centred in the bar, as on 团队 and pushed pages: a left-aligned large title stood apart from every other page (ios.md §2.1).
             .navigationTitle(RootTab.tasks.title)

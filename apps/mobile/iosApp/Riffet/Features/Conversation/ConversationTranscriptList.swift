@@ -650,10 +650,10 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         /// would otherwise re-run the page and rebuild every row (docs/guide/ios-performance.md §2.3).
         private weak var trackedBottomInset: ConversationComposerHeight?
         private func trackBottomInset() {
-            guard let box = configuration.bottomInset else { return }
-            guard trackedBottomInset !== box else { return }
-            trackedBottomInset = box
-            observeBottomInset(box)
+            guard trackedBottomInset !== configuration.bottomInset else { return }
+            trackedBottomInset = configuration.bottomInset
+            if let box = trackedBottomInset { observeBottomInset(box) }
+            else { applyBottomInset(0) }
         }
         private func observeBottomInset(_ box: ConversationComposerHeight) {
             guard active, trackedBottomInset === box else { return }

@@ -461,12 +461,14 @@ struct JumpToLatestButton: View {
 // The root TabView owns the selection and the four navigation stacks. The two phone roots
 // with an editor render its destinations below the editor, inside the same surface.
 struct RiffetHomeTabs {
+    let page: RootTab
     let selection: Binding<RootTab>
+    let slide: RiffetTabSlide
     let teamBadge: Int
     let sessionBadge: Int
 
-    // One gap is split above and below the buttons, the other sits below the dock.
-    static let standaloneHeight = RiffetMetrics.hitTarget + 2 * RiffetMetrics.floatingGap
+    // The collection view extends under the glass, so its inset includes the gap below the dock.
+    static let standaloneHeight = RiffetMetrics.homeTabHeight + RiffetMetrics.floatingGap
 
     var standalone: some View {
         RiffetHomeDock(tabs: self) { EmptyView() }
@@ -475,7 +477,7 @@ struct RiffetHomeTabs {
 }
 
 extension Shape {
-    func riffetDockSurface(_ palette: Palette) -> some View {
+    @MainActor func riffetDockSurface(_ palette: Palette) -> some View {
         fill(palette.bgElevated).riffetFloatingShadow(compact: true)
     }
 }
@@ -486,41 +488,172 @@ extension View {
     }
 }
 
-private struct RiffetTabRow: View {
+// One handoff per tap. A cold TabView can mount the destination after the
+// selection transaction has finished, so the destination starts its own spring.
+final class RiffetTabSlide {
+    var pending: (destination: RootTab, steps: Int)?
+}
+
+private struct HomeTabIndicator: UIViewRepresentable {
     let tabs: RiffetHomeTabs
+    let step: CGFloat
+    let color: UIColor
+
+    func makeUIView(context: Context) -> Indicator { Indicator() }
+
+    func updateUIView(_ view: Indicator, context: Context) {
+        view.backgroundColor = color
+        view.page = tabs.page
+        view.slide = tabs.slide
+        view.step = step
+        view.playIfReady()
+    }
+
+    final class Indicator: UIView {
+        var page: RootTab?
+        var slide: RiffetTabSlide?
+        var step: CGFloat = 0
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layer.cornerRadius = bounds.height / 2
+            playIfReady()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { layer.removeAnimation(forKey: "tabSlide") }
+            else { playIfReady() }
+        }
+
+        func playIfReady() {
+            guard window != nil, !bounds.isEmpty, let pending = slide?.pending,
+                  pending.destination == page else { return }
+            slide?.pending = nil
+            // An explicit additive offset also works during the first (non-animated)
+            // layout pass. SwiftUI still owns the final position and drag tracking.
+            let spring = RiffetMotion.spatialSpring
+            let move = CASpringAnimation(keyPath: "position.x")
+            move.isAdditive = true
+            move.fromValue = CGFloat(pending.steps) * step
+            move.toValue = 0
+            move.mass = spring.mass
+            move.stiffness = spring.stiffness
+            move.damping = spring.damping
+            move.duration = move.settlingDuration
+            layer.add(move, forKey: "tabSlide")
+        }
+    }
+}
+
+struct RiffetTabButtons: View {
+    let tabs: RiffetHomeTabs
+    var vertical = false
     @Environment(\.palette) private var palette
+    @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var touch: CGPoint?
 
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(RootTab.allCases, id: \.self) { tab in
-                let selected = tabs.selection.wrappedValue == tab
-                let count = tab == .assistant ? tabs.teamBadge : tab == .tasks ? tabs.sessionBadge : 0
-                Button { tabs.selection.wrappedValue = tab } label: {
-                    tab.tabIcon
-                        .riffetFont(.barTitle, weight: .regular)
-                        .imageScale(.large)
-                        .overlay(alignment: .topTrailing) {
-                            if count > 0 {
-                                Text(count, format: .number).riffetFont(.meta, weight: .medium)
-                                    .foregroundStyle(palette.bg).padding(.horizontal, RiffetMetrics.floatingGap / 2)
-                                    .background(palette.danger, in: Capsule()).fixedSize()
-                                    .alignmentGuide(.trailing) { max(0, $0.width - RiffetSidePanes.barMark) }
-                                    .alignmentGuide(.top) { $0.height / 2 }
-                                    .offset(x: RiffetMetrics.groupGap, y: -RiffetMetrics.terminalInset)
-                                    .accessibilityHidden(true)
-                            }
+        if vertical {
+            VStack(spacing: RiffetMetrics.floatingGap) { buttons() }
+                .imageScale(.medium)
+        } else {
+            GeometryReader { proxy in
+                row(size: proxy.size)
+            }
+            .padding(RiffetMetrics.homeTabInset)
+            .frame(maxWidth: RiffetMetrics.homeTabMaxWidth)
+        }
+    }
+
+    private func select(_ tab: RootTab, dragged: Bool = false) {
+        let items = RootTab.allCases
+        if !vertical, !reduceMotion, !dragged, tab != tabs.page,
+           let from = items.firstIndex(of: tabs.page), let to = items.firstIndex(of: tab) {
+            tabs.slide.pending = (tab, from - to)
+        } else {
+            tabs.slide.pending = nil
+        }
+        tabs.selection.wrappedValue = tab
+    }
+
+    private func row(size: CGSize) -> some View {
+        let items = RootTab.allCases
+        let width = max(1, size.width / CGFloat(items.count))
+        let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -RiffetMetrics.homeTabInset, dy: -RiffetMetrics.homeTabInset)
+        func index(_ point: CGPoint) -> Int {
+            let x = direction == .rightToLeft ? size.width - point.x : point.x
+            return min(items.count - 1, max(0, Int(x / width)))
+        }
+        let selected = items.firstIndex(of: tabs.page) ?? 0
+        let centre = (CGFloat(selected) + 0.5) * width
+        let resting = direction == .rightToLeft ? size.width - centre : centre
+        let finger = touch.flatMap { bounds.contains($0) ? $0 : nil }
+        let target = finger.map(index)
+        let x = finger.map { min(size.width - width / 2, max(width / 2, $0.x)) } ?? resting
+        return HStack(spacing: 0) { buttons(highlight: target.map { items[$0] }) }
+            .background {
+                HomeTabIndicator(tabs: tabs, step: direction == .rightToLeft ? -width : width,
+                                 color: palette.uiColor(\.accentSoft))
+                    .overlay {
+                        if finger != nil {
+                            Color.clear.riffetGlass(in: Capsule(), interactive: true)
                         }
-                        .frame(maxWidth: .infinity, minHeight: RiffetMetrics.hitTarget)
-                        .foregroundStyle(selected ? palette.accent : palette.fg)
-                        .background(selected ? palette.accentSoft : .clear, in: Capsule())
+                    }
+                    .frame(width: min(width, RiffetMetrics.homeTabSelectionWidth))
+                    .scaleEffect(finger != nil && !reduceMotion ? 1 + RiffetMetrics.homeTabInset / RiffetMetrics.homeTabHitHeight : 1)
+                    .riffetAnimation(RiffetMotion.effects, value: finger != nil)
+                    .position(x: x, y: size.height / 2)
+                    // Spring on contact and release, without interpolating every finger move.
+                    .riffetAnimation(RiffetMotion.spatial, value: finger != nil)
+            }
+            .contentShape(Rectangle())
+            // Ordinary taps and accessibility activation stay with Button. A recognized
+            // scrub owns the release, even when the finger returns to its starting tab.
+            .highPriorityGesture(DragGesture(minimumDistance: RiffetMetrics.homeTabInset)
+                .updating($touch) { value, point, _ in point = value.location }
+                .onEnded { value in
+                    guard bounds.contains(value.location) else { return }
+                    let destination = index(value.location)
+                    if destination != selected { select(items[destination], dragged: true) }
+                })
+    }
+
+    private func buttons(highlight: RootTab? = nil) -> some View {
+        ForEach(RootTab.allCases, id: \.self) { tab in
+            let selected = (highlight ?? tabs.selection.wrappedValue) == tab
+            let count = tab == .assistant ? tabs.teamBadge : tab == .tasks ? tabs.sessionBadge : 0
+            Button { select(tab) } label: {
+                let icon = tab.tabIcon
+                    .font(.system(size: RiffetMetrics.homeTabSymbolSize))
+                    .foregroundStyle(selected ? palette.accent : palette.fg)
+                    .overlay(alignment: .topTrailing) {
+                        if count > 0 {
+                            Text(count, format: .number).riffetFont(.meta, weight: .medium)
+                                .foregroundStyle(palette.bg).padding(.horizontal, RiffetMetrics.floatingGap / 2)
+                                .background(palette.danger, in: Capsule()).fixedSize()
+                                .alignmentGuide(.trailing) { max(0, $0.width - RiffetSidePanes.barMark) }
+                                .alignmentGuide(.top) { $0.height / 2 }
+                                .offset(x: RiffetMetrics.groupGap, y: -RiffetMetrics.terminalInset)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                if vertical {
+                    icon.frame(width: RiffetMetrics.sideTabDiameter, height: RiffetMetrics.sideTabDiameter)
+                        .contentShape(Circle())
+                        .riffetGlass(in: Circle(), interactive: true, tint: selected ? palette.accentSoft : nil)
+                } else {
+                    icon.frame(maxWidth: .infinity)
+                        .frame(height: RiffetMetrics.homeTabHitHeight)
+                        .riffetAnimation(RiffetMotion.effects, value: selected)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(RiffetDimPressStyle())
-                .accessibilityValue(count > 0 ? String(count) : "")
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
+            .buttonStyle(RiffetDimPressStyle())
+            .accessibilityValue(count > 0 ? String(count) : "")
+            .accessibilityAddTraits(tabs.selection.wrappedValue == tab ? .isSelected : [])
         }
-        .padding(RiffetMetrics.floatingGap / 2)
     }
 }
 
@@ -531,7 +664,7 @@ struct RiffetTabRoot: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(TabBarVisibility(hidden: tabs != nil))
+            .modifier(RiffetSideNavigation(root: true))
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if showsNavigation { tabs?.standalone }
             }
@@ -539,27 +672,26 @@ struct RiffetTabRoot: ViewModifier {
 }
 
 extension EnvironmentValues {
-    @Entry var phoneHomeTabs: RiffetHomeTabs? = nil
+    @Entry var homeTabs: RiffetHomeTabs? = nil
+    var phoneHomeTabs: RiffetHomeTabs? { padLayout.usesBottomTabs ? homeTabs : nil }
 }
 
 /// Same surface through keyboard changes. Only the navigation row folds.
 struct RiffetHomeDock<Content: View>: View {
-    let tabs: RiffetHomeTabs
+    let tabs: RiffetHomeTabs?
     var writing = false
     @ViewBuilder let content: () -> Content
-    @Environment(\.palette) private var palette
-
     var body: some View {
+        let radius = writing || tabs == nil ? RiffetMetrics.composerRadius : RiffetMetrics.homeTabHeight / 2
         VStack(spacing: 0) {
             content()
-            if !writing {
-                RiffetTabRow(tabs: tabs).transition(.opacity.combined(with: .move(edge: .bottom)))
+            if let tabs, !writing {
+                RiffetTabButtons(tabs: tabs)
+                    .frame(height: RiffetMetrics.homeTabHeight)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .background {
-            RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous)
-                .riffetDockSurface(palette)
-        }
+        .riffetGlass(in: RoundedRectangle(cornerRadius: radius, style: .continuous))
         .riffetAnimation(RiffetMotion.release, value: writing)
     }
 }

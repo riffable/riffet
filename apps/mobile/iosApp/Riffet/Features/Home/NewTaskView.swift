@@ -88,8 +88,8 @@ struct NewTaskView: View {
         if let member { return workbench.drafts.draft("member." + member.id) }
         return assistant == nil ? workbench.drafts.newTask : workbench.drafts.draft("assistant")
     }
-    private var mergedTabs: RiffetHomeTabs? {
-        sceneLayout || (member != nil && pageContent != nil) ? phoneTabs : nil
+    private var usesHomeDock: Bool {
+        !padLayout.isTablet && (sceneLayout || (member != nil && pageContent != nil))
     }
     // The draft already persists its target. An empty value is an explicit projectless choice;
     // nil is the initial state before the user has chosen a target. Only real project IDs reach APIs.
@@ -329,9 +329,9 @@ struct NewTaskView: View {
                 }
             } else if assistant == nil, let project, !padLayout.isTablet {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    NavigationLink { ProjectFilesView(workbench: workbench, project: project).modifier(PushedPageTabBar()) } label: { Image(systemName: "doc") }
+                    NavigationLink { ProjectFilesView(workbench: workbench, project: project).modifier(RiffetSideNavigation()) } label: { Image(systemName: "doc") }
                         .accessibilityLabel(String(localized: "文件", bundle: .riffet))
-                    NavigationLink { ProjectChangesView(workbench: workbench, project: project).modifier(PushedPageTabBar()) } label: { Image(systemName: "arrow.triangle.branch") }
+                    NavigationLink { ProjectChangesView(workbench: workbench, project: project).modifier(RiffetSideNavigation()) } label: { Image(systemName: "arrow.triangle.branch") }
                         .accessibilityLabel(String(localized: "变更", bundle: .riffet))
                 }
             }
@@ -392,7 +392,7 @@ struct NewTaskView: View {
         }
         .onDisappear { shell.cancel() }
         .navigationDestination(isPresented: $shell.isPresented) {
-            if let project { TerminalPage(workbench: workbench, projectID: project.id, terminalID: shell.terminalID).modifier(PushedPageTabBar()) }
+            if let project { TerminalPage(workbench: workbench, projectID: project.id, terminalID: shell.terminalID).modifier(RiffetSideNavigation()) }
         }
         .sheet(isPresented: $files) { DocumentAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); files = false } }
         .sheet(isPresented: $photos) { PhotoAttachmentPicker(allowLargeFiles: agent != AgentID.chat) { [picked] in picked($0); photos = false } }
@@ -480,8 +480,8 @@ struct NewTaskView: View {
     /// The setup card stands in the composer's place while there is no Agent or no project (patterns.md §1.5).
     var setupShown: Bool { assistant == nil && !projectless && ConnectedSetupCard.needed(workbench, skipped: setupSkipped) }
     @ViewBuilder private var cardSlot: some View {
-        if let mergedTabs {
-            RiffetHomeDock(tabs: mergedTabs, writing: writing || voice.handsFree) { cardContent }
+        if usesHomeDock {
+            RiffetHomeDock(tabs: phoneTabs, writing: writing || voice.handsFree) { cardContent }
         } else {
             cardContent
         }
@@ -567,8 +567,8 @@ struct NewTaskView: View {
         }
         // On the new-session page the composer is the raised card over the page, with the floating shadow in light
         // (Android's hero composer under the Riffet style); a member's and the assistant's page keep the card fill.
-        .background(mergedTabs != nil ? Color.clear : (sceneLayout ? palette.bgElevated : palette.bgSubtle), in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
-        .riffetFloatingShadow(visible: mergedTabs == nil && sceneLayout && scheme == .light)
+        .background(usesHomeDock ? Color.clear : (sceneLayout ? palette.bgElevated : palette.bgSubtle), in: RoundedRectangle(cornerRadius: RiffetMetrics.composerRadius, style: .continuous))
+        .riffetFloatingShadow(visible: !usesHomeDock && sceneLayout && scheme == .light)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { voice.hold.composerFrame = $0 }
     }
 

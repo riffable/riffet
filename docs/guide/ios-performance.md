@@ -113,7 +113,7 @@
 
 ### 2.10 推入的页面声明自己的标签栏
 
-`TabView` 里推入的页面要声明标签栏是否显示，用 `PushedPageTabBar`（`TabBarVisibility.swift`）：窄屏隐藏，宽屏保留。不声明时标签栏会盖住页面底部的控件。
+`TabView` 里推入的页面要声明标签栏是否显示，用 `RiffetSideNavigation`（`TabBarVisibility.swift`）：宽屏且系统使用竖栏时保留，其他情况隐藏。
 
 - 终端页的按键行被标签栏盖住；文件、改动页同样（`NewTaskView.swift`）。
 

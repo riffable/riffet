@@ -48,7 +48,7 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 - 设计层里用得多的修饰符返回具体类型（`ModifiedContent<Self, …>`），不返回 `some View`。
 - `RiffetList`、`RiffetForm` 把内容放在类型边界后面。页面里其他的大块内容（输入框卡片、十几项的菜单、一整块工具区）用 `riffetTypeBoundary()` 断开。列表的行不用，那里会影响比较和刷新。
 - 视图和环境里只存小的值。几 KB 的数据（主题取值、大的配置）放进引用类型，`Palette` 只有一个指针宽。
-- UIKit 的出现回调（`viewWillAppear` 等）和 SwiftUI 的更新里，不调会当场布局的 UIKit 方法。随转场的改动用 `animate(alongsideTransition:)`，其余推到下一轮 run loop（见 `TabBarVisibility`）。
+- UIKit 的出现回调（`viewWillAppear` 等）和 SwiftUI 的更新里，不调会当场布局的 UIKit 方法。随转场的改动用 `animate(alongsideTransition:)`，其余推到下一轮 run loop。根页和详情页用 SwiftUI 的 `toolbarVisibility` 声明系统 Tab 的可见性。
 - 主线程的栈在链接时设为 8 MB（`project.yml` 的 `-stack_size`），和 macOS、模拟器一致。这只是余量：上面几条修完后，用 1 MB 的栈在真机上逐页打开过一遍，没有崩溃。
 
 改了页面结构或设计层后，用 Debug 构建跑 `python3 apps/mobile/iosApp/scripts/stack-report.py <Riffet.app/Riffet>`，脚本列出最大的栈帧和最深的类型，超出限度（视图函数 64 KB，类型 26 层）时退出码为 1。2026-11-16 的结果：视图函数的栈帧最大 20 KB，类型最深 22 层。
@@ -107,10 +107,10 @@ SwiftUI 在主线程上解析页面的视图类型、计算 body。iOS 的主线
 
 | 层 | 写法 |
 |---|---|
-| Tab 栏、工具栏按钮 | 工具栏按钮使用系统控件。iPhone 四个根页统一使用 `RiffetHomeDock` 的实底和圆角，底板阴影的半径、偏移和不透明度取悬浮阴影的一半，左右留 `pageInset`，底部留 `floatingGap`。有输入框时把它放在同一块底色上方。底栏四周不铺底色，列表与成员对话从底栏背后滚过，末行可完整滚到底栏上方 |
+| Tab 栏、工具栏按钮 | 工具栏按钮使用系统控件。iPhone 的 `RiffetHomeDock` 用一块系统玻璃，导航高 64 pt，图标 23 pt，热区高 52 pt，上下各留 6 pt。导航行居中，最宽 372 pt，选中胶囊最宽 82 pt。四个根页共用选中位置。图标和玻璃随页面一起进出，转场时始终在详情页下方。轻点时胶囊滑向目标，按住拖动时跟手，松手才切页。轻点和拖动切换都不振动。移出底栏松手取消。减弱动效时取消弹性位移。左右留 `pageInset`，底部留 `floatingGap`。列表可在玻璃背后滚动，末行能滚到底栏上方。系统提供竖栏时，四个入口在系统工具栏内各用一颗直径 48 pt 的玻璃圆钮，相隔 8 pt。选中项的图标与玻璃用主题色，角标和底栏共用 |
 | 会话、会话列表、团队、设置的顶栏 | 系统导航栏，不设 `toolbarBackground`。iOS 26 由 Liquid Glass 和系统的滚动边缘效果（默认的柔和样式）处理正文滚过顶栏的部分；iOS 18 用系统默认外观。系统栏放不下的自绘顶栏（平板会话页的顶栏、平板设置的分类栏）用 `riffetTopBar`：iOS 26 交给 `safeAreaBar`，由系统给出同样的滚动边缘效果；iOS 18 在内容滚到下面时铺系统的 `.bar` 材质 |
-| 会话页输入框、回到最新、查找条 | 浮动按钮使用 `riffetGlass(in:)`。iPhone 阅读栏的按钮组和展开的输入框沿用底栏的实底与轻阴影，只覆盖控件本身，正文从四周滚过。团队输入区与标签共用一层底色。iPad 编辑器保留系统玻璃 |
-| 新会话页的输入框 | iPhone 的输入框和底栏共用 `RiffetHomeDock` 的实底。编辑时收起导航行。iPad 使用原有居中卡片 |
+| 会话页输入框、回到最新、查找条 | 浮动按钮使用 `riffetGlass(in:)`。iPhone 阅读栏的按钮组和展开的输入框使用实底与轻阴影，只覆盖控件本身，正文从四周滚过。团队输入区与标签共用一块玻璃。iPad 编辑器保留系统玻璃 |
+| 新会话页的输入框 | iPhone 的输入框和底栏共用 `RiffetHomeDock` 的系统玻璃。编辑时收起导航行。竖栏模式下输入框独立显示。iPad 使用原有居中卡片 |
 | 面板与 sheet：会话详情、成员详情、选择面板 | 系统 sheet 的材质（iOS 26 的 Liquid Glass，iOS 18 的系统默认），不印主题纸面、不铺页面色；卡片在玻璃上用 `paneCard`（浅色是卡片灰，深色是文字色 8%）。设置首页的封面是页面，不在此列（[决定](../DECISIONS.md) 2026-12-09「iOS 面板不印主题纸面」） |
 | 短暂反馈（`RiffetToastCenter`） | `toast` 实底胶囊，与 Web 相同：玻璃上的一句话在花哨的背景上读不清 |
 | 内容：消息、代码块、卡片、列表行 | 实底，不加玻璃 |

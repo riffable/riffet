@@ -43,7 +43,7 @@ struct TeamRootView: View {
                             titleVisibility: .visible, presenting: deleting) { member in
             Button(String(localized: "删除", bundle: .riffet), role: .destructive) { Task { _ = await workbench.delete(member) } }
         } message: { _ in Text(String(localized: "保留历史会话记录，不再出现在团队列表中。", bundle: .riffet)) }
-        .background(TabBarVisibility(hidden: false))
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 }
 

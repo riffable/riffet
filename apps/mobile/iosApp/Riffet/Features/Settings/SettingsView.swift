@@ -60,8 +60,7 @@ struct SettingsView: View {
     @Environment(ThemeStore.self) var themeStore
     @Environment(\.palette) var palette
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.horizontalSizeClass) private var widthClass
-    @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.hasVerticalBar) var verticalBar
     @State var query = ""
     /// Read here so the row shows the tab just chosen on its page.
     @AppStorage(RootTab.launchKey) private var launchRaw = RootTab.newTask.rawValue
@@ -83,9 +82,6 @@ struct SettingsView: View {
         }
     }
 
-    /// A phone's settings page covers the tab bar; a wide window keeps its tabs in reach, as 任务 does.
-    var pushHidesTabs: Bool { !(widthClass == .regular && heightClass == .regular) }
-
     /// The current server's reported name, with the paired record available before its list arrives.
     var coverServer: String {
         let paired = model.pairedServers.first(where: model.isCurrent)
@@ -95,8 +91,7 @@ struct SettingsView: View {
     @ViewBuilder func row(_ entry: SettingsEntry) -> some View {
         switch entry.kind {
         case .link(let destination):
-            // A settings page is pushed over the tab bar: it leaves with the push and returns with the pop.
-            NavigationLink { destination().background(TabBarVisibility(hidden: pushHidesTabs)) } label: {
+            NavigationLink { destination().modifier(RiffetSideNavigation()) } label: {
                 SettingsRowLabel(title: entry.title, symbol: entry.icon, value: entry.value)
             }.accessibilityIdentifier(entry.identifier)
         case .choice(let picker):

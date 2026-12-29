@@ -207,6 +207,13 @@ enum RiffetMetrics {
     /// Between something floating (a toast) and the edge or control it clears.
     static let floatingGap: CGFloat = 8
     static let hitTarget: CGFloat = 44
+    static let homeTabHitHeight: CGFloat = 52
+    static let homeTabInset: CGFloat = 6
+    static let homeTabHeight = homeTabHitHeight + 2 * homeTabInset
+    static let homeTabMaxWidth: CGFloat = 372
+    static let homeTabSelectionWidth: CGFloat = 82
+    static let homeTabSymbolSize: CGFloat = 23
+    static let sideTabDiameter: CGFloat = 48
     /// The terminal grid's distance from the screen's sides (Android's terminal uses the same).
     static let terminalInset: CGFloat = 6
     /// How far a viewed pane wider than the screen is scaled down: 8pt text from 12.5pt, as on Android.
@@ -227,7 +234,8 @@ enum RiffetMetrics {
 /// period of the Compose stiffness, its damping the same ratio.
 enum RiffetMotion {
     // BEGIN GENERATED motion (scripts/gen-design-tokens.ts)
-    static let spatial = Animation.spring(response: 0.27, dampingFraction: 0.86)
+    static let spatialSpring = Spring(response: 0.27, dampingRatio: 0.86)
+    static let spatial = Animation.spring(spatialSpring)
     static let effects = Animation.spring(response: 0.16, dampingFraction: 1)
     static let release = Animation.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.28)
     static let chevron = Animation.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.18)

@@ -151,7 +151,7 @@ struct ConversationComposer: View {
 
     private var surface: some View {
         Group {
-            if teamRoot, let homeTabs {
+            if teamRoot {
                 RiffetHomeDock(tabs: homeTabs, writing: focused || handsFree) { editor }
                     .riffetHomeDockInsets()
             } else {

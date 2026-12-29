@@ -205,7 +205,7 @@ struct ConversationView: View {
                     rows: builtRows, rowsToken: rowCache.token, request: scrollRequest,
                     followsTail: followsTail, accessibilityValue: scrollAccessibilityValue,
                     currentApprovalID: activeInteractionRowID,
-                    bottomInset: composerHeight,
+                    bottomInset: padLayout.tabletop == nil ? composerHeight : nil,
                     topInset: topInset,
                     topKey: rows.first?.key,
                     onPosition: { near, at, approval, topKey in
@@ -242,7 +242,7 @@ struct ConversationView: View {
                     codeTheme: themeStore.codeTheme
                 )
                 // Transcript rows scroll under the bar and the composer.
-                .ignoresSafeArea(.container, edges: [.top, .bottom])
+                .ignoresSafeArea(.container, edges: padLayout.tabletop == nil ? .vertical : .top)
                 .environment(\.conversationReadAction, { followsTail = false; userScrolled = true })
                 .environment(\.conversationDisclosureState, disclosureState)
                 .environment(\.conversationSelectText, { selection = ConversationSelection(text: $0) })
@@ -257,7 +257,7 @@ struct ConversationView: View {
                 .environment(\.conversationFailureRecovery, { target in failureRecovery(target, for: session) })
                 .environment(\.conversationFeedbackActive, feedbackVisible)
                 .environment(\.conversationFindProbe, probe)
-                .environment(\.openInlineSubagent, PadLayout.canDockInspector(padLayout.width) ? { route in
+                .environment(\.openInlineSubagent, padLayout.isTablet && PadLayout.canDockInspector(padLayout.width) ? { route in
                     inlineSubagent = route
                     padScene?.inspectorOpen = true
                 } : nil)
@@ -327,6 +327,7 @@ struct ConversationView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             composer(session, draft: draft, notice: notice?.aboveDock == true ? notice : nil)
+                .frame(minHeight: padLayout.tabletop.map { padLayout.height - $0.minY }, alignment: .bottom)
         }
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $terminal) { TerminalPage(workbench: workbench, projectID: session.projectId, sessionID: session.id, terminalID: session.terminalId).id(session.id) }
@@ -372,7 +373,7 @@ struct ConversationView: View {
             if old == "busy" && new == "idle" { return .success }
             return nil
         }
-        .toolbar(.hidden, for: .bottomBar)
+        .toolbar(padLayout.verticalBar ? .automatic : .hidden, for: .bottomBar)
         .toolbar { if !padLayout.isTablet { conversationToolbar(session) } }
         .toolbar(padLayout.isTablet ? .hidden : .automatic, for: .navigationBar)
         .navigationBarBackButtonHidden(padLayout.isTablet)

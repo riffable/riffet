@@ -230,7 +230,8 @@ const outputs: Record<string, (text: string, file: string) => string> = {
     ]);
     const [x1, y1, x2, y2] = MOBILE_EASING.shared;
     return fill(text, file, 'motion', '//', '', '    ', indent([
-      `static let spatial = Animation.spring(response: ${response(iosMotion.spatialStiffness)}, dampingFraction: ${iosMotion.spatialDamping})`,
+      `static let spatialSpring = Spring(response: ${response(iosMotion.spatialStiffness)}, dampingRatio: ${iosMotion.spatialDamping})`,
+      `static let spatial = Animation.spring(spatialSpring)`,
       `static let effects = Animation.spring(response: ${response(iosMotion.effectsStiffness)}, dampingFraction: 1)`,
       `static let release = Animation.timingCurve(${x1}, ${y1}, ${x2}, ${y2}, duration: ${iosMotion.medium / 1000})`,
       `static let chevron = Animation.timingCurve(${x1}, ${y1}, ${x2}, ${y2}, duration: ${iosMotion.short / 1000})`,
