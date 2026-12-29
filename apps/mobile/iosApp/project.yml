@@ -38,6 +38,7 @@ targets:
       - RiffetWidgets/RiffetSummaryAttributes.swift
       - ../../macos/Riffet/Theme/AppIconVariant.swift
       - ../../macos/Riffet/Bridge/AttachmentUpload.swift
+      - ../../macos/Riffet/Bridge/AuthenticatedMediaLoader.swift
       - ../../macos/Riffet/Bridge/Flows.swift
       - ../../macos/Riffet/Bridge/TerminalOutputInbox.swift
       - ../../macos/Riffet/Features/Transcript/MarkdownModel.swift

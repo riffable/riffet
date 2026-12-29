@@ -40,6 +40,7 @@ struct OnboardingView: View {
                     Button { flow.back(model: model) } label: { Image(icon: "chevron.left") }
                         .buttonStyle(IconButtonStyle(size: 28))
                         .tip("返回")
+                        .accessibilityLabel("返回")
                 } else {
                     Color.clear.frame(width: 28, height: 28)
                 }

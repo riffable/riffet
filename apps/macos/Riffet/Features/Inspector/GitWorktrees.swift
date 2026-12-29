@@ -40,14 +40,14 @@ struct GitWorktreesList: View {
             HStack(spacing: Space.sm) {
                 GitField(placeholder: "Search", text: $search)
                 Button { creating.toggle() } label: {
-                    Image(icon: creating ? "xmark" : "plus").font(.riffet(size: S(12)))
+                    Image(icon: creating ? "xmark" : "plus").font(RiffetFont.caption)
                 }
                 .buttonStyle(IconButtonStyle())
                 .tip(creating ? plain("Close") : plain("New Worktree"))
                 .disabled(project.isTaskWorkspace)
                 .disabled(busy)
                 Button { Task { await load() } } label: {
-                    Image(icon: "arrow.clockwise").font(.riffet(size: S(12)))
+                    Image(icon: "arrow.clockwise").font(RiffetFont.caption)
                 }
                 .buttonStyle(IconButtonStyle())
                 .tip(GitCopy.refresh)
@@ -155,7 +155,7 @@ struct GitWorktreesList: View {
                     Image(icon: expanded.wrappedValue || !query.isEmpty ? "chevron.down" : "chevron.right")
                         .font(.riffet(size: S(10), weight: .semibold))
                         .frame(width: 12)
-                    Text(verbatim: title).font(.riffet(size: S(12), weight: .medium))
+                    Text(verbatim: title).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                     Text("\(visible.count)").font(.riffet(size: S(11), design: .monospaced))
                     Spacer(minLength: 0)
                 }
@@ -339,7 +339,7 @@ struct GitWorktreeRow: View {
                 }
                 if !bare, !current {
                     Image(icon: "arrow.right")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg4)
                 }
             }

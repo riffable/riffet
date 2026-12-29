@@ -111,7 +111,7 @@ private struct BrowserContent: View {
         }
         .padding(.horizontal, Space.sm)
         .frame(height: InspectorMetrics.headerHeight)
-        .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
+        .overlay(alignment: .bottom) { PanelRule() }
     }
 
     private func navButton(_ icon: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
@@ -170,7 +170,7 @@ private struct BrowserContent: View {
         .padding(.horizontal, Space.sm)
         .frame(height: 32)
         .background(palette.bgSubtle)
-        .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
+        .overlay(alignment: .bottom) { PanelRule() }
     }
 
     private func tabsMenuButton(_ tabs: [BrowserLiveTab], compact: Bool) -> some View {
@@ -280,7 +280,7 @@ private struct BrowserContent: View {
     }
 }
 
-/// A tab in the wide strip: uniform width bounds, clear active elevation, and hover close without resting blank space.
+/// Reserve the close slot on every tab so hovering never shifts the title or changes its width.
 private struct BrowserTabChip: View {
     let tab: BrowserLiveTab
     let select: () -> Void
@@ -288,7 +288,9 @@ private struct BrowserTabChip: View {
     @State private var hovering = false
     @Environment(\.palette) private var palette
 
-    private var showClose: Bool { tab.active || hovering }
+    @FocusState private var closeFocused: Bool
+
+    private var showClose: Bool { tab.active || hovering || closeFocused }
 
     var body: some View {
         let title = browserTabTitle(tab)
@@ -310,22 +312,23 @@ private struct BrowserTabChip: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.leading, Space.sm)
-                .padding(.trailing, showClose ? Space.xl : Space.sm)
+                .padding(.trailing, Space.xl)
                 .frame(minWidth: 96, maxWidth: 180)
                 .frame(height: 24)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(tab.active ? .isSelected : [])
 
-            if showClose {
-                Button(action: close) {
-                    Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
-                }
-                .buttonStyle(IconButtonStyle(size: 16))
-                .tip(Text("关闭标签页"))
-                .accessibilityLabel(Text("关闭标签页"))
-                .padding(.trailing, Space.xs)
+            Button(action: close) {
+                Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
             }
+            .buttonStyle(IconButtonStyle(size: Space.lg))
+            .focused($closeFocused)
+            .opacity(showClose ? 1 : 0)
+            .allowsHitTesting(showClose)
+            .tip(Text("关闭标签页"))
+            .accessibilityLabel(Text("关闭标签页"))
         }
         .background(
             RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
@@ -374,7 +377,7 @@ private struct BrowserTabsPopover: View {
             }
             .padding(.horizontal, Space.md)
             .padding(.vertical, Space.sm)
-            .overlay(alignment: .bottom) { palette.line.frame(height: 1) }
+            .overlay(alignment: .bottom) { PanelRule() }
 
             ScrollView {
                 VStack(spacing: Space.xxs) {
@@ -399,6 +402,7 @@ private struct BrowserTabPopoverRow: View {
     let select: () -> Void
     let close: () -> Void
     @State private var hovering = false
+    @FocusState private var closeFocused: Bool
     @Environment(\.palette) private var palette
 
     var body: some View {
@@ -437,12 +441,15 @@ private struct BrowserTabPopoverRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(tab.active ? .isSelected : [])
 
             Button(action: close) {
                 Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
             }
-            .buttonStyle(IconButtonStyle(size: 20))
-            .opacity(tab.active || hovering ? 1 : 0)
+            .buttonStyle(IconButtonStyle(size: Space.lg + Space.xs))
+            .focused($closeFocused)
+            .opacity(tab.active || hovering || closeFocused ? 1 : 0)
+            .allowsHitTesting(tab.active || hovering || closeFocused)
             .tip(Text("关闭标签页"))
             .accessibilityLabel(Text("关闭标签页"))
         }

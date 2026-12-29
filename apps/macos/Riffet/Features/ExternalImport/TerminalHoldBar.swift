@@ -14,10 +14,10 @@ struct TerminalHoldBar: View {
     var body: some View {
         HStack(spacing: Space.sm) {
             Image(icon: "terminal")
-                .font(.riffet(size: S(14)))
+                .font(RiffetFont.body)
                 .foregroundStyle(palette.fg3)
             Text(error ?? String(localized: "在终端中"))
-                .font(.riffet(size: S(13)))
+                .font(RiffetFont.label)
                 .foregroundStyle(error == nil ? palette.fg2 : palette.danger)
                 .lineLimit(2)
                 .textSelection(.enabled)
@@ -76,12 +76,12 @@ struct TerminalResumeSheet: View {
                     row("会话 ID", resume.nativeSessionId, .id) { copy(.id, resume.nativeSessionId) }
                     row("命令", resume.command, .command) { Task { await copyCommand(resume.command) } }
                     Text("复制命令时会停止 Riffet 中这个会话的进程，终端运行期间这里无法发送。")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                         .fixedSize(horizontal: false, vertical: true)
                     if resume.credentialsOmitted {
                         Text("终端不会带上 Riffet 中配置的模型接口和密钥。")
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -90,7 +90,7 @@ struct TerminalResumeSheet: View {
                 }
                 if let error {
                     Text(error)
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.danger)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -106,7 +106,7 @@ struct TerminalResumeSheet: View {
 
     private func row(_ title: LocalizedStringKey, _ value: String, _ field: Field, copy: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+            Text(title).font(RiffetFont.caption).foregroundStyle(palette.fg3)
             HStack(alignment: .top, spacing: Space.sm) {
                 Text(value)
                     .font(RiffetFont.mono(12))

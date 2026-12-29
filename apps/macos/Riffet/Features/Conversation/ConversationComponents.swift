@@ -28,10 +28,11 @@ struct CopyButton: View {
             copied = FeedbackTiming(minimumVisibleMillis: feedbackMinimumVisibleMillis())
             copyRevision = UUID()
         } label: {
-            Image(icon: copied != nil ? "checkmark" : "doc.on.doc").font(.riffet(size: S(11)))
+            Image(icon: copied != nil ? "checkmark" : "doc.on.doc").font(RiffetFont.footnote)
         }
         .buttonStyle(IconButtonStyle(size: 20))
         .tip(help)
+        .accessibilityLabel(Text(verbatim: help))
         .background {
             FeedbackVisibilityProbe { id, visible in
                 if visible { visibleProbes.insert(id) } else { visibleProbes.remove(id) }
@@ -65,14 +66,14 @@ struct JobRowView: View {
             Button { open.toggle() } label: {
                 HStack(spacing: Space.sm) {
                     Group {
-                        if job.status == .running { Spinner(size: .mini) } else { Image(icon: "terminal").font(.riffet(size: S(12))) }
+                        if job.status == .running { Spinner(size: .mini) } else { Image(icon: "terminal").font(RiffetFont.caption) }
                     }
                     .frame(width: 16)
                     .foregroundStyle(job.status == .failed ? palette.danger : palette.fg4)
-                    Text(job.title).font(.riffet(size: S(13), weight: .medium)).modifier(DisclosureText(danger: job.status == .failed)).lineLimit(1)
+                    Text(job.title).font(RiffetFont.barTitle).modifier(DisclosureText(danger: job.status == .failed)).lineLimit(1)
                     Spacer(minLength: Space.sm)
                     if job.status != .running { Circle().fill(dotColor).frame(width: 6, height: 6) }
-                    Text(statusText).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    Text(statusText).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     TimelineView(.periodic(from: .now, by: job.status == .running ? 1 : 3600)) { context in
                         Text(elapsed(context.date)).font(.riffet(size: S(12)).monospacedDigit()).foregroundStyle(palette.fg4)
                     }
@@ -100,15 +101,15 @@ struct JobRowView: View {
                             shape.fill(palette.bgSubtle)
                         }
                     } else {
-                        Text(job.status == .running ? "还没有输出…" : "没有输出").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                        Text(job.status == .running ? "还没有输出…" : "没有输出").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     }
                     HStack(spacing: Space.sm) {
                         if let id = job.id { Text("shell \(id)").font(.riffet(size: S(11), design: .monospaced)).foregroundStyle(palette.fg4) }
-                        if let exit = job.exitCode?.int64Value, exit != 0 { Text("exit \(exit)").font(.riffet(size: S(12))).foregroundStyle(palette.danger) }
-                        if job.truncated?.boolValue == true { Text("输出过大，只显示末尾").font(.riffet(size: S(12))).foregroundStyle(palette.fg4) }
+                        if let exit = job.exitCode?.int64Value, exit != 0 { Text("exit \(exit)").font(RiffetFont.caption).foregroundStyle(palette.danger) }
+                        if job.truncated?.boolValue == true { Text("输出过大，只显示末尾").font(RiffetFont.caption).foregroundStyle(palette.fg4) }
                     }
                 }
-                .padding(.leading, 24)
+                .padding(.leading, Space.xl)
                 .padding(.bottom, Space.sm)
             }
         }
@@ -160,10 +161,10 @@ struct TodoRow: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
             Image(icon: entry.status == .completed ? "checkmark.circle.fill" : entry.status == .inProgress ? "circle.dotted.circle" : "circle")
                 .foregroundStyle(entry.status == .completed ? palette.success : entry.status == .inProgress ? palette.accent : palette.fg4)
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .frame(width: 16)
             Text(entry.content)
-                .font(.riffet(size: S(13)))
+                .font(RiffetFont.label)
                 .foregroundStyle(entry.status == .completed ? palette.fg4 : palette.fg2)
                 .strikethrough(entry.status == .completed, color: palette.fg4)
         }
@@ -198,43 +199,6 @@ private struct Shimmer: ViewModifier {
                     // motion-loop: loading placeholder shimmer, not composed under Reduce Motion
                     withAnimation(.linear(duration: 1.6).repeatForever(autoreverses: false)) { phase = 1 } // perf-lint: allow only on an image placeholder in the file panel, while it loads
                 }
-        }
-    }
-}
-
-/// Wraps its children onto as many lines as they need.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                y += line + spacing
-                x = 0
-                line = 0
-            }
-            x += size.width + spacing
-            line = max(line, size.height)
-            widest = max(widest, x)
-        }
-        return CGSize(width: min(widest, width), height: y + line)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                y += line + spacing
-                x = bounds.minX
-                line = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
-            x += size.width + spacing
-            line = max(line, size.height)
         }
     }
 }

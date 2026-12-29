@@ -12,13 +12,13 @@ struct ExtensionSelect: View {
     var body: some View {
         ChoiceMenu(options: options) {
             HStack(spacing: 5) {
-                if let symbol { Image(icon: symbol).font(.riffet(size: S(11.5))) }
+                if let symbol { Image(icon: symbol).font(RiffetFont.caption) }
                 Text(value ?? title).lineLimit(1)
                 Image(icon: "chevron.down").font(.riffet(size: S(8), weight: .bold)).foregroundStyle(palette.fg4)
             }
-            .font(.riffet(size: S(12.5)))
+            .font(RiffetFont.label)
             .foregroundStyle(value == nil ? palette.fg2 : palette.fg)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, Space.sm)
             .frame(height: 26)
             .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(value == nil ? Color.clear : palette.bgHover))
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line, lineWidth: value == nil ? 1 : 0))
@@ -84,7 +84,7 @@ struct ExtensionsCatalog: View {
                                     Text(kindLabel(kind))
                                     if store.filters.kind == kind {
                                         Text("\(store.kindCounts[kind] ?? 0)")
-                                            .font(.riffet(size: S(11)))
+                                            .font(RiffetFont.footnote)
                                             .foregroundStyle(palette.fg4)
                                             .monospacedDigit()
                                     }
@@ -109,24 +109,26 @@ struct ExtensionsCatalog: View {
                             Text("\(store.filters.activeCount)").monospacedDigit()
                         }
                     }
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                 }
                 .buttonStyle(ChipButtonStyle())
                 .foregroundStyle(filtersOpen || store.filters.activeCount > 0 ? palette.accent : palette.fg3)
                 .tip("筛选")
+                .accessibilityLabel("筛选")
                 .stylePopover(isPresented: $filtersOpen, arrowEdge: .bottom) { filterPanel }
                 ChoiceMenu(options: sortOptions) {
                     Image(icon: "arrow.up.arrow.down")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(store.filters.sort == .standard ? palette.fg3 : palette.accent)
                         .frame(width: 28, height: 28)
                 }
                 .tip("排序 · \(store.filters.sort.label)")
                 ChoiceMenu(options: batchOptions) {
-                    Image(icon: "ellipsis").font(.riffet(size: S(14)))
+                    Image(icon: "ellipsis").font(RiffetFont.body)
                         .foregroundStyle(palette.fg3).frame(width: 28, height: 28)
                 }
                 .tip("列表选项")
+                .accessibilityLabel("列表选项")
                 createAction
             }
         }
@@ -146,14 +148,14 @@ struct ExtensionsCatalog: View {
     private var createAction: some View {
         if store.filters.kind == "plugin" {
             Button(action: onInstall) {
-                Label("安装", icon: "plus").font(.riffet(size: S(12), weight: .medium))
+                Label("安装", icon: "plus").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
             }
             .buttonStyle(SolidButtonStyle())
             .disabled(store.busy || store.currentSource == nil)
             .fixedSize()
         } else if !store.creatableSources.isEmpty {
             Button(action: onCreate) {
-                Label("新建", icon: "plus").font(.riffet(size: S(12), weight: .medium))
+                Label("新建", icon: "plus").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
             }
             .buttonStyle(SolidButtonStyle())
             .disabled(store.busy)
@@ -168,23 +170,10 @@ struct ExtensionsCatalog: View {
     }
 
     private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(icon: "magnifyingglass").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
-            TextField("搜索扩展", text: Binding(get: { store.filters.query }, set: { value in store.setFilters { $0.query = value } }))
-                .textFieldStyle(.plain)
-                .font(.riffet(size: S(12.5)))
-            if !store.filters.query.isEmpty {
-                Button { store.setFilters { $0.query = "" } } label: {
-                    Image(icon: "xmark.circle.fill").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
-                }
-                .buttonStyle(.plain)
-                .tip("清除搜索")
-            }
-        }
-        .padding(.horizontal, Space.sm)
-        .frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgSubtle))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
+        RiffetSearchField(
+            prompt: String(localized: "搜索扩展"),
+            text: Binding(get: { store.filters.query }, set: { value in store.setFilters { $0.query = value } })
+        )
     }
 
     private var batchOptions: [ChoiceOption] {
@@ -197,7 +186,7 @@ struct ExtensionsCatalog: View {
     private var filterPanel: some View {
         VStack(alignment: .leading, spacing: Space.lg) {
             HStack {
-                Text("筛选").font(.riffet(size: S(13), weight: .semibold)).foregroundStyle(palette.fg)
+                Text("筛选").font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                 Spacer()
                 if store.filters.activeCount > 0 {
                     Button("清除") { clearFacetFilters() }
@@ -216,8 +205,8 @@ struct ExtensionsCatalog: View {
 
     private func filterSection(_ title: String, options: [ChoiceOption]) -> some View {
         VStack(alignment: .leading, spacing: Space.sm) {
-            Text(title).font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
-            FlowRow(spacing: Space.xs, lineSpacing: Space.xs) {
+            Text(title).font(RiffetFont.footnote).foregroundStyle(palette.fg3)
+            FlowLayout(spacing: Space.xs, lineSpacing: Space.xs, fillsWidth: true) {
                 ForEach(options.indices, id: \.self) { index in
                     let option = options[index]
                     Button(action: option.action) {
@@ -227,7 +216,7 @@ struct ExtensionsCatalog: View {
                             }
                             Text(option.title)
                         }
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(option.selected ? palette.accent : palette.fg2)
                         .padding(.horizontal, Space.sm)
                         .frame(height: 28)
@@ -242,7 +231,7 @@ struct ExtensionsCatalog: View {
     }
 
     private var activeFilters: some View {
-        FlowRow(spacing: Space.sm, lineSpacing: Space.sm) {
+        FlowLayout(spacing: Space.sm, lineSpacing: Space.sm, fillsWidth: true) {
             if let scope = store.filters.scope {
                 filterToken(ExtensionText.scope(scope)) { store.setFilters { $0.scope = nil } }
             }
@@ -260,7 +249,7 @@ struct ExtensionsCatalog: View {
     private func filterToken(_ title: String, clear: @escaping () -> Void) -> some View {
         Button(action: clear) {
             HStack(spacing: Space.sm) {
-                Text(title).font(.riffet(size: S(11.5)))
+                Text(title).font(RiffetFont.caption)
                 Image(icon: "xmark").font(.riffet(size: S(8), weight: .semibold))
             }
             .foregroundStyle(palette.fg2)
@@ -279,9 +268,9 @@ struct ExtensionsCatalog: View {
     private var failedBanner: some View {
         HStack(spacing: Space.sm) {
             Image(icon: "exclamationmark.triangle.fill")
-                .font(.riffet(size: S(11))).foregroundStyle(palette.warning)
+                .font(RiffetFont.footnote).foregroundStyle(palette.warning)
             Text("部分扩展未能读取")
-                .font(.riffet(size: S(12))).foregroundStyle(palette.fg2)
+                .font(RiffetFont.caption).foregroundStyle(palette.fg2)
             Spacer()
             Button("查看详情", action: onDiagnostics).buttonStyle(ChipButtonStyle())
         }
@@ -296,23 +285,23 @@ struct ExtensionsCatalog: View {
     private var content: some View {
         if store.sources.isEmpty {
             VStack(spacing: Space.sm) {
-                Text("暂无 Agent 配置").font(.riffet(size: S(14), weight: .medium)).foregroundStyle(palette.fg2)
-                Text("在「Agent」中配置 Agent 后查看扩展。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                Text("暂无 Agent 配置").font(RiffetFont.text(RiffetTextSize.base, weight: .medium)).foregroundStyle(palette.fg2)
+                Text("在「Agent」中配置 Agent 后查看扩展。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if store.rows.isEmpty {
             VStack(spacing: Space.md) {
                 if store.currentSource?.loading == true {
                     Spinner(size: .small)
-                    Text("正在读取扩展").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    Text("正在读取扩展").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 } else if store.currentSource?.error != nil || store.readableSourceCount == 0 {
-                    Text("没有读取成功的配置").font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+                    Text("没有读取成功的配置").font(RiffetFont.label).foregroundStyle(palette.fg2)
                     Button("重新读取") { store.refresh() }.buttonStyle(SolidButtonStyle(kind: .primary)).disabled(store.busy)
                 } else if !store.filters.query.isEmpty || store.filters.activeCount > 0 {
-                    Text("没有匹配的扩展").font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+                    Text("没有匹配的扩展").font(RiffetFont.label).foregroundStyle(palette.fg2)
                     Button("清除筛选") { store.resetFilters() }.buttonStyle(SolidButtonStyle()).disabled(store.busy)
                 } else {
-                    Text("暂无\(kindLabel(store.filters.kind ?? "skill"))").font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+                    Text("暂无\(kindLabel(store.filters.kind ?? "skill"))").font(RiffetFont.label).foregroundStyle(palette.fg2)
                     createAction
                 }
             }
@@ -352,16 +341,17 @@ struct ExtensionsCatalog: View {
         HStack(spacing: Space.sm) {
             Button { store.setAllChecked(!store.allChecked) } label: {
                 Image(icon: store.allChecked ? "checkmark.square.fill" : (store.batch.selected > 0 ? "minus.square.fill" : "square"))
-                    .font(.riffet(size: S(14)))
+                    .font(RiffetFont.body)
                     .foregroundStyle(store.batch.selected > 0 ? palette.accent : palette.fg4)
             }
             .buttonStyle(.plain)
             .disabled(store.busy)
             .tip("全选本页")
+            .accessibilityLabel("全选本页")
             Text("全选本页")
             Spacer()
         }
-        .font(.riffet(size: S(11.5)))
+        .font(RiffetFont.caption)
         .foregroundStyle(palette.fg3)
         .padding(.horizontal, Space.lg)
         .frame(height: 28)
@@ -379,6 +369,7 @@ struct ExtensionsCatalog: View {
                 .buttonStyle(IconButtonStyle(size: 26))
                 .disabled(store.busy || store.page <= 1)
                 .tip("上一页")
+                .accessibilityLabel("上一页")
                 Text("\(store.page) / \(store.pageCount)").monospacedDigit()
                 Button { store.setPage(store.page + 1) } label: {
                     Image(icon: "chevron.right").font(.riffet(size: S(10), weight: .semibold))
@@ -386,9 +377,10 @@ struct ExtensionsCatalog: View {
                 .buttonStyle(IconButtonStyle(size: 26))
                 .disabled(store.busy || store.page >= store.pageCount)
                 .tip("下一页")
+                .accessibilityLabel("下一页")
                 Spacer()
             }
-            .font(.riffet(size: S(11.5)))
+            .font(RiffetFont.caption)
             .foregroundStyle(palette.fg3)
             .padding(.horizontal, Space.lg)
             .frame(height: 40)
@@ -398,15 +390,16 @@ struct ExtensionsCatalog: View {
 
     private var bulkBar: some View {
         HStack(spacing: Space.sm) {
-            Button { store.clearChecked() } label: { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
+            Button { store.clearChecked() } label: { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)) }
                 .buttonStyle(IconButtonStyle(size: 24))
                 .disabled(store.operationBusy)
                 .tip("取消选择")
-            Text("已选 \(store.batch.selected) 项").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg)
+                .accessibilityLabel("取消选择")
+            Text("已选 \(store.batch.selected) 项").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg)
             Rectangle().fill(palette.line).frame(width: 1, height: 16)
             if let progress = store.batchProgress {
                 Spinner(size: .mini)
-                Text("\(progress.done + 1) / \(progress.total)").font(.riffet(size: S(12))).foregroundStyle(palette.fg3).monospacedDigit()
+                Text("\(progress.done + 1) / \(progress.total)").font(RiffetFont.caption).foregroundStyle(palette.fg3).monospacedDigit()
             } else if store.operationBusy {
                 Spinner(size: .mini)
             }
@@ -491,7 +484,7 @@ private struct ExtensionCatalogRow: View, Equatable {
             if batchMode {
                 Button { onToggle(row.id) } label: {
                     Image(icon: checked ? "checkmark.square.fill" : "square")
-                        .font(.riffet(size: S(14)))
+                        .font(RiffetFont.body)
                         .foregroundStyle(checked ? palette.accent : palette.fg4)
                         .frame(width: 28)
                         .frame(maxHeight: .infinity)
@@ -504,14 +497,14 @@ private struct ExtensionCatalogRow: View, Equatable {
             Button { onOpen(row.id) } label: {
                 HStack(alignment: .top, spacing: Space.sm) {
                     Image(icon: ExtensionText.symbol(row.kind))
-                        .font(.riffet(size: S(13)))
+                        .font(RiffetFont.label)
                         .foregroundStyle(active ? palette.accent : palette.fg3)
                         .frame(width: 28, height: 28)
                         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgSubtle))
                     VStack(alignment: .leading, spacing: Space.xs) {
                         HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                             Text(row.name)
-                                .font(.riffet(size: S(13), weight: .medium))
+                                .font(RiffetFont.barTitle)
                                 .foregroundStyle(palette.fg)
                                 .lineLimit(1)
                             if row.kind == "skill" { skillBadges }
@@ -520,7 +513,7 @@ private struct ExtensionCatalogRow: View, Equatable {
                                 HStack(spacing: Space.xs) {
                                     Circle().fill(statusColor).frame(width: 5, height: 5)
                                     Text(row.status.label)
-                                        .font(.riffet(size: S(11)))
+                                        .font(RiffetFont.footnote)
                                         .foregroundStyle(palette.fg2)
                                 }
                                 .fixedSize()
@@ -528,7 +521,7 @@ private struct ExtensionCatalogRow: View, Equatable {
                         }
                         if !row.subtitle.isEmpty {
                             Text(row.subtitle)
-                                .font(.riffet(size: S(12)))
+                                .font(RiffetFont.caption)
                                 .foregroundStyle(palette.fg2)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -577,7 +570,7 @@ private struct ExtensionCatalogRow: View, Equatable {
     private func badge(_ title: String, symbol: String, foreground: Color, background: Color) -> some View {
         HStack(spacing: 3) {
             Image(icon: symbol).font(.riffet(size: S(9)))
-            Text(title).font(.riffet(size: S(10.5)))
+            Text(title).font(RiffetFont.footnote)
         }
         .foregroundStyle(foreground)
         .padding(.horizontal, 6)

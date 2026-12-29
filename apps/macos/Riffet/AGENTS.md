@@ -31,6 +31,14 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 外部行为
 
+- 活动页和统计页用同一个看板列宽。活动页的分组表单只排卡片，由页面负责居中、留白和滚动。
+
+- 系统支持的音视频由 `MediaFilePreview` 播放，其余格式沿用文档预览。与 iPhone 共用 `AuthenticatedMediaLoader`，每次读取都经 `ProjectDownloads.authorized` 取原文件。只在创建可见的视频播放器时自动播放。视图更新和媒体就绪回调都不能恢复用户已暂停的播放。
+
+- 页头、侧栏、设置、扩展和文件面板的搜索框共用 `RiffetSearchField`。清除内容后焦点留在输入框，侧栏由原来的焦点桥接处理 Esc 和输入法组词。图标按钮最小点击区为 24 pt。
+
+- 侧栏的团队、会话和项目共用 `CustomSectionTitle`，由 `topSection` 统一留外边距。栏目标题和日期标题按文字对齐。AppKit 用 `frame(forAlignmentRect:)` 换算字段外框。悬浮面板的把手和页签共用 `InspectorMetrics.headerHeight`，单独增加把手高度会重复占位。
+
 - 侧栏顶部在 SwiftUI 内按内容量一次高度，宿主靠上对齐。再用 fittingSize 改行高会让标题在展开时跳半个高度差。
 - 悬浮面板移动时跟随窗口坐标里的指针，松手才吸附并保存位置。缩放热区跨在边线上，不能占掉顶部把手。排查落点时对照 `Features/Inspector/FloatingPanel.swift#FloatBox` 和 `FloatMoveOffset`。
 - 悬浮面板贴顶时，WindowServer 会先于 SwiftUI 拖动窗口。检查 `WindowTitleBarBinder` 的 `isMovable` 和 `WindowDragArea`。验证要经过系统鼠标事件，同时量面板和主窗口的位移，`NSApp.sendEvent` 会绕过这一步。

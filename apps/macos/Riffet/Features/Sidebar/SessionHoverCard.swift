@@ -32,7 +32,7 @@ struct SessionHoverCardView: View {
                 // Only a state that draws something takes the slot; an idle title starts at the edge.
                 if [.running, .starting, .cancelling, .waiting, .failed].contains(info.state) { SessionStateMark(state: info.state) }
                 Text(info.title)
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                     .lineLimit(2)
             }
@@ -71,14 +71,14 @@ struct SessionHoverCardView: View {
     }
 
     private func symbol(_ name: String, tint: Color? = nil) -> some View {
-        Image(icon: name).font(.riffet(size: S(10.5))).foregroundStyle(tint ?? palette.fg4)
+        Image(icon: name).font(RiffetFont.footnote).foregroundStyle(tint ?? palette.fg4)
     }
 
     private func line<Icon: View>(tint: Color? = nil, @ViewBuilder icon: () -> Icon, text: () -> String) -> some View {
         HStack(spacing: Space.sm) {
             icon().frame(width: 12)
             Text(text())
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(tint ?? palette.fg2)
                 .lineLimit(1)
                 .truncationMode(.middle)

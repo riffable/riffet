@@ -19,8 +19,6 @@ struct OrchestrationSheet<Content: View>: View {
     var cancelWhileBusy = false
     let confirm: () -> Void
     @ViewBuilder let content: Content
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.palette) private var palette
 
     var body: some View {
         SheetScaffold(
@@ -29,13 +27,12 @@ struct OrchestrationSheet<Content: View>: View {
             primary: SheetAction(verbatim: confirmTitle, kind: confirmKind, isEnabled: !busy && canConfirm, perform: confirm),
             busy: busy && !cancelWhileBusy,
             content: {
-                VStack(alignment: .leading, spacing: Space.lg) { content }
-                    .disabled(busy)
+                VStack(alignment: .leading, spacing: Space.lg) {
+                    content.disabled(busy)
+                    SettingsErrorText(message: error)
+                }
             },
             leading: {
-                if let error {
-                    Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(3).textSelection(.enabled)
-                }
                 if busy { Spinner(size: .small) }
                 if let secondaryTitle, let secondary {
                     Button(secondaryTitle, action: secondary)
@@ -52,17 +49,9 @@ struct OrchestrationField<Content: View>: View {
     let label: String
     var hint: String?
     @ViewBuilder let content: Content
-    @Environment(\.palette) private var palette
-
     var body: some View {
-        VStack(alignment: .leading, spacing: Space.xs + 2) {
-            Text(label).font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg2)
-            content
-            if let hint {
-                Text(hint).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        SettingsFieldRow(label, detail: hint) { content }
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -96,15 +85,8 @@ struct OrchestrationToggle: View {
     let title: String
     let detail: String
     @Binding var isOn: Bool
-    @Environment(\.palette) private var palette
-
     var body: some View {
-        HStack(spacing: Space.md) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.riffet(size: S(13)))
-                Text(detail).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3)
-            }
-            Spacer(minLength: 0)
+        SettingsRow(title, detail: detail) {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .toggleStyle(.riffetSwitch)

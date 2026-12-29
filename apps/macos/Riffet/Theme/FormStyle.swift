@@ -231,12 +231,14 @@ private struct RiffetSwitch: View {
             .frame(width: width, height: height)
             .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                 Circle()
-                    .fill(Color.white)
+                    .fill(configuration.isOn ? palette.primaryFg : Color.white)
                     .shadow(color: .black.opacity(0.2), radius: 1, y: 0.5)
                     .padding(inset)
             }
+            .compositingGroup()
             .animation(reduceMotion ? nil : Motion.fast, value: configuration.isOn)
-            .contentShape(Capsule())
+            .frame(minHeight: Space.xl)
+            .contentShape(Rectangle())
     }
 }
 
@@ -245,6 +247,48 @@ private struct RiffetSwitch: View {
 struct RiffetFieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View { // swiftlint:disable:this identifier_name
         RiffetFieldChrome { configuration }
+    }
+}
+
+/// Inline searches share their field chrome. The host owns submission and Escape.
+struct RiffetSearchField: View {
+    let prompt: String
+    @Binding var text: String
+    var focus: FocusState<Bool>.Binding?
+    var busy = false
+    @FocusState private var localFocus: Bool
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let fieldFocus = focus ?? $localFocus
+        HStack(spacing: Space.xs + Space.xxs) {
+            Image(icon: "magnifyingglass")
+                .font(RiffetFont.caption)
+                .foregroundStyle(palette.fg4)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(palette.fg3))
+                .textFieldStyle(.plain)
+                .font(RiffetFont.label)
+                .foregroundStyle(palette.fg)
+                .focused(fieldFocus)
+                .accessibilityLabel(prompt)
+            if busy { Spinner(size: .mini) }
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    fieldFocus.wrappedValue = true
+                } label: {
+                    Image(icon: "xmark.circle.fill").font(RiffetFont.caption)
+                }
+                .buttonStyle(IconButtonStyle(size: Space.xl))
+                .tip("清除搜索")
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .padding(.leading, Space.sm)
+        .padding(.trailing, text.isEmpty ? Space.sm : Space.xxs)
+        .frame(minHeight: Space.xl + Space.xs)
+        .fieldBezel(focused: fieldFocus.wrappedValue)
     }
 }
 
@@ -373,7 +417,7 @@ struct FormChoice<Value: Hashable, Content: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
         .padding(.trailing, -Space.sm)
         .onHover { hovering = $0 }
         .opacity(enabled ? 1 : 0.5)
@@ -532,19 +576,27 @@ struct RiffetSlider: View {
                     .onChanged { drag in set(fraction: (drag.location.x - knob / 2) / span) }
             )
         }
-        .frame(height: Space.lg + Space.xs)
+        .frame(height: Space.xl)
+        .compositingGroup()
         .opacity(enabled ? 1 : 0.5)
+        .focusable(enabled)
+        .onKeyPress(.leftArrow) { adjust(increment: false); return .handled }
+        .onKeyPress(.rightArrow) { adjust(increment: true); return .handled }
         .accessibilityElement()
         .accessibilityValue(Text(verbatim: value.formatted()))
-        .accessibilityAdjustableAction { direction in
-            let delta = step > 0 ? step : (range.upperBound - range.lowerBound) / 20
-            value = min(max(value + (direction == .increment ? delta : -delta), range.lowerBound), range.upperBound)
-        }
+        .accessibilityAdjustableAction { adjust(increment: $0 == .increment) }
+    }
+
+    private func adjust(increment: Bool) {
+        guard enabled else { return }
+        let delta = step > 0 ? step : (range.upperBound - range.lowerBound) / 20
+        value = min(max(value + (increment ? delta : -delta), range.lowerBound), range.upperBound)
     }
 
     private func set(fraction: Double) {
-        let raw = range.lowerBound + min(max(fraction, 0), 1) * (range.upperBound - range.lowerBound)
-        let stepped = step > 0 ? (raw / step).rounded() * step : raw
+        guard enabled else { return }
+        let offset = min(max(fraction, 0), 1) * (range.upperBound - range.lowerBound)
+        let stepped = range.lowerBound + (step > 0 ? (offset / step).rounded() * step : offset)
         let clamped = min(max(stepped, range.lowerBound), range.upperBound)
         if clamped != value { value = clamped }
     }
@@ -560,6 +612,8 @@ struct SegmentedTrack<Value: Hashable, Content: View>: View {
     var fontSize: CGFloat = RiffetTextSize.sm.size
     /// Each option's side inset; a narrow place passes less before falling back to a menu.
     var inset: CGFloat = Space.md
+    var fillsWidth = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ViewBuilder var content: Content
     @Environment(\.palette) private var palette
     @Environment(\.isEnabled) private var enabled
@@ -586,7 +640,7 @@ struct SegmentedTrack<Value: Hashable, Content: View>: View {
                     .padding(.horizontal, inset)
                     // The track adds `Space.xxs` on each side, so the option is 28 tall and the
                     // whole control is the 32pt segmented height (foundations.md §4).
-                    .frame(minHeight: Space.xxl - Space.xxs * 2)
+                    .frame(maxWidth: fillsWidth ? .infinity : nil, minHeight: Space.xxl - Space.xxs * 2)
                     .background {
                         if on {
                             let thumb = RoundedRectangle(cornerRadius: max(Radius.control - Space.xxs, Space.xxs), style: .continuous)
@@ -607,10 +661,10 @@ struct SegmentedTrack<Value: Hashable, Content: View>: View {
         }
         // Only the track animates: a transaction around the write would also animate whatever the
         // selection swaps elsewhere (a panel's views, a result list, a whole settings page).
-        .animation(Motion.standard, value: selection)
+        .animation(reduceMotion ? nil : Motion.standard, value: selection)
         .padding(Space.xxs)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgMuted))
-        .fixedSize()
+        .fixedSize(horizontal: !fillsWidth, vertical: true)
         .opacity(enabled ? 1 : 0.5)
         // One element holding the options: a label the caller gives names the control, and each
         // option keeps its own name.

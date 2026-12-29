@@ -14,6 +14,7 @@ func rowFill(_ palette: Palette, selected: Bool, hovering: Bool, appearsActive: 
 /// all start 32 in (patterns.md 「侧栏导航」).
 let iconColumn: CGFloat = 16
 let rowInset: CGFloat = Space.sm
+let sidebarHorizontalInset: CGFloat = Space.sm
 
 /// An icon and a title in the main actions: new conversation, pages, menus.
 struct CustomNavRow: View {
@@ -99,36 +100,49 @@ struct CustomLinkRow: View {
     }
 }
 
-/// The label over a list or a time band: small, quiet, with optional trailing buttons.
+/// Top-level headings share one text style and row geometry, including the collapsible team.
 struct CustomSectionTitle<Trailing: View>: View {
     let title: String
     let style: StyleSpec
-    /// When true, trailing buttons reveal only while the pointer is on the row.
-    var buttonsOnHover = false
-    var topPadding: CGFloat = Space.md
+    var collapsed: Binding<Bool>? = nil
     @ViewBuilder let trailing: Trailing
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var hovering = false
 
     var body: some View {
-        let isHovered = hovering
         HStack(spacing: Space.sm) {
-            Text(title)
-                .font(.riffet(size: S(style.text.label), weight: .medium))
-                .tracking(0.25)
-                .foregroundStyle(palette.fg4)
-            Spacer(minLength: 0)
+            if let collapsed {
+                Button { collapsed.wrappedValue.toggle() } label: { heading }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isHeader)
+            } else {
+                heading.accessibilityAddTraits(.isHeader)
+            }
             trailing
-                .opacity(!buttonsOnHover || isHovered ? 1 : 0)
-                .animation(reduceMotion ? nil : Motion.fast, value: isHovered)
         }
-        .padding(.leading, rowInset)
         .padding(.trailing, Space.xs)
-        .padding(.top, topPadding)
         .frame(height: style.layout.sidebarRow)
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+    }
+
+    private var heading: some View {
+        HStack(spacing: Space.xs) {
+            Text(title)
+                .font(.riffet(size: S(style.text.sidebar), weight: .medium))
+                .tracking(0.25)
+            if let collapsed {
+                Image(icon: "chevron.right")
+                    .font(.riffet(size: S(style.text.label - 2), weight: .medium))
+                    .rotationEffect(.degrees(collapsed.wrappedValue ? 0 : 90))
+                    .animation(reduceMotion ? nil : Motion.fast, value: collapsed.wrappedValue)
+                    .accessibilityHidden(true)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(palette.fg3)
+        .padding(.leading, rowInset)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
     }
 }
 

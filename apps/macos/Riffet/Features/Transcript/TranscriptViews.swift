@@ -143,36 +143,6 @@ extension NSAttributedString {
     }
 }
 
-/// Moves a bright band across [layer] by masking it: the content reads dimmer except under the band.
-@MainActor
-func applyShimmer(_ layer: CALayer?, on: Bool) {
-    guard let layer else { return }
-    if !on || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-        layer.mask = nil
-        return
-    }
-    // AppKit can keep the mask but discard its animations when a row leaves the table.
-    if let mask = layer.mask, mask.animation(forKey: "shimmer") != nil {
-        mask.frame = layer.bounds.insetBy(dx: -layer.bounds.width, dy: 0)
-        return
-    }
-    let mask = CAGradientLayer()
-    mask.startPoint = CGPoint(x: 0, y: 0.5)
-    mask.endPoint = CGPoint(x: 1, y: 0.5)
-    let dim = NSColor.black.withAlphaComponent(0.55).cgColor
-    mask.colors = [dim, dim, NSColor.black.cgColor, dim, dim]
-    mask.locations = [0, 0.4, 0.5, 0.6, 1]
-    mask.frame = layer.bounds.insetBy(dx: -layer.bounds.width, dy: 0)
-    let animation = CABasicAnimation(keyPath: "locations")
-    animation.fromValue = [0, 0.0, 0.1, 0.2, 1]
-    animation.toValue = [0, 0.8, 0.9, 1.0, 1]
-    animation.duration = 1.6
-    // motion-loop: in-progress text shimmer, skipped under Reduce Motion
-    animation.repeatCount = .infinity
-    layer.mask = mask
-    mask.add(animation, forKey: "shimmer")
-}
-
 extension TextLayoutView: HoverTarget {
     func setHovered(_ on: Bool) {}
 }
@@ -378,6 +348,7 @@ final class DisclosureView: FragmentView, HoverTarget {
     private var hovering = false
     private let title = LabelView()
     private var spinner: NSProgressIndicator?
+    private var processMark: ProcessMark?
     private var elapsed: String?
     /// The chevron is a layer of its own so it can turn and fade (the web's 200 ms rotate) while
     /// the row's drawing stays put; a click changes the row once, with no redraw of the header.
@@ -418,6 +389,18 @@ final class DisclosureView: FragmentView, HoverTarget {
         }
         help = spec.help
         title.middle = spec.truncateMiddle
+        if case let .process(running) = spec.icon {
+            let mark = processMark ?? ProcessMark(frame: .zero)
+            if processMark == nil {
+                mark.host = host
+                addSubview(mark)
+                processMark = mark
+            }
+            mark.running = running
+        } else {
+            processMark?.removeFromSuperview()
+            processMark = nil
+        }
         if case .spinner = spec.icon {
             if spinner == nil {
                 let indicator = NSProgressIndicator()
@@ -517,8 +500,8 @@ final class DisclosureView: FragmentView, HoverTarget {
         var result = Metrics()
         guard let spec, let style = host?.style else { return result }
         let h = bounds.height
-        result.icon = NSRect(x: 0, y: 0, width: 16, height: h)
-        var x: CGFloat = 16 + 8
+        result.icon = NSRect(x: 0, y: 0, width: Space.lg, height: h)
+        var x = result.icon.maxX + Space.sm
         func width(of piece: DisclosureSpec.Piece) -> CGFloat {
             ceil(NSAttributedString(string: piece.text, attributes: [.font: piece.font]).lineWidth)
         }
@@ -577,6 +560,7 @@ final class DisclosureView: FragmentView, HoverTarget {
         title.frame = metrics.title
         title.text = NSAttributedString(string: spec.title, attributes: [.font: spec.titleFont, .foregroundColor: titleColor])
         spinner?.frame = NSRect(x: 1, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        processMark?.frame = NSRect(x: metrics.icon.minX, y: metrics.icon.midY - Space.sm, width: Space.lg, height: Space.lg)
         placeChevron(metrics.chevron)
     }
 
@@ -690,6 +674,7 @@ extension DisclosureSpec {
               trailing.map(\.text) == other.trailing.map(\.text), zip(trailing, other.trailing).allSatisfy({ $0.color === $1.color }) else { return false }
         switch (icon, other.icon) {
         case (.spinner, .spinner): break
+        case let (.process(a), .process(b)) where a == b: break
         case let (.symbol(a, sa, ca), .symbol(b, sb, cb)) where a == b && sa == sb && ca === cb: break
         default: return false
         }

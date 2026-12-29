@@ -78,7 +78,8 @@ enum SettingsStore {
     static func save(_ workbench: Workbench, _ body: AppSettingsUpdate) async throws {
         guard let api = workbench.host.api else { throw SettingsFailure(String(localized: "尚未连接服务器")) }
         let saved = try await api.updateSettings(body: body)
-        workbench.store.applySavedSettings(settings: saved)
+        guard workbench.host.api === api else { throw CancellationError() }
+        workbench.applySavedSettings(saved)
     }
 }
 
@@ -241,12 +242,12 @@ struct SettingsErrorText: View {
                 if let details, !details.isEmpty {
                     DisclosureGroup("错误详情") {
                         Text(details)
-                            .font(.riffet(size: S(11.5)))
+                            .font(RiffetFont.caption)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .font(.riffet(size: S(11.5)))
+                    .font(RiffetFont.caption)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

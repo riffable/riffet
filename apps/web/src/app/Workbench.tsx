@@ -1321,8 +1321,11 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     },
   };
 
+  // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
+  const panelMaximized = panelFullscreen && desktop;
   const mainContent = useWorkspaceCanvas ? (
     <WorkspaceCanvas
+      visible={!panelMaximized}
       onSplitDirection={setSplitDirection}
       usesOuterStrip={stripTabs}
       sidebarCollapsed={sidebarCollapsed}
@@ -1333,8 +1336,6 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
     />
   ) : content;
 
-  // Phones already show the panel over the whole screen, so fullscreen is a desktop affordance.
-  const panelMaximized = panelFullscreen && desktop;
   const peeking = sidebarPeek.peek;
   // The first-run guide stands in for the whole window until it is finished or skipped (patterns §1.5).
   if (firstRun.open) return <Onboarding loadBootstrap={loadBootstrap} onSelectProject={selectProject} onSelectNoProject={selectNoProject} onFinish={firstRun.finish} />;

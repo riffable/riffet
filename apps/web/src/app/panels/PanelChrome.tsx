@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconMaximize, IconMinimize, IconPanelBottom, IconPanelRight, IconPictureInPicture, IconX } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
+import { cn } from '@/lib/utils';
 import type { PanelPlacement } from './panelTabs';
 
 /** The panel's own window controls, handed to whatever fills it (the context panel, a conversation's inspector). */
@@ -19,13 +21,32 @@ export interface PanelChrome {
 
 export const PLACEMENT_ICONS = { right: IconPanelRight, bottom: IconPanelBottom, float: IconPictureInPicture } as const;
 
-/**
- * The tab row's height: 48 where the panel sits level with the conversation's header (docked,
- * fullscreen), 40 when it floats and has nothing beside it to line up with. A touch screen keeps 48
- * for its 44 buttons.
- */
-export function panelHeaderHeight(chrome: PanelChrome | undefined): string {
-  return chrome?.placement === 'float' && !chrome.fullscreen ? 'h-10 no-hover:h-12' : 'h-12';
+/** The grip fits inside the 44px floating header. Touch keeps a separate grip above the 48px tabs. */
+export function PanelHeader({ chrome, className, children }: {
+  chrome?: Pick<PanelChrome, 'placement' | 'fullscreen'>;
+  className?: string;
+  children: ReactNode;
+}) {
+  const floating = chrome?.placement === 'float' && !chrome.fullscreen;
+  return (
+    <div className="relative shrink-0 edge-b">
+      {floating && (
+        <div
+          data-panel-drag
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 flex h-3 touch-none cursor-grab items-start justify-center pt-1.5 active:cursor-grabbing no-hover:pointer-events-auto no-hover:static"
+        >
+          <span className={cn(
+            'h-[3px] w-10 rounded-full bg-fg/10 transition-colors duration-[var(--duration-base)]',
+            'group-[&:not([data-dragging]):has([data-panel-drag]:hover)]/grip:bg-fg/25 group-data-[dragging]/grip:bg-fg/35',
+          )} />
+        </div>
+      )}
+      <div data-panel-drag className={cn('flex items-stretch gap-1 px-1.5', floating ? 'h-11 no-hover:h-12' : 'h-12', className)}>
+        {children}
+      </div>
+    </div>
+  );
 }
 
 /** Placement, fullscreen and close, at the end of the panel's tab row. */

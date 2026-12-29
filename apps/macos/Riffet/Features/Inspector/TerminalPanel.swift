@@ -302,29 +302,36 @@ struct TerminalSurface<Accessory: View>: View {
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .tip("区分大小写")
+            .accessibilityLabel("区分大小写")
+            .accessibilityAddTraits(searchCaseSensitive ? .isSelected : [])
             Button { searchRegex.toggle() } label: {
                 Text(verbatim: ".*").font(RiffetFont.codeSmall)
                     .foregroundStyle(searchRegex ? palette.accent : palette.fg3)
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .tip("正则表达式")
+            .accessibilityLabel("正则表达式")
+            .accessibilityAddTraits(searchRegex ? .isSelected : [])
             Button { runSearch(forward: false) } label: {
                 Image(icon: "arrow.up").font(RiffetFont.caption)
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .disabled(searchQuery.isEmpty)
             .tip("上一个匹配")
+            .accessibilityLabel("上一个匹配")
             Button { runSearch(forward: true) } label: {
                 Image(icon: "arrow.down").font(RiffetFont.caption)
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .disabled(searchQuery.isEmpty)
             .tip("下一个匹配")
+            .accessibilityLabel("下一个匹配")
             Button { closeSearch() } label: {
                 Image(icon: "xmark").font(RiffetFont.caption)
             }
             .buttonStyle(IconButtonStyle(size: 22))
             .tip("关闭查找")
+            .accessibilityLabel("关闭查找")
         }
         .padding(.horizontal, Space.md)
         .frame(height: InspectorMetrics.headerHeight)

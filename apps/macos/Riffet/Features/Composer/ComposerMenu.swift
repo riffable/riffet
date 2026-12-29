@@ -284,31 +284,40 @@ struct ReferenceChip: View {
     let remove: () -> Void
     var open: (() -> Void)? = nil
     @Environment(\.palette) private var palette
-    @State private var hovering = false
 
     var body: some View {
+        HStack(spacing: 0) {
+            if let open {
+                Button(action: open) { label.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+            } else {
+                label
+            }
+            Button(action: remove) {
+                Image(icon: "xmark").font(RiffetFont.footnote)
+            }
+            .buttonStyle(IconButtonStyle(size: Space.xl))
+            .tip("移除引用")
+            .accessibilityLabel("移除引用")
+        }
+        .padding(.leading, Space.sm)
+        .padding(.trailing, Space.xs)
+        .frame(height: Space.xl + Space.xs)
+        .background(palette.markSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+    }
+
+    private var label: some View {
         HStack(spacing: Space.xs) {
             Image(icon: reference.kind == "session" ? "text.bubble" : "at")
                 .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
                 .foregroundStyle(palette.mark)
+                .accessibilityHidden(true)
             Text(reference.kind == "session" ? reference.title ?? reference.sessionId ?? "" : (reference.path as NSString).lastPathComponent + (reference.line.map { ":\($0.int64Value)" } ?? ""))
                 .font(RiffetFont.codeSmall)
                 .foregroundStyle(palette.fg)
                 .lineLimit(1)
-            Button(action: remove) {
-                Image(icon: "xmark")
-                    .font(RiffetFont.footnote)
-                    .foregroundStyle(palette.fg3)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("移除引用")
-            .opacity(hovering ? 1 : 0.55)
         }
-        .padding(.horizontal, Space.sm)
-        .frame(height: Space.xl + Space.xs)
-        .background(palette.markSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .frame(height: Space.xl)
         .tip(reference.path + (reference.line.map { ":\($0.int64Value)" } ?? ""))
-        .onHover { hovering = $0 }
-        .onTapGesture { open?() }
     }
 }

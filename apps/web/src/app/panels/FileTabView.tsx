@@ -19,6 +19,7 @@ import {
 } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { ContentPreview } from '@/components/ContentPreview';
+import { MediaPreview, mediaPreviewKind } from '@/components/MediaPreview';
 import { PdfPreview } from '@/components/PdfPreview';
 import { EmptyState, Input, Segmented, Spinner } from '@/components/ui/controls';
 import { Notice } from '@/components/ui/notice';
@@ -67,6 +68,7 @@ export interface FileTabViewProps {
   active?: boolean;
   /** When false, the pane is off-screen but may stay mounted; disk watch still runs while visible. */
   visible?: boolean;
+  claimAutoplay?: () => boolean;
   onDirtyChange?: (dirty: boolean) => void;
   onReference?: (reference: PromptContextReference) => void;
   onOpenPath?: (path: string, line?: number) => void;
@@ -93,6 +95,7 @@ export function FileTabView({
   lineRequest,
   active = true,
   visible = true,
+  claimAutoplay,
   onDirtyChange,
   onReference,
   onOpenPath,
@@ -205,6 +208,7 @@ export function FileTabView({
 
   const renderable = Boolean(preview && (preview.render || isHtmlPath(preview.path) || isPluginDiagramFile(preview.path, diagrams)));
   const showingRendered = renderable && rendered && !preview?.image && !edit.editing;
+  const mediaKind = preview?.render?.kind === 'media' ? mediaPreviewKind(preview.path) : undefined;
   const showingHtml = showingRendered && Boolean(preview && isHtmlPath(preview.path));
   const fileName = previewPath.split('/').at(-1) ?? previewPath;
   const reference = onReference ?? (() => {});
@@ -299,7 +303,19 @@ export function FileTabView({
         />
       </>
     );
-  })() : showingRendered && preview.render?.kind === 'pdf' ? (
+  })() : showingRendered && mediaKind ? (
+    currentSource && (
+      <MediaPreview
+        key={`${project.id}:${preview.path}:${preview.hash}`}
+        title={fileName}
+        url={projectFileUrl(project.id, preview.path)}
+        kind={mediaKind}
+        visible={visible}
+        claimAutoplay={claimAutoplay}
+        onDownload={() => downloadProjectFile(project.id, preview.path)}
+      />
+    )
+  ) : showingRendered && preview.render?.kind === 'pdf' ? (
     visible && (
       <PdfPreview
         key={`${project.id}:${preview.path}:${preview.hash}`}

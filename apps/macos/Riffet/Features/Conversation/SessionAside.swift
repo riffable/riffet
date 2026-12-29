@@ -136,9 +136,9 @@ struct SessionAside: View {
             if let goal {
                 let blocked = goal.status == "blocked"
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text(goal.objective).font(.riffet(size: S(13))).foregroundStyle(blocked ? palette.warning : palette.fg2).lineLimit(4)
+                    Text(goal.objective).font(RiffetFont.label).foregroundStyle(blocked ? palette.warning : palette.fg2).lineLimit(4)
                     if blocked, let reason = goal.reason, !reason.isEmpty {
-                        Text(reason).font(.riffet(size: S(12))).foregroundStyle(palette.warning).lineLimit(3)
+                        Text(reason).font(RiffetFont.caption).foregroundStyle(palette.warning).lineLimit(3)
                     }
                 }
                 .padding(.horizontal, Space.sm)
@@ -330,7 +330,7 @@ struct SessionAside: View {
     private func foldButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                Text(title).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, Space.sm)
@@ -387,10 +387,10 @@ private struct SessionOutputSheet: View {
             leading: {
                 if segments.count > 1 {
                     Button { index -= 1 } label: { Image(icon: "chevron.left") }
-                        .buttonStyle(IconButtonStyle()).tip("上一个").disabled(index == 0)
+                        .buttonStyle(IconButtonStyle()).tip("上一个").accessibilityLabel("上一个").disabled(index == 0)
                     Text(verbatim: "\(index + 1) / \(segments.count)").font(RiffetFont.caption.monospacedDigit())
                     Button { index += 1 } label: { Image(icon: "chevron.right") }
-                        .buttonStyle(IconButtonStyle()).tip("下一个").disabled(index + 1 >= segments.count)
+                        .buttonStyle(IconButtonStyle()).tip("下一个").accessibilityLabel("下一个").disabled(index + 1 >= segments.count)
                 }
                 Button("查看文件") { dismiss(); openFile() }.buttonStyle(ChipButtonStyle())
             }

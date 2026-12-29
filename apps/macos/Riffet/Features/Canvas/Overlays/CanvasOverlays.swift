@@ -44,7 +44,7 @@ struct CanvasActionBar: View {
                     .font(.riffet(size: S(11)).monospacedDigit())
                     .foregroundStyle(palette.fg3)
                     .lineLimit(1)
-                    .padding(.trailing, 4)
+                    .padding(.trailing, Space.xs)
             }
             if canCopy { button("doc.on.doc", "copy", onCopy) }
             if canOpen { button("arrow.up.right.square", "openInChat", onOpen) }
@@ -55,12 +55,13 @@ struct CanvasActionBar: View {
                 .buttonStyle(IconButtonStyle(size: 24))
                 .disabled(forking)
                 .tip(strings["forkFromHere"] ?? "")
+                .accessibilityLabel(strings["forkFromHere"] ?? "")
             }
             button("info.circle", "details", onDetails)
         }
         .padding(.leading, 10)
-        .padding(.trailing, 2)
-        .padding(.vertical, 2)
+        .padding(.trailing, Space.xxs)
+        .padding(.vertical, Space.xxs)
         .canvasPanel()
         .fixedSize()
         .onHover(perform: onPoint)
@@ -70,6 +71,7 @@ struct CanvasActionBar: View {
         Button(action: action) { Image(icon: icon) }
             .buttonStyle(IconButtonStyle(size: 24))
             .tip(strings[key] ?? "")
+            .accessibilityLabel(strings[key] ?? "")
     }
 }
 
@@ -84,12 +86,12 @@ struct CanvasCallTip: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(icon: Self.symbol(tip.tool)).font(.system(size: S(10))).foregroundStyle(tip.failed == true ? palette.danger : palette.fg4)
-                Text(verbatim: tip.name).font(.riffet(size: S(11), weight: .medium)).foregroundStyle(palette.fg2)
+                Text(verbatim: tip.name).font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.fg2)
                 Spacer(minLength: 12)
                 Text(verbatim: tip.time).font(.riffet(size: S(11)).monospacedDigit()).foregroundStyle(palette.fg4)
             }
             if let words = tip.words {
-                Text(verbatim: words).font(.riffet(size: S(12))).foregroundStyle(palette.fg).lineLimit(2)
+                Text(verbatim: words).font(RiffetFont.caption).foregroundStyle(palette.fg).lineLimit(2)
             }
             if let code = tip.code {
                 Text(verbatim: code).font(.riffet(size: S(11), design: .monospaced)).foregroundStyle(palette.fg2).lineLimit(3)
@@ -99,11 +101,11 @@ struct CanvasCallTip: View {
                     .font(.riffet(size: S(10.5), design: .monospaced))
                     .foregroundStyle(tip.failed == true ? palette.danger.opacity(0.8) : palette.fg3)
                     .lineLimit(5)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
                     .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, Space.sm)
         .frame(maxWidth: 380, alignment: .leading)
         .canvasPanel()
         .fixedSize()
@@ -147,7 +149,7 @@ struct CanvasTrackLabel: View {
                 .lineLimit(1)
                 .truncationMode(external ? .head : .tail)
         }
-        .padding(.horizontal, 8).padding(.vertical, 2)
+        .padding(.horizontal, Space.sm).padding(.vertical, Space.xxs)
         .frame(maxWidth: 180)
         .background(paper.opacity(0.9), in: Capsule())
         .overlay(Capsule().strokeBorder(palette.lineSoft, lineWidth: 1))
@@ -196,7 +198,7 @@ struct CanvasZoomControls: View {
             button("plus", "zoomIn", enabled: true) { onZoom(1.25) }
             button("arrow.up.left.and.arrow.down.right", "showAll", enabled: true, onFit)
         }
-        .padding(2)
+        .padding(Space.xxs)
         .canvasPanel()
     }
 
@@ -205,6 +207,7 @@ struct CanvasZoomControls: View {
             .buttonStyle(IconButtonStyle(size: 26))
             .disabled(!enabled)
             .tip(strings[key] ?? "")
+            .accessibilityLabel(strings[key] ?? "")
     }
 }
 
@@ -224,6 +227,7 @@ struct CanvasReplayBar: View {
             Button(action: onToggle) { Image(icon: playing ? "pause.fill" : "play.fill") }
                 .buttonStyle(IconButtonStyle(size: 26))
                 .tip(strings[playing ? "pause" : "play"] ?? "")
+                .accessibilityLabel(strings[playing ? "pause" : "play"] ?? "")
             Slider(value: Binding(get: { Double(min(index, count - 1)) }, set: { index = Int($0.rounded()) }), in: 0...Double(max(count - 1, 1)))
                 .controlSize(.small)
                 .accessibilityLabel(strings["replayPosition"] ?? "")
@@ -231,8 +235,9 @@ struct CanvasReplayBar: View {
             Button(action: onEnd) { Image(icon: "xmark") }
                 .buttonStyle(IconButtonStyle(size: 26))
                 .tip(strings["endReplay"] ?? "")
+                .accessibilityLabel(strings["endReplay"] ?? "")
         }
-        .padding(.horizontal, 8).padding(.vertical, 4)
+        .padding(.horizontal, Space.sm).padding(.vertical, Space.xs)
         .frame(maxWidth: 520)
         .canvasPanel(radius: 12)
     }
@@ -249,7 +254,7 @@ struct CanvasPulseBadge: View {
             Text(verbatim: "\(Int(pulse.rate.rounded())) t/s").font(.riffet(size: S(11)).monospacedDigit())
         }
         .foregroundStyle(palette.accent)
-        .padding(.horizontal, 8).padding(.vertical, 2)
+        .padding(.horizontal, Space.sm).padding(.vertical, Space.xxs)
         .background(palette.accentSoft, in: Capsule())
     }
 }

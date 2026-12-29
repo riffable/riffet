@@ -93,9 +93,9 @@ struct AttemptsSheet: View {
         ) {
             if let started {
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text("已开始 \(started.group.attempts.count) 个尝试").font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                    Text("已开始 \(started.group.attempts.count) 个尝试").font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                     ForEach(started.warnings, id: \.self) { warning in
-                        Text(warning).font(.riffet(size: S(12))).foregroundStyle(palette.warning).fixedSize(horizontal: false, vertical: true)
+                        Text(warning).font(RiffetFont.caption).foregroundStyle(palette.warning).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else {
@@ -118,10 +118,11 @@ struct AttemptsSheet: View {
                                 LaunchTargetPicker(workbench: workbench, choice: $row.choice, projectId: projectId)
                                 if rows.count > 2 {
                                     Button { rows.removeAll { $0.id == $row.wrappedValue.id } } label: {
-                                        Image(icon: "xmark.circle.fill").font(.riffet(size: S(13)))
+                                        Image(icon: "xmark.circle.fill").font(RiffetFont.label)
                                     }
                                     .buttonStyle(IconButtonStyle(size: 22))
                                     .tip("移除这个尝试")
+                                    .accessibilityLabel("移除这个尝试")
                                 }
                             }
                         }
@@ -134,7 +135,7 @@ struct AttemptsSheet: View {
                     }
                 }
                 if hasDuplicate {
-                    Text("有重复配置").font(.riffet(size: S(12))).foregroundStyle(palette.danger)
+                    Text("有重复配置").font(RiffetFont.caption).foregroundStyle(palette.danger)
                 }
                 OrchestrationField(label: String(localized: "起点"), hint: String(localized: "未提交改动不在起点内。")) {
                     GitField(placeholder: String(localized: "分支或提交（可选）"), text: $base)
@@ -268,8 +269,8 @@ struct AttemptStrip: View {
             if let shown {
                 Button { workbench.openAttemptGroup(id: shown.group.id, projectId: shown.group.projectId) } label: {
                     HStack(spacing: Space.xs) {
-                        Image(icon: "square.split.2x1").font(.riffet(size: S(11)))
-                        Text("并行尝试").font(.riffet(size: S(12)))
+                        Image(icon: "square.split.2x1").font(RiffetFont.footnote)
+                        Text("并行尝试").font(RiffetFont.caption)
                         let alive = shown.attempts.filter { attempt in shown.group.attempts.first { $0.sessionId == attempt.sessionId }?.discardedAt == nil }
                         Text("\(alive.filter { (liveStates[$0.sessionId] ?? $0.state ?? .idle).isTerminal }.count)/\(alive.count)")
                             .font(.riffet(size: S(11.5)).monospacedDigit()).foregroundStyle(palette.fg4)
@@ -281,7 +282,7 @@ struct AttemptStrip: View {
                 HStack(spacing: 2) {
                     ForEach(shown.attempts, id: \.sessionId) { attempt in tab(attempt, group: shown.group) }
                 }
-                .padding(2)
+                .padding(Space.xxs)
                 .background(palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
                 Spacer(minLength: Space.sm)
                 trailing(shown)
@@ -314,7 +315,7 @@ struct AttemptStrip: View {
             HStack(spacing: Space.xs + 2) {
                 AttemptStateDot(state: state)
                 Text(attempt.target.agent.map(backendLabel) ?? String(localized: "默认"))
-                    .font(.riffet(size: S(12.5), weight: .medium))
+                    .font(RiffetFont.barTitle)
                 if group.adopted?.sessionId == attempt.sessionId {
                     Image(icon: "checkmark").font(.riffet(size: S(10), weight: .semibold)).foregroundStyle(palette.success).tip("已采用")
                 }
@@ -326,7 +327,7 @@ struct AttemptStrip: View {
                         }
                         .font(.riffet(size: S(11)).monospacedDigit())
                     } else {
-                        Text("无改动").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+                        Text("无改动").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
                     }
                 }
             }
@@ -345,7 +346,7 @@ struct AttemptStrip: View {
     private func trailing(_ shown: AttemptComparisonResult) -> some View {
         if let adopted = shown.group.adopted {
             if adopted.sessionId == session.id {
-                Label("已采用", icon: "checkmark").font(.riffet(size: S(12))).foregroundStyle(palette.success)
+                Label("已采用", icon: "checkmark").font(RiffetFont.caption).foregroundStyle(palette.success)
             }
         } else if let current {
             HStack(spacing: Space.xs) {
@@ -449,9 +450,9 @@ struct AdoptSheet: View {
         ) {
             if let keptWarnings {
                 VStack(alignment: .leading, spacing: Space.xs) {
-                    Text("已合并，部分 Worktree 未能移除：").font(.riffet(size: S(12.5))).foregroundStyle(palette.fg2)
+                    Text("已合并，部分 Worktree 未能移除：").font(RiffetFont.label).foregroundStyle(palette.fg2)
                     ForEach(keptWarnings, id: \.self) { warning in
-                        Text(warning).font(.riffet(size: S(12))).foregroundStyle(palette.warning).fixedSize(horizontal: false, vertical: true)
+                        Text(warning).font(RiffetFont.caption).foregroundStyle(palette.warning).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             } else {

@@ -11,6 +11,7 @@ import { Tip } from '@/components/ui/tooltip';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
+import { SidebarGroupHeading, SidebarSectionHeading } from '@/components/ui/sidebar-heading';
 import { SidebarDestinationRows } from '../../SidebarDestinationRows';
 import { SIDEBAR_DESTINATION_META, type WebSidebarDestination } from '../../sidebarDestinations';
 import { useStores } from '../../state/stores';
@@ -39,6 +40,7 @@ function SidebarDemo() {
   const mobile = useMediaQuery(MOBILE_LAYOUT_QUERY);
   const [saved, save] = useState<readonly string[]>(['tasks', 'council', 'plugins']);
   const [active, setActive] = useState<string>();
+  const [expanded, setExpanded] = useState(false);
   return <div className="w-56 rounded-xl bg-sidebar p-2">
     <SidebarDestinationRows mobile={mobile} saved={saved} save={save}
       offered={['tasks', 'automations', 'council', 'marks', 'plugins']}
@@ -48,6 +50,10 @@ function SidebarDemo() {
       }}
       onCustomize={() => void nav.navigate(() => nav.openSettings('sidebar'), { keepUnderlying: true })}
     />
+    <SidebarSectionHeading title={t`团队`} mobile={mobile} expanded={expanded} onToggle={() => setExpanded(!expanded)} />
+    {expanded && <div className="flex h-7 items-center px-2 text-sm text-fg-2">Riffet</div>}
+    <SidebarSectionHeading title={t({ message: '会话', context: 'workbench-session-noun' })} mobile={mobile} />
+    <SidebarGroupHeading mobile={mobile}>{t`今天`}</SidebarGroupHeading>
   </div>;
 }
 

@@ -77,6 +77,7 @@ struct BoxSpec {
 /// that brightens under the pointer, a chevron, and trailing status. Laid out by its view.
 struct DisclosureSpec {
     enum Icon {
+        case process(running: Bool)
         case symbol(String, size: CGFloat, color: NSColor)
         case spinner
     }

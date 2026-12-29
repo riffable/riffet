@@ -1385,6 +1385,7 @@ msgid "仅限你主动新建的会话，模型对话除外。"
 msgstr "Only sessions you start yourself, excluding model chats."
 
 #: src/app/design/mac/TypeChapter.tsx
+#: src/app/design/patterns/OverlayChapter.tsx
 msgid "今天"
 msgstr "Today"
 
@@ -1517,6 +1518,11 @@ msgctxt "settings-session-label"
 msgid "会话"
 msgstr "Session"
 
+#: src/app/design/patterns/OverlayChapter.tsx
+msgctxt "workbench-session-noun"
+msgid "会话"
+msgstr "Session"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "会话 · 项目 · 插件 · 收藏 · 产出 · 审批 · 终端"
 msgstr "conversation · project · plugin · favorite · output · approval · terminal"
@@ -1623,8 +1629,8 @@ msgid "位置"
 msgstr "Position"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
-msgid "位置 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
-msgstr "Position · fullscreen · close, quiet icon-xs; the title bar is 48 high and draggable"
+msgid "位置 · 全屏 · 关闭，quiet icon-xs；桌面悬浮高 44，停靠和全屏高 48"
+msgstr "Placement · Full screen · Close, quiet icon-xs. Desktop height 44 when floating, 48 when docked or full screen"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "位置与尺寸"
@@ -3552,6 +3558,10 @@ msgstr "Fence in an answer"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "回答页脚下方；运行中图标换为转圈"
 msgstr "Under the answer footer; a spinner replaces the icon while it runs"
+
+#: src/app/design/patterns/OverlayChapter.tsx
+msgid "团队"
+msgstr "Team"
 
 #: src/app/settings/settingsSections.ts
 msgctxt "settings-section"
@@ -10873,6 +10883,10 @@ msgstr "Rules for choosing a control"
 #: src/app/settings/ThemeEditor.tsx
 msgid "选择文件…"
 msgstr "Choose file…"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "选择本地音视频"
+msgstr "Choose a local video or audio file"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "选择模型"

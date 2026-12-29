@@ -508,7 +508,8 @@ struct ModelPanel: View {
                         .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg4)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IconButtonStyle(size: Space.xl))
+                .tip("清除搜索")
                 .accessibilityLabel("清除搜索")
             }
         }

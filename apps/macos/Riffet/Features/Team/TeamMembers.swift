@@ -36,7 +36,7 @@ extension Workbench {
             do {
                 let saved = try await api.setTeamMemberOrder(order: order)
                 guard host.api === api else { return }
-                listStore.applySavedSettings(settings: saved)
+                applySavedSettings(saved)
             } catch {
                 guard host.api === api else { return }
                 sessionMenuToast = .error(error.riffetMessage)

@@ -256,8 +256,9 @@ struct RoomLiveTurnsDetailOverlay: View {
                                         .font(RiffetFont.footnote)
                                         .foregroundStyle(palette.fg3)
                                 }
-                                .buttonStyle(.plain)
-                                .tip(String(localized: "停止"))
+                                .buttonStyle(IconButtonStyle(size: Space.xl))
+                                .tip("停止")
+                                .accessibilityLabel("停止")
                             }
                         }
                     }

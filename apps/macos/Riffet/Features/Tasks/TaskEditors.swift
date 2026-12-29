@@ -148,7 +148,7 @@ struct AutomationEditorSheet: View {
                 GitField(placeholder: "30 8 * * 1-5", text: Binding(get: { customText }, set: { customText = $0; cronError = nil }))
             }
             if let line = cronNote {
-                Text(line).font(.riffet(size: S(11.5))).foregroundStyle(cronError == nil ? palette.fg3 : palette.danger).monospacedDigit()
+                Text(line).font(RiffetFont.caption).foregroundStyle(cronError == nil ? palette.fg3 : palette.danger).monospacedDigit()
             }
         default:
             EmptyView()
@@ -175,7 +175,7 @@ struct AutomationEditorSheet: View {
 
     private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
         HStack(spacing: Space.md) {
-            Text(title).font(.riffet(size: S(13)))
+            Text(title).font(RiffetFont.label)
             Spacer(minLength: 0)
             Toggle(title, isOn: isOn)
                 .labelsHidden()
@@ -294,7 +294,7 @@ private struct EditorSheet<Content: View>: View {
             },
             leading: {
                 if let error {
-                    Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2).textSelection(.enabled)
+                    Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(2).textSelection(.enabled)
                 }
                 if busy { Spinner(size: .small) }
             }
@@ -311,10 +311,10 @@ private struct EditorField<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs + 2) {
-            Text(label).font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg2)
+            Text(label).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg2)
             content
             if let hint {
-                Text(hint).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true)
+                Text(hint).font(RiffetFont.caption).foregroundStyle(palette.fg3).fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -498,6 +498,8 @@ export function paneTabZones(tabs: readonly WorkspaceTab[], sessions: ReadonlyMa
 export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard = defaultConfirmDiscard }: WorkspaceDeps) {
   const loaded = readWorkspace();
   const store = createStore<WorkspaceState>(loaded.state);
+  // Only a new file opening may start playback. Restored tabs and pane moves keep quiet.
+  const playedVideos = new Set(loaded.state.panes.flatMap(pane => pane.tabs.filter(tab => tab.kind === 'file').map(tab => tab.id)));
   const closedStack: ClosedTab[] = [];
   let pendingKeep = '';
   let launched: { sessionId: string; at: number } | undefined;
@@ -803,6 +805,11 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
       return insertTab(targetPane({ split: true, ...options }, 'collaboration'), {
         id, kind: 'collaboration', projectId, runId, preview: false,
       });
+    },
+    claimVideoAutoplay(tabId: string) {
+      if (playedVideos.has(tabId) || tabLocation(tabId)?.tab.kind !== 'file') return false;
+      playedVideos.add(tabId);
+      return true;
     },
     openFile(options: OpenFileOptions) {
       const id = fileTabId(options.projectId, options.path);
@@ -1253,6 +1260,7 @@ export function createWorkspaceStore({ lists, nav, ui, handlers, confirmDiscard 
   }
   store.subscribe(() => {
     const state = store.get();
+    for (const id of playedVideos) if (!tabLocation(id)) playedVideos.delete(id);
     const workspace = serializedWorkspace(state);
     if (workspace !== persisted.workspace) writeStored(STORAGE.workspace, workspace);
     if (state.tabStyle !== persisted.tabStyle) writeStored(STORAGE.style, state.tabStyle === DEFAULT_TAB_STYLE ? undefined : state.tabStyle);

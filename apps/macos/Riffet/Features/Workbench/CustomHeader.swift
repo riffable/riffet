@@ -371,7 +371,7 @@ private struct SessionTab: View, Equatable {
                     Circle().fill(palette.fg).frame(width: 6, height: 6)
                 }
             }
-            .frame(width: 18, height: 18)
+            .frame(width: Space.xl, height: Space.xl)
         }
         .padding(.leading, 10)
         .padding(.trailing, 5)

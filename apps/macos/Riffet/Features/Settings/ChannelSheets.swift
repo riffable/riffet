@@ -49,10 +49,10 @@ struct ChannelCheckRow<Action: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
             icon.frame(width: 16)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.riffet(size: S(13))).foregroundStyle(palette.fg)
+                Text(title).font(RiffetFont.label).foregroundStyle(palette.fg)
                 if let detail {
                     Text(detail)
-                        .font(.riffet(size: S(11.5)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -101,10 +101,10 @@ struct ChannelBindCodeView: View {
                     CopyButton(text: code.code, help: String(localized: "复制"))
                 }
                 Text(expired ? String(localized: "已过期") : String(localized: "有效至 \(expiry(code))"))
-                    .font(.riffet(size: S(11.5)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg3)
                 Text("在飞书私聊机器人发送 /bind \(code.code)")
-                    .font(.riffet(size: S(12.5)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(palette.fg2)
                     .textSelection(.enabled)
                 if expired { SettingsActionButton("重新生成", symbol: "arrow.clockwise") { Task { await generate() } }.disabled(busy) }
@@ -175,6 +175,7 @@ struct ChannelAddSheet: View {
     let model: ChannelsModel
     @Environment(\.dismiss) private var dismiss
     @State private var step: Step
+    @State private var savingCredentials = false
 
     init(mode: Mode, model: ChannelsModel) {
         self.mode = mode
@@ -190,7 +191,7 @@ struct ChannelAddSheet: View {
 
     var body: some View {
         // Each step carries its own buttons, so the footer is left to them.
-        SheetScaffold(Text(verbatim: title), scrolls: false, primary: nil, cancelTitle: nil) {
+        SheetScaffold(Text(verbatim: title), scrolls: false, primary: nil, cancelTitle: nil, busy: savingCredentials, autoFocus: step == .manual) {
             switch step {
             case .scan:
                 ChannelScanStep(
@@ -205,7 +206,7 @@ struct ChannelAddSheet: View {
                     }
                 )
             case .manual:
-                ChannelManualStep(kind: kind, account: mode.account, onCancel: { dismiss() }) { account in
+                ChannelManualStep(kind: kind, account: mode.account, busy: $savingCredentials, onCancel: { dismiss() }) { account in
                     Task { await model.reload() }
                     if case .replace = mode { dismiss() } else { step = .progress(accountId: account.id, manual: true) }
                 }
@@ -251,7 +252,7 @@ private struct ChannelScanStep: View {
                         .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.lineSoft))
                         .opacity(expired ? 0.3 : 1)
                 }
-                Text("用飞书扫码").font(.riffet(size: S(13))).foregroundStyle(palette.fg)
+                Text("用飞书扫码").font(RiffetFont.label).foregroundStyle(palette.fg)
                 Button("在浏览器中打开") {
                     if let url = URL(string: registration.url) { NSWorkspace.shared.open(url) }
                 }
@@ -260,7 +261,7 @@ private struct ChannelScanStep: View {
                     SettingsActionButton("重新生成", symbol: "arrow.clockwise", kind: .primary) { attempt += 1 }
                 } else if let date = ServerTime.date(registration.expiresAt) {
                     Text("有效至 \(date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits)))")
-                        .font(.riffet(size: S(11.5)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                 }
             } else if error == nil {
@@ -322,12 +323,13 @@ private struct ChannelManualStep: View {
     @State private var appId: String
     @State private var appSecret = ""
     @State private var domain: String
-    @State private var busy = false
+    @Binding var busy: Bool
     @State private var error: String?
 
-    init(kind: String, account: ChannelAccount?, onCancel: @escaping () -> Void, onSaved: @escaping (ChannelAccount) -> Void) {
+    init(kind: String, account: ChannelAccount?, busy: Binding<Bool>, onCancel: @escaping () -> Void, onSaved: @escaping (ChannelAccount) -> Void) {
         self.kind = kind
         self.account = account
+        _busy = busy
         self.onCancel = onCancel
         self.onSaved = onSaved
         _appId = State(initialValue: account?.appId ?? "")
@@ -335,7 +337,7 @@ private struct ChannelManualStep: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: Space.md) {
             Form {
                 SettingsRow("App ID") {
                     TextField("", text: $appId)
@@ -366,7 +368,9 @@ private struct ChannelManualStep: View {
             SettingsErrorText(message: error)
             HStack {
                 Spacer()
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction).buttonStyle(SolidButtonStyle(kind: .secondary))
+                Button("取消", action: onCancel)
+                    .buttonStyle(SolidButtonStyle(kind: .secondary))
+                    .disabled(busy)
                 Button("保存") { Task { await save() } }
                     .buttonStyle(SolidButtonStyle(kind: .primary))
                     .keyboardShortcut(.defaultAction)
@@ -376,7 +380,9 @@ private struct ChannelManualStep: View {
     }
 
     private func save() async {
+        guard !busy else { return }
         busy = true
+        defer { busy = false }
         error = nil
         let id = appId.trimmingCharacters(in: .whitespaces)
         let secret = appSecret.trimmingCharacters(in: .whitespaces)
@@ -388,7 +394,6 @@ private struct ChannelManualStep: View {
             }
         } catch {
             self.error = error.riffetMessage
-            busy = false
         }
     }
 }

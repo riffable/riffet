@@ -543,7 +543,7 @@ struct AgentProviderEditor: View {
                 Spacer(minLength: Space.sm)
                 if let enabled = draft.enabledModels {
                     Text("已选 \(enabled.count) / \(candidates.count) 个")
-                        .font(.riffet(size: S(11.5)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                     Button("全不选") { draft.enabledModels = [] }
                         .buttonStyle(SolidButtonStyle(kind: .quiet))
@@ -646,7 +646,7 @@ struct AgentProviderEditor: View {
     private func modalityRow(_ id: String, disabled: Bool) -> some View {
         let current = draft.modalities[id] ?? ["text"]
         return HStack(spacing: 12) {
-            Text("输入类型").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+            Text("输入类型").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
             Toggle("文本", isOn: modalityBinding(id, "text", current: current)).disabled(disabled || (current == ["text"]))
             Toggle("图片", isOn: modalityBinding(id, "image", current: current)).disabled(disabled)
         }
@@ -672,7 +672,7 @@ struct AgentProviderEditor: View {
         let stored = draft.contextWindows[id]
         let presets: [Int64] = [131_072, 200_000, 262_144, 1_048_576]
         return HStack(spacing: 12) {
-            Text("上下文长度").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+            Text("上下文长度").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
             FormPicker("上下文长度", selection: Binding(get: { stored ?? 0 }, set: { draft.contextWindows[id] = $0 == 0 ? nil : $0 })) {
                 // The catalog already applies a saved declaration, so only an undeclared id shows the gateway's own figure.
                 Text(baseline.contextWindows[id] != nil

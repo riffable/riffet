@@ -11,8 +11,7 @@ import type {
   ModelInfo,
 } from '@contracts';
 import { UnderlineTabs, underlineTabId } from '@/components/ui/controls';
-import { cn } from '@/lib/utils';
-import { panelHeaderHeight, PanelWindowControls, type PanelChrome } from '@/app/panels/PanelChrome';
+import { PanelHeader, PanelWindowControls, type PanelChrome } from '@/app/panels/PanelChrome';
 import type { InspectorTab } from './ModelChatTranscript';
 import { ContextTab } from './ModelChatContextTab';
 import { ParamsTab } from './ModelChatParamsTab';
@@ -71,7 +70,7 @@ export function ModelChatInspector({
 
   return (
     <aside className="flex h-full min-h-0 min-w-0 w-full flex-col bg-transparent" aria-label={t`参数、上下文与 Wire`}>
-      <div data-panel-drag className={cn('flex shrink-0 items-stretch gap-2 edge-b px-1.5', panelHeaderHeight(chrome))}>
+      <PanelHeader chrome={chrome} className="gap-2">
         <UnderlineTabs
           value={activeTab}
           onChange={onTabChange}
@@ -86,7 +85,7 @@ export function ModelChatInspector({
         <div className="ml-auto flex shrink-0 items-center pr-1.5">
           {chrome && <PanelWindowControls chrome={chrome} />}
         </div>
-      </div>
+      </PanelHeader>
 
       <div id={panelId} role="tabpanel" aria-labelledby={underlineTabId(panelId, activeTab)} className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {activeTab === 'params' && (

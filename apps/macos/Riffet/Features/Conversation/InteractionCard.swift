@@ -183,7 +183,7 @@ struct InteractionCardView: View {
             }
             if summaryContext?.session.shownTitle != title {
                 HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                    Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                    Text(title).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                         .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -200,11 +200,11 @@ struct InteractionCardView: View {
                 ExpiryCountdown(workbench: workbench, sessionID: sessionID, interaction: shown, failed: { extendError = $0 })
             }
             if let message = summaryNotice {
-                Text(message).font(.riffet(size: S(12))).foregroundStyle(palette.warning)
+                Text(message).font(RiffetFont.caption).foregroundStyle(palette.warning)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             if let message = state.error?.message ?? extendError, !message.isEmpty {
-                Text(message).font(.riffet(size: S(12))).foregroundStyle(palette.danger)
+                Text(message).font(RiffetFont.caption).foregroundStyle(palette.danger)
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             ViewThatFits(in: .horizontal) {
@@ -656,10 +656,10 @@ struct InteractionCardView: View {
                     PanelRule()
                     Button("查看完整计划", action: openDetails)
                         .buttonStyle(.plain)
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.accent)
                         .padding(.horizontal, Space.md)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, Space.sm)
                 }
             }
             .background(blockFill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -679,7 +679,7 @@ struct InteractionCardView: View {
             .background(blockFill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         } else {
             Text(message)
-                .font(.riffet(size: S(13)))
+                .font(RiffetFont.label)
                 .foregroundStyle(palette.fg2)
                 .lineSpacing(3)
                 .textSelection(.enabled)
@@ -814,7 +814,7 @@ struct InteractionCardView: View {
     }
 
     private func noticeLine(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.riffet(size: S(12))).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(RiffetFont.caption).foregroundStyle(color).fixedSize(horizontal: false, vertical: true)
     }
 
     private var footer: some View {
@@ -841,7 +841,7 @@ struct InteractionCardView: View {
     private var footerButtonIDs: [String] { shown.actions.filter { $0.id != "next" }.map(\.id) }
 
     private var postingStatus: some View {
-        HStack(spacing: 6) { Spinner(size: .mini); Text("提交中…") }.font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+        HStack(spacing: 6) { Spinner(size: .mini); Text("提交中…") }.font(RiffetFont.caption).foregroundStyle(palette.fg3)
     }
 
     /// Trailing end of a title row: the wait for an action with no button here, or the offline note.
@@ -850,7 +850,7 @@ struct InteractionCardView: View {
         if submission?.phase == .posting, !(postingAction.map(buttonActions.contains) ?? false) {
             postingStatus
         } else if !connected {
-            Text("重连后提交").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+            Text("重连后提交").font(RiffetFont.caption).foregroundStyle(palette.fg3)
         }
     }
 

@@ -9,6 +9,7 @@ struct RiffetDateField: View {
     var minimum: Date? = nil
     var maximum: Date? = nil
     var components: DatePickerComponents = .date
+    @Environment(\.isEnabled) private var enabled
     @State private var calendarOpen = false
     @FocusState private var focused: Bool
     @Environment(\.palette) private var palette
@@ -23,6 +24,7 @@ struct RiffetDateField: View {
                     Image(icon: "calendar").font(RiffetFont.text(RiffetTextSize.xs)).foregroundStyle(palette.fg3)
                 }
                 .buttonStyle(IconButtonStyle(size: 20))
+                .accessibilityLabel("日历")
                 .tip("日历")
                 .stylePopover(isPresented: $calendarOpen) {
                     CalendarGrid(selection: $selection, minimum: minimum, maximum: maximum)
@@ -34,6 +36,7 @@ struct RiffetDateField: View {
         .padding(.trailing, components.contains(.date) ? Space.xxs : Space.sm)
         .frame(minHeight: Space.xl + Space.xs)
         .fieldBezel(focused: focused)
+        .onChange(of: enabled) { _, enabled in if !enabled { calendarOpen = false } }
     }
 }
 
@@ -60,6 +63,7 @@ private struct DateText: NSViewRepresentable {
 
     func updateNSView(_ picker: NSDatePicker, context: Context) {
         context.coordinator.selection = $selection
+        picker.isEnabled = context.environment.isEnabled
         var elements: NSDatePicker.ElementFlags = []
         if components.contains(.date) { elements.insert(.yearMonthDay) }
         if components.contains(.hourAndMinute) { elements.insert(.hourMinute) }
@@ -78,7 +82,7 @@ private struct DateText: NSViewRepresentable {
         init(selection: Binding<Date>) { self.selection = selection }
 
         @MainActor @objc func changed(_ picker: NSDatePicker) {
-            if selection.wrappedValue != picker.dateValue { selection.wrappedValue = picker.dateValue }
+            if picker.isEnabled, selection.wrappedValue != picker.dateValue { selection.wrappedValue = picker.dateValue }
         }
     }
 }
@@ -105,6 +109,7 @@ private struct CalendarGrid: NSViewRepresentable {
 
     func updateNSView(_ picker: NSDatePicker, context: Context) {
         context.coordinator.selection = $selection
+        picker.isEnabled = context.environment.isEnabled
         picker.minDate = minimum
         picker.maxDate = maximum
         if picker.dateValue != selection { picker.dateValue = selection }

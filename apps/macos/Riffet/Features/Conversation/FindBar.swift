@@ -11,29 +11,32 @@ struct FindBar: View {
     @State private var query = ""
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(icon: "magnifyingglass").font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4)
+        HStack(spacing: Space.xs + Space.xxs) {
+            Image(icon: "magnifyingglass").font(RiffetFont.caption).foregroundStyle(palette.fg4)
+                .accessibilityHidden(true)
             TextField("在会话中查找", text: $query)
                 .textFieldStyle(.plain)
-                .font(.riffet(size: S(12.5)))
+                .font(RiffetFont.label)
                 .focused($focused)
                 .frame(width: 150)
                 .onSubmit { NSEvent.modifierFlags.contains(.shift) ? workbench.findPrevious() : workbench.findNext() }
                 .onExitCommand { close() }
             Text(count(workbench.find))
-                .font(.riffet(size: S(11.5)).monospacedDigit())
+                .font(RiffetFont.caption.monospacedDigit())
                 .foregroundStyle(palette.fg3)
                 .opacity(query.isEmpty ? 0 : 1)
             Button { workbench.findPrevious() } label: { Image(icon: "chevron.up") }
-                .tip("上一个")
+                .tip("上一个").accessibilityLabel("上一个")
+                .disabled((workbench.find?.total ?? 0) == 0)
             Button { workbench.findNext() } label: { Image(icon: "chevron.down") }
-                .tip("下一个")
+                .tip("下一个").accessibilityLabel("下一个")
+                .disabled((workbench.find?.total ?? 0) == 0)
             Button { close() } label: { Image(icon: "xmark") }
-                .tip("关闭查找")
+                .tip("关闭查找").accessibilityLabel("关闭查找")
         }
-        .buttonStyle(IconButtonStyle(size: 22))
+        .buttonStyle(IconButtonStyle(size: Space.xl))
         .padding(.leading, Space.sm)
-        .padding(.trailing, 4)
+        .padding(.trailing, Space.xs)
         .frame(height: 30)
         .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgElevated))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))

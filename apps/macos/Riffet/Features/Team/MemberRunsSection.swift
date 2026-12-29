@@ -90,12 +90,16 @@ struct MemberRunsSection: View {
         }
         .sheet(isPresented: Binding(get: { selected != nil }, set: { if !$0 { selected = nil } })) {
             if let run = selected {
-                SheetScaffold(Text(run.title), detail: Text(run.label),
-                    primary: run.sessionId.map { id in SheetAction("查看记录") {
+                let open = run.sessionId.map { id in
+                    SheetAction("查看记录") {
                         selected = nil
                         onOpen?()
                         workbench.open(sessionId: id)
-                    } }, cancelTitle: "关闭") {
+                    }
+                }
+                SheetScaffold(Text(run.title), detail: Text(run.label),
+                    primary: open ?? SheetAction("关闭") { selected = nil },
+                    cancelTitle: open == nil ? nil : "关闭") {
                     VStack(alignment: .leading, spacing: Space.md) {
                         if let error = run.error {
                             SettingsErrorText(message: String(localized: "后台运行失败"), details: ErrorsKt.safeErrorDiagnostic(text: error))

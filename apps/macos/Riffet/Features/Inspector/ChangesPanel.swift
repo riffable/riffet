@@ -201,7 +201,7 @@ struct ChangesPanel: View {
     }
 
     private var refreshButton: some View {
-        Button { Task { await refresh() } } label: { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
+        Button { Task { await refresh() } } label: { Image(icon: "arrow.clockwise").font(RiffetFont.caption) }
             .buttonStyle(IconButtonStyle())
             .tip(GitCopy.refresh)
             .accessibilityLabel(GitCopy.refresh)
@@ -334,7 +334,7 @@ struct ChangesPanel: View {
                 .tip(state == .on ? GitCopy.unstageAll : GitCopy.stageAll)
                 .accessibilityLabel(state == .on ? GitCopy.unstageAll : GitCopy.stageAll)
             Text(verbatim: "Staged \(git.stagedCount) / \(entries.count)")
-                .font(.riffet(size: S(11.5)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
                 .monospacedDigit()
             Spacer(minLength: 0)
@@ -366,21 +366,21 @@ struct ChangesPanel: View {
                 if commented > 0 { GitMetaBadge(text: commented == 1 ? "1 comment" : "\(commented) comments", tint: palette.accent).fixedSize() }
                 DiffCounts(added: entry.added?.int64Value, removed: entry.removed?.int64Value)
                 if gitUnstaged(entry: entry) {
-                    Button { Task { await stage([entry.path], true) } } label: { Image(icon: "plus").font(.riffet(size: S(12))) }
+                    Button { Task { await stage([entry.path], true) } } label: { Image(icon: "plus").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip(GitCopy.stage)
                         .accessibilityLabel(GitCopy.stage)
                         .disabled(busy)
                 }
                 if gitStaged(entry: entry) {
-                    Button { Task { await stage([entry.path], false) } } label: { Image(icon: "minus").font(.riffet(size: S(12))) }
+                    Button { Task { await stage([entry.path], false) } } label: { Image(icon: "minus").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip(GitCopy.unstage)
                         .accessibilityLabel(GitCopy.unstage)
                         .disabled(busy)
                 }
                 if workbench.isOnThisMac(project.id) {
-                    Button { FileOpener.open(path: entry.path, line: nil, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
+                    Button { FileOpener.open(path: entry.path, line: nil, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip(plain("Open in Editor"))
                         .accessibilityLabel(plain("Open in Editor"))
@@ -614,11 +614,11 @@ private struct CommitBar: View {
             HStack(spacing: Space.xs) {
                 TextField(plain("Commit message"), text: $message)
                     .textFieldStyle(.plain)
-                    .font(.riffet(size: S(13)))
+                    .font(RiffetFont.label)
                     .onSubmit(submit)
                 Button(action: submit) {
                     Image(icon: "arrow.up")
-                        .font(.riffet(size: S(11), weight: .semibold))
+                        .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
                         .foregroundStyle(ready ? palette.primaryFg : palette.fg4)
                         .frame(width: 22, height: 22)
                         .background(Circle().fill(ready ? palette.primary : palette.bgMuted))
@@ -630,7 +630,7 @@ private struct CommitBar: View {
                 .accessibilityLabel(GitCopy.commitFiles(stagedCount))
             }
             .padding(.leading, Space.sm + 2)
-            .padding(.trailing, 4)
+            .padding(.trailing, Space.xs)
             .frame(height: 30)
             .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control + 2, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.control + 2, style: .continuous).strokeBorder(palette.lineSoft))
@@ -744,7 +744,7 @@ struct GitEntryRow: View {
         HStack(spacing: Space.xs + 2) {
             // Room for the stage box laid over the row.
             Color.clear.frame(width: StageBox.size)
-            if entry.path.hasSuffix("/") { Image(icon: "folder").font(.riffet(size: S(12))).foregroundStyle(palette.fg3) }
+            if entry.path.hasSuffix("/") { Image(icon: "folder").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
             let name = (trimTrailingSlash(entry.path) as NSString).lastPathComponent
             let directory = (trimTrailingSlash(entry.path) as NSString).deletingLastPathComponent
             Text(name).font(.riffet(size: S(style.text.body))).foregroundStyle(palette.fg).lineLimit(1).layoutPriority(1)
@@ -754,7 +754,7 @@ struct GitEntryRow: View {
             Spacer(minLength: Space.sm)
             DiffCounts(added: entry.added?.int64Value, removed: entry.removed?.int64Value)
             if comments > 0 {
-                Image(icon: "text.bubble").font(.riffet(size: S(11))).foregroundStyle(palette.fg3).tip(plain(comments == 1 ? "1 review comment" : "\(comments) review comments"))
+                Image(icon: "text.bubble").font(RiffetFont.footnote).foregroundStyle(palette.fg3).tip(plain(comments == 1 ? "1 review comment" : "\(comments) review comments"))
             }
             StatusLetter(code: entry.index + entry.worktree)
         }
@@ -804,7 +804,7 @@ struct StageBox: View {
     var body: some View {
         Button(action: action) {
             Image(icon: state == .on ? "checkmark.square.fill" : state == .mixed ? "minus.square.fill" : "square")
-                .font(.riffet(size: S(14)))
+                .font(RiffetFont.body)
                 .foregroundStyle(state == .off ? palette.fg4 : palette.fg2)
                 .frame(width: Self.size, height: Self.size)
                 .contentShape(Rectangle())
@@ -973,7 +973,7 @@ struct GitField: View {
     var body: some View {
         TextField(placeholder, text: $text)
             .textFieldStyle(.plain)
-            .font(.riffet(size: S(13)))
+            .font(RiffetFont.label)
             .padding(.horizontal, Space.sm + 2)
             .frame(height: 28)
             .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -1009,7 +1009,7 @@ struct GitInlineError: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .font(.riffet(size: S(12)))
+        .font(RiffetFont.caption)
         .foregroundStyle(palette.danger)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, Space.md)

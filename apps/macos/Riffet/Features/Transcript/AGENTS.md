@@ -28,6 +28,8 @@ macOS 原生会话转录的 AppKit 列表控制、后台布局计算、工具行
 
 ## 外部行为
 
+- 过程组内的旁白与工具行、组外的最终回答由 `TranscriptRhythm` 按相邻内容排版。章节目录的窗口与按钮共用 `ChapterNavigationView.preferredHeight` 的行高，切换文字和圆点时先重排再定位。
+
 - 手动续读只匹配主会话目录中的轮次和起点。缺页沿用查找的翻页限制，手动滚动取消定位。
 
 - 工作流弹窗和卡片共用运行状态。操作错误只返回发起处。切换会话时关闭弹窗，丢弃旧响应。
@@ -45,7 +47,9 @@ macOS 原生会话转录的 AppKit 列表控制、后台布局计算、工具行
 
 ## 排障
 
-- 处理行滚回屏幕后流光停在中间时，检查遮罩上的 `shimmer` 动画。AppKit 复用行时可能保留遮罩却移除动画。
+- 行内代码在行首没有前一个字可调字距。由 `CodeChipTextContainer` 在排版时给实际行首留出内边距，`CodeChipLayoutManager` 负责画到底色左缘。
+
+- 过程组的斜向亮带跟随 `TimelineRowProcess.running`，与文字的横向流光分别设置宽度。滚回屏幕后亮度停在中间时，检查遮罩上的 `shimmer` 动画。AppKit 复用行时可能保留遮罩却移除动画。
 
 - 插件说明复用 `MarkdownView` 的受限模式，只允许网页链接。表格省略空表头时，排版与绘制都使用 `TableSpec.rowHeights` 中的可见行。
 - 打开引用时若快照损坏，走原会话的 `SessionStore.sessionReferencePages`，让解析失败回到行内重试。直接在 Swift 调用不带 `@Throws` 的 Kotlin 原文解析函数会让异常终止进程。

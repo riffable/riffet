@@ -99,7 +99,7 @@ private struct CanvasPlane: View {
             }
             .overlay {
                 if controller.failed != nil {
-                    Text("画布无法加载").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                    Text("画布无法加载").font(RiffetFont.label).foregroundStyle(palette.fg3)
                 } else if !controller.ready {
                     Spinner()
                 }
@@ -116,10 +116,10 @@ private struct CanvasPlane: View {
                 index: Binding(get: { replay.index }, set: { controller.setReplayIndex($0) }),
                 playing: replay.playing, stamp: controller.replayStamp, onToggle: controller.toggleReplay, onEnd: controller.endReplay
             )
-            .padding(16)
+            .padding(Space.lg)
             .padding(.trailing, controller.inspectorOpen ? CanvasController.inspectorWidth : 0)
         } else if let pulse = controller.pulse, pulse.rate >= 1 {
-            CanvasPulseBadge(pulse: pulse).padding(16)
+            CanvasPulseBadge(pulse: pulse).padding(Space.lg)
         }
     }
 }
@@ -133,7 +133,7 @@ private struct CanvasZoomHost: View {
             percent: controller.percent, strings: controller.strings, canReplay: controller.canReplay, canLatest: controller.hasLatest, replaying: controller.replay != nil,
             onZoom: { controller.zoom(by: $0) }, onReset: controller.resetZoom, onFit: controller.fit, onReplay: controller.startReplay, onLatest: controller.latestTapped
         )
-        .padding(16)
+        .padding(Space.lg)
         .padding(.trailing, controller.inspectorOpen ? CanvasController.inspectorWidth - 12 : 0)
         .animation(.easeOut(duration: 0.2), value: controller.inspectorOpen)
     }

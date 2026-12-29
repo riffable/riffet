@@ -286,19 +286,7 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
       onPointerCancel={finish}
       onLostPointerCapture={finish}
     >
-      <div className={floating ? 'group/grip relative flex size-full flex-col overflow-hidden rounded-card border border-line bg-bg shadow-pop' : dockedInnerClassName}>
-        {floating && (
-          // A dedicated grab strip above the tab row; the tab strip below drags too. The bar rests faint and
-          // strengthens while a drag region is hovered or the frame is being dragged.
-          <div data-panel-drag aria-hidden className="flex h-3 shrink-0 touch-none cursor-grab items-start justify-center pt-1.5 active:cursor-grabbing">
-            <span className={cn(
-              'h-[3px] w-10 rounded-full transition-colors duration-[var(--duration-base)]',
-              dragging
-                ? 'bg-fg/35'
-                : 'bg-fg/10 group-has-[[data-panel-drag]:hover]/grip:bg-fg/25',
-            )} />
-          </div>
-        )}
+      <div data-dragging={floating && dragging ? '' : undefined} className={floating ? 'group/grip relative flex size-full flex-col overflow-hidden rounded-card border border-line bg-bg shadow-pop' : dockedInnerClassName}>
         <div className={cn('flex', floating ? 'min-h-0 flex-1' : 'size-full bg-card')}>{children}</div>
       </div>
       {floating && zones.map(({ edge, className }) => <div key={edge} data-edge={edge} aria-hidden className={cn('absolute z-10 touch-none', className)} />)}

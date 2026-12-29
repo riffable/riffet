@@ -55,6 +55,7 @@ msgid "{count, plural, other {# 年前}}"
 msgstr "{count, plural, one {# year ago} other {# years ago}}"
 
 #: src/components/ContentPreview.tsx
+#: src/components/MediaPreview.tsx
 #: src/components/PdfPreview.tsx
 msgid "下载"
 msgstr "Download"
@@ -474,6 +475,10 @@ msgstr "Queued"
 msgid "描述适用场景"
 msgstr "Describe when to use this skill"
 
+#: src/components/MediaPreview.tsx
+msgid "播放"
+msgstr "Play"
+
 #: src/lib/errors.ts
 msgctxt "common-error-fallback"
 msgid "操作失败"
@@ -561,6 +566,7 @@ msgid "无法读取补充草稿，请恢复后重试"
 msgstr "Could not read follow-up draft; restore and retry"
 
 #: src/components/ContentPreview.tsx
+#: src/components/MediaPreview.tsx
 #: src/components/PdfPreview.tsx
 msgid "无法预览此文件"
 msgstr "Can't preview this file"
@@ -909,6 +915,7 @@ msgstr "Reload"
 
 #: src/components/ContentPreview.tsx
 #: src/components/ErrorBoundary.tsx
+#: src/components/MediaPreview.tsx
 msgid "重试"
 msgstr "Retry"
 

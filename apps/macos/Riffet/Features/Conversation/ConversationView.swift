@@ -131,7 +131,7 @@ struct ConversationView: View {
                 VStack(alignment: .trailing, spacing: Space.sm) {
                     ScrollView {
                         Text(nativeNoticeDetail)
-                            .font(.riffet(size: S(13)))
+                            .font(RiffetFont.label)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -758,7 +758,7 @@ struct ConversationView: View {
     @ViewBuilder
     private func feedbackEnding(recovered: Bool = false) -> some View {
         if recovered {
-            Text("已恢复").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+            Text("已恢复").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
         }
     }
 
@@ -835,7 +835,7 @@ struct ConversationView: View {
         if let text = notices.bookmark {
             NoticeBar(tone: .neutral, symbol: "bookmark", text: text, floating: true) {
                 Button { workbench.notice = nil } label: { Image(icon: "xmark") }
-                    .buttonStyle(IconButtonStyle(size: 20)).tip("关闭")
+                    .buttonStyle(IconButtonStyle(size: 20)).tip("关闭").accessibilityLabel("关闭")
             }
             .transition(Self.topNoticeTransition)
         }
@@ -933,7 +933,7 @@ struct ConversationView: View {
     private func terminalConnecting(_ state: ConversationState) -> some View {
         VStack(spacing: Space.md) {
             Spinner(size: .small)
-            Text("正在连接终端…").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+            Text("正在连接终端…").font(RiffetFont.label).foregroundStyle(palette.fg3)
             Button("返回对话") { workbench.showsTerminalPage = false }.buttonStyle(ChipButtonStyle())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1305,7 +1305,7 @@ struct NoticeBar<Actions: View>: View {
     var body: some View {
         let bare = tone == .neutral && !floating
         HStack(alignment: stackedActions ? .firstTextBaseline : .center, spacing: Space.sm + 2) {
-            Image(icon: symbol).font(.riffet(size: S(12))).foregroundStyle(color)
+            Image(icon: symbol).font(RiffetFont.caption).foregroundStyle(color)
             if stackedActions {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     noticeText
@@ -1337,7 +1337,7 @@ struct NoticeBar<Actions: View>: View {
 
 
     private var noticeText: some View {
-        Text(text).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+        Text(text).font(RiffetFont.label).foregroundStyle(palette.fg2)
             .lineLimit(textLineLimit)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -1350,7 +1350,7 @@ struct NoticeBar<Actions: View>: View {
             }
             .background {
                 if onTextTruncation != nil || onTextDetails != nil {
-                    Text(text).font(.riffet(size: S(13)))
+                    Text(text).font(RiffetFont.label)
                         .fixedSize(horizontal: false, vertical: true)
                         .hidden().accessibilityHidden(true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
@@ -1499,14 +1499,14 @@ struct ComposerDocks: View {
             }
             ForEach(recoveryOnly ? [] : tasks.followUps(for: sessionId), id: \.id) { followUp in
                 DockCard {
-                    Image(icon: "clock").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                    Image(icon: "clock").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     Text("\(formatDateTime(value: followUp.nextRunAt) ?? "") · \(TasksModel.name(of: followUp.prompt))")
-                        .lineLimit(1).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).monospacedDigit()
+                        .lineLimit(1).font(RiffetFont.label).foregroundStyle(palette.fg2).monospacedDigit()
                     if followUp.input?.attachmentIds.isEmpty == false {
-                        Image(icon: "paperclip").font(.riffet(size: S(12))).foregroundStyle(palette.fg4).layoutPriority(1)
+                        Image(icon: "paperclip").font(RiffetFont.caption).foregroundStyle(palette.fg4).layoutPriority(1)
                     }
                     Spacer(minLength: Space.sm)
-                    Button { Task { await tasks.delete(followUp) } } label: { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
+                    Button { Task { await tasks.delete(followUp) } } label: { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)) }
                         .buttonStyle(IconButtonStyle(size: 26))
                         .tip("取消")
                         .accessibilityLabel("取消")
@@ -1525,7 +1525,7 @@ struct ComposerDocks: View {
                 let showEdit = !governed || allows("edit", on: run)
                 let showCancel = !governed || allows("cancel", on: run)
                 DockCard {
-                    Image(icon: "clock").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                    Image(icon: "clock").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     VStack(alignment: .leading, spacing: Space.xxs) {
                         Text(run.prompt).lineLimit(1).font(RiffetFont.label).foregroundStyle(palette.fg2)
                         if let blockage = workbench.control?.blockage,
@@ -1549,16 +1549,16 @@ struct ComposerDocks: View {
                                 }
                                 guard let target else { return }
                                 Task { _ = try? await workbench.store.steerQueued(run: run, target: target) }
-                            } label: { Image(icon: "arrow.turn.up.right").font(.riffet(size: S(12), weight: .medium)) }
+                            } label: { Image(icon: "arrow.turn.up.right").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)) }
                                 .buttonStyle(IconButtonStyle(size: 26))
                                 .disabled(!canSteer || blocked)
                                 .tip("补充到当前任务").accessibilityLabel("补充到当前任务")
                         }
                         if showSendNow {
-                        Button { Task { await workbench.sendQueuedNow(run) } } label: { Image(icon: "arrow.up").font(.riffet(size: S(11), weight: .semibold)) }
+                        Button { Task { await workbench.sendQueuedNow(run) } } label: { Image(icon: "arrow.up").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)) }
                             .buttonStyle(IconButtonStyle(size: 26))
                             .disabled(blocked)
-                            .tip("停止并发送")
+                            .tip("停止并发送").accessibilityLabel("停止并发送")
                         }
                         if showEdit {
                         Button {
@@ -1568,15 +1568,15 @@ struct ComposerDocks: View {
                                     composer.flushDraft()
                                 }
                             }
-                        } label: { Image(icon: "pencil.line").font(.riffet(size: S(12))) }
+                        } label: { Image(icon: "pencil.line").font(RiffetFont.caption) }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .tip("移回输入框编辑")
+                            .tip("移回输入框编辑").accessibilityLabel("移回输入框编辑")
                             .disabled(blocked)
                         }
                         if showCancel {
-                        Button { Task { await workbench.cancelRun(run) } } label: { Image(icon: "trash").font(.riffet(size: S(11))) }
+                        Button { Task { await workbench.cancelRun(run) } } label: { Image(icon: "trash").font(RiffetFont.footnote) }
                             .buttonStyle(IconButtonStyle(size: 26))
-                            .tip("移出队列")
+                            .tip("移出队列").accessibilityLabel("移出队列")
                             .disabled(blocked)
                         }
                     }
@@ -1621,29 +1621,32 @@ extension View {
 struct GoalDockView: View {
     let goal: SessionGoal
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open = false
 
     var body: some View {
         let blocked = goal.status == "blocked"
         VStack(alignment: .leading, spacing: Space.xs) {
-            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
+            Button { withAnimation(reduceMotion ? nil : Motion.fast) { open.toggle() } } label: {
                 HStack(spacing: Space.sm) {
-                    Image(icon: "target").font(.riffet(size: S(12))).foregroundStyle(blocked ? palette.warning : palette.fg3)
-                    Text("目标").font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg2)
-                    Text(goalStatusLabel(goal: goal)).font(.riffet(size: S(12))).foregroundStyle(blocked ? palette.warning : palette.fg4)
-                    if !open { Text(goal.objective).font(.riffet(size: S(13))).foregroundStyle(palette.fg3).lineLimit(1) }
+                    Image(icon: "target").font(RiffetFont.caption).foregroundStyle(blocked ? palette.warning : palette.fg3)
+                    Text("目标").font(RiffetFont.barTitle).foregroundStyle(palette.fg2)
+                    Text(goalStatusLabel(goal: goal)).font(RiffetFont.caption).foregroundStyle(blocked ? palette.warning : palette.fg4)
+                    if !open { Text(goal.objective).font(RiffetFont.label).foregroundStyle(palette.fg3).lineLimit(1) }
                     Spacer(minLength: 0)
-                    Image(icon: "chevron.up").rotationEffect(.degrees(open ? 180 : 0)).font(.riffet(size: S(9), weight: .semibold)).foregroundStyle(palette.fg4)
+                    Image(icon: "chevron.up").rotationEffect(.degrees(open ? 180 : 0)).font(.riffet(size: S(9), weight: .medium)).foregroundStyle(palette.fg4)
+                        .accessibilityHidden(true)
                 }
-                .frame(minHeight: 34)
+                .frame(minHeight: Space.xxl + Space.xxs)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(Text(open ? "已展开" : "已收起"))
             if open {
-                Text(goal.objective).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).textSelection(.enabled)
+                Text(goal.objective).font(RiffetFont.label).foregroundStyle(palette.fg2).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if blocked, let reason = goal.reason, !reason.isEmpty {
-                    Text(reason).font(.riffet(size: S(12))).foregroundStyle(palette.warning)
+                    Text(reason).font(RiffetFont.caption).foregroundStyle(palette.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -1657,25 +1660,28 @@ struct GoalDockView: View {
 struct TodoDockView: View {
     let entries: [TodoEntry]
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("riffet.todo-open") private var open = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
-            Button { withAnimation(.snappy(duration: 0.18)) { open.toggle() } } label: {
+            Button { withAnimation(reduceMotion ? nil : Motion.fast) { open.toggle() } } label: {
                 HStack(spacing: Space.sm) {
-                    Image(icon: "checklist").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                    Text("待办").font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg2)
-                    Text(todoProgress(entries: entries)).font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                    Image(icon: "checklist").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                    Text("待办").font(RiffetFont.barTitle).foregroundStyle(palette.fg2)
+                    Text(todoProgress(entries: entries)).font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     if !open, let current = entries.first(where: { $0.status == .inProgress }) {
-                        Text(current.content).font(.riffet(size: S(13))).foregroundStyle(palette.fg3).lineLimit(1)
+                        Text(current.content).font(RiffetFont.label).foregroundStyle(palette.fg3).lineLimit(1)
                     }
                     Spacer(minLength: 0)
-                    Image(icon: "chevron.up").rotationEffect(.degrees(open ? 180 : 0)).font(.riffet(size: S(9), weight: .semibold)).foregroundStyle(palette.fg4)
+                    Image(icon: "chevron.up").rotationEffect(.degrees(open ? 180 : 0)).font(.riffet(size: S(9), weight: .medium)).foregroundStyle(palette.fg4)
+                        .accessibilityHidden(true)
                 }
-                .frame(minHeight: 34)
+                .frame(minHeight: Space.xxl + Space.xxs)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityValue(Text(open ? "已展开" : "已收起"))
             if open {
                 ScrollView {
                     PlanView(entries: entries).frame(maxWidth: .infinity, alignment: .leading)

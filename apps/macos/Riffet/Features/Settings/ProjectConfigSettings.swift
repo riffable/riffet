@@ -65,7 +65,7 @@ struct ProjectConfigSettings: View {
         return VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: Space.sm) {
                 Text("项目")
-                    .font(.riffet(size: S(11.5), weight: .semibold))
+                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                     .foregroundStyle(palette.fg3)
                 Spacer(minLength: Space.sm)
                 Button { ask(.beginCreate) } label: { Image(icon: "plus") }
@@ -133,7 +133,7 @@ struct ProjectConfigSettings: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Space.sm) {
                     Text(item.label)
-                        .font(.riffet(size: S(12.5), weight: .medium))
+                        .font(RiffetFont.barTitle)
                         .foregroundStyle(isSelected ? palette.accent : palette.fg)
                         .lineLimit(1)
                     if item.scope == .user {
@@ -189,7 +189,7 @@ struct ProjectConfigSettings: View {
             HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(file.label)
-                        .font(.riffet(size: S(13), weight: .medium))
+                        .font(RiffetFont.barTitle)
                         .foregroundStyle(palette.fg)
                     HStack(spacing: Space.sm) {
                         Text(file.path)
@@ -239,7 +239,7 @@ struct ProjectConfigSettings: View {
         return VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                 Text(projectName.map { String(localized: "新建配置 · \($0)") } ?? String(localized: "新建配置"))
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                 Spacer(minLength: Space.sm)
             }
@@ -265,7 +265,7 @@ struct ProjectConfigSettings: View {
             }
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("内容")
-                    .font(.riffet(size: S(13)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(palette.fg)
                 TextEditor(text: $content)
                     .font(.riffet(size: S(13), design: .monospaced))

@@ -111,39 +111,14 @@ struct SettingsView: View {
             .scrollIndicators(.automatic)
             // Keyboard navigation reaches the list as it reaches a button; ↑ ↓ then move the selection.
             .focusable(interactions: .activate)
-            .focusEffectDisabled()
             .onKeyPress(.upArrow) { move(-1); return .handled }
             .onKeyPress(.downArrow) { move(1); return .handled }
         }
     }
 
     private var searchField: some View {
-        HStack(spacing: Space.xs + Space.xxs) {
-            Image(icon: "magnifyingglass")
-                .font(RiffetFont.caption)
-                .foregroundStyle(palette.fg4)
-            TextField("搜索设置", text: $query)
-                .textFieldStyle(.plain)
-                .font(RiffetFont.label)
-                .focused($searching)
-                .onExitCommand { query = ""; searching = false }
-            if !query.isEmpty {
-                Button { query = "" } label: {
-                    Image(icon: "xmark.circle.fill").font(RiffetFont.caption).foregroundStyle(palette.fg4)
-                }
-                .buttonStyle(.plain)
-                .tip("清除搜索")
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.horizontal, Space.sm)
-        .frame(height: Space.xl + Space.xs)
-        .background(palette.bgHover, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay {
-            if searching {
-                RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.accent, lineWidth: 1)
-            }
-        }
+        RiffetSearchField(prompt: String(localized: "搜索设置"), text: $query, focus: $searching)
+            .onExitCommand { query = ""; searching = false }
         // ⌘F reaches the field, as the system's search fields do.
         .background {
             Button { searching = true } label: { EmptyView() }

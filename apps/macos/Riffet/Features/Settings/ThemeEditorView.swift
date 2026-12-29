@@ -133,7 +133,7 @@ struct ThemeEditorView: View {
                 if let error {
                     Section {
                         Text(error)
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.danger)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
@@ -282,14 +282,14 @@ struct ThemeEditorView: View {
                     .equatable()
                 }
                 Text("终端只接受 #rrggbb，透明度会被忽略。")
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg3)
             }
         }
         SettingsBlock("对比度提示（\(mode.title)）") {
             ForEach(ThemeEditorRoles.contrastChecks, id: \.label) { check in
                 HStack {
-                    Text(check.label).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    Text(check.label).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     Spacer()
                     contrastResult(check)
                 }
@@ -436,7 +436,7 @@ struct ThemeEditorView: View {
         Section {
             VStack(alignment: .leading, spacing: Space.sm) {
                 Text("主题库已在其他设备上更新。")
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                 HStack(spacing: Space.sm) {
                     Button("重新加载最新版") {
                         Task { await reloadLibrary() }
@@ -498,11 +498,11 @@ struct ThemeEditorView: View {
             Text(ratio >= check.minimum
                 ? String(format: "%.2f:1", ratio)
                 : String(format: String(localized: "%.2f:1 · 建议 ≥ %g:1"), ratio, check.minimum))
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .monospacedDigit()
                 .foregroundStyle(ratio >= check.minimum ? palette.success : palette.warning)
         } else {
-            Text("无法计算").font(.riffet(size: S(12))).foregroundStyle(palette.warning)
+            Text("无法计算").font(RiffetFont.caption).foregroundStyle(palette.warning)
         }
     }
 

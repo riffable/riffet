@@ -37,6 +37,7 @@ function paneTitle(pane: WorkspacePane, sessions: ReadonlyMap<string, Session>, 
 }
 
 export interface WorkspaceCanvasProps {
+  visible: boolean;
   /** True when the global strip tab bar is rendered above the canvas (single-pane strip mode). */
   usesOuterStrip: boolean;
   onSplitDirection: (direction: ResolvedSplitOrientation | undefined) => void;
@@ -55,6 +56,7 @@ export interface WorkspaceCanvasProps {
  * seamlessly portal into their own pane bar.
  */
 export function WorkspaceCanvas({
+  visible,
   usesOuterStrip,
   onSplitDirection,
   sidebarCollapsed,
@@ -269,6 +271,7 @@ export function WorkspaceCanvas({
           return (
             <div key={pane.id} className="contents">
               <WorkspacePaneSlot
+                visible={visible}
                 pane={pane}
                 paneIndex={index}
                 paneCount={state.panes.length}
@@ -339,6 +342,7 @@ export function WorkspaceCanvas({
 }
 
 interface WorkspacePaneSlotProps {
+  visible: boolean;
   pane: WorkspacePane;
   paneIndex: number;
   paneCount: number;
@@ -367,6 +371,7 @@ interface WorkspacePaneSlotProps {
 }
 
 function WorkspacePaneSlot({
+  visible,
   pane,
   paneIndex,
   paneCount,
@@ -448,7 +453,8 @@ function WorkspacePaneSlot({
             line={activeTab.line}
             column={activeTab.column}
             lineRequest={activeTab.lineRequest}
-            visible
+            visible={visible}
+            claimAutoplay={() => workspace.claimVideoAutoplay(activeTab.id)}
             active={isActivePane}
             onDirtyChange={(dirty) => {
               if (dirty && activeTab.preview) workspace.keepTab(pane.id, activeTab.id);

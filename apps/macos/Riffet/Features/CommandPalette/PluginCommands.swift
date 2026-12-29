@@ -346,9 +346,9 @@ struct PluginCommandPresenter: ViewModifier {
                                     .buttonStyle(.plain).tip("关闭")
                             }
                         }
-                        .font(.riffet(size: S(12.5))).foregroundStyle(palette.fg)
+                        .font(RiffetFont.label).foregroundStyle(palette.fg)
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, Space.sm)
                         .floatingSurface(cornerRadius: Radius.container)
                         .transition(.opacity.combined(with: .offset(y: 8)))
                     }

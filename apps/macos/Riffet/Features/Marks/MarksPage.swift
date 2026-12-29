@@ -95,15 +95,8 @@ struct MarksPage: View {
 
     @ViewBuilder
     private var content: some View {
-        if let error = model.error, model.loaded == nil {
-            VStack(spacing: Space.md) {
-                Text(error).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).multilineTextAlignment(.center)
-                Button("重试") { Task { await model.reload() } }.buttonStyle(SolidButtonStyle())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 80)
-        } else if model.loaded == nil {
-            Spinner().frame(maxWidth: .infinity).padding(.top, 120)
+        if model.loaded == nil {
+            PageLoadState(error: model.error) { Task { await model.reload() } }
         } else if model.marks.isEmpty {
             emptyState
         } else {
@@ -130,7 +123,7 @@ struct MarksPage: View {
                     .padding(.bottom, Space.xl)
                 } header: {
                     Text(day.label)
-                        .font(.riffet(size: S(12), weight: .medium))
+                        .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                         .foregroundStyle(palette.fg3)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.vertical, Space.sm)
@@ -149,10 +142,10 @@ struct MarksPage: View {
         let filtered = model.query.isFiltered
         return VStack(spacing: Space.md) {
             Image(icon: filtered ? "magnifyingglass" : "bookmark").font(.riffet(size: S(26), weight: .light)).foregroundStyle(palette.fg4)
-            Text(filtered ? "没有符合条件的收藏" : "还没有收藏").font(.riffet(size: S(15), weight: .semibold)).foregroundStyle(palette.fg)
+            Text(filtered ? "没有符合条件的收藏" : "还没有收藏").font(.riffet(size: S(15), weight: .medium)).foregroundStyle(palette.fg)
             if !filtered {
                 Text("在回复、文字或图片上点右键即可收藏。")
-                    .font(.riffet(size: S(12.5)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(palette.fg3)
                     .multilineTextAlignment(.center)
                     .lineSpacing(3)
@@ -235,7 +228,9 @@ private struct MarkCard: View {
     let saveNote: (String) -> Void
     let delete: () -> Void
     let export: () -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+    @FocusState private var actionsFocused: Bool
     @State private var editing = false
     @State private var draft = ""
     @State private var bodyHeight: CGFloat = 0
@@ -259,7 +254,7 @@ private struct MarkCard: View {
             }
             note
         }
-        .padding(.horizontal, Space.lg + 4)
+        .padding(.horizontal, Space.lg + Space.xs)
         .padding(.vertical, Space.lg)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
@@ -272,8 +267,8 @@ private struct MarkCard: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .onHover { hovering = $0 }
-        .animation(Motion.fast, value: hovering)
-        .animation(Motion.fast, value: chosen)
+        .animation(reduceMotion ? nil : Motion.fast, value: hovering)
+        .animation(reduceMotion ? nil : Motion.fast, value: chosen)
         .onTapGesture { if selecting { choose(!chosen) } else if !editing { open() } }
         .contextMenu {
             Button(mark.kind == "file" ? "打开会话并预览文件" : "打开原会话", action: mark.kind == "file" ? openFile : open)
@@ -292,24 +287,24 @@ private struct MarkCard: View {
         HStack(spacing: Space.sm) {
             if selecting {
                 Image(icon: chosen ? "checkmark.circle.fill" : "circle")
-                    .font(.riffet(size: S(14)))
+                    .font(RiffetFont.body)
                     .foregroundStyle(chosen ? palette.mark : palette.fg4)
             }
             if mark.isSpan {
                 Circle().fill(Color(nsColor: mark.markColor.nsColor)).frame(width: 7, height: 7)
             } else {
-                Image(icon: mark.kind == "image" ? "photo" : mark.kind == "file" ? "doc.text" : "bookmark").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                Image(icon: mark.kind == "image" ? "photo" : mark.kind == "file" ? "doc.text" : "bookmark").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
             }
             Text(mark.snapshot.sessionTitle.isEmpty ? String(localized: "未命名会话") : mark.snapshot.sessionTitle)
-                .font(.riffet(size: S(12), weight: .medium))
+                .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                 .foregroundStyle(palette.fg2)
                 .lineLimit(1)
             if let projectName {
-                Text(projectName).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(1).layoutPriority(-1)
+                Text(projectName).font(RiffetFont.caption).foregroundStyle(palette.fg4).lineLimit(1).layoutPriority(-1)
             }
             if mark.orphaned {
                 Text("原文已找不到")
-                    .font(.riffet(size: S(10.5), weight: .medium))
+                    .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
                     .padding(.horizontal, 6)
                     .frame(height: 18)
                     .background(palette.warningSoft, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -319,13 +314,13 @@ private struct MarkCard: View {
             Spacer(minLength: Space.sm)
             ZStack(alignment: .trailing) {
                 Text(relativeTime)
-                    .font(.riffet(size: S(11.5)))
+                    .font(RiffetFont.caption)
                     .monospacedDigit()
                     .foregroundStyle(palette.fg4)
-                    .opacity(hovering && !selecting ? 0 : 1)
+                    .opacity((hovering || actionsFocused) && !selecting ? 0 : 1)
                     .tip(mark.createdAt)
                 if !selecting {
-                    HStack(spacing: 2) {
+                    HStack(spacing: Space.xxs) {
                         // The jump comes first: a saved asset is opened where it was saved, and the
                         // asset's own preview is what a click on the card already shows.
                         if mark.isAsset {
@@ -338,18 +333,21 @@ private struct MarkCard: View {
                         if mark.isMessage || mark.isSpan { action(String(localized: "导出图片"), symbol: "square.and.arrow.up", run: export) }
                         action(String(localized: "删除收藏"), symbol: "trash", run: delete)
                     }
-                    .opacity(hovering ? 1 : 0)
-                    .allowsHitTesting(hovering)
+                    .focusSection()
+                    .focused($actionsFocused)
+                    .opacity(hovering || actionsFocused ? 1 : 0)
+                    .allowsHitTesting(hovering || actionsFocused)
                 }
             }
             .fixedSize()
         }
-        .frame(height: 22)
+        .frame(minHeight: Space.xl)
     }
 
     private func action(_ title: String, symbol: String, run: @escaping () -> Void) -> some View {
-        Button(action: run) { Image(icon: symbol).font(.riffet(size: S(11.5))) }
-            .buttonStyle(IconButtonStyle(size: 22))
+        Button(action: run) { Image(icon: symbol).font(RiffetFont.caption) }
+            .buttonStyle(IconButtonStyle(size: Space.xl))
+            .accessibilityLabel(title)
             .tip(title)
     }
 
@@ -374,7 +372,7 @@ private struct MarkCard: View {
                     Image(nsImage: picture).resizable().aspectRatio(contentMode: .fit)
                 } else {
                     RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgSubtle)
-                        .overlay { if pictureFailed { Text("图片无法加载").font(.riffet(size: S(12))).foregroundStyle(palette.fg4) } else { Spinner(size: .small) } }
+                        .overlay { if pictureFailed { Text("图片无法加载").font(RiffetFont.caption).foregroundStyle(palette.fg4) } else { Spinner(size: .small) } }
                         .frame(height: 160)
                 }
             }
@@ -388,7 +386,7 @@ private struct MarkCard: View {
             .contentShape(Rectangle())
             .onTapGesture { if selecting { choose(!chosen) } else if !editing { openImage() } }
             if let path = mark.asset?.path {
-                Text(path).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.middle)
+                Text(path).font(RiffetFont.caption).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.middle)
             }
         }
         .task(id: mark.id) {
@@ -402,7 +400,7 @@ private struct MarkCard: View {
         let directory = mark.asset?.path.map { ($0 as NSString).deletingLastPathComponent }
         return HStack(spacing: Space.md) {
             Image(icon: "doc.text")
-                .font(.riffet(size: S(14)))
+                .font(RiffetFont.body)
                 .foregroundStyle(palette.fg3)
                 .frame(width: 34, height: 34)
                 .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgElevated))
@@ -410,7 +408,7 @@ private struct MarkCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(.riffet(size: S(13), design: .monospaced)).foregroundStyle(palette.fg).lineLimit(1)
                 if let directory, !directory.isEmpty {
-                    Text(directory).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.middle)
+                    Text(directory).font(RiffetFont.caption).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.middle)
                 }
             }
             Spacer(minLength: Space.sm)
@@ -451,11 +449,11 @@ private struct MarkCard: View {
         if editing {
             TextField("写点什么，方便以后找到它…", text: $draft, axis: .vertical)
                 .textFieldStyle(.plain)
-                .font(.riffet(size: S(12.5)))
+                .font(RiffetFont.label)
                 .lineLimit(2...6)
                 .focused($noteFocused)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, Space.sm)
                 .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgSubtle))
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.mark.opacity(0.5)))
                 .onSubmit(commit)
@@ -463,11 +461,11 @@ private struct MarkCard: View {
                 .onChange(of: noteFocused) { _, focused in if !focused { commit() } }
         } else if let note = mark.note, !note.isEmpty {
             HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
-                Image(icon: "text.quote").font(.riffet(size: S(10.5))).foregroundStyle(palette.fg4)
-                Text(note).font(.riffet(size: S(12.5))).foregroundStyle(palette.fg2).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
+                Image(icon: "text.quote").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
+                Text(note).font(RiffetFont.label).foregroundStyle(palette.fg2).lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, Space.sm)
             .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgSubtle))
             .onTapGesture { if !selecting { beginEditing() } }
         }

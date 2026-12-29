@@ -96,17 +96,17 @@ struct SessionRow: View, Equatable {
                 if !quickChat, !session.tags.isEmpty {
                     HStack(spacing: 4) {
                         ForEach(session.tags.prefix(3), id: \.self) { tag in
-                            Text(tag).padding(.horizontal, 4).background(selected ? palette.markSoft : palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control))
+                            Text(tag).padding(.horizontal, Space.xs).background(selected ? palette.markSoft : palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control))
                         }
                     }
-                    .font(.riffet(size: S(10.5)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(selected ? palette.fg3 : palette.fg4)
                 }
             }
             Spacer(minLength: 0)
             if let activity {
                 Text(activity)
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg4)
                     .lineLimit(1)
             }
@@ -252,10 +252,9 @@ struct WorkItemStatusIcon: View {
             case "review": sector(to: 180).fill(activeTone)
             case "watching": Circle().fill(activeTone).frame(width: 4, height: 4)
             case "done":
-                check.stroke(
-                    running ? activeTone : baseTone.opacity(appearsActive ? 0.62 : 0.4),
-                    style: StrokeStyle(lineWidth: 1.35, lineCap: .round, lineJoin: .round)
-                )
+                if let image = Self.completionImage(running: running) {
+                    Image(nsImage: image).renderingMode(.template).foregroundStyle(activeTone)
+                }
             case "cancelled":
                 Path { $0.move(to: CGPoint(x: 4.6, y: 9.4)); $0.addLine(to: CGPoint(x: 9.4, y: 4.6)) }
                     .stroke(activeTone, style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
@@ -278,12 +277,11 @@ struct WorkItemStatusIcon: View {
         }
     }
 
-    private var check: Path {
-        Path { path in
-            path.move(to: CGPoint(x: 4.5, y: 7.2))
-            path.addLine(to: CGPoint(x: 6.2, y: 8.9))
-            path.addLine(to: CGPoint(x: 9.6, y: 5.4))
-        }
+    /// The rotating arc already supplies the circle while a completed task's session runs.
+    static func completionImage(running: Bool) -> NSImage? {
+        let symbol = running ? "checkmark" : "checkmark.circle.fill"
+        let size = running ? Space.sm : RiffetTextSize.x2xs.size
+        return NSImage.icon(symbol)?.withSymbolConfiguration(.init(pointSize: size, weight: .medium))
     }
 
     private var tone: Color {
@@ -373,7 +371,7 @@ struct SessionStatePill: View {
     var body: some View {
         let tint = !appearsActive ? palette.fg3 : state == .failed ? palette.danger : palette.warning
         Text(state == .failed ? String(localized: "出错") : String(localized: "待确认"))
-            .font(.riffet(size: S(10.5), weight: .medium))
+            .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .frame(height: 16)

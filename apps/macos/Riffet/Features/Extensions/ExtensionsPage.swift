@@ -154,10 +154,10 @@ struct ExtensionsPage: View {
         HStack(alignment: .top, spacing: Space.sm) {
             Circle().fill(color).frame(width: 7, height: 7).padding(.top, 5)
             VStack(alignment: .leading, spacing: 2) {
-                if let title { Text(title).font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg) }
+                if let title { Text(title).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg) }
                 if !text.isEmpty {
                     ScrollView {
-                        Text(text).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).textSelection(.enabled)
+                        Text(text).font(RiffetFont.caption).foregroundStyle(palette.fg2).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 96)
@@ -167,6 +167,7 @@ struct ExtensionsPage: View {
             Button(action: dismiss) { Image(icon: "xmark").font(.riffet(size: S(10), weight: .semibold)) }
                 .buttonStyle(IconButtonStyle(size: 22))
                 .tip("关闭")
+                .accessibilityLabel("关闭")
         }
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.sm)
@@ -368,7 +369,7 @@ struct ExtensionsPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if lines.isEmpty {
                         Text(store.loading ? "正在读取扩展" : "暂无诊断记录")
-                            .font(.riffet(size: S(12))).foregroundStyle(palette.fg3).padding(.vertical, Space.lg)
+                            .font(RiffetFont.caption).foregroundStyle(palette.fg3).padding(.vertical, Space.lg)
                     } else {
                         ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
                             Text(line).font(.riffet(size: S(12), design: .monospaced))
@@ -414,11 +415,11 @@ struct ExtensionsPage: View {
         ) {
             Form {
                 Section {
-                    if let source { Text(backendTitle(source.backendId)).font(.riffet(size: S(12))).foregroundStyle(.secondary) }
+                    if let source { Text(backendTitle(source.backendId)).font(RiffetFont.caption).foregroundStyle(.secondary) }
                     if let error = store.error { SettingsErrorText(message: error) }
                     if let reason = source?.capabilityError { SettingsErrorText(message: reason) }
                     if let report {
-                        Text("检查于 \(report.checkedAt)").font(.riffet(size: S(11))).foregroundStyle(.secondary)
+                        Text("检查于 \(report.checkedAt)").font(RiffetFont.footnote).foregroundStyle(.secondary)
                     }
                 }
                 ExtensionRuntimeSection(

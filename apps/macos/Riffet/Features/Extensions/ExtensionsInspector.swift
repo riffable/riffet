@@ -122,34 +122,35 @@ struct ExtensionsInspector: View {
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: Space.md) {
                 Image(icon: ExtensionText.symbol(item?.kind ?? createTarget?.kind ?? "config"))
-                    .font(.riffet(size: S(16))).foregroundStyle(palette.fg3)
+                    .font(RiffetFont.text(RiffetTextSize.lg)).foregroundStyle(palette.fg3)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text(title).font(RiffetFont.dialogTitle).foregroundStyle(palette.fg)
                         .lineLimit(1).truncationMode(.middle).textSelection(.enabled).tip(title)
                     Text(headerContext)
-                        .font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                        .font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                 }
                 .layoutPriority(1)
                 if let reason = item?.readOnlyReason ?? document?.reason, !reason.isEmpty {
-                    Image(icon: "lock").font(.riffet(size: S(11)))
+                    Image(icon: "lock").font(RiffetFont.footnote)
                         .foregroundStyle(palette.fg3).tip(reason)
                 }
                 Spacer(minLength: Space.md)
                 if dirty {
-                    Text("未保存").font(.riffet(size: S(11))).foregroundStyle(palette.warning)
+                    Text("未保存").font(RiffetFont.footnote).foregroundStyle(palette.warning)
                 }
                 if !creating, mode != .file, let presentation = detailPresentation {
                     headerActions(presentation)
                 }
-                Button(action: onClose) { Image(icon: "xmark").font(.riffet(size: S(11), weight: .semibold)) }
+                Button(action: onClose) { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)) }
                     .buttonStyle(IconButtonStyle(size: 26))
                     .disabled(saving || actionBusy)
                     .tip("关闭详情")
+                    .accessibilityLabel("关闭详情")
             }
             if missing {
                 Text("当前目录不再包含此扩展，请刷新目录后重试管理操作。")
-                    .font(.riffet(size: S(11.5))).foregroundStyle(palette.warning)
+                    .font(RiffetFont.caption).foregroundStyle(palette.warning)
             }
         }
         .padding(.horizontal, Space.lg + Space.xs)
@@ -183,6 +184,7 @@ struct ExtensionsInspector: View {
                 .buttonStyle(ChipButtonStyle())
                 .disabled(busy || dirty || missing)
                 .tip("更多操作")
+                .accessibilityLabel("更多操作")
             }
         }
         .fixedSize()
@@ -275,7 +277,7 @@ struct ExtensionsInspector: View {
                 detailTabs
                 if let error { SettingsErrorText(message: error, details: actionOutput).padding(Space.md) }
                 if let notice {
-                    Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.fg2)
+                    Text(notice).font(RiffetFont.caption).foregroundStyle(palette.fg2)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(Space.md)
                 }
                 if let authorizationURL { Link("打开授权页面", destination: authorizationURL).padding(Space.sm) }
@@ -363,7 +365,7 @@ struct ExtensionsInspector: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: Space.lg) {
                         if let description = presentation.description, !description.isEmpty {
-                            Text(description).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+                            Text(description).font(RiffetFont.label).foregroundStyle(palette.fg2)
                                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         }
                         sourceInformation(presentation)
@@ -373,7 +375,7 @@ struct ExtensionsInspector: View {
                             Button("查看文件") { mode = .files }.buttonStyle(SolidButtonStyle())
                         } else {
                             Text("此扩展未提供可查看的文件。")
-                                .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                                .font(RiffetFont.caption).foregroundStyle(palette.fg3)
                         }
                     }
                     .padding(Space.lg)
@@ -402,9 +404,10 @@ struct ExtensionsInspector: View {
                 }
             }
             Button { Task { await openDocument(document.id) } } label: {
-                Image(icon: "arrow.clockwise").font(.riffet(size: S(11)))
+                Image(icon: "arrow.clockwise").font(RiffetFont.footnote)
             }
             .buttonStyle(IconButtonStyle(size: 26)).disabled(busy).tip("重新读取文件")
+            .accessibilityLabel("重新读取文件")
         }
     }
 
@@ -446,7 +449,7 @@ struct ExtensionsInspector: View {
                 }
             }
         }
-        .font(.riffet(size: S(12)))
+        .font(RiffetFont.caption)
         .foregroundStyle(palette.fg2)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -456,7 +459,7 @@ struct ExtensionsInspector: View {
             VStack(alignment: .leading, spacing: Space.lg) {
                 sourceInformation(presentation)
                 if presentation.files.isEmpty {
-                    Text("此扩展未提供可查看的文件。").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    Text("此扩展未提供可查看的文件。").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 }
                 VStack(spacing: 0) {
                     ForEach(presentation.files) { file in
@@ -464,7 +467,7 @@ struct ExtensionsInspector: View {
                             HStack(spacing: Space.sm) {
                                 Image(icon: "doc.text").foregroundStyle(palette.fg3)
                                 VStack(alignment: .leading, spacing: Space.xs) {
-                                    Text(file.name).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                                    Text(file.name).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                                     Text(file.path).font(.riffet(size: S(10), design: .monospaced)).foregroundStyle(palette.fg3)
                                         .lineLimit(1).truncationMode(.middle)
                                 }
@@ -492,7 +495,7 @@ struct ExtensionsInspector: View {
                 if let error = store.error {
                     SettingsErrorText(message: error)
                 } else {
-                    Text("未检查").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    Text("未检查").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 }
                 Button("检查运行状态") { Task { await store.checkRuntime(context) } }
                     .buttonStyle(SolidButtonStyle()).disabled(busy)
@@ -527,7 +530,7 @@ struct ExtensionsInspector: View {
                 Spinner(size: .small)
             } else {
                 Text(error == nil ? "此扩展未提供可查看的文件。" : "文件读取失败。")
-                    .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    .font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 SettingsErrorText(message: error)
                 Button("返回详情") { leaveFile() }.buttonStyle(SolidButtonStyle())
             }

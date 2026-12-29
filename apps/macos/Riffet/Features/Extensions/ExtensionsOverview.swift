@@ -29,13 +29,13 @@ struct ExtensionsOverview: View {
                     Image(icon: "info.circle")
                         .tip("按各 Agent 配置的扫描条目计数，同一文件跨配置或共享来源可能重复出现。")
                 }
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
 
                 if store.loading && stats.total == 0 {
                     HStack(spacing: Space.sm) {
                         Spinner(size: .small)
-                        Text("正在读取扩展目录").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        Text("正在读取扩展目录").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     }
                     .frame(maxWidth: .infinity, minHeight: 240)
                 } else {
@@ -48,7 +48,7 @@ struct ExtensionsOverview: View {
                 }
                 if store.loading || readable < sources.count {
                     Text("\(store.loading ? String(localized: "读取中 · ") : "")已读取 \(readable) / \(sources.count) 个配置")
-                        .font(.riffet(size: S(11.5)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg4)
                 }
             }
@@ -87,7 +87,7 @@ struct ExtensionsOverview: View {
             ForEach(Array(items.enumerated()), id: \.offset) { index, item in
                 Button { onBrowse(item.kind, nil, item.status) } label: {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.label).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        Text(item.label).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                         Text(available ? "\(item.value)" : "—")
                             .font(.riffet(size: S(index == 0 ? 34 : 22), weight: .semibold))
                             .foregroundStyle(palette.fg)
@@ -106,7 +106,7 @@ struct ExtensionsOverview: View {
     private func agentCard(agents: [AgentRow], colors: [Color]) -> some View {
         let maxValue = max(1, agents.map(\.value).max() ?? 1)
         return StatsCard(title: String(localized: "Agent 分布")) {
-            Text("目录条目").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+            Text("目录条目").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
         } content: {
             if agents.isEmpty {
                 StatsEmptyNote(text: String(localized: "暂无 Agent 配置"))
@@ -117,7 +117,7 @@ struct ExtensionsOverview: View {
                             HStack(spacing: Space.md) {
                                 HStack(spacing: Space.sm) {
                                     AgentIcon(id: backendWire(row.id), size: 13, color: agentMarkColor(row.id, palette))
-                                    Text(backendTitle(row.id)).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1)
+                                    Text(backendTitle(row.id)).font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1)
                                 }
                                 .frame(width: 100, alignment: .leading)
                                 GeometryReader { proxy in
@@ -129,10 +129,10 @@ struct ExtensionsOverview: View {
                                 }
                                 .frame(height: 6)
                                 Text(row.available ? "\(row.value)" : "—")
-                                    .font(.riffet(size: S(12))).foregroundStyle(palette.fg2).monospacedDigit()
+                                    .font(RiffetFont.caption).foregroundStyle(palette.fg2).monospacedDigit()
                                     .frame(width: 36, alignment: .trailing)
                             }
-                            .padding(.vertical, 8)
+                            .padding(.vertical, Space.sm)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -160,8 +160,8 @@ struct ExtensionsOverview: View {
                     .frame(width: 168, height: 168)
                     .overlay {
                         VStack(spacing: 2) {
-                            Text("\(total)").font(.riffet(size: S(22), weight: .semibold)).foregroundStyle(palette.fg).monospacedDigit()
-                            Text("目录条目").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                            Text("\(total)").font(RiffetFont.text(RiffetTextSize.x2xl, weight: .medium)).foregroundStyle(palette.fg).monospacedDigit()
+                            Text("目录条目").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                         }
                     }
                     VStack(spacing: 0) {
@@ -170,10 +170,10 @@ struct ExtensionsOverview: View {
                                 HStack(spacing: Space.sm) {
                                     Circle().fill(colors[index % colors.count]).frame(width: 8, height: 8)
                                     Text(item.kind == "config" ? String(localized: "配置文件") : ExtensionText.kind(item.kind))
-                                        .font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1)
+                                        .font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1)
                                     Spacer(minLength: Space.xs)
-                                    Text("\(item.value)").font(.riffet(size: S(12))).foregroundStyle(palette.fg).monospacedDigit()
-                                    Text(percent(item.value, total)).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4).monospacedDigit()
+                                    Text("\(item.value)").font(RiffetFont.caption).foregroundStyle(palette.fg).monospacedDigit()
+                                    Text(percent(item.value, total)).font(RiffetFont.caption).foregroundStyle(palette.fg4).monospacedDigit()
                                         .frame(width: 38, alignment: .trailing)
                                 }
                                 .padding(.vertical, 5)
@@ -196,7 +196,7 @@ struct ExtensionsOverview: View {
             (.unknown, String(localized: "未声明"), stats.unknown, palette.fg4),
         ]
         return HStack(spacing: Space.xl) {
-            Text("配置状态").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg3)
+            Text("配置状态").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg3)
             ForEach(items, id: \.status) { item in
                 Button { onBrowse(nil, nil, item.status) } label: {
                     HStack(spacing: Space.sm) {
@@ -204,7 +204,7 @@ struct ExtensionsOverview: View {
                         Text(item.label).foregroundStyle(palette.fg3)
                         Text(available ? "\(item.value)" : "—").foregroundStyle(palette.fg).monospacedDigit()
                     }
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -212,7 +212,7 @@ struct ExtensionsOverview: View {
             Spacer()
         }
         .padding(.top, Space.md)
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Space.xs)
         .overlay(alignment: .top) { Rectangle().fill(palette.line).frame(height: 1) }
     }
 

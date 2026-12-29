@@ -277,7 +277,7 @@ private struct AuxiliaryModelPreview: View {
                         OrchestrationField(label: String(localized: "结果")) {
                             ScrollView {
                                 Text(result)
-                                    .font(.riffet(size: S(12.5)))
+                                    .font(RiffetFont.label)
                                     .textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }

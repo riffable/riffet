@@ -1,9 +1,9 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { IconChevronRight, IconSparkles } from '@/components/icons';
+import { IconChevronRight } from '@/components/icons';
 import { Collapse } from '@/components/ui/collapse';
-import { ShimmerText } from '@/components/ui/controls';
 import { formatDuration } from '@/lib/format-duration';
+import { playLoop } from '@/lib/motion';
 import { cn, formatDateTime } from '@/lib/utils';
 import { canReleaseDeferredProcessFold, decideProcessFold, TRANSCRIPT_ATTR, type ProcessFoldMetrics } from './readingAnchor';
 import { ASSEMBLY_MS, revealOnOwnHover, useLingering, useRestReveal } from './sessionLayout';
@@ -15,6 +15,42 @@ import { useTranscriptResources } from './transcriptResources';
  * changes then does so without animating, because nothing happened; it only was not known yet.
  */
 export const TranscriptCatchUp = createContext({ catchingUp: false, quiet: false });
+
+// One stationary mask keeps the 16px tool column aligned. Only the light behind it moves.
+const processMask = Array.from({ length: 9 }, (_, index) => {
+  const x = (index % 3) - 1;
+  const y = Math.floor(index / 3) - 1;
+  const radius = [1.8, 1.35, 0.85][Math.abs(x) + Math.abs(y)]!;
+  return `radial-gradient(circle at ${8 + x * 5}px ${8 + y * 5}px, black ${radius - 0.3}px, transparent ${radius + 0.3}px)`;
+}).join(', ');
+
+// The longer trailing edge keeps adjacent diagonals lit together. Both ends clear the dots.
+const processSweep = {
+  duration: 1600,
+  keyframes: [{ transform: 'translate(-25%, -25%)' }, { transform: 'translate(25%, 25%)' }],
+};
+
+function sweepRef(node: HTMLSpanElement | null) {
+  return node ? playLoop(node, processSweep) : undefined;
+}
+
+function ProcessMark({ running, stopped }: { running: boolean; stopped: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn('relative size-4 shrink-0 overflow-hidden', running ? 'bg-accent/40 text-accent motion-reduce:bg-accent/70' : stopped ? 'bg-fg-4/70' : 'bg-fg-4')}
+      style={{ maskImage: processMask, WebkitMaskImage: processMask }}
+    >
+      {running && (
+        <span
+          ref={sweepRef}
+          className="absolute -inset-full motion-reduce:hidden"
+          style={{ backgroundImage: 'linear-gradient(135deg, transparent 36.5%, currentColor 47.5% 51.5%, transparent 60%)' }}
+        />
+      )}
+    </span>
+  );
+}
 
 interface Props {
   running: boolean;
@@ -199,9 +235,9 @@ export function TurnProcess({ running, issueCount, interrupted, stopped = false,
           'group/tp flex min-h-7 w-fit max-w-full min-w-0 items-center gap-2 self-start rounded-control px-2 text-left text-sm text-fg-3 transition-colors hover:bg-hover hover:text-fg-2 no-hover:min-h-11',
         )}
       >
-        <span className="grid size-4 shrink-0 place-items-center [&_svg]:size-[15px]"><IconSparkles className={cn(running && 'text-accent')} /></span>
-        <ShimmerText active={running} className="min-w-0 truncate">{label}</ShimmerText>
-        <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 opacity-70 transition-transform duration-[var(--duration-base)] ease-out-soft', open && 'rotate-90')} />
+        <ProcessMark running={running} stopped={stopped} />
+        <span className="min-w-0 truncate">{label}</span>
+        <IconChevronRight aria-hidden className={cn('size-3.5 shrink-0 text-fg-4 opacity-70 transition-transform duration-[var(--duration-base)] ease-out-soft motion-reduce:transition-none', open && 'rotate-90')} />
       </button>
       {/* Opening and on-screen folding animate height; folds whose lost height `scrollTop` can
           absorb land in a single synchronous commit so visible prose below never moves. */}
@@ -210,7 +246,7 @@ export function TurnProcess({ running, issueCount, interrupted, stopped = false,
             is reserved for genuinely nested detail (a tool row expanding its own payload).
             `mx-2` cancels the row's own widening, so the contents stay on the text column. The
             spacing folds away with the region. */}
-        <div data-process-body className={cn('mx-2 mt-1 flex min-w-0 flex-col pt-0.5', !hasFooter && 'pb-1')}>
+        <div data-process-body className="timeline-gap-tight mx-2 flex min-w-0 flex-col">
           {children}
         </div>
       </Collapse>

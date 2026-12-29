@@ -563,7 +563,7 @@ struct RowBuilder {
             headerTitle = running ? String(localized: "处理中") : Self.localizedProcess(processHeaderLabel(row: row, nowMillis: Int64(Date().timeIntervalSince1970 * 1000)))
         }
         let header = DisclosureSpec(
-            icon: .symbol("sparkles", size: 12, color: style.color(\.fg4)),
+            icon: .process(running: running),
             title: headerTitle,
             titleFont: style.figures(13),
             chevron: .always(open: open),
@@ -571,38 +571,32 @@ struct RowBuilder {
         )
         fragments.append(Fragment(frame: CGRect(x: x, y: y, width: width, height: style.row), kind: .disclosure(header)))
         var cursor = y + style.row
+        var previousProse = false
         if open {
-            cursor += 2
             let items = Array(row.items)
             var index = 0
-            // The space between two items is decided here, by what meets, never by the items
-            // themselves: the header counts as a row.
-            var previousProse = false
+            // The header and a tool run both meet their neighbours as single-line rows.
             while index < items.count {
+                let item = items[index]
+                let prose = RowGap.isProse(item)
+                cursor += style.rhythm.processItemGap(previousProse: previousProse, prose: prose)
+                previousProse = prose
                 var end = index
                 while end < items.count, Self.joinsToolRun(items[end]) { end += 1 }
                 let run = Array(items[index..<end])
                 if run.count > 1, run.contains(where: { isToolRunItem(item: $0) }) {
-                    if previousProse { cursor += style.rhythm.proseRow }
-                    previousProse = false
                     cursor += toolRun(run, followedByContent: row.canAutoFold || end < items.count, running: running, turnActive: row.turnActive, x: x, y: cursor, width: width)
                     index = end
                     continue
                 }
-                let item = items[index]
-                let prose = Self.isProse(item)
-                if prose || previousProse { cursor += prose && previousProse ? style.rhythm.prose : style.rhythm.proseRow }
-                previousProse = prose
                 let start = fragments.count
                 cursor += processItem(item, running: running, turnActive: row.turnActive, x: x, y: cursor, width: width)
                 noteItem(item, from: start)
                 index += 1
             }
-            // Prose that closes the block keeps the little air it had before the footer.
-            if previousProse { cursor += 6 }
         }
         if row.footer != .none, row.footer != .held || !suppressesHeldFooter {
-            cursor += style.rhythm.block
+            cursor += previousProse ? style.rhythm.footer : style.rhythm.block
             // A turn with no prose to copy still shows its time and turn actions.
             turnFooter(row.footer, FooterSpec(time: row.endedAt, speed: speed, copy: row.answerText ?? "", trailing: false, turnRunId: runId), x: x, y: cursor, width: width)
             cursor += style.rhythm.footerHeight
@@ -614,15 +608,6 @@ struct RowBuilder {
     private mutating func noteItem(_ item: any TimelineItem, from start: Int) {
         guard items.last?.item.key != item.key else { return }
         items.append(RowLayout.ItemSpan(item: item, fragments: start..<fragments.count))
-    }
-
-    /// Text read as prose inside a process block (an answer, a narration), as against a one-line row.
-    private static func isProse(_ item: any TimelineItem) -> Bool {
-        switch onEnum(of: item) {
-        case .assistant: true
-        case let .thought(thought): thought.channel == .narration
-        default: false
-        }
     }
 
     /// What a run gathers: ordinary tool calls and folded reasoning between them, so a thought does
@@ -787,7 +772,6 @@ struct RowBuilder {
         case let .user(user):
             return userMessage(user, x: x, y: y, width: width)
         case let .assistant(assistant):
-            // The space around it is the process block's to give (`TranscriptRhythm.proseRow`).
             return assistantMessage(assistant, footer: .none, speed: nil, x: x, y: y, width: width)
         }
     }

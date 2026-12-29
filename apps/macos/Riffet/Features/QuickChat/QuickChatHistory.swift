@@ -73,8 +73,9 @@ struct QuickChatHistory: View {
                 }
                 ForEach(buckets, id: \.label) { bucket in
                     Text(bucket.label)
-                        .font(.riffet(size: S(11.5), weight: .semibold))
-                        .foregroundStyle(palette.fg3)
+                        .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                        .foregroundStyle(palette.fg4)
+                        .accessibilityAddTraits(.isHeader)
                         .padding(.top, Space.md)
                     ForEach(bucket.sessions, id: \.id) { session in
                         chatRow(session)
@@ -87,27 +88,29 @@ struct QuickChatHistory: View {
 
     private func chatRow(_ session: Session) -> some View {
         let now = Int64(workbench.minute.timeIntervalSince1970 * 1000)
-        return SessionRow(
-            session: session,
-            info: sessionHoverInfo(session: session, project: nil, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now),
-            activity: relativeLabel(value: activityAt(session: session), now: now),
-            marked: MarksStore.shared.isMarked(session.id, in: session.projectId),
-            quickChat: true,
-            menu: SessionRowMenu(
-                togglePin: { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } },
-                rename: { renameText = session.title; renaming = session },
-                editTags: nil,
-                reveal: nil,
-                toggleArchive: { Task { await workbench.update(session, archived: session.archivedAt == nil) } },
-                openInWindow: {},
-                delete: workbench.list.canDeleteSessions ? { Task { await workbench.requestDeletion(session) } } : nil,
-                deleteEnabled: workbench.deletionLoading == nil
-            ),
-            hover: { hovering in workbench.hover(sessionId: session.id, entered: hovering) }
-        )
-        .equatable()
-        .contentShape(Rectangle())
-        .onTapGesture { workbench.open(session) }
+        return Button { workbench.open(session) } label: {
+            SessionRow(
+                session: session,
+                info: sessionHoverInfo(session: session, project: nil, models: workbench.catalogs.cached(for: session)?.models ?? [], now: now),
+                activity: relativeLabel(value: activityAt(session: session), now: now),
+                marked: MarksStore.shared.isMarked(session.id, in: session.projectId),
+                quickChat: true,
+                menu: SessionRowMenu(
+                    togglePin: { Task { await workbench.update(session, pinned: session.pinnedAt == nil) } },
+                    rename: { renameText = session.title; renaming = session },
+                    editTags: nil,
+                    reveal: nil,
+                    toggleArchive: { Task { await workbench.update(session, archived: session.archivedAt == nil) } },
+                    openInWindow: {},
+                    delete: workbench.list.canDeleteSessions ? { Task { await workbench.requestDeletion(session) } } : nil,
+                    deleteEnabled: workbench.deletionLoading == nil
+                ),
+                hover: { hovering in workbench.hover(sessionId: session.id, entered: hovering) }
+            )
+            .equatable()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
 }

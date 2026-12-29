@@ -186,6 +186,7 @@ struct ThemeCanvasView: View {
                 .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
                 .frame(width: 40, alignment: .leading)
+                .opacity(disabled ? 0.5 : 1)
             RiffetSlider(value: value, range: 0...1)
                 .labelsHidden()
                 .controlSize(.small)
@@ -193,7 +194,6 @@ struct ThemeCanvasView: View {
                 .disabled(disabled)
                 .accessibilityLabel(Text(label))
         }
-        .opacity(disabled ? 0.4 : 1)
     }
 
     // MARK: - Points

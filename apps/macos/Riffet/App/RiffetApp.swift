@@ -66,6 +66,17 @@ struct RiffetApp: App {
         .defaultSize(width: 820, height: 520)
         .windowResizability(.contentMinSize)
 
+        #if DEBUG
+        Window("设计规范", id: WorkbenchDesignSamples.windowID) {
+            WorkbenchDesignSamples()
+                .environment(\.palette, theme.palette)
+                .tint(theme.palette.accent)
+        }
+        .defaultSize(width: 800, height: 600)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+        #endif
+
         Settings {
             SettingsView()
                 .environment(model)

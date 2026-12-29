@@ -19,7 +19,7 @@ struct FilesPanel: View {
     @State private var query = ""
     @State private var found: [FileEntry]?
     @State private var hits: [SearchHit]?
-    @State private var preview: (path: String, line: Int?, token: Int)?
+    @State private var preview: (path: String, line: Int?, token: Int, request: Int?)?
     @State private var error: String?
     @State private var notice: String?
     /// The project's favorite folders, relative to its root; replaced with the project.
@@ -58,7 +58,7 @@ struct FilesPanel: View {
                 listPage.keptAlive(hidden: preview != nil)
                 if let preview {
                     FilePreviewPage(
-                        workbench: workbench, project: project, path: preview.path, target: preview.line.map { ($0, preview.token) }, unsaved: $unsaved, discards: discards,
+                        workbench: workbench, project: project, path: preview.path, target: preview.line.map { ($0, preview.token) }, previewRequest: preview.request, unsaved: $unsaved, discards: discards,
                         openFolder: { folder in leaving { browse(folder) } },
                         onShown: shown, onJump: { file, line in leaving { open(file, line: line) } }, onUsages: findUsages, onChoices: showChoices
                     ) { leaving { self.preview = nil } }
@@ -116,7 +116,7 @@ struct FilesPanel: View {
                let owner = workbench.project(ownerId) {
                 path = (owner.cwd as NSString).appendingPathComponent(path)
             }
-            open(path, line: target.line)
+            open(path, line: target.line, request: target.token)
         }
     }
 
@@ -125,8 +125,8 @@ struct FilesPanel: View {
         if unsaved { pendingLeave = action } else { action() }
     }
 
-    private func open(_ file: String, line: Int? = nil) {
-        preview = (file, line, (preview?.token ?? 0) + 1)
+    private func open(_ file: String, line: Int? = nil, request: Int? = nil) {
+        preview = (file, line, (preview?.token ?? 0) + 1, request)
     }
 
     private func shown(_ file: String) {
@@ -209,6 +209,7 @@ struct FilesPanel: View {
                     if workbench.isOnThisMac(project.id) {
                         Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: project.cwd)]) } label: { Image(icon: "folder") }
                             .buttonStyle(IconButtonStyle()).tip("在 Finder 中显示")
+                            .accessibilityLabel("在 Finder 中显示")
                     }
                 }
                 .padding(.horizontal, Space.sm)
@@ -219,38 +220,44 @@ struct FilesPanel: View {
                     Button { browse(parent) } label: { Image(icon: "chevron.left").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip("返回上级目录")
+                        .accessibilityLabel("返回上级目录")
                         .padding(.leading, Space.sm)
                 }
                 if outside {
                     Button { browse("") } label: { Image(icon: "folder").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip("返回项目目录")
+                        .accessibilityLabel("返回项目目录")
                 }
                 if searchOpen { searchField } else { breadcrumb }
                 if !outside {
-                    Button { searchOpen.toggle() } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(.riffet(size: S(12))) }
+                    Button { searchOpen.toggle() } label: { Image(icon: searchOpen ? "list.bullet" : "magnifyingglass").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle(active: searchOpen))
                         .tip(searchOpen ? "返回文件列表" : "搜索文件")
+                        .accessibilityLabel(searchOpen ? "返回文件列表" : "搜索文件")
                 }
                 if !outside, !searchOpen, !path.isEmpty {
                     let starred = favorites.favorite(at: path) != nil
                     Button { Task { await favorites.toggle(path) } } label: {
-                        Image(icon: starred ? "star.fill" : "star").font(.riffet(size: S(12))).foregroundStyle(starred ? palette.warning : palette.fg3)
+                        Image(icon: starred ? "star.fill" : "star").font(RiffetFont.caption).foregroundStyle(starred ? palette.warning : palette.fg3)
                     }
                     .buttonStyle(IconButtonStyle())
                     .tip(starred ? "取消收藏此文件夹" : "收藏此文件夹")
+                    .accessibilityLabel(starred ? "取消收藏此文件夹" : "收藏此文件夹")
                 }
                 if !outside, !searchOpen {
                     Button { Task { notice = await ProjectDownloads.saveFolder(projectId: project.id, path: path, projectName: project.name) } } label: {
-                        Image(icon: "arrow.down.circle").font(.riffet(size: S(12)))
+                        Image(icon: "arrow.down.circle").font(RiffetFont.caption)
                     }
                     .buttonStyle(IconButtonStyle())
                     .tip(path.isEmpty ? "下载整个项目（ZIP）" : "下载此文件夹（ZIP）")
+                    .accessibilityLabel(path.isEmpty ? "下载整个项目（ZIP）" : "下载此文件夹（ZIP）")
                 }
                 if !searchOpen {
-                    Button { Task { await load() } } label: { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
+                    Button { Task { await load() } } label: { Image(icon: "arrow.clockwise").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip("刷新")
+                        .accessibilityLabel("刷新")
                 }
             }
             .padding(.trailing, Space.sm)
@@ -267,30 +274,20 @@ struct FilesPanel: View {
                 .onChange(of: searchMode) { _, _ in found = nil; hits = nil; Task { await search() } }
             }
             if let notice {
-                Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.danger).padding(.horizontal, Space.md).padding(.bottom, 4)
+                Text(notice).font(RiffetFont.caption).foregroundStyle(palette.danger).padding(.horizontal, Space.md).padding(.bottom, Space.xs)
             }
             if searchOpen { searchResults } else { directoryList }
         }
     }
 
     private var searchField: some View {
-        HStack(spacing: Space.sm) {
-            Image(icon: "magnifyingglass").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
-            TextField(searchMode == .name ? "按文件名查找" : "搜索文件内容", text: $query)
-                .textFieldStyle(.plain)
-                .font(.riffet(size: S(13)))
-                .onSubmit { Task { await search() } }
-            if searching { Spinner(size: .mini) }
-            if !query.isEmpty {
-                Button { query = ""; found = nil; hits = nil } label: { Image(icon: "xmark.circle.fill").font(.riffet(size: S(11))) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(palette.fg4)
-            }
-        }
-        .padding(.horizontal, Space.sm + 2)
-        .frame(height: 28)
-        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
+        RiffetSearchField(
+            prompt: searchMode == .name ? String(localized: "按文件名查找") : String(localized: "搜索文件内容"),
+            text: $query,
+            busy: searching
+        )
+        .onSubmit { Task { await search() } }
+        .onChange(of: query) { _, _ in found = nil; hits = nil }
         .padding(.leading, Space.md)
     }
 
@@ -313,7 +310,7 @@ struct FilesPanel: View {
                             Button("加载更多") { Task { await loadMore() } }.buttonStyle(ChipButtonStyle()).disabled(loading).padding(.vertical, Space.sm)
                         }
                         if entries.isEmpty {
-                            Text("空目录").font(.riffet(size: S(12))).foregroundStyle(palette.fg4).padding(.top, Space.xl)
+                            Text("空目录").font(RiffetFont.caption).foregroundStyle(palette.fg4).padding(.top, Space.xl)
                         }
                     }
                     .padding(Space.xs + 2)
@@ -353,7 +350,7 @@ struct FilesPanel: View {
     }
 
     private func empty(_ text: String) -> some View {
-        Text(text).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).frame(maxWidth: .infinity).padding(.top, Space.xl)
+        Text(text).font(RiffetFont.caption).foregroundStyle(palette.fg4).frame(maxWidth: .infinity).padding(.top, Space.xl)
     }
 
     /// Where the list is, as segments that each go back up to that folder.
@@ -499,6 +496,7 @@ struct FilesPanel: View {
             }
             notice = nil
         } catch {
+            guard mode == searchMode, text == query.trimmingCharacters(in: .whitespaces) else { return }
             notice = String(localized: "搜索失败：\(error.riffetMessage)")
         }
     }
@@ -556,7 +554,7 @@ struct FileListRow: View {
             HStack(spacing: Space.xs + 2) {
                 // Folders are drawn as files are, outlined in the icon grey.
                 Image(icon: entry.kind == .directory ? "folder" : FileSymbols.symbol(entry.name))
-                    .font(.riffet(size: S(13)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(palette.fg3)
                     .frame(width: 18)
                 let nameColor = entry.name.hasPrefix(".") ? palette.fg3 : palette.fg
@@ -569,7 +567,7 @@ struct FileListRow: View {
                 Spacer(minLength: Space.sm)
                 if entry.kind == .file {
                     if hovering, let onReference {
-                        Button(action: onReference) { Image(icon: "plus").font(.riffet(size: S(11), weight: .semibold)) }
+                        Button(action: onReference) { Image(icon: "plus").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)) }
                             .buttonStyle(IconButtonStyle(size: 20))
                             .tip("引用到对话")
                     } else if let size = entry.size?.int64Value {
@@ -671,6 +669,7 @@ struct FilePreviewPage: View {
     let project: Project
     let path: String
     var target: (Int, Int)?
+    var previewRequest: Int?
     /// The page has edits the server does not have.
     @Binding var unsaved: Bool
     /// Changes when the owner gave the edits up: editing ends even if this page stays.
@@ -768,7 +767,7 @@ struct FilePreviewPage: View {
                     Button {
                         if htmlRendered, let sitePage { loadSource(sitePage) }
                         else { htmlRendered.toggle() }
-                    } label: { Image(icon: htmlRendered ? "chevron.left.forwardslash.chevron.right" : "eye").font(.riffet(size: S(12))) }
+                    } label: { Image(icon: htmlRendered ? "chevron.left.forwardslash.chevron.right" : "eye").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip(htmlRendered ? "显示源码" : "渲染预览")
                 }
@@ -784,20 +783,20 @@ struct FilePreviewPage: View {
                         .tip("编辑")
                 }
                 if preview != nil, error == nil {
-                    Button { workbench.addReference(path: effectivePath) } label: { Image(icon: "plus").font(.riffet(size: S(12))) }
+                    Button { workbench.addReference(path: effectivePath) } label: { Image(icon: "plus").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip("引用整个文件")
-                    Button { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: effectivePath) } } label: { Image(icon: "arrow.down.circle").font(.riffet(size: S(12))) }
+                    Button { Task { notice = await ProjectDownloads.saveFile(projectId: project.id, path: effectivePath) } } label: { Image(icon: "arrow.down.circle").font(RiffetFont.caption) }
                         .buttonStyle(IconButtonStyle())
                         .tip("下载")
                     if workbench.isOnThisMac(project.id) {
-                        Button { FileOpener.open(path: effectivePath, line: target?.0, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(.riffet(size: S(12))) }
+                        Button { FileOpener.open(path: effectivePath, line: target?.0, projectId: project.id, workbench: workbench) } label: { Image(icon: "arrow.up.forward.app").font(RiffetFont.caption) }
                             .buttonStyle(IconButtonStyle())
                             .tip("在编辑器中打开")
                     }
                 }
                 NativeMenuButton(entries: moreEntries) {
-                    Image(icon: "ellipsis").font(.riffet(size: S(12)))
+                    Image(icon: "ellipsis").font(RiffetFont.caption)
                 }
                 .buttonStyle(IconButtonStyle())
             }
@@ -821,13 +820,13 @@ struct FilePreviewPage: View {
                 .padding(.vertical, Space.xs)
             }
             if let notice {
-                Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.danger).padding(6)
+                Text(notice).font(RiffetFont.caption).foregroundStyle(palette.danger).padding(6)
             }
             if let preview, preview.truncated, !preview.binary, preview.image == nil, !(canRender && htmlRendered) {
                 PanelRule()
                 HStack {
                     Spacer()
-                    Text("文件过大，仅显示前一部分").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+                    Text("文件过大，仅显示前一部分").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
                 }
                 .padding(.horizontal, Space.md)
                 .frame(height: 28)
@@ -888,6 +887,12 @@ struct FilePreviewPage: View {
                     notice = nil
                 }
                 .id("\(project.id)|\(serverId)|\(preview.path)|\(preview.hash_)")
+            } else if preview.render?.kind == "media", let type = MediaFilePreview.playableType(preview.path),
+                      let url = ProjectDownloads.rawURL(projectId: project.id, path: preview.path) {
+                MediaFilePreview(url: url, type: type) {
+                    previewRequest.map(workbench.claimPreviewAutoplay) ?? true
+                }
+                .id("\(url.absoluteString)|\(preview.hash_)|\(reload)")
             } else if canRender, htmlRendered,
                       let raw = ProjectDownloads.rawURL(projectId: project.id, path: preview.path),
                       let url = FilePreviewTheme(palette: palette, dark: colorScheme == .dark).url(raw) {

@@ -127,8 +127,8 @@ private struct ShareImageView: View {
                 card
                     .id(colored)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { cardHeight = $0 }
-                    .padding(.vertical, 40)
-                    .padding(.horizontal, 32)
+                    .padding(.vertical, Space.xxl + Space.sm)
+                    .padding(.horizontal, Space.xxl)
                     .frame(minWidth: proxy.size.width, minHeight: proxy.size.height, alignment: .top)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -140,25 +140,39 @@ private struct ShareImageView: View {
     // MARK: Options
 
     private var panel: some View {
-        VStack(spacing: 0) {
+        let inset = Space.lg + Space.xs
+        return VStack(spacing: 0) {
             HStack {
-                Text("导出图片").font(.riffet(size: S(14), weight: .semibold)).foregroundStyle(palette.fg)
+                Text("导出图片").font(RiffetFont.dialogTitle).foregroundStyle(palette.fg)
                 Spacer()
-                Button(action: close) { Image(icon: "xmark").font(.riffet(size: S(11.5), weight: .medium)) }
+                Button(action: close) { Image(icon: "xmark").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)) }
                     .buttonStyle(IconButtonStyle(size: 24))
                     .keyboardShortcut(.cancelAction)
                     .tip("关闭")
+                    .accessibilityLabel("关闭")
             }
-            .padding(.horizontal, 20)
-            .frame(height: 52)
-            Rectangle().fill(palette.line).frame(height: 1)
+            .padding(.horizontal, inset)
+            .frame(minHeight: DisplayPreferences.shared.style.layout.header)
+            PanelRule()
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    option(String(localized: "主题")) { Segments(selection: $options.theme, values: ShareTheme.allCases, title: \.title) }
-                    option(String(localized: "字体")) { Segments(selection: $options.face, values: ShareFace.allCases, title: \.title) }
-                    option(String(localized: "宽度")) { Segments(selection: $options.width, values: ShareWidth.allCases, title: \.title) }
+                VStack(alignment: .leading, spacing: inset) {
+                    option(String(localized: "主题")) {
+                        SegmentedTrack(selection: $options.theme, inset: Space.xs, fillsWidth: true) {
+                            ForEach(ShareTheme.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
+                    option(String(localized: "字体")) {
+                        SegmentedTrack(selection: $options.face, inset: Space.xs, fillsWidth: true) {
+                            ForEach(ShareFace.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
+                    option(String(localized: "宽度")) {
+                        SegmentedTrack(selection: $options.width, inset: Space.xs, fillsWidth: true) {
+                            ForEach(ShareWidth.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                    }
                     option(String(localized: "显示")) {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: Space.md) {
                             if source.kind == .message, promptLoading || prompt != nil {
                                 toggle(String(localized: "提问"), isOn: $options.ask, disabled: prompt == nil)
                             }
@@ -172,16 +186,16 @@ private struct ShareImageView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 18)
+                .padding(.horizontal, inset)
+                .padding(.vertical, Space.lg)
             }
-            Rectangle().fill(palette.line).frame(height: 1)
-            VStack(alignment: .leading, spacing: 10) {
+            PanelRule()
+            VStack(alignment: .leading, spacing: Space.md) {
                 Text(dimensions)
-                    .font(.riffet(size: S(11.5)))
+                    .font(RiffetFont.caption)
                     .monospacedDigit()
                     .foregroundStyle(palette.fg4)
-                HStack(spacing: 8) {
+                HStack(spacing: Space.sm) {
                     Button(action: save) { Text("保存 PNG").frame(maxWidth: .infinity) }
                         .buttonStyle(SolidButtonStyle())
                     Button(action: copy) { Text("复制图片").frame(maxWidth: .infinity) }
@@ -189,8 +203,8 @@ private struct ShareImageView: View {
                         .keyboardShortcut("c")
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.horizontal, inset)
+            .padding(.vertical, Space.lg)
         }
     }
 
@@ -206,15 +220,17 @@ private struct ShareImageView: View {
     }
 
     private func option<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg2)
+        VStack(alignment: .leading, spacing: Space.sm) {
+            Text(title).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg2)
             content()
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 
     private func toggle(_ title: String, isOn: Binding<Bool>, disabled: Bool = false) -> some View {
         HStack(spacing: Space.md) {
-            Text(title).font(.riffet(size: S(13))).foregroundStyle(palette.fg2)
+            Text(title).font(RiffetFont.label).foregroundStyle(palette.fg2)
             Spacer(minLength: 0)
             Toggle(title, isOn: Binding(get: { isOn.wrappedValue && !disabled }, set: { isOn.wrappedValue = $0 }))
                 .labelsHidden()
@@ -276,42 +292,5 @@ private struct ShareImageView: View {
 
     private func show(_ message: String, failed: Bool = false) {
         toast = failed ? .error(message) : .success(message)
-    }
-}
-
-/// A segmented choice spanning the panel's width in equal parts; AppKit's segmented control keeps
-/// its natural width under SwiftUI.
-private struct Segments<Value: Hashable>: View {
-    @Binding var selection: Value
-    let values: [Value]
-    let title: KeyPath<Value, String>
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(values, id: \.self) { value in
-                let on = value == selection
-                Button { selection = value } label: {
-                    Text(value[keyPath: title])
-                        .font(.riffet(size: S(12.5), weight: on ? .medium : .regular))
-                        .foregroundStyle(on ? palette.fg : palette.fg3)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 24)
-                        .background {
-                            if on {
-                                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                                    .fill(palette.bgElevated)
-                                    .elevation(.raised)
-                                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgSubtle))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
     }
 }

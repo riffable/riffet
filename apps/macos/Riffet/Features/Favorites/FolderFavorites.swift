@@ -146,17 +146,18 @@ struct FolderFavoriteChip: View {
                 HStack(spacing: 4) {
                     Image(icon: "star.fill").font(.riffet(size: S(9.5))).foregroundStyle(favorite.exists ? palette.warning : palette.fg4)
                     Text(favoriteName(favorite)).lineLimit(1).truncationMode(.middle)
-                    if !favorite.exists { Text("不存在").font(.riffet(size: S(10.5))).foregroundStyle(palette.fg4) }
+                    if !favorite.exists { Text("不存在").font(RiffetFont.footnote).foregroundStyle(palette.fg4) }
                 }
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(favorite.exists ? palette.fg2 : palette.fg4)
             }
             .buttonStyle(ChipButtonStyle(active: current))
             .disabled(!favorite.exists)
             if !favorite.exists {
-                Button { Task { await model.remove(favorite) } } label: { Image(icon: "xmark").font(.riffet(size: S(8.5), weight: .bold)) }
+                Button { Task { await model.remove(favorite) } } label: { Image(icon: "xmark").font(RiffetFont.footnote) }
                     .buttonStyle(IconButtonStyle(size: 20))
                     .tip("移除收藏")
+                    .accessibilityLabel("移除收藏")
             }
         }
         .tip(favorite.path)
@@ -172,7 +173,7 @@ struct FolderFavoriteStrip: View {
 
     var body: some View {
         if !model.favorites.isEmpty {
-            FlowLayout(spacing: 4) {
+            FlowLayout(spacing: Space.xs) {
                 ForEach(model.favorites, id: \.id) { favorite in
                     FolderFavoriteChip(model: model, favorite: favorite, current: favorite.path == currentPath) { open(favorite) }
                 }

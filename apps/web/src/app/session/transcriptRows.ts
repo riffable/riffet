@@ -28,10 +28,6 @@ export function toolItemLiveness(item: ToolItem, options: { stale: boolean; reso
   return { active, incomplete: status === 'unknown' || (reportedActive && !active) };
 }
 
-// Single-line rows pack tightly; tool runs sit closer to the prose around them than two prose
-// blocks do. Folded raw thinking is a one-liner and packs with the tool rows around it. This is
-// also the sole source of spacing inside a turn (the container no longer adds its own gap on top
-// of these margins).
 const processKinds = new Set<TimelineItem['kind']>(['thought', 'tool', 'plan', 'image']);
 
 function isQuestionTool(item: TimelineItem | undefined): item is ToolItem {
@@ -63,8 +59,17 @@ function processActivity(item: TimelineItem): boolean {
   return (item.kind === 'activity' && (item.activity.kind === 'background_task' || item.activity.kind === 'compaction')) || item.kind === 'task_notification';
 }
 
-function compact(item: TimelineItem | undefined): boolean {
-  return item?.kind === 'tool' || item?.kind === 'activity' || (item?.kind === 'thought' && item.channel === 'thinking');
+type RowContent = 'line' | 'prose' | 'block';
+
+function itemContent(item: TimelineItem): RowContent {
+  switch (item.kind) {
+    case 'assistant': return 'prose';
+    case 'thought': return item.channel === 'narration' ? 'prose' : 'line';
+    case 'tool': return isStandaloneTool(item) ? 'block' : 'line';
+    case 'activity':
+    case 'task_notification': return 'line';
+    default: return 'block';
+  }
 }
 
 /**
@@ -72,12 +77,9 @@ function compact(item: TimelineItem | undefined): boolean {
  * preference) can scale all of them from one place. `timeline-gap-tight` is zero on touch, which is
  * why that rule lives in CSS rather than in the hover variant it used to carry.
  */
-function gap(previous: TimelineItem | undefined, item: TimelineItem): string {
-  if (!previous) return '';
-  if (item.kind === 'user') return 'timeline-gap-turn';
-  if (previous.kind === 'user') return 'timeline-gap-answer';
-  if (compact(item) && compact(previous)) return 'timeline-gap-tight';
-  if (item.kind === 'tool' || previous.kind === 'tool') return 'timeline-gap-tool';
+function contentGap(previous: RowContent, next: RowContent): string {
+  if (previous === 'line' && next === 'line') return 'timeline-gap-tight';
+  if ((previous === 'line' && next === 'prose') || (previous === 'prose' && next === 'line')) return 'timeline-gap-prose-line';
   return 'timeline-gap-block';
 }
 
@@ -90,10 +92,14 @@ function hasRowFooter(row: TranscriptRow | undefined): boolean {
  * a footer already places that 28px line between turns, so the next turn adds only a block gap
  * rather than relying on negative bottom margin on the previous row.
  */
-function rowGap(previous: TimelineItem | undefined, item: TimelineItem, previousFooter: boolean, turnStart = item.kind === 'user'): string {
+function rowGap(previous: TranscriptRow | undefined, item: TimelineItem | undefined, sameTurn: boolean, turnStart = item?.kind === 'user'): string {
   if (!previous) return '';
-  if (turnStart) return previousFooter ? 'timeline-gap-block' : 'timeline-gap-turn';
-  return gap(previous, item);
+  if (turnStart) return hasRowFooter(previous) ? 'timeline-gap-block' : 'timeline-gap-turn';
+  if (previous.type === 'item' && previous.item.kind === 'user') return item ? 'timeline-gap-answer' : 'timeline-gap-block';
+  if (!sameTurn) return 'timeline-gap-block';
+  if (previous.type === 'process' && item?.kind === 'assistant') return 'timeline-gap-after-process';
+  const before = previous.type === 'process' ? 'line' : previous.type === 'item' ? itemContent(previous.item) : 'block';
+  return contentGap(before, item ? itemContent(item) : 'line');
 }
 
 /**
@@ -112,7 +118,7 @@ export type TranscriptRow =
      */
     stopped: boolean }
   /** Reasoning and structured work folded into one disclosure; `interrupted` also preserves output before steering. */
-  | { type: 'process'; key: string; items: TimelineItem[]; gaps: string[]; spaced: boolean; running: boolean; settled: boolean; footer: TurnFooter; endsTurn: boolean; followedByAnswer: boolean; interrupted: boolean;
+  | { type: 'process'; key: string; items: TimelineItem[]; gaps: string[]; gap: string; running: boolean; settled: boolean; footer: TurnFooter; endsTurn: boolean; followedByAnswer: boolean; interrupted: boolean;
     /** The turn was stopped while this block was its end: the header reads 已停止 rather than 已处理. */
     stopped: boolean;
     /** A tool call in this block has not reached a terminal status. */
@@ -390,13 +396,12 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
   const starts: number[] = [];
   const keyBefore: string[] = [];
   let rows: TranscriptRow[] = [];
-  let previousItem: TimelineItem | undefined = startIndex > 0 ? timeline[startIndex - 1] : undefined;
-  let previousRowFooter = resume > 0 ? hasRowFooter(previous![resume - 1]!.rows.at(-1)) : false;
+  let previousRow = resume > 0 ? previous![resume - 1]!.rows.at(-1) : undefined;
   // A turn starts at a prompt, or at the first of a batch of notices the CLI woke a turn with.
   // Callers pass the first item's turn key along with it, rather than this looking it up in a map
   // of the whole timeline rebuilt on every streamed frame.
-  let rowTurnKey: string | undefined;
-  const add = (row: TranscriptRow, first: TimelineItem, firstTurn: string | undefined, last: TimelineItem, at: number, before: string) => {
+  let rowTurnKey = startIndex > 0 ? turnKeys[startIndex - 1] : undefined;
+  const add = (row: TranscriptRow, firstTurn: string | undefined, at: number, before: string) => {
     // Native continuation can start a turn without a prompt; the server's identity is the boundary.
     if (rows.length && firstTurn !== rowTurnKey) {
       grouped.push(rows);
@@ -405,8 +410,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
     if (!rows.length) { starts.push(at); keyBefore.push(before); }
     rows.push(row);
     rowTurnKey = firstTurn;
-    previousItem = last;
-    previousRowFooter = hasRowFooter(row);
+    previousRow = row;
   };
 
   let group: TimelineItem[] = [];
@@ -473,11 +477,11 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
     const key = laneTurn !== undefined && !turnBlocks.has(laneTurn) ? `${TURN_BLOCK}${laneTurn}` : `process:${first.key}`;
     if (laneTurn !== undefined) turnBlocks.add(laneTurn);
     add({
-      type: 'process', key, items, gaps: items.map((item, index) => gap(items[index - 1], item)),
-      spaced: Boolean(previousItem), running: groupRunning, settled, footer: !carries ? 'none' : settled ? 'shown' : 'held', endsTurn: groupEndsTurn, followedByAnswer,
+      type: 'process', key, items, gaps: items.map((item, index) => index ? contentGap(itemContent(items[index - 1]!), itemContent(item)) : ''),
+      gap: rowGap(previousRow, undefined, turnKey === rowTurnKey), running: groupRunning, settled, footer: !carries ? 'none' : settled ? 'shown' : 'held', endsTurn: groupEndsTurn, followedByAnswer,
       interrupted, stopped, hasIncompleteTools, turnStatus, canAutoFold,
       issueCount, answerText, runId: settled && turnKey ? sentRunByTurn.get(turnKey) : undefined,
-    }, first, turnKey, items[items.length - 1]!, groupStart, groupKeyBefore);
+    }, turnKey, groupStart, groupKeyBefore);
   };
 
   let lastTurnKey = startIndex > 0 ? prior!.keyBefore[resume]! : '';
@@ -499,7 +503,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
       }
       index -= 1;
       flushGroup();
-      add({ type: 'trigger', key: `trigger:${notices[0]!.key}`, notices, gap: rowGap(previousItem, notices[0]!, previousRowFooter, true) }, notices[0]!, turnKey, notices.at(-1)!, rowStart, before);
+      add({ type: 'trigger', key: `trigger:${notices[0]!.key}`, notices, gap: rowGap(previousRow, notices[0]!, false, true) }, turnKey, rowStart, before);
       lastTurnKey = turnKey;
       continue;
     }
@@ -530,7 +534,7 @@ export function transcriptTurns(timeline: TimelineItem[], running: boolean, metr
     const outlineStatus = turnStatusOf(turnKey);
     const outcomeUnknown = outlineStatus === 'outcome_unknown' || outcomeUnknownTurns.has(turnKey);
     const stopped = !outcomeUnknown && (interruptedTurns.has(turnKey) || outlineStatus === 'interrupted' || outlineStatus === 'cancelled') && lastTurnEnd(index) && (item.kind === 'assistant' || item.kind === 'user' || isStandaloneTool(item));
-    add({ type: 'item', key: item.key, item, gap: rowGap(previousItem, item, previousRowFooter), settled, footer: !carries ? 'none' : settled ? 'shown' : 'held', metrics: carries && settled ? metricsForTurn(turnKey) : undefined, runId: carries && settled ? sentRunByTurn.get(turnKey) : undefined, answerText, stopped }, item, turnKey, item, rowStart, before);
+    add({ type: 'item', key: item.key, item, gap: rowGap(previousRow, item, turnKey === rowTurnKey), settled, footer: !carries ? 'none' : settled ? 'shown' : 'held', metrics: carries && settled ? metricsForTurn(turnKey) : undefined, runId: carries && settled ? sentRunByTurn.get(turnKey) : undefined, answerText, stopped }, turnKey, rowStart, before);
   }
   flushGroup();
   if (rows.length) grouped.push(rows);

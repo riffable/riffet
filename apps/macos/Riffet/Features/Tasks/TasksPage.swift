@@ -76,15 +76,8 @@ struct TasksPage: View {
                 group(String(localized: "已暂停"), model.paused) { automation in row(automation, kind: .paused) }
             }
             if !model.runs.isEmpty { recentRuns }
-        } else if let error = model.loadError {
-            VStack(spacing: Space.md) {
-                Text(error).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).multilineTextAlignment(.center)
-                Button("重试") { model.retry() }.buttonStyle(SolidButtonStyle())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, 80)
         } else {
-            Spinner().frame(maxWidth: .infinity).padding(.top, 120)
+            PageLoadState(error: model.loadError) { model.retry() }
         }
     }
 
@@ -96,9 +89,9 @@ struct TasksPage: View {
                     quick.when = example.when
                 } label: {
                     HStack(spacing: Space.md) {
-                        Text(example.prompt).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).lineLimit(1)
+                        Text(example.prompt).font(RiffetFont.label).foregroundStyle(palette.fg2).lineLimit(1)
                         Spacer(minLength: Space.sm)
-                        Text(example.when.label).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).monospacedDigit()
+                        Text(example.when.label).font(RiffetFont.caption).foregroundStyle(palette.fg3).monospacedDigit()
                     }
                     .padding(.horizontal, Space.lg)
                     .padding(.vertical, Space.md)
@@ -134,7 +127,7 @@ struct TasksPage: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.riffet(size: S(11.5), weight: .semibold))
+            .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
             .foregroundStyle(palette.fg3)
             .padding(.leading, Space.xs)
     }
@@ -359,15 +352,15 @@ private struct AutomationRow: View {
     var body: some View {
         HStack(spacing: Space.md) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
-                Text(detail).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1)
+                Text(title).font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
+                Text(detail).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1)
             }
             .opacity(kind == .paused ? 0.55 : 1)
             Spacer(minLength: Space.sm)
             if trailing != nil || last != nil {
                 VStack(alignment: .trailing, spacing: 3) {
-                    if let trailing { Text(trailing).font(.riffet(size: S(12))).foregroundStyle(palette.fg3) }
-                    if let last { Text("上次 \(last)").font(.riffet(size: S(11))).foregroundStyle(palette.fg4) }
+                    if let trailing { Text(trailing).font(RiffetFont.caption).foregroundStyle(palette.fg3) }
+                    if let last { Text("上次 \(last)").font(RiffetFont.footnote).foregroundStyle(palette.fg4) }
                 }
                 .monospacedDigit()
                 .lineLimit(1)
@@ -427,16 +420,16 @@ private struct RunRow: View {
         HStack(spacing: Space.md) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: Space.sm) {
-                    Text(name).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                    Text(name).font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                     badge
                 }
                 if let reason = TasksModel.reason(run) {
-                    Text(reason).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1).tip(reason)
+                    Text(reason).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1).tip(reason)
                 }
             }
             Spacer(minLength: Space.sm)
             if let at = formatDateTime(value: run.at) {
-                Text(at).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).monospacedDigit().lineLimit(1).layoutPriority(-1)
+                Text(at).font(RiffetFont.caption).foregroundStyle(palette.fg3).monospacedDigit().lineLimit(1).layoutPriority(-1)
             }
             if let open { Button("打开", action: open).buttonStyle(ChipButtonStyle()) }
         }
@@ -448,10 +441,10 @@ private struct RunRow: View {
     private var badge: some View {
         let style = Self.badge(run.result, palette: palette)
         Text(style.label)
-            .font(.riffet(size: S(10.5), weight: .medium))
+            .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
             .foregroundStyle(style.foreground)
             .padding(.horizontal, 6)
-            .padding(.vertical, 1.5)
+            .padding(.vertical, Space.xxs)
             .background(style.background, in: Capsule())
     }
 
@@ -497,7 +490,7 @@ private struct TasksNoticeBar: View {
         HStack(spacing: Space.sm) {
             Image(icon: notice.isError ? "xmark.octagon" : "checkmark.circle")
                 .foregroundStyle(!live ? palette.fg3 : notice.isError ? palette.danger : palette.success)
-            Text(notice.text).font(.riffet(size: S(12.5))).foregroundStyle(palette.fg2).lineLimit(3).textSelection(.enabled)
+            Text(notice.text).font(RiffetFont.label).foregroundStyle(palette.fg2).lineLimit(3).textSelection(.enabled)
             Spacer(minLength: Space.sm)
             if live, let id = notice.sessionId {
                 Button("打开") {
@@ -505,8 +498,9 @@ private struct TasksNoticeBar: View {
                     workbench.open(sessionId: id)
                 }.buttonStyle(ChipButtonStyle())
             }
-            Button(action: dismiss) { Image(icon: "xmark").font(.riffet(size: S(10.5), weight: .semibold)) }
-                .buttonStyle(IconButtonStyle(size: 22))
+            Button(action: dismiss) { Image(icon: "xmark").font(RiffetFont.caption) }
+                .buttonStyle(IconButtonStyle(size: Space.xl))
+                .accessibilityLabel("关闭")
                 .tip("关闭")
         }
         .padding(.horizontal, Space.md)

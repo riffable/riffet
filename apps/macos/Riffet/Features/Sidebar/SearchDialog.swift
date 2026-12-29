@@ -115,12 +115,12 @@ struct SearchDialog: View {
         HStack(spacing: Space.md) {
             // The results' icon column: the query and each title start on the same line.
             Image(icon: "magnifyingglass")
-                .font(.riffet(size: S(16)))
+                .font(RiffetFont.text(RiffetTextSize.lg))
                 .foregroundStyle(palette.fg3)
                 .frame(width: 18)
             TextField(workbench.sidebar.searchMode == .title ? "搜索会话与命令" : "搜索消息内容", text: Bindable(workbench.sidebar).query)
                 .textFieldStyle(.plain)
-                .font(.riffet(size: S(16)))
+                .font(RiffetFont.text(RiffetTextSize.lg))
                 .focused($focused)
                 .onSubmit { if !composing { openSelected(items) } }
                 .onKeyPress(.downArrow) { guard !composing else { return .ignored }; move(1, in: items); return .handled }
@@ -138,7 +138,7 @@ struct SearchDialog: View {
                             Text(scopeTitle).lineLimit(1).frame(maxWidth: 180, alignment: .trailing)
                             Image(icon: "chevron.down").font(.riffet(size: S(8), weight: .semibold))
                         }
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                         .frame(height: 28)
                     }
@@ -195,7 +195,7 @@ struct SearchDialog: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     if needle.isEmpty && workbench.sidebar.searchMode == .title && !items.isEmpty {
                         Text("最近会话")
-                            .font(.riffet(size: S(12), weight: .medium))
+                            .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                             .foregroundStyle(palette.fg3)
                             .padding(.horizontal, Space.md)
                             .padding(.top, Space.sm)
@@ -221,7 +221,7 @@ struct SearchDialog: View {
                                 .foregroundStyle(palette.fg4)
                             if !needle.isEmpty || workbench.sidebar.searchMode == .title {
                                 Text(needle.isEmpty ? "暂无会话" : "没有匹配的结果")
-                                    .font(.riffet(size: S(13)))
+                                    .font(RiffetFont.label)
                                     .foregroundStyle(palette.fg3)
                             }
                         }
@@ -241,27 +241,27 @@ struct SearchDialog: View {
         Button { open(item) } label: {
             HStack(alignment: .top, spacing: Space.md) {
                 Image(icon: item.symbol)
-                    .font(.riffet(size: S(14)))
+                    .font(RiffetFont.body)
                     .foregroundStyle(palette.fg3)
                     .frame(width: 18, height: 20)
                 VStack(alignment: .leading, spacing: Space.xs) {
                     HStack(spacing: Space.md) {
-                        Text(item.title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                        Text(item.title).font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                         if item.archived {
-                            Text("已归档").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+                            Text("已归档").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
                         }
                         Spacer(minLength: 0)
                         if let badge = workbench.serverBadge(item.sessionId) {
                             Text(badge.label).font(RiffetFont.caption).foregroundStyle(badge.offline ? palette.warning : palette.fg3).lineLimit(1)
                         }
-                        Text(item.project).font(.riffet(size: S(12))).foregroundStyle(item.command == nil ? palette.fg3 : palette.fg4).lineLimit(1)
+                        Text(item.project).font(RiffetFont.caption).foregroundStyle(item.command == nil ? palette.fg3 : palette.fg4).lineLimit(1)
                         if item.command?.external == true {
                             Image(icon: "arrow.up.right.square").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                         }
                     }
                     if let hit = item.hit {
                         Text(highlighted(hit))
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg2)
                             .lineLimit(2)
                             .multilineTextAlignment(.leading)

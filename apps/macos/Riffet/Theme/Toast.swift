@@ -75,13 +75,9 @@ struct RiffetToastView: View {
             }
             if let onClose {
                 Button(action: onClose) {
-                    Image(icon: "xmark")
-                        .font(RiffetFont.caption)
-                        .foregroundStyle(palette.fg3)
-                        .padding(Space.xs)
-                        .contentShape(Rectangle())
+                    Image(icon: "xmark").font(RiffetFont.caption)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(IconButtonStyle(size: Space.xl))
                 .tip("关闭")
                 .accessibilityLabel("关闭")
             }

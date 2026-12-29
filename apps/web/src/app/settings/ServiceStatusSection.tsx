@@ -160,7 +160,7 @@ export function ServiceStatusSection() {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="@container flex flex-col gap-6">
       <LiveBar data={data} error={error} onRefresh={() => void refresh(true)} />
       <KpiTiles data={data} />
       <div className="flex flex-col gap-3">
@@ -180,7 +180,7 @@ export function ServiceStatusSection() {
           primary={{ label: 'CPU', color: 'var(--chart-1)', values: data.series.map((sample) => sample.cpuPercent), format: formatCpu }}
           secondary={{ label: t`常驻内存`, color: 'var(--chart-2)', values: data.series.map((sample) => sample.rssBytes), format: (value) => formatBytes(Math.round(value)) }}
         />
-        <div className="grid gap-3 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]">
+        <div className="grid gap-3 @3xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]">
           <StatusDonut byStatus={data.requests.byStatus} />
           <RouteRank routes={data.requests.topRoutes} />
         </div>
@@ -192,12 +192,15 @@ export function ServiceStatusSection() {
   );
 }
 
+// Keep six metrics in complete rows, including the placeholders before the first sample.
+const metricGrid = 'grid grid-cols-1 gap-3 @sm:grid-cols-2 @xl:grid-cols-3 @6xl:grid-cols-6';
+
 function ServiceSkeleton() {
   const { t } = useLingui();
   return (
-    <div className="flex flex-col gap-6" aria-busy aria-label={t`正在读取服务器状态`}>
+    <div className="@container flex flex-col gap-6" aria-busy aria-label={t`正在读取服务器状态`}>
       <Skeleton className="h-5 w-56 rounded-piece" />
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3">
+      <div className={metricGrid}>
         {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-[124px] rounded-card" />)}
       </div>
       <Skeleton className="h-[260px] rounded-card" />
@@ -278,7 +281,7 @@ function KpiTiles({ data }: { data: ServiceMonitorSnapshot }) {
   const heapShare = process.heapTotalBytes > 0 ? process.heapUsedBytes / process.heapTotalBytes : 0;
   const lagTone: Tone = eventLoop.recentLagMs >= 200 ? 'danger' : eventLoop.recentLagMs >= 50 ? 'warning' : 'accent';
   return (
-    <div className="grid grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-3">
+    <div className={metricGrid}>
       <Tile
         icon={<IconCpu />}
         label="CPU"
@@ -383,7 +386,7 @@ function ServerCard({ data }: { data: ServiceMonitorSnapshot }) {
             <Tip label={host.cpuModel}><span className="truncate text-xs text-fg-3">{host.hostname} · {host.cpuModel}</span></Tip>
           </div>
         </div>
-        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3">
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-3 @2xl:grid-cols-3">
           <Fact label="PID" mono>{process.pid}</Fact>
           <Fact label="Node.js" mono>{process.nodeVersion}</Fact>
           <Fact label={t`平台`} mono>{process.platform}/{process.arch}</Fact>
@@ -391,7 +394,7 @@ function ServerCard({ data }: { data: ServiceMonitorSnapshot }) {
           <Fact label={t`启动于`}>{formatExactTimestamp(process.startedAt)}</Fact>
           <Fact label={t`主机已运行`}>{formatUptime(host.uptimeSec)}</Fact>
         </dl>
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(150px,1fr))] gap-2">
+        <div className="grid grid-cols-1 gap-2 @sm:grid-cols-2 @3xl:grid-cols-4">
           <Counter icon={<IconActivity />} label={t`事件流连接`} value={formatCount(connections.eventStreams)} />
           <Counter icon={<IconSquareTerminal />} label={t`终端连接`} value={formatCount(connections.terminalSockets)} />
           <Counter icon={<IconTerminal />} label={t`终端`} value={formatCount(terminals.live)} detail={t`/ ${formatCount(terminals.total)} 存活`} />

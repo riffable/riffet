@@ -280,7 +280,7 @@ struct CallSplitPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(palette.line).frame(height: 1)
+            PanelRule()
             Group {
                 if failed {
                     VStack(spacing: Space.sm) {
@@ -452,7 +452,7 @@ struct CallSplitNarrowBar: View {
         .padding(.horizontal, Space.md)
         .frame(height: Space.xxl)
         .background(palette.bgSubtle)
-        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 1) }
+        .overlay(alignment: .bottom) { PanelRule() }
     }
 }
 

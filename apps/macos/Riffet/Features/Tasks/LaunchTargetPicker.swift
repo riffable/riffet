@@ -95,9 +95,10 @@ struct LaunchTargetPicker: View {
                     ModelControls(catalog: catalog.models, selection: choice.model, scope: catalogKey, refresh: { await load(reload: true) }) { choice.model = $0 }
                         .id(catalogKey)
                     if choice.model != nil {
-                        Button { choice.model = nil } label: { Image(icon: "xmark.circle.fill").font(.riffet(size: S(11))) }
+                        Button { choice.model = nil } label: { Image(icon: "xmark.circle.fill").font(RiffetFont.footnote) }
                             .buttonStyle(IconButtonStyle(size: 20))
                             .tip("使用默认模型")
+                            .accessibilityLabel("使用默认模型")
                     }
                 }
             }
@@ -116,10 +117,10 @@ struct LaunchTargetPicker: View {
                 }
             }
         } else if loading {
-            row("") { Spinner(size: .mini); Text("正在加载…").font(.riffet(size: S(12))).foregroundStyle(palette.fg3) }
+            row("") { Spinner(size: .mini); Text("正在加载…").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
         } else if let loadError {
             row("") {
-                Text("无法加载：\(loadError)").font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2)
+                Text("无法加载：\(loadError)").font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(2)
                 Button("重试") { Task { await load(reload: true) } }.buttonStyle(ChipButtonStyle())
             }
         }
@@ -127,14 +128,14 @@ struct LaunchTargetPicker: View {
 
     private var hint: some View {
         Text(choice.agent == nil ? "未指定的项沿用默认值。" : "未指定的项沿用该 Agent 的默认值。")
-            .font(.riffet(size: S(11.5)))
+            .font(RiffetFont.caption)
             .foregroundStyle(palette.fg4)
     }
 
     private func row<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: Space.sm) {
             // The width scales with the font (S), so "Agent" never wraps at larger text sizes.
-            Text(title).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1).frame(width: S(44), alignment: .leading)
+            Text(title).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1).frame(width: S(44), alignment: .leading)
             content()
             Spacer(minLength: 0)
         }

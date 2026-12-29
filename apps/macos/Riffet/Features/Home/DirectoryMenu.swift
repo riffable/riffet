@@ -643,7 +643,11 @@ struct DirectoryBrowser: View {
                     if !serverId.isEmpty, let server = workbench.servers.first(where: { $0.id == serverId }) {
                         Label(server.name, icon: "server.rack").lineLimit(1)
                     }
-                    Button { load(result?.parent) } label: { Image(icon: "chevron.up") }.disabled(result?.parent == nil)
+                    Button { load(result?.parent) } label: { Image(icon: "chevron.up") }
+                        .buttonStyle(IconButtonStyle())
+                        .tip("返回上级目录")
+                        .accessibilityLabel("返回上级目录")
+                        .disabled(result?.parent == nil)
                     Text(displayPath).font(RiffetFont.codeSmall).lineLimit(1).truncationMode(.head)
                     Spacer()
                     if let path = result?.path {
@@ -653,6 +657,7 @@ struct DirectoryBrowser: View {
                         }
                         .buttonStyle(IconButtonStyle())
                         .tip(starred ? "取消收藏此目录" : "收藏此目录")
+                        .accessibilityLabel(starred ? "取消收藏此目录" : "收藏此目录")
                     }
                     Toggle("隐藏目录", isOn: $showHidden).toggleStyle(.riffetCheckbox)
                 }
@@ -681,6 +686,7 @@ struct DirectoryBrowser: View {
                                 }
                                 .buttonStyle(IconButtonStyle())
                                 .tip(favorite == nil ? "收藏" : "取消收藏")
+                                .accessibilityLabel(favorite == nil ? "收藏" : "取消收藏")
                             }
                             .padding(.horizontal, Space.sm)
                             .padding(.vertical, Space.xxs)

@@ -13,12 +13,12 @@ struct CanvasInspector: View {
             let detail = controller.detail
             VStack(spacing: 0) {
                 header(node, detail)
-                Rectangle().fill(palette.lineSoft).frame(height: 1)
+                PanelRule()
                 ScrollViewReader { proxy in
                     ScrollView {
                         VStack(alignment: .leading, spacing: 12) { content(node, detail) }
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .padding(.horizontal, Space.lg).padding(.vertical, Space.md)
                     }
                     .onChange(of: controller.focusIndex) { _, index in
                         guard let index, let key = detail?.steps?[safe: index]?.key else { return }
@@ -30,7 +30,7 @@ struct CanvasInspector: View {
             .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
             .elevation(.pop)
-            .padding(12)
+            .padding(Space.md)
             .environment(\.conversationProjectId, controller.projectId)
             .transition(.move(edge: .trailing).combined(with: .opacity))
         }
@@ -51,23 +51,30 @@ struct CanvasInspector: View {
     private func header(_ node: CanvasNode, _ detail: CanvasNodeDetail?) -> some View {
         let s = controller.strings
         let isActor: Bool = { if case .actor = node.kind { true } else { false } }()
-        return HStack(spacing: 2) {
+        return HStack(spacing: Space.xxs) {
             Text(verbatim: title(node, detail))
-                .font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                .font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !isActor {
                 Button { controller.open(node) } label: { Image(icon: "arrow.up.right.square") }
-                    .buttonStyle(IconButtonStyle(size: 26)).tip(s["openInChat"] ?? "")
+                    .buttonStyle(IconButtonStyle(size: 26))
+                    .tip(s["openInChat"] ?? "")
+                    .accessibilityLabel(s["openInChat"] ?? "")
             }
             if let forking = controller.canFork(node) {
                 Button { controller.fork(node) } label: { if forking { Spinner() } else { Image(icon: "arrow.triangle.branch") } }
-                    .buttonStyle(IconButtonStyle(size: 26)).disabled(forking).tip(s["forkFromHere"] ?? "")
+                    .buttonStyle(IconButtonStyle(size: 26))
+                    .disabled(forking)
+                    .tip(s["forkFromHere"] ?? "")
+                    .accessibilityLabel(s["forkFromHere"] ?? "")
             }
             Button { controller.deselect() } label: { Image(icon: "xmark") }
-                .buttonStyle(IconButtonStyle(size: 26)).tip(s["close"] ?? "")
+                .buttonStyle(IconButtonStyle(size: 26))
+                .tip(s["close"] ?? "")
+                .accessibilityLabel(s["close"] ?? "")
         }
-        .padding(.leading, 16).padding(.trailing, 8)
-        .frame(height: 44)
+        .padding(.leading, Space.lg).padding(.trailing, Space.sm)
+        .frame(height: InspectorMetrics.headerHeight)
     }
 
     @ViewBuilder
@@ -85,15 +92,15 @@ struct CanvasInspector: View {
             case .signal:
                 ForEach(Array((detail.arrivals ?? []).enumerated()), id: \.offset) { _, arrival in
                     HStack(spacing: 8) {
-                        Text(verbatim: arrival.title).font(.riffet(size: S(13))).foregroundStyle(palette.fg).lineLimit(2)
+                        Text(verbatim: arrival.title).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(2)
                         Spacer(minLength: 0)
-                        Text(verbatim: arrival.status).font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+                        Text(verbatim: arrival.status).font(RiffetFont.footnote).foregroundStyle(palette.fg4)
                     }
                 }
             case .agent:
                 facts(detail.facts)
                 if let summary = detail.summary, !summary.isEmpty {
-                    Text(verbatim: summary).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                    Text(verbatim: summary).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                 }
                 if let answer = detail.answer, !answer.isEmpty {
                     MarkdownView(source: answer)
@@ -108,8 +115,13 @@ struct CanvasInspector: View {
             case .change:
                 ForEach(Array((detail.edits ?? []).enumerated()), id: \.offset) { _, edit in
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(verbatim: edit.path).font(.riffet(size: S(11), design: .monospaced)).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.head)
-                            .onTapGesture { controller.openPath(edit.path) }
+                        Button { controller.openPath(edit.path) } label: {
+                            Text(verbatim: edit.path)
+                                .font(RiffetFont.codeSmall)
+                                .foregroundStyle(palette.fg2)
+                                .lineLimit(1).truncationMode(.head)
+                        }
+                        .buttonStyle(.plain)
                         FullDiffView(before: edit.before, after: edit.after)
                             .frame(height: Self.diffHeight(edit.before, edit.after))
                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -121,7 +133,7 @@ struct CanvasInspector: View {
                         HStack(spacing: 8) {
                             Text(verbatim: entry.path).font(.riffet(size: S(12), design: .monospaced)).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.head)
                             Spacer(minLength: 0)
-                            Text(verbatim: controller.strings["byCommand"] ?? "").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+                            Text(verbatim: controller.strings["byCommand"] ?? "").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
                         }
                         ForEach(Array(entry.commands.enumerated()), id: \.offset) { _, command in code(command) }
                     }
@@ -136,18 +148,18 @@ struct CanvasInspector: View {
                 EmptyView()
             }
         } else {
-            HStack { Spinner() }.frame(maxWidth: .infinity).padding(.top, 24)
+            HStack { Spinner() }.frame(maxWidth: .infinity).padding(.top, Space.xl)
         }
     }
 
     // MARK: Pieces
 
     private func body(_ text: String) -> some View {
-        Text(verbatim: text).font(.riffet(size: S(13))).foregroundStyle(palette.fg).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+        Text(verbatim: text).font(RiffetFont.label).foregroundStyle(palette.fg).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func muted(_ text: String) -> some View {
-        Text(verbatim: text).font(.riffet(size: S(13))).foregroundStyle(palette.fg4)
+        Text(verbatim: text).font(RiffetFont.label).foregroundStyle(palette.fg4)
     }
 
     @ViewBuilder
@@ -162,7 +174,7 @@ struct CanvasInspector: View {
         ScrollView(limit == nil ? [] : .vertical) {
             Text(verbatim: text).font(.riffet(size: S(11.5), design: .monospaced)).foregroundStyle(tone ?? palette.fg2).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, Space.md).padding(.vertical, Space.sm)
         }
         .frame(maxHeight: limit)
         .background(palette.bgMuted, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -209,9 +221,9 @@ struct CanvasInspector: View {
     private func callRow(_ step: CanvasNodeDetail.Call, focused: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: step.name ?? "").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(step.failed == true ? palette.danger : palette.fg2)
+                Text(verbatim: step.name ?? "").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(step.failed == true ? palette.danger : palette.fg2)
                 if let title = step.title, title != step.arg {
-                    Text(verbatim: title).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(verbatim: title).font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer(minLength: 0)
                 }
@@ -262,7 +274,7 @@ struct CanvasTimeline: View {
                 ForEach(steps.prefix(200), id: \.key) { step in
                     row(step)
                     if let open = step.open, depth < 3 {
-                        if open.loading == true { Spinner().padding(.vertical, 4).padding(.leading, 24).frame(maxWidth: .infinity, alignment: .leading) }
+                        if open.loading == true { Spinner().padding(.vertical, Space.xs).padding(.leading, Space.xl).frame(maxWidth: .infinity, alignment: .leading) }
                         else { CanvasTimeline(controller: controller, session: session, tree: open, depth: depth + 1) }
                     }
                 }
@@ -273,7 +285,7 @@ struct CanvasTimeline: View {
                         Text(verbatim: total)
                     }
                     .font(.riffet(size: S(10)).monospacedDigit()).foregroundStyle(palette.fg4)
-                    .padding(.leading, 158).padding(.top, 4)
+                    .padding(.leading, 158).padding(.top, Space.xs)
                 }
             }
             .padding(.top, depth == 0 ? 12 : 0)
@@ -316,7 +328,7 @@ struct CanvasTimeline: View {
             else if step.kind == "background" { Image(icon: "terminal").font(.system(size: S(10))).foregroundStyle(palette.success) }
             Text(verbatim: step.label).lineLimit(1)
         }
-        .font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+        .font(RiffetFont.footnote).foregroundStyle(palette.fg3)
         .padding(.leading, CGFloat(depth) * 10)
     }
 

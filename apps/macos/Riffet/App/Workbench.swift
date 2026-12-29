@@ -311,6 +311,13 @@ final class Workbench {
     }
     /// A file the file panel opens next; `token` repeats a request for the same file.
     var previewTarget: PreviewTarget?
+    // The same request can be consumed again when the inspector moves between hosts.
+    @ObservationIgnored private var autoplayedPreviewToken: Int?
+    func claimPreviewAutoplay(_ token: Int) -> Bool {
+        guard token == previewTarget?.token, token != autoplayedPreviewToken else { return false }
+        autoplayedPreviewToken = token
+        return true
+    }
     /// The open conversation shown as its transcript or as the CLI's own terminal, full page.
     var showsTerminalPage = false {
         didSet { if showsTerminalPage { showsCanvasPage = false; exitInspectorMaximized() } }
@@ -381,7 +388,7 @@ final class Workbench {
             self.list = list
             let hasTaskBoard = self.listStore.supportsWorkItems(serverId: "")
             if self.hasTaskBoard != hasTaskBoard { self.hasTaskBoard = hasTaskBoard }
-            if list.settings != self.settings { self.settings = list.settings }
+            self.updateSettings(list.settings)
             if list.projects != self.projectList {
                 self.projectList = list.projects
                 self.projectsById = Dictionary(list.projects.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -472,6 +479,17 @@ final class Workbench {
         holdWake(false)
         // The page models hold the workbench; letting them go breaks the cycle.
         pageModels = PageModels(workbench: self)
+    }
+
+    /// The list is published synchronously, while the Swift flow subscription resumes later.
+    /// Let an optimistic editor drop its local order without exposing the previous settings.
+    func applySavedSettings(_ saved: AppSettings) {
+        listStore.applySavedSettings(settings: saved)
+        updateSettings(listStore.list.value.settings)
+    }
+
+    private func updateSettings(_ current: AppSettings?) {
+        if current != settings { settings = current }
     }
 
     /// Mirrors the open conversation from `SessionStore.openSession`, one atomic snapshot. Each

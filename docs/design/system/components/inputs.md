@@ -151,6 +151,8 @@ Radix `role="switch"`，`aria-checked`；Space 切换。名称来自 `aria-label
 
 `size="md"`（32，默认）、`size="lg"`（36，页面顶部的主搜索）；`no-hover` 下最小高 44。`hint` 放右侧，空时显示（如聚焦键 `Kbd`），有内容时换成清除按钮（`Button size="icon-xs" variant="quiet"`，名称「清除搜索」）。
 
+Mac 的列表与页头使用 `RiffetSearchField`，最小高度 28 pt，清除按钮的点击区为 24 pt。搜索范围用作无障碍名称。清除后焦点留在输入框，提交和退出由所在页面处理。
+
 ### 状态
 
 同 `Input`。

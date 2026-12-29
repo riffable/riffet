@@ -6,8 +6,6 @@ import RiffetKit
 /// `ScrollView { LazyVStack }` (docs/guide/performance.md §3.4). Each cell draws directly with
 /// AppKit/CALayer primitives—no `NSHostingView`, no offscreen `.mask`, no per-row tracking areas.
 
-private let sidebarHorizontalInset: CGFloat = Space.sm
-
 // MARK: - Leading Status Mark (pure AppKit + CoreGraphics)
 
 /// Draws the 16pt leading status slot before a session title: terminal icon, running spinner,
@@ -207,17 +205,9 @@ final class SidebarLeadingMarkView: NSView {
             accentLayer.strokeColor = nil
             accentLayer.isHidden = false
         case "done":
-            let path = CGMutablePath()
-            path.move(to: CGPoint(x: box.minX + 4.5, y: box.minY + 7.2))
-            path.addLine(to: CGPoint(x: box.minX + 6.2, y: box.minY + 8.9))
-            path.addLine(to: CGPoint(x: box.minX + 9.6, y: box.minY + 5.4))
-            accentLayer.path = path
-            accentLayer.fillColor = nil
-            accentLayer.strokeColor = (running ? tone : base.withAlphaComponent(appearsActive ? 0.62 : 0.40)).cgColor
-            accentLayer.lineWidth = 1.35
-            accentLayer.lineCap = .round
-            accentLayer.lineJoin = .round
-            accentLayer.isHidden = false
+            iconView.image = WorkItemStatusIcon.completionImage(running: running)
+            iconView.contentTintColor = tone
+            iconView.isHidden = false
         case "cancelled":
             let path = CGMutablePath()
             path.move(to: CGPoint(x: box.minX + 4.6, y: box.minY + 9.4))
@@ -864,7 +854,9 @@ final class SidebarLabelCell: NSTableCellView {
         let rowH = max(0, bounds.height - topPadding)
         let fh = ceil(titleField.fittingSize.height)
         let left = sidebarHorizontalInset + rowInset
-        titleField.frame = CGRect(x: left, y: floor(topPadding + (rowH - fh) / 2), width: max(0, bounds.width - left - sidebarHorizontalInset), height: fh)
+        let textRect = CGRect(x: left, y: floor(topPadding + (rowH - fh) / 2), width: max(0, bounds.width - left - sidebarHorizontalInset), height: fh)
+        // Align the text with the SwiftUI list heading. NSTextField's frame includes its own gutter.
+        titleField.frame = titleField.frame(forAlignmentRect: textRect)
     }
 }
 

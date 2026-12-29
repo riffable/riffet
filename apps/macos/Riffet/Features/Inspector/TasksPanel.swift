@@ -309,7 +309,7 @@ private struct TasksContent: View {
         HStack(alignment: .top, spacing: Space.sm) {
             // A plugin can offer more actions than a narrow panel holds in one line: they wrap
             // rather than squeeze each title to a column of letters.
-            FlowRow(spacing: Space.sm, lineSpacing: Space.sm) {
+            FlowLayout(spacing: Space.sm, lineSpacing: Space.sm, fillsWidth: true) {
                 ForEach(model.actions, id: \.id) { action in
                     Button { model.begin(action, api: workbench.host.api) } label: { Text(localizedText(action.title, fallback: action.id)) }
                         .buttonStyle(SolidButtonStyle(kind: .primary))
@@ -359,12 +359,12 @@ private struct TaskDetail: View {
             HStack(spacing: Space.sm) {
                 TaskStateGlyph(state: task.state)
                 Text(localizedText(task.title, fallback: task.actionId))
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
                 Text(meta)
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(task.state == "failed" ? palette.danger : palette.fg4)
                     .lineLimit(1)
             }
@@ -372,7 +372,7 @@ private struct TaskDetail: View {
             .frame(height: 36)
             if let reason = task.unknownReason {
                 Text(reason)
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Space.md)
@@ -435,12 +435,12 @@ private struct TaskRow: View {
         HStack(spacing: Space.sm) {
             TaskStateGlyph(state: task.state)
             Text(localizedText(task.title, fallback: task.actionId))
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg)
                 .lineLimit(1)
             Spacer(minLength: Space.sm)
             Text(relativeLabel(value: task.startedAt, now: Int64(Date().timeIntervalSince1970 * 1000)) ?? "")
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(palette.fg4)
                 .lineLimit(1)
         }
@@ -465,7 +465,7 @@ private struct TaskStateGlyph: View {
             default: Image(icon: "questionmark.circle").foregroundStyle(palette.warning)
             }
         }
-        .font(.riffet(size: S(12)))
+        .font(RiffetFont.caption)
         .frame(width: 16)
         .tip(label)
         .accessibilityLabel(label)
@@ -501,13 +501,13 @@ private struct DiagnosticRow: View {
         let error = diagnostic.severity == "error"
         return HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
             Image(icon: error ? "exclamationmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(error ? palette.danger : palette.warning)
                 .frame(width: 16)
                 .tip(error ? String(localized: "错误") : String(localized: "警告"))
             VStack(alignment: .leading, spacing: 1) {
                 Text(diagnostic.message)
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
@@ -535,18 +535,18 @@ private struct ArtifactRow: View {
     var body: some View {
         HStack(spacing: Space.sm) {
             Group {
-                if busy { Spinner(size: .mini) } else { Image(icon: "arrow.down.circle").font(.riffet(size: S(12))) }
+                if busy { Spinner(size: .mini) } else { Image(icon: "arrow.down.circle").font(RiffetFont.caption) }
             }
             .frame(width: 16)
             .foregroundStyle(palette.accent)
             Text(artifact.name)
-                .font(.riffet(size: S(12), weight: .medium))
+                .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                 .foregroundStyle(palette.fg)
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: Space.sm)
             Text(ByteCountFormatter.string(fromByteCount: artifact.size, countStyle: .file))
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(palette.fg4)
         }
         .padding(.horizontal, Space.sm)

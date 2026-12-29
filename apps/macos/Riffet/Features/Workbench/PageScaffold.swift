@@ -58,6 +58,31 @@ struct PageScaffold<Content: View, Actions: View>: View {
     }
 }
 
+/// Initial load only. Refresh errors leave the page's existing content visible.
+struct PageLoadState: View {
+    let error: String?
+    let retry: () -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        VStack(spacing: Space.md) {
+            if let error {
+                Text(error)
+                    .font(RiffetFont.label)
+                    .foregroundStyle(palette.fg2)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button("重试", action: retry).buttonStyle(SolidButtonStyle(kind: .primary))
+            } else {
+                Spinner()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Space.xxl)
+    }
+}
+
 private struct OptionalPageChrome<Actions: View>: ViewModifier {
     var page: WorkbenchPage?
     var workbench: Workbench?

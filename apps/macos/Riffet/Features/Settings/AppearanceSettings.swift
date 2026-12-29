@@ -4,6 +4,9 @@ import SwiftUI
 
 /// 主题: light or dark, the colour theme, and the shared library of custom themes.
 struct ThemeSettings: View {
+    #if DEBUG
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.palette) private var palette
@@ -114,6 +117,12 @@ struct ThemeSettings: View {
             }
 
             AppearancePackRows()
+
+            #if DEBUG
+            Section {
+                SettingsActionButton("设计规范") { openWindow(id: WorkbenchDesignSamples.windowID) }
+            }
+            #endif
 
             SettingsScopeFooter()
         }
@@ -846,7 +855,7 @@ private struct AppIconTile: View {
                 .overlay(alignment: .topTrailing) {
                     if selected {
                         Image(icon: "checkmark.circle.fill")
-                            .font(.riffet(size: S(13), weight: .semibold))
+                            .font(RiffetFont.barTitle)
                             .symbolRenderingMode(.palette)
                             .foregroundStyle(.white, palette.accent)
                             .offset(x: Space.xs, y: -Space.xs)

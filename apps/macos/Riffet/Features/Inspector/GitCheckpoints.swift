@@ -96,11 +96,11 @@ struct GitCheckpointRow: View {
         HStack(spacing: Space.sm) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: checkpoint.title)
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
                 Text(checkpointSubtitle(checkpoint))
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg4)
                     .lineLimit(1)
             }
@@ -232,7 +232,7 @@ struct GitCheckpointChangeRow: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
             Text(verbatim: gitChangeLabel(change.kind))
-                .font(.riffet(size: S(11), weight: .semibold))
+                .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
                 .foregroundStyle(gitChangeTint(change.kind, palette))
                 .frame(width: 56, alignment: .leading)
             VStack(alignment: .leading, spacing: 1) {

@@ -2856,8 +2856,11 @@ html[data-density='relaxed'] {
 .timeline-gap-block {
   margin-top: var(--timeline-gap-block);
 }
-.timeline-gap-tool {
+.timeline-gap-prose-line {
   margin-top: calc(var(--timeline-gap-block) / 2);
+}
+.timeline-gap-after-process {
+  margin-top: calc(var(--timeline-gap-block) * 0.75);
 }
 .timeline-gap-tight {
   margin-top: var(--timeline-gap-tight);

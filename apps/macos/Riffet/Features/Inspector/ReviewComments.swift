@@ -219,7 +219,7 @@ struct GitTextArea: View {
         TextField(placeholder, text: $text, axis: .vertical)
             .textFieldStyle(.plain)
             .lineLimit(lines)
-            .font(.riffet(size: S(13)))
+            .font(RiffetFont.label)
             .padding(.horizontal, Space.sm + 2)
             .padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -242,8 +242,8 @@ struct ReviewComposer: View {
         VStack(alignment: .leading, spacing: Space.sm) {
             if let target = review.target, target.path == path {
                 HStack(spacing: Space.sm) {
-                    Image(icon: "text.bubble").font(.riffet(size: S(12))).foregroundStyle(palette.accent)
-                    Text(target.label).font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg2)
+                    Image(icon: "text.bubble").font(RiffetFont.caption).foregroundStyle(palette.accent)
+                    Text(target.label).font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg2)
                     if let first = target.quote.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true).first {
                         Text(first.trimmingCharacters(in: .whitespaces))
                             .font(.riffet(size: S(11), design: .monospaced))
@@ -256,9 +256,9 @@ struct ReviewComposer: View {
                 GitTextArea(placeholder: String(localized: "写下要 Agent 修改的地方"), text: $review.draftBody)
                 HStack(spacing: Space.xs) {
                     if review.draftTooLong {
-                        Text("意见过长（\(ReviewDrafts.length(review.draftBody))/\(ReviewDrafts.bodyLimit) 字）").font(.riffet(size: S(11))).foregroundStyle(palette.warning)
+                        Text("意见过长（\(ReviewDrafts.length(review.draftBody))/\(ReviewDrafts.bodyLimit) 字）").font(RiffetFont.footnote).foregroundStyle(palette.warning)
                     } else if review.comments.count >= ReviewDrafts.limit {
-                        Text("最多 \(ReviewDrafts.limit) 条，先发送已有的意见").font(.riffet(size: S(11))).foregroundStyle(palette.warning)
+                        Text("最多 \(ReviewDrafts.limit) 条，先发送已有的意见").font(RiffetFont.footnote).foregroundStyle(palette.warning)
                     }
                     Spacer(minLength: 0)
                     Button("取消") { review.cancelDraft() }
@@ -273,7 +273,7 @@ struct ReviewComposer: View {
                 HStack(spacing: Space.sm) {
                     if !pickable {
                         Text(truncated ? "文件过大，不能逐行评论" : "这个文件没有可选的行")
-                            .font(.riffet(size: S(11)))
+                            .font(RiffetFont.footnote)
                             .foregroundStyle(palette.fg4)
                     }
                     Spacer(minLength: 0)
@@ -307,7 +307,7 @@ struct ReviewBar: View {
                 if let error = review.error { GitInlineError(message: error) }
                 if let notice = review.notice {
                     Text(notice)
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.success)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, Space.md)
@@ -325,8 +325,8 @@ struct ReviewBar: View {
                         .font(.riffet(size: S(9), weight: .semibold))
                         .foregroundStyle(palette.fg4)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Image(icon: "text.bubble").font(.riffet(size: S(12))).foregroundStyle(palette.accent)
-                    Text("\(review.comments.count) 条审阅意见").font(.riffet(size: S(12), weight: .medium)).foregroundStyle(palette.fg2)
+                    Image(icon: "text.bubble").font(RiffetFont.caption).foregroundStyle(palette.accent)
+                    Text("\(review.comments.count) 条审阅意见").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg2)
                 }
                 .padding(.horizontal, 6)
                 .frame(height: 26)
@@ -366,13 +366,13 @@ struct ReviewBar: View {
             GitField(placeholder: String(localized: "总体备注（可选）"), text: $review.note)
             if review.noteTooLong {
                 Text("备注过长（\(ReviewDrafts.length(review.note))/\(ReviewDrafts.noteLimit) 字），请精简后再发送")
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.warning)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if sessionId == nil {
                 Text("没有打开这个项目的会话，意见会先留在这里")
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg4)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -401,7 +401,7 @@ private struct ReviewDraftRow: View {
                     .tip(comment.path)
                 Spacer(minLength: 0)
                 if !editing {
-                    Button { text = comment.body; editing = true } label: { Image(icon: "pencil").font(.riffet(size: S(11))) }
+                    Button { text = comment.body; editing = true } label: { Image(icon: "pencil").font(RiffetFont.footnote) }
                         .buttonStyle(IconButtonStyle(size: 22))
                         .tip("编辑")
                         .disabled(locked)
@@ -421,11 +421,11 @@ private struct ReviewDraftRow: View {
                         .disabled(ReviewDrafts.length(text) == 0 || ReviewDrafts.length(text) > ReviewDrafts.bodyLimit)
                 }
                 if ReviewDrafts.length(text) > ReviewDrafts.bodyLimit {
-                    Text("意见过长（\(ReviewDrafts.length(text))/\(ReviewDrafts.bodyLimit) 字）").font(.riffet(size: S(11))).foregroundStyle(palette.warning)
+                    Text("意见过长（\(ReviewDrafts.length(text))/\(ReviewDrafts.bodyLimit) 字）").font(RiffetFont.footnote).foregroundStyle(palette.warning)
                 }
             } else {
                 Text(comment.body)
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg)
                     .lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)

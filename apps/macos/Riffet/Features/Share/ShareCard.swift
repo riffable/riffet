@@ -505,7 +505,7 @@ struct ShareCard: View {
                     .frame(width: RiffetWordmark.width, height: RiffetWordmark.height)
                     .padding(.bottom, 3)
             }
-            .padding(.top, 16)
+            .padding(.top, Space.lg)
         }
     }
 

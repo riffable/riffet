@@ -22,7 +22,7 @@ struct StatsView: View {
             VStack(alignment: .leading, spacing: Space.lg) {
                 StatsScopeRow(model: model)
                 if let exportError = model.exportError {
-                    Text(exportError).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2)
+                    Text(exportError).font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(2)
                 }
                 StatsBody(model: model, width: width)
             }
@@ -99,13 +99,13 @@ private struct StatsScopeRow: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        FlowRow(spacing: Space.xs, lineSpacing: Space.xs) {
+        FlowLayout(spacing: Space.xs, lineSpacing: Space.xs, fillsWidth: true) {
             MenuLabelButton(label: AnyView(
                 HStack(spacing: 4) {
-                    Text(model.preset.windowName ?? model.preset.label).font(.riffet(size: S(13), weight: .semibold)).foregroundStyle(palette.fg)
-                    Image(icon: "chevron.down").font(.riffet(size: S(9), weight: .semibold)).foregroundStyle(palette.fg3)
+                    Text(model.preset.windowName ?? model.preset.label).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
+                    Image(icon: "chevron.down").font(.riffet(size: S(9), weight: .medium)).foregroundStyle(palette.fg3)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, Space.sm)
                 .frame(height: 26)
             )) {
                 .choices(StatsRangePreset.allCases.map { preset in
@@ -117,7 +117,7 @@ private struct StatsScopeRow: View {
             if model.preset == .custom {
                 HStack(spacing: Space.xs) {
                     dateField(String(localized: "开始日期"), date: model.customFrom) { model.setCustom(from: $0, to: nil) }
-                    Text("–").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                    Text("–").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     dateField(String(localized: "结束日期"), date: model.customTo) { model.setCustom(from: nil, to: $0) }
                 }
             }
@@ -125,22 +125,22 @@ private struct StatsScopeRow: View {
                 Button(action: token.remove) {
                     HStack(spacing: 4) {
                         Text(token.label).lineLimit(1)
-                        Image(icon: "xmark").font(.riffet(size: S(8), weight: .bold)).foregroundStyle(palette.fg3)
+                        Image(icon: "xmark").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                     }
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg2)
-                    .padding(.horizontal, 8)
-                    .frame(height: 22)
+                    .padding(.horizontal, Space.sm)
+                    .frame(minHeight: Space.xl)
                     .background(palette.bgMuted, in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .tip("移除筛选")
-                .padding(.vertical, 2)
+                .accessibilityHint("移除筛选")
             }
             if model.refreshing { Spinner(size: .mini).tip("更新中").frame(height: 26) }
         }
-        .padding(.leading, -6)
+        .padding(.leading, -Space.sm)
     }
 
     private struct Token {
@@ -174,26 +174,17 @@ private struct StatsBody: View {
             if model.loading, model.dashboard == nil {
                 StatsSkeleton()
             } else if model.dashboard == nil {
-                VStack(spacing: Space.md) {
-                    Text(model.error ?? String(localized: "无法加载统计"))
-                        .font(.riffet(size: S(13)))
-                        .foregroundStyle(palette.fg2)
-                        .multilineTextAlignment(.center)
-                    Button("重试") { model.reload() }
-                        .buttonStyle(SolidButtonStyle(kind: .primary))
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, Space.xxl)
+                PageLoadState(error: model.error ?? String(localized: "无法加载统计")) { model.reload() }
             } else {
                 if let error = model.error {
                     Text("\(error)，仍显示上次的数据。")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let dashboard = model.dashboard, dashboard.summary.current.runs == 0, dashboard.summary.current.sessions == 0, dashboard.series.points.isEmpty {
                     Text("还没有可统计的会话。")
-                        .font(.riffet(size: S(13)))
+                        .font(RiffetFont.label)
                         .foregroundStyle(palette.fg3)
                         .padding(Space.lg)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -259,7 +250,7 @@ private struct KpiCard: View {
             .fixedSize(horizontal: false, vertical: true)
             HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                 Text(card.value == nil ? statsUnavailable : formatMetric(card.value, card.format))
-                    .font(.riffet(size: S(primary ? 22 : 16), weight: primary ? .semibold : .medium))
+                    .font(.riffet(size: S(primary ? 22 : 16), weight: .medium))
                     .foregroundStyle(card.value == nil ? palette.fg4 : palette.fg)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -267,7 +258,7 @@ private struct KpiCard: View {
                     .tip(card.value == nil ? String(localized: "该数据源不提供") : card.label)
                 if card.estimated {
                     Text("*")
-                        .font(.riffet(size: S(12), weight: .medium))
+                        .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                         .foregroundStyle(palette.warning)
                         .tip("部分数字由文本长度估算，不是提供商上报")
                 }
@@ -276,7 +267,7 @@ private struct KpiCard: View {
                 DeltaLabel(current: card.value, previous: card.previous, lowerIsBetter: card.lowerIsBetter, compare: compare)
             }
             if let note = card.note {
-                Text(note).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).lineLimit(1)
+                Text(note).font(RiffetFont.footnote).foregroundStyle(palette.fg4).lineLimit(1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -296,11 +287,11 @@ private struct DeltaLabel: View {
         case .none, .fresh:
             EmptyView()
         case .flat:
-            Text("持平").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+            Text("持平").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
         case .ratio:
             let up = (delta.ratio ?? 0) > 0
             Text("\(up ? "↑" : "↓") \(formatRatio(delta.ratio ?? 0))")
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(delta.improved == true ? palette.success : palette.danger)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -399,10 +390,10 @@ private struct StatsRunsSection: View {
         let sessions = statsSessionRows(model.runs)
         VStack(alignment: .leading, spacing: Space.sm) {
             HStack {
-                Text("明细").font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                Text("明细").font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                 Spacer()
                 Text(loadedLabel(sessions))
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg3)
                     .monospacedDigit()
                     .tip("一行一个会话；展开可以看到这一会话加载到的每一轮")
@@ -430,7 +421,7 @@ private struct StatsRunsSection: View {
             }
             if let runsError = model.runsError {
                 HStack(spacing: Space.sm) {
-                    Text(runsError).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(2)
+                    Text(runsError).font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(2)
                     Button("重试") { model.retryRuns() }
                         .buttonStyle(ChipButtonStyle())
                         .disabled(model.runsLoading)
@@ -496,7 +487,7 @@ private struct StatsRunsSection: View {
                 Text(session.title.isEmpty ? String(localized: "未命名会话") : session.title).lineLimit(1)
                 if session.turnCount > 1 { turnToggle(session) }
             }
-            .font(.riffet(size: S(12)))
+            .font(RiffetFont.caption)
             .foregroundStyle(palette.fg)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.trailing, Space.sm)
@@ -526,7 +517,7 @@ private struct StatsRunsSection: View {
             Text(tokens.text).monospacedDigit()
             if tokens.estimated { Text("*").foregroundStyle(palette.warning) }
         }
-        .font(.riffet(size: S(12)))
+        .font(RiffetFont.caption)
         .foregroundStyle(tokens.unavailable ? palette.fg4 : palette.fg)
         .tip(help)
     }
@@ -537,12 +528,13 @@ private struct StatsRunsSection: View {
             if open { openSessions.remove(session.id) } else { openSessions.insert(session.id) }
         } label: {
             Image(icon: "chevron.right")
-                .font(.riffet(size: S(9), weight: .semibold))
+                .font(.riffet(size: S(9), weight: .medium))
                 .rotationEffect(.degrees(open ? 90 : 0))
                 .foregroundStyle(palette.fg4)
         }
         .buttonStyle(IconButtonStyle(size: 18))
         .tip(open ? "收起这一会话的轮次" : "展开这一会话的 \(session.turnCount) 轮")
+        .accessibilityLabel(open ? Text("收起这一会话的轮次") : Text("展开这一会话的 \(session.turnCount) 轮"))
     }
 
     private func backendCell(_ session: StatsSessionRow) -> some View {
@@ -557,7 +549,7 @@ private struct StatsRunsSection: View {
                 Text("+\(extra)").foregroundStyle(palette.fg4)
             }
         }
-        .font(.riffet(size: S(12)))
+        .font(RiffetFont.caption)
         .foregroundStyle(palette.fg)
         .frame(width: 104, alignment: .leading)
         .tip(session.agents.map(backendLabel).joined(separator: " · "))
@@ -573,10 +565,10 @@ private struct StatsRunsSection: View {
                 .tip(formatExactTimestamp(run.createdAt))
             HStack(spacing: Space.xs) {
                 Image(icon: "arrow.turn.down.right")
-                    .font(.riffet(size: S(9), weight: .semibold))
+                    .font(.riffet(size: S(9), weight: .medium))
                     .foregroundStyle(palette.fg4)
                 Text(run.model ?? String(localized: "未记录模型"))
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(run.model == nil ? palette.fg4 : palette.fg2)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -600,7 +592,7 @@ private struct StatsRunsSection: View {
 
     private func header(_ title: String, width: CGFloat, flexible: Bool = false, trailing: Bool = false) -> some View {
         Text(title)
-            .font(.riffet(size: S(12), weight: .medium))
+            .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
             .foregroundStyle(palette.fg3)
             .frame(width: flexible ? nil : width, alignment: trailing ? .trailing : .leading)
             .frame(maxWidth: flexible ? .infinity : nil, alignment: trailing ? .trailing : .leading)
@@ -608,7 +600,7 @@ private struct StatsRunsSection: View {
 
     private func cell(_ text: String, width: CGFloat, flexible: Bool = false, trailing: Bool = false, color: Color? = nil) -> some View {
         Text(text)
-            .font(.riffet(size: S(12)))
+            .font(RiffetFont.caption)
             .foregroundStyle(color ?? palette.fg)
             .monospacedDigit()
             .lineLimit(1)

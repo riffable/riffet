@@ -371,6 +371,7 @@ extension Workbench {
 }
 
 struct UsageDetailsSheet: View {
+    @Environment(\.dismiss) private var dismiss
     let destination: UsageDetailsDestination
     var onUsageChanged: (AccountUsageInvalidation) -> Void = { _ in }
     @Environment(\.palette) private var palette
@@ -378,7 +379,8 @@ struct UsageDetailsSheet: View {
     var body: some View {
         let workbench = destination.workbench
         let plugin = workbench.plugins.first { $0.id == destination.details.pluginId && $0.enabled }
-        SheetScaffold(plugin.map { Text(verbatim: $0.displayTitle) } ?? Text("查看详情"), scrolls: false, primary: nil, cancelTitle: "关闭") {
+        SheetScaffold(plugin.map { Text(verbatim: $0.displayTitle) } ?? Text("查看详情"), scrolls: false,
+                      primary: SheetAction("关闭") { dismiss() }, cancelTitle: nil) {
             if destination.isCurrent, let plugin {
                 PluginPageForm(api: destination.api, plugin: plugin, root: destination.details.path,
                                isCurrent: { destination.isCurrent }, onUsageChanged: onUsageChanged)

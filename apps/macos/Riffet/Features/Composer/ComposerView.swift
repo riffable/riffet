@@ -229,9 +229,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
             ZStack(alignment: .topLeading) {
                 if model.text.isEmpty && !composing {
                     Text(placeholder)
-                        .font(.riffet(size: S(14)))
+                        .font(RiffetFont.body)
                         .foregroundStyle(palette.fg4)
-                        .padding(.top, 2)
+                        .padding(.top, Space.xxs)
                         .allowsHitTesting(false)
                 }
                 ComposerTextView(
@@ -416,7 +416,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     private func fullscreenButton(_ fullscreen: Binding<Bool>) -> some View {
         Button { withAnimation(reduceMotion ? nil : Motion.standard) { fullscreen.wrappedValue.toggle() }; model.focus() } label: {
             Image(icon: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
         }
         .buttonStyle(IconButtonStyle(size: fullscreenButtonSize))
         .tip(isFullscreen ? "退出全屏编辑 (esc)" : "全屏编辑")
@@ -626,7 +626,7 @@ private struct ComposerActionButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.riffet(size: S(13), weight: .semibold))
+            .font(RiffetFont.barTitle)
             .foregroundStyle(enabled ? (appearsActive ? palette.primaryFg : palette.fg3) : palette.fg4)
             .frame(width: 30, height: 30)
             .background(Circle().fill(enabled && appearsActive ? palette.primary : palette.bgMuted))
@@ -673,7 +673,6 @@ struct DesktopContextChip: View {
     let context: QuickPromptDesktopContext
     let remove: () -> Void
     @Environment(\.palette) private var palette
-    @State private var hovering = false
 
     var body: some View {
         HStack(spacing: Space.xs + 2) {
@@ -687,14 +686,14 @@ struct DesktopContextChip: View {
             Button(action: remove) {
                 Image(icon: "xmark").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
             }
-            .buttonStyle(.plain)
-            .opacity(hovering ? 1 : 0.55)
-            .accessibilityLabel(String(localized: "移除前台上下文"))
+            .buttonStyle(IconButtonStyle(size: Space.xl))
+            .tip("移除前台上下文")
+            .accessibilityLabel("移除前台上下文")
         }
-        .padding(.horizontal, Space.sm)
+        .padding(.leading, Space.sm)
+        .padding(.trailing, Space.xs)
         .frame(height: 28)
         .background(palette.accentSoft.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .onHover { hovering = $0 }
         .tip(String(localized: "发送时附带此前台应用与窗口上下文，点 × 移除"))
     }
 }
@@ -707,6 +706,7 @@ struct AttachmentChip: View {
     let remove: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
+    @FocusState private var removeFocused: Bool
     @State private var failureDetail: String?
     @State private var loadedPreview: NSImage?
     @State private var imageAnchor = ImageViewer.Anchor()
@@ -714,28 +714,18 @@ struct AttachmentChip: View {
 
     var body: some View {
         HStack(spacing: Space.sm) {
-            Group {
-                if let preview = item.file.preview ?? loadedPreview {
-                    Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
-                } else if isImage {
-                    Image(icon: "photo").font(.riffet(size: S(14))).foregroundStyle(palette.fg3)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.bgMuted)
-                } else {
-                    Image(icon: "doc.fill").font(.riffet(size: S(14))).foregroundStyle(palette.fg3)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(palette.bgMuted)
-                }
+            if isImage {
+                Button(action: preview) { thumbnail.contentShape(Rectangle()) }
+                    .buttonStyle(.plain)
+                    .opacity(previewHidden ? 0 : 1)
+                    .tip("预览")
+                    .accessibilityLabel("预览")
+                    .accessibilityValue(Text(verbatim: displayName))
+            } else {
+                thumbnail.accessibilityHidden(true)
             }
-            .frame(width: 36, height: 36)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .background(ImageViewerAnchorView(anchor: imageAnchor).id(item.id).allowsHitTesting(false))
-            .opacity(previewHidden ? 0 : 1)
-            .contentShape(Rectangle())
-            .onTapGesture { preview() }
-            .tip(isImage ? String(localized: "预览") : item.file.name)
             VStack(alignment: .leading, spacing: 1) {
-                Text(displayName).font(.riffet(size: S(12))).foregroundStyle(palette.fg).lineLimit(1)
+                Text(displayName).font(RiffetFont.caption).foregroundStyle(palette.fg).lineLimit(1)
                 Group {
                     switch item.state {
                     case .queued: Text("等待上传")
@@ -759,7 +749,7 @@ struct AttachmentChip: View {
                         }
                     }
                 }
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(palette.fg3)
                 .lineLimit(1)
             }
@@ -774,19 +764,43 @@ struct AttachmentChip: View {
             Button(action: remove) {
                 Image(icon: "xmark").font(.riffet(size: S(8), weight: .bold))
                     .foregroundStyle(palette.primaryFg)
-                    .frame(width: 16, height: 16)
+                    .frame(width: Space.lg, height: Space.lg)
                     .background(Circle().fill(palette.fg3))
+                    .frame(width: Space.xl, height: Space.xl)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focused($removeFocused)
+            .tip("移除")
             .accessibilityLabel("移除")
-            .offset(x: 5, y: -5)
-            .opacity(hovering ? 1 : 0)
+            .offset(x: Space.sm, y: -Space.sm)
+            .opacity(hovering || removeFocused ? 1 : 0)
+            .allowsHitTesting(hovering || removeFocused)
         }
         .onHover { hovering = $0 }
         .task(id: item.id) {
             guard isImage, item.file.preview == nil, loadedPreview == nil, case let .uploaded(attachment) = item.state else { return }
             loadedPreview = await ImageLoader.shared.image(for: .attachment(attachment.id), projectId: projectId)
         }
+    }
+
+    private var thumbnail: some View {
+        Group {
+            if let preview = item.file.preview ?? loadedPreview {
+                Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
+            } else if isImage {
+                Image(icon: "photo").font(RiffetFont.body).foregroundStyle(palette.fg3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.bgMuted)
+            } else {
+                Image(icon: "doc.fill").font(RiffetFont.body).foregroundStyle(palette.fg3)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.bgMuted)
+            }
+        }
+        .frame(width: 36, height: 36)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .background(ImageViewerAnchorView(anchor: imageAnchor).id(item.id).allowsHitTesting(false))
     }
 
     private var isImage: Bool { item.file.mimeType.hasPrefix("image/") }
@@ -1041,7 +1055,7 @@ struct ContextMeter: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
-                        Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                        Text(title).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                         Text("\(percent)%").font(.riffet(size: S(13)).monospacedDigit()).foregroundStyle(palette.fg3)
                     }
                     Spacer()
@@ -1052,19 +1066,19 @@ struct ContextMeter: View {
                 bar.padding(.top, Space.sm)
                 if context.limitKind == "compaction" {
                     Text("自动压缩阈值 \(Self.compactTokens(context.size)) tokens · 按最近一次响应计量")
-                        .font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                        .font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.top, Space.sm)
                 }
                 if !parts.isEmpty {
                     VStack(spacing: 6) {
                         if context.breakdownEstimated {
                             Text("内容估算 · ~\(Self.compactTokens(breakdownTotal))")
-                                .font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                                .font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ForEach(parts, id: \.id) { part in
                             HStack(spacing: Space.sm) {
-                                Text(partLabel(part)).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1)
+                                Text(partLabel(part)).font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1)
                                 Spacer(minLength: Space.sm)
                                 Text("\(context.breakdownEstimated ? "~" : "")\(Self.compactTokens(part.tokens))").font(.riffet(size: S(12)).monospacedDigit()).foregroundStyle(palette.fg3)
                                 Text(formatShare(part.tokens))

@@ -16,7 +16,7 @@ import { useGitStatus, watchGitStatus } from '../state/gitStatusStore';
 import { useLists, useSettings, useStores, useUi } from '../state/stores';
 import { shellTabLabel, TerminalPane } from '../terminal/TerminalPane';
 import type { PanelTerminalActions } from '../WorkbenchPanels';
-import { panelHeaderHeight, PanelWindowControls, type PanelChrome } from './PanelChrome';
+import { PanelHeader, PanelWindowControls, type PanelChrome } from './PanelChrome';
 import { PanelStart } from './PanelStart';
 import { START_TAB, terminalOfTab, terminalTab } from './panelTabs';
 import { hostSidebarBodies, type PreviewTarget } from './sidebarViews';
@@ -171,7 +171,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
 
   return (
     <aside className="flex h-full min-h-0 w-full flex-col bg-transparent" aria-label={t`项目上下文`}>
-      <div data-panel-drag className={cn('flex shrink-0 items-stretch gap-1 edge-b px-1.5', panelHeaderHeight(chrome))}>
+      <PanelHeader chrome={chrome}>
         <UnderlineTabs
           scrollable
           value={current}
@@ -189,7 +189,7 @@ export function ContextPanel({ project, sessionId, previewTarget, chrome, shells
           <div ref={setHeaderSlot} className="contents" />
           <PanelWindowControls chrome={chrome} />
         </div>
-      </div>
+      </PanelHeader>
       {/* A view that fails takes its tab's body, not the tab strip: the reader can still close it or switch. */}
       <ErrorBoundary resetKey={current}>
       <div id={panelId} role="tabpanel" aria-labelledby={underlineTabId(panelId, current)} className="flex min-h-0 flex-1 flex-col">

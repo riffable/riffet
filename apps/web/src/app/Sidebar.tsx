@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner, StatusDot } from '@/components/ui/controls';
 import { SearchField } from '@/components/ui/search-field';
+import { SidebarGroupHeading, SidebarSectionHeading } from '@/components/ui/sidebar-heading';
 import { BrandMark } from '@/components/BrandMark';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { ListRow, rowConceal, rowReveal } from '@/components/ui/list-row';
@@ -854,7 +855,7 @@ export function Sidebar(props: Props) {
   const renderEntry = (entry: SidebarEntry) => {
     switch (entry.kind) {
       case 'label':
-        return <div className={cn('flex h-7 items-end px-2 pb-1 font-medium', mobile ? 'text-xs text-fg-3' : 'text-2xs text-fg-4')}>{entry.label}</div>;
+        return <SidebarGroupHeading mobile={mobile}>{entry.label}</SidebarGroupHeading>;
       case 'session':
         return renderSession(entry.session, entry.project);
       case 'more':
@@ -1040,17 +1041,8 @@ export function Sidebar(props: Props) {
 
       <div ref={scrollRef} onScroll={hover.hideNow} onKeyDown={handleScrollKeyDown} className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {(includesEntry || linkedTeams[serverFilter]) && props.onSelectMember && (
-          <div data-sidebar-team className="mb-1">
-            <div data-touch-row className={cn('group/team flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-1 h-7')}>
-              <button
-                type="button"
-                aria-expanded={!teamCollapsed}
-                onClick={toggleTeam}
-                className={cn('flex items-center gap-1 font-medium transition-colors hover:text-fg-2', mobile ? 'text-xs text-fg-3' : 'text-2xs text-fg-4')}
-              >
-                <span><Trans>团队</Trans></span>
-                <IconChevronRight className={cn('size-3 shrink-0 transition-transform duration-[var(--duration-fast)]', !teamCollapsed && 'rotate-90')} />
-              </button>
+          <div data-sidebar-team className={mobile ? 'mb-1' : undefined}>
+            <SidebarSectionHeading title={<Trans>团队</Trans>} mobile={mobile} expanded={!teamCollapsed} onToggle={toggleTeam} className="group/team">
               {createMember && (
                 <div className={cn('ml-auto flex items-center gap-0.5', orderedTeam.length > 0 && 'opacity-0 transition-opacity group-hover/team:opacity-100 focus-within:opacity-100 no-hover:opacity-100')}>
                   <ServerAction>
@@ -1064,7 +1056,7 @@ export function Sidebar(props: Props) {
                   </ServerAction>
                 </div>
               )}
-            </div>
+            </SidebarSectionHeading>
             <Collapse open={!teamCollapsed}>
               <div className="flex flex-col gap-px">
                 {orderedTeam.length === 0 ? createMember && (
@@ -1192,8 +1184,7 @@ export function Sidebar(props: Props) {
           </div>
         )}
 
-        <div data-touch-row className={cn('flex items-center px-2', mobile ? 'h-8 pt-1' : 'mt-3 h-7')}>
-          <span className={cn('font-medium', mobile ? 'text-xs text-fg-3' : 'text-2xs text-fg-4')}>{layout === 'project' ? t`项目` : t({ message: '会话', context: 'workbench-session-noun' })}</span>
+        <SidebarSectionHeading title={layout === 'project' ? t`项目` : t({ message: '会话', context: 'workbench-session-noun' })} mobile={mobile}>
           <div className="ml-auto flex items-center gap-0.5">
             <Tip label={t`筛选列表`} kbd="/">
               <button
@@ -1262,7 +1253,7 @@ export function Sidebar(props: Props) {
               <Tip label={t`添加项目`}><button type="button" aria-label={t`添加项目`} disabled={peerOffline} onClick={props.onAddProject} className="grid size-6 place-items-center rounded-small text-fg-4 transition-colors hover:bg-hover hover:text-fg"><IconFolderPlus className="size-3.5" /></button></Tip>
             )}
           </div>
-        </div>
+        </SidebarSectionHeading>
 
         {searchVisible && (
           <SearchField

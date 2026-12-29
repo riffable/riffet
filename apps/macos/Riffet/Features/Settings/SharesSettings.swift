@@ -116,21 +116,21 @@ struct SharesSettings: View {
         let disabled = busy != nil || own?.available != true || elsewhere != nil || mismatch || inFlight
         return HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(share.title).font(.riffet(size: S(13))).foregroundStyle(palette.fg).lineLimit(1)
+                Text(share.title).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
                 let meta = [share.username, ServerTime.date(share.expiresAt).map { String(localized: "到期时间：\($0.formatted(date: .abbreviated, time: .shortened))") }].compactMap { $0 }
-                Text(meta.joined(separator: " · ")).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3)
+                Text(meta.joined(separator: " · ")).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 if let link = share.url, let url = URL(string: link) {
-                    Link(link, destination: url).font(.riffet(size: S(11.5))).lineLimit(1).truncationMode(.middle)
+                    Link(link, destination: url).font(RiffetFont.caption).lineLimit(1).truncationMode(.middle)
                 }
                 if let operation = share.operation {
                     Text(operation == "uncertain" ? String(localized: "操作结果待核对") : operation == "publishing" ? String(localized: "正在发布…") : String(localized: "正在取消分享…"))
-                        .font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3)
+                        .font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 }
                 if let message = share.localizedError() {
-                    Text(message).font(.riffet(size: S(11.5))).foregroundStyle(palette.danger)
+                    Text(message).font(RiffetFont.caption).foregroundStyle(palette.danger)
                 }
                 if let elsewhere {
-                    Text(elsewhere).font(.riffet(size: S(11.5))).foregroundStyle(palette.fg3)
+                    Text(elsewhere).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 }
             }
             Spacer(minLength: Space.sm)
@@ -148,7 +148,7 @@ struct SharesSettings: View {
                 }
             }
             .buttonStyle(.riffetLink)
-            .font(.riffet(size: S(12.5)))
+            .font(RiffetFont.label)
         }
     }
 

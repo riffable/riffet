@@ -46,9 +46,8 @@ private struct QuickOpenDialog: View {
     @Environment(\.palette) private var palette
     @FocusState private var focused: Bool
     @State private var query = ""
-    @State private var found: [FileEntry] = []
+    @State private var result: (query: String, files: [FileEntry])?
     @State private var selected: String?
-    @State private var searching = false
 
     private struct Row: Identifiable {
         let path: String
@@ -57,12 +56,14 @@ private struct QuickOpenDialog: View {
     }
 
     private var needle: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var searching: Bool { !needle.isEmpty && result?.query != needle }
 
     /// The recent files that match come first, then the project's other matches in the server's order.
     private var rows: [Row] {
         let recent = RecentFiles.byRecency(project.id)
         guard !needle.isEmpty else { return recent.map { Row(path: $0, directory: false) } }
         let matching = recent.filter { Self.matches($0, needle) }
+        let found = result?.query == needle ? (result?.files ?? []) : []
         let rest = found.filter { !matching.contains($0.path) }.map { Row(path: $0.path, directory: $0.kind == .directory) }
         return matching.map { Row(path: $0, directory: false) } + rest
     }
@@ -81,10 +82,10 @@ private struct QuickOpenDialog: View {
         let items = rows
         VStack(spacing: 0) {
             HStack(spacing: Space.md) {
-                Image(icon: "magnifyingglass").font(.riffet(size: S(16))).foregroundStyle(palette.fg3).frame(width: 18)
+                Image(icon: "magnifyingglass").font(RiffetFont.text(RiffetTextSize.lg)).foregroundStyle(palette.fg3).frame(width: 18)
                 TextField("按文件名查找", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.riffet(size: S(16)))
+                    .font(RiffetFont.text(RiffetTextSize.lg))
                     .focused($focused)
                     .onSubmit { if !composing { openSelected(items) } }
                     .onKeyPress(.downArrow) { guard !composing else { return .ignored }; move(1, in: items); return .handled }
@@ -101,13 +102,13 @@ private struct QuickOpenDialog: View {
         .onAppear { selected = items.first?.id; focused = true }
         .onExitCommand { if !composing { dismiss() } }
         .onChange(of: items.map(\.id)) { _, ids in if !ids.contains(selected ?? "") { selected = ids.first } }
-        .task(id: needle) {
-            guard !needle.isEmpty else { found = []; searching = false; return }
+        .task(id: needle) { [needle] in
+            guard !needle.isEmpty else { result = nil; return }
             try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled, let api = workbench.host.api else { return }
-            searching = true
-            defer { if !Task.isCancelled { searching = false } }
-            if let result = try? await api.find(projectId: project.id, query: needle), !Task.isCancelled { found = result }
+            guard !Task.isCancelled else { return }
+            let files = try? await workbench.host.api?.find(projectId: project.id, query: needle)
+            guard !Task.isCancelled else { return }
+            result = (needle, files ?? [])
         }
     }
 
@@ -118,10 +119,10 @@ private struct QuickOpenDialog: View {
     private func list(_ items: [Row]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: Space.xxs) {
                     if needle.isEmpty, !items.isEmpty {
                         Text("最近查看")
-                            .font(.riffet(size: S(12), weight: .medium))
+                            .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                             .foregroundStyle(palette.fg3)
                             .padding(.horizontal, Space.md)
                             .padding(.top, Space.sm)
@@ -133,7 +134,7 @@ private struct QuickOpenDialog: View {
             }
             .overlay {
                 if items.isEmpty, !needle.isEmpty, !searching {
-                    Text("没有找到匹配的文件").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                    Text("没有找到匹配的文件").font(RiffetFont.label).foregroundStyle(palette.fg3)
                 }
             }
             .onChange(of: selected) { _, id in if let id { proxy.scrollTo(id) } }
@@ -146,15 +147,15 @@ private struct QuickOpenDialog: View {
         return Button { open(item) } label: {
             HStack(spacing: Space.md) {
                 Image(icon: item.directory ? "folder" : FileSymbols.symbol(name))
-                    .font(.riffet(size: S(14)))
+                    .font(RiffetFont.body)
                     .foregroundStyle(palette.fg3)
                     .frame(width: 18)
-                Text(name).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                Text(name).font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                 Spacer(minLength: 0)
-                Text(directory).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
+                Text(directory).font(RiffetFont.caption).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
             }
             .padding(.horizontal, Space.md)
-            .padding(.vertical, Space.sm + 2)
+            .padding(.vertical, Space.sm + Space.xxs)
             .background(selected == item.id ? palette.bgActive : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
             .contentShape(Rectangle())
         }

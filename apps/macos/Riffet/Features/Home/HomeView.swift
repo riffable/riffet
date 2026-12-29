@@ -465,7 +465,7 @@ struct HomeView: View {
             LiveBrandMark(front: palette.fg, back: palette.fg4)
                 .frame(width: 52, height: 52)
             Text(taskProject.map { "要在 \($0.name) 做什么？" } ?? "要做点什么？")
-                .font(.riffet(size: S(22), weight: .semibold))
+                .font(RiffetFont.pageTitle)
                 .foregroundStyle(palette.fg)
                 .frame(minHeight: S(27))
                 .multilineTextAlignment(.center)
@@ -1084,14 +1084,14 @@ struct QuickAction: View {
             // Centred, so a tile without a detail line sits level with one that has it.
             HStack(spacing: Space.md) {
                 Image(icon: symbol)
-                    .font(.riffet(size: S(14)))
+                    .font(RiffetFont.body)
                     .foregroundStyle(palette.fg2)
                     .frame(width: 32, height: 32)
                     .background(palette.bgMuted, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+                    Text(title).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
                     if !detail.isEmpty {
-                        Text(detail).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                        Text(detail).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     }
                 }
                 Spacer(minLength: 0)

@@ -205,23 +205,21 @@ struct CustomSidebar: View {
                     sessionRow(session, showProject: false, style: style, title: nil, quiet: true)
                 }
             }
-            VStack(alignment: .leading, spacing: 0) {
-                CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style, buttonsOnHover: false) {
-                    listButtons(tree: tree)
-                }
-                if inlineFilterVisible {
-                    SidebarInlineFilterField(
-                        sidebar: workbench.sidebar,
-                        style: style,
-                        tree: tree,
-                        focusBox: filterFocus,
-                        onEscape: handleInlineFilterEscape
-                    )
-                }
-                activeFilterChips(style)
+            CustomSectionTitle(title: tree ? String(localized: "项目") : String(localized: "会话"), style: style) {
+                listButtons(tree: tree)
             }
-            .padding(.horizontal, Space.sm)
+            if inlineFilterVisible {
+                SidebarInlineFilterField(
+                    sidebar: workbench.sidebar,
+                    style: style,
+                    tree: tree,
+                    focusBox: filterFocus,
+                    onEscape: handleInlineFilterEscape
+                )
+            }
+            activeFilterChips(style)
         }
+        .padding(.horizontal, sidebarHorizontalInset)
     }
 
     private func list(_ style: StyleSpec, tree: Bool) -> some View {
@@ -368,46 +366,16 @@ private struct SidebarInlineFilterField: View {
     let tree: Bool
     let focusBox: InlineFilterFocusBox
     let onEscape: () -> Void
-    @Environment(\.palette) private var palette
     @FocusState private var focused: Bool
 
     var body: some View {
-        HStack(spacing: Space.xs) {
-            Image(icon: "magnifyingglass")
-                .font(.riffet(size: S(style.text.label)))
-                .foregroundStyle(palette.fg4)
-            TextField(
-                tree ? String(localized: "筛选项目或会话…") : String(localized: "筛选会话或项目…"),
-                text: Bindable(sidebar).inlineQuery
-            )
-            .textFieldStyle(.plain)
-            .font(.riffet(size: S(style.text.secondary)))
-            .foregroundStyle(palette.fg)
-            .focused($focused)
-            .onExitCommand(perform: onEscape)
-            if !sidebar.inlineQuery.isEmpty {
-                Button {
-                    sidebar.inlineQuery = ""
-                    focused = true
-                } label: {
-                    Image(icon: "xmark")
-                        .font(.riffet(size: S(style.text.label - 2), weight: .medium))
-                }
-                .buttonStyle(IconButtonStyle(size: 18))
-                .tip("清除搜索")
-                .accessibilityLabel("清除搜索")
-            }
-        }
-        .padding(.horizontal, Space.sm)
-        .frame(height: style.layout.sidebarRow)
-        .background(
-            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .fill(palette.bgElevated)
+        RiffetSearchField(
+            prompt: tree ? String(localized: "筛选项目或会话…") : String(localized: "筛选会话或项目…"),
+            text: Bindable(sidebar).inlineQuery,
+            focus: $focused
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                .strokeBorder(focused ? palette.accent : palette.line, lineWidth: 1)
-        )
+        .onExitCommand(perform: onEscape)
+        .frame(minHeight: style.layout.sidebarRow)
         .padding(.horizontal, Space.xs)
         .padding(.top, Space.xxs)
         .padding(.bottom, Space.xs)

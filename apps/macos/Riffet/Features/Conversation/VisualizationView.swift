@@ -70,10 +70,10 @@ struct VisualizationSheet: View {
                 .buttonStyle(ChipButtonStyle())
                 .disabled(filePreview == nil)
                 Button { retryToken += 1 } label: {
-                    Image(icon: "arrow.clockwise").font(.riffet(size: S(12)))
+                    Image(icon: "arrow.clockwise").font(RiffetFont.caption)
                 }
                 .buttonStyle(IconButtonStyle())
-                .tip("重新加载")
+                .tip("重新加载").accessibilityLabel("重新加载")
             }
         )
         .task(id: retryToken) { await validateAndLoad() }
@@ -129,7 +129,7 @@ struct VisualizationSheet: View {
             if preview.truncated {
                 PanelRule()
                 Text("文件过大，仅显示前一部分")
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Space.md)

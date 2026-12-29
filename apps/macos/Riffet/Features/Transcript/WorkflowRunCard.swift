@@ -160,8 +160,9 @@ struct WorkflowRunSummaryRow: View {
                         .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                 }
-                .buttonStyle(.plain)
-                .tip(String(localized: "在 Web 中编辑工作流"))
+                .buttonStyle(IconButtonStyle(size: Space.xl))
+                .tip("在 Web 中编辑工作流")
+                .accessibilityLabel("在 Web 中编辑工作流")
             }
         }
         .padding(.horizontal, Space.md)

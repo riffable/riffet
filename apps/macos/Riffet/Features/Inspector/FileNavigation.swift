@@ -199,8 +199,8 @@ private struct RecentFileTab: View {
         HStack(spacing: Space.xs) {
             Button(action: open) {
                 HStack(spacing: Space.xs + 2) {
-                    Image(icon: symbol).font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
-                    Text(title).font(.riffet(size: S(12))).lineLimit(1)
+                    Image(icon: symbol).font(RiffetFont.footnote).foregroundStyle(palette.fg3)
+                    Text(title).font(RiffetFont.caption).lineLimit(1)
                 }
             }
             .buttonStyle(.plain)
@@ -234,7 +234,7 @@ struct CodeUsagesPage: View {
             }
             if usages.locations.isEmpty, !usages.searching {
                 Text(usages.failed ? "查找用法失败" : "没有找到用法")
-                    .font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                    .font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     .frame(maxWidth: .infinity).padding(.top, Space.xl)
                 Spacer(minLength: 0)
             } else {

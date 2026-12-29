@@ -261,7 +261,7 @@ struct HandoffSheet: View {
             }
             if working {
                 Text("\(source.map(backendLabel) ?? "Agent") 还在运行，先停止本轮任务再交接。")
-                    .font(.riffet(size: S(11.5)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.warning)
             }
         }
@@ -361,7 +361,7 @@ struct RewindSheet: View {
                 ForEach(changes, id: \.path) { change in
                     HStack(alignment: .firstTextBaseline, spacing: Space.sm) {
                         Text(rewindLabel(change.kind))
-                            .font(.riffet(size: S(11), weight: .semibold))
+                            .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
                             .foregroundStyle(gitChangeTint(change.kind, palette))
                             .frame(width: 28, alignment: .leading)
                         Text(change.path)

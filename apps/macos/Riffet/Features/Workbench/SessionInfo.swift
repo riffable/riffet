@@ -10,7 +10,7 @@ struct SessionInfoButton: View {
 
     var body: some View {
         Button { open.toggle() } label: {
-            Image(icon: "info.circle").font(.riffet(size: S(13)))
+            Image(icon: "info.circle").font(RiffetFont.label)
                 .overlay(alignment: .topTrailing) {
                     if working { RunningDot().offset(x: 3, y: -2) }
                 }
@@ -101,7 +101,7 @@ private struct SessionInfoView: View {
                 GridRow {
                     label("权限")
                     Text(catalog?.capabilities.permissions.first { $0.id == approval }?.label ?? approval)
-                        .font(.riffet(size: S(12.5))).foregroundStyle(palette.fg)
+                        .font(RiffetFont.label).foregroundStyle(palette.fg)
                 }
             }
             if let project {
@@ -125,7 +125,7 @@ private struct SessionInfoView: View {
                 GridRow {
                     label("创建")
                     Text(created.formatted(date: .abbreviated, time: .shortened))
-                        .font(.riffet(size: S(12.5)))
+                        .font(RiffetFont.label)
                         .foregroundStyle(palette.fg)
                         .monospacedDigit()
                 }
@@ -136,7 +136,7 @@ private struct SessionInfoView: View {
     }
 
     private func label(_ text: LocalizedStringKey) -> some View {
-        Text(text).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).gridColumnAlignment(.leading)
+        Text(text).font(RiffetFont.caption).foregroundStyle(palette.fg3).gridColumnAlignment(.leading)
     }
 
     @ViewBuilder private func taskRow(_ task: WorkItemSummary) -> some View {
@@ -181,12 +181,12 @@ private struct CopyValue<Content: View>: View {
         } label: {
             HStack(spacing: 6) {
                 content
-                    .font(.riffet(size: S(12.5)))
+                    .font(RiffetFont.label)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
                 Image(icon: copied ? "checkmark" : "doc.on.doc")
-                    .font(.riffet(size: S(10.5)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg3)
                     .opacity(copied || hovering ? 1 : 0)
             }
@@ -259,7 +259,7 @@ struct InfoSection<Content: View>: View {
                     Spacer(minLength: 0)
                     if let meta { Text(meta).monospacedDigit().foregroundStyle(palette.fg4) }
                 }
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
                 .padding(.horizontal, Space.sm)
                 .frame(height: 26)
@@ -321,7 +321,7 @@ private struct SessionMarksSection: View {
                 if !expanded, marks.count > 3 {
                     Button { expanded = true } label: {
                         HStack {
-                            Text("其余 \(marks.count - 3) 个").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                            Text("其余 \(marks.count - 3) 个").font(RiffetFont.label).foregroundStyle(palette.fg3)
                             Spacer(minLength: 0)
                             Image(icon: "chevron.down").font(.riffet(size: S(9), weight: .semibold)).foregroundStyle(palette.fg4)
                         }
@@ -351,15 +351,15 @@ private struct SessionMarkRow: View {
                         Circle().fill(Color(nsColor: mark.markColor.nsColor)).frame(width: 8, height: 8)
                     } else {
                         Image(icon: mark.kind == "image" ? "photo" : mark.kind == "file" ? "doc.text" : "bookmark")
-                            .font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                            .font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     }
                 }
                 .frame(width: 18)
-                Text(text).font(.riffet(size: S(13))).foregroundStyle(palette.fg).lineLimit(1)
+                Text(text).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
                 Spacer(minLength: Space.sm)
                 if let created = ServerTime.date(mark.createdAt) {
                     Text(MarksModel.relative.localizedString(for: created, relativeTo: Date()))
-                        .font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4).monospacedDigit()
+                        .font(RiffetFont.caption).foregroundStyle(palette.fg4).monospacedDigit()
                 }
             }
             .padding(.horizontal, Space.sm)

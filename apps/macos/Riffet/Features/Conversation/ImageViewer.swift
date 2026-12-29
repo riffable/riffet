@@ -193,7 +193,7 @@ struct ImageViewerOverlay: View {
                     // No caption: an attachment's name is a temporary path or "image.png". Only what a
                     // save reports shows, centred, and only once there is something to say.
                     if let notice {
-                        Text(notice).font(.riffet(size: S(12))).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
+                        Text(notice).font(RiffetFont.caption).foregroundStyle(.white.opacity(0.9)).lineLimit(1)
                             .padding(.horizontal, Space.md)
                             .padding(.vertical, Space.xs + 2)
                             .background(.white.opacity(0.12), in: Capsule())
@@ -214,13 +214,14 @@ struct ImageViewerOverlay: View {
     private func viewerButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(icon: symbol)
-                .font(.riffet(size: S(13), weight: .medium))
+                .font(RiffetFont.barTitle)
                 .foregroundStyle(.white)
                 .frame(width: 30, height: 30)
                 .background(.white.opacity(0.12), in: Circle())
         }
         .buttonStyle(.plain)
         .tip(help)
+        .accessibilityLabel(Text(verbatim: help))
     }
 
     private func save(_ item: ImageViewer.Item) async {

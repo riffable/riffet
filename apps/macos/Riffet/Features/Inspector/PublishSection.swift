@@ -142,7 +142,7 @@ struct PublishSection: View {
                     .tip(expanded ? plain("Collapse") : plain("Push, PR and merge"))
             } else {
                 HStack(spacing: Space.sm) {
-                    Image(icon: "arrow.triangle.branch").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                    Image(icon: "arrow.triangle.branch").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                     Text(status?.branch ?? "—").font(.riffet(size: S(13), weight: .medium, design: .monospaced)).foregroundStyle(palette.fg).lineLimit(1)
                     worktreeBadge
                 }
@@ -159,7 +159,7 @@ struct PublishSection: View {
                 .buttonStyle(ChipButtonStyle())
                 .disabled(busy != nil)
             } else if let status {
-                Text(verbatim: status.entries.isEmpty ? "No changes" : GitCopy.files(status.entries.count)).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).lineLimit(1).fixedSize()
+                Text(verbatim: status.entries.isEmpty ? "No changes" : GitCopy.files(status.entries.count)).font(RiffetFont.caption).foregroundStyle(palette.fg4).lineLimit(1).fixedSize()
                 DiffCounts(added: status.added?.int64Value, removed: status.removed?.int64Value)
             }
         }
@@ -174,7 +174,7 @@ struct PublishSection: View {
                 .font(.riffet(size: S(9), weight: .semibold))
                 .foregroundStyle(palette.fg4)
                 .rotationEffect(.degrees(expanded ? 90 : 0))
-            Image(icon: "arrow.triangle.branch").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+            Image(icon: "arrow.triangle.branch").font(RiffetFont.caption).foregroundStyle(palette.fg3)
             Text(branch.branch).font(.riffet(size: S(13), weight: .medium, design: .monospaced)).foregroundStyle(palette.fg).lineLimit(1)
             if branch.ahead > 0 {
                 Label("\(branch.ahead)", icon: "arrow.up")
@@ -235,10 +235,10 @@ struct PublishSection: View {
                     .truncationMode(.middle)
                 Spacer(minLength: Space.xs)
                 if synced {
-                    Text(verbatim: "Up to date").font(.riffet(size: S(12))).foregroundStyle(palette.success)
+                    Text(verbatim: "Up to date").font(RiffetFont.caption).foregroundStyle(palette.success)
                 } else if branch.upstream != nil {
                     Text(verbatim: [branch.ahead > 0 ? "\(branch.ahead) ahead" : "", branch.behind > 0 ? "\(branch.behind) behind" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                 }
             }
@@ -261,7 +261,7 @@ struct PublishSection: View {
                 }
                 if !noRemote, pullUnavailable == nil {
                     Button { Task { await refreshPull(explicit: true) } } label: {
-                        if pullLoading { Spinner(size: .mini) } else { Image(icon: "arrow.clockwise").font(.riffet(size: S(12))) }
+                        if pullLoading { Spinner(size: .mini) } else { Image(icon: "arrow.clockwise").font(RiffetFont.caption) }
                     }
                     .buttonStyle(IconButtonStyle())
                     .tip(plain("Refresh PR status"))
@@ -269,14 +269,14 @@ struct PublishSection: View {
                 }
             }
             if let pullUnavailable {
-                Text(pullUnavailable).font(.riffet(size: S(12))).foregroundStyle(palette.fg4).fixedSize(horizontal: false, vertical: true)
+                Text(pullUnavailable).font(RiffetFont.caption).foregroundStyle(palette.fg4).fixedSize(horizontal: false, vertical: true)
             }
             if let notice {
                 if notice.failed, let details = notice.details {
                     GitInlineError(message: details, summary: notice.text)
                 } else {
                     Text(notice.text)
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(notice.failed ? palette.danger : palette.success)
                         .fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
@@ -293,7 +293,7 @@ struct PublishSection: View {
 
     private func actionLabel(_ symbol: String, _ title: String) -> some View {
         HStack(spacing: 5) {
-            Image(icon: symbol).font(.riffet(size: S(12)))
+            Image(icon: symbol).font(RiffetFont.caption)
             Text(verbatim: title).lineLimit(1)
         }
     }
@@ -303,7 +303,7 @@ struct PublishSection: View {
         if remoteChoice {
             ChoiceMenu(options: branch.remotes.map { remote in ChoiceOption(title: remote, selected: false) { Task { await push(remote) } } }) {
                 pushLabel(GitCopy.pushTo)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, Space.md)
                     .frame(minHeight: 28)
                     .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgElevated))
                     .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
@@ -320,8 +320,8 @@ struct PublishSection: View {
 
     private func pushLabel(_ title: String) -> some View {
         HStack(spacing: 5) {
-            if busy == .push { Spinner(size: .mini) } else { Image(icon: "arrow.up.to.line").font(.riffet(size: S(12))) }
-            Text(verbatim: title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg)
+            if busy == .push { Spinner(size: .mini) } else { Image(icon: "arrow.up.to.line").font(RiffetFont.caption) }
+            Text(verbatim: title).font(RiffetFont.barTitle).foregroundStyle(palette.fg)
         }
     }
 
@@ -333,7 +333,7 @@ struct PublishSection: View {
         return VStack(alignment: .leading, spacing: Space.sm) {
             Button { openLink(pr.url) } label: {
                 Text(pr.title)
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
@@ -362,7 +362,7 @@ struct PublishSection: View {
                     HStack(spacing: 6) {
                         Circle().fill(checkTint(pr.checks.state)).frame(width: 6, height: 6)
                         Text(verbatim: "Checks \(passed)/\(items.count) passed\(running > 0 ? " · \(running) running" : "")\(failed > 0 ? " · \(failed) failed" : "")")
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg2)
                             .lineLimit(1)
                         Spacer(minLength: 0)
@@ -371,7 +371,7 @@ struct PublishSection: View {
                             .foregroundStyle(palette.fg4)
                             .rotationEffect(.degrees(checksOpen ? 90 : 0))
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, Space.xs)
                     .frame(height: 24)
                 }
                 .buttonStyle(HoverRowStyle())
@@ -389,13 +389,13 @@ struct PublishSection: View {
                                 }
                                 Spacer(minLength: 0)
                             }
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg2)
                             .frame(height: 22)
-                            .padding(.horizontal, 4)
+                            .padding(.horizontal, Space.xs)
                         }
                         if items.count > 40 {
-                            Text(verbatim: "\(items.count - 40) more").font(.riffet(size: S(11))).foregroundStyle(palette.fg4).padding(.horizontal, 4)
+                            Text(verbatim: "\(items.count - 40) more").font(RiffetFont.footnote).foregroundStyle(palette.fg4).padding(.horizontal, Space.xs)
                         }
                     }
                 }
@@ -403,7 +403,7 @@ struct PublishSection: View {
             if failed > 0, pr.state == "OPEN" {
                 Button { Task { await fixChecks(pr) } } label: {
                     HStack(spacing: 5) {
-                        if busy == .fix { Spinner(size: .mini) } else { Image(icon: "sparkles").font(.riffet(size: S(12))) }
+                        if busy == .fix { Spinner(size: .mini) } else { Image(icon: "sparkles").font(RiffetFont.caption) }
                         Text(verbatim: "Ask Agent to Fix")
                     }
                 }

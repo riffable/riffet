@@ -57,10 +57,10 @@ private struct SessionDeletionSheet: View {
                 if effects.discussions > 0 { Text("同时删除 \(Int(effects.discussions)) 个侧边聊天。") }
                 if effects.schedules > 0 { Text("\(Int(effects.schedules)) 个定时计划继续运行。") }
                 if let error = request.error {
-                    Text(error).font(.riffet(size: S(12))).foregroundStyle(palette.danger)
+                    Text(error).font(RiffetFont.caption).foregroundStyle(palette.danger)
                 }
             }
-            .font(.riffet(size: S(13)))
+            .font(RiffetFont.label)
             .foregroundStyle(palette.fg2)
             .fixedSize(horizontal: false, vertical: true)
         }

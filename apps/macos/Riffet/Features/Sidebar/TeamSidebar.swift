@@ -30,7 +30,6 @@ struct TeamSidebarGroup<Row: View>: View {
     @State private var dragSource = UUID()
     @State private var targetId: String?
     @Environment(\.palette) private var palette
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let members = workbench.sidebar.includesEntry ? workbench.orderedTeamMembers : []
@@ -56,8 +55,7 @@ struct TeamSidebarGroup<Row: View>: View {
                 }
             }
         }
-        .padding(.horizontal, Space.sm)
-        .padding(.bottom, Space.xs)
+        .padding(.bottom, collapsed ? 0 : Space.sm)
         .assistantSetupSheets(setup, workbench: workbench)
     }
 
@@ -77,27 +75,7 @@ struct TeamSidebarGroup<Row: View>: View {
     }
 
     private var header: some View {
-        Button { collapsed.toggle() } label: {
-            HStack(spacing: Space.xs) {
-                Text("团队")
-                    .font(.riffet(size: S(style.text.label), weight: .medium))
-                    .tracking(0.25)
-                Image(icon: "chevron.right")
-                    .font(.riffet(size: S(style.text.label - 2), weight: .medium))
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
-                    .animation(reduceMotion ? nil : Motion.fast, value: collapsed)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(headerHovering ? palette.fg3 : palette.fg4)
-            .padding(.leading, rowInset)
-            .padding(.top, Space.xs)
-            .frame(height: style.layout.sidebarRow)
-            .contentShape(Rectangle())
-            .animation(reduceMotion ? nil : Motion.fast, value: headerHovering)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isHeader)
-        .overlay(alignment: .trailing) {
+        CustomSectionTitle(title: String(localized: "团队"), style: style, collapsed: $collapsed) {
             if WebHandoff.isAvailable(workbench) && (collapsed || !workbench.members(on: workbench.sidebar.scopedServerId ?? "").isEmpty) {
                 Button {
                     workbench.openSidebarPage(.createMember)

@@ -411,12 +411,12 @@ private struct TranscriptPlaceholder: View {
             VStack(spacing: Space.md) {
                 if workbench.connection is RiffetConnectionStateFailed, TranscriptHost.loadedPresentation(workbench, sessionId: sessionId) == nil {
                     Image(icon: "wifi.exclamationmark").font(.riffet(size: 22)).foregroundStyle(palette.fg4)
-                    Text("暂时无法加载对话").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                    Text("暂时无法加载对话").font(RiffetFont.label).foregroundStyle(palette.fg3)
                     Button { workbench.store.retry() } label: { Label("重试", icon: "arrow.clockwise") }
                         .buttonStyle(ChipButtonStyle())
                 } else if waited {
                     Spinner(size: .small)
-                    Text("正在加载对话…").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                    Text("正在加载对话…").font(RiffetFont.label).foregroundStyle(palette.fg3)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

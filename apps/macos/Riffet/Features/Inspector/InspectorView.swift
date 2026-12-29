@@ -89,9 +89,8 @@ struct InspectorView: View {
         let items = items(views)
         let stored = workbench.inspector.tab
         let current = items.contains { $0.tab == stored } ? stored : items[0].tab
-        let style = DisplayPreferences.shared.style
         VStack(spacing: 0) {
-            HStack(spacing: Space.sm) {
+            InspectorHeader(floating: floating, chrome: chrome) {
                 PanelTabBar(
                     items: items, selected: current,
                     select: { tab in
@@ -106,20 +105,6 @@ struct InspectorView: View {
                         processesTarget = ProcessesTarget(id: id, title: title)
                     }
                 )
-                .panelDragHandle()
-                Spacer(minLength: 0)
-                PanelWindowControls(chrome: chrome)
-            }
-            .padding(.horizontal, Space.sm)
-            // Floating, there is no header beside it to line up with.
-            .frame(height: floating ? InspectorMetrics.floatingHeaderHeight : style.layout.header)
-            .background {
-                if floating {
-                    Color.clear
-                        .panelDragHandle()
-                        .pointerStyle(.grabIdle)
-                        .allowsWindowActivationEvents()
-                }
             }
             content(views: views, current: current)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -244,7 +229,7 @@ struct PillTab: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Space.xs + 2) {
-                if let symbol { Image(icon: symbol).font(.riffet(size: S(13))).frame(width: 16) }
+                if let symbol { Image(icon: symbol).font(RiffetFont.label).frame(width: 16) }
                 if selected || symbol == nil { Text(verbatim: title).font(.riffet(size: S(compact ? style.text.secondary : style.text.body))).lineLimit(1) }
             }
             .foregroundStyle(selected ? palette.fg : palette.fg3)
@@ -271,14 +256,15 @@ struct DetailHeader<Actions: View>: View {
 
     var body: some View {
         HStack(spacing: Space.sm) {
-            Button(action: back) { Image(icon: closes ? "xmark" : "chevron.left").font(.riffet(size: S(12), weight: .medium)) }
+            Button(action: back) { Image(icon: closes ? "xmark" : "chevron.left").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)) }
                 .buttonStyle(IconButtonStyle())
                 .keyboardShortcut(.cancelAction)
                 .tip(closes ? "关闭" : "返回")
+                .accessibilityLabel(closes ? "关闭" : "返回")
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                Text(verbatim: title).font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                 if let subtitle, !subtitle.isEmpty {
-                    Text(subtitle).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
+                    Text(verbatim: subtitle).font(RiffetFont.footnote).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
                 }
             }
             Spacer(minLength: Space.sm)
@@ -289,11 +275,37 @@ struct DetailHeader<Actions: View>: View {
     }
 }
 
+struct InspectorHeader: View {
+    let floating: Bool
+    let chrome: PanelChrome
+    @ViewBuilder let tabs: PanelTabBar
+
+    var body: some View {
+        HStack(spacing: Space.sm) {
+            tabs.panelDragHandle()
+            Spacer(minLength: 0)
+            PanelWindowControls(chrome: chrome)
+        }
+        .padding(.horizontal, Space.sm)
+        // Floating, there is no header beside it to line up with.
+        .frame(height: floating ? InspectorMetrics.floatingTabHeight : DisplayPreferences.shared.style.layout.header)
+        .background {
+            if floating {
+                Color.clear
+                    .panelDragHandle()
+                    .pointerStyle(.grabIdle)
+                    .allowsWindowActivationEvents()
+            }
+        }
+    }
+}
+
 /// Sizes the side panel's bars share: the inspector's tab bar, a page's header and the terminal dock's.
 enum InspectorMetrics {
-    static let headerHeight: CGFloat = 44
-    /// The floating panel's tab bar.
-    static let floatingHeaderHeight: CGFloat = 40
+    static var headerHeight: CGFloat { StyleSpec.riffet.layout.header }
+    /// The grab strip and tabs share a single header when floating.
+    static let grabHeight = Space.md
+    static let floatingTabHeight = headerHeight - grabHeight
 }
 
 /// The rule between a bar and the page under it, or between parts of a floating surface: a hairline in

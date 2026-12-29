@@ -298,7 +298,8 @@ function Tools() {
   const inner = (
     <>
       <Row touchCompact icon={<IconFileText />} title={<ToolVerbLabel verb={readPres.verb} />} detail={<ToolTargetSlot presentation={readPres} />} inline={<ToolMetaSlot presentation={readPres} />} />
-      <Row touchCompact icon={<IconSearch />} title={<ToolVerbLabel verb={searchPres.verb} />} detail={<ToolTargetSlot presentation={searchPres} />} inline={<ToolMetaSlot presentation={searchPres} />} />
+      <div className="timeline-gap-prose-line"><ThoughtRow channel="narration" text={t`先看关闭弹窗时焦点去了哪里。`} /></div>
+      <div className="timeline-gap-prose-line"><Row touchCompact icon={<IconSearch />} title={<ToolVerbLabel verb={searchPres.verb} />} detail={<ToolTargetSlot presentation={searchPres} />} inline={<ToolMetaSlot presentation={searchPres} />} /></div>
       <Row touchCompact icon={<IconGitBranch />} title={<ToolVerbLabel verb={gitPres.verb} />} detail={<ToolTargetSlot presentation={gitPres} />} inline={<ToolMetaSlot presentation={gitPres} stats={{ added: 450, removed: 293, files: 10 }} />} />
       <Row touchCompact icon={<IconSquareTerminal />} title={<ToolVerbLabel verb={runPres.verb} />} detail={<ToolTargetSlot presentation={runPres} />}>{null}</Row>
     </>
@@ -323,10 +324,10 @@ function Tools() {
         ]} />
       </Frame>
       <div className="grid gap-6 md:grid-cols-2">
-        <Specimen name={t`进行中`} prop="TurnProcess running">
+        <Specimen name={t`进行中`} prop="TurnProcess running · 3 × 3">
           <div className="w-full"><TurnProcess running issueCount={0} interrupted={false} startedAt={started}>{inner}</TurnProcess></div>
         </Specimen>
-        <Specimen name={t`已结束`} prop="TurnProcess">
+        <Specimen name={t`已结束`} prop="TurnProcess · 3 × 3">
           <div className="w-full"><TurnProcess running={false} issueCount={0} interrupted={false} choice={false} startedAt={Date.now() - 101_000} endedAt={Date.now()} footerTime={ISO} footerPinned>{inner}</TurnProcess></div>
         </Specimen>
       </div>

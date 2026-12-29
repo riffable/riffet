@@ -132,7 +132,7 @@ final class ChapterNavigationClipView: NSView {
 
 /// One answer's main headings, bounded by its prose. Narrow gutters retain just dots.
 final class ChapterNavigationView: NSView {
-    var titles: [String] = [] {
+    private var titles: [String] = [] {
         didSet {
             guard titles != oldValue else { return }
             preview?.close()
@@ -165,19 +165,10 @@ final class ChapterNavigationView: NSView {
                 document.addSubview(button)
                 buttons.append(button)
             }
-            refresh()
-            needsLayout = true
-            layoutSubtreeIfNeeded()
         }
     }
-    var active = 0 {
-        didSet {
-            guard active != oldValue else { return }
-            refresh()
-            revealActive()
-        }
-    }
-    var compact = false { didSet { if compact != oldValue { preview?.close(); refresh() } } }
+    private var active = 0
+    private var compact = false
     var style: TranscriptStyle? { didSet { refresh() } }
     var onJump: ((Int) -> Void)?
     var onVisibilityChange: (() -> Void)?
@@ -202,7 +193,14 @@ final class ChapterNavigationView: NSView {
     private let document = FlippedView()
     private var buttons: [ChapterButton] = []
     private var preview: NSPopover?
-    private static let step: CGFloat = 24
+
+    private static func rowHeight(compact: Bool) -> CGFloat {
+        compact ? Space.md : Space.xl
+    }
+
+    static func preferredHeight(count: Int, compact: Bool) -> CGFloat {
+        CGFloat(count) * rowHeight(compact: compact)
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -219,7 +217,6 @@ final class ChapterNavigationView: NSView {
 
     required init?(coder: NSCoder) { fatalError() }
     override var isFlipped: Bool { true }
-    var preferredHeight: CGFloat { CGFloat(titles.count) * Self.step }
 
     /// A new owner leaves before the next one enters, so this reads as an answer attachment.
     func present(owner: String, titles: [String], active: Int, frame: NSRect, compact: Bool) {
@@ -279,7 +276,11 @@ final class ChapterNavigationView: NSView {
         }
     }
 
-    private func apply(_ value: Presentation) {
+    private func apply(_ value: Presentation, entering: Bool = false) {
+        let modeChanged = compact != value.compact
+        let titlesChanged = titles != value.titles
+        let activeChanged = active != value.active
+        let layoutChanged = modeChanged || titlesChanged || frame.size != value.frame.size
         if frame != value.frame {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = 0
@@ -287,9 +288,24 @@ final class ChapterNavigationView: NSView {
                 frame = value.frame
             }
         }
+        if modeChanged { preview?.close() }
         titles = value.titles
         active = value.active
         compact = value.compact
+
+        if modeChanged || titlesChanged || activeChanged { refresh() }
+        if layoutChanged {
+            needsLayout = true
+            layoutSubtreeIfNeeded()
+            if let focused = window?.firstResponder as? ChapterButton, focused.isDescendant(of: self) {
+                document.scrollToVisible(focused.frame)
+                if modeChanged && compact { showTitle(of: focused) }
+                return
+            }
+        }
+        if entering || layoutChanged || activeChanged {
+            revealActive(force: entering || modeChanged)
+        }
     }
 
     private func showPending() {
@@ -297,9 +313,7 @@ final class ChapterNavigationView: NSView {
         transition += 1
         ownerKey = next.owner
         exiting = false
-        apply(next)
-        layoutSubtreeIfNeeded()
-        revealActive(force: true)
+        apply(next, entering: true)
         buttons.forEach { $0.isEnabled = true }
         isHidden = false
         onVisibilityChange?()
@@ -352,9 +366,11 @@ final class ChapterNavigationView: NSView {
     override func layout() {
         super.layout()
         scroll.frame = bounds
-        document.frame = NSRect(x: 0, y: 0, width: bounds.width, height: preferredHeight)
+        let rowHeight = Self.rowHeight(compact: compact)
+        let height = Self.preferredHeight(count: buttons.count, compact: compact)
+        document.frame = NSRect(x: 0, y: 0, width: bounds.width, height: height)
         for (index, button) in buttons.enumerated() {
-            button.frame = NSRect(x: 0, y: CGFloat(index) * Self.step, width: bounds.width, height: Self.step)
+            button.frame = NSRect(x: 0, y: CGFloat(index) * rowHeight, width: bounds.width, height: rowHeight)
         }
     }
 
@@ -368,7 +384,7 @@ final class ChapterNavigationView: NSView {
         }
     }
 
-    private func revealActive(force: Bool = false) {
+    private func revealActive(force: Bool) {
         let focused = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
         guard buttons.indices.contains(active), force || !pointerInside && !focused else { return }
         document.scrollToVisible(buttons[active].frame)

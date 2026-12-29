@@ -746,7 +746,7 @@ struct WorkbenchView: View {
             }
             if !workbench.inspectorUnavailable {
                 Button { workbench.toggleInspector() } label: {
-                    Image(icon: placement.symbol).font(.riffet(size: S(13)))
+                    Image(icon: placement.symbol).font(RiffetFont.label)
                 }
                 .buttonStyle(IconButtonStyle(size: 28, active: workbench.inspectorButtonActive))
                 .tip(workbench.inspectorButtonLabel)
@@ -758,7 +758,7 @@ struct WorkbenchView: View {
                 ), infoInHeader: true)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, Space.xs)
         .fixedSize()
     }
 
@@ -784,9 +784,9 @@ struct WorkbenchView: View {
                         .buttonStyle(ChipButtonStyle()).disabled(pending || action.disabled == true)
                     }
                 }
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .tip(notice.detail ?? "")
-                .padding(.horizontal, 4)
+                .padding(.horizontal, Space.xs)
                 .fadesIn()
             }
         }
@@ -831,7 +831,10 @@ private struct PageChrome<Actions: View>: ViewModifier {
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top, spacing: 0) {
             CustomPageBar(workbench: workbench, title: title ?? page.title) {
-                if let search { PageSearchField(search: search) }
+                if let search {
+                    RiffetSearchField(prompt: search.prompt, text: search.text)
+                        .frame(minWidth: Space.xxl * 3, maxWidth: Space.xxl * 7)
+                }
                 actions
             }
         }
@@ -868,39 +871,13 @@ struct PageMenuButton: View {
     }
 }
 
-/// The page search in the page bar.
-private struct PageSearchField: View {
-    let search: PageSearch
-    @Environment(\.palette) private var palette
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(icon: "magnifyingglass").font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4)
-            TextField(search.prompt, text: search.text)
-                .textFieldStyle(.plain)
-                .font(.riffet(size: S(12.5)))
-            if !search.text.wrappedValue.isEmpty {
-                Button { search.text.wrappedValue = "" } label: {
-                    Image(icon: "xmark.circle.fill").font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4)
-                }
-                .buttonStyle(.plain)
-                .tip("清除搜索")
-            }
-        }
-        .padding(.horizontal, Space.sm)
-        .frame(minWidth: Space.xxl * 3, maxWidth: Space.xxl * 7)
-        .frame(height: Space.xl + Space.xs)
-        .background(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(palette.bgElevated))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.line))
-    }
-}
-
 /// 活动: the connected service's load, requests and processes, as a page of the main window.
 struct ActivityPage: View {
     let workbench: Workbench
 
     var body: some View {
-        ServiceMonitorDashboard()
+        ServiceMonitorDashboard(workbench: workbench)
+            .id(ObjectIdentifier(workbench))
             .navigationTitle(WorkbenchPage.activity.title)
             .pageChrome(.activity, workbench: workbench) { WorkbenchPage.activity.webButton(in: workbench) }
     }
@@ -948,7 +925,7 @@ struct SessionTitleView: View {
             TitleWithStatusLayout(spacing: 6) {
                 Button { draft = session.title; renaming = true } label: {
                     Text(session.shownTitle.isEmpty ? String(localized: "新会话") : session.shownTitle)
-                        .font(.riffet(size: S(13), weight: .medium))
+                        .font(RiffetFont.barTitle)
                         .foregroundStyle(palette.fg)
                         .lineLimit(1)
                         .padding(.horizontal, 6)
@@ -959,7 +936,7 @@ struct SessionTitleView: View {
                 .tip("重命名会话")
                 HStack(spacing: 6) {
                     status
-                        .font(.riffet(size: S(11)))
+                        .font(RiffetFont.footnote)
                         .lineLimit(1)
                         .fixedSize()
                     if workbench.control?.blockage == nil, let notice = workbench.status?.profilePending?.boolValue == true ? String(localized: "新配置将在后端重启后生效") : (workbench.status?.noticeLevel == "info" ? workbench.status?.notice : nil) {
@@ -986,7 +963,7 @@ struct SessionTitleView: View {
                     .tip(backendLabel(backend))
                 }
             }
-            .font(.riffet(size: S(11)))
+            .font(RiffetFont.footnote)
             .foregroundStyle(palette.fg3)
             .lineLimit(1)
         }
@@ -1078,7 +1055,7 @@ struct SessionWorkActions: View {
                 if !showAllSubagents, subagents.count > 5 {
                     Button { showAllSubagents = true } label: {
                         HStack {
-                            Text("其余 \(subagents.count - 5) 个").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                            Text("其余 \(subagents.count - 5) 个").font(RiffetFont.label).foregroundStyle(palette.fg3)
                             Spacer(minLength: 0)
                             Image(icon: "chevron.down").font(.riffet(size: S(9), weight: .semibold)).foregroundStyle(palette.fg4)
                         }
@@ -1104,7 +1081,7 @@ struct SessionWorkActions: View {
                         let view = activityView(activity: task, stopping: workbench.stoppingActivities.contains(task.id), nowMillis: Int64(context.date.timeIntervalSince1970 * 1000))
                         HStack(spacing: Space.sm) {
                             Spinner(size: .mini).frame(width: 16)
-                            Text([view.label, view.subject].compactMap { $0 }.joined(separator: " · ")).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).lineLimit(1)
+                            Text([view.label, view.subject].compactMap { $0 }.joined(separator: " · ")).font(RiffetFont.label).foregroundStyle(palette.fg2).lineLimit(1)
                             Spacer(minLength: Space.sm)
                             if let stats = view.stats { Text(stats).font(.riffet(size: S(12)).monospacedDigit()).foregroundStyle(palette.fg4) }
                             if view.canStop {
@@ -1133,7 +1110,7 @@ struct SessionWorkActions: View {
                     HStack(alignment: .top, spacing: Space.sm) {
                         Group {
                             if entry.state == .running {
-                                Spinner(size: .mini).padding(.top, 4)
+                                Spinner(size: .mini).padding(.top, Space.xs)
                             } else {
                                 Circle().fill(entry.state == .done ? palette.success : entry.state == .failed ? palette.danger : palette.fg4)
                                     .frame(width: 6, height: 6).padding(.top, 6)
@@ -1141,9 +1118,9 @@ struct SessionWorkActions: View {
                         }
                         .frame(width: 16)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(entry.name).font(.riffet(size: S(13))).foregroundStyle(palette.fg2).lineLimit(1)
+                            Text(entry.name).font(RiffetFont.label).foregroundStyle(palette.fg2).lineLimit(1)
                             if let detail = entry.detail {
-                                Text(detail).font(.riffet(size: S(11))).foregroundStyle(palette.fg3).lineLimit(1)
+                                Text(detail).font(RiffetFont.footnote).foregroundStyle(palette.fg3).lineLimit(1)
                             }
                         }
                     }
@@ -1151,10 +1128,10 @@ struct SessionWorkActions: View {
                     if let stats = view?.stats, let task,
                        (entry.state == .running && task.status.active) ||
                        (entry.state == .failed && task.status == .failed) ||
-                       (entry.state == .done && (task.status == .completed || task.status == .stopped)) { Text(stats).font(.riffet(size: S(11))).monospacedDigit().foregroundStyle(workTint) }
-                    else if entry.state == .running { Text("运行中").font(.riffet(size: S(11))).foregroundStyle(workTint) }
-                    else if entry.state == .done { Text("已结束").font(.riffet(size: S(11))).foregroundStyle(palette.fg4) }
-                    else if entry.state == .failed { Text("失败").font(.riffet(size: S(11))).foregroundStyle(palette.danger) }
+                       (entry.state == .done && (task.status == .completed || task.status == .stopped)) { Text(stats).font(RiffetFont.footnote).monospacedDigit().foregroundStyle(workTint) }
+                    else if entry.state == .running { Text("运行中").font(RiffetFont.footnote).foregroundStyle(workTint) }
+                    else if entry.state == .done { Text("已结束").font(RiffetFont.footnote).foregroundStyle(palette.fg4) }
+                    else if entry.state == .failed { Text("失败").font(RiffetFont.footnote).foregroundStyle(palette.danger) }
                 }
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, 6)

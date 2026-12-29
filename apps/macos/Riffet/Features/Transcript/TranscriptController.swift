@@ -694,14 +694,14 @@ final class TranscriptController: NSViewController, NSTableViewDataSource, NSTab
         guard readingTop >= body.minY, readingTop < body.maxY else { chapters.dismiss(); return }
         let left = body.minX
         let room = left - viewport.minX - 24 - 24
-        let expanded = room >= 144
-        let gap: CGFloat = expanded ? 24 : 8
-        let width: CGFloat = expanded ? min(160, room) : min(24, max(0, left - viewport.minX - gap - 4))
-        let height = min(CGFloat(layout.chapters.count) * 24, max(0, body.height - 32), max(0, viewport.height - 48), viewport.height * 0.6)
+        let compact = room < 144
+        let width = compact ? min(Space.xl, max(0, left - viewport.minX - Space.sm - Space.xs)) : min(160, room)
+        let preferredHeight = ChapterNavigationView.preferredHeight(count: layout.chapters.count, compact: compact)
+        let height = min(preferredHeight, max(0, body.height - 32), max(0, viewport.height - 48), viewport.height * 0.6)
         guard width >= 12, height > 0 else { chapters.dismiss(); return }
         let top = min(max(readingTop, body.minY + 16), min(body.maxY, viewport.maxY) - 16 - height)
         let frame = CGRect(x: (left - viewport.minX - width) / 2, y: top - viewport.minY, width: width, height: height)
-        chapters.present(owner: key, titles: layout.chapters.map(\.title), active: chapterActive, frame: frame, compact: !expanded)
+        chapters.present(owner: key, titles: layout.chapters.map(\.title), active: chapterActive, frame: frame, compact: compact)
         updateChapterEmphasis()
     }
 

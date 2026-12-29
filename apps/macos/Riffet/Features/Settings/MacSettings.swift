@@ -90,7 +90,7 @@ struct ConnectionSettings: View {
                 }
                 SettingsRow("设备令牌") {
                     Text(tokenStorage)
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg2)
                         .tip(AppSecrets.shared.storageDescription)
                 }
@@ -229,7 +229,7 @@ struct ConnectionSettings: View {
                         CopyButton(text: pairing.code, help: String(localized: "复制配对码"))
                     }
                     Text("有效至 \(pairingExpiry(pairing))")
-                        .font(.riffet(size: S(11.5)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                     ForEach(Array(pairing.hosts.prefix(3)), id: \.self) { host in
                         Text("\(pairing.scheme)://\(host):\(pairing.port)")
@@ -318,7 +318,7 @@ struct ConnectionSettings: View {
         HStack(spacing: Space.sm) {
             if current {
                 Image(icon: "checkmark")
-                    .font(.riffet(size: S(12), weight: .semibold))
+                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                     .foregroundStyle(palette.fg2)
                     .accessibilityLabel(Text("当前"))
             } else {
@@ -503,7 +503,7 @@ struct ServerSettings: View {
                 if let running = server.state.running {
                     SettingsRow("运行方式") {
                         Text(managerLabel(running.manager))
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg2)
                     }
                     SettingsRow("地址") {
@@ -710,7 +710,7 @@ private struct ServerMaintenanceSheet: View {
                 Spinner(size: .small)
             } else if let status = entry?.status {
                 Text(status == 0 ? "完成" : "退出码 \(status)")
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(status == 0 ? palette.fg3 : palette.danger)
             }
         }
@@ -818,7 +818,7 @@ struct AboutSettings: View {
                 .font(.riffet(size: S(22), weight: .semibold))
                 .foregroundStyle(palette.fg)
             Text("版本 \(version) (\(build))")
-                .font(.riffet(size: S(12.5)))
+                .font(RiffetFont.label)
                 .foregroundStyle(palette.fg2)
                 .monospacedDigit()
                 .textSelection(.enabled)
@@ -858,7 +858,7 @@ struct AboutSettings: View {
 
         if !updates.message.isEmpty {
             Text(updates.message)
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -883,7 +883,7 @@ struct AboutSettings: View {
                     .textSelection(.enabled)
                 if let root = updates.sourceRoot {
                     Text("源码目录：\(root)")
-                        .font(.riffet(size: S(11)))
+                        .font(RiffetFont.footnote)
                         .foregroundStyle(palette.fg3)
                         .textSelection(.enabled)
                         .lineLimit(2)
@@ -927,7 +927,7 @@ struct AboutSettings: View {
             .padding(.top, Space.xs)
         } label: {
             Text("源码构建")
-                .font(.riffet(size: S(13)))
+                .font(RiffetFont.label)
                 .foregroundStyle(palette.fg)
         }
     }

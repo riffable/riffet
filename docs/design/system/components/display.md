@@ -157,3 +157,21 @@
 ### 现状
 
 没有 `Chip` / `Token` 组件。样张（`DisplayChapter.tsx:79`）里的示例标记是手写的 `<span>`：`rounded-small bg-accent/10 text-xs text-accent`，`min-h-6`（触屏 44）；输入框里 `@` 引用改为 textarea 下一层按正文排版高亮（`agentMentions.tsx:143`，`rounded-piece bg-accent-soft`）。其他类似物：`DropdownMenu` 里的当前值文字、Markdown 的 `.md-file-mention`（`Markdown.tsx:367`）。建议：出现第二处需求时抽成 `Chip`（可移除），底色取 `Badge accent` 的 `accent-soft`。
+
+## MediaPreview
+
+### 用途
+
+Web 文件面板、文件页签和消息附件播放音视频。使用当前资源的原文件地址，保留所属服务器的访问权限和按范围读取能力。静态分享沿用分享包内的预览。
+
+### 变体与尺寸
+
+视频等比放入可用空间，保留整幅画面。音频使用浏览器原生控制条。加载和失败时保留预览区域。
+
+### 状态
+
+新打开的可见视频尝试自动播放。浏览器拒绝时保留手动播放入口。音频由用户启动。切走后暂停，返回时保持暂停。读取或解码失败时提供重试和下载。
+
+### 键盘与无障碍
+
+保留浏览器原生控件和文件名。播放、重试和下载操作可聚焦，有明确的无障碍名称。

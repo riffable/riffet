@@ -56,7 +56,7 @@ struct StatsCard<Content: View, Actions: View>: View {
         VStack(alignment: .leading, spacing: Space.md) {
             HStack(alignment: .center, spacing: Space.sm) {
                 Text(title)
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
                     .lineLimit(1)
                 Spacer(minLength: Space.sm)
@@ -295,7 +295,7 @@ struct UsageChart: View {
     private func tooltip(_ data: UsageChartData, index: Int) -> some View {
         VStack(alignment: .leading, spacing: Space.xxs) {
             Text(formatBucket(data.dates[index], granularity: series.granularity))
-                .font(.riffet(size: S(11), weight: .medium))
+                .font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium))
                 .foregroundStyle(palette.fg)
                 .monospacedDigit()
             ForEach(data.layers) { layer in
@@ -307,7 +307,7 @@ struct UsageChart: View {
                         .foregroundStyle(palette.fg)
                         .monospacedDigit()
                 }
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
             }
         }
         .padding(Space.sm)
@@ -317,7 +317,7 @@ struct UsageChart: View {
     }
 
     private func legend(_ data: UsageChartData) -> some View {
-        FlowRow(spacing: Space.md, lineSpacing: Space.xs) {
+        FlowLayout(spacing: Space.md, lineSpacing: Space.xs, fillsWidth: true) {
             ForEach(data.layers) { layer in
                 Button {
                     highlight = highlight == layer.key ? nil : layer.key
@@ -326,7 +326,7 @@ struct UsageChart: View {
                         Circle().fill(chartColors(palette)[layer.slot]).frame(width: 6, height: 6)
                         Text(layer.label).lineLimit(1)
                     }
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(highlight == nil || highlight == layer.key ? palette.fg2 : palette.fg4)
                 }
                 .buttonStyle(.plain)
@@ -410,8 +410,8 @@ struct DonutChart: View {
                 .frame(height: 220)
                 .overlay {
                     VStack(spacing: 2) {
-                        Text(centerValue(built.slices, basis: built.basis)).font(.riffet(size: S(16), weight: .semibold)).foregroundStyle(palette.fg).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
-                        Text(centerCaption(built)).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).lineLimit(1)
+                        Text(centerValue(built.slices, basis: built.basis)).font(RiffetFont.text(RiffetTextSize.lg, weight: .medium)).foregroundStyle(palette.fg).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                        Text(centerCaption(built)).font(RiffetFont.footnote).foregroundStyle(palette.fg4).lineLimit(1)
                     }
                     .allowsHitTesting(false)
                 }
@@ -434,7 +434,7 @@ struct DonutChart: View {
     }
 
     private func legend(_ slices: [DonutSlice], basis: String) -> some View {
-        FlowRow(spacing: Space.md, lineSpacing: Space.xs) {
+        FlowLayout(spacing: Space.md, lineSpacing: Space.xs, fillsWidth: true) {
             ForEach(slices) { slice in
                 HStack(spacing: 5) {
                     Circle().fill(chartColors(palette)[slice.slot]).frame(width: 6, height: 6)
@@ -443,7 +443,7 @@ struct DonutChart: View {
                         .foregroundStyle(palette.fg4)
                         .monospacedDigit()
                 }
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(highlight == nil || highlight == slice.key ? palette.fg2 : palette.fg4)
                 .statsHover { inside in highlight = inside ? slice.key : (highlight == slice.key ? nil : highlight) }
             }
@@ -464,10 +464,10 @@ struct CalendarHeatmap: View {
                 StatsEmptyNote(text: String(localized: "这段时间没有每日记录"))
             } else {
                 HStack {
-                    Text(days[0].date).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).monospacedDigit()
+                    Text(days[0].date).font(RiffetFont.footnote).foregroundStyle(palette.fg4).monospacedDigit()
                     Spacer()
                     if days.count > 1 {
-                        Text(days[days.count - 1].date).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).monospacedDigit()
+                        Text(days[days.count - 1].date).font(RiffetFont.footnote).foregroundStyle(palette.fg4).monospacedDigit()
                     }
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -489,10 +489,10 @@ struct CalendarHeatmap: View {
                     .onTapGesture { location in if let day = day(at: location, days) { picked = day.date } }
                     .accessibilityElement()
                     .accessibilityLabel("每日活跃，\(days.count) 天")
-                    .padding(.vertical, 2)
+                    .padding(.vertical, Space.xxs)
                 }
                 Text(caption(days))
-                    .font(.riffet(size: S(12)))
+                    .font(RiffetFont.caption)
                     .foregroundStyle(palette.fg3)
                     .monospacedDigit()
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -580,7 +580,7 @@ struct WeekHeatmap: View {
                     .accessibilityLabel("活跃时段，按星期和小时")
                     if let picked {
                         Text("周\(statsWeekdays[picked.0]) \(picked.1):00 · \(formatCount(Double(grid[picked.0][picked.1]))) 轮")
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg3)
                             .monospacedDigit()
                     }
@@ -664,16 +664,16 @@ struct LatencyChart: View {
                     if rows.count > Self.shown {
                         Button(showAll ? "收起" : "显示全部 \(rows.count) 个模型") { showAll.toggle() }
                             .buttonStyle(.plain)
-                            .font(.riffet(size: S(11.5)))
+                            .font(RiffetFont.caption)
                             .foregroundStyle(palette.fg3)
                     }
                     HStack {
                         Text("数字为 p50，条为 p50–p90，刻度为 p99")
-                            .font(.riffet(size: S(11)))
+                            .font(RiffetFont.footnote)
                             .foregroundStyle(palette.fg4)
                         Spacer()
                         Text("\(axis(0)) – \(axis(maxValue))")
-                            .font(.riffet(size: S(11)))
+                            .font(RiffetFont.footnote)
                             .foregroundStyle(palette.fg4)
                             .monospacedDigit()
                     }
@@ -681,14 +681,14 @@ struct LatencyChart: View {
                         let windows = speedWindows
                         if !windows.isEmpty {
                             Text("速度窗口 \(windows.count) 种")
-                                .font(.riffet(size: S(11)))
+                                .font(RiffetFont.footnote)
                                 .foregroundStyle(palette.fg4)
                                 .tip("速度窗口：\(windows.joined(separator: " · "))")
                         }
                     }
                     if let latency, latency.rows.count > rows.count {
                         Text("另有 \(latency.rows.count - rows.count) 个模型未测量")
-                            .font(.riffet(size: S(11)))
+                            .font(RiffetFont.footnote)
                             .foregroundStyle(palette.fg4)
                             .tip("这些模型没有这项测量。缺失不按 0 计入。")
                     }
@@ -701,7 +701,7 @@ struct LatencyChart: View {
     private func latencyRow(_ row: StatsLatencyRow, sample: StatsPercentiles, max maxValue: Double) -> some View {
         HStack(spacing: Space.sm) {
             Text(row.label)
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg2)
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -720,7 +720,7 @@ struct LatencyChart: View {
             }
             .frame(height: 10)
             Text(axis(sample.p50))
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg)
                 .monospacedDigit()
                 .lineLimit(1)
@@ -756,7 +756,7 @@ struct ReliabilityChart: View {
                         reliabilityRow(row)
                             .statsHover { inside in highlight = inside ? row.key : (highlight == row.key ? nil : highlight) }
                     }
-                    FlowRow(spacing: Space.md, lineSpacing: Space.xs) {
+                    FlowLayout(spacing: Space.md, lineSpacing: Space.xs, fillsWidth: true) {
                         legendDot(palette.success, String(localized: "完成"))
                         legendDot(palette.danger, String(localized: "失败"))
                         legendDot(palette.fg4, String(localized: "取消"))
@@ -770,7 +770,7 @@ struct ReliabilityChart: View {
     private func reliabilityRow(_ row: StatsBreakdownRow) -> some View {
         let total = Double(reliabilityTotal(row))
         return HStack(spacing: Space.sm) {
-            Text(row.label).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1).frame(width: 88, alignment: .leading)
+            Text(row.label).font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1).frame(width: 88, alignment: .leading)
             GeometryReader { geo in
                 HStack(spacing: 0) {
                     segment(palette.success, Double(row.states.completed) / total, geo.size.width)
@@ -781,7 +781,7 @@ struct ReliabilityChart: View {
                 .clipShape(Capsule())
             }
             .frame(height: 6)
-            Text(formatCount(total)).font(.riffet(size: S(12))).foregroundStyle(palette.fg3).monospacedDigit().frame(width: 48, alignment: .trailing)
+            Text(formatCount(total)).font(RiffetFont.caption).foregroundStyle(palette.fg3).monospacedDigit().frame(width: 48, alignment: .trailing)
         }
         .opacity(highlight == nil || highlight == row.key ? 1 : 0.4)
     }
@@ -818,51 +818,11 @@ struct ToolChart: View {
                     if rows.contains(where: { ($0.failed?.int64Value ?? 0) > 0 }) {
                         HStack(spacing: 5) {
                             Circle().fill(palette.danger).frame(width: 6, height: 6)
-                            Text("失败调用").font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                            Text("失败调用").font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                         }
                     }
                 }
             }
-        }
-    }
-}
-
-struct FlowRow: Layout {
-    var spacing: CGFloat = Space.sm
-    var lineSpacing: CGFloat = Space.xs
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let limit = proposal.width ?? 420
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var line: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > limit {
-                x = 0
-                y += line + lineSpacing
-                line = 0
-            }
-            line = max(line, size.height)
-            x += size.width + spacing
-        }
-        return CGSize(width: limit, height: y + line)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX
-        var y = bounds.minY
-        var line: CGFloat = 0
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX {
-                x = bounds.minX
-                y += line + lineSpacing
-                line = 0
-            }
-            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            line = max(line, size.height)
-            x += size.width + spacing
         }
     }
 }
@@ -894,7 +854,7 @@ private struct BarRow: View {
 
     var body: some View {
         HStack(spacing: Space.sm) {
-            Text(title).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.middle).frame(width: statsNameWidth, alignment: .leading).tip(title)
+            Text(title).font(RiffetFont.caption).foregroundStyle(palette.fg2).lineLimit(1).truncationMode(.middle).frame(width: statsNameWidth, alignment: .leading).tip(title)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(palette.bgMuted)
@@ -908,7 +868,7 @@ private struct BarRow: View {
                 .clipShape(Capsule())
             }
             .frame(height: 6)
-            Text(value).font(.riffet(size: S(12))).foregroundStyle(palette.fg).monospacedDigit().lineLimit(1).frame(minWidth: 64, alignment: .trailing)
+            Text(value).font(RiffetFont.caption).foregroundStyle(palette.fg).monospacedDigit().lineLimit(1).frame(minWidth: 64, alignment: .trailing)
         }
         .opacity(dimmed ? 0.4 : 1)
     }
@@ -932,7 +892,7 @@ private struct LegendDot: View {
     var body: some View {
         HStack(spacing: 5) {
             Circle().fill(color).frame(width: 6, height: 6)
-            Text(title).font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+            Text(title).font(RiffetFont.footnote).foregroundStyle(palette.fg3)
         }
     }
 }

@@ -205,6 +205,7 @@ struct SettingsFieldRow<Control: View>: View {
     var detail: String?
     @ViewBuilder var control: Control
     @Environment(\.palette) private var palette
+    @Namespace private var accessibility
 
     init(_ title: LocalizedStringResource, detail: LocalizedStringResource? = nil, @ViewBuilder control: () -> Control) {
         self.init(String(localized: title), detail: detail.map { String(localized: $0) }, control: control)
@@ -222,10 +223,12 @@ struct SettingsFieldRow<Control: View>: View {
             Text(title)
                 .font(RiffetFont.label)
                 .foregroundStyle(palette.fg)
+                .accessibilityLabeledPair(role: .label, id: "field", in: accessibility)
             control
                 // The row title is the control's label; a TextField/Picker inside would otherwise
                 // repeat it as a second label on its own line.
                 .labelsHidden()
+                .accessibilityLabeledPair(role: .content, id: "field", in: accessibility)
             if let detail {
                 Text(detail)
                     .font(RiffetFont.caption)

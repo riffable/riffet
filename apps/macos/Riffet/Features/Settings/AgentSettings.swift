@@ -151,12 +151,12 @@ struct AgentSettings: View {
                         HStack(spacing: Space.sm) {
                             Spinner(size: .small)
                             Text("读取中…")
-                                .font(.riffet(size: S(12)))
+                                .font(RiffetFont.caption)
                                 .foregroundStyle(palette.fg3)
                         }
                     } else {
                         Text("还没有提供商")
-                            .font(.riffet(size: S(12.5)))
+                            .font(RiffetFont.label)
                             .foregroundStyle(palette.fg3)
                     }
                 }
@@ -184,7 +184,7 @@ struct AgentSettings: View {
                     editor = ProviderSelection(id: "new-\(UUID().uuidString)", profile: nil)
                 } label: {
                     Label("添加提供商", icon: "plus")
-                        .font(.riffet(size: S(13)))
+                        .font(RiffetFont.label)
                         .foregroundStyle(palette.accent)
                 }
                 .buttonStyle(.plain)
@@ -327,9 +327,9 @@ struct AgentSettings: View {
                         .controlSize(.small)
                         .disabled(trusting)
                 case "active":
-                    Text("已开启").font(.riffet(size: S(12.5))).foregroundStyle(palette.fg3)
+                    Text("已开启").font(RiffetFont.label).foregroundStyle(palette.fg3)
                 default:
-                    Text("重启会话后生效").font(.riffet(size: S(12.5))).foregroundStyle(palette.fg3)
+                    Text("重启会话后生效").font(RiffetFont.label).foregroundStyle(palette.fg3)
                 }
             }
         }
@@ -704,7 +704,7 @@ struct AgentProviderRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Space.xs) {
                         Text(name)
-                            .font(.riffet(size: S(13), weight: .medium))
+                            .font(RiffetFont.barTitle)
                             .foregroundStyle(palette.fg)
                             .lineLimit(1)
                         if isDefault {
@@ -712,7 +712,7 @@ struct AgentProviderRow: View {
                         }
                     }
                     Text(summary)
-                        .font(.riffet(size: S(11.5)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -743,7 +743,7 @@ struct SettingsNavigationRow: View {
         Button(action: action) {
             HStack(spacing: Space.sm) {
                 Text(title)
-                    .font(.riffet(size: S(13)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(palette.fg)
                 Spacer(minLength: Space.sm)
                 Image(icon: symbol)

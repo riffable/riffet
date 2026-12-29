@@ -25,29 +25,29 @@ struct ExtensionInventoryRows: View {
             Section(group.title) {
                 if group.rows.isEmpty {
                     Text("没有发现扩展")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(group.rows) { row in
                         Button { onSelect(row.id) } label: {
                             HStack(spacing: 10) {
                                 Image(icon: ExtensionText.symbol(row.kind))
-                                    .font(.riffet(size: S(14)))
+                                    .font(RiffetFont.body)
                                     .foregroundStyle(.secondary)
                                     .frame(width: 20)
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(row.name)
-                                        .font(.riffet(size: S(13), weight: .medium))
+                                        .font(RiffetFont.barTitle)
                                         .lineLimit(1)
                                     Text("\(ExtensionText.kind(row.kind)) · \(ExtensionText.scope(row.scope))")
-                                        .font(.riffet(size: S(11)))
+                                        .font(RiffetFont.footnote)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 8)
                                 if let state = row.state {
                                     Text(state)
-                                        .font(.riffet(size: S(11)))
+                                        .font(RiffetFont.footnote)
                                         .foregroundStyle(.secondary)
                                 }
                                 Image(icon: "chevron.right")
@@ -55,7 +55,7 @@ struct ExtensionInventoryRows: View {
                                     .foregroundStyle(.tertiary)
                             }
                             .contentShape(Rectangle())
-                            .padding(.vertical, 2)
+                            .padding(.vertical, Space.xxs)
                         }
                         .buttonStyle(.plain)
                     }
@@ -126,7 +126,7 @@ struct ExtensionDetailFormContent: View {
                 LabeledContent("类型", value: detail.kindAndScope)
                 if let description = detail.description, !description.isEmpty {
                     Text(description)
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -135,7 +135,7 @@ struct ExtensionDetailFormContent: View {
                 }
                 if let reason = detail.readOnlyReason {
                     Label(reason, icon: "lock.fill")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(.secondary)
                 }
                 if let sourcePath = detail.sourcePath {
@@ -174,7 +174,7 @@ struct ExtensionDetailFormContent: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(file.name)
-                                        .font(.riffet(size: S(13)))
+                                        .font(RiffetFont.label)
                                         .lineLimit(1)
                                     Text(file.path)
                                         .font(.riffet(size: S(10), design: .monospaced))
@@ -231,7 +231,7 @@ struct ExtensionRuntimeSection: View {
                 Section("操作结果") {
                     if let authorizationURL {
                         Link("打开授权页面", destination: authorizationURL)
-                            .font(.riffet(size: S(12)))
+                            .font(RiffetFont.caption)
                     }
                     if let actionOutput, !actionOutput.isEmpty, error == nil {
                         Text(actionOutput)
@@ -241,7 +241,7 @@ struct ExtensionRuntimeSection: View {
                     if let error { SettingsErrorText(message: error, details: actionOutput) }
                     if let notice {
                         Text(notice)
-                            .font(.riffet(size: S(11)))
+                            .font(RiffetFont.footnote)
                             .foregroundStyle(.secondary)
                     }
                 }
@@ -249,21 +249,21 @@ struct ExtensionRuntimeSection: View {
             Section("当前会话") {
                 if entries.isEmpty {
                     Text("没有连接的会话")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(.secondary)
                 }
                 ForEach(entries) { entry in
                     HStack(alignment: .top, spacing: Space.md) {
                         VStack(alignment: .leading, spacing: Space.xs) {
                             Text(entry.name)
-                                .font(.riffet(size: S(12), weight: .medium))
+                                .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                             Text("\(ExtensionText.runtimeState(entry.state)) · \(entry.sessionId)")
                                 .font(.riffet(size: S(10)))
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                             if let message = entry.message, !message.isEmpty {
                                 Text(message)
-                                    .font(.riffet(size: S(11)))
+                                    .font(RiffetFont.footnote)
                                     .foregroundStyle(.secondary)
                             }
                             if !entry.tools.isEmpty {
@@ -338,17 +338,17 @@ struct ExtensionDocumentFormContent: View {
                 }
                 if !applyEffect.isEmpty {
                     Text(applyEffect)
-                        .font(.riffet(size: S(11)))
+                        .font(RiffetFont.footnote)
                         .foregroundStyle(palette.fg3)
                 }
                 if let reason {
                     Label(reason, icon: "lock.fill")
-                        .font(.riffet(size: S(11)))
+                        .font(RiffetFont.footnote)
                         .foregroundStyle(palette.fg3)
                 }
                 if let validationNote {
                     Label(validationNote, icon: "info.circle")
-                        .font(.riffet(size: S(11)))
+                        .font(RiffetFont.footnote)
                         .foregroundStyle(palette.fg3)
                 }
             }
@@ -375,7 +375,7 @@ struct ExtensionDocumentFormContent: View {
                 }
                 if let error { SettingsErrorText(message: error) }
                 if let notice {
-                    Text(notice).font(.riffet(size: S(11))).foregroundStyle(palette.fg3)
+                    Text(notice).font(RiffetFont.footnote).foregroundStyle(palette.fg3)
                 }
                 if editable {
                     HStack(spacing: Space.sm) {
@@ -475,7 +475,7 @@ struct ExtensionInstallSheet: View {
                         .disabled(busy)
                     }
                     VStack(alignment: .leading, spacing: Space.sm) {
-                        Text("插件来源").font(.riffet(size: S(12), weight: .medium))
+                        Text("插件来源").font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
                         TextField("插件名或来源（例如 name@marketplace）", text: $target)
                             .textFieldStyle(RiffetFieldStyle())
                             .disabled(busy)
@@ -486,7 +486,7 @@ struct ExtensionInstallSheet: View {
                     }
                     .disabled(busy)
                     if let error { SettingsErrorText(message: error, details: output) }
-                    if let notice { Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.fg3) }
+                    if let notice { Text(notice).font(RiffetFont.caption).foregroundStyle(palette.fg3) }
                     if let output, !output.isEmpty, error == nil {
                         Text(output)
                             .font(.riffet(size: S(11), design: .monospaced))

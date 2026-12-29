@@ -62,6 +62,7 @@ struct PanelTabBar: View {
         }
         .buttonStyle(IconButtonStyle(size: PanelWindowControls.width))
         .tip("新标签页")
+        .accessibilityLabel("新标签页")
     }
 }
 
@@ -111,7 +112,7 @@ private struct PanelTabLabel: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            .tip(item.tip ?? "")
+            .tip(item.tip ?? item.title)
             if let port = item.listeningPort {
                 Button {
                     if let inspectPorts { inspectPorts() } else { select() }
@@ -136,8 +137,8 @@ private struct PanelTabLabel: View {
             }
             .buttonStyle(IconButtonStyle(size: 20))
             .foregroundStyle(selected || hovering ? palette.fg3 : palette.fg4)
-            .padding(.horizontal, Space.xxs)
-            .tip("关闭")
+            .tip("关闭标签页")
+            .accessibilityLabel("关闭标签页")
         }
         .background(hovering && appearsActive ? palette.bgHover : .clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .overlay(alignment: .bottom) {
@@ -176,6 +177,7 @@ struct PanelWindowControls: View {
                 .buttonStyle(IconButtonStyle(size: box))
                 .background(MenuAnchorView(anchor: anchor))
                 .tip("面板位置")
+                .accessibilityLabel("面板位置")
             }
             HStack(spacing: 0) {
                 Button(action: chrome.toggleMaximized) {
@@ -183,11 +185,13 @@ struct PanelWindowControls: View {
                 }
                 .buttonStyle(IconButtonStyle(size: box))
                 .tip(chrome.maximized ? "退出全屏 (⌥⌘F)" : "全屏 (⌥⌘F)")
+                .accessibilityLabel(chrome.maximized ? "退出全屏 (⌥⌘F)" : "全屏 (⌥⌘F)")
                 Button(action: chrome.close) {
                     Image(icon: "xmark").font(glyph)
                 }
                 .buttonStyle(IconButtonStyle(size: box))
                 .tip("关闭")
+                .accessibilityLabel("关闭")
             }
             .panelDragHandle()
         }

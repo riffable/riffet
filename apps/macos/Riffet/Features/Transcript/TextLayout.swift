@@ -40,14 +40,25 @@ final class TextLayout: @unchecked Sendable {
         manager.delegate = OwnLinkStyle.shared
         #endif
         self.manager = manager
-        container = NSTextContainer(size: CGSize(width: wraps ? max(1, width) : 1_000_000, height: 10_000_000))
+        let containerSize = CGSize(width: wraps ? max(1, width) : 1_000_000, height: 10_000_000)
+        #if os(macOS)
+        container = CodeChipTextContainer(size: containerSize)
+        #else
+        container = NSTextContainer(size: containerSize)
+        #endif
         container.lineFragmentPadding = 0
         container.maximumNumberOfLines = maximumLines
         if maximumLines > 0 { container.lineBreakMode = .byTruncatingTail }
         manager.addTextContainer(container)
         storage.addLayoutManager(manager)
         manager.ensureLayout(for: container)
-        let used = manager.usedRect(for: container)
+        var used = manager.usedRect(for: container)
+        #if os(macOS)
+        // Count the chip inset in natural widths, but not the blank space of a right-aligned cell.
+        if used.minX > 0, text.length > 0, text.attribute(.riffetCodeChip, at: 0, effectiveRange: nil) != nil {
+            used.size.width += min(used.minX, MarkdownStyle.inlineCodePad)
+        }
+        #endif
         size = CGSize(width: ceil(used.width), height: ceil(used.height))
     }
 
@@ -133,10 +144,24 @@ final class TextLayout: @unchecked Sendable {
 }
 
 #if os(macOS)
+/// There is no preceding glyph to kern at a line break. Reserve the chip's padding in the
+/// actual line fragment, so wrapping, hit testing and selection all use the same glyph positions.
+private final class CodeChipTextContainer: NSTextContainer {
+    override func lineFragmentRect(forProposedRect proposed: CGRect, at index: Int, writingDirection direction: NSWritingDirection, remaining remainder: UnsafeMutablePointer<CGRect>?) -> CGRect {
+        var rect = super.lineFragmentRect(forProposedRect: proposed, at: index, writingDirection: direction, remaining: remainder)
+        let pad = MarkdownStyle.inlineCodePad
+        guard rect.width > pad, let storage = layoutManager?.textStorage, index < storage.length,
+              storage.attribute(.riffetCodeChip, at: index, effectiveRange: nil) != nil else { return rect }
+        rect.origin.x += pad
+        rect.size.width -= pad
+        return rect
+    }
+}
+
 /// Draws inline code's chip (`.riffetCodeChip`, DECISIONS 2026-12-12): a rounded fill behind each
 /// line's part of the run, `MarkdownStyle.inlineCodePad` out from its glyphs and centred on the
-/// code's cap height. The room around it is kern the prose builder put on the character before the
-/// code and on its last character (`TranscriptText.spaceCode`), which the fill leaves out.
+/// code's cap height. At a line start the container makes room, elsewhere the prose builder
+/// adjusts the neighbouring glyphs' spacing (`TranscriptText.spaceCode`).
 final class CodeChipLayoutManager: NSLayoutManager {
     override func drawBackground(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {
         super.drawBackground(forGlyphRange: glyphsToShow, at: origin)
@@ -162,7 +187,7 @@ final class CodeChipLayoutManager: NSLayoutManager {
                 var box = self.boundingRect(forGlyphRange: part, in: container)
                 if NSLocationInRange(last, part) { box.size.width -= trailing }
                 let right = min(box.maxX, used.maxX) + pad
-                let left = max(line.minX, box.minX - pad)
+                let left = max(0, box.minX - pad)
                 let middle = line.minY + self.location(forGlyphAt: part.location).y - font.capHeight / 2
                 guard right > left else { return }
                 let rect = NSRect(x: origin.x + left, y: origin.y + middle - height / 2, width: right - left, height: height)

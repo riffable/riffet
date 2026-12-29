@@ -5,6 +5,7 @@ import { IconArrowDownToLine, IconArrowLeft, IconBinary, IconChevronRight, IconC
 import { WORKSPACE_PANE_BUDGET, type CodeLocation, type FileEntry, type FilePreview, type SearchHit } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { ContentPreview } from '@/components/ContentPreview';
+import { MediaPreview, mediaPreviewKind } from '@/components/MediaPreview';
 import { PdfPreview } from '@/components/PdfPreview';
 import { EmptyState, Segmented, Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -196,6 +197,13 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   useDraftsGuard();
   const drafts = useDraftPaths(project.id);
   const fileTabs = useFileTabs(project.id, drafts);
+  const playedVideos = useRef(new Set<string>());
+  useEffect(() => {
+    // Only open tabs retain their first-play decision, even when the panel unmounts their bodies.
+    for (const file of playedVideos.current) {
+      if (!fileTabs.tabs.includes(file)) playedVideos.current.delete(file);
+    }
+  }, [fileTabs.tabs]);
   const recent = useRecentFiles(project.id, drafts);
   const operations = useFileOperations({
     projectId: project.id,
@@ -221,6 +229,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
   });
   const renderable = Boolean(preview && (preview.render || isHtmlPath(preview.path) || isPluginDiagramFile(preview.path, diagrams)));
   const showingRendered = renderable && rendered && !preview?.image && !edit.editing;
+  const mediaKind = preview?.render?.kind === 'media' ? mediaPreviewKind(preview.path) : undefined;
   const [imageLoadError, setImageLoadError] = useState(false);
   const [openImageKey, setOpenImageKey] = useState<string>();
   const previewImageThumb = useRef<HTMLImageElement>(null);
@@ -495,6 +504,7 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
       const result = await api.preview(project.id, filePath);
       if (request === previewRequest.current) {
         const resolvedPath = result.path;
+        if (!revealTab) playedVideos.current.add(resolvedPath);
         fileTabs.normalize(filePath, resolvedPath);
         here.current = { path: resolvedPath, line };
         const top = line ? undefined : topLines.current.get(resolvedPath);
@@ -658,10 +668,12 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
     if (!pending || pending.projectId !== project.id) return;
     pendingRestore.current = undefined;
     syncedProject.current = project.id;
+    playedVideos.current.clear();
     justRestored.current = true;
     const saved = pending.saved;
     const restoredTabs = saved?.tabs ?? [];
     for (const file of restoredTabs) {
+      playedVideos.current.add(file);
       fileTabs.open(file, file === saved?.temporaryTab && !fileDrafts.get(project.id, file) ? 'preview' : 'keep');
     }
     for (const draftPath of fileDrafts.pathsOf(project.id)) fileTabs.open(draftPath, 'keep');
@@ -1047,7 +1059,21 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
             />
           </>
         );
-      })() : showingRendered && preview.render?.kind === 'pdf' ? (
+      })() : showingRendered && mediaKind ? (
+        <MediaPreview
+          key={`${project.id}:${preview.path}:${preview.hash}`}
+          title={preview.path.split('/').at(-1) ?? t`文件预览`}
+          url={projectFileUrl(project.id, preview.path)}
+          kind={mediaKind}
+          visible={panelOpen && shown}
+          claimAutoplay={() => {
+            if (playedVideos.current.has(preview.path)) return false;
+            playedVideos.current.add(preview.path);
+            return true;
+          }}
+          onDownload={() => downloadProjectFile(project.id, preview.path)}
+        />
+      ) : showingRendered && preview.render?.kind === 'pdf' ? (
         panelOpen && shown && (
           <PdfPreview
             key={`${project.id}:${preview.path}:${preview.hash}`}

@@ -33,11 +33,11 @@ struct AttemptGroupView: View {
                     header(shown)
                     if adoptedId != nil {
                         Label("已合并到原项目", icon: "checkmark.circle.fill")
-                            .font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.success)
+                            .font(RiffetFont.barTitle).foregroundStyle(palette.success)
                     } else if !alive.isEmpty, doneCount == alive.count {
                         HStack(spacing: Space.sm) {
                             Image(icon: "checkmark.circle").foregroundStyle(palette.success)
-                            Text("全部结束").font(.riffet(size: S(13), weight: .medium))
+                            Text("全部结束").font(RiffetFont.barTitle)
                             Spacer()
                             if let recommended = recommendedAttempt {
                                 Button("采用推荐") { Task { await prepareAdopt(recommended, group: shown.group) } }
@@ -50,13 +50,13 @@ struct AttemptGroupView: View {
                     cards(shown)
                     if alive.count > 1 { matrix(shown) }
                     if discardedCount > 0 {
-                        Text("已丢弃 \(discardedCount) 个").font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                        Text("已丢弃 \(discardedCount) 个").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     }
                 } else {
                     Spinner(size: .small).frame(maxWidth: .infinity).padding(.top, 80)
                 }
                 if let error {
-                    Text(error).font(.riffet(size: S(12.5))).foregroundStyle(palette.danger).textSelection(.enabled)
+                    Text(error).font(RiffetFont.label).foregroundStyle(palette.danger).textSelection(.enabled)
                 }
             }
         }
@@ -92,14 +92,14 @@ struct AttemptGroupView: View {
             HStack(alignment: .top, spacing: Space.md) {
                 VStack(alignment: .leading, spacing: Space.xs) {
                     Text(shown.group.prompt)
-                        .font(.riffet(size: S(16), weight: .semibold)).foregroundStyle(palette.fg)
+                        .font(RiffetFont.text(RiffetTextSize.lg, weight: .medium)).foregroundStyle(palette.fg)
                         .lineLimit(3).fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: Space.sm) {
                         Text("\(doneCount)/\(alive.count)")
                             .font(.riffet(size: S(12)).monospacedDigit()).foregroundStyle(palette.fg3)
                         Text(String(shown.group.base.prefix(8))).font(.riffet(size: S(11.5), design: .monospaced)).foregroundStyle(palette.fg4)
                         if let name = workbench.project(projectId)?.name {
-                            Text(name).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                            Text(name).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                         }
                     }
                 }
@@ -116,6 +116,7 @@ struct AttemptGroupView: View {
                 Button { Task { await load() } } label: { Image(icon: "arrow.clockwise") }
                     .buttonStyle(IconButtonStyle(size: 26))
                     .tip("刷新")
+                    .accessibilityLabel("刷新")
             }
             ProgressBar(value: alive.isEmpty ? 0 : Double(doneCount) / Double(alive.count), label: Text("尝试完成进度"))
         }
@@ -138,18 +139,18 @@ struct AttemptGroupView: View {
         return VStack(alignment: .leading, spacing: Space.sm) {
             HStack(spacing: Space.sm) {
                 AttemptStateDot(state: state)
-                Text(title(of: attempt)).font(.riffet(size: S(13.5), weight: .semibold)).foregroundStyle(palette.fg).lineLimit(1)
+                Text(title(of: attempt)).font(RiffetFont.text(RiffetTextSize.base, weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
                 if isAdopted {
-                    Text("已采用").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.success)
+                    Text("已采用").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.success)
                 } else if isRecommended {
-                    Text("推荐").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.accent).tip("已完成里改动最小")
+                    Text("推荐").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.accent).tip("已完成里改动最小")
                 }
                 Spacer(minLength: 0)
-                Text(stateLabel(state)).font(.riffet(size: S(12))).foregroundStyle(state.isActive ? palette.accent : palette.fg3)
+                Text(stateLabel(state)).font(RiffetFont.caption).foregroundStyle(state.isActive ? palette.accent : palette.fg3)
             }
             Text(attempt.branch).font(.riffet(size: S(11), design: .monospaced)).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.middle)
             if let attemptError = attempt.error {
-                Text(attemptError).font(.riffet(size: S(12))).foregroundStyle(palette.danger).lineLimit(3)
+                Text(attemptError).font(RiffetFont.caption).foregroundStyle(palette.danger).lineLimit(3)
             }
             if let diff = attempt.comparison {
                 HStack(spacing: Space.md) {
@@ -178,7 +179,7 @@ struct AttemptGroupView: View {
                         }
                     }
                     if diff.files.count > 5 {
-                        Text("还有 \(diff.files.count - 5) 个").font(.riffet(size: S(11.5))).foregroundStyle(palette.fg4)
+                        Text("还有 \(diff.files.count - 5) 个").font(RiffetFont.caption).foregroundStyle(palette.fg4)
                     }
                 }
             }
@@ -212,7 +213,7 @@ struct AttemptGroupView: View {
     private func matrix(_ shown: AttemptComparisonResult) -> some View {
         let files = unionFiles
         return VStack(alignment: .leading, spacing: Space.sm) {
-            Text("文件").font(.riffet(size: S(13), weight: .semibold)).foregroundStyle(palette.fg)
+            Text("文件").font(RiffetFont.barTitle).foregroundStyle(palette.fg)
             VStack(spacing: 0) {
                 ForEach(files, id: \.self) { path in
                     HStack(spacing: Space.sm) {
@@ -231,7 +232,7 @@ struct AttemptGroupView: View {
                                 .font(.riffet(size: S(11)).monospacedDigit())
                                 .frame(width: 92, alignment: .trailing)
                             } else {
-                                Text("—").font(.riffet(size: S(11))).foregroundStyle(palette.fg4).frame(width: 92, alignment: .trailing)
+                                Text("—").font(RiffetFont.footnote).foregroundStyle(palette.fg4).frame(width: 92, alignment: .trailing)
                             }
                         }
                     }
@@ -393,16 +394,16 @@ struct AttemptsHistorySection: View {
             if !groups.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("并行尝试")
-                        .font(.riffet(size: S(11.5), weight: .semibold)).foregroundStyle(palette.fg3)
+                        .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium)).foregroundStyle(palette.fg3)
                         .padding(.bottom, Space.xs).padding(.leading, Space.xs)
                     ForEach(groups.prefix(5), id: \.id) { group in
                         Button { workbench.openAttemptGroup(id: group.id, projectId: projectId) } label: {
                             HStack(spacing: Space.sm) {
-                                Image(icon: "square.split.2x1").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
-                                Text(group.prompt).font(.riffet(size: S(12.5))).foregroundStyle(palette.fg).lineLimit(1)
+                                Image(icon: "square.split.2x1").font(RiffetFont.caption).foregroundStyle(palette.fg3)
+                                Text(group.prompt).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
                                 Spacer(minLength: Space.sm)
                                 if group.adopted != nil {
-                                    Image(icon: "checkmark").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.success)
+                                    Image(icon: "checkmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.success)
                                 }
                                 Text("\(group.attempts.filter { $0.discardedAt == nil }.count)")
                                     .font(.riffet(size: S(11.5)).monospacedDigit()).foregroundStyle(palette.fg4)

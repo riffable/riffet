@@ -200,7 +200,7 @@ private struct BlockView: View {
             list(ordered: ordered, start: start, items: items)
         case let .quote(parts):
             BlockStack(blocks: ShareMarkdown.flatten(parts), context: ShareMarkdown.Context(colors: colors, type: type, wide: context.wide, quoted: true, projectId: context.projectId))
-                .padding(.leading, 16)
+                .padding(.leading, Space.lg)
                 .overlay(alignment: .leading) { Rectangle().fill(colors.hair2).frame(width: 2) }
         case let .table(header, rows, alignments):
             table(header: header, rows: rows, alignments: alignments)
@@ -313,7 +313,7 @@ private struct BlockView: View {
             .aspectRatio(contentMode: .fit)
             .frame(maxWidth: min(image.size.width, across))
             .frame(maxWidth: .infinity, alignment: .center)
-            .padding(.vertical, 8)
+            .padding(.vertical, Space.sm)
     }
 
     private func code(_ text: String, language: String?) -> some View {
@@ -395,7 +395,7 @@ private struct BlockView: View {
         return Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 0) {
             GridRow {
                 ForEach(0..<columns, id: \.self) { column in
-                    cell(column < header.count ? header[column] : nil, header: true, column: column).padding(.bottom, 8)
+                    cell(column < header.count ? header[column] : nil, header: true, column: column).padding(.bottom, Space.sm)
                 }
             }
             Rectangle().fill(colors.hair2).frame(height: 1)

@@ -121,7 +121,8 @@ struct NotificationSettings: View {
     @Environment(AppModel.self) private var model
     @Environment(\.palette) private var palette
     @AppStorage("riffet.notifications") private var notifications = true
-    @State private var permission = String(localized: "检测中")
+    private static let checking = String(localized: "检测中")
+    @State private var permission = Self.checking
     @State private var permissionDenied = false
     @State private var serverBusy = false
     @State private var error: String?
@@ -185,7 +186,7 @@ struct NotificationSettings: View {
 
     /// Denied or not yet asked. The first read is still in flight while it shows 检测中.
     private var permissionMissing: Bool {
-        permission != String(localized: "已允许") && permission != String(localized: "检测中")
+        permission != String(localized: "已允许") && permission != Self.checking
     }
 
     private var permissionTint: Color {

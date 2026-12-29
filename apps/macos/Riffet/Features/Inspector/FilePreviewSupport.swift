@@ -1,4 +1,6 @@
 import AppKit
+import AVKit
+import UniformTypeIdentifiers
 import QuickLookUI
 import WebKit
 import SwiftUI
@@ -35,6 +37,125 @@ struct FilePreviewTheme {
         let encoded = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         components.percentEncodedQuery = encoded
         return components.url
+    }
+}
+
+/// Only the selected raw file is streamed. The HTML preview's child requests don't carry the
+/// workbench's credentials, and a loaded document says nothing about its media being playable.
+struct MediaFilePreview: View {
+    let url: URL
+    let type: UTType
+    var claimAutoplay: () -> Bool = { true }
+
+    static func playableType(_ path: String) -> UTType? {
+        guard let type = UTType(filenameExtension: (path as NSString).pathExtension),
+              type.conforms(to: .movie) || type.conforms(to: .audio),
+              let mime = type.preferredMIMEType, AVURLAsset.isPlayableExtendedMIMEType(mime) else { return nil }
+        return type
+    }
+
+    @State private var loading = true
+    @State private var failure: String?
+
+    var body: some View {
+        Group {
+            if let failure {
+                PageLoadState(error: failure) {
+                    loading = true
+                    self.failure = nil
+                }
+            } else {
+                NativeMediaPlayer(url: url, type: type, claimAutoplay: claimAutoplay) { error in
+                    loading = false
+                    failure = error
+                }
+                .overlay {
+                    if loading { Spinner(size: .regular).allowsHitTesting(false) }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct NativeMediaPlayer: NSViewRepresentable {
+    let url: URL
+    let type: UTType
+    let claimAutoplay: () -> Bool
+    let onStatus: (String?) -> Void
+    @Environment(\.inspectorPanelVisible) private var visible
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.videoGravity = .resizeAspect
+        view.showsFullScreenToggleButton = true
+        context.coordinator.start(url: url, type: type, in: view, onStatus: onStatus)
+        // AVPlayer waits for the first frame. A pause while buffering must win over readiness.
+        if visible && type.conforms(to: .movie) && claimAutoplay() { view.player?.play() }
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: AVPlayerView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height, width.isFinite, height.isFinite else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if !visible { view.player?.pause() }
+    }
+
+    static func dismantleNSView(_ view: AVPlayerView, coordinator: Coordinator) {
+        coordinator.stop(in: view)
+    }
+
+    @MainActor
+    final class Coordinator {
+        private var loader: AuthenticatedMediaLoader?
+        private var observation: NSKeyValueObservation?
+        private var playbackFailure: NSObjectProtocol?
+
+        func start(url: URL, type: UTType, in view: AVPlayerView, onStatus: @escaping (String?) -> Void) {
+            let loader = AuthenticatedMediaLoader(sourceURL: url, fallbackType: type) { ProjectDownloads.authorized(url) }
+            self.loader = loader
+            // AVFoundation requests byte ranges on a private scheme. Only the loader sees the actual URL.
+            let asset = AVURLAsset(url: URL(string: "riffet-media://preview/file")!)
+            asset.resourceLoader.setDelegate(loader, queue: loader.queue)
+            let item = AVPlayerItem(asset: asset)
+            observation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+                Task { @MainActor [weak self] in
+                    guard self?.loader != nil else { return }
+                    switch item.status {
+                    case .readyToPlay: onStatus(nil)
+                    case .failed: onStatus(item.error?.localizedDescription ?? String(localized: "无法预览"))
+                    default: break
+                    }
+                }
+            }
+            playbackFailure = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+            ) { [weak self] note in
+                let message = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error)?.localizedDescription
+                Task { @MainActor [weak self] in
+                    guard self?.loader != nil else { return }
+                    onStatus(message ?? String(localized: "无法预览"))
+                }
+            }
+            view.player = AVPlayer(playerItem: item)
+        }
+
+        func stop(in view: AVPlayerView) {
+            observation = nil
+            if let playbackFailure { NotificationCenter.default.removeObserver(playbackFailure) }
+            playbackFailure = nil
+            view.player?.pause()
+            view.player?.replaceCurrentItem(with: nil)
+            view.player = nil
+            loader?.invalidate()
+            loader = nil
+        }
     }
 }
 
@@ -164,12 +285,14 @@ private struct AttachmentPreviewPage: View {
             .buttonStyle(IconButtonStyle())
             .padding(.horizontal, Space.sm)
             .frame(height: InspectorMetrics.headerHeight)
-            if (name as NSString).pathExtension.lowercased() == "pdf" {
+            if let type = MediaFilePreview.playableType(name) {
+                MediaFilePreview(url: url, type: type)
+            } else if (name as NSString).pathExtension.lowercased() == "pdf" {
                 SystemFilePreview(url: url, name: name)
             } else if let rendered = FilePreviewTheme(palette: palette, dark: colorScheme == .dark).url(url) {
                 RenderedFilePreview(url: rendered, rawURL: url, name: name)
             }
-            if let notice { Text(notice).font(.riffet(size: S(12))).foregroundStyle(palette.danger).padding(6) }
+            if let notice { Text(notice).font(RiffetFont.caption).foregroundStyle(palette.danger).padding(6) }
         }
         .background(palette.bg)
         .environment(\.palette, palette)

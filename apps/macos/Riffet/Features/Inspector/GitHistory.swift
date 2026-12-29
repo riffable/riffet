@@ -30,7 +30,7 @@ struct GitNoticeBar: View {
     var body: some View {
         HStack(spacing: Space.sm) {
             Text(notice.text)
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(notice.failed ? palette.danger : palette.fg)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -55,7 +55,7 @@ struct GitMoreRow: View {
     var body: some View {
         Button(action: action) {
             Text(GitCopy.moreFiles(count))
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
                 .padding(.horizontal, Space.sm)
                 .padding(.vertical, 6)
@@ -71,7 +71,7 @@ struct GitFootnote: View {
 
     var body: some View {
         Text(text)
-            .font(.riffet(size: S(11)))
+            .font(RiffetFont.footnote)
             .foregroundStyle(palette.fg4)
             .padding(.horizontal, Space.sm)
             .padding(.vertical, 6)
@@ -92,11 +92,11 @@ struct GitFileRow: View {
         let name = (trimTrailingSlash(path) as NSString).lastPathComponent
         let directory = (trimTrailingSlash(path) as NSString).deletingLastPathComponent
         HStack(spacing: Space.sm + 2) {
-            if folder { Image(icon: "folder").font(.riffet(size: S(12))).foregroundStyle(palette.fg3) }
+            if folder { Image(icon: "folder").font(RiffetFont.caption).foregroundStyle(palette.fg3) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.riffet(size: S(13))).foregroundStyle(palette.fg).lineLimit(1)
+                Text(name).font(RiffetFont.label).foregroundStyle(palette.fg).lineLimit(1)
                 if !directory.isEmpty {
-                    Text(directory).font(.riffet(size: S(11))).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
+                    Text(directory).font(RiffetFont.footnote).foregroundStyle(palette.fg4).lineLimit(1).truncationMode(.head)
                 }
             }
             Spacer(minLength: Space.sm)
@@ -363,7 +363,7 @@ struct GitHistoryView: View {
                 Text(verbatim: GitCopy.all).tag(true)
             }
             .fixedSize()
-            Button { Task { await fetch() } } label: { Image(icon: "arrow.triangle.2.circlepath").font(.riffet(size: S(12))) }
+            Button { Task { await fetch() } } label: { Image(icon: "arrow.triangle.2.circlepath").font(RiffetFont.caption) }
                 .buttonStyle(IconButtonStyle())
                 .tip(GitCopy.fetch)
                 .accessibilityLabel(GitCopy.fetch)
@@ -395,7 +395,7 @@ struct GitHistoryView: View {
             branchAnchor.popUp(entries: entries)
         } label: {
             HStack(spacing: 5) {
-                Image(icon: "arrow.triangle.branch").font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                Image(icon: "arrow.triangle.branch").font(RiffetFont.caption).foregroundStyle(palette.fg3)
                 Text(verbatim: refs.map { $0.head ?? GitCopy.detached } ?? "—")
                     .font(.riffet(size: S(13), weight: .medium, design: .monospaced))
                     .foregroundStyle(palette.fg)
@@ -543,7 +543,7 @@ struct GitCommitPage: View {
     var body: some View {
         VStack(spacing: 0) {
             DetailHeader(title: shortHash(commit.hash_), subtitle: commit.author, back: onBack) {
-                Button { copyToPasteboard(commit.hash_) } label: { Image(icon: "doc.on.doc").font(.riffet(size: S(12))) }
+                Button { copyToPasteboard(commit.hash_) } label: { Image(icon: "doc.on.doc").font(RiffetFont.caption) }
                     .buttonStyle(IconButtonStyle())
                     .tip(GitCopy.copyHash)
                     .accessibilityLabel(GitCopy.copyHash)
@@ -556,19 +556,19 @@ struct GitCommitPage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     VStack(alignment: .leading, spacing: Space.xs) {
                         Text(verbatim: commit.subject)
-                            .font(.riffet(size: S(14), weight: .semibold))
+                            .font(RiffetFont.text(RiffetTextSize.base, weight: .medium))
                             .foregroundStyle(palette.fg)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                         if let body = detail?.body.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
                             Text(verbatim: body)
-                                .font(.riffet(size: S(12.5)))
+                                .font(RiffetFont.label)
                                 .foregroundStyle(palette.fg2)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         Text(verbatim: "\(commit.author) · \(gitAbsoluteDate(commit.date))")
-                            .font(.riffet(size: S(11)))
+                            .font(RiffetFont.footnote)
                             .foregroundStyle(palette.fg4)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

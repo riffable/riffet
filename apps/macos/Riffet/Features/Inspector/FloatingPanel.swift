@@ -317,7 +317,7 @@ private struct FloatGrabBar: View {
             .fill(palette.fg.opacity(pillOpacity))
             .frame(width: 40, height: 3)
             .frame(maxWidth: .infinity)
-            .frame(height: Space.lg)
+            .frame(height: InspectorMetrics.grabHeight)
             .allowsWindowActivationEvents()
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
@@ -330,6 +330,22 @@ private struct FloatGrabBar: View {
             )
     }
 }
+
+#if DEBUG
+extension WorkbenchDesignSamples {
+    var floatingHeader: some View {
+        VStack(spacing: 0) {
+            FloatGrabBar(gesture: FloatGestureState(), drag: { _, _ in })
+            InspectorHeader(floating: true, chrome: PanelChrome(placement: .float, canDockRight: true, setPlacement: { _ in }, maximized: false, toggleMaximized: {}, close: {})) {
+                PanelTabBar(items: [PanelTabItem(tab: .start, title: String(localized: "新标签页"), symbol: "square.grid.2x2")],
+                            selected: .start, select: { _ in }, close: { _ in }, newTab: {})
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+#endif
 
 /// Lightweight target bounds shown during edge/corner resize so the heavy panel content does not
 /// re-layout or resize its PTY on every pointer sample.

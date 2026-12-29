@@ -40,9 +40,9 @@
 
 | [基础](foundations.md) §2 的角色 | `RiffetFont` | Riffet 取值 | 来源 |
 |---|---|---|---|
-| 正文 | `.body` | 14 / 23 | `RiffetTextSize.base`；会话正文另按 `MarkdownStyle`：15，行高取 `style.text.readingLine`（25） |
+| 正文 | `.body` | 14 / 22 | `RiffetTextSize.base`；会话正文另按 `MarkdownStyle`：15，行高取 `style.text.readingLine`（25） |
 | 界面 | `.label` | 13 / 20 | `style.text.body` |
-| 次要 | `.caption` | 12 / 16 | `style.text.secondary` |
+| 次要 | `.caption` | 12 / 18 | `RiffetTextSize.xs` |
 | 注脚 | `.footnote` | 11 / 16 | `RiffetTextSize.x2xs` |
 | 标题 · 弹窗 | `.dialogTitle` | 16 / 24，500 | `RiffetTextSize.lg` |
 | 标题 · 栏 | `.barTitle` | 13 / 20，500 | `style.text.body` |
@@ -55,11 +55,8 @@
 
 **现状**：
 
-- 调用处写字号的 `.riffet(size:)` / `.system(size:)` 约 1100 处，用 `RiffetFont` 的只有 42 处；`check:design` 的基线记着 93 个文件 1077 处。
-- 半档字号约 150 处；`SolidButtonStyle` 内部写死了 12.5，`RiffetFont.code` 是 12.5。
-- `.semibold` 152 处、`.bold` 20 处，包括弹窗标题（16 semibold）。
-- `packages/contracts/src/design-tokens.ts` 的 `SPACE` 缺 [基础](foundations.md) §3 列出的 20。补进源再生成，弹窗的内边距（§4.2）才有档位可用。
-- 内边距写数字的约 235 处，常见的 5、6、10 不在档位里；`check:design` 的基线记着 54 个文件 229 处。
+- 页面和面板的常用字号已改用文字角色。小图标、部分自绘视图和预览仍有单独的字号与内边距，剩余数量按文件记录在 `scripts/design-rules-baseline.json`。
+- `packages/contracts/src/design-tokens.ts` 的 `SPACE` 缺 [基础](foundations.md) §3 列出的 20。
 
 ### 2.2 尺寸
 
@@ -72,7 +69,9 @@
 | 分段控件 32 | `SegmentedTrack` |
 | 导航栏 / 卡片头 44 | `style.layout.header` |
 
-**现状**：`IconButtonStyle` 默认 26。
+图标按钮默认 28 pt，紧凑图标保留原尺寸，外层至少占 24 × 24 pt。相邻按钮各自占位，页签关闭按钮的槽位在悬停前后等宽。开关和复选框保留图形尺寸，标签隐藏时也留足 24 pt 高的点击区。
+
+开启的开关用 `primary` 作底，滑块用 `primaryFg`。禁用控件不显示按下和悬停反馈。分段选择统一使用 `SegmentedTrack`，工具栏按内容取宽，导出图片的选项均分可用宽度。减弱动态效果时选中底色直接切换。
 
 ## 3. 窗口与页面
 
@@ -86,7 +85,21 @@
 | 终端 | 140 到 min(详情高 × 0.6，详情高 − 240)，默认 240 | `WorkbenchView.swift` |
 | 阅读列 | 640–1600，默认 760（[决定](../DECISIONS.md) 2026-11-13） | `Column.width`、`Preferences.swift` |
 
-侧边面板的当前页签用选中线标记，指针停在页签上时才显示浅底。悬浮时，把手和正文共用一层底色。把手区高 16，边缘缩放区向内外各占 3。拖动时面板跟随指针，松手后按[侧边面板](surfaces.md#31-形态与尺寸)的距离吸附。
+侧栏的「团队」「会话」「项目」共用 `CustomSectionTitle`。标题为 13 pt Medium、`fg3`，文字、箭头和尾部按钮在 30 pt 行内垂直居中。悬停只改变操作控件。团队收起时两个栏目紧邻，展开时在最后一个成员和下一栏目之间留 8 pt。
+
+「进行中」「今天」等分组用 12 pt Medium、`fg4`。两级标题共用距左边 16 pt 的文字起点（外侧 8、行内 8）。SwiftUI 和 AppKit 按同一对齐范围排字。首个日期分组上留 4 pt，后续分组上留 12 pt。会话行另按[侧栏导航](patterns.md)保留图标列。
+
+已完成任务在图标列用 `success` 色的实心圆勾（`checkmark.circle.fill`）。任务已完成、会话仍在运行时，旋转外圈包住单个对勾。任务状态与未读、待确认等标记的优先级不变。
+
+行内代码的浅底左右各留 4 pt，段首和自动换行后也保留。底色与正文左缘对齐，排版留白不进入复制内容。
+
+会话过程组和工具行共用 16 pt 图标列，文字距图标列 8 pt，展开箭头紧跟标题。过程组用 3 × 3 点阵，点心相距 5 pt，中心、边中、四角直径分别为 3.6、2.7、1.7 pt。处理中一条宽亮带从左上向右下扫过，相邻斜排同时变亮，后缘逐渐淡出，每轮 1.6 秒。完成、停止或开启「减弱动态效果」时显示静态点阵。
+
+标题、思考和工具行按 24 pt 行高连续排列。旁白和单行之间，按相邻两行文字的中心计算，目标为正文行高加 4 pt。同回合的过程组与独立回答之间再加 4 pt。行高跟随字号，额外间距跟随会话密度。正文之间仍按段距排版。
+
+左侧章节目录的文字行高 24 pt。紧凑时圆点直径 4 pt，当前项 6 pt，中心距 12 pt，整行宽 12–24 pt。高度以当前形态的行高计算。切换形态或缩短窗口后，保持键盘焦点所在章或当前章可见。
+
+侧边面板的当前页签用选中线标记，指针停在页签上时才显示浅底。悬浮时，把手和正文共用一层底色。整个头部高 44 pt，把手区占顶部 12 pt，剩余 32 pt 居中放 28 pt 的页签。页签距面板上沿 14 pt。边缘缩放区向内外各占 3 pt。拖动时面板跟随指针，松手后按[侧边面板](surfaces.md#31-形态与尺寸)的距离吸附。
 
 悬浮面板覆盖窗口标题栏时，拖面板只移动面板。面板外的标题栏仍可拖动窗口。
 
@@ -99,6 +112,8 @@
 会话中的提问卡沿用[审批与交互](surfaces.md#16-审批与交互)的浅底和圆角。标题获得键盘焦点时显示快捷键，编辑回答时只给输入框画焦点边线。
 
 **现状**：Web 的右侧面板是 320–720、默认 380，终端 160–560、默认 280，这两处与 Mac 不同，也没有决定说明原因。宽度归入 `interface-styles.ts` 的 `layout` 后，两端读同一个值；Web 目前还没有接入。
+
+文件和附件中的音视频用系统 `AVPlayerView`。视频按原比例放进文件标题下方的整个内容区，控件贴底，保留进度、音量和全屏。加载时居中显示进度指示，失败时显示原因和重试，下载入口保留在原处。打开可见的视频预览时自动播放，音频由用户启动。切走页签时暂停，切回或调整窗口大小时保持暂停。
 
 ### 3.2 页面骨架
 
@@ -113,8 +128,10 @@ PageScaffold(page: .tasks, workbench: workbench, column: .document, search: sear
 ```
 
 - **页头**交给现有的 `pageChrome`，画成 `CustomPageBar`，高 `style.layout.header`，页面搜索框与筛选相邻，常用图标按钮集中排列。每个页头最多一个图文主操作，放在最右侧。已有「更多」菜单时，插件源管理、在 Web 中打开等低频操作放进菜单。
+- 活动页和统计页共用居中的看板内容列。活动页的八张概览卡片按可用宽度排为四列、两列或单列，图表和进程列表与概览两侧对齐。
 - **内容列**的档位与 Web 相同：`.document` 768，`.board` 1200，`.none` 由页面自己排。
 - **内边距**左右 32，顶部 40，底部 64（底部给最后一项留出滚动余量）；内容列宽度不含内边距。
+- 首次加载的转圈和失败后的重试用 `PageLoadState`，在内容列内居中，上下留 32 pt。已有数据时保留内容，在上方提示刷新失败。
 - 一页只有一个 `ScrollView`。表单页用 `.riffetForm(embedded: true)`，只排分组卡片，滚动和内边距交给骨架。
 - 已有页头的位置（并行尝试在窗口页头下）不传 `page`，骨架只排内容列。
 - **一级视图**（2–5 个）：胶囊页签（`PillTab`），放在内容列顶部。视图内的筛选用 `SegmentedTrack`。
@@ -231,7 +248,8 @@ Agent 页与模型提供商页复用同一个横向 Agent 栏；上方「默认 
 | `Button` `secondary` | `SolidButtonStyle(kind: .secondary)` | |
 | `Button` `ghost` / `quiet` | `SolidButtonStyle(kind: .quiet)`；行内用 `HoverRowStyle` | 弹窗的取消按钮现在用 `.secondary` |
 | `Button` `danger` | `SolidButtonStyle(kind: .danger)` | |
-| 图标按钮 | `IconButtonStyle` | 默认 26，改为 28 |
+| `SearchField` | `RiffetSearchField` | 最小高度 28，复用输入框的焦点环。浮层里的组合框保留自己的键盘操作 |
+| 图标按钮 | `IconButtonStyle` | 默认 28，最小点击区 24 |
 | 胶囊 | `ChipButtonStyle`、`ChipLabel` | |
 | `Input` / `Textarea` | `RiffetFieldStyle` 的 `TextField`；多行 `TextEditor` 加 `.riffetEditor()` | |
 | `Input` `type="date"` | `RiffetDateField`（`Theme/DateField.swift`） | |
@@ -268,18 +286,25 @@ Agent 页与模型提供商页复用同一个横向 Agent 栏；上方「默认 
 - 只有图标的按钮必须有 `accessibilityLabel`；装饰性的图形加 `accessibilityHidden`。
 - 系统「减弱动态效果」开启时，循环动画停下，位移和缩放换成淡入淡出。
 
-**现状**：`accessibilityLabel` 107 处，而 `Image(icon:)` 有 357 处，只有图标的按钮缺多少名称还没有逐个核对。
+**现状**：图标按钮的名称已覆盖搜索、附件、页签和面板常用操作，尚未用 VoiceOver 逐一核对所有窗口。
 
 ## 8. 设计规范页
 
 Mac 的规范分两处看，内容不重复：
 
 - **Web 设计规范页的 macOS 部分**（`/design?platform=macos`，代码在 `apps/web/src/app/design/mac/`）讲规范：平台分工、数值、文字角色、组件对照、窗口与页面、浮层。数值直接读 `DESKTOP_STYLE`，并用网页画一个窗口缩样。
-- **Mac 原生的设计规范页**用来验收组件。它是一个 SwiftUI 窗口，入口在设置的「外观」组：
-  - 只放组件和它们的状态（默认、悬停、按下、选中、禁用、加载），每个组件旁标出读到的字号、圆角、高度；
-  - 顶部两个切换：明暗、字号缩放；
-  - 原则和基础不画，链接到文档；
-  - 随第 9 节的迁移逐节加入：每迁完一种组件，加一节。引导页的栏（`OnboardingColumn`）、主按钮、单选卡片和设置卡片的三步状态（空环、当前环、转圈、勾）是新增的可复用部件，加页时画在这一节；页尚未建，部件已在 §6 登记。
+- **Mac 原生的设计规范页**在 Debug 版的「设置 → 外观 → 主题 → 设计规范」。独立窗口复用工作台组件，用本地示例数据。明暗只改这个窗口，字号和间距只改会话样张。窗口关闭时释放样张。当前覆盖侧栏栏目与日期标题、悬浮面板头部、搜索框和开关、章节圆点、过程组与回答。
+
+交付前用原生样张对照真实工作台，检查以下组合。
+
+| 场景 | 核对 |
+|---|---|
+| 日期分组 | 在同一侧栏展开、收起「团队」，对照相邻的「会话」或「项目」和下方分组。核对文字起点、行距、按钮中心与任务图标 |
+| 悬浮面板 | 单页签和多页签下核对顶部总高。拖把手、页签、空白处并调整面板大小，检查点击和拖动是否冲突 |
+| 章节目录 | 对照三章和超过窗口高度的长目录。改变窗口宽度，检查圆点、文字和键盘焦点的位置 |
+| 会话过程 | 在「处理中」和「已处理」之间切换，对照点阵的明暗和位置。比较折叠和展开时的标题、思考、旁白、工具与回答。切换明暗、字号和三档间距，核对换行和段落 |
+
+**现状**：引导页、设置卡片和其余组件状态随迁移补充。面板样张只展示头部，拖动、缩放和真实窗口内的操作在工作台验收。
 
 改一项数值：改 `packages/contracts/src/interface-styles.ts`，运行 `pnpm gen:styles`，Web 页面跟着更新。
 
@@ -288,7 +313,7 @@ Mac 的规范分两处看，内容不重复：
 按影响面从大到小排。每一步完成后，运行 `node scripts/check-design-rules.mjs --update` 降低基线，再删掉本文对应的「现状」条目。
 
 1. **字号与字重**：在 `RiffetFont` 补上缺的角色；按文件把 `.riffet(size:)` 换成角色，同时收掉半档字号和 `.semibold`。先改调用最多的文件：`ConversationView`、`PublishSection`、`ExtensionsCatalog`、`ExtensionsSettingsComponents`、`FilesPanel`。
-2. **按钮**：调整 `SolidButtonStyle` 的 `secondary` 和 `danger` 画法，新增 `.quiet`；`IconButtonStyle` 默认改为 28。
+2. **按钮**：四种文字按钮与默认 28 pt 的图标按钮已统一。
 3. **弹窗**：`SheetScaffold` 已建，除 §4.2「现状」所列，其余 sheet 都已迁移。
 4. **页面**：已完成，六个页面都在 `PageScaffold` 上。
 5. **菜单**：已完成，SwiftUI `Menu` 只剩屏幕顶部菜单栏里的子菜单，其余走 `popUpStyled`；表单里的选择是 `FormPicker`。

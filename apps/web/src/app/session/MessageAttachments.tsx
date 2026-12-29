@@ -4,6 +4,7 @@ import { Trans, useLingui } from '@lingui/react/macro';
 import { IconDownload, IconImage, IconPaperclip } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { ContentPreview } from '@/components/ContentPreview';
+import { MediaPreview, mediaPreviewKind } from '@/components/MediaPreview';
 import { PdfPreview } from '@/components/PdfPreview';
 import { startDownload } from '@/lib/files';
 import { Button } from '@/components/ui/button';
@@ -220,8 +221,11 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   const content = <><IconPaperclip className="size-3 shrink-0" /><span className="truncate">{name}</span>{metadata.size !== undefined && <span className="shrink-0 text-fg-4">{formatBytes(metadata.size)}</span>}</>;
   const previewUrl = metadata.id && resources ? frozen?.previewUrl : source ? `${source}${source.includes('?') ? '&' : '?'}render=preview&${previewTheme}` : undefined;
   const pdf = isPdfFile(name, metadata.mimeType);
+  // Existing share packages serve the original as a generic download and keep its playable
+  // copy in the frozen preview page. Only live attachments have a typed, range-readable URL.
+  const mediaKind = resources ? undefined : mediaPreviewKind(name, metadata.mimeType);
   const canPreview = metadata.size === undefined || metadata.size <= FILE_BUDGET.inlineAttachmentBytes;
-  if (source && canPreview && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))) {
+  if (source && (mediaKind || (canPreview && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))))) {
     return (
       <Dialog>
         <Tip label={name}><DialogTrigger asChild>
@@ -238,7 +242,9 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
           </DialogHeader>
           {pdf
             ? <PdfPreview key={source} title={name} url={source} size={metadata.size} onDownload={() => startDownload(source)} />
-            : previewUrl && <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />}
+            : mediaKind
+              ? <MediaPreview key={source} title={name} url={source} kind={mediaKind} onDownload={() => startDownload(source)} />
+              : previewUrl && <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />}
         </DialogContent>
       </Dialog>
     );

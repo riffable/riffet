@@ -9,7 +9,7 @@ import RiffetKit
 struct ServiceMonitorDashboard: View {
     /// A host that keeps the view alive while showing something else turns polling off with this.
     var active = true
-    @Environment(AppModel.self) private var model
+    let workbench: Workbench
     @Environment(\.palette) private var palette
     @State private var snapshot: ServiceMonitorSnapshot?
     /// The last read's failure; the status line says the numbers are stale while it is set.
@@ -19,15 +19,18 @@ struct ServiceMonitorDashboard: View {
     @State private var pendingStop: ServiceProcess?
     @State private var stopping: Int32?
     @State private var visibility = PaneVisibility()
+    @State private var tileColumns = 4
 
     private static let interval: Duration = .seconds(5)
 
     var body: some View {
         ZStack {
-            if model.workbench == nil {
+            if !workbench.connected {
                 NeedsServerView()
             } else if let snapshot {
-                form(snapshot)
+                PageScaffold(column: .board) {
+                    form(snapshot)
+                }
             } else if let error {
                 ContentUnavailableView {
                     Label("无法读取服务器状态", icon: "exclamationmark.triangle")
@@ -74,15 +77,21 @@ struct ServiceMonitorDashboard: View {
                 .padding(.vertical, Space.xs)
             }
             SettingsBlock("概览") {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: Space.md)], spacing: Space.md) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.md), count: tileColumns), spacing: Space.md) {
                     tiles(snapshot, samples)
                 }
+                // Eight tiles keep complete rows at every width, including after the sidebar opens.
+                .onGeometryChange(for: Int.self) { geometry in
+                    let minimum: CGFloat = 150
+                    let capacity = (geometry.size.width + Space.md) / (minimum + Space.md)
+                    return capacity >= 4 ? 4 : capacity >= 2 ? 2 : 1
+                } action: { tileColumns = $0 }
                 .padding(.vertical, Space.xs)
             }
             SettingsBlock("最近 30 分钟") {
                 if samples.count < 2 {
                     Text("采样还不够，稍后再看。")
-                        .font(.riffet(size: S(12)))
+                        .font(RiffetFont.caption)
                         .foregroundStyle(palette.fg3)
                 } else {
                     // The series gains a point every 10 seconds; the 5-second polls in between leave
@@ -104,7 +113,7 @@ struct ServiceMonitorDashboard: View {
                 info(snapshot)
             }
         }
-        .riffetForm()
+        .riffetForm(embedded: true)
     }
 
     // MARK: - Header and tiles
@@ -114,15 +123,15 @@ struct ServiceMonitorDashboard: View {
             if error != nil {
                 Circle().fill(palette.warning).frame(width: 8, height: 8)
                 Text("读取失败，显示上次结果")
-                    .font(.riffet(size: S(13), weight: .medium))
+                    .font(RiffetFont.barTitle)
                     .foregroundStyle(palette.fg)
             }
             Text("已运行 \(monitorUptime(snapshot.process.uptimeSec)) · v\(snapshot.process.version)")
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
             Spacer(minLength: Space.sm)
             Text("更新于 \(monitorClock(snapshot.generatedAt))")
-                .font(.riffet(size: S(11)))
+                .font(RiffetFont.footnote)
                 .foregroundStyle(palette.fg4)
                 .monospacedDigit()
         }
@@ -224,7 +233,7 @@ struct ServiceMonitorDashboard: View {
     private func processes(_ list: [ServiceProcess], _ agents: AgentProcessReport?) -> some View {
         if list.isEmpty {
             Text("没有读到进程信息。")
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
         } else {
             HStack(spacing: Space.sm) {
@@ -234,7 +243,7 @@ struct ServiceMonitorDashboard: View {
                 Text("运行").frame(width: 64, alignment: .trailing)
                 MonitorStopButton(process: nil, stopping: nil) { _ in }.hidden()
             }
-            .font(.riffet(size: S(11)))
+            .font(RiffetFont.footnote)
             .foregroundStyle(palette.fg4)
             // A row redraws only when what it shows changes, not on every poll.
             ForEach(processRows(list)) { row in
@@ -261,7 +270,7 @@ struct ServiceMonitorDashboard: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(host.hostname).textSelection(.enabled)
                 Text("\(host.cpuModel) · \(host.cpuCount) 核 · 已开机 \(monitorUptime(host.uptimeSec))")
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg3)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -290,7 +299,7 @@ struct ServiceMonitorDashboard: View {
     // MARK: - Actions
 
     private func load() async {
-        guard let api = model.workbench?.host.api else { return }
+        guard let api = workbench.host.api else { return }
         do {
             snapshot = try await api.serviceMonitor()
             error = nil
@@ -302,7 +311,7 @@ struct ServiceMonitorDashboard: View {
     }
 
     private func terminate(_ pid: Int32, instance: String) async {
-        guard let api = model.workbench?.host.api else { return }
+        guard let api = workbench.host.api else { return }
         stopping = pid
         actionError = nil
         do {
@@ -421,18 +430,18 @@ private struct MonitorProcessRow: View, Equatable {
                         .foregroundStyle(palette.fg4)
                 }
                 Image(icon: monitorKindSymbol(process.kind))
-                    .font(.riffet(size: S(13)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(kindTint(process.kind))
                     .frame(width: 18)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(process.name)
-                            .font(.riffet(size: S(13), weight: .medium))
+                            .font(RiffetFont.barTitle)
                             .foregroundStyle(palette.fg)
                             .lineLimit(1)
                         if let backend = process.backendId {
                             Text(backendTitle(backend))
-                                .font(.riffet(size: S(10.5)))
+                                .font(RiffetFont.footnote)
                                 .foregroundStyle(palette.fg2)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
@@ -453,7 +462,7 @@ private struct MonitorProcessRow: View, Equatable {
                                 .fixedSize()
                         }
                     }
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg3)
                 }
             }
@@ -463,7 +472,7 @@ private struct MonitorProcessRow: View, Equatable {
             .tip(process.command)
             VStack(alignment: .trailing, spacing: 3) {
                 Text(cpu)
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg2)
                     .monospacedDigit()
                 MonitorMeter(ratio: process.cpuPercent / 100, tint: process.cpuPercent >= 80 ? palette.warning : palette.chart1)
@@ -478,7 +487,7 @@ private struct MonitorProcessRow: View, Equatable {
                 .opacity(process.canTerminate && process.instance != nil ? 1 : 0)
                 .allowsHitTesting(process.canTerminate && process.instance != nil)
         }
-        .font(.riffet(size: S(11)))
+        .font(RiffetFont.footnote)
         .foregroundStyle(palette.fg2)
         .monospacedDigit()
     }
@@ -531,16 +540,16 @@ private struct MonitorTile: View, Equatable {
                 Image(icon: symbol).foregroundStyle(tint)
                 Text(title).foregroundStyle(palette.fg3).lineLimit(1)
             }
-            .font(.riffet(size: S(11)))
+            .font(RiffetFont.footnote)
             Text(value)
-                .font(.riffet(size: S(18), weight: .semibold))
+                .font(RiffetFont.text(RiffetTextSize.xl, weight: .medium))
                 .foregroundStyle(palette.fg)
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
             if let detail {
                 Text(detail)
-                    .font(.riffet(size: S(10.5)))
+                    .font(RiffetFont.footnote)
                     .foregroundStyle(palette.fg4)
                     .monospacedDigit()
                     .lineLimit(1)
@@ -749,7 +758,7 @@ private struct MonitorLegend: View {
                 }
             }
         }
-        .font(.riffet(size: S(11)))
+        .font(RiffetFont.footnote)
         .foregroundStyle(palette.fg3)
     }
 }
@@ -778,7 +787,7 @@ private struct MonitorStatusSplit: View, Equatable {
         let total = slices.reduce(0) { $0 + $1.value }
         if total == 0 {
             Text("还没有完成的请求。")
-                .font(.riffet(size: S(12)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(palette.fg3)
         } else {
             HStack(spacing: Space.xl) {
@@ -792,7 +801,7 @@ private struct MonitorStatusSplit: View, Equatable {
                 .overlay {
                     VStack(spacing: 1) {
                         Text(formatTokens(total)).font(.riffet(size: S(15), weight: .semibold)).foregroundStyle(palette.fg).monospacedDigit()
-                        Text("请求").font(.riffet(size: S(10.5))).foregroundStyle(palette.fg4)
+                        Text("请求").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
                     }
                 }
                 VStack(alignment: .leading, spacing: Space.xs) {
@@ -800,11 +809,11 @@ private struct MonitorStatusSplit: View, Equatable {
                         HStack(spacing: Space.sm) {
                             Circle().fill(slice.color).frame(width: 7, height: 7)
                             Text(slice.id).font(.riffet(size: S(12), weight: .medium, design: .monospaced)).foregroundStyle(palette.fg)
-                            Text(slice.caption).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+                            Text(slice.caption).font(RiffetFont.caption).foregroundStyle(palette.fg3)
                             Spacer(minLength: Space.md)
-                            Text(formatCount(slice.value)).font(.riffet(size: S(12))).foregroundStyle(palette.fg2).monospacedDigit()
+                            Text(formatCount(slice.value)).font(RiffetFont.caption).foregroundStyle(palette.fg2).monospacedDigit()
                             Text(formatPercent(slice.value / total))
-                                .font(.riffet(size: S(11)))
+                                .font(RiffetFont.footnote)
                                 .foregroundStyle(palette.fg4)
                                 .monospacedDigit()
                                 .frame(width: 44, alignment: .trailing)
@@ -828,7 +837,7 @@ private struct MonitorRoutes: View, Equatable {
     var body: some View {
         let top = Double(routes.map(\.count).max() ?? 1)
         VStack(alignment: .leading, spacing: Space.sm) {
-            Text("最常访问的接口").font(.riffet(size: S(11))).foregroundStyle(palette.fg4)
+            Text("最常访问的接口").font(RiffetFont.footnote).foregroundStyle(palette.fg4)
             ForEach(Array(routes.enumerated()), id: \.offset) { _, route in
                 HStack(spacing: Space.sm) {
                     Text(route.method)
@@ -850,7 +859,7 @@ private struct MonitorRoutes: View, Equatable {
                         Text("均 \(formatDuration(route.avgMs)) · P95 \(formatDuration(route.p95Ms))")
                             .foregroundStyle(palette.fg4)
                     }
-                    .font(.riffet(size: S(11)))
+                    .font(RiffetFont.footnote)
                     .monospacedDigit()
                     .frame(width: 150, alignment: .trailing)
                 }

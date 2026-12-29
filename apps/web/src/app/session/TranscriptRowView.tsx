@@ -513,7 +513,8 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
   const resources = useTranscriptResources();
   const remembered = useContext(RememberedValues);
   const toolRunSlices = useRef<Map<string, ToolRunSlice>>(new Map());
-  const attach = useCallback((element: HTMLElement | null) => measure(row.key, element), [measure, row.key]);
+  // Observe again when a gap changes on the same row. A margin alone doesn't resize its box.
+  const attach = useCallback((element: HTMLElement | null) => measure(row.key, element), [measure, row.key, row.gap]);
   // Both explicit choices survive virtual unmounting; undefined means automatic folding.
   const [processChoice, rememberProcessChoice] = useRemembered<boolean | undefined>('process', undefined);
   const markTarget = useMemo(() => row.type === 'item' ? markTargetOf(row.item, row.runId) : undefined, [row]);
@@ -549,7 +550,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
         // column; `TurnProcess` cancels it for the expanded contents.
         '-mx-2 min-w-0',
         hasTurnFooter && 'turn-footer-row can-hover:-mx-6 can-hover:px-4',
-        row.spaced ? 'timeline-gap-block' : '',
+        row.gap,
         highlighted && 'timeline-focus-hit',
       )}>
         <TurnProcess

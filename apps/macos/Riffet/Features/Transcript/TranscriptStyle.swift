@@ -37,11 +37,11 @@ struct TranscriptStyle: @unchecked Sendable {
     var key: String { "\(palette.values.id)|\(palette.revision)|\(codeTheme.id)|\(codeThemeRevision)|\(scale)|\(density)|\(column)|\(dark)|\(fonts.key)|\(styleFonts.ui),\(styleFonts.mono)|\(radii.control),\(radii.container),\(radii.card),\(radii.floating)|\(iconPack)|\(bodyLineHeight)|\(hidden.sorted().joined(separator: ","))" }
 
     @MainActor
-    static func current(dark: Bool) -> TranscriptStyle {
+    static func current(dark: Bool, scale: CGFloat? = nil, density: CGFloat? = nil) -> TranscriptStyle {
         let preferences = DisplayPreferences.shared
         let codeTheme = ThemeStore.shared.codeTheme
         let codeRevision = ThemeStore.shared.codeThemeRevision
-        return TranscriptStyle(palette: ThemeStore.shared.palette, codeTheme: codeTheme, codeThemeRevision: codeRevision, scale: preferences.textScale, density: preferences.density, column: preferences.contentWidth, dark: dark, fonts: AppearanceStore.shared.fonts, styleFonts: preferences.style.fonts, radii: preferences.style.radii, iconPack: IconPack.shared.effective, bodyLineHeight: preferences.style.text.readingLine)
+        return TranscriptStyle(palette: ThemeStore.shared.palette, codeTheme: codeTheme, codeThemeRevision: codeRevision, scale: scale ?? preferences.textScale, density: density ?? preferences.density, column: preferences.contentWidth, dark: dark, fonts: AppearanceStore.shared.fonts, styleFonts: preferences.style.fonts, radii: preferences.style.radii, iconPack: IconPack.shared.effective, bodyLineHeight: preferences.style.text.readingLine)
     }
 
     func s(_ size: CGFloat) -> CGFloat { ladderTextSize(size) * scale }
@@ -104,6 +104,8 @@ enum RowGap: Equatable, Sendable {
     case answer
     /// Prose next to a one-line row (a tool, a process block's header), either way round.
     case proseRow
+    /// Standalone answer after a process in the same turn.
+    case afterProcess
     /// Two one-line rows.
     case tight
     /// Any other two blocks of one turn.
@@ -115,6 +117,8 @@ enum RowGap: Equatable, Sendable {
         if row is TimelineRowTrigger || (row as? TimelineRowSingle)?.item is TimelineItemUser { return endsInFooter(previous) ? .turnAfterFooter : .turn }
         if (previous as? TimelineRowSingle)?.item is TimelineItemUser { return .answer }
         if compact { return .tight }
+        if let process = previous as? TimelineRowProcess, let single = row as? TimelineRowSingle,
+           single.item is TimelineItemAssistant, process.turnKey == single.turnKey { return .afterProcess }
         if isProse(previous) != isProse(row), isLine(previous) || isLine(row) { return .proseRow }
         return .block
     }
@@ -127,6 +131,10 @@ enum RowGap: Equatable, Sendable {
 
     private static func isProse(_ row: any TimelineRow) -> Bool {
         guard let item = (row as? TimelineRowSingle)?.item else { return false }
+        return isProse(item)
+    }
+
+    static func isProse(_ item: any TimelineItem) -> Bool {
         return item is TimelineItemAssistant || (item as? TimelineItemThought)?.channel == .narration
     }
 
@@ -144,9 +152,8 @@ enum RowGap: Equatable, Sendable {
  * is read from here, never written where the thing is laid out. The steps are the web's
  * `--timeline-gap-*` (turn 40, answer 24, block 16), scaled by 会话间距.
  *
- * A text box stops at its glyphs (TextKit puts no lead above the first line nor under the last),
- * while a row centres its one line in its height. Spaces between the two are worked out from the
- * font so they read the same as the space between two paragraphs, measured line centre to line centre.
+ * A text box stops at its glyphs (TextKit adds no lead outside its lines), while a row centres its
+ * text in the full row height. Use those heights to keep their visible spacing consistent.
  */
 struct TranscriptRhythm {
     let style: TranscriptStyle
@@ -159,17 +166,24 @@ struct TranscriptRhythm {
     var tight: CGFloat { 0 }
 
     /// The height of one body line's glyphs, without the lead TextKit adds under it.
-    var bodyLineBox: CGFloat {
+    private var bodyLineBox: CGFloat {
         let font = style.font(MarkdownStyle.bodySize)
         return font.ascender - font.descender + font.leading
     }
 
     /// Between two paragraphs of prose: the gap a paragraph break leaves inside one text.
-    var prose: CGFloat { MarkdownStyle.blockGap + style.lineGap(size: MarkdownStyle.bodySize, lineHeight: style.bodyLineHeight) }
+    private var prose: CGFloat { MarkdownStyle.blockGap + style.lineGap(size: MarkdownStyle.bodySize, lineHeight: style.bodyLineHeight) }
 
-    /// Between prose and a row, either way round: the row's centre sits a paragraph's distance
-    /// from the centre of the nearest line, as the next paragraph's first line would.
-    var proseRow: CGFloat { (bodyLineBox / 2 + prose - style.row / 2).rounded() }
+    /// Between prose and a row in the same group: one reading line plus a small gap between centres.
+    private var proseRow: CGFloat {
+        let line = max(style.s(style.bodyLineHeight), bodyLineBox)
+        return max(0, (line + Space.xs * style.density - (bodyLineBox + style.row) / 2).rounded())
+    }
+
+    func processItemGap(previousProse: Bool, prose: Bool) -> CGFloat {
+        if previousProse && prose { return self.prose }
+        return previousProse || prose ? proseRow : tight
+    }
 
     /// From the last line of an answer to its footer (time, copy, actions).
     var footer: CGFloat { 14 }
@@ -198,6 +212,7 @@ struct TranscriptRhythm {
         case .turnAfterFooter: block
         case .answer: max(0, answer - userFooter)
         case .proseRow: proseRow
+        case .afterProcess: proseRow + Space.xs * style.density
         case .tight: tight
         case .block: block
         }

@@ -10,16 +10,16 @@ struct PanelStart: View {
     /// Shells are offered where the project has them (not the assistant's).
     let offersShell: Bool
     @Environment(\.palette) private var palette
-    @FocusState private var focused: Bool
     @State private var query = ""
-    @State private var found: [String] = []
-    @State private var searching = false
+    @State private var result: (query: String, paths: [String])?
     @State private var recent: [String] = []
 
     private static let resultLimit = 8
     private static let recentLimit = 5
 
     private var needle: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var searching: Bool { !needle.isEmpty && result?.query != needle }
+    private var found: [String] { result?.query == needle ? (result?.paths ?? []) : [] }
     private var dock: TerminalDock { workbench.terminalDock }
     /// Running shells that have no tab here: started on another device, or left running.
     private var untabbed: [TerminalInfo] {
@@ -49,37 +49,23 @@ struct PanelStart: View {
             await GitStatusModel.model(for: project.id).load(workbench.host.api)
             await dock.refresh(projectId: project.id)
         }
-        .task(id: needle) { await search() }
+        .task(id: needle) { [needle] in await search(needle) }
     }
 
     // MARK: Search
 
     private var searchField: some View {
-        HStack(spacing: Space.sm) {
-            Image(icon: "magnifyingglass").font(RiffetFont.text(RiffetTextSize.xs)).foregroundStyle(palette.fg4)
-            TextField("搜索文件", text: $query)
-                .textFieldStyle(.plain)
-                .font(RiffetFont.text(RiffetTextSize.sm))
-                .focused($focused)
-                .onSubmit { if let first = found.first { open(first) } }
-            if searching { Spinner(size: .mini) }
-        }
-        .padding(.horizontal, Space.sm + 2)
-        .frame(height: 32)
-        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(palette.lineSoft))
+        RiffetSearchField(prompt: String(localized: "搜索文件"), text: $query, busy: searching)
+            .onSubmit { if let first = found.first { open(first) } }
     }
 
-    private func search() async {
-        guard !needle.isEmpty else { found = []; searching = false; return }
-        // Names follow the typing, as in quick open.
+    private func search(_ text: String) async {
+        guard !text.isEmpty else { result = nil; return }
         try? await Task.sleep(for: .milliseconds(120))
-        guard !Task.isCancelled, let api = workbench.host.api else { return }
-        searching = true
-        defer { if !Task.isCancelled { searching = false } }
-        if let result = try? await api.find(projectId: project.id, query: needle), !Task.isCancelled {
-            found = result.filter { $0.kind != .directory }.prefix(Self.resultLimit).map(\.path)
-        }
+        guard !Task.isCancelled else { return }
+        let files = try? await workbench.host.api?.find(projectId: project.id, query: text)
+        guard !Task.isCancelled else { return }
+        result = (text, (files ?? []).filter { $0.kind != .directory }.prefix(Self.resultLimit).map(\.path))
     }
 
     private func open(_ path: String) { workbench.preview(path: path) }

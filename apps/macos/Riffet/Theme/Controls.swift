@@ -186,16 +186,16 @@ struct ChipButtonStyle: ButtonStyle {
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
             configuration.label
-                .font(.riffet(size: S(DisplayPreferences.shared.style.text.secondary)))
+                .font(RiffetFont.caption)
                 .foregroundStyle(enabled ? (active ? palette.fg : palette.fg2) : palette.fg4)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, Space.sm)
                 .frame(height: height)
                 .background(
-                    shape.fill(configuration.isPressed ? palette.bgActive : (hovering || active) ? palette.bgHover : .clear)
+                    shape.fill(enabled && configuration.isPressed ? palette.bgActive : (active || (enabled && hovering)) ? palette.bgHover : .clear)
                 )
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : 1))
                 .contentShape(shape)
-                .onHover { hovering = $0 && enabled }
+                .onHover { hovering = $0 }
                 .animation(reduceMotion ? nil : Motion.fast, value: hovering)
                 .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
         }
@@ -247,15 +247,15 @@ struct IconButtonStyle: ButtonStyle {
         }
 
         private var background: Color {
-            if configuration.isPressed || active {
+            if active || (enabled && configuration.isPressed) {
                 return appearsActive ? palette.bgActive : palette.bgHover
             }
-            return hovering ? palette.bgHover : .clear
+            return enabled && hovering ? palette.bgHover : .clear
         }
 
         var body: some View {
             configuration.label
-                .font(.riffet(size: S(13), weight: .regular))
+                .font(RiffetFont.label)
                 .foregroundStyle(foreground)
                 .frame(width: size, height: size)
                 .background(
@@ -263,8 +263,10 @@ struct IconButtonStyle: ButtonStyle {
                         .fill(background)
                 )
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.96 : 1))
+                // A small glyph and hover wash still get a distinct, non-overlapping target.
+                .frame(minWidth: Space.xl, minHeight: Space.xl)
                 .contentShape(Rectangle())
-                .onHover { hovering = $0 && enabled }
+                .onHover { hovering = $0 }
                 .animation(reduceMotion ? nil : Motion.fast, value: hovering)
                 .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
                 .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
@@ -288,13 +290,14 @@ struct HoverRowStyle: ButtonStyle {
         let radius: CGFloat
         let palette: Palette
         let reduceMotion: Bool
+        @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
 
         var body: some View {
             configuration.label
                 .background(
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .fill(configuration.isPressed ? palette.bgActive : hovering ? palette.bgHover : .clear)
+                        .fill(!enabled ? .clear : configuration.isPressed ? palette.bgActive : hovering ? palette.bgHover : .clear)
                 )
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
@@ -315,8 +318,8 @@ struct ChipLabel: View {
     @Environment(\.compactControls) private var compact
 
     var body: some View {
-        HStack(spacing: 5) {
-            if let symbol { Image(icon: symbol).font(.riffet(size: S(12))) }
+        HStack(spacing: Space.xs) {
+            if let symbol { Image(icon: symbol).font(RiffetFont.caption) }
             if !compact || essential || symbol == nil {
                 Text(text).lineLimit(1).truncationMode(.tail)
                     .frame(maxWidth: compact ? 130 : 260, alignment: .leading)
@@ -520,7 +523,8 @@ struct SolidButtonStyle: ButtonStyle {
         let controlSize: ControlSize
         let reduceMotion: Bool
         let appearsActive: Bool
-        @State private var hovering = false
+        @State private var pointerInside = false
+        private var hovering: Bool { enabled && pointerInside }
 
         private var compact: Bool { controlSize == .small || controlSize == .mini }
 
@@ -537,7 +541,7 @@ struct SolidButtonStyle: ButtonStyle {
                 .scaleEffect(reduceMotion ? 1 : (configuration.isPressed ? 0.975 : 1))
                 .opacity(enabled ? (configuration.isPressed ? 0.85 : 1) : 0.5)
                 .contentShape(shape)
-                .onHover { hovering = $0 && enabled }
+                .onHover { pointerInside = $0 }
                 .animation(reduceMotion ? nil : Motion.fast, value: hovering)
                 .animation(reduceMotion ? nil : Motion.fast, value: configuration.isPressed)
                 .animation(reduceMotion ? nil : Motion.fast, value: appearsActive)
@@ -702,7 +706,7 @@ struct RiffetCheckboxStyle: ToggleStyle {
                 HStack(spacing: Space.sm) {
                     ZStack {
                         shape.fill(on ? palette.primary : palette.bgElevated)
-                        shape.strokeBorder(on ? palette.primary : hovering ? palette.fg4 : palette.lineStrong, lineWidth: 1)
+                        shape.strokeBorder(on ? palette.primary : (enabled && hovering) ? palette.fg4 : palette.lineStrong, lineWidth: 1)
                         if on {
                             Image(icon: "checkmark").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.primaryFg)
                         }
@@ -711,6 +715,7 @@ struct RiffetCheckboxStyle: ToggleStyle {
                     .animation(reduceMotion ? nil : Motion.fast, value: on)
                     configuration.label
                 }
+                .frame(minWidth: Space.xl, minHeight: Space.xl)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -746,5 +751,45 @@ struct ProgressBar: View {
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityValue(Text("\(Int((share * 100).rounded()))%"))
+    }
+}
+
+/// A row of controls or tags. Measure at the available width before deciding the line height,
+/// and use the same line breaks for placement. Only gaps between items count towards the width.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = Space.sm
+    var lineSpacing: CGFloat?
+    var fillsWidth = false
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        arrange(width: proposal.width, subviews: subviews, origin: nil)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        _ = arrange(width: bounds.width, subviews: subviews, origin: bounds.origin)
+    }
+
+    private func arrange(width: CGFloat?, subviews: Subviews, origin: CGPoint?) -> CGSize {
+        let limit = width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > limit {
+                size = view.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+            }
+            if x > 0, x + spacing + size.width > limit {
+                y += height + (lineSpacing ?? spacing)
+                x = 0
+                height = 0
+            }
+            if x > 0 { x += spacing }
+            if let origin {
+                view.place(at: CGPoint(x: origin.x + x, y: origin.y + y), proposal: ProposedViewSize(size))
+            }
+            x += size.width
+            height = max(height, size.height)
+            widest = max(widest, x)
+        }
+        return CGSize(width: fillsWidth && limit.isFinite ? limit : min(widest, limit), height: y + height)
     }
 }

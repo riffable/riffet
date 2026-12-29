@@ -1385,6 +1385,7 @@ msgid "仅限你主动新建的会话，模型对话除外。"
 msgstr "仅限你主动新建的会话，模型对话除外。"
 
 #: src/app/design/mac/TypeChapter.tsx
+#: src/app/design/patterns/OverlayChapter.tsx
 msgid "今天"
 msgstr "今天"
 
@@ -1517,6 +1518,11 @@ msgctxt "settings-session-label"
 msgid "会话"
 msgstr "会话"
 
+#: src/app/design/patterns/OverlayChapter.tsx
+msgctxt "workbench-session-noun"
+msgid "会话"
+msgstr "会话"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "会话 · 项目 · 插件 · 收藏 · 产出 · 审批 · 终端"
 msgstr "会话 · 项目 · 插件 · 收藏 · 产出 · 审批 · 终端"
@@ -1623,8 +1629,8 @@ msgid "位置"
 msgstr "位置"
 
 #: src/app/design/surfaces/PanelsChapter.tsx
-msgid "位置 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
-msgstr "位置 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动"
+msgid "位置 · 全屏 · 关闭，quiet icon-xs；桌面悬浮高 44，停靠和全屏高 48"
+msgstr "位置 · 全屏 · 关闭，quiet icon-xs；桌面悬浮高 44，停靠和全屏高 48"
 
 #: src/app/design/engineering/PluginsChapter.tsx
 msgid "位置与尺寸"
@@ -3552,6 +3558,10 @@ msgstr "回答里的围栏"
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "回答页脚下方；运行中图标换为转圈"
 msgstr "回答页脚下方；运行中图标换为转圈"
+
+#: src/app/design/patterns/OverlayChapter.tsx
+msgid "团队"
+msgstr "团队"
 
 #: src/app/settings/settingsSections.ts
 msgctxt "settings-section"
@@ -10873,6 +10883,10 @@ msgstr "选择控件的选用规则"
 #: src/app/settings/ThemeEditor.tsx
 msgid "选择文件…"
 msgstr "选择文件…"
+
+#: src/app/design/surfaces/PanelsChapter.tsx
+msgid "选择本地音视频"
+msgstr "选择本地音视频"
 
 #: src/app/design/surfaces/SessionChapter.tsx
 msgid "选择模型"

@@ -99,11 +99,11 @@ struct ChannelsSettings: View {
                     HStack(spacing: Space.sm) {
                         avatar(account, size: 24)
                         Text(account.name).foregroundStyle(palette.fg)
-                        if account.isLark { Text(verbatim: "Lark").font(.riffet(size: S(11))).foregroundStyle(palette.fg3) }
+                        if account.isLark { Text(verbatim: "Lark").font(RiffetFont.footnote).foregroundStyle(palette.fg3) }
                         Spacer(minLength: Space.sm)
                         let status = status(account)
                         SettingsStatusBadge(text: status.text, tint: status.tint)
-                        Image(icon: "chevron.right").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.fg4)
+                        Image(icon: "chevron.right").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.fg4)
                     }
                     .contentShape(Rectangle())
                 }
@@ -170,6 +170,7 @@ struct ChannelsSettings: View {
                     }
                     .buttonStyle(IconButtonStyle())
                     .tip("更多操作")
+                    .accessibilityLabel("更多操作")
                     .disabled(model.busy)
                 }
             }
@@ -187,7 +188,7 @@ struct ChannelsSettings: View {
                 HStack {
                     Text("卡片").foregroundStyle(palette.fg)
                     Spacer()
-                    Image(icon: "chevron.right").font(.riffet(size: S(11), weight: .semibold)).foregroundStyle(palette.fg4)
+                    Image(icon: "chevron.right").font(RiffetFont.text(RiffetTextSize.x2xs, weight: .medium)).foregroundStyle(palette.fg4)
                 }
                 .contentShape(Rectangle())
             }
@@ -200,7 +201,7 @@ struct ChannelsSettings: View {
                     Button("解绑", role: .destructive) { pending = .unbind(identity) }
                         .buttonStyle(.plain)
                         .foregroundStyle(palette.danger)
-                        .font(.riffet(size: S(12.5)))
+                        .font(RiffetFont.label)
                         .disabled(model.busy)
                 }
             }
@@ -243,6 +244,7 @@ struct ChannelsSettings: View {
                 }
                 .buttonStyle(IconButtonStyle())
                 .tip("更多操作")
+                .accessibilityLabel("更多操作")
             }
             .disabled(model.busy)
         }

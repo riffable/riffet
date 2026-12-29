@@ -288,6 +288,24 @@ describe('workspace invariants', () => {
     expect(workspace.get().panes.map((pane) => pane.activeTabId)).toEqual(['session:one', fileTabId('project', 'src/index.ts')]);
   });
 
+  it('allows one autoplay per new file tab and none on workspace restore', () => {
+    const workspace = createWorkspaceStore(dependencies());
+    const file = { projectId: 'project', path: 'clip.mp4', paneId: 'pane-1', side: false, keep: true };
+    const id = fileTabId(file.projectId, file.path);
+    workspace.openFile(file);
+    expect(workspace.claimVideoAutoplay(id)).toBe(true);
+    workspace.openFile(file);
+    expect(workspace.claimVideoAutoplay(id)).toBe(false);
+
+    const restored = createWorkspaceStore(dependencies());
+    expect(restored.get().panes[0]?.tabs.some(tab => tab.id === id)).toBe(true);
+    expect(restored.claimVideoAutoplay(id)).toBe(false);
+    restored.closeTab(file.paneId, id);
+    expect(restored.claimVideoAutoplay(id)).toBe(false);
+    restored.openFile(file);
+    expect(restored.claimVideoAutoplay(id)).toBe(true);
+  });
+
   it('reissues the same file jump without persisting the request counter', () => {
     const workspace = createWorkspaceStore(dependencies());
     const file = { projectId: 'project', path: 'src/index.ts', line: 42 };

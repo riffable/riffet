@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLingui } from '@lingui/react/macro';
 import { IconArrowLeft, IconEllipsis, IconFolder, IconGitCompare, IconPencilLine, IconPlus, IconRefreshCw, IconTerminal } from '@/components/icons';
 import { Notice } from '@/components/ui/notice';
@@ -6,7 +6,9 @@ import { FILE_BUDGET } from '@contracts';
 import { Button } from '@/components/ui/button';
 import { Segmented, UnderlineTabs } from '@/components/ui/controls';
 import { PANEL_DEFAULT, PANEL_HEIGHT_DEFAULT, PANEL_HEIGHT_MAX, PANEL_HEIGHT_MIN, PANEL_MAX, PANEL_MIN, SIDEBAR_DEFAULT, panelDockMinWidth } from '@/app/state/uiStore';
-import { PanelWindowControls } from '@/app/panels/PanelChrome';
+import { MediaPreview, mediaPreviewKind } from '@/components/MediaPreview';
+import { startDownload } from '@/lib/files';
+import { PanelHeader, PanelWindowControls } from '@/app/panels/PanelChrome';
 import type { PanelPlacement } from '@/app/panels/panelTabs';
 import { QuickAction } from '@/app/QuickAction';
 import { INSET, MIN_H, MIN_W, SNAP } from '@/app/panels/FloatingPanelFrame';
@@ -66,7 +68,7 @@ function Header() {
   const { t } = useLingui();
   const [tabs, setTabs] = useState(['changes', 'shell', 'start']);
   const [tab, setTab] = useState('changes');
-  const [placement, setPlacement] = useState<PanelPlacement>('right');
+  const [placement, setPlacement] = useState<PanelPlacement>('float');
   const labels: Record<string, string> = { changes: t`变更`, shell: 'riffet', start: t`新标签页` };
   const icons: Record<string, React.ReactNode> = { changes: <IconGitCompare />, shell: <IconTerminal /> };
   const close = (key: string) => {
@@ -78,8 +80,8 @@ function Header() {
   return (
     <div className="flex flex-col gap-8">
       <Frame className="p-6 max-md:p-3">
-        <div className="relative mx-auto flex w-full max-w-[420px] flex-col overflow-hidden rounded-xl bg-bg shadow-[0_0_0_1px_var(--line-strong)]">
-          <div className="flex h-12 shrink-0 items-stretch gap-1 edge-b px-1.5">
+        <div className="group/grip relative mx-auto flex w-full max-w-[420px] flex-col overflow-hidden rounded-xl bg-bg shadow-[0_0_0_1px_var(--line-strong)]">
+          <PanelHeader chrome={{ placement }}>
             <Mark n={1} className="left-1 top-0.5" />
             <UnderlineTabs scrollable value={tab} onChange={setTab} onClose={close} closeLabel={(option) => t`关闭${labels[option.value] ?? ''}`} ariaLabel={t`面板页签`} className="min-w-0 shrink" options={tabs.map((key) => ({ value: key, label: labels[key], icon: icons[key] }))} />
             <div className="relative flex shrink-0 items-center"><Mark n={2} className="-top-1 left-0" /><Button size="icon-xs" variant="quiet" aria-label={t`新标签页`} onClick={() => { if (!tabs.includes('start')) setTabs([...tabs, 'start']); setTab('start'); }}><IconPlus /></Button></div>
@@ -87,7 +89,7 @@ function Header() {
               <Mark n={3} className="-top-1 right-0" />
               <PanelWindowControls chrome={{ placement, canDockRight: true, onPlacement: setPlacement, fullscreen: false, onToggleFullscreen: () => undefined, onClose: () => undefined }} />
             </div>
-          </div>
+          </PanelHeader>
           {tab === 'start' ? (
             <div className="grid grid-cols-2 gap-2 p-4">
               <QuickAction layout="stacked" icon={<IconGitCompare />} title={t`变更`} meta={<><span className="text-success">+86</span> <span className="text-danger">−23</span></>} onClick={() => setTab('changes')} />
@@ -102,7 +104,7 @@ function Header() {
       <Legend items={[
         { n: 1, name: t`页签`, value: t`打开了什么就有什么页签；关闭按钮在当前页签和悬停时出现，中键或 Delete 也关闭`, source: 'ContextPanel.tsx' },
         { n: 2, name: t`新标签页`, value: t`没有页签时也显示它；只剩它时关闭它就收起面板`, source: 'PanelStart.tsx' },
-        { n: 3, name: t`操作`, value: t`位置 · 全屏 · 关闭，quiet icon-xs；标题栏高 48，可拖动`, source: 'PanelChrome.tsx' },
+        { n: 3, name: t`操作`, value: t`位置 · 全屏 · 关闭，quiet icon-xs；桌面悬浮高 44，停靠和全屏高 48`, source: 'PanelChrome.tsx' },
       ]} />
       <Matrix
         columns={[t`页签`, t`来源`, t`出现条件`]}
@@ -156,6 +158,31 @@ function Git() {
   );
 }
 
+/** Use a local clip so the specimen never needs a project or a network request. */
+function MediaSample() {
+  const { t } = useLingui();
+  const picker = useRef<HTMLInputElement>(null);
+  const [sample, setSample] = useState<{ url: string; title: string; kind: 'video' | 'audio' }>();
+  useEffect(() => () => { if (sample) URL.revokeObjectURL(sample.url); }, [sample]);
+  return (
+    <Frame className="flex flex-col items-center gap-3 p-4">
+      <input hidden ref={picker} type="file" accept="video/*,audio/*" onChange={event => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+        const kind = mediaPreviewKind(file.name, file.type);
+        if (kind) setSample({ url: URL.createObjectURL(file), title: file.name, kind });
+      }} />
+      <Button variant="secondary" onClick={() => picker.current?.click()}>{t`选择本地音视频`}</Button>
+      {sample && (
+        <div className="flex aspect-video w-full max-w-xl flex-col overflow-hidden rounded-card">
+          <MediaPreview key={sample.url} {...sample} onDownload={() => startDownload(sample.url)} />
+        </div>
+      )}
+    </Frame>
+  );
+}
+
 /** The preview header of the files view: read, edited with changes unsaved, and in conflict with the disk. */
 function Files() {
   const { t } = useLingui();
@@ -206,6 +233,7 @@ export function PanelsChapter() {
       <Plate number={2} title={t`标题栏与页签`}><Header /></Plate>
       <Plate number={3} title="Git" note={t`面板内的文案整块用英文，与界面语言无关。`}><Git /></Plate>
       <Plate number={4} title={t`文件`}><Files /></Plate>
+      <Plate number={5} title="MediaPreview"><MediaSample /></Plate>
     </Chapter>
   );
 }

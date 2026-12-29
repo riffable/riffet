@@ -66,13 +66,13 @@ struct ExternalImportDialog: View {
                     .accessibilityLabel("返回")
             } else {
                 Image(icon: "magnifyingglass")
-                    .font(.riffet(size: S(16)))
+                    .font(RiffetFont.text(RiffetTextSize.lg))
                     .foregroundStyle(palette.fg3)
                     .frame(width: 18)
             }
             TextField(model.directory.map { ($0 as NSString).lastPathComponent } ?? String(localized: "搜索终端会话"), text: $model.query)
                 .textFieldStyle(.plain)
-                .font(.riffet(size: S(16)))
+                .font(RiffetFont.text(RiffetTextSize.lg))
                 .focused($focused)
                 .onSubmit { if !composing { openSelected(items) } }
                 .onKeyPress(.downArrow) { guard !composing else { return .ignored }; move(1, in: items); return .handled }
@@ -84,7 +84,7 @@ struct ExternalImportDialog: View {
                 }
             ChoiceMenu(options: filterOptions) {
                 Image(icon: "line.3.horizontal.decrease")
-                    .font(.riffet(size: S(13)))
+                    .font(RiffetFont.label)
                     .foregroundStyle(model.agent != nil || model.nonInteractive ? palette.fg : palette.fg3)
                     .frame(width: 28, height: 28)
             }
@@ -149,7 +149,7 @@ struct ExternalImportDialog: View {
                             Image(icon: "magnifyingglass")
                                 .font(.riffet(size: S(22), weight: .light))
                                 .foregroundStyle(palette.fg4)
-                            Text("没有匹配的结果").font(.riffet(size: S(13))).foregroundStyle(palette.fg3)
+                            Text("没有匹配的结果").font(RiffetFont.label).foregroundStyle(palette.fg3)
                         }
                     }
                     .padding(Space.xl)
@@ -171,7 +171,7 @@ struct ExternalImportDialog: View {
                 switch entry {
                 case .directory:
                     Image(icon: "folder")
-                        .font(.riffet(size: S(14)))
+                        .font(RiffetFont.body)
                         .foregroundStyle(palette.fg3)
                         .frame(width: 18)
                 case .session(let item):
@@ -199,19 +199,19 @@ struct ExternalImportDialog: View {
         switch entry {
         case .directory(let directory):
             Text((directory.cwd as NSString).lastPathComponent.ifEmpty(directory.cwd))
-                .font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                .font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                 .layoutPriority(1)
             Text(abbreviated(directory.cwd))
-                .font(.riffet(size: S(12))).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
+                .font(RiffetFont.caption).foregroundStyle(palette.fg3).lineLimit(1).truncationMode(.head)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: String(directory.count)).font(.riffet(size: S(12))).foregroundStyle(palette.fg3)
+            Text(verbatim: String(directory.count)).font(RiffetFont.caption).foregroundStyle(palette.fg3)
             Text(relativeLabel(value: directory.updatedAt, now: now) ?? "")
-                .font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                .font(RiffetFont.caption).foregroundStyle(palette.fg4)
                 .frame(width: 56, alignment: .trailing)
         case .session(let item):
             let showsDirectory = model.scope != .project && model.directory == nil
             Text(item.title.ifEmpty(String(localized: "新会话")))
-                .font(.riffet(size: S(13), weight: .medium)).foregroundStyle(palette.fg).lineLimit(1)
+                .font(RiffetFont.barTitle).foregroundStyle(palette.fg).lineLimit(1)
                 .layoutPriority(1)
             HStack(spacing: Space.sm) {
                 if showsDirectory { Text(abbreviated(item.cwd)).lineLimit(1).truncationMode(.head) }
@@ -219,16 +219,16 @@ struct ExternalImportDialog: View {
                     Text(branch).font(.riffet(size: S(11), design: .monospaced)).lineLimit(1).foregroundStyle(palette.fg4)
                 }
             }
-            .font(.riffet(size: S(12)))
+            .font(RiffetFont.caption)
             .foregroundStyle(palette.fg3)
             .frame(maxWidth: .infinity, alignment: .leading)
             if model.importing == entry.id {
                 Spinner(size: .mini)
             } else if item.live == "terminal" {
-                Text("终端中").font(.riffet(size: S(11))).foregroundStyle(palette.warning)
+                Text("终端中").font(RiffetFont.footnote).foregroundStyle(palette.warning)
             }
             Text(relativeLabel(value: item.updatedAt, now: now) ?? "")
-                .font(.riffet(size: S(12))).foregroundStyle(palette.fg4)
+                .font(RiffetFont.caption).foregroundStyle(palette.fg4)
                 .frame(width: 56, alignment: .trailing)
         }
     }

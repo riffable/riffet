@@ -493,7 +493,7 @@ enum RiffetFont {
     static var footnote: Font { text(RiffetTextSize.x2xs) }
     static var dialogTitle: Font { text(RiffetTextSize.lg, weight: .medium) }
     static var barTitle: Font { text(RiffetTextSize.sm, weight: .medium) }
-    static var code: Font { mono(12.5) }
+    static var code: Font { mono(RiffetTextSize.sm.size) }
     /// A first-launch page's title: the largest step of the text scale, as the new-session greeting.
     static var pageTitle: Font { text(RiffetTextSize.x2xl, weight: .medium) }
     /// The brand name on the welcome page, the one place `.semibold` is for.

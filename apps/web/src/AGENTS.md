@@ -32,6 +32,9 @@ Web 工作台根模块：承载壳层装配、多服务器请求层、全局状�
 
 ## 外部行为
 
+- 桌面侧栏的栏目和时间分组分别使用 `SidebarSectionHeading` 与 `SidebarGroupHeading`。悬浮面板把手和页签共用 `PanelHeader`，桌面合计 44 px，触屏保留单独拖动区。
+- 文件面板、独立文件页签和会话附件的音视频由 `MediaPreview` 直接读取原文件，静态分享用包内预览。切走后暂停，返回时不自动播放。
+
 - 按时间排列时，会话选择变化后若筛选结果的对象及次序相同，复用原分组。侧栏方向键把焦点交给项目行或会话行的主按钮。带菜单的 `ListRow` 用 `[data-row-trigger]`，菜单按钮单独响应。
 
 - `app/automations/workflows/deliveryHistory.ts` 只认步骤实际读过的输入版本。返工比较限同一步骤和起点，刷新时按版本 ID 保留两端。
