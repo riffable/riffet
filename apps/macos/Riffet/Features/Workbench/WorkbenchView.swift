@@ -304,7 +304,7 @@ struct WorkbenchView: View {
             showInspector: { tab in workbench.showInspector(tab) },
             toggleInspectorMaximized: { workbench.toggleInspectorMaximized() },
             openPalette: { workbench.sidebar.searchRequested = .commands },
-            interrupt: workbench.canStop ? workbench.selected.map { session in
+            interrupt: workbench.canStop ? workbench.selected.map { session -> () -> Void in
                 { Task { await workbench.interrupt(sessionID: session.id) } }
             } : nil,
             refresh: { workbench.refresh() },

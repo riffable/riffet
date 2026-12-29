@@ -63,7 +63,7 @@ struct SessionReadingMenu {
         guard workbench.sessionMenuWrites.insert(session.id).inserted else { return }
         Task {
             defer { workbench.sessionMenuWrites.remove(session.id) }
-            func current() -> Bool {
+            @MainActor func current() -> Bool {
                 visit.isCurrent && workbench.selected?.id == session.id && workbench.serverOf(session.id) == owner
             }
             guard current() else { return }
