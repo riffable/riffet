@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { linkOfRequest } from '../links/socket.js';
 import { createReadStream } from 'node:fs';
 import { basename, join } from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
@@ -183,12 +185,27 @@ export function registerPluginRoutes(app: FastifyInstance, deps: Pick<RouteDeps,
 function registerChannelRoute(app: FastifyInstance, plugins: RouteDeps['plugins'], store: RouteDeps['store'], auth: RouteDeps['auth'], clientAccess?: RouteDeps['clientAccess']): void {
   // A plugin's per-session socket (`contributes.channels`, docs/BROWSER.md §5). The user is checked by the API hook; the
   // session, the plugin being on and the declaration here. Turning the plugin off or revoking the login closes it.
-  app.get<{ Params: { id: string; name: string }; Querystring: { sessionId?: string } }>('/api/integrations/:id/channels/:name', { websocket: true }, (socket, request) => {
-    let session: ReturnType<typeof store.getSession> | undefined;
-    try { session = store.getSession(String(request.query.sessionId ?? '')); } catch { /* answered below */ }
-    if (!session || session.archivedAt) { socket.close(4404, 'No such conversation'); return; }
+  app.get<{ Params: { id: string; name: string }; Querystring: { sessionId?: string; peerSession?: string } }>('/api/integrations/:id/channels/:name', { websocket: true }, (socket, request) => {
     const found = plugins.channel(request.params.id, request.params.name);
     if (!found) { socket.close(4503, 'Channel unavailable'); return; }
+    const peer = request.query.peerSession;
+    const linkedServerId = linkOfRequest(request.raw);
+    const canChat = clientAccess?.(request).capabilities.includes('chat') ?? false;
+    let sessionId: string;
+    let projectId: string | undefined;
+    if (peer !== undefined) {
+      // Only direct service calls may name a session from another server.
+      if (!linkedServerId || request.headers['x-riffet-link-origin'] !== undefined || !canChat || !found.handler.openPeer || typeof peer !== 'string' || !peer || peer.length > 200 || request.query.sessionId !== undefined) {
+        socket.close(4403, 'Peer channel denied'); return;
+      }
+      sessionId = 'linked-' + createHash('sha256').update(JSON.stringify([linkedServerId, peer])).digest('hex');
+    } else {
+      let session: ReturnType<typeof store.getSession> | undefined;
+      try { session = store.getSession(String(request.query.sessionId ?? '')); } catch { /* answered below */ }
+      if (!session || session.archivedAt) { socket.close(4404, 'No such conversation'); return; }
+      sessionId = session.id;
+      projectId = session.projectId;
+    }
     const controller = new AbortController();
     const close = () => { if (socket.readyState <= 1) socket.close(4503, 'Plugin turned off'); };
     found.signal.addEventListener('abort', close, { once: true });
@@ -196,9 +213,14 @@ function registerChannelRoute(app: FastifyInstance, plugins: RouteDeps['plugins'
     socket.once('close', () => { controller.abort(); unwatch(); found.signal.removeEventListener('abort', close); });
     let handlers: ReturnType<typeof found.handler.open>;
     try {
-      handlers = found.handler.open({
-        sessionId: session.id, projectId: session.projectId, signal: controller.signal,
-        canChat: clientAccess?.(request).capabilities.includes('chat') ?? false,
+      const transport: import('@riffet/plugin-api').PluginChannelSocket = {
+        send: data => { if (socket.readyState === 1) socket.send(data); },
+        close: (code, reason) => socket.close(code ?? 1000, reason),
+        get bufferedAmount() { return socket.bufferedAmount; },
+      };
+      const context = { sessionId, signal: controller.signal, canChat };
+      handlers = peer !== undefined ? found.handler.openPeer!({ ...context, linkedServerId: linkedServerId! }, transport) : found.handler.open({
+        ...context, projectId,
         visibleSessionTitle(id) {
           try {
             const source = store.getSession(id);
@@ -206,11 +228,7 @@ function registerChannelRoute(app: FastifyInstance, plugins: RouteDeps['plugins'
           } catch { /* removed conversation or project */ }
           return undefined;
         },
-      }, {
-        send: data => { if (socket.readyState === 1) socket.send(data); },
-        close: (code, reason) => socket.close(code ?? 1000, reason),
-        get bufferedAmount() { return socket.bufferedAmount; },
-      });
+      }, transport);
     } catch { socket.close(1011, 'Channel failed to open'); return; }
     socket.on('message', (raw: Buffer | ArrayBuffer | Buffer[], binary: boolean) => {
       try { auth.authenticate(request); } catch { socket.terminate(); return; }

@@ -304,6 +304,11 @@ msgstr "Your bookmarks are full. Remove a site first."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BUSY"
+msgstr "A browser task is in progress. Try again shortly."
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_CONFIRM_TIMEOUT"
 msgstr "No confirmation arrived within 2 minutes; allow the action in the browser panel and retry"
 
@@ -316,6 +321,11 @@ msgstr "You declined this browser action"
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_FAILED"
 msgstr "Browser action failed; try again"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_HANDOFF_PENDING"
+msgstr "The user has control of the browser. Wait for them to finish."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
@@ -341,6 +351,11 @@ msgstr "No browser tab is open; open a page first"
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_NOT_INSTALLED"
 msgstr "No browser is available; download one in the Browser plugin settings or choose Chrome on this machine"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_ORIGIN_CHANGED"
+msgstr "The page changed origin. The saved flow stopped."
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json

@@ -304,6 +304,11 @@ msgstr ""
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BUSY"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_CONFIRM_TIMEOUT"
 msgstr ""
 
@@ -315,6 +320,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_FAILED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_HANDOFF_PENDING"
 msgstr ""
 
 #. js-lingui-explicit-id
@@ -340,6 +350,11 @@ msgstr ""
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_NOT_INSTALLED"
+msgstr ""
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_ORIGIN_CHANGED"
 msgstr ""
 
 #. js-lingui-explicit-id

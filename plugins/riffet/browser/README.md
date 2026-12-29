@@ -29,3 +29,9 @@ History starts with this version and includes regular pages opened by you and th
 ## Agent tools
 
 `browser_open`, `browser_snapshot`, `browser_act`, `browser_screenshot`, `browser_tabs`, `browser_inspect`, `browser_handoff`
+
+## Browser location and privacy
+
+On Web and Mac, use Take over browser in the tabs menu to pause Agent tools and diagnostics until Done. For multiple temporary accounts in a conversation, use distinct `profile` names. Each expires when its last tab closes.
+
+To run on a linked Mac, enable the Browser plugin and linked access there. Grant that server to the conversation and choose it in the browser toolbar. This uses the Mac’s Riffet sign-ins. History and bookmarks stay local. The project directory stays on the conversation server.

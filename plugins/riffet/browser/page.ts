@@ -17,6 +17,7 @@ const DEFAULT_PATH_PLACEHOLDER = process.platform === 'darwin'
     : '/usr/bin/chromium';
 
 const EN = {
+  links: 'Linked servers', linked: 'Allow linked servers to use this browser', linkedDetail: 'Servers allowed to operate this machine can use its Riffet logins.',
   browser: 'Browser', bundled: 'Chromium, downloaded by Riffet', chrome: 'Google Chrome', msedge: 'Microsoft Edge', chromium: 'Chromium', custom: 'Another browser',
   downloaded: 'Downloaded', notDownloaded: 'Not downloaded', downloading: 'Downloading…', extracting: 'Extracting…', found: 'Installed', notFound: 'Not found', download: 'Download', cancel: 'Cancel',
   path: 'Path', pathPlaceholder: DEFAULT_PATH_PLACEHOLDER, pathMissing: 'Nothing at this path',
@@ -28,6 +29,7 @@ const EN = {
   dataFooter: 'Shared across conversations on this server. Agents can still use isolated tabs when needed.', failed: 'Download failed',
 };
 const ZH: Words = {
+  links: '多机互联', linked: '允许互联服务器使用此浏览器', linkedDetail: '获准操作本机的服务器能使用这里的 Riffet 登录状态。',
   browser: '浏览器', bundled: 'Chromium（由 Riffet 下载）', chrome: 'Google Chrome', msedge: 'Microsoft Edge', chromium: 'Chromium', custom: '其他浏览器',
   downloaded: '已下载', notDownloaded: '未下载', downloading: '正在下载…', extracting: '正在解压…', found: '已安装', notFound: '未找到', download: '下载', cancel: '取消',
   path: '路径', pathPlaceholder: DEFAULT_PATH_PLACEHOLDER, pathMissing: '这个路径下没有文件',
@@ -152,6 +154,9 @@ export function browserPage(browsers: Browsers, host: PluginHost, installer: Ins
       return {
         sections: [
           { id: 'browser', title: t.browser, items: browserItems },
+          { id: 'links', title: t.links, footer: t.linkedDetail, items: [
+            { kind: 'toggle', key: 'linkedControl', label: t.linked, on: settings.linkedControl === 'true' },
+          ] },
           {
             id: 'sites', title: t.sites, footer: t.sitesFooter, items: [
               { kind: 'list', key: 'allowSites', label: t.allow, values: listSetting(settings.allowSites), placeholder: t.sitePlaceholder },

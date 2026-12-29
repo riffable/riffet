@@ -79,7 +79,7 @@ export interface AssistantTools { tools: ReadonlyMap<string, BoundAssistantTool>
 export type { LinkedServersSource } from './remote.js';
 const SERVER_GROUP_PREFIX = 'server:';
 
-function serverGroupIds(session: Session): string[] {
+export function serverGroupIds(session: Session): string[] {
   return (session.toolGroups ?? []).filter(group => group.startsWith(SERVER_GROUP_PREFIX)).map(group => group.slice(SERVER_GROUP_PREFIX.length));
 }
 

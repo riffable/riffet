@@ -29,3 +29,9 @@
 ## Agent 工具
 
 `browser_open`、`browser_snapshot`、`browser_act`、`browser_screenshot`、`browser_tabs`、`browser_inspect`、`browser_handoff`
+
+## 运行位置与隐私
+
+Web 和 Mac 可从标签页菜单接管浏览器。接管期间暂停 Agent 工具与诊断，点「完成」恢复。多账号并测可指定不同的 `profile`，关闭同名的最后一个标签页后清除这份临时资料。
+
+在互联 Mac 上启用浏览器插件并允许互联访问，给会话授予该服务器权限后，在浏览器工具栏选择它。网页使用 Mac 上的 Riffet 登录状态，历史和收藏留在本机。项目目录仍在会话所属服务器。

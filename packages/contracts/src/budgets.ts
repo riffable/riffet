@@ -793,6 +793,23 @@ export const ANTIGRAVITY_BUDGET = {
 
 /** Browser plugin (`plugins/riffet/browser`): live views and the shared start page. */
 export const BROWSER_PLUGIN_BUDGET = {
+  snapshotChars: 60_000,
+  snapshotEntries: 6,
+  snapshotRows: 500,
+  screenshotMarks: 100,
+  screenshotEdge: 1024,
+  screenshotRegionEdge: 2048,
+  screenshotBaselineBytes: 4 * MIB,
+  diagnosticEntries: 200,
+  diagnosticChars: 4000,
+  bodyCaptureBytes: 64 * KIB,
+  sourceMapBytes: 4 * MIB,
+  traceDurationMs: 60_000,
+  profilesPerSession: 8,
+  flowsPerSession: 16,
+  flowBytes: 32 * KIB,
+  readChars: 4000,
+  actionSteps: 30,
   bookmarks: 100,
   history: 500,
   closed: 20,

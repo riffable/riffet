@@ -79,6 +79,15 @@ struct BrowserPending: Decodable, Equatable {
     let url: String
 }
 
+struct BrowserTargets: Decodable {
+    struct Machine: Identifiable, Decodable {
+        let id: String
+        let name: String
+    }
+    let selected: String
+    let options: [Machine]
+}
+
 struct BrowserLiveState: Decodable, Equatable {
     let installed: Bool
     let running: Bool
@@ -102,6 +111,7 @@ struct BrowserModifiers: Encodable, Equatable {
 @Observable
 final class BrowserLive {
     let sessionId: String
+    private(set) var targets: BrowserTargets?
     private(set) var state: BrowserLiveState?
     private(set) var library: BrowserLibrary?
     private(set) var frame: CGImage?
@@ -147,6 +157,15 @@ final class BrowserLive {
             case .string(let text):
                 guard let data = text.data(using: .utf8), let envelope = try? JSONDecoder().decode(Envelope.self, from: data) else { continue }
                 switch envelope.type {
+                case "targets":
+                    let next = try? JSONDecoder().decode(BrowserTargets.self, from: data)
+                    if next?.selected != targets?.selected {
+                        state = nil
+                        frame = nil
+                        pendingFrameData = nil
+                        library = nil
+                    }
+                    targets = next
                 case "state":
                     guard let state = try? JSONDecoder().decode(BrowserLiveState.self, from: data) else { continue }
                     if state != self.state { self.state = state }
@@ -196,6 +215,8 @@ final class BrowserLive {
         let message: String
         var localizedMessage: String {
             switch code {
+            case "LINK_FAILED": String(localized: "无法连接所选浏览器，请检查会话授权和对端的浏览器设置。")
+            case "BROWSER_BUSY": String(localized: "浏览器任务进行中")
             case "BROWSER_INVALID_BOOKMARK": String(localized: "请填写不含登录凭据的 HTTP 或 HTTPS 网址")
             case "BROWSER_BOOKMARK_LIMIT": String(localized: "收藏已满，请先移除一个网站")
             default: message
@@ -275,6 +296,8 @@ final class BrowserLive {
     func forget(_ url: String) { send(["type": "forget", "url": url]) }
     func restore(_ url: String) { send(["type": "restore", "url": url]) }
     func newTab() { errorMessage = nil; send(["type": "newTab"]) }
+    func selectTarget(_ id: String) { send(["type": "target", "id": id]) }
+    func done(_ id: String) { send(["type": "done", "id": id]) }
     func command(_ type: String) { errorMessage = nil; send(["type": type]) }
     func select(_ tab: String) { errorMessage = nil; send(["type": "select", "tab": tab]) }
     func close(_ tab: String) { errorMessage = nil; send(["type": "close", "tab": tab]) }

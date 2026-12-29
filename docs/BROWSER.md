@@ -1,6 +1,6 @@
 # 浏览器
 
-日期：2026-11-12，2026-12-17 修订。状态：B1、B2 及核心能力升级已实现（单全局默认资料 + 无痕隔离、混合感知与复杂交互、深度开发诊断、Web 与 Mac 面板）；B3 未做。
+2026-12-30 更新。已实现浏览器工具、人工交接、诊断和互联执行。审计缩略图和移动端只读画面待做。
 
 Agent 在对话里操作一个由 Riffet 托管的浏览器：打开网页、读页面、点击输入、截图、看控制台。用户在 Riffet 里实时看到这个浏览器，也可以随时直接操作；需要用户处理的事（登录、验证码）由 Agent 提出，用户做完点「完成」。典型场景有两类：验证自己正在开发的 Web 应用（localhost），以及替用户在网站上查资料或办事。
 
@@ -18,9 +18,9 @@ Agent CLI ─stdio─▶ riffet MCP shim ─HTTP─▶ 服务端 riffet-mcp：�
                                └─ 画面帧 / 输入回灌 ─WebSocket─▶ Web 右侧区 · Mac 原生面板
 ```
 
-- **引擎**：Chromium，由服务端的插件经 `playwright-core`（≥ 1.64）驱动。WKWebView 不作引擎，App 内嵌的是「画面加输入」的视图，不是浏览器内核。
-- **位置**：浏览器跑在服务所在的机器上，也就是 Agent 所在的机器。本机 Mac 托管服务时，它就在用户的 Mac 上；连远程服务器时，它在那台服务器上，各端看到的是同一个浏览器。
-- **页面表示**：AI 模式的无障碍快照加 ref（`ariaSnapshot({ mode: 'ai' })` 和 `getByRef`）为主，支持增量 `diff`、正文 `readable` 提取、视口滚动元数据与原生 `dialog` 状态；`browser_screenshot` 可选 `annotate: true`（Set-of-Mark）叠加编号框，并配受控坐标回退 `clickAt` 覆盖 Canvas/无语义元素。
+- **引擎**：Chromium，由服务端的插件经 `playwright-core`（1.65.1）驱动。WKWebView 不作引擎，App 内嵌的是「画面加输入」的视图，不是浏览器内核。
+- 默认在会话所属服务器运行。Web 和 Mac 可以在浏览器工具栏切换到会话获准操作的互联电脑，详见 §12。
+- **页面表示**：AI 模式的无障碍快照加 ref（`ariaSnapshotJSON({ mode: 'ai' })` 和 `getByRef`）为主，支持增量 `diff`、正文 `readable` 提取、视口滚动元数据与原生 `dialog` 状态；`browser_screenshot` 可选 `annotate: true`（Set-of-Mark）叠加编号框，并配受控坐标回退 `clickAt` 覆盖 Canvas/无语义元素。
 - **入口**：输入框「技能与工具」里的「Riffet 浏览器」（与 Agent 自带的其他浏览器工具区分开），按对话选择（DECISIONS 2026-11-10）。不勾选就没有浏览器工具，也不占上下文。
 
 ## 2. 插件形态
@@ -67,7 +67,7 @@ apps/macos/Riffet/Features/Browser/   Mac 原生面板（按插件启用与否�
 - **进程与资料模型（类似独立 Chrome）**：
   - **单一全局默认持久资料**（`profiles/default`）：首次调用时启动一个 Chromium 进程，空闲 15 分钟且无观看者/等待者时关闭。CDP 走管道（Playwright 默认），不开 TCP 端口。所有项目和快速对话（无需 `projectId`）共享同一份登录态，用户登录一次即可跨所有会话复用，无需手动管理同步或按项目反复登录。
   - **会话级运行隔离**：每个会话只看得到、只操作得到本会话的标签页（`owners` 映射）；视口尺寸、深浅色/移动端/时区/离线仿真、Console/Network/Dialog/Download、画面流与输入全部是 Page / CDP Target 级隔离，多会话并行操作互不冲突。
-  - **按需无痕隔离（`isolated: true`）**：当 Agent 需要干净环境测试登录/注册或同站点多账号并测（如 `localhost`）时，`browser_open` / `browser_tabs` 支持 `isolated: true`，从同一 Chromium 进程零额外进程开销派生临时无痕上下文，最后一个隔离标签页关闭或会话空闲时销毁。
+  - `isolated: true` 使用本会话的无痕环境。传 `profile` 指定临时账号名，自动启用无痕，同名标签共享登录，不同名相互隔离。每个会话最多 8 份临时资料，关闭同名最后一个标签或空闲回收时销毁。
 - **视口**：每个标签页固定视口，默认 1280×800，`browser_open` 可指定 `viewport` 与 `emulate`（深浅色、移动端、DPR、语言/时区、离线）。面板按比例缩放显示，不跟面板尺寸重排页面。
 - **下载与上传**：下载落在 `plugin-data/riffet.browser/downloads/<sessionId>/`，同名自动追加序号防覆盖，步骤结束前短暂等待落盘并在结果返回路径；上传只接受项目目录内的文件，自动兼容原生 `<input type="file">` 与按钮触发的 `filechooser`。
 - **数据**：插件页展示默认浏览资料及旧版遗留的项目资料与下载大小，均可单独确认后清除。
@@ -110,22 +110,49 @@ Mac：起始页属 W 类，原生实现。网络设置属 M 类，沿用插件�
 
 | 工具 | 参数 | 结果 |
 | --- | --- | --- |
-| `browser_open` | `url`、`tab?`（`new` / 标签 ID）、`isolated?`、`viewport?`、`emulate?`、`waitUntil?` | 标签 ID、标题、URL、视口/滚动指标、可交互元素快照（默认 `domcontentloaded` + 短暂 SPA 首屏等待） |
-| `browser_snapshot` | `tab?`、`ref?`、`depth?`、`mode?`（`interactive` / `full` / `readable`）、`full?`、`diff?` | 无障碍快照、增量差异或正文 Markdown，附视口/滚动指标与待处理原生 `dialog` 提示 |
-| `browser_act` | `tab?`、`steps[]`（最多 30 步）、`snapshot?`、`diff?`：`click` / `clickAt {x,y}` / `fill` / `type` / `insertText` / `press` / `select` / `check` / `hover` / `scroll {ref?, deltaX?, deltaY?, scrollTo?}` / `drag` / `upload` / `dialog {accept, promptText?}` / `wait {text?, hidden?, selector?, url?, loadState?, ms?}` / `back` / `forward` / `reload` | 逐步结果。失败处停下（`stoppedAt`）；若步骤弹出新标签页，自动回报 `openedTabs` 并附新活跃页快照 |
-| `browser_screenshot` | `tab?`、`ref?`、`fullPage?`、`annotate?` | JPEG（长边 1024）。`annotate=true` 临时叠加 `[eN]` Set-of-Mark 框并返回坐标映射 |
-| `browser_tabs` | `action`：`list` / `new` / `select` / `close`、`tab?`、`isolated?` | 本会话的标签页（含 `isolated` 标记） |
-| `browser_inspect` | `tab?`、`kind`：`console` / `errors` / `network` / `storage` / `metrics`、`since?`、`filter?`、`failedOnly?`、`requestId?` | 控制台、异常、全量网络请求摘要或单条脱敏详情（头+截断响应体）、Storage、性能与导航指标 |
+| `browser_open` | `url`、`tab?`（`new` / 标签 ID）、`isolated?`、`profile?`、`viewport?`、`emulate?`、`waitUntil?` | 标签 ID、标题、URL、视口/滚动指标、可交互元素快照（默认 `domcontentloaded` + 短暂 SPA 首屏等待） |
+| `browser_snapshot` | `mode` 可选 interactive、full、readable、extract。可传 `tab`、`ref`、`query`、`offset`、`limit` | 默认返回视口内控件及表格上下文，`scope: "page"` 扫描整页。文本支持 `diff`，无障碍树支持 `depth` |
+| `browser_act` | `steps` 或 `flow`，可选 `saveAs`、`inputs`、`tab`、`snapshot`、`diff` | 逐步返回结果。失败处用 `stoppedAt` 标明。弹出标签后返回 `openedTabs` 和活跃页快照 |
+| `browser_screenshot` | `tab`、`ref`、`fullPage`、`clip`、`annotate`、`diff` | JPEG 长边最多 1024 像素，视口内的区域截图按 CSS 原尺寸输出，长边最多 2048。标注框来自快照的可见节点，差异比较上一次同范围、同尺寸、未加标注的截图 |
+| `browser_tabs` | list、new、select、close | 列出或切换本会话的标签，new 可以指定 `isolated` 或 `profile` |
+| `browser_inspect` | console、errors、network、waterfall、storage、metrics、trace、memory、throttle | 请求详情按 `requestId` 获取，包含脱敏的请求头和可用的小型文本响应预览。Storage 只返回键名 |
 | `browser_handoff` | `reason`、`tab?` | 请用户亲自处理（登录、验证码、付款），见 §5 |
 
 不提供执行任意 JS 的工具。Agent 有 shell，真需要脚本可以自己写 Playwright 脚本；浏览器工具只负责常见的、可审计的动作。
+
+### 4.1 快照和操作
+
+`query` 默认搜索已加载的整页。文本模式按字符分页，提取模式按记录分页，都用 `nextOffset` 续读。虚拟列表需要滚动加载。提取格式包括 table、list、links、form、article。表格可按表头选列，单元格中有链接时保留文字和网址。
+
+```json
+{"mode":"extract","format":"table","columns":["Build","Status"],"query":"Failed","limit":50}
+```
+
+动作接受最新快照的 `ref` 或精确定位的 `target`。按角色和名称、表单标签、文本或测试 ID 定位。`normalize` 把 ref 转换成稳定定位方式。`ifVisible` 和 `unlessVisible` 控制单步执行。`each` 给批量读取、点击、悬停和勾选指定次数上限，展开后共计最多 30 步。
+
+```json
+{"saveAs":"search","inputs":{"q":"Alpha"},"steps":[
+  {"action":"fill","target":{"label":"Search"},"input":"q"},
+  {"action":"press","target":{"label":"Search"},"key":"Enter"},
+  {"action":"wait","target":{"role":"table"}},
+  {"action":"read","target":{"role":"row"},"each":10}
+]}
+```
+
+同一会话、站点来源和资料下，可用 `{"flow":"search","inputs":{"q":"Beta"}}` 重放。只保存成功的步骤模板，输入值每次重新传。会话内存最多保留 16 项，回收后失效。风险动作在每次执行时重新判断。
+
+### 4.2 开发诊断
+
+先调用 `{"kind":"trace","action":"start"}`，完成操作再传 `action: "stop"`。最长采集 60 秒。结果含当前标签的 CPU 时间线、热点、长任务、内存变化和请求瀑布。页面指标含 LCP、CLS 和由缓冲事件估算的 INP。错误和采样结果可传项目目录内的 `sourceMap` 文件映射回源码。
+
+`{"kind":"throttle","cpuRate":2,"latencyMs":100,"downloadKbps":1500}` 限制当前标签。只传 `kind: "throttle"` 清除限速，保留离线设定。连续调用 `kind: "memory"` 查看增量。
 
 ## 5. 画面与共同操作
 
 - **画面**：`page.screencast.start({ onFrame })` 推 JPEG 帧，经 `riffet.browser/live` 频道发给正在看的客户端。没有人看就不推帧；有多个人看时共用一路帧。开着 `screencast.showActions({ cursor: 'pointer' })`，Agent 点了哪里、输入了什么，画面上能直接看到；用户自己输入时这些标注暂时隐藏（停手 1.5 秒后恢复），因为它们描述的是 Agent 的动作。
 - **面板**：视图位置 `sidebar`（Web 右侧上下文面板的页签，Mac 详情栏，`InspectorViewRegistry.pluginRenderers` 里的原生渲染器）。面板标题栏保留工作台的页签和加号。地址栏右侧在空起始页直接新建网页，已有网页时显示标签数量菜单。打开更多网页时保持正文位置。面板打开时连接频道。
 - **历史与交接**：历史记录在面板内覆盖当前网页，返回时保留网页状态。Agent 请求确认或交接时，面板显示网页和请求条。确认可选「拒绝」或「允许」，交接用「完成」。
-- **共同操作**：没有控制权之分，用户的输入随时送达页面，不中止 Agent 正在执行的步骤，Agent 也不必等用户。用户点击、滚动、按键或导航之后（单纯移动指针不算），Agent 的下一次调用结果会附一句「用户操作过页面，ref 可能失效，请重新取快照」。两边同时操作可能互相干扰，这里取宽松：由 Agent 根据提示重新读页面。风险操作的确认（§6）不受影响。
+- 默认可以共同操作。用户从标签菜单接管后，服务端取消当前工具调用，暂停所有浏览器工具和日志采集，清空诊断、截图和快照缓存。交接期间仍可从面板操作。用户点「完成」后恢复。已发出的操作无法撤销。
 - **输入回灌**：Web 用 canvas 加一个隐藏的 textarea，Mac 用 `NSView` 实现 `NSTextInputClient`。指针、滚轮、按键经 Playwright 的 `mouse`、`keyboard` 发给页面，按会话依次执行；排队中还没执行的指针移动只留最后一个、滚轮增量累加，触控板的连续事件不会积压成滚动滞后；输入法上屏和粘贴用 `insertText`。坐标按视口缩放换算。
 - **`browser_handoff`**：面板里显示原因，同时发通知（复用 `notify_user`），然后最多等 300 秒（MCP 调用上限 330 秒）。用户在这段时间内点「完成」，就直接返回；超时返回 `BROWSER_HANDOFF_PENDING`，等用户点「完成」时，Riffet 往这个会话发一条消息让它继续（复用一次性唤醒的投递）。付款永远走这一步，不会由 Agent 代点。
 - **Mac 原生**：画面用 CALayer 显示解码后的帧，不用 WKWebView 套一层 Web 面板（遵循 Mac 先原生）。按插件是否启用决定显示，同 `Workbench.canvasAvailable`。
@@ -140,8 +167,8 @@ Mac：起始页属 W 类，原生实现。网络设置属 M 类，沿用插件�
   - `pay`：拒绝执行（`BROWSER_HANDOFF_REQUIRED`），要求 Agent 调 `browser_handoff`。
   - `order`：每次都要本人确认。
   - 其余类别：`localhost`、`127.0.0.1`、`*.localhost` 和插件页「无需确认」里的站点（设置 `allowSites`）直接放行，否则请本人确认。
-  - 确认：面板顶部显示类别和目标文字，带「允许 / 拒绝」，同时发一条通知；120 秒无人回答为 `BROWSER_CONFIRM_TIMEOUT`，拒绝为 `BROWSER_DENIED`。允许后按 ref 重新定位再执行。
-- **站点策略**：插件页「禁止访问」（设置 `blockSites`，JSON 数组，也接受逗号分隔的旧值；`*.example.com` 含子域）。在网络层（`context.route`）拦截，重定向也拦得住；`browser_open` 到被禁止的站点返回 `BROWSER_BLOCKED_SITE`。路由会关闭 HTTP 缓存，所以只在列表非空时安装。
+  - 确认：面板顶部显示类别和目标文字，带「允许 / 拒绝」，同时发一条通知；120 秒无人回答为 `BROWSER_CONFIRM_TIMEOUT`，拒绝为 `BROWSER_DENIED`。嵌入页和顶层页都符合免确认条件时，才沿用站点放行。允许后复核原节点、地址、操作名称和提交目标，坐标和键盘动作同时核对命中元素或焦点。
+- `blockSites` 使用精确域名或 `*.example.com`（含主域）。Playwright 的上下文路由检查初始请求，已接管的标签通过 CDP Fetch 检查重定向，启用时绕过 Service Worker。新弹窗附加前的跳转、独立 Worker 和其他 CDP 目标不保证逐跳覆盖。网络隔离须在系统层实施。
 - **审计**：每个改变页面的动作写一条记录（目标、类别、放行依据），格式同 `device-actions`；B3 补前后缩略图，进会话时间线。
 - **不开放的能力**：不连接用户日常的浏览器、不导入它的 cookie、不开 CDP 端口、不执行任意 JS、不读其他会话的标签页。
 
@@ -159,7 +186,7 @@ Mac：起始页属 W 类，原生实现。网络设置属 M 类，沿用插件�
 
 - **B1 工具**：`agentTools` 扩展点、`riffet.browser` 插件、引擎与资料、7 个工具、风险判定与确认、「技能与工具」各端条目、设置页（下载、资料、站点策略）、doctor（浏览器是否可用；Linux 上缺系统库时给出提示）。这一期还没有画面，Agent 靠截图工作。
 - **B2 画面与共同操作**：`channels` 扩展点、Web 面板、Mac 原生面板、用户输入、`browser_handoff` 与「完成」后续投。
-- **B3**：审计缩略图和时间线回放、移动端只读画面、开发诊断补强（性能、请求详情）。还有远程服务器场景下用本机 Mac 的浏览器：Mac App 用自带的 node 运行同一个引擎模块，作为 `platform: 'mac'` 的设备上报 `browser.*` 能力，工具经设备通道转发，界面上选「浏览器 · 这台 Mac」。
+- B3 已实现互联电脑执行和开发诊断。待做审计缩略图、时间线回放和移动端只读画面。
 
 ## 9. 否决的做法
 
@@ -183,9 +210,33 @@ Mac：起始页属 W 类，原生实现。网络设置属 M 类，沿用插件�
 
 | 项目 | 许可 | 借鉴点 |
 | --- | --- | --- |
-| [microsoft/playwright](https://playwright.dev/docs/api/class-locator) | Apache-2.0 | `ariaSnapshot({ mode: 'ai' })`、`getByRef`（1.64）、`page.screencast` 的 `onFrame` 与 `showActions` |
+| [microsoft/playwright](https://playwright.dev/docs/api/class-locator) | Apache-2.0 | `ariaSnapshotJSON({ mode: 'ai' })`、`getByRef`（1.64）、`page.screencast` 的 `onFrame` 与 `showActions` |
 | [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | Apache-2.0 | 工具划分、快照模式、`--allowed-origins` 不是安全边界 |
 | [vercel-labs/agent-browser](https://github.com/vercel-labs/agent-browser) | Apache-2.0 | 只保留可交互元素的快照、按会话隔离、实时预览 |
 | [ChromeDevTools/chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) | Apache-2.0 | 控制台、网络、性能诊断 |
 | [dsh-browser](https://github.com/Noext/dsh-browser)、[glassbox](https://github.com/nikolasss4/glassbox) | — | 交接工具、接手期间禁止 Agent 读写、画面回放 |
 | [Sunalamye/MCPWebKit](https://github.com/Sunalamye/MCPWebKit) | — | WKWebView 加 JS 注入的上限（作为否决依据） |
+
+## 12. 浏览器任务与执行位置
+
+长列表中的同名按钮需要保留所在行。用户输入验证码时，Agent 继续读写会干扰登录。远程开发时，只有 Mac 才能访问的站点需要在 Mac 上打开。
+
+- 复用 Playwright 的 `ariaSnapshotJSON`、`getByRef` 和页面级 CDP，继续由 `StepRunner` 判断每次操作的风险。复用服务器链接和插件通道，让用户选择已经授权给会话的机器。
+- 标签持有快照、截图和诊断。会话持有当前调用、交接、流程和执行位置。断线取消在途调用，关闭标签、回收会话或停用插件时释放对应状态。晚到结果不能覆盖下一次调用。
+- 用列表删除、换序、同名控件、接管中的并发操作、跨机授权撤销和断线场景验收。
+- 去掉逐个元素读坐标、重复的文本裁剪和由 Agent 自行遵守的接管提示。状态以 Playwright、用户的交接动作和服务器当前授权为准。跨机复用同一套浏览器工具和画面，不另起浏览器守护进程。
+
+### 多服务器
+
+浏览器资料和站点设置属于 B 类，留在执行机。标签页属于会话（A 类），随会话打开，不另建全局列表和搜索。Mac 属于 W 类，原生面板与 Web 共用协议。
+
+会话所属服务器按当前授权选择目标。使用现有插件通道（链接策略 serve），只允许直接相连的目标处理请求。对端按来源服务器与会话区分标签页，不能再次转发。默认关闭来自互联服务器的浏览器调用，需要在执行机开启。跨机调用不传本机工程路径，不能上传或读取对端项目文件。通知由会话所属服务器发出。离线或版本不支持时报告失败，不重发动作，不自动换机器。
+
+
+切换执行机后，Agent 须重新打开页面、取快照或截图，才能继续操作。互联恢复后重新连接画面，不重放之前的输入。
+
+执行机在插件设置中开启「允许互联服务器使用此浏览器」。会话选中这台服务器的工具权限后，在浏览器工具栏选择机器。选择保存在会话服务器的 `library.sqlite`。执行机复用自己的默认登录资料，互联会话不读写执行机的起始页记录。切换机器不会迁移标签、流程或下载文件。
+
+## 13. 本地评测
+
+`pnpm exec tsx scripts/bench-browser.ts` 在临时目录启动系统 Chromium 和本地测试页。可用 `CHROMIUM_PATH` 指定浏览器。每项报告成功与否、耗时、插件调用数和返回字节数。追加 `--serve` 可让其他工具访问同一测试站，任务清单在 `/tasks`。脚本直接调用插件，模型耗时和 Token 用量需要单独记录。

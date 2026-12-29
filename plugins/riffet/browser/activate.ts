@@ -5,10 +5,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { ActivationScope, Contributions, PluginHost } from '@riffet/plugin-api';
 import { Browsers } from './browsers.js';
 import { describeChoice } from './engine.js';
-import { liveChannel } from './live.js';
 import { browserPage, type InstallProgress, type Installer } from './page.js';
 import { BROWSER_TOOL_GROUP } from './protocol.js';
-import { toolGroup } from './tools.js';
+import { browserTargets } from './targets.js';
 
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const KILL_GRACE_MS = 3_000;
@@ -167,14 +166,15 @@ export function createInstaller(
 export async function activate(host: PluginHost, scope: ActivationScope): Promise<Contributions> {
   const stateDir = await host.stateDir();
   const browsers = new Browsers(host, stateDir);
+  const { group, live } = browserTargets(browsers, host);
   scope.onDispose(() => browsers.dispose());
 
   // `playwright-core install chromium-headless-shell` into the plugin's own directory. It runs on after the page's button returns.
   const installer = createInstaller(() => browsers.engine.installCommand(), stateDir, scope.signal);
 
   return {
-    agentTools: { [BROWSER_TOOL_GROUP]: toolGroup(browsers, host) },
-    channels: { 'riffet.browser/live': liveChannel(browsers, host) },
+    agentTools: { [BROWSER_TOOL_GROUP]: group },
+    channels: { 'riffet.browser/live': live },
     page: browserPage(browsers, host, installer),
     async status() {
       const choice = browsers.choice;

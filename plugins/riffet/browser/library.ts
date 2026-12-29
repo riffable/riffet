@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { BROWSER_PLUGIN_BUDGET as budget } from '@contracts';
 import type { PluginChannelContext, PluginHost } from '@riffet/plugin-api';
 import type { BrowserIcons, BrowserLibrary, BrowserLibraryAction, BrowserSite, BrowserVisit } from './protocol.js';
+import { diagnosticUrl } from './diagnostic-data.js';
 import { withScheme } from './risk.js';
 
 const authPage = /(?:^|[/.])(?:login|log-in|logout|sign-?in|sign-?out|oauth2?|sso|saml2?|authorize|callback|auth|cas)(?:[./;]|$)/i;
@@ -16,6 +17,10 @@ export function savedUrl(input: string): string | undefined {
   const url = URL.parse(input);
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.href.length > budget.urlChars) return;
   return privateAddress(url, 0) ? undefined : url.href;
+}
+
+export function agentUrl(input: string): string {
+  return savedUrl(input) ?? diagnosticUrl(input);
 }
 
 /** Apply the same credential rules to hash routers and nested return URLs, including encoded keys. */
@@ -49,12 +54,23 @@ export class BrowserLibraryStore {
     chmodSync(path, 0o600);
     this.db.exec(`
       PRAGMA secure_delete=ON;
+      CREATE TABLE IF NOT EXISTS targets (session TEXT PRIMARY KEY, server TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS bookmarks (url TEXT UNIQUE, title TEXT, icon TEXT, position INTEGER);
       CREATE TABLE IF NOT EXISTS visits (url TEXT UNIQUE, title TEXT, icon TEXT, at INTEGER, sessionId TEXT, closedAt INTEGER);
       CREATE TEMP TRIGGER trim_visits AFTER INSERT ON visits BEGIN
         DELETE FROM visits WHERE rowid <= (SELECT rowid FROM visits ORDER BY rowid DESC LIMIT 1 OFFSET ${budget.history});
       END;
     `);
+  }
+
+  /** A selected execution machine must survive idle cleanup, restarts and disconnection. */
+  target(session: string): string {
+    return String(this.db.prepare('SELECT server FROM targets WHERE session=?').get(session)?.server ?? '');
+  }
+
+  selectTarget(session: string, server: string): void {
+    if (!server) this.db.prepare('DELETE FROM targets WHERE session=?').run(session);
+    else this.db.prepare('INSERT OR REPLACE INTO targets(session,server) VALUES (?,?)').run(session, server);
   }
 
   get revision(): number { return this.generation; }

@@ -1,6 +1,66 @@
 {
   "sourceLanguage": "zh-Hans",
   "strings": {
+    "接管浏览器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Take over browser"
+          }
+        }
+      }
+    },
+    "已暂停 Agent 操作": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent paused"
+          }
+        }
+      }
+    },
+    "浏览器运行位置": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser location"
+          }
+        }
+      }
+    },
+    "会话服务器": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation server"
+          }
+        }
+      }
+    },
+    "无法连接所选浏览器，请检查会话授权和对端的浏览器设置。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot reach the selected browser. Check session access and the other server’s browser settings."
+          }
+        }
+      }
+    },
+    "浏览器任务进行中": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser task in progress"
+          }
+        }
+      }
+    },
     "插入分页": {
       "localizations": {
         "en": {

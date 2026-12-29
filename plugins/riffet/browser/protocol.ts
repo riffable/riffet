@@ -59,7 +59,13 @@ export interface BrowserLiveState {
   pending?: BrowserPending;
 }
 
-export type BrowserLiveServerMessage = BrowserLiveState | BrowserLibrary | BrowserIcons
+export interface BrowserTargets {
+  type: 'targets';
+  selected: string;
+  options: { id: string; name: string }[];
+}
+
+export type BrowserLiveServerMessage = BrowserTargets | BrowserLiveState | BrowserLibrary | BrowserIcons
   | { type: 'visit'; visit: BrowserVisit; limit: number }
   | { type: 'error'; code: string; message: string };
 
@@ -81,5 +87,7 @@ export type BrowserLiveClientMessage =
   | { type: 'select'; tab: string }
   | { type: 'close'; tab: string }
   | { type: 'newTab'; url?: string }
-  | { type: 'done' }
+  | { type: 'target'; id: string }
+  | { type: 'takeOver' }
+  | { type: 'done'; id?: string }
   | { type: 'answer'; id: string; allow: boolean };

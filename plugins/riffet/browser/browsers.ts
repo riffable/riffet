@@ -2,12 +2,14 @@
 // profile so sign-ins work across every conversation and project), optional per-session ephemeral isolated contexts
 // (`isolated: true`), per-conversation tab ownership, native dialog tracking, full network ring buffer, and live frames.
 
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import type { BrowserContext, CDPSession, Dialog, Page, Request } from 'playwright-core';
+import type { BrowserContext, CDPSession, Dialog, Page } from 'playwright-core';
 import { BROWSER_PLUGIN_BUDGET } from '@contracts';
 import type { PluginChannelContext, PluginChannelSocket, PluginHost } from '@riffet/plugin-api';
+import { setNetworkConditions, trackDiagnostics, type Diagnostics } from './diagnostics.js';
 import { browserChoice, Engine } from './engine.js';
 import { BrowserLibraryStore, savedUrl } from './library.js';
 import { BrowserFavicons } from './favicons.js';
@@ -15,12 +17,9 @@ import { trackVisits } from './visits.js';
 import type { BrowserIcons, BrowserLiveState, BrowserPending, BrowserTab, BrowserVisit } from './protocol.js';
 import { hostMatches, sitePatterns } from './risk.js';
 
+export { redactHeaders } from './diagnostics.js';
+
 const IDLE_MS = 15 * 60_000;
-const RING = 200;
-const MAX_BODY_CAPTURE_BYTES = 64 * 1024;
-const MAX_BODY_PREVIEW_CHARS = 4000;
-const SENSITIVE_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|x-auth-token)$/i;
-const TEXT_CONTENT_TYPE = /\b(json|text|xml|javascript|ecmascript|html|x-www-form-urlencoded)\b/i;
 const VIEWER_BUFFER_LIMIT = BROWSER_PLUGIN_BUDGET.viewerBufferBytes;
 export const DEFAULT_PROFILE = 'default';
 export const DEFAULT_VIEWPORT = { width: 1280, height: 800 };
@@ -54,31 +53,6 @@ export function uniqueDownloadPath(dir: string, suggestedFilename: string, exist
   return join(dir, `${stem}-${Date.now()}${ext}`);
 }
 
-export function redactHeaders(headers: Record<string, string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, value] of Object.entries(headers)) {
-    out[key] = SENSITIVE_HEADER.test(key) ? '[redacted]' : value.slice(0, 1000);
-  }
-  return out;
-}
-
-export interface LogEntry { at: string; [key: string]: unknown }
-
-export interface NetworkEntry {
-  id: string;
-  at: string;
-  method: string;
-  url: string;
-  resourceType: string;
-  status?: number;
-  ok?: boolean;
-  failure?: string;
-  durationMs?: number;
-  requestHeaders?: Record<string, string>;
-  responseHeaders?: Record<string, string>;
-  responseBody?: string;
-}
-
 export interface PendingDialog {
   type: string;
   message: string;
@@ -95,26 +69,19 @@ export interface PageEmulation {
   offline?: boolean;
 }
 
-class Ring<T> {
-  readonly items: T[] = [];
-  push(item: T): void {
-    this.items.push(item);
-    if (this.items.length > RING) this.items.shift();
-  }
-}
-
 export interface Tab {
   id: string;
   page: Page;
   isolated: boolean;
-  console: Ring<LogEntry>;
-  network: Ring<NetworkEntry>;
-  errors: Ring<LogEntry>;
-  nextRequest: number;
+  profile?: string;
+  diagnostics: Diagnostics;
+  lastScreenshot?: { key: string; image: Buffer };
   pendingDialog?: PendingDialog;
   dialogListeners: Set<() => void>;
   lastSnapshots: Map<string, string>;
   cdp?: CDPSession;
+  policy?: Promise<void>;
+  stopInterception?: () => void;
 }
 
 interface Waiter { resolve: (value: boolean) => void }
@@ -130,6 +97,8 @@ export interface SessionBrowser {
   tabs: Map<string, Tab>;
   active?: string;
   nextTab: number;
+  operation?: AbortController;
+  notifyPeer?: (notice: { title: string; body: string }) => void;
   pending?: BrowserPending;
   waiter?: Waiter;
   /** Set when a handoff outlived its tool call: the user's 完成 wakes the conversation. */
@@ -140,8 +109,9 @@ export interface SessionBrowser {
   quietUntil?: NodeJS.Timeout;
   downloads: Array<{ path: string; url: string }>;
   pendingDownloads: Set<Promise<void>>;
-  /** Optional ephemeral incognito context created when the agent asks for `isolated: true`. */
-  isolated?: ManagedContext;
+  /** Named incognito contexts live until their last tab closes. Empty name = isolated:true. */
+  profiles: Map<string, ManagedContext>;
+  peer?: boolean;
   viewers: Map<PluginChannelSocket, PluginChannelContext>;
   stream?: { page: Page; dispose: () => Promise<void>; actions: (on: boolean) => Promise<void> };
   lastFrame?: Buffer;
@@ -155,7 +125,6 @@ export class Browsers {
   private shared?: ManagedContext;
   private readonly sessions = new Map<string, SessionBrowser>();
   private readonly owners = new WeakMap<Page, SessionBrowser>();
-  private readonly isolatedPages = new WeakSet<Page>();
   private readonly timer: NodeJS.Timeout;
   private broadcastTimers = new Map<string, NodeJS.Timeout>();
 
@@ -178,6 +147,7 @@ export class Browsers {
         id,
         ...(projectId ? { projectId } : {}),
         tabs: new Map(),
+        profiles: new Map(),
         nextTab: 1,
         wakeOnDone: false,
         touched: false,
@@ -212,7 +182,7 @@ export class Browsers {
         this.favicons.watch();
         // Persistent contexts start with a blank page nobody owns.
         for (const page of context.pages()) void page.close().catch(() => undefined);
-        context.on('page', page => void this.adoptPopup(page, false));
+        context.on('page', page => void this.adoptPopup(page));
         context.on('close', () => this.dropShared());
         return context;
       })(),
@@ -223,8 +193,10 @@ export class Browsers {
   }
 
   /** An ephemeral incognito context for one conversation (`isolated: true`), sharing the running Chromium process. */
-  private isolatedContext(session: SessionBrowser): Promise<BrowserContext> {
-    if (session.isolated) return session.isolated.context;
+  private isolatedContext(session: SessionBrowser, profile: string): Promise<BrowserContext> {
+    const current = session.profiles.get(profile);
+    if (current) return current.context;
+    if (session.profiles.size >= BROWSER_PLUGIN_BUDGET.profilesPerSession) throw this.host.error('INVALID_ARGUMENT', 'Close an unused profile first', 409);
     const entry: ManagedContext = {
       blocked: '',
       context: (async () => {
@@ -232,23 +204,22 @@ export class Browsers {
         const browser = base.browser();
         if (!browser) throw this.host.error('BROWSER_FAILED', 'Unable to open an isolated context on this browser', 500);
         const context = await browser.newContext({ viewport: DEFAULT_VIEWPORT, acceptDownloads: true });
-        context.on('page', page => void this.adoptPopup(page, true));
+        context.on('page', page => void this.adoptPopup(page, profile));
         context.on('close', () => {
-          if (session.isolated === entry) session.isolated = undefined;
+          if (session.profiles.get(profile) === entry) session.profiles.delete(profile);
         });
         return context;
       })(),
     };
-    session.isolated = entry;
-    entry.context.catch(() => { if (session.isolated === entry) session.isolated = undefined; });
+    session.profiles.set(profile, entry);
+    entry.context.catch(() => { if (session.profiles.get(profile) === entry) session.profiles.delete(profile); });
     return entry.context;
   }
 
-  /** Blocked sites are refused at the network layer, redirects included. Routing disables the HTTP cache, so it is set only when there is a list. */
+  /** The context route covers initial requests including popups. Playwright does not route redirect hops. */
   private async applySitePolicy(entry: ManagedContext | undefined, context: BrowserContext): Promise<void> {
     const blocked = this.host.settings().blockSites ?? '';
     if (!entry || entry.blocked === blocked) return;
-    entry.blocked = blocked;
     await context.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => undefined);
     const patterns = sitePatterns(blocked);
     if (patterns.length) await context.route('**/*', route => {
@@ -256,6 +227,43 @@ export class Browsers {
       try { host = new URL(route.request().url()).hostname; } catch { /* data:, about: */ }
       return host && hostMatches(host, patterns) ? route.abort('blockedbyclient') : route.fallback();
     });
+    for (const session of this.sessions.values()) {
+      for (const tab of session.tabs.values()) {
+        if (tab.page.context() === context) await this.configureInterception(tab, patterns.length > 0);
+      }
+    }
+    entry.blocked = blocked;
+  }
+
+  /** Fetch reports every HTTP redirect on this target. Bypass service workers while the policy is active. */
+  private async configureInterception(tab: Tab, enabled: boolean): Promise<void> {
+    if (enabled === Boolean(tab.policy)) return tab.policy;
+    if (!enabled) {
+      await tab.policy;
+      if (tab.cdp) {
+        await tab.cdp.send('Fetch.disable');
+        tab.stopInterception?.();
+        tab.stopInterception = undefined;
+        await tab.cdp.send('Network.setBypassServiceWorker', { bypass: false });
+      }
+      tab.policy = undefined;
+      return;
+    }
+    const isBlocked = (url: string) => this.isBlocked(url);
+    function intercept({ requestId, request }: { requestId: string; request: { url: string } }) {
+      const cdp = tab.cdp!;
+      void (isBlocked(request.url)
+        ? cdp.send('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' })
+        : cdp.send('Fetch.continueRequest', { requestId })).catch(() => undefined);
+    }
+    tab.policy = (async () => {
+      const cdp = tab.cdp ??= await tab.page.context().newCDPSession(tab.page);
+      cdp.on('Fetch.requestPaused', intercept);
+      tab.stopInterception = () => cdp.off('Fetch.requestPaused', intercept);
+      await cdp.send('Network.setBypassServiceWorker', { bypass: true });
+      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+    })();
+    return tab.policy;
   }
 
   isBlocked(url: string): boolean {
@@ -267,7 +275,7 @@ export class Browsers {
     void this.favicons.refresh();
     this.shared = undefined;
     for (const session of this.sessions.values()) {
-      session.isolated = undefined;
+      session.profiles.clear();
       session.tabs.clear();
       session.active = undefined;
       session.stream = undefined;
@@ -276,11 +284,13 @@ export class Browsers {
     }
   }
 
-  private async closeIsolated(session: SessionBrowser): Promise<void> {
-    const entry = session.isolated;
-    if (!entry) return;
-    session.isolated = undefined;
-    try { await (await entry.context).close(); } catch { /* already gone */ }
+  private async closeIsolated(session: SessionBrowser, profile?: string): Promise<void> {
+    const entries = profile === undefined ? [...session.profiles.values()] : [session.profiles.get(profile)];
+    if (profile === undefined) session.profiles.clear();
+    else session.profiles.delete(profile);
+    await Promise.all(entries.map(async entry => {
+      if (entry) try { await (await entry.context).close(); } catch { /* already gone */ }
+    }));
   }
 
   private async closeShared(): Promise<void> {
@@ -296,9 +306,9 @@ export class Browsers {
     const now = Date.now();
     // Reclaim idle isolated contexts and abandoned session records individually first.
     for (const [id, session] of [...this.sessions.entries()]) {
-      const busy = session.viewers.size > 0 || Boolean(session.waiter) || now - session.lastUsed < IDLE_MS;
+      const busy = session.viewers.size > 0 || Boolean(session.operation || session.waiter) || now - session.lastUsed < IDLE_MS;
       if (busy) continue;
-      if (session.isolated) await this.closeIsolated(session);
+      if (session.profiles.size) await this.closeIsolated(session);
       if (!session.tabs.size && !session.wakeOnDone) {
         if (session.quietUntil) clearTimeout(session.quietUntil);
         const timer = this.broadcastTimers.get(id);
@@ -307,7 +317,7 @@ export class Browsers {
       }
     }
     if (!this.shared) return;
-    const anyBusy = [...this.sessions.values()].some(item => item.viewers.size > 0 || Boolean(item.waiter) || now - item.lastUsed < IDLE_MS);
+    const anyBusy = [...this.sessions.values()].some(item => item.viewers.size > 0 || Boolean(item.operation || item.waiter) || now - item.lastUsed < IDLE_MS);
     if (!anyBusy) await this.closeShared();
   }
 
@@ -317,6 +327,7 @@ export class Browsers {
     this.broadcastTimers.clear();
     for (const session of this.sessions.values()) {
       if (session.quietUntil) clearTimeout(session.quietUntil);
+      session.operation?.abort();
       session.waiter?.resolve(false);
       for (const viewer of session.viewers.keys()) viewer.close(4503, 'Browser plugin turned off');
     }
@@ -377,92 +388,18 @@ export class Browsers {
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
 
-  private adopt(session: SessionBrowser, page: Page, isolated: boolean): Tab {
+  private adopt(session: SessionBrowser, page: Page, profile?: string): Tab {
     const tab: Tab = {
       id: `t${session.nextTab++}`,
       page,
-      isolated,
-      console: new Ring(),
-      network: new Ring(),
-      errors: new Ring(),
-      nextRequest: 1,
+      isolated: profile !== undefined, profile,
+      diagnostics: trackDiagnostics(page, session.pending?.kind === 'handoff'),
       dialogListeners: new Set(),
       lastSnapshots: new Map(),
     };
     session.tabs.set(tab.id, tab);
     this.owners.set(page, session);
-    if (isolated) this.isolatedPages.add(page);
-    else trackVisits(page, session.id, this.library, () => this.host.logger?.warn('Could not save browser history'));
-
-    const requestMap = new WeakMap<Request, { entry: NetworkEntry; startedAt: number }>();
-
-    page.on('console', message => tab.console.push({ at: new Date().toISOString(), type: message.type(), text: message.text().slice(0, 4000), location: message.location().url || undefined }));
-    page.on('pageerror', error => tab.errors.push({ at: new Date().toISOString(), message: error.message.slice(0, 4000), stack: error.stack?.slice(0, 4000) }));
-
-    page.on('request', request => {
-      const entry: NetworkEntry = {
-        id: `r${tab.nextRequest++}`,
-        at: new Date().toISOString(),
-        method: request.method(),
-        url: request.url().slice(0, 2000),
-        resourceType: request.resourceType(),
-        requestHeaders: redactHeaders(request.headers()),
-      };
-      requestMap.set(request, { entry, startedAt: Date.now() });
-      tab.network.push(entry);
-    });
-
-    page.on('requestfailed', request => {
-      const tracked = requestMap.get(request);
-      const failure = request.failure()?.errorText ?? 'failed';
-      if (tracked) {
-        tracked.entry.ok = false;
-        tracked.entry.failure = failure;
-        tracked.entry.durationMs = Date.now() - tracked.startedAt;
-      } else {
-        tab.network.push({
-          id: `r${tab.nextRequest++}`,
-          at: new Date().toISOString(),
-          method: request.method(),
-          url: request.url().slice(0, 2000),
-          resourceType: request.resourceType(),
-          ok: false,
-          failure,
-        });
-      }
-    });
-
-    page.on('response', response => {
-      const request = response.request();
-      const tracked = requestMap.get(request);
-      const status = response.status();
-      const headers = redactHeaders(response.headers());
-      const entry = tracked?.entry ?? (() => {
-        const created: NetworkEntry = {
-          id: `r${tab.nextRequest++}`,
-          at: new Date().toISOString(),
-          method: request.method(),
-          url: response.url().slice(0, 2000),
-          resourceType: request.resourceType(),
-        };
-        tab.network.push(created);
-        return created;
-      })();
-      entry.status = status;
-      entry.ok = status < 400;
-      entry.responseHeaders = headers;
-      if (tracked) entry.durationMs = Date.now() - tracked.startedAt;
-
-      const contentType = headers['content-type'] ?? '';
-      const contentLength = Number(headers['content-length'] ?? '0');
-      if (TEXT_CONTENT_TYPE.test(contentType) && (!Number.isFinite(contentLength) || contentLength <= MAX_BODY_CAPTURE_BYTES)) {
-        void response.body().then(buffer => {
-          if (buffer.byteLength <= MAX_BODY_CAPTURE_BYTES) {
-            entry.responseBody = buffer.toString('utf8').slice(0, MAX_BODY_PREVIEW_CHARS);
-          }
-        }).catch(() => undefined);
-      }
-    });
+    if (!tab.isolated && !session.peer) trackVisits(page, session.id, this.library, () => this.host.logger?.warn('Could not save browser history'));
 
     page.on('dialog', dialog => {
       const previous = tab.pendingDialog;
@@ -479,12 +416,14 @@ export class Browsers {
     });
 
     page.on('download', download => {
+      if (session.pending?.kind === 'handoff') return;
+      const epoch = tab.diagnostics.epoch;
       const task = (async () => {
         const dir = join(this.stateDir, 'downloads', session.id);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         const path = uniqueDownloadPath(dir, download.suggestedFilename());
         await download.saveAs(path);
-        session.downloads.push({ path, url: download.url() });
+        if (tab.diagnostics.epoch === epoch) session.downloads.push({ path, url: download.url() });
       })().catch(() => undefined).finally(() => {
         session.pendingDownloads.delete(task);
       });
@@ -505,8 +444,8 @@ export class Browsers {
       session.tabs.delete(tab.id);
       if (session.active === tab.id) session.active = [...session.tabs.keys()].pop();
       // When the last isolated tab of a session closes, close its ephemeral context right away.
-      if (isolated && ![...session.tabs.values()].some(item => item.isolated)) {
-        void this.closeIsolated(session);
+      if (profile !== undefined && ![...session.tabs.values()].some(item => item.profile === profile)) {
+        void this.closeIsolated(session, profile);
       }
       void this.syncStream(session);
       this.changed(session);
@@ -519,19 +458,30 @@ export class Browsers {
   }
 
   /** A page opened by a conversation's page (a popup, `target=_blank`) belongs to that conversation. */
-  private async adoptPopup(page: Page, isolated: boolean): Promise<void> {
+  private async adoptPopup(page: Page, profile?: string): Promise<void> {
     const opener = await page.opener().catch(() => null);
     const session = opener ? this.owners.get(opener) : undefined;
-    if (session && !this.owners.has(page)) this.adopt(session, page, isolated || (opener ? this.isolatedPages.has(opener) : false));
+    if (session && !this.owners.has(page)) {
+      const tab = this.adopt(session, page, profile);
+      await this.configureInterception(tab, !!sitePatterns(this.host.settings().blockSites).length)
+        .catch(() => page.close().catch(() => undefined));
+    }
   }
 
-  async newTab(session: SessionBrowser, options: { viewport?: { width: number; height: number }; isolated?: boolean } = {}): Promise<Tab> {
-    const isolated = options.isolated === true;
-    const context = isolated ? await this.isolatedContext(session) : await this.sharedContext();
-    await this.applySitePolicy(isolated ? session.isolated : this.shared, context);
+  async newTab(session: SessionBrowser, options: { viewport?: { width: number; height: number }; isolated?: boolean; profile?: string } = {}): Promise<Tab> {
+    const profile = options.profile ?? (options.isolated ? '' : undefined);
+    const context = profile !== undefined ? await this.isolatedContext(session, profile) : await this.sharedContext();
+    await this.applySitePolicy(profile !== undefined ? session.profiles.get(profile) : this.shared, context);
     const page = await context.newPage();
     await page.setViewportSize(options.viewport ?? DEFAULT_VIEWPORT);
-    return this.adopt(session, page, isolated);
+    const tab = this.adopt(session, page, profile);
+    try {
+      await this.configureInterception(tab, !!sitePatterns(this.host.settings().blockSites).length);
+      return tab;
+    } catch (error) {
+      await page.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   /** Applies per-tab emulation using Playwright Page APIs + Target-scoped CDP so sibling sessions are never affected. */
@@ -554,14 +504,7 @@ export class Browsers {
     }
     if (emulate.timezone) await cdp.send('Emulation.setTimezoneOverride', { timezoneId: emulate.timezone });
     if (emulate.locale) await cdp.send('Emulation.setLocaleOverride', { locale: emulate.locale });
-    if (emulate.offline !== undefined) {
-      await cdp.send('Network.emulateNetworkConditions', {
-        offline: emulate.offline,
-        latency: 0,
-        downloadThroughput: -1,
-        uploadThroughput: -1,
-      });
-    }
+    if (emulate.offline !== undefined) await setNetworkConditions(tab, cdp, { offline: emulate.offline });
   }
 
   /** Wait briefly for downloads triggered during a tool call so the file path is returned immediately. */
@@ -583,7 +526,8 @@ export class Browsers {
   async prepare(session: SessionBrowser): Promise<void> {
     session.lastUsed = Date.now();
     if (this.shared) await this.applySitePolicy(this.shared, await this.shared.context);
-    if (session.isolated) await this.applySitePolicy(session.isolated, await session.isolated.context);
+    for (const profile of session.profiles.values()) await this.applySitePolicy(profile, await profile.context);
+    for (const tab of session.tabs.values()) if (tab.policy) await tab.policy;
   }
 
   select(session: SessionBrowser, id: string): void {
@@ -608,26 +552,48 @@ export class Browsers {
     session.quietUntil.unref();
   }
 
+  private pause(session: SessionBrowser, paused: boolean): void {
+    session.downloads.length = 0;
+    for (const tab of session.tabs.values()) {
+      tab.lastSnapshots.clear();
+      tab.lastScreenshot = undefined;
+      tab.diagnostics.setPaused(paused);
+    }
+  }
+
+  takeOver(session: SessionBrowser): void {
+    if (session.pending?.kind === 'handoff') return;
+    session.operation?.abort(this.host.error('BROWSER_HANDOFF_PENDING', 'The user has control.', 409));
+    session.waiter?.resolve(false);
+    session.pending = { id: randomUUID(), kind: 'handoff', reason: '', url: '' };
+    session.touched = true;
+    this.pause(session, true);
+    this.changed(session);
+  }
+
   /** 完成: the user has done what `browser_handoff` asked. The waiting call returns, or the conversation is woken. */
-  done(session: SessionBrowser): void {
+  done(session: SessionBrowser, wake?: () => void): void {
     if (session.pending?.kind !== 'handoff') return;
     session.pending = undefined;
+    this.pause(session, false);
     const waiter = session.waiter;
     session.waiter = undefined;
     if (waiter) waiter.resolve(true);
     else if (session.wakeOnDone) {
       session.wakeOnDone = false;
-      try { this.host.sessions?.wake(session.id, 'The user has done what you asked in the Riffet browser. Take a new browser_snapshot before acting.'); } catch (error) { this.host.logger?.warn(`wake failed: ${String(error)}`); }
+      try { if (wake) wake(); else this.host.sessions?.wake(session.id, 'The user has done what you asked in the Riffet browser. Take a new browser_snapshot before acting.'); } catch (error) { this.host.logger?.warn(`wake failed: ${String(error)}`); }
     }
     this.changed(session);
   }
 
   /** Waits for the user: `true` when allowed (or done), `false` when denied, the signal ended or the time ran out (`timedOut`). */
   async waitForUser(session: SessionBrowser, pending: BrowserPending, notice: { title: string; body: string }, ms: number, signal: AbortSignal): Promise<{ ok: boolean; timedOut: boolean }> {
-    session.waiter?.resolve(false);
+    signal.throwIfAborted();
+    if (session.pending) throw this.host.error('BROWSER_BUSY', 'A decision is already pending', 409);
+    if (pending.kind === 'handoff') this.pause(session, true);
     session.pending = pending;
     this.changed(session);
-    try { this.host.sessions?.notify(session.id, notice); } catch { /* a notice is best effort */ }
+    try { if (session.notifyPeer) session.notifyPeer(notice); else this.host.sessions?.notify(session.id, notice); } catch { /* a notice is best effort */ }
     let timedOut = false;
     const ok = await new Promise<boolean>(resolve => {
       const timer = setTimeout(() => { timedOut = true; done(false); }, ms);
@@ -662,7 +628,7 @@ export class Browsers {
       title: this.titles.get(tab.page) ?? '',
       url: tab.page.url(),
       active: tab.id === session.active,
-      ...(tab.isolated ? { isolated: true } : { canSave: Boolean(savedUrl(tab.page.url())) }),
+      ...(tab.isolated ? { isolated: true } : { canSave: !session.peer && Boolean(savedUrl(tab.page.url())) }),
     }));
     const active = session.active ? session.tabs.get(session.active) : undefined;
     return {
@@ -699,7 +665,7 @@ export class Browsers {
     if (change && !('type' in change) && !change.icon) void this.favicons.refresh(change.url);
     for (const session of this.sessions.values()) {
       for (const [socket, context] of session.viewers) {
-        if (!context.canChat || context.signal.aborted) continue;
+        if (!context.canChat || session.peer || context.signal.aborted) continue;
         if (socket.bufferedAmount >= VIEWER_BUFFER_LIMIT) {
           // Reconnect for a fresh snapshot instead of dropping an edit or queuing an unbounded stream.
           socket.close(1013, 'Browser viewer is behind');
@@ -710,7 +676,7 @@ export class Browsers {
 
   async addViewer(session: SessionBrowser, socket: PluginChannelSocket, context: PluginChannelContext): Promise<void> {
     session.viewers.set(socket, context);
-    if (context.canChat) socket.send(JSON.stringify(this.library.message(context)));
+    if (context.canChat && !session.peer) socket.send(JSON.stringify(this.library.message(context)));
     await this.refreshTitles(session);
     socket.send(JSON.stringify(this.state(session)));
     if (session.lastFrame) socket.send(session.lastFrame);

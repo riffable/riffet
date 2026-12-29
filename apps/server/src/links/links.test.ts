@@ -1,3 +1,4 @@
+import { on, once } from 'node:events';
 import { randomUUID } from 'node:crypto';
 import { FILE_BUDGET, LINK_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { AgentMember, LinkedTeamMember, Project, Run, Session } from '../../../../packages/contracts/src/index.js';
@@ -597,12 +598,10 @@ describe('server links', () => {
     expect(b.store.getSession(session.id).toolGroups).toBeUndefined();
   });
 
-  it('lets the host grant and revoke remote tools on a session opened from the peer', async () => {
-    const project = a.store.createProject(tmpdir(), 'local');
-    const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', title: 'remote mcp', origin: { kind: 'link', serverId: b.serverId } });
+  async function sessionMcp(session: Session) {
     const spec = a.riffetMcp.server(session.id)!;
     const token = (JSON.parse(await readFile(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
-    const mcp = async (method: string, params?: Record<string, unknown>) => {
+    return async (method: string, params?: Record<string, unknown>) => {
       const response = await a.app.inject({
         method: 'POST',
         url: '/api/riffet-mcp',
@@ -611,6 +610,79 @@ describe('server links', () => {
       });
       return response.json().result;
     };
+  }
+
+  it('routes browser calls only while both the owner grant and the peer opt-in hold', async () => {
+    const plugin = 'riffet.browser', group = 'riffet.browser/browser';
+    const project = a.store.createProject(tmpdir(), 'browser-local');
+    await a.plugins.update(plugin, { enablement: 'on' });
+    await b.plugins.update(plugin, { enablement: 'on' });
+    const session = a.store.createSession({
+      projectId: project.id, kind: 'native', backendId: 'codex', title: 'browser', toolGroups: [group, `server:${b.serverId}`],
+    });
+    const mcp = await sessionMcp(session);
+    const tabs = () => mcp('tools/call', { name: 'browser_tabs', arguments: { action: 'list' } });
+    const live = `ws://127.0.0.1:${a.port}/api/integrations/${plugin}/channels/live`;
+    const headers = { cookie: a.cookie, origin: a.base };
+    const view = () => new WebSocket(`${live}?sessionId=${session.id}`, { headers });
+    const panel = view();
+    try {
+      const [first] = await once(panel, 'message');
+      expect(JSON.parse(String(first))).toMatchObject({ type: 'targets', options: [{ id: b.serverId }] });
+      panel.send(JSON.stringify({ type: 'target', id: b.serverId }));
+      expect((await once(panel, 'close'))[0]).toBe(4000);
+      // A hand-picked unavailable machine must never fall back to A's own browser.
+      expect(await tabs()).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('LINK_FAILED') }] });
+      await b.plugins.update(plugin, { settings: { linkedControl: 'true' } });
+      const forwarded = new WebSocket(`ws://127.0.0.1:${a.port}/api/servers/${b.serverId}/integrations/${plugin}/channels/live?peerSession=${session.id}`, { headers });
+      expect((await once(forwarded, 'close'))[0]).toBe(4403);
+      const stale = await mcp('tools/call', { name: 'browser_act', arguments: { steps: [{ action: 'click', ref: 'e1' }] } });
+      expect(stale).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('BROWSER_STALE_REF') }] });
+      const result = await tabs();
+      expect(JSON.parse(result.content[0].text)).toMatchObject({ tabs: [], untrusted: true });
+      await b.plugins.update(plugin, { settings: { linkedControl: 'false' } });
+      expect(await tabs()).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('LINK_FAILED') }] });
+      await b.plugins.update(plugin, { settings: { linkedControl: 'true' } });
+      // Verify that the viewer and MCP calls share B's session, and that revocation
+      // stops input on a socket which was already connected.
+      const viewer = view();
+      const messages = on(viewer, 'message', { close: ['close'], signal: AbortSignal.timeout(5000) });
+      const receive = async (type: string) => {
+        for (;;) {
+          const { done, value } = await messages.next();
+          if (done) throw new Error(`Closed before ${type}`);
+          const msg = JSON.parse(String(value[0]));
+          expect(['library', 'visit', 'icons']).not.toContain(msg.type);
+          if (msg.type === type) return msg;
+        }
+      };
+      try {
+        await receive('state');
+        viewer.send(JSON.stringify({ type: 'takeOver' }));
+        const { pending } = await receive('state');
+        expect(pending.kind).toBe('handoff');
+        expect(await tabs()).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('BROWSER_HANDOFF_PENDING') }] });
+        viewer.send(JSON.stringify({ type: 'done', id: pending.id }));
+        expect((await receive('state')).pending).toBeUndefined();
+        expect((await a.call('PATCH', `/api/sessions/${session.id}`, { toolGroups: [group] })).status).toBe(200);
+        viewer.send(JSON.stringify({ type: 'takeOver' }));
+        expect((await receive('error')).code).toBe('LINK_FAILED');
+      } finally { viewer.close(); }
+      expect(await tabs()).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('LINK_NOT_ALLOWED') }] });
+      // A normal client cannot impersonate a linked server with just the peer query parameter.
+      const forged = new WebSocket(`${live}?peerSession=${session.id}`, { headers });
+      expect((await once(forged, 'close'))[0]).toBe(4403);
+    } finally {
+      panel.close();
+      await a.plugins.update(plugin, { enablement: 'off' });
+      await b.plugins.update(plugin, { enablement: 'off', settings: { linkedControl: null } });
+    }
+  }, 20_000);
+
+  it('lets the host grant and revoke remote tools on a session opened from the peer', async () => {
+    const project = a.store.createProject(tmpdir(), 'local');
+    const session = a.store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', title: 'remote mcp', origin: { kind: 'link', serverId: b.serverId } });
+    const mcp = await sessionMcp(session);
 
     // By default, no remote tools are injected into ordinary conversations.
     const initial = await mcp('tools/list') as { tools: Array<{ name: string }> };

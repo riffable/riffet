@@ -13,15 +13,15 @@ You can only use the browser if `browser_open` is in your tools. If it is missin
 
 ## How to use
 
-1. `browser_open` opens a URL (supports `viewport`, `emulate` dark/light mode or mobile emulation, and `isolated` incognito) and returns a page snapshot and viewport scroll info.
-2. `browser_act` runs batched actions by `ref`: click, fill, `insertText` (large text / rich text), upload, scroll, wait (`text` / `hidden` / `selector` / `loadState`), and native dialogs (`dialog`). `ref` values update after each action—always use those from the latest snapshot; opening a new tab automatically switches to it and returns its snapshot.
-3. For long articles or research, use `browser_snapshot` with `mode: "readable"`; for repeated actions on long pages, use `diff: true` to see only changes; to inspect layout, icon buttons, or Canvas elements, use `browser_screenshot` (`annotate: true` overlays `[eN]` numbered boxes and coordinates, with `clickAt` as fallback when needed).
-4. When verifying a web app under development, use `browser_inspect` for `console`, `errors`, `network` (pass `requestId` to read redacted headers and response bodies), `storage`, and `metrics`.
-5. `browser_tabs` manages open tabs.
+1. `browser_open` returns visible controls and viewport metrics. Use `profile` for a named temporary account within this conversation. Its last tab closing clears the account. The user chooses the machine in the browser panel. After a switch, inspect tabs and read a new snapshot before acting.
+2. `browser_snapshot` searches loaded content with `query`. Use `scope: "page"` for all controls, `ref` for one subtree, `mode: "readable"` for articles, or `mode: "extract"` with `format` set to table, list, links, form or article. Use exact table headings in `columns`. Follow `nextOffset` with `offset`. Check for pagination or virtual scrolling before claiming completeness. `diff: true` compares the same range.
+3. `browser_act` runs up to 30 steps. Use current refs or exact targets like `{"role":"button","name":"Edit"}`. Check the row before choosing a repeated button. Use `ifVisible`, `unlessVisible`, bounded `each` and `read`. Use `normalize` on a ref for a reusable locator. For repeated work use `saveAs` with semantic targets and named inputs, then `flow` with fresh `inputs` on the same origin and profile. Saved steps expire with the browser session. Recheck results after a popup or navigation. On failure inspect `stoppedAt` and completed steps before retrying.
+4. `browser_screenshot` accepts `annotate: true` for refs and viewport coordinates, `clip` for a region, and `diff: true` for changes from the previous capture of the same area. Prefer refs to `clickAt`.
+5. `browser_inspect` reads console, errors, network (requestId for detail), waterfall, storage keys, metrics and memory. For slow actions start a trace, exercise the page, then stop the trace. Supply a project-relative `sourceMap` for matching scripts. Reset throttle by calling it without rates. Use `browser_tabs` to manage tabs.
 
 ## When the user must step in
 
-For login, CAPTCHAs, payments, and any step you should not do for the user, call `browser_handoff` with a clear `reason` explaining what the user needs to do. Once the user finishes and clicks Done in Riffet, you receive a fresh snapshot and can continue. Never ask the user for passwords.
+For login, CAPTCHAs, payments, and any step you should not do for the user, call `browser_handoff` with a clear `reason` explaining what the user needs to do. Once the user finishes and clicks Done in Riffet, you receive a fresh snapshot and can continue. While the user has control, wait for Done. Never ask the user for passwords.
 
 ## Boundaries
 

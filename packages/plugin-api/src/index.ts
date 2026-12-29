@@ -324,11 +324,15 @@ export interface PluginChannelContext {
 }
 
 export interface PluginChannelHandler {
+  /** Opt in to a linked server's session. Its id is namespaced by authenticated peer and has no local project. */
+  openPeer?(context: PluginChannelContext & { linkedServerId: string }, socket: PluginChannelSocket): { message?(data: string | Uint8Array, binary: boolean): void } | void;
   open(context: PluginChannelContext, socket: PluginChannelSocket): { message?(data: string | Uint8Array, binary: boolean): void } | void;
 }
 
 /** A conversation as a plugin with agent tools or channels sees it. */
 export interface PluginSessionView {
+  /** Servers granted by this conversation's current tool selection. */
+  serverIds?: readonly string[];
   id: string;
   title?: string;
   projectId?: string;
@@ -709,6 +713,8 @@ export interface PluginLinkStream {
 }
 
 export interface PluginLinksHost {
+  /** Connect to an opted-in peer handler over an authenticated server link. Closing either end cancels the channel. */
+  openChannel?(serverId: string, channel: string, sessionId: string, receiver: PluginChannelSocket, signal: AbortSignal): Promise<PluginChannelSocket>;
   list(): LinkInfo[];
   servers(): ServerInfo[];
   onChange(listener: () => void): () => void;

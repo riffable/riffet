@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { parseSteps } from './act.js';
 import { redactHeaders, uniqueDownloadPath } from './browsers.js';
 import { hostMatches, ofClick, ofEnter, ofName, ofSpace, sitePatterns } from './risk.js';
-import { diffSnapshot, extractInteractiveRefs, interactive } from './snapshot.js';
+import { diffSnapshot, screenshotMarks, renderSnapshot } from './snapshot.js';
 
 const error: PluginHost['error'] = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
 
@@ -68,27 +68,42 @@ describe('riffet.browser snapshot & act contracts', () => {
     expect(diff.text).not.toContain('Mail A');
   });
 
-  it('keeps interactive roles and cursor=pointer nodes with ancestors', () => {
-    const full = [
-      '- main [ref=e1]:',
-      '  - paragraph [ref=e2]: plain text',
-      '  - generic [ref=e3]:',
-      '    - generic "Custom card" [cursor=pointer] [ref=e4]',
-      '    - button "Open" [ref=e5]',
-    ].join('\n');
-    const out = interactive(full);
-    expect(out).toContain('Custom card');
-    expect(out).toContain('button "Open"');
-    expect(out).not.toContain('plain text');
+  it('reports removals and moves without reviving stale refs', () => {
+    const a = '- link "A" [ref=e1]';
+    const b = '- link "B" [ref=e2]';
+    const prev = [a, b].join('\n');
+    const deletion = diffSnapshot(prev, a);
+    expect(deletion.unchanged).toBe(false);
+    expect(deletion.text).toContain('B');
+    expect(deletion.text).not.toContain('e2');
+    expect(diffSnapshot(prev, [b, a].join('\n')).unchanged).toBe(false);
+  });
 
-    const somRefs = extractInteractiveRefs([
-      '- document [ref=e1]:',
-      '  - generic [active] [ref=e2]:',
-      '    - heading "Title" [ref=e3]',
-      '    - link "Learn more" [ref=e14] [cursor=pointer]:',
-      '    - button "Submit" [ref=e15]',
-    ].join('\n'));
-    expect(somRefs).toEqual(['e14', 'e15']);
+  it('omits untyped password field values from both ARIA views and queries', () => {
+    const nodes = [{ role: 'textbox', name: 'Password', ref: 'e1', text: 'private-value' }];
+    for (const full of [false, true]) {
+      const snapshot = renderSnapshot(nodes, undefined, undefined, full);
+      expect(snapshot.body).toContain('Password');
+      expect(snapshot.body).not.toContain('private-value');
+      expect(renderSnapshot(nodes, undefined, 'private-value', full).body).toBe('');
+    }
+  });
+
+  it('keeps the identifying cell of an action row and selects visible marks before limiting them', () => {
+    const rows = Array.from({ length: 150 }, (_, i) => {
+      const box = { x: 1, y: (i - 140) * 20, width: 95, height: 20 };
+      return { role: 'row', box, children: [
+        { role: 'cell', text: 'Item ' + i, box },
+        { role: 'button', name: 'Edit', ref: 'e' + i, box },
+      ] };
+    });
+    const viewport = { x: 0, y: 0, width: 200, height: 200 };
+    const view = renderSnapshot(rows, viewport);
+    expect(view.body).not.toContain('Item 139');
+    expect(view.body).toContain('Item 140');
+    expect(view.body).toContain('[ref=e140]');
+    expect(screenshotMarks(rows, viewport).map(mark => mark.ref)).toEqual(rows.slice(140).map(row => row.children[1].ref));
+    expect(renderSnapshot(rows, undefined, 'item 5').body).toContain('[ref=e5]');
   });
 
   it('validates new step actions and rejects unknown properties', () => {

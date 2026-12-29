@@ -38,6 +38,7 @@ private struct BrowserContent: View {
     private let openSession: (String) -> Void
     @State private var history: BrowserHistorySection?
     @State private var narrow = false
+    @State private var machinesOpen = false
     @Environment(\.inspectorPanelVisible) private var visible
     @Environment(\.palette) private var palette
 
@@ -88,6 +89,18 @@ private struct BrowserContent: View {
                     history = history == nil ? .visits : nil
                 }
             }
+            if let targets = live.targets, !targets.options.isEmpty || !targets.selected.isEmpty {
+                navButton("server.rack", label: "浏览器运行位置", enabled: state?.pending == nil) { machinesOpen.toggle() }
+                    .stylePopover(isPresented: $machinesOpen, arrowEdge: .bottom, alignment: .trailing) {
+                        VStack(spacing: Space.xxs) {
+                            machine("", title: Text("会话服务器"), selected: targets.selected.isEmpty)
+                            ForEach(targets.options) { item in
+                                machine(item.id, title: Text(verbatim: item.name), selected: targets.selected == item.id)
+                            }
+                        }
+                        .padding(Space.xs)
+                    }
+            }
             if state?.installed == true {
                 if activeTab == nil {
                     navButton("plus.rectangle.on.rectangle", label: "新建网页标签页", enabled: true) {
@@ -102,6 +115,23 @@ private struct BrowserContent: View {
         .padding(.horizontal, Space.sm)
         .frame(height: InspectorMetrics.headerHeight)
         .overlay(alignment: .bottom) { PanelRule() }
+    }
+
+    private func machine(_ id: String, title: Text, selected: Bool) -> some View {
+        Button {
+            machinesOpen = false
+            history = nil
+            live.selectTarget(id)
+        } label: {
+            HStack(spacing: Space.sm) {
+                title.lineLimit(1)
+                Spacer()
+                if selected { Image(icon: "checkmark") }
+            }
+            .font(RiffetFont.label)
+            .padding(Space.sm)
+        }
+        .buttonStyle(HoverRowStyle())
     }
 
     private func navButton(_ icon: String, label: LocalizedStringKey, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -143,8 +173,8 @@ private struct BrowserContent: View {
                 Button("拒绝") { live.answer(pending.id, allow: false) }.buttonStyle(SolidButtonStyle(kind: .secondary))
                 Button("允许") { live.answer(pending.id, allow: true) }.buttonStyle(SolidButtonStyle(kind: .primary))
             } else {
-                Text(verbatim: pending.reason ?? "").lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
-                Button("完成") { live.command("done") }.buttonStyle(SolidButtonStyle(kind: .primary))
+                (pending.reason?.isEmpty == false ? Text(verbatim: pending.reason ?? "") : Text("已暂停 Agent 操作")).lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+                Button("完成") { live.done(pending.id) }.buttonStyle(SolidButtonStyle(kind: .primary))
             }
         }
         .font(RiffetFont.caption)
@@ -167,7 +197,7 @@ private struct BrowserContent: View {
     @ViewBuilder private var content: some View {
         ZStack {
             palette.bgSubtle
-            if let state, !state.installed {
+            if let state, !state.installed, live.errorMessage == nil {
                 Text("需要先选择或下载浏览器").font(RiffetFont.label).foregroundStyle(palette.fg3)
                     .multilineTextAlignment(.center).padding(Space.lg)
             } else if let section = Binding($history), let library, state?.pending == nil {
@@ -241,6 +271,9 @@ private struct BrowserTabControls: View {
             })
             PanelRule()
             command("新建网页标签页", icon: "plus") { run { live.newTab() } }
+            if live.state?.pending == nil {
+                command("接管浏览器", icon: "hand.raised") { run { live.command("takeOver") } }
+            }
             if active?.isolated != true, live.library != nil, live.state?.pending == nil {
                 command("最近关闭", icon: "clock.arrow.circlepath") { tabsOpen = false; history = .closed }
             }

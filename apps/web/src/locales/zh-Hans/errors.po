@@ -304,6 +304,11 @@ msgstr "收藏已满，请先移除一个网站"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
+msgid "error.BROWSER_BUSY"
+msgstr "浏览器任务进行中，请稍后再试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
 msgid "error.BROWSER_CONFIRM_TIMEOUT"
 msgstr "等待确认超时（2 分钟），请在浏览器面板中允许后重试"
 
@@ -316,6 +321,11 @@ msgstr "你已拒绝这项浏览器操作"
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_FAILED"
 msgstr "浏览器操作失败，请重试"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_HANDOFF_PENDING"
+msgstr "浏览器已由用户接管，等待用户完成操作"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json
@@ -341,6 +351,11 @@ msgstr "没有打开的浏览器标签页，请先打开网页"
 #: ../../i18n/errors/channels.json
 msgid "error.BROWSER_NOT_INSTALLED"
 msgstr "未检测到可用的浏览器，请在浏览器插件设置中下载，或选择本机 Chrome"
+
+#. js-lingui-explicit-id
+#: ../../i18n/errors/channels.json
+msgid "error.BROWSER_ORIGIN_CHANGED"
+msgstr "页面已切换到其他站点，已停止执行保存的流程"
 
 #. js-lingui-explicit-id
 #: ../../i18n/errors/channels.json

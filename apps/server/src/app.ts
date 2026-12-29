@@ -169,7 +169,8 @@ import { normalizeAppLocale, requestLocale } from './locale.js';
 import { TaskWorkspaceService } from './task-workspaces/index.js';
 import { RiffetMcpCredentials } from './riffet-mcp/credentials.js';
 import { NoticeLog } from './riffet-mcp/notices.js';
-import { RiffetMcpService } from './riffet-mcp/service.js';
+import { openLinkedChannel } from './plugins/linked-channel.js';
+import { RiffetMcpService, serverGroupIds } from './riffet-mcp/service.js';
 import { RemoteJobDelivery, type RemoteJobSessionDeliveryState } from './riffet-mcp/remote-delivery.js';
 import { DeviceChannel } from './riffet-mcp/devices.js';
 import { T2Bridge } from './riffet-mcp/t2-bridge.js';
@@ -520,6 +521,7 @@ export async function createApp(options: AppOptions = {}) {
       remove:serverId=>requireLinks().remove(serverId),
       requestJson:(serverId,method,path,body,options)=>requireLinks().requestJson(serverId,method,path,body,options),
       requestStream:(serverId,method,path,options)=>requireLinks().requestStream(serverId,method,path,options),
+      openChannel:(id,channel,sessionId,receiver,signal)=>openLinkedChannel(requireLinks(),store,id,channel,sessionId,receiver,signal),
       openLoopback:(serverId,port)=>requireLinks().openLoopback(serverId,port),
     },
     // In-process mobile plugins (built-in reflex and trusted marketplace plugins such as mobile-turn-game) call the conversation's bound phones through the same gated bridge as device_* tools.
@@ -554,7 +556,7 @@ export async function createApp(options: AppOptions = {}) {
     },
     // docs/BROWSER.md §2: what a plugin with agent tools or channels may read and do in a conversation.
     sessions:{
-      get:id=>{let session;try{session=store.getSession(id);}catch{return undefined;}let projectPath:string|undefined;try{projectPath=store.getProject(session.projectId).cwd;}catch{/* removed project */}return {id:session.id,title:session.title,projectId:session.projectId,...(projectPath?{projectPath}:{}),archived:Boolean(session.archivedAt)};},
+      get:id=>{let session;try{session=store.getSession(id);}catch{return undefined;}let projectPath:string|undefined;try{projectPath=store.getProject(session.projectId).cwd;}catch{/* removed project */}return {id:session.id,serverIds:serverGroupIds(session),title:session.title,projectId:session.projectId,...(projectPath?{projectPath}:{}),archived:Boolean(session.archivedAt)};},
       wake:(id,note)=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);orchestrationRef.scheduleWakeup(id,{dueAt:new Date(),note});},
       notify:(id,notice)=>{notices.add({sessionId:id,...(notice.title?{title:notice.title}:{}),body:notice.body,source:'agent'});},
       saveImage:async(id,image)=>{const attachment=await workspace.upload(store.getProject(store.getSession(id).projectId),{name:image.name,mimeType:image.mimeType,dataBase64:image.data.toString('base64')});return {id:attachment.id,path:attachment.path};},

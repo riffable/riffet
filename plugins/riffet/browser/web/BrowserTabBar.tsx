@@ -7,6 +7,7 @@ import { catalogs } from './messages';
 export type BrowserToolbarSize = 'full' | 'compact' | 'minimal';
 
 interface Props {
+  canTakeOver: boolean;
   toolbar: BrowserToolbarSize;
   tabs: readonly BrowserTab[];
   icons: ReadonlyMap<string, BrowserSite>;
@@ -17,7 +18,7 @@ interface Props {
 
 const command = 'h-8 w-full justify-start gap-2 rounded-menu-item px-2 text-sm font-normal touch-target:min-h-11';
 
-export function BrowserTabsMenu({ toolbar, tabs, icons, send, overlay, onClosed }: Props) {
+export function BrowserTabsMenu({ canTakeOver, toolbar, tabs, icons, send, overlay, onClosed }: Props) {
   const m = useMessages(catalogs);
   const { ui } = usePluginHost();
   const [open, setOpen] = useState(false);
@@ -85,6 +86,9 @@ export function BrowserTabsMenu({ toolbar, tabs, icons, send, overlay, onClosed 
       </div>
       <div className="mt-1 flex flex-col edge-t pt-1">
         <ui.Button variant="ghost" className={command} onClick={add}><Icon name="plus" />{m.newTab}</ui.Button>
+        {canTakeOver && <ui.Button variant="ghost" className={command} onClick={() => { setOpen(false); send({ type: 'takeOver' }); }}>
+          <Icon name="pause" />{m.takeOver}
+        </ui.Button>}
         {onClosed && (
           <ui.Button variant="ghost" className={command} onClick={() => { setOpen(false); onClosed(); }}>
             <Icon name="rotate-ccw" />{m.closed}

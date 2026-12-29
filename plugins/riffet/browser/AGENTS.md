@@ -14,7 +14,7 @@ Agent 与用户共用的托管浏览器：服务端用 playwright-core 驱动 Ch
 - 装配与释放 → `activate.ts#activate`；插件开启时才加载（`index.ts#browser`）。
 - 浏览器上下文与会话标签页、等待用户的状态、观看者 → `browsers.ts#Browsers`；浏览器选择与安装位置在 `engine.ts#browserChoice`。
 - 起始页 → `library.ts#BrowserLibraryStore` 持久化和去重，`visits.ts#trackVisits` 只接普通标签页的主框架。历史和收藏只在有 chat 权限的实时连接上传输；来源会话按连接查询可见标题。清空、删除和换页后，晚到的标题、图标不能写回旧记录。
-- 新增 Agent 工具 → `tools.ts#toolGroup`；点击、输入等步骤在 `act.ts#ACTIONS`，页面文本快照在 `snapshot.ts`。
+- 新增 Agent 工具 → `tools.ts#toolGroup`；点击、输入等步骤在 `action-plan.ts#ACTIONS`，页面文本快照在 `snapshot.ts`。
 - 新增确认类别 → `protocol.ts#BrowserRiskCategory`，词表与站点匹配在 `risk.ts`。
 - 面板消息 → `protocol.ts` 定义（服务端、Web 与 macOS 共用），服务端处理在 `live.ts#liveChannel`，Web 面板在 `web/BrowserPanel.tsx`。
 - 设置页 → `page.ts#browserPage`。
@@ -29,6 +29,9 @@ Agent 与用户共用的托管浏览器：服务端用 playwright-core 驱动 Ch
 
 ## 外部行为
 
+- 执行位置由面板选择，`targets.ts` 只经已授权的直连服务器转发，切换后先重新读页面，断线不重发操作。接管优先于导航队列，期间所有工具暂停，`done` 后清空旧基线再恢复。
+- 快照与标注先按视口筛选，再限制数量。升级 Playwright 后用 `pnpm exec tsx scripts/bench-browser.ts` 验证长表末行、iframe 坐标、资料隔离和重定向。
+
 - 地址栏的历史搜索在本地完成。保存网址前，`library.ts#savedUrl` 对主地址、片段和嵌套返回地址检查凭据，解析参数名后再判断。插件双向通道在入口服务器检查 `chat`，转发采用相同规则。
 
 - 网页标签操作只放在浏览器工具栏。工作台标题栏的加号始终打开面板的新标签页，切换到浏览器时也一样。
@@ -37,6 +40,8 @@ Agent 与用户共用的托管浏览器：服务端用 playwright-core 驱动 Ch
 - 依赖 Playwright 的 AI 模式 aria 快照（`[ref=eN]`）；Playwright 升级后核对 `snapshot.ts` 的角色过滤与 `act.ts` 的 ref 定位。
 
 ## 排障
+
+- 跨站 iframe 的敏感动作需同时检查顶层与目标文档的域名。正文、表格、操作结果和快照中的链接沿用浏览器的凭据过滤规则。
 
 - 网站图标缺失时，先核对默认资料的 `Default/Favicons` 是否为相同完整网址保存了位图。Chromium 会延后提交。由 `favicons.ts` 监听写入并在私有副本上只读查询，`library.ts#setIcons` 只更新已有行，按 `chat` 权限发送增量，禁止用外部服务查询访问过的网址。
 

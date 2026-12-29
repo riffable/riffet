@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { PLUGIN_CHANNEL_ROUTE } from '@contracts';
-import { useMessages, usePluginHost, type ViewProps } from '@riffet/plugin-web';
-import { BROWSER_LIVE_CHANNEL, BROWSER_PLUGIN_ID, type BrowserLibrary, type BrowserLiveClientMessage, type BrowserLiveServerMessage, type BrowserLiveState, type BrowserModifiers, type BrowserSite } from '../protocol';
+import { Icon, useMessages, usePluginHost, type ViewProps } from '@riffet/plugin-web';
+import { BROWSER_LIVE_CHANNEL, BROWSER_PLUGIN_ID, type BrowserLibrary, type BrowserLiveClientMessage, type BrowserLiveServerMessage, type BrowserLiveState, type BrowserModifiers, type BrowserSite, type BrowserTargets } from '../protocol';
 import { BrowserTabsMenu, type BrowserToolbarSize } from './BrowserTabBar';
 import { BrowserAddress } from './BrowserAddress';
 import { BrowserStart } from './BrowserStart';
@@ -38,9 +38,11 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
   const m = useMessages(catalogs);
   const { ui, navigation, request } = usePluginHost();
   const channelUrl = request.channelUrl?.(BROWSER_LIVE_CHANNEL, sessionId) ?? socketUrl(sessionId);
+  const [targets, setTargets] = useState<BrowserTargets>();
   const [state, setState] = useState<BrowserLiveState>();
   const [failure, setFailure] = useState<Extract<BrowserLiveServerMessage, { type: 'error' }>>();
-  const error = failure?.code === 'BROWSER_INVALID_BOOKMARK' ? m.invalidBookmark
+  const error = failure?.code === 'LINK_FAILED' ? m.unavailable : failure?.code === 'BROWSER_BUSY' ? m.busy
+    : failure?.code === 'BROWSER_INVALID_BOOKMARK' ? m.invalidBookmark
     : failure?.code === 'BROWSER_BOOKMARK_LIMIT' ? m.bookmarkLimit : failure?.message;
   const [library, setLibrary] = useState<BrowserLibrary>();
   const [mode, setMode] = useState<'start' | 'history' | 'closed'>('start');
@@ -104,7 +106,8 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
         if (typeof event.data !== 'string') { draw(event.data as ArrayBuffer); return; }
         let message: BrowserLiveServerMessage;
         try { message = JSON.parse(event.data) as BrowserLiveServerMessage; } catch { return; }
-        if (message.type === 'state') { setState(message); setFailure(undefined); }
+        if (message.type === 'targets') setTargets(message);
+        else if (message.type === 'state') { setState(message); setFailure(undefined); }
         else if (message.type === 'library') { setLibrary(message); setFailure(undefined); }
         else if (message.type === 'visit') {
           const { visit, limit } = message;
@@ -130,6 +133,13 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
       };
       ws.onclose = (event) => {
         if (socket.current === ws) { socket.current = undefined; setLibrary(undefined); }
+        if (event.code === 4000 && !closed) {
+          queued.current = undefined;
+          setState(undefined);
+          setMode('start');
+          connect();
+          return;
+        }
         // 4404 (no such conversation) and 4503 (plugin off) do not get better by retrying soon.
         if (closed || event.code === 4404) return;
         retry = window.setTimeout(connect, event.code === 4503 ? 10_000 : delay);
@@ -273,14 +283,15 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
             </ui.Button>
           </ui.Tip>
         )}
+        {targets && (targets.options.length > 0 || targets.selected) && <BrowserMachine targets={targets} disabled={!!pending} send={send} />}
         {state?.installed && (
-          <BrowserTabsMenu toolbar={toolbar} tabs={tabs} icons={icons} send={send} overlay={overlay} onClosed={shared ? () => setMode('closed') : undefined} />
+          <BrowserTabsMenu canTakeOver={!pending} toolbar={toolbar} tabs={tabs} icons={icons} send={send} overlay={overlay} onClosed={shared ? () => setMode('closed') : undefined} />
         )}
       </div>
       {pending && (
         <div className="flex shrink-0 items-start gap-2 border-b border-line bg-warning-soft px-3 py-2 text-xs">
           <span className="max-h-24 min-w-0 flex-1 overflow-y-auto break-words leading-5 text-fg">
-            {pending.kind === 'confirm' ? `${m.category[pending.category]} · ${pending.target}` : pending.reason}
+            {pending.kind === 'confirm' ? `${m.category[pending.category]} · ${pending.target}` : pending.reason || m.paused}
           </span>
           <div className="flex shrink-0 items-center gap-1.5">
             {pending.kind === 'confirm' ? (
@@ -288,14 +299,14 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
                 <ui.Button variant="ghost" size="xs" onClick={() => send({ type: 'answer', id: pending.id, allow: false })}>{m.deny}</ui.Button>
                 <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'answer', id: pending.id, allow: true })}>{m.allow}</ui.Button>
               </>
-            ) : <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'done' })}>{m.done}</ui.Button>}
+            ) : <ui.Button variant="primary" size="xs" onClick={() => send({ type: 'done', id: pending.id })}>{m.done}</ui.Button>}
           </div>
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-subtle">
         {state && !state.installed ? <div className="flex flex-col items-center gap-3 px-6 text-center text-sm text-fg-3">
-            {m.notInstalled}
-            {navigation.openPluginPage && <ui.Button variant="secondary" size="xs" onClick={() => navigation.openPluginPage?.()}>{m.openSettings}</ui.Button>}
+            {failure?.code !== 'LINK_FAILED' && m.notInstalled}
+            {!targets?.selected && navigation.openPluginPage && <ui.Button variant="secondary" size="xs" onClick={() => navigation.openPluginPage?.()}>{m.openSettings}</ui.Button>}
           </div>
           : !running ? <GlobeIcon className="size-8 text-fg-4" />
             : (
@@ -328,5 +339,29 @@ function LiveBrowser({ sessionId, visible, signal }: { sessionId: string; visibl
         />
       </div>
     </div>
+  );
+}
+
+function BrowserMachine({ targets, disabled, send }: {
+  targets: BrowserTargets; disabled: boolean; send: (message: BrowserLiveClientMessage) => void;
+}) {
+  const { ui } = usePluginHost();
+  const m = useMessages(catalogs);
+  const [open, setOpen] = useState(false);
+  if (!ui.Popover) return null;
+  const options = [{ id: '', name: m.owner }, ...targets.options];
+  const selected = options.find(option => option.id === targets.selected);
+  return (
+    <ui.Popover open={open} onOpenChange={setOpen} align="end" side="bottom" tip={selected?.name ?? m.machine} className="w-60 p-1"
+      trigger={<ui.Button variant="quiet" size="icon-sm" disabled={disabled} aria-label={m.machine} aria-description={selected?.name}
+        aria-pressed={!!targets.selected} className="aria-pressed:bg-active"><Icon name="server" /></ui.Button>}>
+      {options.map(({ id, name }) => (
+        <ui.Button key={id} variant="ghost" aria-pressed={targets.selected === id}
+          className="h-8 w-full justify-start gap-2 rounded-menu-item px-2 text-sm font-normal touch-target:min-h-11"
+          onClick={() => { setOpen(false); send({ type: 'target', id }); }}>
+          <span className="truncate">{name}</span>{id === targets.selected && <Icon name="check" />}
+        </ui.Button>
+      ))}
+    </ui.Popover>
   );
 }

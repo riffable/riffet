@@ -1,7 +1,7 @@
 // The live channel (docs/BROWSER.md §5): frames out, the user's input and answers in. The user's input goes to the
 // page at any time, alongside the agent's; `done` answers a `browser_handoff`.
 
-import type { PluginChannelHandler, PluginHost } from '@riffet/plugin-api';
+import type { PluginChannelHandler, PluginChannelSocket, PluginHost } from '@riffet/plugin-api';
 import type { Browsers, SessionBrowser } from './browsers.js';
 import type { BrowserLiveClientMessage, BrowserModifiers } from './protocol.js';
 import { withScheme } from './risk.js';
@@ -46,18 +46,22 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
     try { await run(); } finally { for (const name of held.reverse()) await page!.keyboard.up(name).catch(() => undefined); }
   }
 
-  async function handle(session: SessionBrowser, message: BrowserLiveClientMessage): Promise<void> {
+  async function handle(session: SessionBrowser, message: BrowserLiveClientMessage, socket: PluginChannelSocket): Promise<void> {
     if (message.type === 'answer') { if (typeof message.id === 'string' && typeof message.allow === 'boolean') browsers.answer(session, message.id, message.allow); return; }
-    if (message.type === 'done') { browsers.done(session); return; }
+    if (message.type === 'done') {
+      if (message.id === undefined || message.id === session.pending?.id) browsers.done(session, session.peer ? () => socket.send(JSON.stringify({ type: 'wake' })) : undefined);
+      return;
+    }
     switch (message.type) {
       case 'bookmark': case 'unbookmark': case 'moveBookmark': case 'forget': case 'clearHistory':
-        browsers.library.edit(message);
+        if (!session.peer) browsers.library.edit(message);
         return;
       case 'restore':
-        if (typeof message.url !== 'string' || !browsers.library.canRestore(message.url)) return;
+        if (session.peer || typeof message.url !== 'string' || !browsers.library.canRestore(message.url)) return;
         message = { type: 'newTab', url: message.url };
         break;
     }
+    if (message.type === 'navigate' || message.type === 'reload' || message.type === 'back' || message.type === 'forward') await browsers.prepare(session);
     browsers.userInput(session, !(message.type === 'mouse' && message.action === 'move') && message.type !== 'select');
     if (message.type === 'newTab' && message.url === undefined) { await browsers.newTab(session); return; }
     if (message.type === 'navigate' || message.type === 'newTab') {
@@ -112,16 +116,18 @@ export function liveChannel(browsers: Browsers, host: PluginHost): PluginChannel
       context.signal.addEventListener('abort', () => void browsers.removeViewer(session, socket), { once: true });
       return {
         message(data) {
-          if (!context.canChat) return;
-        const message = parse(data);
+          if (!context.canChat || context.signal.aborted) return;
+          const message = parse(data);
           if (!message) return;
+          // Control changes must not wait behind a navigation or a page blocked on input.
+          if (message.type === 'takeOver') return browsers.takeOver(session);
           const tail = tails.get(session.id);
           if (tail && merge(tail, message)) return;
           tails.set(session.id, message);
           const previous = chains.get(session.id) ?? Promise.resolve();
           const next = previous.then(() => {
             if (tails.get(session.id) === message) tails.delete(session.id);
-            if (!context.signal.aborted && context.canChat) return handle(session, message);
+            if (!context.signal.aborted && context.canChat) return handle(session, message, socket);
           }).catch(error => {
             socket.send(JSON.stringify({ type: 'error', code: (error as { code?: string }).code ?? 'BROWSER_FAILED', message: String((error as Error).message ?? error).split('\n')[0] }));
           }).finally(() => {

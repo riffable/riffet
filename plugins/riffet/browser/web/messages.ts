@@ -3,6 +3,13 @@ import type { MessageCatalogs } from '@riffet/plugin-web';
 // The browser panel's own text (docs/BROWSER.md §5); `zh-Hans` is the source and `en` follows its keys.
 
 const zhHans = {
+  takeOver: '接管浏览器',
+  paused: '已暂停 Agent 操作',
+  machine: '浏览器运行位置',
+  owner: '会话服务器',
+  unavailable: '无法连接所选浏览器，请检查会话授权和对端的浏览器设置。',
+  busy: '浏览器任务进行中',
+
   back: '后退',
   forward: '前进',
   reload: '刷新',
@@ -62,6 +69,13 @@ const zhHans = {
 type Messages = typeof zhHans;
 
 const en: Messages = {
+  takeOver: 'Take over browser',
+  paused: 'Agent paused',
+  machine: 'Browser location',
+  owner: 'Conversation server',
+  unavailable: 'Cannot reach the selected browser. Check session access and the other server’s browser settings.',
+  busy: 'Browser task in progress',
+
   back: 'Back',
   forward: 'Forward',
   reload: 'Reload',
