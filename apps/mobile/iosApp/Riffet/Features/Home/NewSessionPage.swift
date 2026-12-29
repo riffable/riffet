@@ -92,7 +92,11 @@ struct NewSessionPage<Dock: View>: View {
                 .contentShape(Rectangle())
                 .onTapGesture(perform: dismissKeyboard)
             GeometryReader { room in
-                if tablet { tabletStage(room.size) } else { stage(room.size) }
+                if tablet { tabletStage(room.size) } else {
+                    let fold = room.activeDivision
+                    let height = fold.flatMap { $0.width > $0.height ? $0.minY : nil } ?? room.size.height
+                    stage(CGSize(width: room.size.width, height: min(room.size.height, height)))
+                }
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -44,7 +44,7 @@ public struct NetworkChannelsSection: View {
                 ForEach(channels, id: \.id) { channel in
                     NavigationLink {
                         channel.makeContentView()
-                            .background(TabBarVisibility(hidden: true))
+                            .toolbarVisibility(.hidden, for: .tabBar)
                     } label: {
                         HStack(spacing: RiffetMetrics.groupGap) {
                             SettingsIcon(symbol: channel.icon)

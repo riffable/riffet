@@ -6,6 +6,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- iPhone has a taller glass tab bar that shares a surface with the new session and team composers. The selection slides even on the first switch after launch and follows your finger when you drag across the bar. On iPhone Duo, tabs appear as separate glass buttons along the side. The session list stays beside the conversation when you unfold the phone in landscape.
 - Web videos open in the built-in player, fit the preview, and pause when you switch away. If playback fails, you can retry or download the file.
 - On the web, a diagonal wave of light moves across nine dots while a reply is in progress. Conversation spacing, sidebar headings and floating panel tabs are easier to follow, and service metrics fill complete rows.
 - On Mac, Activity charts use the available window width up to the dashboard limit. Pinning or unpinning a sidebar item no longer briefly restores the previous order.
@@ -33,6 +34,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### iPhone
 
+- Opening a conversation no longer leaves tab icons briefly visible over the reply controls.
 - Review workflow deliveries, compare revisions, see command results and preview merges. From task details, preview and undo submitted file changes.
 - Long replies, tables and grouped tools load in smaller sections. Image previews load first, and reopening a picture reuses cached content when available.
 

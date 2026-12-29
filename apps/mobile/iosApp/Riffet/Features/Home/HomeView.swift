@@ -67,6 +67,9 @@ struct RiffetRootView: View {
     let workbench: Workbench?
     @Environment(\.palette) private var palette
     @Environment(AppModel.self) private var model
+    @Environment(\.hasVerticalBar) private var verticalBar
+    @Environment(\.horizontalSizeClass) private var horizontalSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var pad = PadScene()
     @State private var previousWidth: CGFloat = 0
     @State private var windowed = false
@@ -77,6 +80,7 @@ struct RiffetRootView: View {
     // load-bearing, not decoration: without tags TabView loses the selection on any redraw driven by a global
     // observable change.
     @State private var tabRaw = RootTab.launch.rawValue
+    @State private var tabSlide = RiffetTabSlide()
     @SceneStorage("riffet.root-tab") private var storedTab = RootTab.launch.rawValue
     @State private var restoredTab = false
     /// Tabs mounted so far: cold start mounts ONLY the active tab (matching Android `RiffetRetainedTabPager`),
@@ -120,13 +124,20 @@ struct RiffetRootView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let layout = PadLayout(width: geometry.size.width, height: geometry.size.height, previousWidth: previousWidth, inspectorRequested: pad.inspectorOpen, windowed: windowed, isPad: UIDevice.current.userInterfaceIdiom == .pad)
+            let layout = PadLayout(width: geometry.size.width, height: geometry.size.height,
+                                   previousWidth: previousWidth, inspectorRequested: pad.inspectorOpen,
+                                   windowed: windowed, isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                   connected: workbench != nil, regular: horizontalSize == .regular && verticalSize == .regular,
+                                   verticalBar: verticalBar, division: geometry.activeDivision)
             let floating = layout.isTablet && !layout.sidebarDocked && pad.sidebarOpen && layout.width >= previousWidth
             @Bindable var pad = pad
             tabs(layout: layout)
-                .padding(.leading, layout.sidebarDocked && workbench != nil ? RiffetMetrics.sidebarWidth : 0)
                 .overlay(alignment: .leading) {
-                    if let workbench, layout.sidebarDocked || floating || pad.sidebarPicker {
+                    if let columns = layout.sessionColumns {
+                        NavigationStack { taskList(besideDetail: true) }
+                            .frame(width: columns.listWidth)
+                            .tint(palette.accent)
+                    } else if let workbench, layout.sidebarDocked || floating || pad.sidebarPicker {
                         ZStack(alignment: .leading) {
                             if floating { PadScrim { pad.sidebarOpen = false } }
                             PadSidebar(workbench: workbench, sessionID: openTaskID, actions: sidebarActions,
@@ -139,7 +150,9 @@ struct RiffetRootView: View {
                         }
                     }
                 }
-                .background { PadWindowMeasurement { windowed = $0 }.allowsHitTesting(false) }
+                .background {
+                    if layout.isPad { PadWindowMeasurement { windowed = $0 }.allowsHitTesting(false) }
+                }
                 .environment(\.padLayout, layout)
                 .environment(\.padScene, pad)
                 .environment(\.teamNavigator, refreshedTeamNavigator)
@@ -240,8 +253,10 @@ struct RiffetRootView: View {
         if layout.isTablet {
             pad.search()
         } else {
-            tabRaw = RootTab.tasks.rawValue
-            taskPath = []
+            if layout.sessionColumns == nil {
+                tabRaw = RootTab.tasks.rawValue
+                taskPath = []
+            }
             pad.taskSearchOpen = true
         }
     }
@@ -295,7 +310,12 @@ struct RiffetRootView: View {
     private func tabs(layout: PadLayout) -> some View {
         let teamBadge = workbench?.teamBadgeCount ?? 0
         let tasksBadge = (workbench?.tasksBadgeCount ?? 0) + (workbench?.plugins.waitingApprovals ?? 0)
-        let navigation = layout.isTablet ? nil : RiffetHomeTabs(selection: tabSelection, teamBadge: teamBadge, sessionBadge: tasksBadge)
+        // Keep TabView at the window's full width. Insetting it also moves the
+        // system vertical toolbar out of the window when rotating back to landscape.
+        let sidebarInset = layout.sidebarInset
+        func navigation(_ page: RootTab) -> RiffetHomeTabs {
+            RiffetHomeTabs(page: page, selection: tabSelection, slide: tabSlide, teamBadge: teamBadge, sessionBadge: tasksBadge)
+        }
         return TabView(selection: tabSelection) {
             NavigationStack(path: $newPath) {
                 Group {
@@ -311,8 +331,10 @@ struct RiffetRootView: View {
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
             .riffetToastHost()
+            .padding(.leading, sidebarInset)
             .tint(palette.accent)
             .tabItem { RootTab.newTask.tabIcon }
+            .environment(\.homeTabs, navigation(.newTask))
             .tag(RootTab.newTask)
             NavigationStack(path: $assistantPath) {
                 Group {
@@ -329,18 +351,24 @@ struct RiffetRootView: View {
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
             .riffetToastHost()
+            .padding(.leading, sidebarInset)
             .tint(palette.accent)
             .tabItem { RootTab.assistant.tabIcon }
+            .environment(\.homeTabs, navigation(.assistant))
             .tag(RootTab.assistant)
             .badge(teamBadge)
             NavigationStack(path: $taskPath) {
-                taskList
+                Group {
+                    if layout.hasSessionList { TaskDetailPlaceholder() } else { taskList(besideDetail: false) }
+                }
                     .modifier(RiffetTabRoot())
                     .navigationDestination(for: MobileRoute.self) { destination($0) }
             }
             .riffetToastHost()
+            .padding(.leading, sidebarInset)
             .tint(palette.accent)
             .tabItem { RootTab.tasks.tabIcon }
+            .environment(\.homeTabs, navigation(.tasks))
             .tag(RootTab.tasks)
             .badge(tasksBadge)
             NavigationStack {
@@ -351,13 +379,14 @@ struct RiffetRootView: View {
                 }
             }
             .riffetToastHost()
+            .padding(.leading, sidebarInset)
             .tint(palette.accent)
             .tabItem { RootTab.settings.tabIcon }
+            .environment(\.homeTabs, navigation(.settings))
             .tag(RootTab.settings)
         }
         // The bar's current icon is primary; each page below goes back to accent.
         .tint(palette.primary)
-        .environment(\.phoneHomeTabs, navigation)
         .environment(\.pluginState, workbench?.plugins)
         .task {
             consumeNavigation()
@@ -380,12 +409,15 @@ struct RiffetRootView: View {
         .onChange(of: model.pendingHome) { _, _ in consumeNavigation() }
         .onChange(of: model.pendingApproval) { _, _ in consumeNavigation() }
     }
-    @ViewBuilder private var taskList: some View {
+    @ViewBuilder private func taskList(besideDetail: Bool) -> some View {
         if let workbench {
-            if mountedTabs.contains(.tasks) || currentTab == .tasks {
+            if besideDetail || mountedTabs.contains(.tasks) || currentTab == .tasks {
                 // The action is refreshed each pass and handed over as the same object, so a push does not
                 // count as a change to the list: a closure would, and the list body would run again.
-                SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop, onOpen: phoneActions, isTabVisible: currentTab == .tasks && taskPath.isEmpty,
+                SessionHomeView(workbench: workbench, scrollToTop: tasksScrollTop,
+                                openSessionID: besideDetail ? openTaskID : nil,
+                                onOpen: besideDetail ? sidebarActions : phoneActions,
+                                isTabVisible: besideDetail || (currentTab == .tasks && taskPath.isEmpty),
                                 onOpenInbox: openInbox, onNewSessionInProject: { id in
                                     guard workbench.projects.contains(where: { $0.id == id }),
                                           workbench.drafts.selectNewTarget(id, server: workbench.serverOf(id)) else { return }
@@ -413,17 +445,20 @@ struct RiffetRootView: View {
         withTransaction(swap) { taskPath = [route] }
     }
     @ViewBuilder private func destination(_ route: MobileRoute) -> some View {
-        switch route {
-        case let .session(id, attention):
-            if let workbench { ConversationView(workbench: workbench, sessionID: id, focusApproval: attention).id(id)
-                .background(TabBarVisibility(hidden: true)) }
-        case let .message(id, sequence):
-            if let workbench { ConversationView(workbench: workbench, sessionID: id, focusSequence: sequence).id(id)
-                .background(TabBarVisibility(hidden: true)) }
-        case let .member(id):
-            if let workbench { TeamMemberPage(workbench: workbench, memberID: id).id(id).background(TabBarVisibility(hidden: true)) }
-        case let .approval(server, key):
-            if let workbench { PluginApprovalView(workbench: workbench, serverID: server, key: key).id(server + "|" + key).background(TabBarVisibility(hidden: true)) }
+        if let workbench {
+            Group {
+                switch route {
+                case let .session(id, attention):
+                    ConversationView(workbench: workbench, sessionID: id, focusApproval: attention).id(id)
+                case let .message(id, sequence):
+                    ConversationView(workbench: workbench, sessionID: id, focusSequence: sequence).id(id)
+                case let .member(id):
+                    TeamMemberPage(workbench: workbench, memberID: id).id(id)
+                case let .approval(server, key):
+                    PluginApprovalView(workbench: workbench, serverID: server, key: key).id(server + "|" + key)
+                }
+            }
+            .modifier(RiffetSideNavigation())
         }
     }
     private var stackTop: MobileRoute? {

@@ -27,6 +27,8 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 
 ## 外部行为
 
+- Duo 横向内屏开合只改栏宽，保留列表和会话。竖栏与底栏互斥。
+
 - 音视频与 Mac 共用 `AuthenticatedMediaLoader`，iPhone 单独校验配对证书。
 
 - 续读只认主会话 turn 起点，失败或拖动即取消。
@@ -47,19 +49,21 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 
 ## 排障
 
+- 底栏按钮留在根页的 `RiffetHomeDock`。等 `onDisappear` 隐藏会盖住详情。列表用 UIKit 主操作打开详情。
+
 - 重开会话时消息跳动，用 `pnpm perf:ios open <会话 ID>` 对照贴底偏差和同一行位移。首次贴底由 `ConversationTranscriptList.Controller` 在回复栏和末屏测量后完成，页面只对具体跳转发定位请求。
 - 模型面板的 Agent 行只列出当前项和可用项。切换时高亮跟随草稿，服务商不足两个时不留空行。目录和用量缓存的编解码由 `ModelPanelStorage` 串行处理，视图只查内存。
 - 会话详情靠转录列表的底部留量让末条消息滚到操作区上方，底色只画在控件内。
-- 团队根页滚动或选字时保留底栏，只有压栈会话详情使用阅读栏。长按正文选字时，可选文本会接管输入焦点。回复框的显示还要看当前会话的草稿，空框拖动时才主动失焦。硬件键盘下轻点正文也要能收起空框，不能依赖屏幕键盘通知。
+- 团队根页滚动或选字保留导航，压栈详情才用阅读栏。选字会接管焦点，回复框仍按草稿显示。拖动只让空框失焦，硬件键盘下轻点正文也应收起空框。
 
 - 打开成员或会话时在 `Dictionary._forceBridgeFromObjectiveC` 崩溃，检查过程标题是否读取了 `ToolView.contents`。嵌套 JSON 会在 Swift 取数组时强转失败。工具内容由 Kotlin 解析，Swift 只读展示结果。回归时从两个入口打开带嵌套工具输出的已完成回合。
 
-- 会话列表滚动时，行在顶栏下沿被切断，检查 `SessionHomeView.decoratedHome` 是否让集合视图延伸到顶部安全区。首行位置由 UIKit 调整，导航栏用系统滚动边缘效果。iPhone 上集合视图延伸到底栏下方，`contentInset.bottom` 只补底栏高度，保证末行能滚到底栏上方。
+- 会话列表顶端被切断时，检查 `SessionHomeView.decoratedHome` 是否延伸到顶部安全区，由 UIKit 排首行。底栏下方可滚动，`contentInset.bottom` 补底栏和间距，竖栏时清零。
 - 会话列表或长转录卡顿，用 `pnpm perf:ios` 测量，断开 XCTest。诊断入口在 `Riffet/Platform/PerfProbe.swift`。真机先跑 `pnpm perf:ios trace 45 ConversationView.body.getter`，连接已运行的 App。
 - 工具组在 `ConversationToolPresentationMemo` 按条目身份复用。合并详情每项独占一行，`ExpandedToolReader` 只在行可见时持有当前通道的全文。
 - 首屏空白查 `ConversationTranscriptProse` 的排版回调。首次定位前先保留排好的行，显示后再按视口裁剪。滚动只暂停新图片和详情读取，已显示的内容保留。
 - 切服后出现旧数据，检查操作是否仍持有旧 `Workbench.api`。
-- 切换标签时选中动画播两次、目标页 `onAppear` → `onDisappear` → `onAppear`：`TabView` 的选中值不能只放在 `@SceneStorage`，同一次更新里读回的是旧值，标签栏会先退回原标签。选中值用 `@State`，`@SceneStorage` 只做恢复（`Riffet/Features/Home/HomeView.swift`）。真机上用 `devicectl device process launch --console` 加 `OS_ACTIVITY_DT_MODE=1` 读日志和 `StallMonitor`（启动参数 `-riffet.perf.stallMs 17`）。
+- 冷启动轻点切页，目标胶囊进窗口并布局后再滑动。拖动不重播。动画重复查 `Riffet/Features/Home/HomeView.swift` 的 `TabView`。选中值用 `@State`，`@SceneStorage` 仅做恢复，同次更新会读到旧值。真机用 `devicectl device process launch --console`、`OS_ACTIVITY_DT_MODE=1` 和 `-riffet.perf.stallMs 17` 查日志。
 - 头像、附件、图片在 iPhone 上都不显示，Android 正常，`devicectl --console` 里请求发往配对时的地址并超时：原生加载资源（`Riffet/App/ResourceClient.swift`）不经共享客户端的 `ServerRouting`，地址要用 `transportUrl` 换成服务器当前的路由（`ServerRoutes`），凭据仍按配对的源取。项目 HTML 站点（`siteURL`）载入 WebView 的地址还没走路由。
 - 推送未到或无法打开时，检查 `Riffet/Platform/RiffetPush.swift` 的注册、密钥配置和入口的 `/health`。
 - 展开或收起后某一行停在原处、动画结束才跳走：`TranscriptLayout` 为原地变高（`adopt`）时移进、移出可视区的行给出起止位置（`reflowedFrames`），不能退回 `super` 的默认值。用 `simctl io recordVideo` 录屏逐帧看，不只看最终截图。

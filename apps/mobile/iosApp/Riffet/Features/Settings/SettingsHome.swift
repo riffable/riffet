@@ -52,13 +52,13 @@ extension SettingsView {
                     .accessibilityIdentifier("settingsSearch")
             }
         }
-        .toolbar(.hidden, for: .bottomBar)
+        .toolbar(verticalBar ? .automatic : .hidden, for: .bottomBar)
         .modifier(RiffetTabRoot(showsNavigation: !searching))
         .navigationDestination(isPresented: $openingProfile) {
-            if let workbench { OwnerProfileView(workbench: workbench).background(TabBarVisibility(hidden: pushHidesTabs)) }
+            if let workbench { OwnerProfileView(workbench: workbench).modifier(RiffetSideNavigation()) }
         }
         .navigationDestination(isPresented: $openingServers) {
-            ConnectionSettingsView(workbench: workbench).background(TabBarVisibility(hidden: pushHidesTabs))
+            ConnectionSettingsView(workbench: workbench).modifier(RiffetSideNavigation())
         }
     }
 }

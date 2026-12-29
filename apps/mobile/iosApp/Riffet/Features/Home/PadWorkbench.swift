@@ -8,19 +8,50 @@ struct PadLayout: Equatable {
     var previousWidth: CGFloat = 0
     var inspectorRequested = false
     var windowed = false
-    /// Phone landscape windows are wider than `tabletMinWidth` (667–932pt) while staying compact vertically;
-    /// keep tablet chrome limited to actual iPad idioms with regular height.
     var isPad = true
+    var connected = false
+    var regular = false
+    var verticalBar = false
+    var division: CGRect?
+
+    // The list and the page beside it both use phone controls. The fold sets
+    // their boundaries, not the lifetime of the list or the selected session.
+    var sessionColumns: (listWidth: CGFloat, detailInset: CGFloat)? {
+        guard connected, !isPad, regular, verticalBar else { return nil }
+        let minimum = RiffetMetrics.sidebarWidth
+        if let division {
+            guard division.height > division.width, division.minX >= minimum,
+                  width - division.maxX >= minimum else { return nil }
+            return (division.minX, division.maxX)
+        }
+        guard width >= 2 * minimum else { return nil }
+        return (minimum, minimum)
+    }
+
+    var tabletop: CGRect? {
+        guard let division, division.width > division.height, division.minY > 0,
+              division.maxY < height else { return nil }
+        return division
+    }
+
+    var usesBottomTabs: Bool { !isTablet && !verticalBar }
+    var usesSideTabs: Bool { !isTablet && verticalBar }
 
     var controlInset: CGFloat { windowed ? RiffetMetrics.windowControlsInset : 0 }
 
     var isTablet: Bool {
-        isPad && width >= RiffetMetrics.tabletMinWidth
+        guard connected, division == nil, sessionColumns == nil else { return false }
+        // A phone keeps its tab navigation until there is space for a permanent sidebar.
+        if !isPad { return regular && width >= RiffetMetrics.dockedSidebarMinWidth }
+        return width >= RiffetMetrics.tabletMinWidth
             && (height == 0 || height >= RiffetMetrics.smallWindowHeightThreshold)
     }
+    var hasSessionList: Bool { sessionColumns != nil || sidebarDocked }
+    var sidebarInset: CGFloat { sessionColumns?.detailInset ?? (sidebarDocked ? RiffetMetrics.sidebarWidth : 0) }
+
     var inspectorDocked: Bool { showsInspector && Self.canDockInspector(width) }
     var sidebarDocked: Bool {
-        width >= RiffetMetrics.dockedSidebarMinWidth &&
+        isTablet && width >= RiffetMetrics.dockedSidebarMinWidth &&
             (!inspectorDocked || width >= RiffetMetrics.sidebarWidth + RiffetMetrics.conversationMinWidth + RiffetMetrics.detailsWidth)
     }
     var showsInspector: Bool {
@@ -32,10 +63,26 @@ struct PadLayout: Equatable {
     }
 }
 
+extension GeometryProxy {
+    var activeDivision: CGRect? {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) { return reservedRegions(kind: .division).first?.frame }
+        #endif
+        return nil
+    }
+}
+
 private struct PadLayoutKey: EnvironmentKey { static let defaultValue = PadLayout() }
 private struct PadSceneKey: EnvironmentKey { static let defaultValue: PadScene? = nil }
 
 extension EnvironmentValues {
+    var hasVerticalBar: Bool {
+        #if compiler(>=6.4)
+        if #available(iOS 27.1, *) { return toolbarVerticalEdge != nil }
+        #endif
+        return false
+    }
+
     var padLayout: PadLayout {
         get { self[PadLayoutKey.self] }
         set { self[PadLayoutKey.self] = newValue }
