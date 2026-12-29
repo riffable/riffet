@@ -1,11 +1,12 @@
-import { LINK_BUDGET, type LinkedTeamMember, type ServerInfo, type Session, type TerminalInfo, type WorkflowEvent } from '@contracts';
+import { LINK_BUDGET, type LinkedTeamMember, type ServerInfo, type Session, type TerminalInfo, type WorkflowEvent, type WorkItem, type WorkItemCreate } from '@contracts';
 import { api, isUnreachable, type Bootstrap, type ProjectRecord } from '@/lib/api';
 import { entryListCache, linkedListCache, type ListCache } from '@/lib/list-cache';
 import { forgetServer, locate, serverOfObject } from '@/lib/server-routing';
 import { createStore, type Store } from '@/lib/store';
 import { invalidateModelUsage } from '@/lib/usage-store';
 import { errorMessage } from '@/lib/utils';
-import { createListsStore, type ListsDeps, type ListsState, type ListsStore } from './listsStore';
+import { createListsStore, type ChangeRevisions, type ListsDeps, type ListsState, type ListsStore } from './listsStore';
+import type { WorkItemsState } from './workItemsStore';
 
 export interface ServerListsState extends ListsState {
   /** This server first, then the servers linked with it (`server-links-v1`); empty on a server without links. */
@@ -31,6 +32,30 @@ interface Linked { store: ListsStore; cache: ListCache; workOnly: (state: ListsS
 export function createServerLists(deps: ListsDeps) {
   const entry = createListsStore(deps);
   const linked = new Map<string, Linked>();
+  const workItemsState = createStore<WorkItemsState>(entry.workItems.get());
+  let boardRequested = false;
+  const mergeWorkItems = () => {
+    const states = [entry.workItems.get(), ...[...linked.values()].map((peer) => peer.store.workItems.get())];
+    const mergeField = <K extends 'summaries' | 'items'>(key: K): WorkItemsState[K] => {
+      const parts = states.flatMap((state) => state[key] ? [state[key]!] : []);
+      if (parts.length <= 1) return parts[0];
+      const next = parts.flat() as NonNullable<WorkItemsState[K]>;
+      const held = workItemsState.get()[key];
+      return held?.length === next.length && held.every((item, index) => item === next[index]) ? held : next;
+    };
+    workItemsState.set({
+      summaries: mergeField('summaries'),
+      items: mergeField('items'),
+      supported: states.some((state) => state.supported),
+      settled: states.every((state) => state.settled),
+    });
+  };
+  entry.workItems.subscribe(mergeWorkItems);
+  const changeListeners = new Set<(revisions: ChangeRevisions, serverId: string | undefined) => void>();
+  const announce = (revisions: ChangeRevisions, serverId?: string) => {
+    for (const listener of [...changeListeners]) listener(revisions, serverId);
+  };
+  entry.onChanged((revisions) => announce(revisions));
   const workflowListeners = new Set<(event: WorkflowEvent | undefined) => void>();
   const agentCallListeners = new Set<(event: { callerSessionId: string } | undefined) => void>();
   entry.onWorkflowEvent((event) => {
@@ -124,16 +149,20 @@ export function createServerLists(deps: ListsDeps) {
       if (event) locate([event.callerSessionId], serverId);
       for (const listener of [...agentCallListeners]) listener(event);
     });
-    const unsubscribe = () => { stopStore(); stopWorkflow(); stopAgentCalls(); };
+    const stopChanges = linkedStore.onChanged((revisions) => announce(revisions, serverId));
+    const stopWorkItems = linkedStore.workItems.subscribe(mergeWorkItems);
+    const unsubscribe = () => { stopStore(); stopWorkflow(); stopAgentCalls(); stopChanges(); stopWorkItems(); };
     held = { store: linkedStore, cache, workOnly: createWorkOnly(), unsubscribe };
     linked.set(serverId, held);
     if (connected) { void loadLinked(linkedStore); held.disconnect = linkedStore.connect(); }
+    if (boardRequested) linkedStore.workItems.ensureLoaded();
   };
   const close = (serverId: string) => {
     const held = linked.get(serverId);
     if (!held) return;
     held.disconnect?.();
     held.unsubscribe();
+    held.store.workItems.retire();
     linked.delete(serverId);
     located.delete(serverId);
     forgetServer(serverId);
@@ -160,6 +189,7 @@ export function createServerLists(deps: ListsDeps) {
     for (const id of wanted) if (!linked.has(id)) open(id);
     store.set({ servers });
     merge();
+    mergeWorkItems();
   };
   adopt(initialServers);
 
@@ -183,6 +213,16 @@ export function createServerLists(deps: ListsDeps) {
     return linked.get(server)?.store;
   };
   const every = (): ListsStore[] => [entry, ...[...linked.values()].map((item) => item.store)];
+  const workItemsForWrite = (serverId?: string) => {
+    if (entry.get().status === 'offline' || (serverId && store.get().servers.find((server) => server.id === serverId)?.online === false)) return undefined;
+    return holder(serverId)?.workItems;
+  };
+  const taskOwner = (id: string) => {
+    const target = workItemsForWrite(serverOfObject(id));
+    return target?.get().summaries?.some((item) => item.id === id) ? target : undefined;
+  };
+  const projectOnServer = (projectId: string, serverId: string | undefined) =>
+    serverOfObject(projectId) === serverId && store.get().projects.some((project) => project.id === projectId);
 
   entry.subscribe(merge);
 
@@ -194,6 +234,30 @@ export function createServerLists(deps: ListsDeps) {
       return () => original !== undefined && holder(serverId) === original;
     },
     subscribe: store.subscribe,
+    workItems: {
+      get: workItemsState.get,
+      subscribe: workItemsState.subscribe,
+      ensureLoaded(sessionId?: string) {
+        if (sessionId) holder(undefined, sessionId)?.workItems.ensureLoaded();
+        else {
+          boardRequested = true;
+          for (const target of every()) target.workItems.ensureLoaded();
+        }
+      },
+      async create(body: Omit<WorkItemCreate, 'id'>) {
+        if (body.parentId && !taskOwner(body.parentId)) return undefined;
+        const serverId = serverOfObject(body.parentId ?? body.projectId);
+        if (body.projectId && !projectOnServer(body.projectId, serverId)) return undefined;
+        return workItemsForWrite(serverId)?.create(body);
+      },
+      async update(id: string, body: Parameters<ListsStore['workItems']['update']>[1]) {
+        if (body.projectId && !projectOnServer(body.projectId, serverOfObject(id))) return undefined;
+        return taskOwner(id)?.update(id, body);
+      },
+      async remove(id: string) { return taskOwner(id)?.remove(id) ?? false; },
+      async command(id: string, run: Parameters<ListsStore['workItems']['command']>[1]) { return taskOwner(id)?.command(id, run); },
+      accept(item: WorkItem, serverId: string | undefined) { holder(serverId)?.workItems.accept(item); },
+    },
     /** Writes the entry server's own fields; the merged lists follow from each server's store. */
     set: ((update) => entry.set(update as Parameters<ListsStore['set']>[0])) as Store<ServerListsState>['set'],
     /**
@@ -263,6 +327,10 @@ export function createServerLists(deps: ListsDeps) {
       }
     },
     onChanged: entry.onChanged,
+    onServerChanged(listener: (revisions: ChangeRevisions, serverId: string | undefined) => void): () => void {
+      changeListeners.add(listener);
+      return () => { changeListeners.delete(listener); };
+    },
     onTask: entry.onTask,
     onPlugins: entry.onPlugins,
     onDevices: entry.onDevices,

@@ -59,7 +59,7 @@ interface ClosedTab {
 }
 
 export interface WorkspaceDeps {
-  lists: ListsStore;
+  lists: Pick<ListsStore, 'get' | 'subscribe' | 'upsertSession'>;
   nav: NavStore;
   ui: UiStore;
   handlers: WorkbenchHandlers;

@@ -7,10 +7,12 @@ import { Select, Textarea } from '@/components/ui/controls';
 import { IconPlus } from '@/components/icons';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useDiscardGuard } from '@/lib/dialogs';
-import { useSettings, useStores } from '../state/stores';
+import { useCatalog, useSettings, useStores } from '../state/stores';
 import { useAgentModelChoice } from '../session/agentModelChoice';
 import { ModelPicker } from '../session/ModelPicker';
 import { isComposingKey } from '../session/composerKeyboard';
+import { serverOfObject } from '@/lib/server-routing';
+import { useServerAvailability } from '../state/serverAvailability';
 import type { WorkItemView } from './model';
 
 export interface NewWorkItemDraft { projectId?: string; parentId?: string }
@@ -52,28 +54,33 @@ export function NewWorkItemDialog({ draft, projects, backends, parents, onClose,
   onCreated: (item: WorkItem, startNow: boolean) => void;
 }) {
   const { t } = useLingui();
-  const { workItems } = useStores();
+  const { workItems, catalog } = useStores();
   const saved = useSettings((settings) => settings.workItems);
   const defaultBackendId = useSettings((settings) => settings.defaultBackendId);
-  const initialChoice = workItemAgentChoice({ workItems: saved, defaultBackendId }, backends);
   const [text, setText] = useState('');
   const [criteria, setCriteria] = useState('');
   const [criteriaOpen, setCriteriaOpen] = useState(false);
-  const [picked, setChoice] = useState(initialChoice);
-  // Agents listed after the dialog opened still give it a default.
-  const choice = picked ?? initialChoice;
   const [projectId, setProjectId] = useState(NO_PROJECT);
   const [busy, setBusy] = useState(false);
   const open = draft !== undefined;
   const parent = draft?.parentId ? parents.find(({ item }) => item.id === draft.parentId) : undefined;
-  const { picker, pick } = useAgentModelChoice({ projectId, backends, choice, agents: true });
+  const serverId = serverOfObject(draft?.parentId ?? projectId);
+  const server = useServerAvailability({ serverId });
+  const remoteBackends = useCatalog((state) => serverId ? state.remoteBackends[serverId] : undefined);
+  const remoteSettings = useCatalog((state) => serverId ? state.remoteSettings[serverId] : undefined);
+  const availableBackends = serverId ? remoteBackends ?? [] : backends;
+  const initialChoice = workItemAgentChoice(serverId ? remoteSettings ?? {} : { workItems: saved, defaultBackendId }, availableBackends);
+  const [picked, setChoice] = useState<{ serverId?: string; choice: NonNullable<typeof initialChoice> }>();
+  const choice = picked && picked.serverId === serverId ? picked.choice : initialChoice;
+  const { picker, pick } = useAgentModelChoice({ projectId, serverId, backends: availableBackends, choice, agents: true });
 
   useEffect(() => {
-    if (!open) return;
-    setText(''); setCriteria(''); setCriteriaOpen(false); setChoice(initialChoice); setProjectId(draft.projectId ?? NO_PROJECT); setBusy(false);
-    // A fresh form each time it opens; the choices themselves are read as they are then.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, draft]);
+    if (open && serverId && !server.offline) void catalog.loadRemote(serverId);
+  }, [catalog, open, serverId, server.offline]);
+  useEffect(() => {
+    if (!draft) return;
+    setText(''); setCriteria(''); setCriteriaOpen(false); setChoice(undefined); setProjectId(draft.projectId ?? NO_PROJECT); setBusy(false);
+  }, [draft]);
 
   const { title, description } = splitTaskText(text);
   const dirty = Boolean(text.trim() || criteria.trim());
@@ -81,7 +88,7 @@ export function NewWorkItemDialog({ draft, projects, backends, parents, onClose,
   const discard = useDiscardGuard(dirty, busy);
   const guard = () => discard.close(onClose);
   const submit = async (startNow: boolean) => {
-    if (!title || busy || (startNow && !choice)) return;
+    if (!title || busy || server.offline || (draft?.parentId && !parent) || (startNow && !choice)) return;
     setBusy(true);
     const assignee: WorkItemAssignee = choice ? { kind: 'agent', backendId: choice.backendId, ...(choice.profileId ? { profileId: choice.profileId } : {}), ...(choice.model ? { model: choice.model } : {}) } : { kind: 'owner' };
     const item = await workItems.create({
@@ -113,21 +120,21 @@ export function NewWorkItemDialog({ draft, projects, backends, parents, onClose,
             </div> : <Button type="button" variant="quiet" size="sm" className="-mt-2 self-start" onClick={() => setCriteriaOpen(true)}><IconPlus aria-hidden /><Trans>完成标准</Trans></Button>}
             <div className="flex items-center gap-3 max-md:flex-col max-md:items-stretch">
               <ModelPicker side="bottom" align="start" className="h-8 min-w-0 rounded-md border border-line-strong bg-elevated px-3 text-fg-2 max-md:w-full" placeholder={t`默认模型`} {...picker}
-                onChange={(id) => { const picked = pick(id); if (picked) setChoice(picked); }} />
+                onChange={(id) => { const picked = pick(id); if (picked) setChoice({ serverId, choice: picked }); }} />
               <Select
                 className="min-w-0 flex-1 max-md:w-full"
                 label={t`项目`}
                 value={projectId}
                 onChange={setProjectId}
-                options={[...projects.map((project) => ({ value: project.id, label: project.name })), { value: NO_PROJECT, label: t`无项目` }]}
+                options={[...projects.filter((project) => !draft?.parentId || serverOfObject(project.id) === serverId).map((project) => ({ value: project.id, label: project.name })), { value: NO_PROJECT, label: t`无项目` }]}
               />
             </div>
           </DialogBody>
         </form>
         <DialogFooter>
           <Button variant="ghost" onClick={guard}><Trans>取消</Trans></Button>
-          <Button variant="secondary" disabled={!title || busy} onClick={() => void submit(false)}><Trans>加入待办</Trans></Button>
-          <Button variant="primary" type="submit" form="new-work-item" disabled={!title || busy || !choice}><Trans>开始</Trans></Button>
+          <Button variant="secondary" disabled={!title || busy || server.offline} onClick={() => void submit(false)}><Trans>加入待办</Trans></Button>
+          <Button variant="primary" type="submit" form="new-work-item" disabled={!title || busy || server.offline || !choice}><Trans>开始</Trans></Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

@@ -29,7 +29,8 @@ public sealed record WebPageTarget(
     string? Id = null,
     string? Section = null,
     string? Agent = null,
-    string? Profile = null)
+    string? Profile = null,
+    string? ProjectId = null)
 {
     public string Path => Kind switch
     {
@@ -40,7 +41,7 @@ public sealed record WebPageTarget(
         WebPageKind.Marks => "/marks",
         WebPageKind.Tasks => "/tasks",
         WebPageKind.Council => "/council",
-        WebPageKind.Workflows => "/workflows",
+        WebPageKind.Workflows => "/collaborations",
         WebPageKind.Member or WebPageKind.CreateMember => "/member",
         WebPageKind.MainView => "/view",
         WebPageKind.Plugins => "/plugins",
@@ -55,6 +56,7 @@ public sealed record WebPageTarget(
         WebPageKind.CreateMember => [("dialog", "create")],
         WebPageKind.MainView when !string.IsNullOrWhiteSpace(Id) => [("id", Id!)],
         WebPageKind.Plugins when !string.IsNullOrWhiteSpace(Id) => [("id", Id!)],
+        WebPageKind.Workflows when !string.IsNullOrWhiteSpace(ProjectId) => [("project", ProjectId!)],
         WebPageKind.Provider when !string.IsNullOrWhiteSpace(Agent) && !string.IsNullOrWhiteSpace(Profile) =>
             [("backend", Agent!), ("profile", Profile!)],
         _ => Array.Empty<(string, string)>(),

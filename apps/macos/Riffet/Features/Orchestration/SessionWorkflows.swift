@@ -81,7 +81,7 @@ struct SessionWorkflows: View {
                             Text("暂无工作流").font(RiffetFont.label).foregroundStyle(palette.fg3)
                         }
                         Button("在 Web 中编辑工作流") {
-                            WebHandoff.open(.workflows, for: session, in: workbench)
+                            WebHandoff.open(.workflows(projectId: session.projectId), for: session, in: workbench)
                         }.buttonStyle(ChipButtonStyle())
                     }
                 }

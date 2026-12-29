@@ -22,6 +22,26 @@ describe('server availability', () => {
     forgetServer('peer-2');
   });
 
+  it('keeps returned bookmark ids on their source and reports a failed peer separately on bulk delete', async () => {
+    locate(['s1'], 'peer-1');
+    const fetcher = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ id: 'existing', sessionId: 's1' }))
+      .mockResolvedValueOnce(Response.json({ marks: [{ id: 'other', sessionId: 's1' }] }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 'LINK_OFFLINE' } }, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    try {
+      await api.createMark({ sessionId: 's1', id: 'new', kind: 'message', anchor: { messageId: 'reply' }, snapshot: { text: 'reply', at: new Date().toISOString() } });
+      await api.marks({ sessionId: 's1' });
+      const result = await api.deleteMarks(['existing', 'local', 'other']);
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+        '/api/servers/peer-1/marks', '/api/servers/peer-1/marks?sessionId=s1',
+        '/api/servers/peer-1/marks/delete', '/api/marks/local',
+      ]);
+      expect(JSON.parse(String(fetcher.mock.calls[2]?.[1]?.body))).toEqual({ ids: ['existing', 'other'] });
+      expect(result).toMatchObject({ removed: ['local'], failed: [{ ids: ['existing', 'other'] }] });
+    } finally { fetcher.mockRestore(); }
+  });
+
   it('falls back to SSE when a relay accepts the Git socket but the peer rejects the upgrade', () => {
     vi.useFakeTimers();
     const socket = { onopen: () => {}, onclose: () => {}, close: vi.fn() };

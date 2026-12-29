@@ -21,16 +21,18 @@ import { RowActions } from '@/components/ui/list-row';
 import { SearchField } from '@/components/ui/search-field';
 import { TileGrid } from '@/components/ui/tile';
 import { Tip } from '@/components/ui/tooltip';
-import { api, markAssetUrl, type ProjectRecord } from '@/lib/api';
+import { api, apiFor, markAssetUrl, type ProjectRecord } from '@/lib/api';
 import { useBackendLabel } from '@/lib/backends';
 import { confirmDialog } from '@/lib/dialogs';
 import { copyWithToast } from '@/lib/files';
+import { serverOfObject } from '@/lib/server-routing';
 import { dismissToast, toast, useToasts, type ToastAction } from '@/lib/toast';
 import { cn, errorMessage, formatDateTime, newId, readSession, timeAgo, writeSession } from '@/lib/utils';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
 import { markSwatch } from '../session/marks';
 import { WAIT_GRACE_MS, useLingering } from '../session/sessionLayout';
-import { useMarks, useStores } from '../state/stores';
+import { markDeleteFailure } from '../state/marksStore';
+import { useLists, useMarks, useStores } from '../state/stores';
 import { MarkDetailDialog } from './MarkDetailDialog';
 import { MarksAside, MarksScopeMenu } from './MarksNav';
 import { ShareImageDialog, shareModelName, type ShareSource } from './ShareImage';
@@ -49,7 +51,7 @@ const PAGE = 30;
 const MAX_PAGE = 200;
 const SEARCH_DEBOUNCE_MS = 250;
 
-interface Loaded { key: string; marks: Mark[]; nextCursor?: string; total: number }
+interface Loaded { key: string; serverId: string | undefined; marks: Mark[]; nextCursor?: string; total: number }
 
 const VIEW_KEY = 'riffet.marks.view';
 const TABS: readonly MarkTab[] = ['all', 'message', 'span', 'image', 'file', 'orphaned'];
@@ -66,6 +68,9 @@ function readView(): MarksViewState {
     scrollTop: typeof value?.scrollTop === 'number' ? value.scrollTop : 0,
   };
 }
+
+interface MarkOwner { serverId: string | undefined; current: () => boolean }
+interface PendingDelete extends MarkOwner { action: ToastAction }
 
 function MarkKindGlyph({ mark }: { mark: Mark }) {
   const color = mark.color ?? 'yellow';
@@ -376,9 +381,9 @@ export function MarksPage({
   onOpenMark: (id: string) => void;
   onOpenMarkFile: (mark: Mark) => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const labelOf = useBackendLabel();
-  const { marks: store, nav } = useStores();
+  const { lists, marks: store, nav } = useStores();
   const visit = usePageVisit('marks');
   const revision = useMarks((state) => state.revision);
   const [saved] = useState(() => visit.state.marks ?? readView());
@@ -396,7 +401,7 @@ export function MarksPage({
   const [error, setError] = useState('');
   const [loadingMore, setLoadingMore] = useState(false);
   const [selecting, setSelecting] = useState(false);
-  const [chosen, setChosen] = useState<ReadonlySet<string>>(() => new Set());
+  const [chosen, setChosen] = useState<ReadonlyMap<string, MarkOwner>>(() => new Map());
   const [activeId, setActiveId] = useState(saved.activeId);
   const [shareMark, setShareMark] = useState<Mark>();
   const [locating, setLocating] = useState(false);
@@ -437,7 +442,8 @@ export function MarksPage({
     ...(tab === 'orphaned' ? { state: 'orphaned' as const } : {}),
     ...(q ? { q } : {}),
   }), [projectId, backendId, tab, q]);
-  const key = JSON.stringify(query);
+  const serverId = useLists(() => serverOfObject(projectId));
+  const key = JSON.stringify([serverId, query]);
   const stale = loaded?.key !== key;
   const current = stale && error ? undefined : loaded;
 
@@ -447,10 +453,11 @@ export function MarksPage({
     const priorCount = same ? loadedRef.current?.marks.length : restore.current ? saved.loadedCount : 0;
     const limit = Math.min(MAX_PAGE, Math.max(PAGE, priorCount ?? 0));
     const etag = same && held.current?.limit === limit ? held.current.etag : undefined;
-    void api.marks({ ...query, limit }, etag, controller.signal).then((result) => {
-      if (controller.signal.aborted || result.unchanged) return;
+    const currentLink = lists.captureServer(serverId);
+    void apiFor(serverId).marks({ ...query, limit }, etag, controller.signal).then((result) => {
+      if (controller.signal.aborted || !currentLink() || result.unchanged) return;
       held.current = { key, limit, ...(result.etag ? { etag: result.etag } : {}) };
-      setLoaded({ key, ...result.data });
+      setLoaded({ key, serverId, ...result.data });
       setError('');
     }).catch((reason) => {
       if (!controller.signal.aborted) setError(errorMessage(reason, t`无法加载收藏`));
@@ -472,20 +479,21 @@ export function MarksPage({
   const loadMore = useCallback(async () => {
     const shown = loadedRef.current;
     if (!shown?.nextCursor || shown.key !== key || loadingMore) return;
+    const currentLink = lists.captureServer(shown.serverId);
     setLoadingMore(true);
     try {
-      const result = await api.marks({ ...query, limit: PAGE, cursor: shown.nextCursor });
-      if (result.unchanged || loadedRef.current !== shown) return;
+      const result = await apiFor(shown.serverId).marks({ ...query, limit: PAGE, cursor: shown.nextCursor });
+      if (!currentLink() || result.unchanged || loadedRef.current !== shown) return;
       const seen = new Set(shown.marks.map((mark) => mark.id));
       const marks = [...shown.marks, ...result.data.marks.filter((mark) => !seen.has(mark.id))];
       held.current = { key, limit: marks.length };
-      setLoaded({ key, marks, total: result.data.total, ...(result.data.nextCursor ? { nextCursor: result.data.nextCursor } : {}) });
+      setLoaded({ key, serverId: shown.serverId, marks, total: result.data.total, ...(result.data.nextCursor ? { nextCursor: result.data.nextCursor } : {}) });
     } catch (reason) {
       toast.error(errorMessage(reason, t`无法加载更多收藏`));
     } finally {
       setLoadingMore(false);
     }
-  }, [key, query, loadingMore, t]);
+  }, [key, query, lists, loadingMore, t]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
@@ -503,24 +511,18 @@ export function MarksPage({
     [projects, t],
   );
 
-  const patchShown = (update: (marks: Mark[]) => Mark[]) => setLoaded((shown) => {
-    if (!shown) return shown;
-    const marks = update(shown.marks);
-    return { ...shown, marks, total: shown.total - (shown.marks.length - marks.length) };
-  });
-
   const patchMark = (updated: Mark) => setLoaded((shown) =>
     shown && { ...shown, marks: shown.marks.map((item) => item.id === updated.id ? updated : item) },
   );
 
   const saveNote = async (mark: Mark, note: string | null) => {
-    const updated = await store.update(mark.id, { note });
+    const updated = await store.update(mark.id, { note }, current?.serverId);
     if (updated) patchMark(updated);
   };
 
   const saveColor = async (mark: Mark, color: MarkColor) => {
     if (mark.color === color) return;
-    const updated = await store.update(mark.id, { color });
+    const updated = await store.update(mark.id, { color }, current?.serverId);
     if (updated) patchMark(updated);
   };
 
@@ -528,7 +530,10 @@ export function MarksPage({
     if (locating) return;
     setLocating(true);
     try {
-      const result = await api.locateMark(mark.id);
+      const currentLink = lists.captureServer(current?.serverId);
+      if (!currentLink()) throw new Error();
+      const result = await apiFor(current?.serverId).locateMark(mark.id);
+      if (!currentLink()) return;
       patchMark(result.mark);
       if (result.found) {
         store.set((state) => ({ revision: state.revision + 1 }));
@@ -543,28 +548,49 @@ export function MarksPage({
     }
   };
 
-  const pending = useRef(new Map<string, ToastAction>());
+  const pending = useRef(new Map<string, PendingDelete>());
   const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
-  const unhide = (id: string) => setHidden((set) => { const next = new Set(set); next.delete(id); return next; });
+  const finishRemove = useCallback((ids: string[], removed: string[]) => {
+    if (removed.length) setLoaded((shown) => {
+      if (!shown) return shown;
+      const deleted = new Set(removed);
+      const marks = shown.marks.filter((item) => !deleted.has(item.id));
+      return { ...shown, marks, total: shown.total - (shown.marks.length - marks.length) };
+    });
+    setHidden((set) => { const next = new Set(set); for (const id of ids) next.delete(id); return next; });
+  }, []);
   const commit = useCallback((id: string) => {
-    if (!pending.current.delete(id)) return;
-    void store.remove([id]).then((removed) => { if (!removed) unhide(id); });
-  }, [store]);
+    const request = pending.current.get(id);
+    if (!request) return;
+    pending.current.delete(id);
+    if (!request.current()) {
+      finishRemove([id], []);
+      toast.error(i18n._(markDeleteFailure));
+      return;
+    }
+    void store.remove([id], request.serverId).then((removed) => finishRemove([id], removed));
+  }, [store, finishRemove, i18n]);
   const toasts = useToasts();
   const toastsRef = useRef(toasts);
   useEffect(() => {
     toastsRef.current = toasts;
-    for (const [id, action] of pending.current) if (!toasts.some((item) => item.action === action && !item.leaving)) commit(id);
+    for (const [id, { action }] of pending.current) if (!toasts.some((item) => item.action === action && !item.leaving)) commit(id);
   }, [toasts, commit]);
 
   useEffect(() => {
     const unloading = () => {
       if (!pending.current.size) return;
-      void api.deleteMarks([...pending.current.keys()], { keepalive: true }).catch(() => undefined);
-      for (const action of pending.current.values()) {
+      const groups = new Map<string | undefined, string[]>();
+      for (const [id, { action, serverId, current }] of pending.current) {
+        if (current()) {
+          const ids = groups.get(serverId);
+          if (ids) ids.push(id);
+          else groups.set(serverId, [id]);
+        }
         const item = toastsRef.current.find((entry) => entry.action === action);
         if (item) dismissToast(item.id);
       }
+      for (const [serverId, ids] of groups) void apiFor(serverId).deleteMarks(ids, { keepalive: true }).catch(() => undefined);
       pending.current.clear();
     };
     window.addEventListener('pagehide', unloading);
@@ -572,7 +598,7 @@ export function MarksPage({
   }, []);
 
   useEffect(() => () => {
-    for (const [id, action] of pending.current) {
+    for (const [id, { action }] of pending.current) {
       const item = toastsRef.current.find((entry) => entry.action === action);
       if (item) dismissToast(item.id);
       commit(id);
@@ -580,20 +606,19 @@ export function MarksPage({
   }, [commit]);
 
   const removeOne = async (mark: Mark) => {
+    const serverId = loadedRef.current?.serverId;
+    const current = lists.captureServer(serverId);
     if (activeId === mark.id) setActiveId(undefined);
+    setHidden((set) => new Set(set).add(mark.id));
     if (mark.kind === 'image') {
-      const action: ToastAction = { label: t`撤销`, onClick: () => { if (pending.current.delete(mark.id)) unhide(mark.id); } };
-      pending.current.set(mark.id, action);
-      setHidden((set) => new Set(set).add(mark.id));
+      const action: ToastAction = { label: t`撤销`, onClick: () => { if (pending.current.delete(mark.id)) finishRemove([mark.id], []); } };
+      pending.current.set(mark.id, { action, serverId, current });
       toast.success(t`已删除收藏`, { action });
       return;
     }
-    const snapshot = loadedRef.current;
-    patchShown((marks) => marks.filter((item) => item.id !== mark.id));
-    if (!await store.remove([mark.id])) {
-      if (snapshot) setLoaded(snapshot);
-      return;
-    }
+    const removed = await store.remove([mark.id], serverId);
+    finishRemove([mark.id], removed);
+    if (!removed.length) return;
     const asset = mark.asset && {
       name: mark.asset.name,
       ...(mark.asset.path ? { path: mark.asset.path } : {}),
@@ -613,25 +638,30 @@ export function MarksPage({
           snapshot: { text: mark.snapshot.text, at: mark.snapshot.at },
           ...(mark.note ? { note: mark.note } : {}),
           ...(mark.color ? { color: mark.color } : {}),
-        }),
+        }, serverId),
       },
     });
   };
 
   const removeChosen = async () => {
-    const ids = [...chosen];
+    const ids = [...chosen.keys()];
     if (!ids.length || !await confirmDialog({
       title: t`删除 ${ids.length} 条收藏？`,
       description: t`删除后无法恢复。`,
       confirmLabel: t({ message: '删除', context: 'marks-delete-action' }),
       destructive: true,
     })) return;
-    const snapshot = loadedRef.current;
-    patchShown((marks) => marks.filter((item) => !chosen.has(item.id)));
-    setChosen(new Set());
+    setHidden((set) => new Set([...set, ...ids]));
+    setChosen(new Map());
     setSelecting(false);
-    if (await store.remove(ids)) toast.success(t`已删除 ${ids.length} 条收藏`);
-    else if (snapshot) setLoaded(snapshot);
+    const writable = ids.filter((id) => {
+      const owner = chosen.get(id);
+      return owner?.current() && serverOfObject(id) === owner.serverId;
+    });
+    if (writable.length !== ids.length) toast.error(i18n._(markDeleteFailure));
+    const removed = writable.length ? await store.remove(writable) : [];
+    finishRemove(ids, removed);
+    if (removed.length) toast.success(t`已删除 ${removed.length} 条收藏`);
   };
 
   const filtered = Boolean(q || projectId || backendId || tab !== 'all');
@@ -706,9 +736,9 @@ export function MarksPage({
   ].filter(Boolean).join(' · ');
 
   const toggleChoice = (id: string) => setChosen((set) => {
-    const next = new Set(set);
+    const next = new Map(set);
     if (next.has(id)) next.delete(id);
-    else next.add(id);
+    else next.set(id, { serverId: current?.serverId, current: lists.captureServer(current?.serverId) });
     return next;
   });
 
@@ -739,7 +769,7 @@ export function MarksPage({
               {chosen.size ? t`删除 ${chosen.size} 条` : t({ message: '删除', context: 'marks-delete-action' })}
             </span>
           </Button>
-          <Button size="sm" variant="quiet" onClick={() => { setSelecting(false); setChosen(new Set()); }}>
+          <Button size="sm" variant="quiet" onClick={() => { setSelecting(false); setChosen(new Map()); }}>
             <Trans context="marks-done-action">完成</Trans>
           </Button>
         </>

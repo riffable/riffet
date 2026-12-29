@@ -4,6 +4,12 @@
 
 契约在 `packages/contracts/src/share.ts`，核心逻辑在 `apps/server/src/shares/`。
 
+## 多服务器
+
+分享是 A 类工作对象。Web 从会话打开分享时记住所属服务器。发布、核对、重试和撤销始终发给该服务器。连接中断后在原服务器核对结果。分享管理页只列入口本机的记录。
+
+互联会话的预览和 PDF 使用入口服务器提供的阅读器，数据和附件从会话所在服务器的草稿读取。阅读器资源路由 `/api/shares/reader/*` 只允许入口客户端访问，经链接拒绝。对端 HTML 沿用互联的沙箱限制。
+
 ## 发布插件
 
 没有发布插件时只能本地预览。发布插件通过 `@riffet/plugin-api` 的 `SharePublisher` 接入（见 [PLUGINS.md](PLUGINS.md)）：

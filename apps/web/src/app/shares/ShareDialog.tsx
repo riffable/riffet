@@ -11,7 +11,7 @@ import { copyWithToast } from '@/lib/files';
 import { confirmDialog } from '@/lib/dialogs';
 import { toast } from '@/lib/toast';
 import { errorMessage, formatDateTime } from '@/lib/utils';
-import { shareCapabilityMessage, shares } from '@/lib/shares';
+import { shareCapabilityMessage, shares as localShares, sharesFor, type ShareReader } from '@/lib/shares';
 import { useNow } from '@/lib/use-now';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { palettesOf, useAppearance } from '@/lib/appearance';
@@ -32,9 +32,9 @@ const progressLabels: Record<ShareDraftProgress['stage'], MessageDescriptor> = {
   finalizing: msg`正在完成预览…`,
 };
 
-export async function removeShare(share: SessionShare): Promise<SessionShare | undefined> {
+export async function removeShare(share: SessionShare, remove = localShares.remove): Promise<SessionShare | undefined> {
   if (!await confirmDialog({ title: i18n._(msg`取消分享？`), description: i18n._(msg`链接将失效。`), confirmLabel: i18n._(msg`取消分享`), destructive: true })) return;
-  return shares.remove(share.id);
+  return remove(share.id);
 }
 
 /** Keep the frame alive while a non-blocking print dialog still uses its document. */
@@ -65,9 +65,10 @@ function printFrameDocument(reader: Window, signal: AbortSignal) {
   });
 }
 
-export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 'share' }: { sessionId: string; title: string; open: boolean; onOpenChange: (open: boolean) => void; purpose?: 'share' | 'pdf' }) {
+export function ShareDialog({ sessionId, serverId, title, open, onOpenChange, purpose = 'share' }: { sessionId: string; serverId: string | undefined; title: string; open: boolean; onOpenChange: (open: boolean) => void; purpose?: 'share' | 'pdf' }) {
   const { t } = useLingui();
   const pdf = purpose === 'pdf';
+  const [shares] = useState(() => sharesFor(serverId));
   const [status, setStatus] = useState<ShareStatus>();
   const capability = status?.capability;
   const currentTheme = useTheme();
@@ -83,7 +84,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
   const [selectedPublisher, setSelectedPublisher] = useState<string>();
   const [checking, setChecking] = useState(!pdf);
   const [share, setShare] = useState<SessionShare | null>();
-  const [draft, setDraft] = useState<ShareDraft>();
+  const [draft, setDraft] = useState<ShareDraft & { reader?: ShareReader }>();
   const [previewLoaded, setPreviewLoaded] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [previewRevision, setPreviewRevision] = useState(0);
@@ -150,7 +151,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     }
     void syncThemeLibrary();
     return () => { setPrintStatus('idle'); epoch.current += 1; statusRevision.current += 1; controller.abort(); actionAbort.current?.abort(); };
-  }, [open, sessionId, purpose]);
+  }, [open, sessionId, purpose, shares]);
 
   useEffect(() => {
     if (!open || selectionMode !== 'selected' || draft) return;
@@ -166,7 +167,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       if (current && !controller.signal.aborted) setTurnsError(errorMessage(reason, t`无法读取会话列表`));
     }).finally(() => { if (current) setLoadingTurns(false); });
     return () => { current = false; controller.abort(); };
-  }, [open, sessionId, selectionMode, Boolean(draft), turnsRevision]);
+  }, [open, sessionId, selectionMode, Boolean(draft), turnsRevision, shares]);
 
   const pollStatusRef = useRef<() => void>(() => {});
   const statusPollEnabled = open && !pdf && Boolean(share?.operation) && share?.operation !== 'uncertain';
@@ -184,6 +185,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
         if (!current || readRevision !== statusRevision.current) return;
         setStatus(previous => previous?.share && value.share && value.share.updatedAt < previous.share.updatedAt ? previous : value);
         setShare(previous => previous && value.share && value.share.updatedAt < previous.updatedAt ? previous : value.share);
+        setError('');
         if (!requested && !(value.share && (value.share.state !== 'removed' || value.share.operation))) setSelectedPublisher(undefined);
         reportPublishOutcome(value.share);
       }).catch(reason => {
@@ -192,7 +194,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     };
     pollStatusRef.current = poll;
     return () => { current = false; pollStatusRef.current = () => {}; };
-  }, [statusPollEnabled, sessionId, share?.operation, requestedPublisher]);
+  }, [statusPollEnabled, sessionId, share?.operation, requestedPublisher, shares]);
 
   useEffect(() => {
     if (!open || !draft) return;
@@ -284,7 +286,8 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
     setProgress({ stage: localOnly ? 'history' : 'auth' });
     const value = await (pdf ? shares.printDraft : shares.draft)(sessionId, value => { if (generation === epoch.current && !signal.aborted) setProgress(value); }, signal, selection, { themeId: appearance.themeId, mode: appearance.mode, ...(themeOption(appearance.themeId)?.builtin === false ? { themeRevision: themeOption(appearance.themeId)!.revision } : {}),
       ...(effective.uiFont ? { uiFont: effective.uiFont.id } : {}), ...(effective.monoFont ? { monoFont: effective.monoFont.id } : {}), ...(effective.background ? { background: effective.background.id } : {}) }, hasOwner && author, pdf ? undefined : requestedPublisher);
-    if (generation === epoch.current && !signal.aborted) { setDraft(value); setPreviewLoaded(false); setPreviewFailed(false); setPreviewStartedAt(Date.now()); }
+    const reader = await shares.reader?.(value, signal);
+    if (generation === epoch.current && !signal.aborted) { setDraft({ ...value, reader }); setPreviewLoaded(false); setPreviewFailed(false); setPreviewStartedAt(Date.now()); }
   });
   const publish = () => draft && execute(async () => {
     const generation = epoch.current;
@@ -418,12 +421,12 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
           </div>}
           {draft && <>
             <div className="relative flex min-h-64 flex-1 flex-col overflow-hidden rounded-lg border border-line bg-bg">
-              <iframe ref={previewFrame} key={`${draft.id}:${previewRevision}`} title={pdf ? t`PDF 预览` : t`分享预览`} src={pdf ? `${draft.previewUrl}${draft.previewUrl.includes('?') ? '&' : '?'}print=1` : draft.previewUrl} sandbox={`allow-scripts allow-same-origin allow-downloads${pdf ? ' allow-modals' : ''}`} referrerPolicy="no-referrer" onError={event => { if (event.currentTarget === previewFrame.current) { setPreviewLoaded(false); setPreviewFailed(true); } }} className="min-h-64 w-full flex-1 border-0" />
+              <iframe ref={previewFrame} key={`${draft.id}:${previewRevision}`} title={pdf ? t`PDF 预览` : t`分享预览`} {...previewSource(draft, pdf)} sandbox={`allow-scripts allow-same-origin allow-downloads${pdf ? ' allow-modals' : ''}`} referrerPolicy="no-referrer" onError={event => { if (event.currentTarget === previewFrame.current) { setPreviewLoaded(false); setPreviewFailed(true); } }} className="min-h-64 w-full flex-1 border-0" />
               {!previewLoaded && <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 bg-bg text-sm text-fg-3">
                 {previewFailed ? <><Trans>无法加载预览</Trans><Button variant="quiet" size="sm" onClick={() => { setPreviewFailed(false); setPreviewStartedAt(Date.now()); setPreviewRevision(value => value + 1); }}><Trans>重试</Trans></Button></> : <><Spinner /><Trans>正在加载预览…</Trans><span className="text-xs tabular-nums">{formatDuration(now - previewStartedAt)}</span></>}
               </div>}
             </div>
-            {!pdf && printMounted && <iframe ref={printFrame} key={draft.id} title={t`PDF 预览`} src={`${draft.previewUrl}${draft.previewUrl.includes('?') ? '&' : '?'}print=1`} sandbox="allow-scripts allow-same-origin allow-modals" referrerPolicy="no-referrer" aria-hidden="true" tabIndex={-1} onError={event => { if (event.currentTarget === printFrame.current) printWaiter.current?.('error'); }} className="pointer-events-none fixed left-[-10000px] top-0 h-[297mm] w-[210mm] border-0" />}
+            {!pdf && printMounted && <iframe ref={printFrame} key={draft.id} title={t`PDF 预览`} {...previewSource(draft, true)} sandbox="allow-scripts allow-same-origin allow-modals" referrerPolicy="no-referrer" aria-hidden="true" tabIndex={-1} onError={event => { if (event.currentTarget === printFrame.current) printWaiter.current?.('error'); }} className="pointer-events-none fixed left-[-10000px] top-0 h-[297mm] w-[210mm] border-0" />}
           </>}
           {(error || share?.error) && <p role="alert" className="text-sm text-danger">{error || (share?.errorRef && textOf(share.errorRef, share.error)) || share?.error}</p>}
           {share?.operation && <p className="flex items-center gap-2 text-xs text-fg-3">{share.operation !== 'uncertain' && <Spinner />}{share.operation === 'publishing' ? t`正在发布…` : share.operation === 'removing' ? t`正在取消分享…` : t`操作结果待核对`}</p>}
@@ -432,7 +435,7 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
           <div className="flex flex-wrap items-center justify-end gap-2">
           {!pdf && (!capability?.available || status?.blocker || checking || error) && <Button variant="quiet" size="sm" disabled={busy || checking} onClick={() => void execute(undefined, true)}><Trans>刷新</Trans></Button>}
           {published && <Button variant="quiet" size="sm" onClick={() => void copyWithToast(share.url!)}><Trans>复制链接</Trans></Button>}
-          {canRemove && share && !draft && <Button variant="quiet" size="sm" disabled={!status?.actions.remove || pending} onClick={() => void execute(async () => { const generation = epoch.current; const value = await removeShare(share); if (value && generation === epoch.current) setShare(value); })}><Trans>取消分享</Trans></Button>}
+          {canRemove && share && !draft && <Button variant="quiet" size="sm" disabled={!status?.actions.remove || pending} onClick={() => void execute(async () => { const generation = epoch.current; const value = await removeShare(share, shares.remove); if (value && generation === epoch.current) setShare(value); })}><Trans>取消分享</Trans></Button>}
           {share?.operation === 'uncertain' ? <>
             <Button variant="quiet" size="sm" disabled={!status?.actions.reconcile || busy} onClick={() => void execute(async () => { const generation = epoch.current; const value = await shares.reconcile(share.id); if (generation === epoch.current) setShare(value); })}><Trans>核对状态</Trans></Button>
             <Button size="sm" disabled={!status?.actions.retry || busy} onClick={() => void execute(async () => { const generation = epoch.current; const value = await shares.retry(share.id); if (generation === epoch.current) setShare(value); })}><Trans>重试</Trans></Button>
@@ -448,4 +451,9 @@ export function ShareDialog({ sessionId, title, open, onOpenChange, purpose = 's
       </DialogContent>
     </Dialog>
   );
+}
+
+function previewSource(draft: ShareDraft & { reader?: ShareReader }, print: boolean) {
+  if (draft.reader) return { srcDoc: print ? draft.reader.print : draft.reader.preview };
+  return { src: print ? `${draft.previewUrl}${draft.previewUrl.includes('?') ? '&' : '?'}print=1` : draft.previewUrl };
 }

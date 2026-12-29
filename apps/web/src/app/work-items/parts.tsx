@@ -8,8 +8,10 @@ import { Spinner, StatusDot, spinnerRef } from '@/components/ui/controls';
 import { Tip } from '@/components/ui/tooltip';
 import { useBackendLabel } from '@/lib/backends';
 import { cn } from '@/lib/utils';
+import { serverOfObject } from '@/lib/server-routing';
 import { MemberAvatar } from '../team/MemberAvatar';
 import { useLists } from '../state/stores';
+import { useServerAvailability } from '../state/serverAvailability';
 import type { WorkItemLive } from './model';
 
 export function useStatusLabel(): (status: WorkItemStatus) => string {
@@ -108,33 +110,48 @@ export function LiveMark({ live, words = true, className }: { live: WorkItemLive
 }
 
 /** Who works on it: the agent's mark, a member's avatar, or the owner's. */
-export function AssigneeMark({ assignee, size = 14 }: { assignee: WorkItemAssignee; size?: number }) {
-  const label = useAssigneeLabel()(assignee);
-  const owner = useLists((state) => state.owner);
-  const member = useLists((state) => assignee.kind === 'member' ? state.teamMembers.find((entry) => entry.id === assignee.memberId) : undefined);
+export function AssigneeMark({ assignee, itemId, size = 14 }: { assignee: WorkItemAssignee; itemId?: string; size?: number }) {
+  const serverId = serverOfObject(itemId);
+  const label = useAssigneeLabel()(assignee, itemId);
+  const owner = useLists((state) => serverId ? undefined : state.owner);
+  const member = useLists((state) => assignee.kind === 'member' ? (serverId ? state.linkedTeams[serverId] : state.teamMembers)?.find((entry) => entry.id === assignee.memberId) : undefined);
   return (
     <Tip label={label}>
       <span role="img" aria-label={label} className="inline-flex shrink-0">
         {assignee.kind === 'owner' ? <OwnerAvatar owner={owner} size={size} />
-          : assignee.kind === 'member' ? <MemberAvatar member={member ?? { id: assignee.memberId, name: label }} size={size} />
+          : assignee.kind === 'member' ? <MemberAvatar member={member ?? { id: assignee.memberId, name: label }} serverId={serverId} size={size} />
           : <AgentLogo backend={assignee.backendId} size={size} />}
       </span>
     </Tip>
   );
 }
 
-export function useAssigneeLabel(): (assignee: WorkItemAssignee) => string {
+export function useAssigneeLabel(): (assignee: WorkItemAssignee, itemId?: string) => string {
   const { t } = useLingui();
   const label = useBackendLabel();
   const members = useLists((state) => state.teamMembers);
-  return (assignee) => assignee.kind === 'owner' ? t({ message: '我', context: 'work-item-assignee' })
-    // An archived member is not in the list; its id means nothing to the reader.
-    : assignee.kind === 'member' ? members.find((member) => member.id === assignee.memberId)?.name ?? t({ message: '成员', context: 'work-item-assignee' })
-    : label(assignee.backendId);
+  const linkedTeams = useLists((state) => state.linkedTeams);
+  return (assignee, itemId) => {
+    if (assignee.kind === 'owner') return t({ message: '我', context: 'work-item-assignee' });
+    if (assignee.kind === 'agent') return label(assignee.backendId);
+    const serverId = serverOfObject(itemId);
+    const roster = serverId ? linkedTeams[serverId] : members;
+    return roster?.find((member) => member.id === assignee.memberId)?.name ?? t({ message: '成员', context: 'work-item-assignee' });
+  };
 }
 
-export const WorkItemNumber = ({ number, className }: { number: number; className?: string }) =>
-  <span className={cn('shrink-0 font-mono text-2xs tabular-nums text-fg-4', className)}>#{number}</span>;
+export function WorkItemNumber({ item, className }: { item: Pick<WorkItem, 'id' | 'number'>; className?: string }) {
+  const serverId = serverOfObject(item.id);
+  const name = useLists((state) => state.servers.find((server) =>
+    serverId ? server.id === serverId : server.self && Object.keys(state.linkedStatus).length > 0,
+  )?.name);
+  const availability = useServerAvailability({ objectId: item.id });
+  const label = availability.entryOffline && name ? `${name} · ${availability.label}` : availability.offline ? availability.label : name;
+  return <>
+    <span className={cn('shrink-0 font-mono text-2xs tabular-nums text-fg-4', className)}>#{item.number}</span>
+    {label && <Tip label={label}><span className={cn('max-w-24 truncate text-2xs', availability.offline ? 'text-warning' : 'text-fg-4')}>{label}</span></Tip>}
+  </>;
+}
 
 /** A section heading inside the page or the panel: text-xs medium, 28 high, a count after it. */
 export function SectionHeading({ icon, children, count, className }: { icon?: ReactNode; children: ReactNode; count?: ReactNode; className?: string }) {

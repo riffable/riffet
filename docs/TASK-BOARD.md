@@ -273,7 +273,8 @@ Mac opens the overview and task board settings on Web at `/tasks` and `/settings
 
 - Both automatic creation preferences are category B. The server creating the session applies its own settings, shared by its clients and edited on that server.
 
-- Tasks are Category A work objects. Overview and search read the same task list; currently lists load only the entry server's tasks. Once link support for tasks lands, overview merges across servers with the list and reuses its offline and version indicators.
+- Tasks are category A work objects. The Web board, overview and search share the merged list. Server names distinguish local task numbers. Each server has separate revisions, notifications and cached summaries. The last results remain visible offline and are released on unlink. Older servers without summaries use a full list read.
+- Changes to one task are sent in order to its server. Projects, prerequisites and subtasks stay on that server. Existing limits on member assignments and follow-up delegations apply.
 - Overview derives numbers strictly client-side over the board data layer with no new routes, objects, numbering, protocol fields, caches, alerts, plugin extension points, or MCP tools. Link permissions follow task APIs.
 - Team members belong only to their own server: requests arriving over links cannot set a member as assignee or supervisor and cannot start tasks assigned to a member (`LINK_FORBIDDEN`).
 - Session questions (§7) are Category C: questions follow the entry server's Inbox, `/api/inbox` is always denied over links, clients read questions only from the entry server, and peer-session questions are answered in the peer's own Web UI.

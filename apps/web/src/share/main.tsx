@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { i18n } from '@lingui/core';
 import { I18nProvider } from '@lingui/react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { CODE_THEME_AUTO, isPluginAgentId, parseCodeThemeSelection, type NativeBackendId, type ShareModelInfo, type ShareSnapshot } from '@contracts';
+import { CODE_THEME_AUTO, isPluginAgentId, parseCodeThemeSelection, type NativeBackendId, type ShareFont, type ShareModelInfo, type ShareSnapshot } from '@contracts';
 // First, so the source catalog is active before any other module runs. The page follows the
 // viewer's language once `startLocale` has loaded it below.
 import { localeOptions, setLocale, startLocale, useLocale, type AppLocale } from '@/lib/i18n';
@@ -44,7 +44,8 @@ import './print.css';
 installFocusRingPolicy();
 
 const GITHUB_REPO_URL = 'https://github.com/riffable/riffet';
-const printMode = new URLSearchParams(window.location.search).get('print') === '1';
+const linkedPreview = Boolean(document.querySelector('meta[name="riffet-share-linked-preview"]'));
+const printMode = new URLSearchParams(window.location.search).get('print') === '1' || Boolean(document.querySelector('meta[name="riffet-share-print"]'));
 const nativePrint = printMode && new URLSearchParams(window.location.search).get('nativePrint') === '1';
 if (printMode) document.documentElement.dataset.riffetPrint = '';
 
@@ -54,7 +55,7 @@ declare global {
 
 type ReaderStatus = { type: 'riffet-share-ready' | 'riffet-share-error'; capturedAt?: string };
 function notifyReaderStatus(status: ReaderStatus): void {
-  if (window.parent !== window) window.parent.postMessage(status, window.location.origin);
+  if (window.parent !== window) window.parent.postMessage(status, window.origin);
   const bridge = (window as Window & { webkit?: { messageHandlers?: { riffetShare?: { postMessage: (value: ReaderStatus) => void } } } }).webkit?.messageHandlers?.riffetShare;
   bridge?.postMessage(status);
 }
@@ -189,11 +190,40 @@ function buildShareTimeline(snapshot: ShareSnapshot): TimelineItem[] {
     const content = isRecord(event.data.content) ? event.data.content : undefined;
     if (content?.type === 'image') {
       const ref = typeof content.path === 'string' ? content.path : typeof content.src === 'string' ? content.src : '';
-      const src = snapshot.resources[ref]?.url ?? ref;
+      const src = snapshot.resources[ref]?.url ?? (linkedPreview ? linkedAsset(ref, true) : ref);
       if (src) items.push({ kind: 'image', key: event.projectionKey, src, event });
     }
   }
   return items;
+}
+
+/** The linked server supplies a frozen package whose resources live beside its data file. */
+function linkedAsset(url: unknown, image = false): string | undefined {
+  if (typeof url !== 'string') return;
+  if (image && /^data:image\/[\w.+-]+;base64,/i.test(url)) return url;
+  if (!/^\.\/(?:[\w.-]+\/)*[\w.-]+$/.test(url)) return;
+  const root = new URL('./', document.baseURI);
+  const next = new URL(url, root);
+  if (next.href.startsWith(root.href)) return url;
+}
+
+function scopeLinkedSnapshot(snapshot: ShareSnapshot): void {
+  snapshot.resources = Object.fromEntries(Object.entries(snapshot.resources).flatMap(([key, resource]) => {
+    const url = linkedAsset(resource?.url, true);
+    return url ? [[key, { ...resource, url, previewUrl: linkedAsset(resource.previewUrl) }]] : [];
+  }));
+  const paths = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).flatMap(([key, value]) => {
+    const url = linkedAsset(value);
+    return url ? [[key, url]] : [];
+  }));
+  snapshot.diagramPages = paths(snapshot.diagramPages);
+  snapshot.contentPage = linkedAsset(snapshot.contentPage);
+  if (snapshot.author) snapshot.author.avatar = linkedAsset(snapshot.author.avatar, true);
+  const appearance = snapshot.appearance;
+  if (!appearance) return;
+  if (appearance.background && !linkedAsset(appearance.background.url)) delete appearance.background;
+  const font = (value?: ShareFont) => value && { ...value, files: value.files.filter(file => linkedAsset(file.url)) };
+  if (appearance.fonts) appearance.fonts = { ui: font(appearance.fonts.ui), mono: font(appearance.fonts.mono) };
 }
 
 function SharedSession({ snapshot }: { snapshot: ShareSnapshot }) {
@@ -505,13 +535,14 @@ function LoadingSession() {
     const target = document.querySelector<HTMLMetaElement>('meta[name="riffet-share-data"]')?.content;
     const fail = (message: string) => { if (active) { setState({ error: message }); notifyReaderStatus({ type: 'riffet-share-error' }); } };
     if (!target) { fail(t`会话数据不可用`); return; }
-    const url = new URL(target, window.location.href);
-    if (url.origin !== window.location.origin) { fail(t`会话数据地址无效`); return; }
+    const url = new URL(target, document.baseURI);
+    if (url.origin !== window.origin) { fail(t`会话数据地址无效`); return; }
     void fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(async response => {
       if (!response.ok) throw new Error(t`会话数据不可用`);
       const snapshot = await response.json() as ShareSnapshot;
       if (snapshot.format !== 'riffet-share-v1' || !Array.isArray(snapshot.events) || !Array.isArray(snapshot.warnings) || !Array.isArray(snapshot.runs) || !Array.isArray(snapshot.subagents) || !Array.isArray(snapshot.jobs) || !snapshot.resources || !snapshot.blobs || !snapshot.diagramPages) throw new Error(t`会话数据版本不兼容`);
       if (typeof snapshot.capturedAt !== 'string' || typeof snapshot.title !== 'string') throw new Error(t`会话数据版本不兼容`);
+      if (linkedPreview) scopeLinkedSnapshot(snapshot);
       capturedAt = snapshot.capturedAt;
       document.title = `${snapshot.title} · Riffet`;
       if (active) setState({ snapshot });

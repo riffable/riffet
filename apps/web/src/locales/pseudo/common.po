@@ -540,6 +540,10 @@ msgstr ""
 msgid "无法保存待发送消息，请检查浏览器存储空间"
 msgstr ""
 
+#: src/lib/shares.ts
+msgid "无法加载预览"
+msgstr ""
+
 #: src/lib/files.ts
 msgid "无法打包下载"
 msgstr ""

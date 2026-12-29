@@ -70,6 +70,7 @@
 ### 3.3 A 类对象的标识
 
 - id 用 UUID 这类全局唯一的值，不用服务器内递增的数。
+- Web 看板按服务器分别读取任务摘要和列表，合并后按任务 ID 路由。会话收藏从所属会话取得服务器，分享弹窗在打开时固定目标。
 - 给人看的编号可能只在一台服务器内唯一。例如任务的 `number` 是服务器内递增的，`#128` 在两台上都可能出现。合并显示时，编号要和服务器名一起出现，或者只在单台的上下文里单独出现。
 - 线上的 A 类对象不带 `serverId`：客户端从哪台读到它，就记它在哪台（SERVER-LINKS §5）。所以不另设契约里的 A 类清单；新的 A 类对象要做的是让它的 id 出现在请求路径或 `sessionId`、`projectId` 参数里，或在 `server-routing.ts` 的 `OBJECT_PATH` 里加上它的路径。
 
@@ -140,7 +141,7 @@
 下面是已知不符合本规范的现有代码，迁移了哪条就删哪条，新留下的不一致也记进来。
 
 - **Web**：请求层之外直接写的 `/api/` 路径和 `new WebSocket(` 由 `pnpm check:servers` 拦下；`scripts/servers-baseline.json` 已清零（`apiPath`/`socket` 均为空），任何新增都直接报错，不再有历史债务基线。其中不带对象 id 的（`lib/shares.ts`、`plugins/isolated/services.ts` 等）经链接时仍发往入口。
-- **Web 合并**：任务看板（`app/state/workItemsStore.ts`）只读入口的任务；对端会话上的插件视图仍取自入口的插件（`object` 类扩展跟着对象走还没接）。在接入对端插件目录前，对端对象上的视图无法执行 `plugin.query`。
+- **Web 合并**：收藏夹的全局列表和分享管理仍只读入口数据。对端会话上的插件视图仍取自入口的插件（`object` 类扩展跟着对象走还没接）。在接入对端插件目录前，对端对象上的视图无法执行 `plugin.query`。
 - **Kotlin 客户端**：`RiffetApi` 一个实例只连一台；`SessionStore`、`ListsFeed` 与各缓存按裸 id 存放。
 - **契约**：任务的 `number` 是服务器内递增的；Project、Terminal、WorkItem、Automation、Mark 没有 zod schema，列表流的 `changed` 事件和 bootstrap 没有命名类型。
 - **助理**：`defineRead` 没有声明 `servers`。

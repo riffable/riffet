@@ -540,6 +540,10 @@ msgstr "Camera unavailable. Take a QR photo or choose an image."
 msgid "无法保存待发送消息，请检查浏览器存储空间"
 msgstr "Couldn't save the outgoing message. Check the browser's storage space."
 
+#: src/lib/shares.ts
+msgid "无法加载预览"
+msgstr "Couldn't load preview"
+
 #: src/lib/files.ts
 msgid "无法打包下载"
 msgstr "Couldn't download the archive"

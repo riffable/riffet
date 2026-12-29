@@ -540,6 +540,10 @@ msgstr "无法使用相机，可拍摄二维码或选择图片"
 msgid "无法保存待发送消息，请检查浏览器存储空间"
 msgstr "无法保存待发送消息，请检查浏览器存储空间"
 
+#: src/lib/shares.ts
+msgid "无法加载预览"
+msgstr "无法加载预览"
+
 #: src/lib/files.ts
 msgid "无法打包下载"
 msgstr "无法打包下载"

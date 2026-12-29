@@ -1,7 +1,7 @@
 import { setLinkedFeatures } from '@/lib/server-routing';
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
-import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type LinkedTeamMember, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkflowEvent, type WorkItemSummary } from '@contracts';
+import { SYNC_BUDGET, type AgentMember, type ClientAccess, type DiagramAvailability, type LinkedTeamMember, type OwnerInfo, type SecurityEvent, type Session, type SessionListDelta, type TaskEvent, type TerminalInfo, type WorkflowEvent } from '@contracts';
 import { apiFor, etagRevision, isUnreachable, listsSocketUrl, listsStreamUrl, openEventSource, openWebSocket, readLinkedTeamMembers, subscribeServerReachability, type Bootstrap, type ConditionalList, type ProjectRecord } from '@/lib/api';
 import { entryListCache, type ListCache } from '@/lib/list-cache';
 import { emitPluginData } from '@/lib/plugin-data-events';
@@ -11,6 +11,7 @@ import { reconnectDelay } from '@/lib/utils';
 import { withShownTitle } from '@/lib/shown-title';
 import type { SettingsStore } from './settingsStore';
 import { createStore } from '@/lib/store';
+import { createWorkItemsStore } from './workItemsStore';
 
 /** How often the session list is re-read while the tab is hidden; see the notification poll. */
 const HIDDEN_POLL_MS = 15_000;
@@ -65,15 +66,9 @@ export interface ListsDeps {
   selectedSessionId: () => string;
   /** Late-bound by the workbench, which owns the selection rules. */
   handlers: { selectSession: (session: Session) => void; reload: () => void };
-  /** Shell work-item summaries hydrated from bootstrap and saved alongside the list cache. */
-  workItems?: {
-    ticket: () => number;
-    absorb: (summaries: WorkItemSummary[] | undefined, revision: number | undefined, requestedTicket: number) => void;
-    summaries: () => WorkItemSummary[] | undefined;
-  };
   /**
    * A linked server whose lists this store holds (docs/SERVER-LINKS.md §5), read through the entry server. Its
-   * settings, owner and the entry's own events (plugins, devices, 收藏, tasks) are not this store's to take.
+   * settings, owner and entry-only events (plugins, devices, project tasks) are held by the entry store.
    */
   server?: string;
   /** Where the lists are kept between visits; the entry server's copy by default. */
@@ -113,6 +108,8 @@ export function createListsStore(deps: ListsDeps) {
     bootError: '',
     bootUnreachable: false,
   });
+  const workItems = createWorkItemsStore(deps.server, cached?.bootstrap.workItemSummaries,
+    () => refreshCache(), () => store.get().status !== 'offline');
   /** Bumped by every local write and around every bootstrap read; an in-flight poll that straddles one is dropped. */
   let revision = 0;
   /** An in-flight delta only belongs to the list revision it started from. */
@@ -153,7 +150,10 @@ export function createListsStore(deps: ListsDeps) {
    * (absent on a reconnect, or from an older server).
    */
   const changeListeners = new Set<(revisions: ChangeRevisions) => void>();
-  const announce = (revisions: ChangeRevisions) => { for (const listener of [...changeListeners]) listener(revisions); };
+  const announce = (revisions: ChangeRevisions) => {
+    workItems.changed(revisions.workItems);
+    for (const listener of [...changeListeners]) listener(revisions);
+  };
   /** Told about every `task` push (docs/TASKS.md), and with `undefined` after a reconnect, which may have missed some. */
   const taskListeners = new Set<(event: TaskEvent | undefined) => void>();
   const announceTask = (event: TaskEvent | undefined) => { for (const listener of [...taskListeners]) listener(event); };
@@ -239,7 +239,7 @@ export function createListsStore(deps: ListsDeps) {
   const refreshCache = () => {
     const { projects, sessions, terminals, teamMembers, linkedTeamMembers, owner, loaded } = store.get();
     if (!loaded) return;
-    const workItemSummaries = deps.workItems?.summaries();
+    const workItemSummaries = workItems.cachedSummaries();
     listCache.refresh({
       projects, sessions, terminals,
       ...(linked ? { linkedTeamMembers } : { teamMembers }),
@@ -252,6 +252,7 @@ export function createListsStore(deps: ListsDeps) {
   };
 
   const actions = {
+    workItems,
     retryConnection() {
       const current = store.get();
       if (current.bootError && !current.bootUnreachable) { deps.handlers.reload(); return; }
@@ -268,7 +269,7 @@ export function createListsStore(deps: ListsDeps) {
      */
     async load(): Promise<Bootstrap> {
       const requestedRevision = deps.settings.bootstrapRevision();
-      const requestedWorkItemsTicket = deps.workItems?.ticket() ?? 0;
+      const requestedWorkItemsTicket = workItems.ticket();
       const requestedProjectsGeneration = ++projectsGeneration;
       const requestedDiagramUpdate = diagramUpdates;
       const requestedTeamUpdate = linkedTeamUpdates;
@@ -282,9 +283,9 @@ export function createListsStore(deps: ListsDeps) {
         revision += 1;
         bootstrapGeneration += 1;
         terminalsGeneration += 1;
-        // A linked server's settings, owner and work items are its own; only its lists are taken.
+        // Only the entry settings and owner are consumed by the workbench.
         const settings = linked ? {} : deps.settings.absorb(data.settings, requestedRevision);
-        if (!linked) deps.workItems?.absorb(data.workItemSummaries, data.revisions?.workItems, requestedWorkItemsTicket);
+        workItems.absorbBootstrap(data.workItemSummaries, data.revisions?.workItems, requestedWorkItemsTicket);
         // The reads that follow start where these lists stand; an older server names no revisions, so they start over.
         etags.sessions = data.revisions ? `W/"${data.revisions.sessions}"` : undefined;
         etags.terminals = data.revisions ? `W/"${data.revisions.terminals}"` : undefined;
@@ -297,7 +298,11 @@ export function createListsStore(deps: ListsDeps) {
         const linkedTeamMembers = linked && requestedTeamUpdate === linkedTeamUpdates
           ? reconcileLinkedTeam(current.linkedTeamMembers, readLinkedTeamMembers(data.linkedTeamMembers))
           : current.linkedTeamMembers;
-        const next = { ...data, sessions, terminals, settings, linkedTeamMembers, ...(linked ? { owner: undefined, workItemSummaries: undefined, teamMembers: undefined } : {}) };
+        const next = {
+          ...data, sessions, terminals, settings, linkedTeamMembers,
+          workItemSummaries: workItems.cachedSummaries(),
+          ...(linked ? { owner: undefined, teamMembers: undefined } : {}),
+        };
         listCache.save(next);
         // The baseline a later delta's state changes are told against.
         sessionStates = new Map(sessions.map((item) => [item.id, item.state]));

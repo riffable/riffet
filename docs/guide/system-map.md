@@ -76,7 +76,7 @@ Riffet 把会话和工作文件留在运行 Agent 的机器上。五个客户端
 | [跨会话消息](../SESSION-MESSAGES.md) | 已有 | 已有 | 待补 | 待补 | 未见 | `session-messages` 给已有会话投递。此行比较来信气泡和来源跳转。 |
 | [多人聊天室](../../apps/server/src/room) | 已有 | 已有 | 待补 | 待补 | 未见 | `room` 保留公开轮次与各参与者的独立上下文。Kotlin 有协议与折叠代码，手机完整入口待核。 |
 | [模型协作](../../apps/server/src/council) | 已有 | 网页 | 未见 | 未见 | 网页 | `council` 管席位、讨论、辩论、交叉质询和审阅汇总。 |
-| [工作流](../WORKFLOW-EXECUTION.md) | 已有 | 部分 | 部分 | 部分 | 未见 | `workflows` 管画布、版本、依赖、条件、重试与交付。[Web](../../apps/web/src/app/automations/workflows) 有完整编辑器，[Mac](../../apps/macos/Riffet/Features/Orchestration/SessionWorkflows.swift) 和手机有会话内运行视图。 |
+| [工作流](../WORKFLOW-EXECUTION.md) | 已有 | 部分 | 部分 | 部分 | 网页 | `workflows` 管画布、版本、依赖、条件、重试与交付。[Web](../../apps/web/src/app/automations/workflows) 有完整编辑器，[Mac](../../apps/macos/Riffet/Features/Orchestration/SessionWorkflows.swift) 和手机有会话内运行视图。 |
 | [侧边聊天](../DISCUSSIONS.md) | 已有 | 未见 | 未见 | 未见 | 未见 | `chat/discussions.ts` 让用户围绕选中文本追问，讨论历史与主会话草稿分开。 |
 
 ### 项目与工作区
@@ -120,7 +120,7 @@ Riffet 把会话和工作文件留在运行 Agent 的机器上。五个客户端
 
 **核对差异。** [待同步表](../PARITY.md)只跟踪 Web、Mac、iOS、Android 中未完成的细项。比如 iOS 的[项目筛选](../../apps/mobile/iosApp/Riffet/Features/Sessions/ProjectScopeSheet.swift)和[任务角标](../../apps/mobile/iosApp/Riffet/Features/Sessions/SessionRows.swift)已有代码，登记的组合需求仍需逐项验收。Windows 单独查[实现记录](../WINDOWS.md)。
 
-[Mac](../../apps/macos/Riffet/Services/WebHandoff.swift) 与 [Windows](../../apps/windows/Riffet.Core/State/WebHandoffRoutes.cs) 的工作流目标仍写作 `/workflows`，[Web](../../apps/web/src/app/state/page-url.ts) 用 `/collaborations`。Mac 邮箱和代码托管按分工标网页，尚未在这份路由表中找到直达目标。
+[Mac](../../apps/macos/Riffet/Services/WebHandoff.swift) 与 [Windows](../../apps/windows/Riffet.Core/State/WebHandoffRoutes.cs) 的工作流入口都打开 [Web 协作页](../../apps/web/src/app/state/page-url.ts) `/collaborations`，有对应项目时带上项目 ID。Mac 邮箱和代码托管按分工标网页，尚未在这份路由表中找到直达目标。
 
 ## 4 会话核心
 

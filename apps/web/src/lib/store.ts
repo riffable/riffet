@@ -33,7 +33,7 @@ export function createStore<T extends object>(initial: T): Store<T> {
  * Subscribes to one derived value. The selector must return something stable for an unchanged
  * state (a field, an element, a primitive); `isEqual` covers a selector that builds a new array.
  */
-export function useStore<T extends object, S>(store: Store<T>, selector: (state: T) => S, isEqual: (a: S, b: S) => boolean = Object.is): S {
+export function useStore<T extends object, S>(store: Pick<Store<T>, 'get' | 'subscribe'>, selector: (state: T) => S, isEqual: (a: S, b: S) => boolean = Object.is): S {
   const last = useRef<{ value: S } | undefined>(undefined);
   const read = () => {
     const value = selector(store.get());

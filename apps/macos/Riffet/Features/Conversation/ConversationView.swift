@@ -460,7 +460,7 @@ struct ConversationView: View {
                         }
                     },
                     onOpenWebEditor: WebHandoff.isAvailable(workbench) ? {
-                        WebHandoff.open(.workflows, for: session, in: workbench)
+                        WebHandoff.open(.workflows(projectId: session.projectId), for: session, in: workbench)
                     } : nil
                 )
                 .background(ComposerBoundaryProbe(slot: dockOverlayBoundary.workflowTrigger).allowsHitTesting(false))

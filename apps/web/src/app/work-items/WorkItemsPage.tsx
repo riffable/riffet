@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
-import type { NativeBackendCatalogEntry, Session, WorkItem, WorkItemAssignee, WorkItemStatus } from '@contracts';
+import type { NativeBackendCatalogEntry, Session, WorkItem, WorkItemStatus } from '@contracts';
 import type { ProjectRecord } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
@@ -12,13 +12,13 @@ import { SearchField } from '@/components/ui/search-field';
 import { Tip } from '@/components/ui/tooltip';
 import { IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconList, IconListFilter, IconListTodo, IconMessageSquareText, IconPlay, IconPlus, IconSlash, IconSquareKanban } from '@/components/icons';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
-import { toast } from '@/lib/toast';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { cn, readStored, writeStored } from '@/lib/utils';
 import { PageScaffold, usePageVisit } from '../PageScaffold';
 import { ServerAction } from '../ServerAvailability';
-import { useServerAvailability } from '../state/serverAvailability';
-import { useNav, useStores, useWorkItems } from '../state/stores';
+import { readServerAvailability, useServerAvailability } from '../state/serverAvailability';
+import { serverOfObject } from '@/lib/server-routing';
+import { useLists, useNav, useStores, useWorkItems } from '../state/stores';
 import { BOARD_STATUSES, WORK_ITEM_DRAG_TYPE, byAttention, byInbox, bySettled, DONE_SHOWN_MS, LIST_STATUSES, summarizeWorkItems, viewWorkItems, type WorkItemView } from './model';
 import { activateWorkItem, AssigneeMark, LiveMark, SectionHeading, StatusIcon, useAssigneeLabel, useStatusLabel, useSubmissionClue, WorkItemNumber } from './parts';
 import { NewWorkItemDialog, type NewWorkItemDraft } from './NewWorkItemDialog';
@@ -62,9 +62,11 @@ export interface WorkItemsPageProps {
 /** 任务看板 (docs/TASK-BOARD.md §9): the inbox and watching strip over a board or a list, and one item's panel beside them. */
 export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, onClose, onOpenSidebar, onExpandSidebar, onOpenSession, onStart }: WorkItemsPageProps) {
   const { t } = useLingui();
-  const { nav, workItems } = useStores();
+  const { nav, workItems, lists } = useStores();
   const server = useServerAvailability();
+  const servers = useLists((state) => state.servers);
   const items = useWorkItems((state) => state.items);
+  const listsSettled = useWorkItems((state) => state.settled);
   useEffect(() => { workItems.ensureLoaded(); }, [workItems]);
   const statusLabel = useStatusLabel();
   const assigneeLabel = useAssigneeLabel();
@@ -101,23 +103,33 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
   const activeProjectId = projectId !== ALL && !liveProjects.some((project) => project.id === projectId) ? ALL : projectId;
   const projectName = (id: string | undefined) => id ? projects.find((project) => project.id === id)?.name : undefined;
   const views = useMemo(() => viewWorkItems(items ?? [], sessions), [items, sessions]);
-  const assigneeKey = (assignee: WorkItemAssignee) => assignee.kind === 'owner' ? 'owner' : assignee.kind === 'member' ? `member:${assignee.memberId}` : `agent:${assignee.backendId}`;
+  const assigneeKey = (item: WorkItem) => {
+    const { assignee } = item;
+    if (assignee.kind === 'member') {
+      const serverId = serverOfObject(item.id);
+      return serverId ? `member:${serverId}:${assignee.memberId}` : `member:${assignee.memberId}`;
+    }
+    return assignee.kind === 'owner' ? 'owner' : `agent:${assignee.backendId}`;
+  };
   const needle = query.trim().toLowerCase();
 
   const shown = useMemo(() => views.filter((entry) => {
     const { item } = entry;
     if (activeProjectId !== ALL && item.projectId !== activeProjectId) return false;
-    if (![...filters].every((filter) => filter.startsWith('label:') ? item.labels.includes(filter.slice(6)) : assigneeKey(item.assignee) === filter)) return false;
+    if (![...filters].every((filter) => filter.startsWith('label:') ? item.labels.includes(filter.slice(6)) : assigneeKey(item) === filter)) return false;
     if (!needle) return true;
     const project = projectName(item.projectId)?.toLowerCase() ?? '';
+    const serverId = serverOfObject(item.id);
+    const serverName = servers.find((server) => serverId ? server.id === serverId : server.self)?.name ?? '';
     return `#${item.number}`.includes(needle)
       || entry.title.toLowerCase().includes(needle)
       || (item.description?.toLowerCase().includes(needle) ?? false)
       || (item.watch?.note?.toLowerCase().includes(needle) ?? false)
       || project.includes(needle)
+      || serverName.toLowerCase().includes(needle)
       || item.labels.some((label) => label.toLowerCase().includes(needle));
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [views, activeProjectId, filters, needle, projects]);
+  }), [views, activeProjectId, filters, needle, projects, servers]);
 
   const inbox = useMemo(() => shown.filter((entry) => entry.inInbox).sort(byInbox), [shown]);
   const watching = useMemo(() => shown.filter((entry) => entry.item.status === 'watching').sort(byAttention), [shown]);
@@ -173,26 +185,26 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
     });
   };
   const start = async (item: WorkItem) => {
-    if (server.offline) { toast.error(server.actionDisabledReason); return false; }
+    if (readServerAvailability(lists.get(), { objectId: item.id }).offline) return false;
     setStarting(item.id);
     try { return await onStart(item); } finally { setStarting(undefined); }
   };
   /** Moving a card to 进行中 that has never run starts it, as 开始 would. */
   const move = (entry: WorkItemView, status: WorkItemStatus) => {
     if (entry.item.status === status) return;
-    if (server.offline) { toast.error(server.actionDisabledReason); return; }
+    if (readServerAvailability(lists.get(), { objectId: entry.item.id }).offline) return;
     if (status === 'doing' && entry.item.status === 'todo' && !entry.sessions.length && entry.item.assignee.kind !== 'owner') { void start(entry.item); return; }
     void workItems.update(entry.item.id, { status });
   };
 
   const assignees = useMemo(() => {
-    const seen = new Map<string, WorkItemAssignee>();
-    for (const { item } of views) seen.set(assigneeKey(item.assignee), item.assignee);
+    const seen = new Map<string, WorkItem>();
+    for (const { item } of views) seen.set(assigneeKey(item), item);
     return [...seen.entries()];
   }, [views]);
   const labels = useMemo(() => [...new Set(views.flatMap(({ item }) => item.labels))].sort(), [views]);
 
-  const empty = items !== undefined && views.length === 0;
+  const empty = listsSettled && views.length === 0;
   const newDraft = (overrides: Partial<NewWorkItemDraft> = {}): NewWorkItemDraft => ({ projectId: activeProjectId || liveProjects[0]?.id, ...overrides });
 
   return <>
@@ -229,7 +241,7 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
         />
       )}
     >
-      {selectedId && boardReady && !selected ? (
+      {selectedId && listsSettled && !selected ? (
         <EmptyState className="mt-16" title={t`任务不可用`}>
           <Button size="sm" variant="secondary" onClick={closeDetail}><Trans>返回</Trans></Button>
         </EmptyState>
@@ -289,9 +301,9 @@ export function WorkItemsPage({ projects, sessions, backends, sidebarCollapsed, 
             </Tip>
             <DropdownMenuContent align="end" className="w-56" mobileSheet>
               <DropdownMenuLabel><Trans>执行者</Trans></DropdownMenuLabel>
-              {assignees.map(([key, assignee]) => (
+              {assignees.map(([key, item]) => (
                 <DropdownMenuCheckboxItem key={key} checked={filters.has(key)} onSelect={(event) => event.preventDefault()} onCheckedChange={() => toggleFilter(key)}>
-                  <AssigneeMark assignee={assignee} size={16} />{assigneeLabel(assignee)}
+                  <AssigneeMark assignee={item.assignee} itemId={item.id} size={16} />{assigneeLabel(item.assignee, item.id)}
                 </DropdownMenuCheckboxItem>
               ))}
               {labels.length > 0 && <>
@@ -528,17 +540,17 @@ function familyOf(views: readonly WorkItemView[]): Family {
 
 const attentionRowClass = 'min-h-9 cursor-default select-none text-fg max-md:flex-wrap max-md:gap-y-0 max-md:py-1';
 
-function AttentionRowEnd({ reason, tone, assignee, time, children }: {
+function AttentionRowEnd({ reason, tone, item, time, children }: {
   reason: string;
   tone: string;
-  assignee: WorkItemAssignee;
+  item: WorkItem;
   time: string;
   children: ReactNode;
 }) {
   return (
     <div className="grid w-64 shrink-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 max-lg:w-52 max-md:w-full max-md:pl-6">
       <span className={cn('min-w-0 truncate text-xs', tone)}>{reason}</span>
-      <AssigneeMark assignee={assignee} />
+      <AssigneeMark assignee={item.assignee} itemId={item.id} />
       <div className="grid w-20 items-center justify-items-end no-hover:w-35">
         <span className={cn('col-start-1 row-start-1 whitespace-nowrap text-right text-2xs tabular-nums text-fg-4 no-hover:sr-only', rowConceal)}>{relativeTime(time)}</span>
         <RowActions className="col-start-1 row-start-1 gap-1" onClick={(event) => event.stopPropagation()}>{children}</RowActions>
@@ -560,9 +572,9 @@ export function InboxRow({
   onDismiss: () => void;
 }) {
   const { t } = useLingui();
-  const server = useServerAvailability();
   const statusLabel = useStatusLabel();
   const { item, title, live, liveSession, watchDue, sessions } = entry;
+  const server = useServerAvailability({ objectId: item.id });
   const stuck = live !== 'waiting' ? item.stuck : undefined;
   const targetSession = liveSession ?? sessions[0];
   const reviewClue = useSubmissionClue(item);
@@ -593,10 +605,10 @@ export function InboxRow({
           ? <LiveMark live={live} words={false} />
           : <StatusIcon status={item.status} running={live === 'running'} />}
       </span>
-      <WorkItemNumber number={item.number} className="w-9" />
+      <WorkItemNumber item={item} className="w-9" />
       {projectName && <span className="hidden max-w-24 shrink-0 truncate text-xs text-fg-4 sm:inline">{projectName}</span>}
       <span className="min-w-0 flex-1 truncate">{title}</span>
-      <AttentionRowEnd assignee={item.assignee} time={item.updatedAt} tone={tone} reason={reason}>
+      <AttentionRowEnd item={item} time={item.updatedAt} tone={tone} reason={reason}>
         {targetSession && (
           <Tip label={t`打开会话`}>
             <Button size="icon-xs" variant="quiet" aria-label={t`打开会话`} onClick={() => onOpenSession(targetSession.id)}><IconMessageSquareText /></Button>
@@ -643,8 +655,8 @@ function WatchingRow({
   onDismiss: () => void;
 }) {
   const { t } = useLingui();
-  const server = useServerAvailability();
   const { item, title, live, watchDue } = entry;
+  const server = useServerAvailability({ objectId: item.id });
   const [dragging, setDragging] = useState(false);
   const metaParts: string[] = [];
   if (item.watch?.delegationId) metaParts.push(t`自动追踪`);
@@ -656,7 +668,7 @@ function WatchingRow({
     <div
       role="button"
       tabIndex={0}
-      draggable
+      draggable={!server.offline}
       aria-pressed={selected}
       data-work-item=""
       onClick={onOpen}
@@ -670,10 +682,10 @@ function WatchingRow({
       )}
     >
       <span className="grid size-4 shrink-0 place-items-center"><StatusIcon status="watching" running={live === 'running'} /></span>
-      <WorkItemNumber number={item.number} className="w-9" />
+      <WorkItemNumber item={item} className="w-9" />
       {projectName && <span className="hidden max-w-24 shrink-0 truncate text-xs text-fg-4 sm:inline">{projectName}</span>}
       <span className="min-w-0 flex-1 truncate">{title}</span>
-      <AttentionRowEnd assignee={item.assignee} time={item.statusAt} tone={watchDue ? 'text-warning' : 'text-fg-3'} reason={meta}>
+      <AttentionRowEnd item={item} time={item.statusAt} tone={watchDue ? 'text-warning' : 'text-fg-3'} reason={meta}>
         <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>
           <Tip label={t`继续`} disabled={server.offline}>
             <Button size="icon-xs" variant="quiet" aria-label={t`继续`} disabled={server.offline} onClick={onResume}><IconPlay /></Button>
@@ -708,12 +720,12 @@ function ListRow({ entry, projectName, selected, onOpen }: { entry: WorkItemView
       className={cn('flex min-h-9 w-full min-w-0 cursor-default select-none items-center gap-2 rounded-md px-2.5 text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11', selected && 'bg-active')}
     >
       <StatusIcon status={item.status} running={live === 'running'} />
-      <WorkItemNumber number={item.number} className="w-9" />
+      <WorkItemNumber item={item} className="w-9" />
       {projectName && <span className="hidden max-w-24 shrink-0 truncate text-xs text-fg-4 sm:inline">{projectName}</span>}
       <span className={cn('min-w-0 flex-1 truncate', closed ? 'text-fg-2' : 'text-fg')}>{title}</span>
       {item.labels.map((label) => <Badge key={label} className="max-md:hidden">{label}</Badge>)}
       {live !== 'running' && <LiveMark live={live} />}
-      <AssigneeMark assignee={item.assignee} />
+      <AssigneeMark assignee={item.assignee} itemId={item.id} />
       <span className="w-12 shrink-0 text-right text-xs tabular-nums text-fg-3">{relativeTime(closed ? item.statusAt : item.updatedAt)}</span>
     </div>
   );

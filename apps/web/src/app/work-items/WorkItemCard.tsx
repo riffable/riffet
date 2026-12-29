@@ -29,8 +29,8 @@ export function WorkItemCard({
   onDismiss: () => void;
 }) {
   const { t } = useLingui();
-  const server = useServerAvailability();
   const { item, sessions, title, live, latestFailed } = entry;
+  const server = useServerAvailability({ objectId: item.id });
   const [dragging, setDragging] = useState(false);
   const closed = item.status === 'done' || item.status === 'cancelled';
   const latestSession = entry.liveSession ?? sessions[0];
@@ -45,7 +45,7 @@ export function WorkItemCard({
     <div
       role="button"
       tabIndex={0}
-      draggable
+      draggable={!server.offline}
       aria-pressed={selected}
       data-work-item=""
       onClick={onOpen}
@@ -60,7 +60,7 @@ export function WorkItemCard({
     >
       <div className="flex h-4 min-w-0 items-center gap-1.5">
         {closed && <StatusIcon status={item.status} className="size-3.5" />}
-        <WorkItemNumber number={item.number} />
+        <WorkItemNumber item={item} />
         {projectName && <span className="min-w-0 truncate text-2xs text-fg-4">{projectName}</span>}
         {parentNumber !== undefined && <span className="shrink-0 text-2xs tabular-nums text-fg-4">· #{parentNumber}</span>}
         <LiveMark live={live} className="ml-auto" />
@@ -76,7 +76,7 @@ export function WorkItemCard({
       )}
       {!live && latestFailed && !closed && <p className="-mt-0.5 mb-2 truncate text-2xs text-fg-4"><Trans>上次会话失败</Trans></p>}
       <div className="flex min-h-6 items-center gap-x-2 gap-y-1 text-2xs text-fg-3 no-hover:flex-wrap">
-        <AssigneeMark assignee={item.assignee} />
+        <AssigneeMark assignee={item.assignee} itemId={item.id} />
         {firstOpen && <span className="tabular-nums">{otherOpen.length ? t`等 #${firstOpen.number} +${otherOpen.length}` : t`等 #${firstOpen.number}`}</span>}
         {sessions.length > 1 && <span>{t`${sessions.length} 个会话`}</span>}
         {progress && <span className="tabular-nums">{progress.done}/{progress.total}</span>}

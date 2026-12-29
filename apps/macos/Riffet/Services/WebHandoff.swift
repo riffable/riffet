@@ -4,7 +4,8 @@ import RiffetKit
 
 /// A page of the connected server's Web (`apps/web/src/app/state/page-url.ts`).
 enum WebPage: Equatable {
-    case home, stats, extensions, automations, marks, tasks, council, workflows
+    case home, stats, extensions, automations, marks, tasks, council
+    case workflows(projectId: String)
     case task(id: String)
     case member(id: String), createMember
     case mainView(id: String)
@@ -25,7 +26,7 @@ enum WebPage: Equatable {
         case .member, .createMember: "/member"
         case .mainView: "/view"
         case .council: "/council"
-        case .workflows: "/workflows"
+        case .workflows: "/collaborations"
         case .plugins: "/plugins"
         case .settings(let section): section.map { "/settings/\($0)" } ?? "/settings"
         case .provider: "/settings/providers"
@@ -38,6 +39,7 @@ enum WebPage: Equatable {
         case .createMember: return [URLQueryItem(name: "dialog", value: "create")]
         case .mainView(let id): return [URLQueryItem(name: "id", value: id)]
         case .plugins(let id?): return [URLQueryItem(name: "id", value: id)]
+        case .workflows(let projectId) where !projectId.isEmpty: return [URLQueryItem(name: "project", value: projectId)]
         case let .provider(agent, profile): return [URLQueryItem(name: "backend", value: agent), URLQueryItem(name: "profile", value: profile)]
         default: return []
         }

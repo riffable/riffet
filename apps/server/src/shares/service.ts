@@ -83,6 +83,11 @@ export class ShareService {
       this.save({ ...share, operation: 'uncertain', error: '上次操作中断，请核对平台状态', updatedAt: now() });
     }
   }
+  readerDirectory(): string {
+    const packaged = fileURLToPath(new URL('./share/', import.meta.url));
+    const sourceBuild = fileURLToPath(new URL('../../../../dist/share/', import.meta.url));
+    return this.options.webAssetsDir ?? (existsSync(join(packaged, 'index.html')) ? packaged : sourceBuild);
+  }
   /** Of publisher `owner` when it is enabled, else of the default one. */
   async capability(fresh = false, owner?: string): Promise<ShareCapability> {
     // An explicit refresh also notices a publisher that became available, such as a CLI installed since.
@@ -271,9 +276,7 @@ export class ShareService {
       if (author) { snapshot.author = author.frozen; if (author.file) appearanceFiles.push(author.file); }
       draftId = id();
       const outputDir = this.packageDir(draftId);
-      const packaged = fileURLToPath(new URL('./share/', import.meta.url));
-      const sourceBuild = fileURLToPath(new URL('../../../../dist/share/', import.meta.url));
-      const webAssetsDir = this.options.webAssetsDir ?? (existsSync(join(packaged, 'index.html')) ? packaged : sourceBuild);
+      const webAssetsDir = this.readerDirectory();
       await mkdir(dirname(outputDir), { recursive: true, mode: 0o700 });
       const generatedImageHomes = codexGeneratedImageHomes(this.deps.nativeBackends.catalog?.profileSettings?.('codex')?.profiles ?? []);
       const built = await (this.options.build ?? buildSharePackage)({ ...this.deps, snapshot, sessionId, outputDir, webAssetsDir, appearanceFiles, allowOutsideRead, generatedImageHomes, onProgress: progress, signal: options.signal });

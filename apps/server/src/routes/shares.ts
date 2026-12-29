@@ -1,9 +1,10 @@
 import { createReadStream } from 'node:fs';
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { extname, resolve, sep } from 'node:path';
+import { extname, isAbsolute, resolve, sep } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { ShareDraftEvent } from '../../../../packages/contracts/src/index.js';
 import { AppError, requireString } from '../errors.js';
+import { sharePageCsp } from '../shares/package.js';
 import { ShareService } from '../shares/service.js';
 import type { RouteDeps } from './deps.js';
 
@@ -14,6 +15,17 @@ const MIME: Record<string, string> = {
   '.ttf': 'font/ttf', '.wasm': 'application/wasm', '.ico': 'image/x-icon', '.pdf': 'application/pdf',
 };
 const PREVIEW_CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob: data:; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'none'";
+
+async function shareFile(directory: string, asset: string): Promise<string> {
+  const missing = () => new AppError('SHARE_ASSET_NOT_FOUND', 'The resource does not exist', 404);
+  const root = await realpath(directory).catch(() => undefined);
+  if (!root || isAbsolute(asset)) throw missing();
+  const path = resolve(root, asset);
+  if (!path.startsWith(root + sep)) throw missing();
+  const file = await realpath(path).catch(() => undefined);
+  if (!file || !file.startsWith(root + sep) || !(await stat(file)).isFile()) throw missing();
+  return file;
+}
 
 export function registerShareRoutes(app: FastifyInstance, deps: RouteDeps, service = new ShareService(deps)): void {
   app.get<{ Querystring: { fresh?: string; publisher?: string } }>('/api/shares/capability', request => service.capability(request.query.fresh === 'true', request.query.publisher));
@@ -75,12 +87,24 @@ export function registerShareRoutes(app: FastifyInstance, deps: RouteDeps, servi
     const share = await service.retry(request.params.id);
     return reply.code(share.operation ? 202 : 200).send(share);
   });
+  // A linked draft only supplies data. The entry browser can print using its own trusted reader.
+  app.get<{ Params: { '*': string } }>('/api/shares/reader/*', async (request, reply) => {
+    const asset = request.params['*'];
+    if (asset !== 'index.html' && !/^assets\/[\w.-]+$/.test(asset)) throw new AppError('SHARE_ASSET_NOT_FOUND', 'The resource does not exist', 404);
+    const file = await shareFile(service.readerDirectory(), asset);
+    reply.type(MIME[extname(file)] ?? 'application/octet-stream').header('Cache-Control', 'no-store')
+      .header('Referrer-Policy', 'no-referrer').header('X-Content-Type-Options', 'nosniff');
+    if (asset === 'index.html') {
+      const policy = sharePageCsp(true);
+      const html = await readFile(file, 'utf8');
+      // The entry's preview uses srcdoc, whose policy must be supplied in the trusted markup.
+      return reply.header('Content-Security-Policy', `${policy}; frame-ancestors 'self'`)
+        .send(html.replace(/<head(?:\s[^>]*)?>/i, head => `${head}<meta http-equiv="Content-Security-Policy" content="${policy}">`));
+    }
+    return reply.send(createReadStream(file));
+  });
   app.get<{ Params: { id: string; '*': string } }>('/api/shares/drafts/:id/files/*', async (request, reply) => {
-    const root = await realpath(await service.previewDirectory(request.params.id));
-    const path = resolve(root, request.params['*']);
-    if (!path.startsWith(root + sep)) throw new AppError('SHARE_ASSET_NOT_FOUND', 'The resource does not exist', 404);
-    const file = await realpath(path).catch(() => undefined);
-    if (!file || !file.startsWith(root + sep) || !(await stat(file)).isFile()) throw new AppError('SHARE_ASSET_NOT_FOUND', 'The resource does not exist', 404);
+    const file = await shareFile(await service.previewDirectory(request.params.id), request.params['*']);
     reply.type(MIME[extname(file)] ?? 'application/octet-stream').header('Cache-Control', 'no-store').header('Referrer-Policy', 'no-referrer');
     if (extname(file) === '.html') reply.header('Content-Security-Policy', request.params['*'] === 'index.html' ? PREVIEW_CSP : "sandbox allow-scripts allow-downloads; frame-ancestors 'self'");
     if (extname(file) === '.bin') reply.header('Content-Disposition', 'attachment');

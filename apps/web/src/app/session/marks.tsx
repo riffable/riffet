@@ -9,10 +9,11 @@ import { DropdownMenuItem } from '@/components/ui/dropdown-menu';
 import { ListRow } from '@/components/ui/list-row';
 import { Tip } from '@/components/ui/tooltip';
 import { toast } from '@/lib/toast';
+import { serverOfObject } from '@/lib/server-routing';
 import { cn, newId, relativeTime } from '@/lib/utils';
 import { InfoMore, InfoSection } from '../SessionInfo';
-import { useStores } from '../state/stores';
-import { useStore } from '@/lib/store';
+import { sessionMarksKey } from '../state/marksStore';
+import { useLists, useMarks, useStores } from '../state/stores';
 import { nativeEventIds, timelineItemTime, type TimelineItem } from './model';
 import type { Turn } from './TurnRail';
 
@@ -97,7 +98,7 @@ export interface SessionMarks {
   toggleMessage: (target: MarkTarget) => void;
   highlight: (target: MarkTarget, quote: MarkQuote, color: MarkColor) => void;
   update: (id: string, body: MarkUpdateRequest) => void;
-  remove: (id: string) => void;
+  remove: (id: string) => Promise<boolean>;
   /** The image or file mark of [asset] at [anchor], if it has one. */
   assetMark: (anchor: MarkAnchor, kind: 'image' | 'file', asset: Pick<MarkAsset, 'name' | 'path'>) => Mark | undefined;
   /** Saves [asset] at [anchor]; `data` is an image's bytes, base64. */
@@ -114,32 +115,35 @@ export const SessionMarksContext = createContext<SessionMarks | undefined>(undef
 export function useSessionMarks(sessionId: string, generation: string | undefined): SessionMarks {
   const { t } = useLingui();
   const { marks: store } = useStores();
-  useEffect(() => store.watch(sessionId), [store, sessionId]);
-  const marks = useStore(store, (state) => state.sessionId === sessionId ? state.marks : undefined);
+  const serverId = useLists(() => serverOfObject(sessionId));
+  useEffect(() => store.watch(sessionId, serverId), [store, sessionId, serverId]);
+  const key = sessionMarksKey(sessionId, serverId);
+  const marks = useMarks((state) => state.bySession.get(key));
   return useMemo<SessionMarks>(() => {
     const list = marks ?? [];
     const byId = new Map<string, Mark>();
     for (const mark of list) if (mark.kind === 'message') for (const id of anchorIds(mark)) byId.set(id, mark);
     const messageMark = (target: MarkTarget) => target.ids.map((id) => byId.get(id)).find(Boolean);
     const anchor = (target: MarkTarget): MarkAnchor => ({ ...target.anchor, ...(generation ? { generation } : {}) });
+    const remove = async (id: string) => (await store.remove([id], serverId)).includes(id);
     return {
       sessionId, marks: list, messageMark,
       toggleMessage: (target) => {
         const existing = messageMark(target);
-        if (existing) { void store.remove([existing.id]).then((ok) => { if (ok) toast.success(t`已取消收藏`); }); return; }
-        void store.create({ id: newId(), sessionId, kind: 'message', anchor: anchor(target), snapshot: { text: target.text, at: target.at } })
+        if (existing) { void remove(existing.id).then((ok) => { if (ok) toast.success(t`已取消收藏`); }); return; }
+        void store.create({ id: newId(), sessionId, kind: 'message', anchor: anchor(target), snapshot: { text: target.text, at: target.at } }, serverId)
           .then((mark) => { if (mark) toast.success(t`已收藏回复`); });
       },
       highlight: (target, quote, color) => {
-        void store.create({ id: newId(), sessionId, kind: 'span', anchor: anchor(target), quote, color, snapshot: { text: target.text, at: target.at } });
+        void store.create({ id: newId(), sessionId, kind: 'span', anchor: anchor(target), quote, color, snapshot: { text: target.text, at: target.at } }, serverId);
       },
-      update: (id, body) => { void store.update(id, body); },
-      remove: (id) => { void store.remove([id]); },
+      update: (id, body) => { void store.update(id, body, serverId); },
+      remove,
       assetMark: (target, kind, asset) => list.find((mark) => mark.kind === kind && mark.asset?.name === asset.name && (mark.asset.path ?? '') === (asset.path ?? '')
         && anchorIds(mark).some((id) => id === target.messageId || target.aliases?.includes(id))),
-      saveAsset: (target, kind, asset, at) => store.create({ id: newId(), sessionId, kind, anchor: { ...target, ...(generation ? { generation } : {}) }, asset, snapshot: { text: asset.path ?? asset.name, at } }),
+      saveAsset: (target, kind, asset, at) => store.create({ id: newId(), sessionId, kind, anchor: { ...target, ...(generation ? { generation } : {}) }, asset, snapshot: { text: asset.path ?? asset.name, at } }, serverId),
     };
-  }, [store, sessionId, marks, generation]);
+  }, [store, serverId, sessionId, marks, generation, t]);
 }
 
 /** 收藏回复 / 取消收藏 in an answer's overflow menu. */
@@ -230,9 +234,9 @@ export function SaveImageButton({ src, name, path }: { src: string; name: string
   if (!state) return null;
   const { marks, anchor, saved, at } = state;
   const toggle = async () => {
-    if (saved) { marks.remove(saved.id); toast.success(t`已取消收藏`); return; }
     setBusy(true);
     try {
+      if (saved) { if (await marks.remove(saved.id)) toast.success(t`已取消收藏`); return; }
       const image = await imageData(src);
       if (await marks.saveAsset(anchor, 'image', { ...asset, mimeType: image.mimeType, data: image.data }, at)) toast.success(t`已收藏图片`);
     } catch (error) { toast.error(error instanceof Error ? error.message : t`无法收藏图片`); }
@@ -277,8 +281,10 @@ function SessionMarkRow({ mark, onOpen }: { mark: Mark; onOpen: (mark: Mark) => 
  */
 export function SessionMarksSection({ sessionId }: { sessionId: string }) {
   const { t } = useLingui();
-  const { marks: store, handlers } = useStores();
-  const marks = useStore(store, (state) => state.sessionId === sessionId ? state.marks : undefined);
+  const { handlers } = useStores();
+  const serverId = useLists(() => serverOfObject(sessionId));
+  const key = sessionMarksKey(sessionId, serverId);
+  const marks = useMarks((state) => state.bySession.get(key));
   const [expanded, setExpanded] = useState(false);
   if (!marks?.length) return null;
   const shown = expanded ? marks : marks.slice(0, 3);

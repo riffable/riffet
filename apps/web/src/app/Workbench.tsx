@@ -65,7 +65,7 @@ import { PageScaffold } from './PageScaffold';
 import { PluginView } from '@/plugins/PluginView';
 import { useViewCatalog } from '@/plugins/registry';
 import { mainViewsIn } from '@/plugins/catalog';
-import { serverOfObject } from '@/lib/server-routing';
+import { linkedSupports, serverOfObject } from '@/lib/server-routing';
 import { TabChromeContext } from './tabs/chrome';
 import { TabBar } from './tabs/TabBar';
 import { useTabs } from './tabs/useTabs';
@@ -589,22 +589,26 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   /** 开始 on a 任务: its first conversation, with its assignee's defaults, while the reader stays on the board. */
   const startWorkItem = async (item: WorkItem): Promise<boolean> => {
     if (item.assignee.kind === 'owner') return false;
+    const serverId = serverOfObject(item.id);
+    const currentLink = lists.captureServer(serverId);
     // A member's (docs/TEAM.md §4.3), or one with prerequisites: the server opens the first conversation, or queues the task until they are done.
     if ((item.assignee.kind === 'member' || item.blockedBy?.length) && !sessions.some((entry) => entry.workItemId === item.id)) {
-      try { workItems.accept((await api.startWorkItem(item.id)).item); return true; }
+      try { return Boolean(await workItems.command(item.id, async (api) => (await api.startWorkItem(item.id)).item)); }
       catch (error) { toast.error(errorMessage(error, t`无法开始这个任务`)); return false; }
     }
     if (item.assignee.kind !== 'agent') return false;
     const target = item.projectId ? regular.find((entry) => entry.id === item.projectId && !entry.archivedAt) : undefined;
     if (item.projectId && !target) { toast.error(t`这个任务的项目已移除或归档`); return false; }
-    if (!target && !projectlessTasks) { toast.error(t`先为这个任务选一个项目`); return false; }
+    if (!target && !(serverId ? linkedSupports(serverId, 'projectless-tasks') : projectlessTasks)) { toast.error(t`先为这个任务选一个项目`); return false; }
     // The server writes the first message: what the task is, what done means, what came before (docs/TASK-BOARD.md §6).
     // A provider removed since the task was planned: the agent's default, and its model with it.
+    const taskBackends = serverId ? remoteBackendsMap[serverId] : backends;
     const run = ({ backendId, profileId, model }: { backendId: string; profileId?: string; model?: string }) =>
-      profileId && !backends.find((entry) => entry.backendId === backendId)?.profiles.some((profile) => profile.id === profileId) ? {} : { ...(profileId ? { backendProfileId: profileId } : {}), ...(model ? { model } : {}) };
+      taskBackends && profileId && !taskBackends.find((entry) => entry.backendId === backendId)?.profiles.some((profile) => profile.id === profileId) ? {} : { ...(profileId ? { backendProfileId: profileId } : {}), ...(model ? { model } : {}) };
     let prompt: string;
     try { prompt = (await api.workItemBrief(item.id)).text; }
     catch (error) { toast.error(errorMessage(error, t`无法开始这个任务`)); return false; }
+    if (!currentLink()) return false;
     return Boolean(await createNative({ ...(target ? { projectId: target.id } : { projectless: true }), title: item.title, prompt, attachments: [], context: [], backendId: item.assignee.backendId, ...run(item.assignee), workItemId: item.id, follow: false }));
   };
   const { projectAction, addProject, startSessionInDirectory, startIsolatedDirectory, openWorktreeProject, onWorktreeMerged, chooseSessionDirectory } = useProjectActions({ project, loadBootstrap, selectProject });

@@ -12,7 +12,7 @@ import { createServerLists, type ServerListsState } from './serverLists';
 import { createMarksStore, type MarksState } from './marksStore';
 import { createApprovalsStore, type ApprovalsState } from './approvalsStore';
 import { createCouncilStore, type CouncilState } from './councilStore';
-import { createWorkItemsStore, type WorkItemsState, type WorkItemsStore } from './workItemsStore';
+import type { WorkItemsState } from './workItemsStore';
 import { createNavStore, STORAGE_KEYS, type NavState } from './navStore';
 import { createSettingsStore } from './settingsStore';
 import { createUiStore, paintPaneWidth, PANEL_DEFAULT, PANEL_HEIGHT_DEFAULT, SIDEBAR_DEFAULT, SUBAGENT_DEFAULT, type UiState } from './uiStore';
@@ -57,16 +57,10 @@ export function createWorkbenchStores() {
   });
   const nav = createNavStore(cached);
   const ui = createUiStore();
-  let workItemsRef: WorkItemsStore | undefined;
   const lists = createServerLists({
     settings,
     selectedSessionId: () => nav.get().sessionId,
     handlers,
-    workItems: {
-      ticket: () => workItemsRef?.ticket() ?? 0,
-      absorb: (summaries, revision, requestedTicket) => workItemsRef?.absorbBootstrap(summaries, revision, requestedTicket),
-      summaries: () => workItemsRef?.get().summaries,
-    },
   });
   nav.setSelectionSource(lists.get);
   let selectionLists = lists.get();
@@ -77,8 +71,7 @@ export function createWorkbenchStores() {
     nav.reconcileSelection();
   });
   const marks = createMarksStore(lists);
-  const workItems = createWorkItemsStore(lists, cached?.workItemSummaries, () => lists.refreshCache());
-  workItemsRef = workItems;
+  const { workItems } = lists;
   const approvals = createApprovalsStore(lists);
   const council = createCouncilStore(lists);
   const workspace = createWorkspaceStore({ lists, nav, ui, handlers });

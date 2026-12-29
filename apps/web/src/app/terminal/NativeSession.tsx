@@ -681,7 +681,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const original = query && provider.commands.get(query.name);
   const dialogs = (
     <>
-      {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={dialog} sessionId={session.id} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
+      {(dialog === 'share' || dialog === 'pdf') && <ShareDialog key={`${session.id}:${dialog}`} sessionId={session.id} serverId={serverId} title={session.title} purpose={dialog} open onOpenChange={(open) => { if (!open) setDialog(undefined); }} />}
       <HandoffDialog open={dialog === 'handoff'} onOpenChange={(open) => setDialog(open ? 'handoff' : undefined)} session={session} backends={backends} working={working} onLaunched={(result) => onLaunched?.(result)} onError={onError} />
       <SaveAutomationDialog open={dialog === 'automation'} onOpenChange={(open) => setDialog(open ? 'automation' : undefined)} session={session} backends={backends} onError={onError} />
       <MemberRunDetailDialog run={inspectedMemberRun} onClose={() => setInspectedMemberRun(undefined)} onOpenSession={onOpenSession} />

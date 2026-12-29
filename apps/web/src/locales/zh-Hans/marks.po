@@ -158,7 +158,7 @@ msgstr "宽版"
 msgid "导出图片"
 msgstr "导出图片"
 
-#. placeholder {0}: ids.length
+#. placeholder {0}: removed.length
 #: src/app/marks/MarksPage.tsx
 msgid "已删除 {0} 条收藏"
 msgstr "已删除 {0} 条收藏"

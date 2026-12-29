@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import { IconChevronDown } from '@/components/icons';
 import { Button } from '@/components/ui/button';
-import { api } from '@/lib/api';
+import { serverOfObject } from '@/lib/server-routing';
+import { useServerAvailability } from '../state/serverAvailability';
 import { HttpError, errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { cn, readStored, writeStored } from '@/lib/utils';
@@ -34,9 +35,11 @@ function writeDismissed(ids: ReadonlySet<string>): void {
 export function PlanDock({ sessionId }: { sessionId: string }) {
   const { t } = useLingui();
   const fullscreen = useComposerFullscreen();
+  const server = useServerAvailability({ objectId: sessionId });
+  const linked = Boolean(serverOfObject(sessionId));
   const { workItems, nav } = useStores();
   const items = useWorkItems((state) => state.items);
-  useEffect(() => { workItems.ensureLoaded(); }, [workItems]);
+  useEffect(() => { workItems.ensureLoaded(sessionId); }, [workItems, sessionId]);
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(readDismissed);
   const planned = useMemo(
     () => items?.filter((item) => item.source === 'assistant' && item.sourceSessionId === sessionId && item.status === 'todo' && !dismissed.has(item.id)),
@@ -90,8 +93,7 @@ export function PlanDock({ sessionId }: { sessionId: string }) {
     setStarting(id);
     dismiss(id);
     try {
-      const { item } = await api.startWorkItem(id);
-      workItems.accept(item);
+      if (!await workItems.command(id, async (api) => (await api.startWorkItem(id)).item)) undismiss(id);
     } catch (error) {
       const settled = error instanceof HttpError && (error.code === 'WORK_ITEM_STARTED' || error.code === 'WORK_ITEM_DONE' || error.code === 'WORK_ITEM_NOT_FOUND');
       if (!settled) undismiss(id);
@@ -110,13 +112,13 @@ export function PlanDock({ sessionId }: { sessionId: string }) {
     <li key={item.id} className="flex min-h-11 min-w-0 items-center gap-2 px-1.5 md:min-h-8">
       <StatusIcon status={item.status} />
       <button type="button" onClick={() => openItem(item.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded-small text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-focus">
-        <WorkItemNumber number={item.number} />
-        <AssigneeMark assignee={item.assignee} />
+        <WorkItemNumber item={item} />
+        <AssigneeMark assignee={item.assignee} itemId={item.id} />
         <span className="min-w-0 truncate text-fg hover:underline">{item.title}</span>
         <span className="shrink-0 truncate text-xs text-fg-3">{projects.find((project) => project.id === item.projectId)?.name}</span>
       </button>
       <span className="flex shrink-0 items-center gap-1.5">
-        <Button size="xs" variant="secondary" busy={starting === item.id} onClick={() => void start(item.id)}><Trans>开始</Trans></Button>
+        {!(linked && item.assignee.kind === 'member') && <Button size="xs" variant="secondary" disabled={server.offline} busy={starting === item.id} onClick={() => void start(item.id)}><Trans>开始</Trans></Button>}
         <Button size="xs" variant="secondary" onClick={() => dismiss(item.id)}><Trans>移除</Trans></Button>
       </span>
     </li>

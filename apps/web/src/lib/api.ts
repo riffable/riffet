@@ -21,7 +21,7 @@ import type {
   HandoffDraft, DiscussionCreateRequest, Attachment, AttemptComparison, AttemptGroup, BranchInfo, Checkpoint, CheckpointChange, ConfigFile,
   FileEntry, FilePreview, FileVersion, FileDeletion, FolderFavorite, FolderFavoritesResponse, PluginDefaultsUpdate, PluginDescriptor,
   PluginsResponse, PluginMarketList, PluginUpdatesResponse, PluginUpdate, GitCommitDetail, GitDiff, GitDiscardResult, GitLineChange, GitLog, GitRefs, GitStatus,
-  LaunchTarget, Mark, MarkCreateRequest, MarkFacets, MarkListPage, MarkListQuery, MarkLocation, MarkPrompt, MarkUpdateRequest, MergeResult,
+  LaunchTarget, MergeResult,
   MachineReport, ModelInfo, NativeBackendId, ServiceMonitorSnapshot, StorageReport, StatsDashboard, StatsGranularity, StatsLatency,
   StatsRunsPage, StatsSeries, StatsSeriesMetric, StatsSplit, AuxiliaryInspectResponse, ModelLeaderboardCategory, ModelLeaderboardResponse,
   ModelLeaderboardSource, ModelProbePreset, ModelProbeResult, LoadedExtensions, NativeBackendCatalogEntry, NativeBackendProfilesResponse,
@@ -46,6 +46,7 @@ import { CLIENT_FEATURES, json, queryString, readSseStream, request, requestList
 import { changesApi } from './api/changes';
 import { codeHostingApi } from './api/code-hosting';
 import { linksApi } from './api/links';
+import { marksApi } from './api/marks';
 import { uploadChunks, type Upload } from './api/attachment-upload';
 import type { PromptContextReference } from './api/context-references';
 import { createNativeSendApi, isSteerEntry, nativeOutboxFailure, nativeSteerInput, type NativeMessageInput, type NativeSendOutboxEntry } from './api/native-outbox';
@@ -868,16 +869,7 @@ export const api = {
   scheduleCompaction: (scheduled: boolean) => request<StorageReport>('/api/system/storage/compaction', json('PUT', { scheduled })),
   /** SIGTERM to a process in the service's own tree; the server refuses anything without `canTerminate`. */
   terminateServiceProcess: (pid: number, instance: string) => request<{ ok: true }>(`/api/system/processes/${pid}/terminate`, json('POST', { instance })),
-  /** 收藏, newest first. Read conditionally: a list push re-reads it, and an unchanged one costs a 304. */
-  marks: (query: MarkListQuery, etag?: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams();
-    for (const [key, value] of Object.entries(query)) {
-      if (Array.isArray(value)) for (const item of value) params.append(key, String(item));
-      else if (value !== undefined && value !== '') params.set(key, String(value));
-    }
-    return requestList<MarkListPage>(`${API.marks}?${params}`, etag, signal);
-  },
-  markFacets: (etag?: string, signal?: AbortSignal) => requestList<MarkFacets>(`${API.marks}/facets`, etag, signal),
+  ...marksApi(API.marks),
   /** 任务 (docs/TASK-BOARD.md). Read conditionally under the work items revision, like 收藏. */
   workItems: (etag?: string, signal?: AbortSignal) => requestList<WorkItemList>('/api/work-items', etag, signal),
   /** What plugins ask the owner to approve (docs/TASK-BOARD.md §7); deciding runs the plugin's write. */
@@ -946,15 +938,6 @@ export const api = {
   reworkWorkItem: (id: string, body: WorkItemRework) => request<WorkItem>(`/api/work-items/${encodeURIComponent(id)}/rework`, json('POST', body)),
   commentWorkItem: (id: string, body: { id: string; text: string }) => request<WorkItemEvent>(`/api/work-items/${encodeURIComponent(id)}/comments`, json('POST', body)),
   setSessionWorkItem: (sessionId: string, body: SessionWorkItemRequest) => request<{ session: Session; workItem?: WorkItem }>(`/api/sessions/${encodeURIComponent(sessionId)}/work-item`, json('POST', body)),
-  /** Idempotent on the client-generated `id`; the same message again answers with the existing mark. */
-  createMark: (body: MarkCreateRequest) => request<Mark>(API.marks, json('POST', body)),
-  updateMark: (id: string, body: MarkUpdateRequest) => request<Mark>(`${API.marks}/${encodeURIComponent(id)}`, json('PATCH', body)),
-  /** `keepalive` lets a delete sent while the page unloads outlive it. */
-  deleteMarks: (ids: string[], { keepalive = false }: { keepalive?: boolean } = {}) => ids.length === 1
-    ? request<void>(`${API.marks}/${encodeURIComponent(ids[0]!)}`, { method: 'DELETE', keepalive })
-    : request<void>(`${API.marks}/delete`, { ...json('POST', { ids }), keepalive }),
-  locateMark: (id: string, signal?: AbortSignal) => request<MarkLocation>(`${API.marks}/${encodeURIComponent(id)}/locate`, { signal }),
-  markPrompt: (id: string) => request<MarkPrompt>(`${API.marks}/${encodeURIComponent(id)}/prompt`),
   statsDashboard: (query: string, signal?: AbortSignal) => request<StatsDashboard>(`${API.stats}/dashboard?${query}`, { signal }),
   statsSeries: (query: string, metric: StatsSeriesMetric, granularity: StatsGranularity, split: StatsSplit, signal?: AbortSignal) => {
     const params = new URLSearchParams(query);
@@ -1123,7 +1106,7 @@ export function terminalSocketUrl(id: string): string {
 
 /* URL builders for feature modules: the `/api/` literals stay here, routing is applied by `request`/`withClientFeatures`. */
 
-export const markAssetUrl = (id: string): string => `${API.marks}/${encodeURIComponent(id)}/asset`;
+export const markAssetUrl = (id: string): string => serverPath(`${API.marks}/${encodeURIComponent(id)}/asset`);
 
 /** Entry-server avatar style preview; styles are C-class appearance and stay on the entry. */
 export function avatarStylePreviewUrl(style: string, seed: string, colors: { ink?: string; paper?: string }, previewName?: string): string {
@@ -1143,6 +1126,7 @@ export function pluginEntryFileUrl(pluginId: string, path: string, version?: str
   return `/api/integrations/${encodeURIComponent(pluginId)}/files/${encodedPath}${version ? `?v=${encodeURIComponent(version)}` : ''}`;
 }
 
+export const shareReaderUrl = (): string => '/api/shares/reader/index.html';
 export const sessionShareUrl = (sessionId: string): string => `/api/sessions/${encodeURIComponent(sessionId)}/share`;
 export const shareRecordUrl = (id: string): string => `/api/shares/${encodeURIComponent(id)}`;
 export function shareCapabilityUrl(fresh = false, publisher?: string): string {

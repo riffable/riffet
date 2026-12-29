@@ -14,7 +14,7 @@ public sealed class WebHandoffRoutesTests
         { WebPageKind.Marks, "/marks" },
         { WebPageKind.Tasks, "/tasks" },
         { WebPageKind.Council, "/council" },
-        { WebPageKind.Workflows, "/workflows" },
+        { WebPageKind.Workflows, "/collaborations" },
         { WebPageKind.Member, "/member" },
         { WebPageKind.CreateMember, "/member" },
         { WebPageKind.MainView, "/view" },
@@ -41,11 +41,12 @@ public sealed class WebHandoffRoutesTests
     [InlineData(WebPageKind.CreateMember, "?dialog=create")]
     [InlineData(WebPageKind.MainView, "?id=a%2Fb")]
     [InlineData(WebPageKind.Plugins, "?id=a%2Fb")]
+    [InlineData(WebPageKind.Workflows, "?project=project%2Fid")]
     [InlineData(WebPageKind.Provider, "?backend=claude%20code&profile=dev%26test")]
     [InlineData(WebPageKind.Settings, "")]
     public void EncodesTargetQueryAndKeepsCodeInFragment(WebPageKind kind, string query)
     {
-        var target = new WebPageTarget(kind, Id: "a/b", Section: "devices", Agent: "claude code", Profile: "dev&test");
+        var target = new WebPageTarget(kind, Id: "a/b", Section: "devices", Agent: "claude code", Profile: "dev&test", ProjectId: "project/id");
         var uri = WebHandoffRoutes.BuildUrl("https://localhost", target, " a +/#? ");
         Assert.Equal(query, uri.Query);
         Assert.Equal("#handoff=a%20%2B%2F%23%3F", uri.Fragment);

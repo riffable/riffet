@@ -333,7 +333,8 @@ export function useSessionActions({ setPickedServerId, serverFilter, loaded, pro
   const createNative = async ({ projectId, projectless, title, prompt, attachments, context, mode, model, approval, toolGroups, extensionsOff, backendId, backendProfileId, workItemId, agentMemberId, chatConfig, follow = true, onAccepted, onStored }: { projectId?: string; projectless?: boolean; title?: string; prompt: string; attachments: Attachment[]; context: PromptContextReference[]; mode?: string; model?: string; approval?: string; toolGroups?: ToolGroupId[]; extensionsOff?: string[]; backendId?: NativeBackendId; backendProfileId?: string | null; workItemId?: string; agentMemberId?: string; chatConfig?: import('@contracts').ModelChatConfigPatch; follow?: boolean; onAccepted?: (session: Session) => void; onStored?: () => boolean }) => {
     const targetProjectId = projectless ? undefined : projectId ?? project?.id;
     if ((!targetProjectId && !projectless) || ui.get().creating) return false;
-    const server = serverOfObject(targetProjectId) ?? '';
+    const server = serverOfObject(workItemId ?? targetProjectId) ?? '';
+    if (targetProjectId && (serverOfObject(targetProjectId) ?? '') !== server) return false;
     const currentLink = lists.captureServer(server);
     const targetBackendId = backendId ?? homeBackendId;
     // An explicit null starts without a profile, which is how the quick-chat backend runs.
@@ -381,7 +382,7 @@ export function useSessionActions({ setPickedServerId, serverFilter, loaded, pro
         const result = await api.createNativeSession(body, connection);
         if (!currentLink()) { setPendingCreations(listNativeCreateRequests()); return false; }
         acceptedCreation.current = body;
-        if (result.project) lists.upsertProject(result.project);
+        if (result.project) lists.upsertProject(result.project, server);
         // Persist the full accepted selector, including effort, even when the first turn used a catalog default.
         // A team member's choice belongs to that member, not the composer's global defaults.
         const targetProject = lists.get().projects.find((item) => item.id === targetProjectId);
@@ -495,7 +496,7 @@ export function useSessionActions({ setPickedServerId, serverFilter, loaded, pro
       }
       if (!body.draftCleared && !acknowledgeRecoveredCreationDraft(body)) throw new Error(t`草稿无法保存到浏览器，刷新后会丢失`);
       removeNativeCreateRequest(body.clientSessionId);
-      if (result.project) lists.upsertProject(result.project);
+      if (result.project) lists.upsertProject(result.project, server);
       upsertSession(result.session, server);
       ui.set({ nativeRunSeed: { sessionId: result.session.id, run: result.run } });
       if (retry && navigationRevision === nav.getNavigationRevision()) handlers.selectSession(result.session);
@@ -541,11 +542,14 @@ export function useSessionActions({ setPickedServerId, serverFilter, loaded, pro
       } else if (action === 'delete') {
         await requestSessionDeletion(target);
       } else if (action === 'work-item') {
-        const result = await api.setSessionWorkItem(target.id, { workItemId: 'new' });
-        upsertSession(result.session);
+        const serverId = serverOfObject(target.id);
+        const currentLink = lists.captureServer(serverId);
+        const result = await apiFor(serverId).setSessionWorkItem(target.id, { workItemId: 'new' });
+        if (!currentLink()) return;
+        lists.upsertSession(result.session, serverId);
         if (result.workItem) {
           const task = result.workItem;
-          workItems.accept(task);
+          workItems.accept(task, serverId);
           toast.success(t`已转为任务 #${result.workItem.number}`, { action: { label: t`查看`, onClick: () => { void nav.navigate(() => nav.openTaskDetail(task.id), { history: 'push' }); } } });
         }
       } else {

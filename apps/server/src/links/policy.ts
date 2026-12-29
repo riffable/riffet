@@ -88,6 +88,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/work-items', prefix: true, policy: 'serve' },
   { path: '/api/automations', prefix: true, policy: 'serve' },
   { path: '/api/marks', prefix: true, policy: 'serve' },
+  { path: '/api/shares/reader', prefix: true, policy: 'deny' },
   { path: '/api/shares', prefix: true, policy: 'serve' },
   { path: '/api/tasks', prefix: true, policy: 'serve' },
   { path: '/api/folder-favorites', prefix: true, policy: 'serve' },

@@ -31,6 +31,7 @@ Mac 原生客户端的其余部分：窗口与各功能页（侧栏、会话、�
 
 ## 外部行为
 
+- 会话内编辑工作流时，WebHandoff 在会话所属服务器打开 `/collaborations` 并保留项目。
 - 活动页和统计页用同一个看板列宽。活动页的分组表单只排卡片，由页面负责居中、留白和滚动。
 
 - 系统支持的音视频由 `MediaFilePreview` 播放，其余格式沿用文档预览。与 iPhone 共用 `AuthenticatedMediaLoader`，每次读取都经 `ProjectDownloads.authorized` 取原文件。只在创建可见的视频播放器时自动播放。视图更新和媒体就绪回调都不能恢复用户已暂停的播放。

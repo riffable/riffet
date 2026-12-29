@@ -25,7 +25,9 @@ import { optimizeShareImage } from './images.js';
 const MAX_PACKAGE_BYTES = SHARE_BUDGET.packageBytes;
 const MAX_BLOB_BYTES = 1024 * 1024;
 const MAX_IMAGE_BYTES = FILE_BUDGET.inlineAttachmentBytes;
-const SHARE_PAGE_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+export function sharePageCsp(allowBase = false): string {
+  return `default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'none'; object-src 'none'; base-uri ${allowBase ? "'self'" : "'none'"}; form-action 'none'`;
+}
 const digest = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 const imageExtensions: Record<string, string> = {
   'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp',
@@ -444,7 +446,7 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
   index = /<meta\s+[^>]*name=["']riffet-share-data["'][^>]*>/i.test(index)
     ? index.replace(/<meta\s+[^>]*name=["']riffet-share-data["'][^>]*>/i, meta)
     : index.replace(/<head(?:\s[^>]*)?>/i, match => `${match}${meta}`);
-  index = index.replace(/<head(?:\s[^>]*)?>/i, match => `${match}<meta http-equiv="Content-Security-Policy" content="${escapeHtml(SHARE_PAGE_CSP)}"><meta name="referrer" content="no-referrer">`);
+  index = index.replace(/<head(?:\s[^>]*)?>/i, match => `${match}<meta http-equiv="Content-Security-Policy" content="${escapeHtml(sharePageCsp())}"><meta name="referrer" content="no-referrer">`);
   await put(dataUrl.slice(2), data);
   await put('index.html', index);
   return { hash, bytes, warnings: snapshot.warnings };

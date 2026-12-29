@@ -158,7 +158,7 @@ msgstr "Wide"
 msgid "导出图片"
 msgstr "Export image"
 
-#. placeholder {0}: ids.length
+#. placeholder {0}: removed.length
 #: src/app/marks/MarksPage.tsx
 msgid "已删除 {0} 条收藏"
 msgstr "{0, plural, one {Deleted # favorite} other {Deleted # favorites}}"

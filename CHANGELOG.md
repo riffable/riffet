@@ -6,6 +6,9 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Web now uses the conversation’s server for share previews, PDF exports, revoking shares, and bookmarks. Each split pane keeps its own conversation’s bookmarks.
+- The Web task board now combines tasks from linked servers and labels task numbers with the server name. Tasks created from conversations stay visible after a refresh, and changes to the same task apply in order.
+- Workflow shortcuts on Mac and Windows now open Agent collaboration on the Web with the relevant project when available.
 - Web and Mac browsers now show site icons hosted on other domains or updated after page load. Icons refresh in the address bar, tab list, bookmarks, and history.
 - Web and Mac browsers now group page tabs beside the address bar. The plus button in the panel header always opens a workbench tab. Organize bookmarks and see the five most recent pages on the start page.
 - Floating panels and browser bookmarks now use distinct corner sizes. Browser tabs and suggestions follow the selected Web corner style.

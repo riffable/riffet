@@ -15,6 +15,7 @@ import { OfflineActionTip } from '@/components/ui/server-state';
 import { Tip } from '@/components/ui/tooltip';
 import { IconArrowLeft, IconArrowUp, IconCalendarClock, IconCheck, IconChevronDown, IconChevronRight, IconCirclePause, IconEllipsis, IconListTodo, IconPlay, IconPlus, IconRotateCcw, IconSlash, IconTrash2, IconX } from '@/components/icons';
 import { api } from '@/lib/api';
+import { serverOfObject } from '@/lib/server-routing';
 import { sessionBackend, useBackendLabel } from '@/lib/backends';
 import { confirmDialog, promptDialog } from '@/lib/dialogs';
 import { formatDateTime, relativeTime } from '@/lib/i18n/format';
@@ -22,7 +23,7 @@ import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { MemberAvatar } from '../team/MemberAvatar';
 import { useCollaborationNavigation } from '../automations/workflows/navigation';
-import { useLists, useSettings, useStores } from '../state/stores';
+import { useCatalog, useLists, useSettings, useStores } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
 import { Markdown } from '../session/Markdown';
 import { isComposingKey } from '../session/composerKeyboard';
@@ -49,16 +50,23 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
   scrollRef: Ref<HTMLDivElement>;
 }) {
   const { t } = useLingui();
-  const { workItems } = useStores();
+  const { workItems, catalog } = useStores();
   const statusLabel = useStatusLabel();
   const liveLabel = useLiveLabel();
   const assigneeLabel = useAssigneeLabel();
   const { item, sessions, title, live, latestFailed, watchDue } = view;
+  const serverId = serverOfObject(item.id);
+  const server = useServerAvailability({ objectId: item.id });
   const teamMembers = useLists((state) => state.teamMembers);
+  const localProjects = projects.filter((project) => serverOfObject(project.id) === serverId);
+  const remoteBackends = useCatalog((state) => serverId ? state.remoteBackends[serverId] : undefined);
+  useEffect(() => {
+    if (serverId && !server.offline) void catalog.loadRemote(serverId);
+  }, [catalog, serverId, server.offline]);
   const boardSupervisor = useSettings((value) => value.workItems?.supervisor);
-  const assignees = useMemo(() => assigneeChoices(backends, teamMembers), [backends, teamMembers]);
+  const assignees = useMemo(() => assigneeChoices(serverId ? remoteBackends ?? [] : backends, serverId ? undefined : teamMembers), [backends, remoteBackends, serverId, teamMembers]);
   // 跟进 (docs/TASK-BOARD.md §5.2): the member that planned it, else the board's, while it may orchestrate.
-  const supervisor = teamMembers.find((member) => member.id === (item.supervisorMemberId ?? boardSupervisor) && !member.archivedAt && member.capabilities.orchestrate);
+  const supervisor = !serverId && teamMembers.find((member) => member.id === (item.supervisorMemberId ?? boardSupervisor) && !member.archivedAt && member.capabilities.orchestrate);
   const update = (patch: Parameters<typeof workItems.update>[1]) => void workItems.update(item.id, patch);
   const children = views.filter((entry) => entry.item.parentId === item.id);
   const parent = item.parentId ? views.find((entry) => entry.item.id === item.parentId) : undefined;
@@ -95,7 +103,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
   const rework = async () => {
     const reason = (await promptDialog({ title: t`返工`, label: t`要改什么`, multiline: true, confirmLabel: t`发送` }))?.trim();
     if (!reason) return;
-    try { await api.reworkWorkItem(item.id, { text: reason, commandId: newId() }); }
+    try { await workItems.command(item.id, (api) => api.reworkWorkItem(item.id, { text: reason, commandId: newId() })); }
     catch (error) { toast.error(errorMessage(error, t`无法返工`)); }
   };
   const closed = item.status === 'done' || item.status === 'cancelled';
@@ -109,11 +117,11 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
       >
         <header className="flex h-12 shrink-0 items-center gap-2 pl-4 pr-3 edge-b">
           <StatusIcon status={item.status} />
-          <WorkItemNumber number={item.number} className="text-xs" />
+          <WorkItemNumber item={item} className="text-xs" />
           {parent && <button type="button" className="min-w-0 truncate text-xs text-fg-3 hover:text-fg" onClick={() => onOpenItem(parent.item.id)}>· {parent.title}</button>}
           <div className="ml-auto flex items-center gap-0.5">
             <DropdownMenu>
-              <Tip label={t`更多操作`}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`更多操作`}><IconEllipsis /></Button></DropdownMenuTrigger></Tip>
+              <Tip label={t`更多操作`}><DropdownMenuTrigger asChild><Button size="icon-xs" variant="quiet" aria-label={t`更多操作`} disabled={server.offline}><IconEllipsis /></Button></DropdownMenuTrigger></Tip>
               <DropdownMenuContent align="end">
                 {!item.parentId && onNewChild && <DropdownMenuItem onSelect={() => onNewChild?.(item)}><IconListTodo /><Trans>新建子任务</Trans></DropdownMenuItem>}
                 {item.status !== 'cancelled' && <DropdownMenuItem onSelect={() => update({ status: 'cancelled' })}><IconSlash /><Trans>取消任务</Trans></DropdownMenuItem>}
@@ -126,12 +134,12 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
         </header>
 
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 pb-6 pt-4">
-          <EditableTitle key={`title:${item.id}:${title}`} value={title} onSave={(next) => update({ title: next })} />
+          <EditableTitle key={`title:${item.id}:${title}`} value={title} readOnly={server.offline} onSave={(next) => update({ title: next })} />
 
           <dl className="mb-4 grid grid-cols-[64px_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 text-sm">
             <dt className="text-fg-3"><Trans>状态</Trans></dt>
             <dd className="flex min-h-7 items-center gap-2">
-              <ValueMenu label={<><StatusIcon status={item.status} />{statusLabel(item.status)}</>}>
+              <ValueMenu disabled={server.offline} label={<><StatusIcon status={item.status} />{statusLabel(item.status)}</>}>
                 <DropdownMenuRadioGroup value={item.status} onValueChange={(value) => update({ status: value as WorkItemStatus })}>
                   {WORK_ITEM_STATUSES.map((status) => <Fragment key={status}>{status === 'watching' && <DropdownMenuSeparator />}<DropdownMenuRadioItem value={status}><StatusIcon status={status} />{statusLabel(status)}</DropdownMenuRadioItem></Fragment>)}
                 </DropdownMenuRadioGroup>
@@ -140,7 +148,7 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             </dd>
             <dt className="text-fg-3"><Trans>执行者</Trans></dt>
             <dd className="flex min-h-7 items-center">
-              <ValueMenu label={<><AssigneeMark assignee={item.assignee} />{assigneeLabel(item.assignee)}</>}>
+              <ValueMenu disabled={server.offline} label={<><AssigneeMark assignee={item.assignee} itemId={item.id} />{assigneeLabel(item.assignee, item.id)}</>}>
                 <DropdownMenuRadioGroup value={assigneeValue(item.assignee)} onValueChange={(value) => { const next = assignees.find((choice) => assigneeValue(choice) === value); if (next && assigneeValue(next) !== assigneeValue(item.assignee)) update({ assignee: next }); }}>
                   {assignees.map((choice) => <DropdownMenuRadioItem key={assigneeValue(choice)} value={assigneeValue(choice)}><AssigneeMark assignee={choice} size={16} />{assigneeLabel(choice)}</DropdownMenuRadioItem>)}
                 </DropdownMenuRadioGroup>
@@ -152,9 +160,9 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
             </>}
             <dt className="text-fg-3"><Trans>项目</Trans></dt>
             <dd className="flex min-h-7 items-center">
-              <ValueMenu label={project?.name ?? <span className="text-fg-3"><Trans>无项目</Trans></span>}>
+              <ValueMenu disabled={server.offline} label={project?.name ?? <span className="text-fg-3"><Trans>无项目</Trans></span>}>
                 <DropdownMenuRadioGroup value={item.projectId ?? ''} onValueChange={(value) => update({ projectId: value || null })}>
-                  {projects.map((entry) => <DropdownMenuRadioItem key={entry.id} value={entry.id}>{entry.name}</DropdownMenuRadioItem>)}
+                  {localProjects.map((entry) => <DropdownMenuRadioItem key={entry.id} value={entry.id}>{entry.name}</DropdownMenuRadioItem>)}
                   <DropdownMenuRadioItem value=""><Trans>无项目</Trans></DropdownMenuRadioItem>
                 </DropdownMenuRadioGroup>
               </ValueMenu>
@@ -164,10 +172,10 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
               {item.labels.map((label) => (
                 <Badge key={label} className="group/badge pr-0.5">
                   {label}
-                  <button type="button" aria-label={t`移除标签 ${label}`} className="grid size-4 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg" onClick={() => update({ labels: item.labels.filter((entry) => entry !== label) })}><IconX className="size-3" /></button>
+                  <button type="button" disabled={server.offline} aria-label={t`移除标签 ${label}`} className="grid size-4 place-items-center rounded text-fg-4 hover:bg-hover hover:text-fg" onClick={() => update({ labels: item.labels.filter((entry) => entry !== label) })}><IconX className="size-3" /></button>
                 </Badge>
               ))}
-              <Tip label={t`添加标签`}><Button size="icon-xs" variant="quiet" aria-label={t`添加标签`} onClick={() => void addLabel()}><IconPlus /></Button></Tip>
+              <Tip label={t`添加标签`}><Button size="icon-xs" variant="quiet" disabled={server.offline} aria-label={t`添加标签`} onClick={() => void addLabel()}><IconPlus /></Button></Tip>
             </dd>
             <dt className="self-start pt-1 text-fg-3"><Trans>前置任务</Trans></dt>
             <dd className="flex min-h-7 min-w-0 flex-col items-start gap-0.5">
@@ -175,14 +183,14 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
                 <div key={entry.item.id} className="group/blocker flex max-w-full min-w-0 items-center">
                   <button type="button" onClick={() => onOpenItem(entry.item.id)} className="-ml-2 flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus">
                     <StatusIcon status={entry.item.status} />
-                    <WorkItemNumber number={entry.item.number} />
+                    <WorkItemNumber item={entry.item} />
                     <span className={cn('min-w-0 truncate', entry.item.status === 'done' || entry.item.status === 'cancelled' ? 'text-fg-2' : 'text-fg')}>{entry.title}</span>
                   </button>
-                  <Tip label={t`移除前置任务`}><Button size="icon-xs" variant="quiet" aria-label={t`移除前置任务 #${entry.item.number}`} onClick={() => update({ blockedBy: blockedIds.filter((id) => id !== entry.item.id).length ? blockedIds.filter((id) => id !== entry.item.id) : null })}><IconX /></Button></Tip>
+                  <Tip label={t`移除前置任务`}><Button size="icon-xs" variant="quiet" disabled={server.offline} aria-label={t`移除前置任务 #${entry.item.number}`} onClick={() => update({ blockedBy: blockedIds.filter((id) => id !== entry.item.id).length ? blockedIds.filter((id) => id !== entry.item.id) : null })}><IconX /></Button></Tip>
                 </div>
               ))}
-              {blockedIds.length < WORK_ITEM_LIMITS.blockedBy && (
-                <BlockerPicker candidates={views.filter((entry) => entry.item.id !== item.id && !blockedIds.includes(entry.item.id) && entry.item.status !== 'cancelled')} onPick={(id) => update({ blockedBy: [...blockedIds, id] })} />
+              {!server.offline && blockedIds.length < WORK_ITEM_LIMITS.blockedBy && (
+                <BlockerPicker candidates={views.filter((entry) => entry.item.id !== item.id && serverOfObject(entry.item.id) === serverId && !blockedIds.includes(entry.item.id) && entry.item.status !== 'cancelled')} onPick={(id) => update({ blockedBy: [...blockedIds, id] })} />
               )}
             </dd>
           </dl>
@@ -204,8 +212,9 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
                 live={liveOf(sessions.filter((session) => session.id === question.sessionId)).live}
                 label={t({ message: '提问', context: 'work-item-question' })}
                 onOpenSession={onOpenSession}
-                onAnswer={(text) => api.answerWorkItem(item.id, question.id, { text, commandId: question.id })}
-                onDismiss={async () => { workItems.accept(await api.dismissWorkItemQuestion(item.id, question.id)); }}
+                disabled={server.offline}
+                onAnswer={(text) => workItems.command(item.id, (api) => api.answerWorkItem(item.id, question.id, { text, commandId: question.id }))}
+                onDismiss={() => workItems.command(item.id, (api) => api.dismissWorkItemQuestion(item.id, question.id))}
               />
             </div>
           ))}
@@ -216,13 +225,12 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
               item={item}
               watchDue={watchDue}
               onSaveWatch={(watch) => update({ watch })}
-              onAccepted={(next) => workItems.accept(next)}
             />
           )}
 
-          <Description key={`description:${item.id}:${item.description ?? ''}`} value={item.description ?? ''} onSave={(next) => update({ description: next || null })} />
+          <Description readOnly={server.offline} key={`description:${item.id}:${item.description ?? ''}`} value={item.description ?? ''} onSave={(next) => update({ description: next || null })} />
 
-          <Criteria key={`criteria:${item.id}:${(item.criteria ?? []).join('\n')}`} criteria={item.criteria ?? []} submission={item.status === 'review' || item.status === 'done' ? item.submission : undefined} onSave={(next) => update({ criteria: next })} />
+          <Criteria readOnly={server.offline} key={`criteria:${item.id}:${(item.criteria ?? []).join('\n')}`} criteria={item.criteria ?? []} submission={item.status === 'review' || item.status === 'done' ? item.submission : undefined} onSave={(next) => update({ criteria: next })} />
 
           {view.waitingOn.length > 0 && <p className="mb-3 text-xs text-fg-3">{t`等 ${view.waitingOn.map((entry) => `#${entry.number}`).join('、')} 完成后开始`}</p>}
 
@@ -266,10 +274,10 @@ export function WorkItemPanel({ view, views, projects, backends, starting, onSta
               {children.map((entry) => (
                 <button key={entry.item.id} type="button" onClick={() => onOpenItem(entry.item.id)} className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-md px-2.5 text-left text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
                   <StatusIcon status={entry.item.status} />
-                  <WorkItemNumber number={entry.item.number} />
+                  <WorkItemNumber item={entry.item} />
                   <span className={cn('min-w-0 flex-1 truncate', entry.item.status === 'done' || entry.item.status === 'cancelled' ? 'text-fg-2' : 'text-fg')}>{entry.title}</span>
                   <LiveMark live={entry.live} />
-                  <AssigneeMark assignee={entry.item.assignee} />
+                  <AssigneeMark assignee={entry.item.assignee} itemId={entry.item.id} />
                 </button>
               ))}
             </section>
@@ -290,14 +298,16 @@ function snoozePreset(days: number, morning = false): string {
 
 type DelegationKind = 'page' | 'github-release' | 'schedule';
 
-function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
+function WatchSection({ item, watchDue, onSaveWatch }: {
   item: WorkItem;
   watchDue: boolean;
   onSaveWatch: (watch: WorkItemWatch | null) => void;
-  onAccepted: (item: WorkItem) => void;
 }) {
   const { t } = useLingui();
   const statusLabel = useStatusLabel();
+  const { workItems } = useStores();
+  const server = useServerAvailability({ objectId: item.id });
+  const linked = Boolean(serverOfObject(item.id));
   const [note, setNote] = useState(item.watch?.note ?? '');
   const [delegation, setDelegation] = useState<AssistantDelegation>();
   const [addingTrack, setAddingTrack] = useState(false);
@@ -309,13 +319,13 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
 
   useEffect(() => {
     const id = item.watch?.delegationId;
-    if (!id) { setDelegation(undefined); return; }
+    if (!id || linked || server.offline) { setDelegation(undefined); return; }
     let cancelled = false;
     api.teamDelegations().then(({ delegations }) => {
       if (!cancelled) setDelegation(delegations.find((entry) => entry.id === id));
     }, () => {});
     return () => { cancelled = true; };
-  }, [item.watch?.delegationId]);
+  }, [item.watch?.delegationId, linked, server.offline]);
 
   const commitWatch = (patch: Omit<Partial<WorkItemWatch>, 'until'> & { until?: string | null }) => {
     const nextNote = (patch.note !== undefined ? patch.note : note).trim();
@@ -343,7 +353,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
   const startTracking = async () => {
     const value = target.trim();
     const focus = attention.trim() || note.trim() || item.title;
-    if (!value || savingTrack) return;
+    if (!value || savingTrack || linked || server.offline) return;
     const trigger: AssistantDelegationTrigger = kind === 'github-release'
       ? { kind: 'github-release', repo: value }
       : kind === 'schedule'
@@ -351,16 +361,16 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
         : { kind: 'page', url: value };
     setSavingTrack(true);
     try {
-      const res = await api.watchWorkItemDelegation(item.id, { attention: focus, trigger, note: note.trim() || focus });
-      onAccepted(res.item);
-      setDelegation(res.delegation);
-      setAddingTrack(false);
+      const updated = await workItems.command(item.id, async (api) => (
+        await api.watchWorkItemDelegation(item.id, { attention: focus, trigger, note: note.trim() || focus })
+      ).item);
+      if (updated) setAddingTrack(false);
     } catch (error) { toast.error(errorMessage(error, t`无法开启自动追踪`)); }
     finally { setSavingTrack(false); }
   };
 
   const endTracking = async () => {
-    if (!delegation || endingTrack) return;
+    if (!delegation || endingTrack || linked || server.offline) return;
     setEndingTrack(true);
     try {
       await api.endTeamDelegation(delegation.id);
@@ -389,6 +399,7 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
 
       <Input
         aria-label={t`暂缓备注`}
+        readOnly={server.offline}
         placeholder={t`在等什么…`}
         value={note}
         maxLength={WORK_ITEM_LIMITS.watchNote}
@@ -404,13 +415,13 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
 
       <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
         <span className="mr-1 text-xs text-fg-3"><Trans>到期提醒</Trans></span>
-        <Button size="xs" variant="secondary" onClick={() => commitWatch({ until: snoozePreset(1, true) })}><Trans>明天 9:00</Trans></Button>
-        <Button size="xs" variant="secondary" onClick={() => commitWatch({ until: snoozePreset(3) })}><Trans>3 天后</Trans></Button>
-        <Button size="xs" variant="secondary" onClick={() => commitWatch({ until: snoozePreset(7) })}><Trans>1 周后</Trans></Button>
-        {item.watch?.until && <Button size="xs" variant="quiet" onClick={() => commitWatch({ until: null })}><Trans>不定时</Trans></Button>}
+        <Button size="xs" variant="secondary" disabled={server.offline} onClick={() => commitWatch({ until: snoozePreset(1, true) })}><Trans>明天 9:00</Trans></Button>
+        <Button size="xs" variant="secondary" disabled={server.offline} onClick={() => commitWatch({ until: snoozePreset(3) })}><Trans>3 天后</Trans></Button>
+        <Button size="xs" variant="secondary" disabled={server.offline} onClick={() => commitWatch({ until: snoozePreset(7) })}><Trans>1 周后</Trans></Button>
+        {item.watch?.until && <Button size="xs" variant="quiet" disabled={server.offline} onClick={() => commitWatch({ until: null })}><Trans>不定时</Trans></Button>}
       </div>
 
-      {delegation && delegation.state === 'active' ? (
+      {!linked && !server.offline && (delegation && delegation.state === 'active' ? (
         <div className="flex items-start gap-2 rounded-container bg-bg px-2.5 py-2 text-xs shadow-[inset_0_0_0_1px_var(--line)]">
           <div className="min-w-0 flex-1">
             <div className="font-medium text-fg">{describeTrigger(delegation.trigger)}</div>
@@ -465,17 +476,17 @@ function WatchSection({ item, watchDue, onSaveWatch, onAccepted }: {
           <IconPlus className="size-3.5" />
           <Trans>开启自动追踪</Trans>
         </button>
-      )}
+      ))}
     </section>
   );
 }
 
 /** A value shown as a borderless pill that opens the app's menu (riffet-style §6: selections in panels are pills). */
-function ValueMenu({ label, children }: { label: ReactNode; children: ReactNode }) {
+function ValueMenu({ label, children, disabled }: { label: ReactNode; children: ReactNode; disabled: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="-ml-2 inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover">
+        <button type="button" disabled={disabled} className="-ml-2 inline-flex h-7 min-w-0 items-center gap-1.5 rounded-md px-2 text-sm text-fg outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover">
           {label}<IconChevronDown className="size-3 shrink-0 text-fg-4" />
         </button>
       </DropdownMenuTrigger>
@@ -484,13 +495,14 @@ function ValueMenu({ label, children }: { label: ReactNode; children: ReactNode 
   );
 }
 
-function EditableTitle({ value, onSave }: { value: string; onSave: (value: string) => void }) {
+function EditableTitle({ value, onSave, readOnly }: { value: string; onSave: (value: string) => void; readOnly: boolean }) {
   const { t } = useLingui();
   const [text, setText] = useState(value);
   const save = () => { const next = text.trim(); if (next && next !== value) onSave(next); else setText(value); };
   return (
     <textarea
       aria-label={t`标题`}
+      readOnly={readOnly}
       rows={1}
       value={text}
       maxLength={WORK_ITEM_LIMITS.title}
@@ -507,11 +519,12 @@ function EditableTitle({ value, onSave }: { value: string; onSave: (value: strin
 }
 
 /** Markdown when read, the raw text once clicked; an empty one is a field to type into. */
-function Description({ value, onSave }: { value: string; onSave: (value: string) => void }) {
+function Description({ value, onSave, readOnly }: { value: string; onSave: (value: string) => void; readOnly: boolean }) {
   const { t } = useLingui();
   const [text, setText] = useState(value);
   const [editing, setEditing] = useState(false);
   const cancelled = useRef(false);
+  if (readOnly) return value && <Markdown className="mb-4 text-base text-fg select-text" text={value} />;
   if (value && !editing) {
     return (
       <div
@@ -550,7 +563,7 @@ function Description({ value, onSave }: { value: string; onSave: (value: string)
  * What done means, one line each, edited in place. Under review each line carries the agent's word
  * on it from the latest submission: met, not met, or nothing said.
  */
-function Criteria({ criteria, submission, onSave }: { criteria: string[]; submission: WorkItemSubmission | undefined; onSave: (criteria: string[]) => void }) {
+function Criteria({ criteria, submission, onSave, readOnly }: { criteria: string[]; submission: WorkItemSubmission | undefined; onSave: (criteria: string[]) => void; readOnly: boolean }) {
   const { t } = useLingui();
   const [lines, setLines] = useState(criteria);
   const refs = useRef<Array<HTMLInputElement | null>>([]);
@@ -575,6 +588,7 @@ function Criteria({ criteria, submission, onSave }: { criteria: string[]; submis
               <input
                 ref={(element) => { refs.current[index] = element; }}
                 aria-label={t`验收标准 ${index + 1}`}
+                readOnly={readOnly}
                 value={line}
                 maxLength={WORK_ITEM_LIMITS.criterion}
                 onChange={(event) => setLines(lines.map((entry, at) => at === index ? event.target.value : entry))}
@@ -591,7 +605,7 @@ function Criteria({ criteria, submission, onSave }: { criteria: string[]; submis
           </div>
         );
       })}
-      {lines.length < WORK_ITEM_LIMITS.criteria && (
+      {!readOnly && lines.length < WORK_ITEM_LIMITS.criteria && (
         <button type="button" onClick={add} className="flex h-8 items-center gap-2 rounded-md px-1 text-sm text-fg-4 outline-none transition-colors hover:bg-hover hover:text-fg-2 focus-visible:ring-2 focus-visible:ring-focus">
           <IconPlus className="size-4" /><Trans>添加验收标准</Trans>
         </button>
@@ -658,11 +672,11 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
 }) {
   const agent = item.assignee.kind === 'agent';
   const closed = item.status === 'done' || item.status === 'cancelled';
-  const server = useServerAvailability();
+  const server = useServerAvailability({ objectId: item.id });
   const wrap = (node: ReactNode) => <OfflineActionTip offline={server.offline} reason={server.actionDisabledReason}>{node}</OfflineActionTip>;
   return (
     <div className="mb-5 flex flex-wrap items-center gap-2">
-      {item.status === 'todo' && item.assignee.kind !== 'owner' && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
+      {item.status === 'todo' && item.assignee.kind !== 'owner' && !(item.assignee.kind === 'member' && serverOfObject(item.id)) && wrap(<Button size="sm" variant="primary" disabled={server.offline} busy={starting} onClick={onStart}><IconPlay /><Trans>开始</Trans></Button>)}
       {item.status === 'watching' && wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onResume}><IconPlay /><Trans>继续</Trans></Button>)}
       {item.status === 'review' && <>
         {wrap(<Button size="sm" variant="primary" disabled={server.offline} onClick={onDone}><IconCheck /><Trans>完成</Trans></Button>)}
@@ -686,7 +700,7 @@ function Actions({ item, hasSessions, starting, onStart, onWatch, onResume, onDo
 function Activity({ item, views }: { item: WorkItem; views: WorkItemView[] }) {
   const open = useCollaborationNavigation();
   const { t } = useLingui();
-  const server = useServerAvailability();
+  const server = useServerAvailability({ objectId: item.id });
   const statusLabel = useStatusLabel();
   const [events, setEvents] = useState<WorkItemEvent[]>();
   const [text, setText] = useState('');
@@ -776,7 +790,7 @@ function BlockerPicker({ candidates, onPick }: { candidates: WorkItemView[]; onP
           {shown.map((entry) => (
             <button key={entry.item.id} type="button" onClick={() => { onPick(entry.item.id); setOpen(false); }} className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm outline-none transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
               <StatusIcon status={entry.item.status} />
-              <WorkItemNumber number={entry.item.number} />
+              <WorkItemNumber item={entry.item} />
               <span className="min-w-0 flex-1 truncate">{entry.title}</span>
             </button>
           ))}

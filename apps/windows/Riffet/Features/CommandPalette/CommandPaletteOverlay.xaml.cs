@@ -191,8 +191,12 @@ public sealed partial class CommandPaletteOverlay : UserControl
     private static PaletteEntry Command(string title, string id, Action run) => new(title, Hint(id), run);
 
     private static PaletteEntry WebCommand(AppModel model, string title, WebPageKind kind, string? id = null) =>
-        new(title, id is null ? string.Empty : Hint(id),
-            () => _ = model.WebHandoff.OpenAsync(new WebPageTarget(kind)), External: true);
+        new(title, id is null ? string.Empty : Hint(id), () =>
+        {
+            var projectId = kind == WebPageKind.Workflows && model.Workbench.CurrentServer?.Id == model.ActiveServer?.Id
+                ? model.Workbench.SelectedProject?.Id : null;
+            _ = model.WebHandoff.OpenAsync(new WebPageTarget(kind, ProjectId: projectId));
+        }, External: true);
 
     private static string Hint(string id) => string.Join(" / ",
         Shortcuts.All.Where(shortcut => shortcut.Id == id).Select(shortcut => shortcut.DisplayHint));

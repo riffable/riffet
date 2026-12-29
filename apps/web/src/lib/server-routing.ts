@@ -3,7 +3,7 @@
  * a linked server's is `/api/servers/<serverId>/<rest>`, which the entry forwards through the link.
  *
  * A request about a work object goes where the object lives. The lists record which server each conversation,
- * project and terminal is on (`locate`), and ids are UUIDs, so a path that names one is routed without its caller
+ * project, terminal, work item and mark is on (`locate`), and ids are UUIDs, so a path that names one is routed without its caller
  * knowing which server it is on. A request that names no object (a new conversation, a server's own lists, its
  * Agents and models) says its server: `api.for(serverId)` in `api.ts`, or `serverPath(path, serverId)`.
  */
@@ -73,7 +73,7 @@ export function currentServer(): string | undefined {
   return scoped;
 }
 
-const OBJECT_PATH = /^\/api\/(?:v3\/)?(?:sessions|projects|terminals|attempts)\/([^/?#]+)/;
+const OBJECT_PATH = /^\/api\/(?:v3\/)?(?:sessions|projects|terminals|attempts|work-items|marks)\/([^/?#]+)/;
 const OBJECT_QUERY = ['sessionId', 'projectId'] as const;
 
 /**

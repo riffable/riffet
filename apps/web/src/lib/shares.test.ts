@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ShareDraft } from '@contracts';
 import { setCsrfToken } from './api';
-import { shares } from './shares';
+import { forgetServer, locate } from './server-routing';
+import { shares, sharesFor } from './shares';
 
 afterEach(() => { vi.unstubAllGlobals(); setCsrfToken(''); });
 
@@ -79,5 +80,61 @@ describe('share draft stream', () => {
     await expect(shares.turns('session/id', controller.signal)).resolves.toEqual(catalog);
     expect(fetcher.mock.calls[0]![0]).toBe('/api/sessions/session%2Fid/share/turns');
     expect((fetcher.mock.calls[0]![1] as RequestInit).signal).toBe(controller.signal);
+  });
+});
+
+describe('linked shares', () => {
+  const serverId = 'share-peer';
+  const sessionId = 'remote-session';
+  const shareId = 'share/id';
+  const linked = `/api/servers/${serverId}`;
+  const sessionPath = `${linked}/sessions/${sessionId}/share`;
+  const sharePath = `${linked}/shares/share%2Fid`;
+
+  afterEach(() => { forgetServer(serverId); });
+
+  it('routes the conversation, the returned share ID and both draft routes to the same server', async () => {
+    const fetcher = vi.fn().mockImplementation(async () => new Response(JSON.stringify(draft), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    const remote = sharesFor(serverId);
+    await remote.status(sessionId, true);
+    await remote.turns(sessionId);
+    await remote.draft(sessionId);
+    await remote.printDraft(sessionId);
+    await remote.publish(sessionId, draft.id, 30);
+    await remote.remove(shareId);
+    await remote.reconcile(shareId);
+    await remote.retry(shareId);
+    expect(fetcher.mock.calls.map(([url, init]) => [init.method ?? 'GET', url])).toEqual([
+      ['GET', `${sessionPath}/status?fresh=true`],
+      ['GET', `${sessionPath}/turns`],
+      ['POST', `${sessionPath}/draft`],
+      ['POST', `${sessionPath}/print`],
+      ['POST', sessionPath],
+      ['DELETE', sharePath],
+      ['POST', `${sharePath}/reconcile`],
+      ['POST', `${sharePath}/retry`],
+    ]);
+  });
+
+  it('retains the target through an offline cancellation and a later status check', async () => {
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'LINK_OFFLINE', message: 'Offline' } }), { status: 503, headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ share: { id: shareId, state: 'published' } }), { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetcher);
+    locate([sessionId], serverId);
+    const remote = sharesFor(serverId);
+    forgetServer(serverId);
+    await expect(remote.remove(shareId)).rejects.toMatchObject({ code: 'LINK_OFFLINE' });
+    await expect(remote.status(sessionId)).resolves.toMatchObject({ share: { id: shareId, state: 'published' } });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([sharePath, `${sessionPath}/status`]);
+  });
+
+  it('rejects a preview document outside the draft before requesting any resources', async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    const remote = sharesFor(serverId);
+    await expect(remote.reader!({ ...draft, id: 'a'.repeat(32), previewUrl: '/api/settings' }, new AbortController().signal)).rejects.toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });
