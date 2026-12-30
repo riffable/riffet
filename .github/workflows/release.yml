@@ -1,9 +1,10 @@
 name: Release
 
-# A `vX.Y.Z` or `vX.Y.Z-beta.N` tag (made by `pnpm release:prepare`, docs/RELEASE.md) builds every
-# artifact into a draft GitHub release, smoke-tests what was built, then publishes: npm, the release
-# itself, the Homebrew cask (newest stable only) and the Android and Mac feeds. A stable release waits for
-# approval in the `release` environment before anything public happens; a beta publishes on its own.
+# A `vX.Y.Z` or `vX.Y.Z-beta.N` tag (made by `pnpm release:prepare`, docs/RELEASE.md) builds a
+# draft GitHub release including the unsigned Windows x64 ZIP. After npm smoke tests on Ubuntu and
+# macOS, the workflow publishes the npm package, the release, the Homebrew cask (newest stable only)
+# and the Android and Mac feeds. Stable releases require approval in the `release` environment
+# before publication. Betas publish automatically.
 #
 # A manual rerun may replace draft assets. Published assets and npm tarballs must match the rebuild.
 on:
@@ -166,6 +167,54 @@ jobs:
           path: ${{ runner.temp }}/Riffet-${{ needs.meta.outputs.version }}.apk
           if-no-files-found: error
 
+  windows:
+    needs: [meta, verify]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      RIFFET_PROSE_ARCH: x64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6
+      - name: Set up Rust for Windows x64
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+        with:
+          version: 10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - uses: actions/setup-dotnet@9a946fdbd5fb07b82b2f5a4466058b876ab72bb2 # v5.3.0
+        with:
+          dotnet-version: '9.0.x'
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm gen:windows-tokens:check
+      - name: Build RiffetKit.dll
+        working-directory: apps/mobile
+        run: .\gradlew.bat :client:linkReleaseSharedMingwX64 --console=plain
+      - name: Build riffet_prose.dll
+        run: node scripts/build-prose.mjs --windows
+      - name: Build and check the unsigned x64 ZIP
+        shell: pwsh
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          if (-not $msbuild) { throw 'MSBuild not found' }
+          ./apps/windows/scripts/release.ps1 -Version ${{ needs.meta.outputs.version }} -ZipOnly -SkipKotlin -SkipProse -MSBuildPath $msbuild
+      - name: Run Windows tests
+        run: dotnet test apps/windows/Riffet.Tests/Riffet.Tests.csproj -c Release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows
+          path: build/windows/dist/Riffet-${{ needs.meta.outputs.version }}-win-x64.zip
+          if-no-files-found: error
+
   macos:
     # Off until the Developer ID certificate, the notary key and the Sparkle key are configured
     # (docs/RELEASE.md §5): set the repository variable RIFFET_MACOS_RELEASE to `true` then.
@@ -271,8 +320,8 @@ jobs:
 
   draft:
     # A skipped Mac job (not configured yet) does not hold the release back; a failed one does.
-    if: ${{ !cancelled() && needs.mux.result == 'success' && needs.index.result == 'success' && needs.npm-package.result == 'success' && needs.android.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos.result) }}
-    needs: [meta, mux, index, npm-package, android, macos]
+    if: ${{ !cancelled() && needs.mux.result == 'success' && needs.index.result == 'success' && needs.npm-package.result == 'success' && needs.android.result == 'success' && needs.windows.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.macos.result) }}
+    needs: [meta, mux, index, npm-package, android, windows, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -288,7 +337,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: assets
-          pattern: '{npm,plugin-sdk,android,macos,riffet-mux-dist}'
+          pattern: '{npm,plugin-sdk,android,windows,macos,riffet-mux-dist}'
           merge-multiple: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:

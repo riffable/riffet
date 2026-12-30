@@ -86,6 +86,7 @@ git push origin main v0.8.0-beta.1  # 推送后触发 .github/workflows/release.
 | `verify` | 在 tag 上运行完整的 `verify.yml` | 同上 |
 | `mux`（复用 [build-mux.yml](../.github/workflows/build-mux.yml)） | 在 darwin-arm64、darwin-x64、linux-x64、linux-arm64 四平台构建静态单文件 `riffet-mux`，以及配套的 `riffet-task` 与 `riffet-process` 原生模块；校验 Zig/libghostty-vt 来源与签名，做 macOS 签名、Linux musl 零动态依赖与干净容器启动、稳态 RSS 门禁，最后汇总 `riffet-mux-dist`（含 `SHA256SUMS`） | `npm-package`、`macos` 拿不到预编译产物而失败；不建草稿 |
 | `npm-package`、`android`、`macos` | `android` 与 `mux` 并行（只依赖 `meta`/`verify`）；`npm-package`、`macos` 在 `mux` 之后构建，下载 `riffet-mux-dist` 并把对应平台二进制打进包 | 不建草稿 |
+| `windows` | 依赖 `meta` 和 `verify`，在 `windows-latest` 构建并检查未签名的 x64 ZIP，运行 Windows 测试后上传 ZIP | 失败或跳过都不建草稿 |
 | `draft` | 汇总产物与 `SHA256SUMS`，仓库公开时附 build provenance attestation，创建草稿 Release | 不对外可见 |
 | `smoke` | 在 Ubuntu 和 macOS 上从 tarball 全局安装 npm 包，核对 `riffet-server --version` 和 `/health` 的版本 | 草稿保留，可排查后重跑 |
 | `publish` | stable 在 `release` environment 等待人工批准，beta 进入 `beta` environment 直接执行。依次：npm 发布、草稿转正、更新 Homebrew cask（仅最新 stable） | — |
@@ -113,6 +114,7 @@ git push origin main v0.8.0-beta.1  # 推送后触发 .github/workflows/release.
 | 源码 clone | GitHub | `riffet update`，只认 stable tag，beta tag 不参与比较（[UPDATE.md](UPDATE.md)） |
 | `Riffet-<版本>.dmg` | GitHub Release、Homebrew tap `riffable/homebrew-riffet` | Sparkle 2；cask 设了 `auto_updates true`，由 Sparkle 负责更新 |
 | `Riffet-<版本>.zip` 与 `Riffet-<版本>.appcast.json` | GitHub Release | 前者是 Sparkle 实际安装的包；后者记录前者的 EdDSA 签名、大小和最低系统版本 |
+| `Riffet-<版本>-win-x64.zip` | GitHub Release（[Windows](WINDOWS.md) 未签名侧载包，手动解压后运行 `Riffet.exe`） | 手动下载新版。签名、Velopack 安装器与自动更新、Winget 分发尚未接入 |
 | `Riffet-<版本>.apk` | GitHub Release（只能侧载，见 [MOBILE.md](MOBILE.md)） | 「设置 → 关于」检查更新，校验 APK 后由系统确认安装 |
 | `riffet-contracts-<版本>.tgz`、`riffet-plugin-api-<版本>.tgz`、`riffet-plugin-web-<版本>.tgz` | GitHub Release（`pnpm build:plugin-sdk`） | 与宿主内置归档对应，可供插件项目固定 SDK 版本 |
 | `SHA256SUMS` | GitHub Release | — |

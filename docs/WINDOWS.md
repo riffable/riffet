@@ -22,7 +22,7 @@
    启动时探测默认 WSL 2 发行版内的 `~/.local/share/riffet/daemon.json`（经 `\\wsl.localhost\<distro>\...`），存活即接管并完成本机免配对；未安装或未启动时提供一键安装/托管启动，也可跳过 WSL 直接配对远端 Linux/Mac 服务器。
 7. **终端分两期演进，预留 `ITerminalSurfaceBackend` 接口。**
    M1 先以局部 WebView2 承载与 Web 同源的 `xterm.js` 快速保证中文 IME、选区与无障碍可用；同时 `:terminal`（5,200 行纯 Kotlin VT 引擎）已纳入 `mingwX64` 目标，后续可直接替换为 Win2D 原生绘制后端。
-8. **非沙盒独立分发 + Velopack 自动更新 + Azure Trusted Signing + Winget。**
+8. **以未签名的 x64 ZIP 独立分发，后续计划接入 Velopack 自动更新、Azure Trusted Signing 和 Winget。**
    与 macOS 不进 App Store 沙盒同理，采用非打包模式（`WindowsPackageType=None`），避免 MSIX 文件系统虚拟化干扰访问任意项目目录、`wsl.exe` 托管、全局热键与唤起外部编辑器。
 
 ## 目标与非目标
@@ -148,10 +148,11 @@ WSL 是本机环境，手动连接前先核验发行版和服务实例。设备�
 
 - **目录**：`apps/windows/`（`Riffet.sln`、`Riffet/` 主程序、`Riffet.Tests/` 核心单元测试、`scripts/` 构建与发布脚本、`packaging/winget/` 清单模板）。
 - **设计变量生成**：`scripts/gen-windows-tokens.ts`（`pnpm gen:windows-tokens` / `pnpm gen:windows-tokens:check`）从 `packages/contracts/src/` 单一信源生成 `Theme/Generated/*.g.cs`（配色、间距、圆角、字号、桌面样式与 Windows 快捷键）。
-- **CI**：`.github/workflows/ci-windows.yml` 运行在 `windows-latest`，依次编译 `RiffetKit.dll`、`riffet_prose.dll`、构建 WinUI 3 应用并跑 `Riffet.Tests`。
-- 从仓库根执行 `pwsh -File apps/windows/scripts/release.ps1 -ZipOnly`，在 `build/windows/dist` 生成未签名的 x64 ZIP。解压后运行 `Riffet.exe`。终端和 HTML 预览使用本机 WebView2。
+- `ci-windows.yml` 和 `release.yml` 的 Windows 构建都在 `windows-latest` 上编译 `RiffetKit.dll`、`riffet_prose.dll` 和 WinUI 3 应用，打包并检查 ZIP，再运行 `Riffet.Tests`。
+- [GitHub Releases](https://github.com/riffable/riffet/releases) 提供未签名的 `Riffet-<版本>-win-x64.zip`。手动解压后运行 `Riffet.exe`，Windows 可能显示 SmartScreen 提示。终端和 HTML 预览使用本机 WebView2。更新时需手动下载新版。
+- 本地打包时，从仓库根执行 `pwsh -File apps/windows/scripts/release.ps1 -ZipOnly`，ZIP 写入 `build/windows/dist`。
 - 需要内置 WebView2 时，用 `-WebView2RuntimePath` 指向已解压的 x64 Fixed Version 目录，解压后运行 `Start Riffet.cmd`。
-- 省略 `-ZipOnly` 时使用 Velopack 生成安装器和 `releases.win.json`。签名还需要签名证书服务配置、签名工具和权限。发布前核对版本、安装器哈希和 Winget 清单。当前 Kotlin/Native 目标为 `mingwX64`。
+- 本地省略 `-ZipOnly` 时可用 Velopack 生成安装器和 `releases.win.json`。签名还需要签名证书服务配置、签名工具和权限。这些产物和 Winget 清单尚未纳入发布流程。
 
 ## 分期与验收
 
@@ -164,6 +165,8 @@ WSL 是本机环境，手动连接前先核验发行版和服务实例。设备�
 | **M4 发布与验收** | Azure Trusted Signing、Velopack 更新验证、Winget 提交、多屏高 DPI / 中文 IME / 断网恢复实机验收 | 一条发布脚本产出可自动更新的签名安装包 |
 
 ## 实现记录
+
+- **2026-12-30** 发布流程将未签名的 Windows x64 ZIP 列为必需产物，并将其校验和写入 `SHA256SUMS`。Windows 11 实机、签名、Velopack 安装升级和 Winget 发布仍待验收。
 
 - **2026-12-26** 在 Windows 10 x64 上通过了 45 项核心测试，确认未签名 ZIP 可从空目录解压启动。已生成 Velopack 安装程序和更新清单，签名、安装升级和 Winget 发布待验证。
 - 工作台连到隔离的 Riffet 服务端，实测配对、新建会话、收发附件、拒绝审批、会话移出和移回、文件冲突保护、Git 提交与终端回显。模型使用测试回复。浏览器用模拟画面验证通信，听写用合成音频验证传输。

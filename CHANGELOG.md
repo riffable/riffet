@@ -27,6 +27,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - File paths in messages only appear clickable on Web and mobile when the file can actually be previewed. Missing or unresolvable names stay plain text instead of opening an empty error panel.
 - Studio now preserves scroll and cursor position when jumping to declarations and returning to tabs, previews Android XML drawables (including `@color/*` resolution) and rich files, and adds `Cmd/Ctrl+Hover` previews, in-place multi-definition peek, `⌘F12` file structure, sticky scroll, XML/region/indent folding, inline color swatches and Git hunk revert, pinnable/draggable tabs, resizable split editing, multi-tab Find results, breadcrumb folder menus, and Android XML class / TypeScript path-alias navigation.
 - Web Server Links settings now uses a responsive master-detail console listing this server alongside linked peers with heartbeat latency, live load/memory/event-loop/workload cards, hardware and toolchain details, quick terminal and new-session actions, and four-tier inbound access control (`off` / `read` / `chat` / `full`).
+- GitHub Releases now offers the Windows x64 client as an unsigned ZIP, so Windows SmartScreen may show a warning. Running the server locally on Windows still requires WSL 2.
 
 ### Fixes
 

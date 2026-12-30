@@ -63,6 +63,7 @@ Upgrade with `riffet update`. Hooks and MCP depend on a fixed install path, so i
 | :--- | :--- | :--- |
 | Server and web workbench | `npm install -g riffet` | Default listener `127.0.0.1:4337`; installable as a PWA |
 | macOS app | [`Riffet.dmg` on Releases](https://github.com/riffable/riffet/releases) | macOS 15+, Apple Silicon; bundles the server runtime |
+| Windows x64 app | [Unsigned ZIP on Releases](https://github.com/riffable/riffet/releases) | Extract and run `Riffet.exe`. SmartScreen may show a warning. A local server requires [WSL 2](docs/guide/wsl.md). |
 | Android app | [`APK` on Releases](https://github.com/riffable/riffet/releases) | Pairs by QR code, or by address and one-time code |
 | iPhone & iPad app | [TestFlight](https://testflight.apple.com/join/36v3hkpB) | iOS 18+; or build from source ([guide](apps/mobile/iosApp/README.md)) |
 

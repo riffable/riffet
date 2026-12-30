@@ -63,6 +63,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 | :--- | :--- | :--- |
 | 服务端与 Web 工作台 | `npm install -g riffet` | 默认监听 `127.0.0.1:4337`，可安装为 PWA |
 | macOS 应用 | [GitHub Releases 下载 `Riffet.dmg`](https://github.com/riffable/riffet/releases) | macOS 15+，Apple Silicon；内置服务端运行时 |
+| Windows x64 应用 | [GitHub Releases 下载未签名 ZIP](https://github.com/riffable/riffet/releases) | 解压后运行 `Riffet.exe`，可能出现 SmartScreen 提示。本机运行服务端需 [WSL 2](docs/guide/wsl.zh-CN.md)。 |
 | Android 应用 | [GitHub Releases 下载 `APK`](https://github.com/riffable/riffet/releases) | 扫描二维码，或输入地址与一次性配对码 |
 | iPhone / iPad 应用 | [TestFlight](https://testflight.apple.com/join/36v3hkpB) | iOS 18+；亦可源码构建（见[构建说明](apps/mobile/iosApp/README.md)） |
 
