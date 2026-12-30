@@ -102,6 +102,24 @@ async function statusLineCommandIn(file: string): Promise<string | undefined> {
   }
 }
 
+/**
+ * Reads an explicit `tui` mode from the settings files this launch will actually load, in Claude
+ * Code's precedence order (`local > project > user`). Standing launches pass `--setting-sources
+ * project,local`, so the reader's user settings file is excluded there.
+ */
+export async function readConfiguredTui(configDir: string, cwd: string, options: { includeUser?: boolean } = {}): Promise<string | undefined> {
+  const files = [
+    join(cwd, '.claude', 'settings.local.json'),
+    join(cwd, '.claude', 'settings.json'),
+    ...(options.includeUser === false ? [] : [join(configDir, 'settings.json')]),
+  ];
+  for (const file of files) {
+    const value = string((await settingsIn(file))?.tui)?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
 /** How the reader's own CLI reaches its model, as their settings file says it. */
 export interface OwnerConnection { env?: Record<string, string>; settings: Record<string, string> }
 

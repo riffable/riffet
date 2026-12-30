@@ -8,7 +8,7 @@ import { buildHookCommandPrefix, buildStatuslineCommandPrefix } from '../shared/
 import { modelSourceOf } from '../shared/model-source.js';
 import type { NativeBackendHost, NativeBackendProfileConfig, RiffetMcpServerSpec } from '../types.js';
 import type { ClaudeHookBridge } from './hook-bridge.js';
-import { shellQuote, readStatusLineForward, readOwnerConnection, configDirOf, gatewayBearer, apiKeyHelper, providerEnv } from './launch.js';
+import { shellQuote, readConfiguredTui, readStatusLineForward, readOwnerConnection, configDirOf, gatewayBearer, apiKeyHelper, providerEnv } from './launch.js';
 import { CLAUDE_MEMBER_MEMORY_ENV, standingDirectories, standingLaunchArgs } from './standing.js';
 import { selectedFast } from './models.js';
 
@@ -115,7 +115,8 @@ export class ClaudeHookOverlay {
      * therefore installs the collector, which forwards the payload over the hook bridge; a reader's
      * own status line command is handed the same bytes so their bar keeps rendering.
      */
-    const forward = await readStatusLineForward(configDirOf(this.deps.profile()), this.deps.project.cwd);
+    const configDir = configDirOf(this.deps.profile());
+    const forward = await readStatusLineForward(configDir, this.deps.project.cwd);
     const statusLineCommand = buildStatuslineCommandPrefix(statuslineScriptPath)
       + descriptor + (forward ? ` --forward ${shellQuote(forward)}` : '');
     // Claude Code composes hook registrations across managed/user/project/--settings sources.
@@ -144,7 +145,11 @@ export class ClaudeHookOverlay {
     const record = draft ? undefined : this.deps.host.getSession(this.deps.session().id);
     const standing = record && this.deps.host.standing?.launch(this.deps.project, record);
     // Left out with the rest of the reader's settings, their sign-in is carried here; the profile's own still wins.
-    const owner = standing ? await readOwnerConnection(configDirOf(this.deps.profile()), this.deps.project.cwd) : { settings: {} };
+    const owner = standing ? await readOwnerConnection(configDir, this.deps.project.cwd) : { settings: {} };
+    // Primary-screen Ink mode leaves large blank gaps at the bottom whenever tool blocks collapse
+    // or the pane widens from background size; default to fullscreen alt-screen unless settings
+    // already choose a `tui` mode explicitly.
+    const configuredTui = await readConfiguredTui(configDir, this.deps.project.cwd, { includeUser: !standing });
     const extensionsOff = record?.extensionsOff;
     // A standing conversation's skills are the ones in its directory. The CLI's own (code review, plugin authoring…)
     // are for coding work: `disableBundledSkills` drops them, and `plugin-authoring`, which comes with a built-in
@@ -155,6 +160,7 @@ export class ClaudeHookOverlay {
     const additionalDirectories = standing ? standingDirectories(standing, this.deps.project.cwd) : [];
     const overlay = {
       ...owner.settings,
+      ...(configuredTui ? {} : { tui: 'fullscreen' }),
       ...(standing || Object.keys(provider).length || owner.env ? {
         env: { ...owner.env, ...provider, ...(standing ? CLAUDE_MEMBER_MEMORY_ENV : {}) },
       } : {}),

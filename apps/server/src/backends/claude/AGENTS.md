@@ -42,7 +42,7 @@ Claude Code。Journal 管转写，Hook 管请求，画面管按键、忙闲与�
 - `models.ts#launchContext` 启动时取窗口（提供商 > 网关目录 > CLI）；`--mcp-config` 的 `timeout` 用毫秒。
 - `/plan` 静态列出，`/goal` 交 CLI，`/autocompact` 设置只认 CLI 列出的内置命令，同名 Skill 优先。
 - Journal 独立摄取（活跃/未释放 `uncertain` 300 ms，空闲满 30 s 5 s，事件立即唤醒）；`transcript-repairs.ts#planLifecycleRepair` 修旧游标，`input-receipts.ts#scanInputs` 续扫；用量按 `stepId` 覆盖并可静默补尾。
-- `--settings` 设 `skillOverrides.auto-mode-setup=off`；`launch.ts#inspectClaudeScreen` 判键盘归属并识引导页；`AskUserQuestion` 透传 `description`/`preview`，双栏预览与多题标 `attention`，按调用 ID 收到结果即撤下等待。作答取 `row-mapper.ts#questionAnswers`。
+- `--settings` 设 `skillOverrides.auto-mode-setup=off`，未配 `tui` 时默认 `fullscreen`；`launch.ts#inspectClaudeScreen` 判键盘归属并识引导页；`AskUserQuestion` 透传 `description`/`preview`，双栏预览与多题标 `attention`，按调用 ID 收到结果即撤下等待。作答取 `row-mapper.ts#questionAnswers`。
 - 主会话 `/new` 空话题直结；`/clear` 新 ID 取 `SessionStart(source=clear)` 并交接回执/释放旧 `uncertain`，2.1.332 写新文件认领 `/new` 命令行。
 - 版面见 `live/screen.ts#CLAUDE_SCREEN_LAYOUT` 与 `fixtures/screens/`；`live/markdown.ts#drawnTables` 还原框线/记录表；新版先 `pnpm record claude frames` 过测试再提 `launch.ts#CLAUDE_CLI_VERSIONS`。
 - 转写与 Hook 录制在 `fixtures/transcript-hooks/`（`pnpm record claude <场景|all> [--check]`，`recordings.test.ts`）；分叉按 `Session.inheritedHistory` 偏移起读（`share-read.ts` 等）并控磁盘预算；`Read` 图片经 `image-snapshots.ts#readClaudeImage` 读、`transcript-repairs.ts#repairReadImages` 补旧会话。

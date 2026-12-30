@@ -620,3 +620,43 @@ describe('Claude context meter from the status line', () => {
     });
   });
 });
+
+describe('Claude launch TUI mode', () => {
+  it('defaults to fullscreen TUI in the --settings overlay when no settings file specifies tui', async () => {
+    const h = await makeHarness();
+    await h.open();
+    const overlay = JSON.parse(await readFile(flagValue(h.launches.at(-1)!.args, '--settings')!, 'utf8')) as { tui?: string };
+    expect(overlay.tui).toBe('fullscreen');
+  });
+
+  it('defers to an explicit tui preference in user or project settings', async () => {
+    const userHarness = await makeHarness();
+    await writeFile(join(userHarness.profile.config.configDir as string, 'settings.json'), JSON.stringify({ tui: 'default' }));
+    await userHarness.open();
+    const userOverlay = JSON.parse(await readFile(flagValue(userHarness.launches.at(-1)!.args, '--settings')!, 'utf8')) as { tui?: string };
+    expect(userOverlay.tui).toBeUndefined();
+
+    const projectHarness = await makeHarness();
+    const projectCwd = projectHarness.host.getProject(projectHarness.getSession().projectId).cwd;
+    await mkdir(join(projectCwd, '.claude'), { recursive: true });
+    await writeFile(join(projectCwd, '.claude', 'settings.local.json'), JSON.stringify({ tui: 'default' }));
+    await projectHarness.open();
+    const projectOverlay = JSON.parse(await readFile(flagValue(projectHarness.launches.at(-1)!.args, '--settings')!, 'utf8')) as { tui?: string };
+    expect(projectOverlay.tui).toBeUndefined();
+  });
+
+  it('ignores user settings tui when standing isolation excludes user settings', async () => {
+    const { readConfiguredTui } = await import('./launch.js');
+    const h = await makeHarness();
+    const configDir = h.profile.config.configDir as string;
+    const cwd = h.host.getProject(h.getSession().projectId).cwd;
+    await writeFile(join(configDir, 'settings.json'), JSON.stringify({ tui: 'default' }));
+    expect(await readConfiguredTui(configDir, cwd)).toBe('default');
+    expect(await readConfiguredTui(configDir, cwd, { includeUser: false })).toBeUndefined();
+
+    await mkdir(join(cwd, '.claude'), { recursive: true });
+    await writeFile(join(cwd, '.claude', 'settings.json'), JSON.stringify({ tui: 'default' }));
+    expect(await readConfiguredTui(configDir, cwd, { includeUser: false })).toBe('default');
+  });
+});
+
