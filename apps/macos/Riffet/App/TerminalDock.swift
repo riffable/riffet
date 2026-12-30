@@ -186,17 +186,16 @@ final class TerminalDock {
         terminals = terminals.filter { $0.value.projectId != projectId || !before.contains($0.key) }
         terminals.merge(named) { _, latest in latest }
         let known = Set(shells(of: projectId).map(\.id))
-        let agent = workbench.selected?.terminalId
-        for key in workbench.panels.keys(forProject: projectId) {
-            let gone = workbench.inspectorState(of: key).tabs.filter { tab in
-                guard let id = tab.terminalId, id != agent else { return false }
+        for entry in workbench.inspectorKeys(forProject: projectId) {
+            let gone = workbench.inspectorState(of: entry.key).tabs.filter { tab in
+                guard let id = tab.terminalId, id != entry.agentTerminalId else { return false }
                 if known.contains(id) { return false }
                 // A terminal that is not a plain shell (another conversation's) has no place here; one the
                 // server no longer lists, or that has exited, is gone.
                 guard let info = named[id] else { return true }
                 return info.state == .exited || !(info.kind == .shell && info.sessionId == nil)
             }
-            workbench.dropInspectorTabs(gone, projectId: key)
+            workbench.dropInspectorTabs(gone, projectId: entry.key)
         }
     }
 

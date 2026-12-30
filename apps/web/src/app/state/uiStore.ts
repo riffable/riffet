@@ -3,7 +3,7 @@ import { sameContextReference, type PromptContextReference } from '@/lib/api';
 import { MOBILE_LAYOUT_QUERY } from '@/lib/use-media-query';
 import { readStored, writeStored } from '@/lib/utils';
 import type { PreviewTarget } from '../panels/sidebarViews';
-import { START_TAB, terminalOfTab, type PanelPlacement, type PanelPlacements } from '../panels/panelTabs';
+import { panelContextKey, START_TAB, terminalOfTab, type PanelPlacement, type PanelPlacements } from '../panels/panelTabs';
 import { createStore, resolve } from '@/lib/store';
 import { STORAGE_KEYS } from './navStore';
 
@@ -68,16 +68,18 @@ const PANEL_LAYOUT_KEY = 'riffet.panelLayout.v1';
 const PLACEMENTS: readonly PanelPlacement[] = ['right', 'bottom', 'float'];
 const placementOf = (value: unknown) => (PLACEMENTS.includes(value as PanelPlacement) ? value as PanelPlacement : undefined);
 
-const PANEL_TABS_KEY = 'riffet.panelTabs.v1';
+const PANEL_TABS_KEY = 'riffet.panelTabs.v2';
+const RETIRED_PANEL_TABS_KEY = 'riffet.panelTabs.v1';
 type SavedTabs = Record<string, { tabs: string[]; tab: string }>;
 
 function storedTabs(): SavedTabs {
+  writeStored(RETIRED_PANEL_TABS_KEY, undefined);
   try {
     const value = JSON.parse(readStored(PANEL_TABS_KEY) || '{}') as Record<string, { tabs?: unknown; tab?: unknown }>;
     const out: SavedTabs = {};
-    for (const [project, entry] of Object.entries(value ?? {})) {
+    for (const [context, entry] of Object.entries(value ?? {})) {
       const tabs = Array.isArray(entry?.tabs) ? entry.tabs.filter((key): key is string => typeof key === 'string').slice(-PANEL_TABS_BUDGET.tabsPerProject) : [];
-      if (tabs.length) out[project] = { tabs, tab: typeof entry.tab === 'string' && tabs.includes(entry.tab) ? entry.tab : tabs[0]! };
+      if (tabs.length) out[context] = { tabs, tab: typeof entry.tab === 'string' && tabs.includes(entry.tab) ? entry.tab : tabs[0]! };
     }
     return out;
   } catch { return {}; }
@@ -241,75 +243,57 @@ export function createUiStore() {
   type PanelBucket = { open: boolean; tabs: string[]; tab: string };
   const emptyBucket = (): PanelBucket => ({ open: false, tabs: [], tab: '' });
   /**
-   * Project-scoped panel state (changes, files, shells, start page), keyed by panel scope
-   * (`projectId`, or `member:<memberId>:<projectId>` so a member bound to a project directory never
-   * shares panel open state or tabs with regular conversations of that directory).
+   * Session-isolated panel state: every conversation gets `session:<sessionId>` and each project or
+   * member home page (no active session) gets `home:<scope>`. Opening, closing, or adding tabs in
+   * one conversation never leaks into another conversation, even inside the same project.
    */
-  const panelByProject = new Map<string, PanelBucket>();
-  /**
-   * Session-scoped panel state for `instances: 'per-session'` sidebar views (e.g. browser, phone
-   * screen), keyed by `sessionId`. Kept in memory per session and never persisted per project.
-   */
-  const panelBySession = new Map<string, PanelBucket>();
+  const panelByContext = new Map<string, PanelBucket>();
+  /** Sidebar views declared `instances: 'per-session'` (e.g. browser, phone screen): live only in memory and require an active session. */
   let perSessionViews = new Set<string>();
   const isPerSession = (key: string) => perSessionViews.has(key);
-  /** The scope and session whose panel is on screen, and every scope's project tabs kept in this browser. */
+  /** The project scope, active session, and combined panel context key currently on screen. */
   let panelProject = '';
   let panelSession = '';
-  let projectBucket: PanelBucket = emptyBucket();
-  let sessionBucket: PanelBucket = emptyBucket();
+  let panelContext = '';
+  let currentBucket: PanelBucket = emptyBucket();
   let savedTabs = storedTabs();
   let syncingPanel = false;
 
-  const persistProjectTabs = () => {
-    if (!panelProject) return;
-    const kept = savedTabs[panelProject];
-    const tabs = projectBucket.tabs.filter((key) => !isPerSession(key)).slice(-PANEL_TABS_BUDGET.tabsPerProject);
-    const tab = tabs.includes(projectBucket.tab) ? projectBucket.tab : tabs[0] ?? '';
+  const persistTabs = () => {
+    if (!panelContext) return;
+    const kept = savedTabs[panelContext];
+    const tabs = currentBucket.tabs.filter((key) => !isPerSession(key)).slice(-PANEL_TABS_BUDGET.tabsPerProject);
+    const tab = tabs.includes(currentBucket.tab) ? currentBucket.tab : tabs[0] ?? '';
     const worth = tabs.some((key) => key !== START_TAB);
     if (worth ? kept && kept.tab === tab && kept.tabs.length === tabs.length && kept.tabs.every((key, index) => key === tabs[index]) : !kept) return;
-    const { [panelProject]: _left, ...others } = savedTabs;
-    // The scope written last goes to the end, so the oldest fall off first.
-    const entries = Object.entries(worth ? { ...others, [panelProject]: { tabs, tab } } : others);
+    const { [panelContext]: _left, ...others } = savedTabs;
+    // The context written last goes to the end, so the oldest fall off first.
+    const entries = Object.entries(worth ? { ...others, [panelContext]: { tabs, tab } } : others);
     savedTabs = Object.fromEntries(entries.slice(-PANEL_TABS_BUDGET.rememberedProjects));
     writeStored(PANEL_TABS_KEY, Object.keys(savedTabs).length ? JSON.stringify(savedTabs) : undefined);
   };
 
   const syncPanel = (extra?: Partial<UiState>) => {
-    const projectTabs = projectBucket.tabs;
-    const sessionTabs = panelSession ? sessionBucket.tabs : [];
-    const panelTabs = [...projectTabs, ...sessionTabs];
-    const projectOpen = projectBucket.open && projectTabs.length > 0;
-    const sessionOpen = Boolean(panelSession) && sessionBucket.open && sessionTabs.length > 0;
-    const panelOpen = projectOpen || sessionOpen;
-    const panelTab = (panelSession && sessionBucket.tab && sessionTabs.includes(sessionBucket.tab))
-      ? sessionBucket.tab
-      : (projectBucket.tab && projectTabs.includes(projectBucket.tab))
-        ? projectBucket.tab
-        : (panelTabs[0] ?? '');
+    const panelTabs = [...currentBucket.tabs];
+    const panelOpen = currentBucket.open && panelTabs.length > 0;
+    const panelTab = currentBucket.tab && panelTabs.includes(currentBucket.tab)
+      ? currentBucket.tab
+      : (panelTabs[0] ?? '');
     syncingPanel = true;
     try {
       store.set({ panelOpen, panelTabs, panelTab, ...extra });
     } finally {
       syncingPanel = false;
     }
-    persistProjectTabs();
+    persistTabs();
   };
 
-  const saveBuckets = () => {
-    if (panelProject) {
-      if (projectBucket.open || projectBucket.tabs.some((key) => key !== START_TAB)) {
-        panelByProject.set(panelProject, { ...projectBucket, tabs: [...projectBucket.tabs] });
-      } else {
-        panelByProject.delete(panelProject);
-      }
-    }
-    if (panelSession) {
-      if (sessionBucket.open || sessionBucket.tabs.length > 0) {
-        panelBySession.set(panelSession, { ...sessionBucket, tabs: [...sessionBucket.tabs] });
-      } else {
-        panelBySession.delete(panelSession);
-      }
+  const saveBucket = () => {
+    if (!panelContext) return;
+    if (currentBucket.open || currentBucket.tabs.some((key) => key !== START_TAB)) {
+      panelByContext.set(panelContext, { ...currentBucket, tabs: [...currentBucket.tabs] });
+    } else {
+      panelByContext.delete(panelContext);
     }
   };
 
@@ -319,16 +303,8 @@ export function createUiStore() {
     if (panelTab === mirroredPanelTab) return;
     mirroredPanelTab = panelTab;
     if (syncingPanel) return;
-    if (!panelTab) {
-      projectBucket = { ...projectBucket, tab: '' };
-      sessionBucket = { ...sessionBucket, tab: '' };
-    } else if (isPerSession(panelTab)) {
-      if (panelSession) sessionBucket = { ...sessionBucket, tab: panelTab };
-    } else {
-      projectBucket = { ...projectBucket, tab: panelTab };
-      sessionBucket = { ...sessionBucket, tab: '' };
-    }
-    persistProjectTabs();
+    currentBucket = { ...currentBucket, tab: panelTab };
+    persistTabs();
   });
   // Older callers still write `references` through the raw store. Keep that path mirrored into
   // the new-conversation bucket until every composer uses the session-aware actions.
@@ -365,96 +341,73 @@ export function createUiStore() {
     setMobileSidebar(next: Toggle) {
       const value = resolve(next, store.get().mobileSidebar);
       if (value) {
-        projectBucket = { ...projectBucket, open: false };
-        sessionBucket = { ...sessionBucket, open: false };
+        currentBucket = { ...currentBucket, open: false };
         syncPanel({ mobileSidebar: true });
       } else {
         store.set({ mobileSidebar: false });
       }
     },
-    /** Registers sidebar view IDs declared `instances: 'per-session'` so they stay scoped per conversation and never persist per project. */
+    /** Registers sidebar view IDs declared `instances: 'per-session'` so they require an active session and are never persisted across reloads. */
     setPerSessionViews(ids: Iterable<string>) {
       const next = new Set(ids);
       if (next.size === perSessionViews.size && [...next].every((id) => perSessionViews.has(id))) return;
       perSessionViews = next;
-      // Prune any legacy persisted per-session view tabs from localStorage and cached project buckets.
+      // Prune any persisted per-session view tabs from localStorage and drop them from home buckets (no active session).
       let savedChanged = false;
       const cleanedSaved: SavedTabs = {};
-      for (const [scope, entry] of Object.entries(savedTabs)) {
+      for (const [context, entry] of Object.entries(savedTabs)) {
         const tabs = entry.tabs.filter((key) => !isPerSession(key));
         if (tabs.length !== entry.tabs.length) savedChanged = true;
         if (tabs.length) {
-          cleanedSaved[scope] = { tabs, tab: tabs.includes(entry.tab) ? entry.tab : tabs[0]! };
+          cleanedSaved[context] = { tabs, tab: tabs.includes(entry.tab) ? entry.tab : tabs[0]! };
         }
       }
       if (savedChanged) {
         savedTabs = cleanedSaved;
         writeStored(PANEL_TABS_KEY, Object.keys(savedTabs).length ? JSON.stringify(savedTabs) : undefined);
       }
-      for (const [scope, bucket] of panelByProject.entries()) {
+      for (const [context, bucket] of panelByContext.entries()) {
+        if (context.startsWith('session:')) continue;
         const tabs = bucket.tabs.filter((key) => !isPerSession(key));
         if (tabs.length === bucket.tabs.length) continue;
-        if (tabs.length) panelByProject.set(scope, { open: bucket.open, tabs, tab: tabs.includes(bucket.tab) ? bucket.tab : tabs[0]! });
-        else panelByProject.delete(scope);
+        if (tabs.length) panelByContext.set(context, { open: bucket.open, tabs, tab: tabs.includes(bucket.tab) ? bucket.tab : tabs[0]! });
+        else panelByContext.delete(context);
       }
-      const moved = projectBucket.tabs.filter((key) => isPerSession(key));
-      if (moved.length) {
-        const remaining = projectBucket.tabs.filter((key) => !isPerSession(key));
-        const activeTab = store.get().panelTab;
-        const wasOnMoved = isPerSession(activeTab);
-        const wasOpen = projectBucket.open;
-        projectBucket = {
-          open: wasOpen && remaining.length > 0,
-          tabs: remaining,
-          tab: remaining.includes(projectBucket.tab) ? projectBucket.tab : remaining[0] ?? '',
-        };
-        if (panelSession && wasOpen) {
-          const merged = [...new Set([...sessionBucket.tabs, ...moved])];
-          sessionBucket = {
-            open: true,
-            tabs: merged,
-            tab: wasOnMoved && merged.includes(activeTab) ? activeTab : sessionBucket.tab,
+      if (!panelSession || !currentBucket.open) {
+        const remaining = currentBucket.tabs.filter((key) => !isPerSession(key));
+        if (remaining.length !== currentBucket.tabs.length) {
+          currentBucket = {
+            open: currentBucket.open && remaining.length > 0,
+            tabs: remaining,
+            tab: remaining.includes(currentBucket.tab) ? currentBucket.tab : remaining[0] ?? '',
           };
+          syncPanel();
         }
-        syncPanel();
       }
     },
     /** Opening a panel with nothing in it shows the start page. */
     setPanelOpen(next: Toggle) {
       const value = resolve(next, store.get().panelOpen);
       if (!value) {
-        projectBucket = { ...projectBucket, open: false };
-        sessionBucket = { ...sessionBucket, open: false };
+        currentBucket = { ...currentBucket, open: false };
         syncPanel();
         return;
       }
-      const hasProjectTabs = projectBucket.tabs.length > 0;
-      const hasSessionTabs = Boolean(panelSession) && sessionBucket.tabs.length > 0;
-      const activeIsSession = hasSessionTabs && Boolean(sessionBucket.tab) && sessionBucket.tabs.includes(sessionBucket.tab);
-      if (!hasProjectTabs && !hasSessionTabs) {
-        projectBucket = { open: true, tabs: [START_TAB], tab: START_TAB };
-      } else if (activeIsSession) {
-        sessionBucket = { ...sessionBucket, open: true };
-      } else if (hasProjectTabs) {
-        projectBucket = {
-          ...projectBucket,
-          open: true,
-          tab: projectBucket.tabs.includes(projectBucket.tab) ? projectBucket.tab : projectBucket.tabs[0]!,
-        };
+      if (!currentBucket.tabs.length) {
+        currentBucket = { open: true, tabs: [START_TAB], tab: START_TAB };
       } else {
-        sessionBucket = { ...sessionBucket, open: true, tab: sessionBucket.tabs[0]! };
+        currentBucket = {
+          ...currentBucket,
+          open: true,
+          tab: currentBucket.tabs.includes(currentBucket.tab) ? currentBucket.tab : currentBucket.tabs[0]!,
+        };
       }
       syncPanel(phone() ? { mobileSidebar: false } : undefined);
     },
     /** Switches the active panel tab without opening or closing the panel. */
     selectPanelTab(key: string) {
-      if (isPerSession(key)) {
-        if (!panelSession) return;
-        sessionBucket = { ...sessionBucket, tab: key };
-      } else {
-        projectBucket = { ...projectBucket, tab: key };
-        sessionBucket = { ...sessionBucket, tab: '' };
-      }
+      if (isPerSession(key) && !panelSession) return;
+      currentBucket = { ...currentBucket, tab: key };
       syncPanel();
     },
     /**
@@ -462,35 +415,18 @@ export function createUiStore() {
      * page being shown, as a browser's new tab does, or opens a tab of its own at the end.
      */
     openPanelTab(key: string) {
+      if (isPerSession(key) && !panelSession) return;
       const { panelOpen, panelTab } = store.get();
-      if (isPerSession(key)) {
-        if (!panelSession) return;
-        const already = sessionBucket.tabs.includes(key);
-        if (!already && panelOpen && panelTab === START_TAB) {
-          const remaining = projectBucket.tabs.filter((item) => item !== START_TAB);
-          projectBucket = {
-            open: projectBucket.open && remaining.length > 0,
-            tabs: remaining,
-            tab: remaining.includes(projectBucket.tab) ? projectBucket.tab : remaining[0] ?? '',
-          };
-        }
-        const tabs = already ? sessionBucket.tabs : [...sessionBucket.tabs, key];
-        sessionBucket = { open: true, tabs, tab: key };
-        syncPanel(phone() ? { mobileSidebar: false } : undefined);
-        return;
-      }
-      const tabs = projectBucket.tabs.includes(key) ? projectBucket.tabs
-        : panelOpen && panelTab === START_TAB ? projectBucket.tabs.map((item) => (item === START_TAB ? key : item))
-        : [...projectBucket.tabs, key];
-      projectBucket = { open: true, tabs, tab: key };
-      sessionBucket = { ...sessionBucket, tab: '' };
+      const tabs = currentBucket.tabs.includes(key) ? currentBucket.tabs
+        : panelOpen && panelTab === START_TAB ? currentBucket.tabs.map((item) => (item === START_TAB ? key : item))
+        : [...currentBucket.tabs, key];
+      currentBucket = { open: true, tabs, tab: key };
       syncPanel(phone() ? { mobileSidebar: false } : undefined);
     },
     /** The start page, focused when there already is one. */
     openStartTab() {
-      const tabs = projectBucket.tabs.includes(START_TAB) ? projectBucket.tabs : [...projectBucket.tabs, START_TAB];
-      projectBucket = { open: true, tabs, tab: START_TAB };
-      sessionBucket = { ...sessionBucket, tab: '' };
+      const tabs = currentBucket.tabs.includes(START_TAB) ? currentBucket.tabs : [...currentBucket.tabs, START_TAB];
+      currentBucket = { open: true, tabs, tab: START_TAB };
       syncPanel(phone() ? { mobileSidebar: false } : undefined);
     },
     /**
@@ -500,37 +436,23 @@ export function createUiStore() {
      */
     closePanelTab(key: string, shown: readonly string[]) {
       const activeTab = store.get().panelTab;
-      if (isPerSession(key)) {
-        const tabs = sessionBucket.tabs.filter((item) => item !== key);
-        sessionBucket = {
-          open: sessionBucket.open && tabs.length > 0,
-          tabs,
-          tab: sessionBucket.tab === key ? '' : sessionBucket.tab,
-        };
-      } else {
-        const tabs = projectBucket.tabs.filter((item) => item !== key);
-        projectBucket = {
-          open: projectBucket.open && tabs.length > 0,
-          tabs,
-          tab: projectBucket.tab === key ? (tabs[0] ?? '') : projectBucket.tab,
-        };
-      }
+      const tabs = currentBucket.tabs.filter((item) => item !== key);
       const remaining = shown.filter((item) => item !== key);
       if (!remaining.length) {
-        projectBucket = { open: false, tabs: projectBucket.tabs.filter((item) => item !== START_TAB), tab: '' };
-        sessionBucket = { ...sessionBucket, open: false, tab: '' };
+        currentBucket = { open: false, tabs: tabs.filter((item) => item !== START_TAB), tab: '' };
         syncPanel();
         return;
       }
       if (activeTab === key) {
         const index = shown.indexOf(key);
         const nextTab = remaining[Math.min(Math.max(0, index), remaining.length - 1)]!;
-        if (isPerSession(nextTab) && panelSession) {
-          sessionBucket = { ...sessionBucket, open: true, tab: nextTab };
-        } else {
-          projectBucket = { ...projectBucket, open: true, tab: nextTab };
-          sessionBucket = { ...sessionBucket, tab: '' };
-        }
+        currentBucket = { open: true, tabs, tab: nextTab };
+      } else {
+        currentBucket = {
+          open: currentBucket.open && tabs.length > 0,
+          tabs,
+          tab: currentBucket.tab === key ? (tabs[0] ?? '') : currentBucket.tab,
+        };
       }
       syncPanel();
     },
@@ -540,36 +462,28 @@ export function createUiStore() {
      * the reader did not close it.
      */
     dropTerminalTabs(live: ReadonlySet<string>, shown: readonly string[]) {
-      const gone = projectBucket.tabs.filter((key) => { const id = terminalOfTab(key); return id !== undefined && !live.has(id); });
+      const gone = currentBucket.tabs.filter((key) => { const id = terminalOfTab(key); return id !== undefined && !live.has(id); });
       if (!gone.length) return;
       const activeTab = store.get().panelTab;
-      const tabs = projectBucket.tabs.filter((key) => !gone.includes(key));
+      const tabs = currentBucket.tabs.filter((key) => !gone.includes(key));
       const remaining = shown.filter((key) => !gone.includes(key));
-      projectBucket = {
-        ...projectBucket,
-        tabs,
-        tab: gone.includes(projectBucket.tab) ? (tabs[0] ?? '') : projectBucket.tab,
-      };
       if (!gone.includes(activeTab)) {
-        if (!tabs.length) projectBucket = { ...projectBucket, open: false, tab: '' };
+        currentBucket = {
+          open: currentBucket.open && tabs.length > 0,
+          tabs,
+          tab: gone.includes(currentBucket.tab) ? (tabs[0] ?? '') : currentBucket.tab,
+        };
         syncPanel();
         return;
       }
       if (!remaining.length) {
-        projectBucket = { open: true, tabs: [...tabs, START_TAB], tab: START_TAB };
-        sessionBucket = { ...sessionBucket, tab: '' };
+        currentBucket = { open: true, tabs: [...tabs, START_TAB], tab: START_TAB };
         syncPanel();
         return;
       }
       const index = shown.indexOf(activeTab);
       const nextTab = remaining[Math.min(Math.max(0, index), remaining.length - 1)]!;
-      if (isPerSession(nextTab) && panelSession) {
-        if (!tabs.length) projectBucket = { ...projectBucket, open: false, tab: '' };
-        sessionBucket = { ...sessionBucket, open: true, tab: nextTab };
-      } else {
-        projectBucket = { ...projectBucket, open: true, tab: nextTab };
-        sessionBucket = { ...sessionBucket, tab: '' };
-      }
+      currentBucket = { open: true, tabs, tab: nextTab };
       syncPanel();
     },
     setPanelPlacement(orientation: 'landscape' | 'portrait', placement: PanelPlacement) {
@@ -581,40 +495,30 @@ export function createUiStore() {
       store.set({ mobileSidebar: false });
     },
     /**
-     * Switches the panel's project/member scope and active conversation together: project tabs
-     * follow [nextScope], `per-session` tabs (browser, phone screen) follow [nextSessionId], and
-     * phones close the sheet on any conversation change.
+     * Switches the panel to the active conversation (`session:<sessionId>`) or home scope
+     * (`home:<scope>`): open state, tabs, and active tab are completely isolated per conversation,
+     * and phones always close the sheet when moving between conversations.
      */
     switchPanelContext(nextScope: string, nextSessionId: string) {
-      if (panelProject === nextScope && panelSession === nextSessionId) return;
-      const scopeChanged = panelProject !== nextScope;
-      const sessionChanged = panelSession !== nextSessionId;
-      saveBuckets();
+      const nextContext = nextSessionId || nextScope ? panelContextKey(nextScope, nextSessionId) : '';
+      if (panelContext === nextContext && panelProject === nextScope && panelSession === nextSessionId) return;
+      saveBucket();
       panelProject = nextScope;
       panelSession = nextSessionId;
-      if (scopeChanged) {
-        const restoredProject = nextScope ? panelByProject.get(nextScope) : undefined;
-        const saved = nextScope ? savedTabs[nextScope] : undefined;
-        const savedProjectTabs = (saved?.tabs ?? []).filter((key) => !isPerSession(key));
-        projectBucket = restoredProject
-          ? { open: restoredProject.open && !phone(), tabs: [...restoredProject.tabs], tab: restoredProject.tab }
-          : {
-            open: false,
-            tabs: savedProjectTabs,
-            tab: saved?.tab && savedProjectTabs.includes(saved.tab) ? saved.tab : savedProjectTabs[0] ?? '',
-          };
-      } else if (sessionChanged && phone()) {
-        projectBucket = { ...projectBucket, open: false };
+      panelContext = nextContext;
+      const restored = nextContext ? panelByContext.get(nextContext) : undefined;
+      if (restored) {
+        currentBucket = { open: restored.open && !phone(), tabs: [...restored.tabs], tab: restored.tab };
+      } else {
+        const saved = nextContext ? savedTabs[nextContext] : undefined;
+        const savedContextTabs = (saved?.tabs ?? []).filter((key) => !isPerSession(key));
+        currentBucket = {
+          open: false,
+          tabs: savedContextTabs,
+          tab: saved?.tab && savedContextTabs.includes(saved.tab) ? saved.tab : savedContextTabs[0] ?? '',
+        };
       }
-      if (sessionChanged) {
-        const restoredSession = nextSessionId ? panelBySession.get(nextSessionId) : undefined;
-        sessionBucket = restoredSession
-          ? { open: restoredSession.open && !phone(), tabs: [...restoredSession.tabs], tab: restoredSession.tab }
-          : emptyBucket();
-      } else if (scopeChanged && phone()) {
-        sessionBucket = { ...sessionBucket, open: false };
-      }
-      syncPanel();
+      syncPanel({ panelFullscreen: false });
     },
     /** On a phone the panel covers the conversation, so moving to another one puts it away. */
     switchSession(nextSessionId?: string) {
@@ -623,15 +527,11 @@ export function createUiStore() {
         return;
       }
       if (phone()) {
-        projectBucket = { ...projectBucket, open: false };
-        sessionBucket = { ...sessionBucket, open: false };
+        currentBucket = { ...currentBucket, open: false };
         syncPanel();
       }
     },
-    /**
-     * Leaving a project scope stores its panel; the scope entered shows its own: open as it was
-     * left in this tab of the browser, with the tabs it had (kept across reloads), closed if never opened.
-     */
+    /** Switches the home project scope while preserving the current active session (if any). */
     switchProject(_previous: string, next: string) {
       actions.switchPanelContext(next, panelSession);
     },

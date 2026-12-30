@@ -35,7 +35,7 @@ export interface PanelTerminalActions {
  */
 export function PanelHost({ project, panelKey, sessionId, desktop, placement, orientation, canDockRight, pageOpen, belowTabStrip = false, shells, customPanel, onReference, onQuoteToChat, onOpenWorktree, onWorktreeMerged, onError }: {
   project?: ProjectRecord;
-  /** Panel scope key (project or member+project); isolates ContextPanel state across same-directory members and regular sessions. */
+  /** Panel context key (`session:<id>` or `home:<scope>`); isolates ContextPanel state per conversation. */
   panelKey?: string;
   sessionId?: string;
   desktop: boolean;

@@ -10,12 +10,20 @@ export const terminalTab = (terminalId: string) => `${TERMINAL_PREFIX}${terminal
 export const terminalOfTab = (key: string) => (key.startsWith(TERMINAL_PREFIX) ? key.slice(TERMINAL_PREFIX.length) : undefined);
 
 /**
- * Panel scope key: regular projects use `projectId`; team members (even when bound to a code
- * directory) get their own scope so opening a panel or tabs inside a member never bleeds into
- * regular conversations of that same directory or another member on it.
+ * Panel home scope key for the new-session / project home page (when no session is active):
+ * regular projects use `projectId`; team members get their own scope so home state never bleeds
+ * across same-directory members and regular home pages.
  */
 export const panelScopeKey = (projectId: string, memberId?: string) => (
   projectId ? (memberId ? `member:${memberId}:${projectId}` : projectId) : ''
+);
+
+/**
+ * Panel state key: every conversation has its own isolated panel state (`session:<sessionId>`),
+ * while the new-session / project home page (no active session) gets a separate home bucket.
+ */
+export const panelContextKey = (projectScope: string, sessionId?: string) => (
+  sessionId ? `session:${sessionId}` : (projectScope ? `home:${projectScope}` : 'home')
 );
 
 /** Where the panel sits: docked beside the conversation, docked under it, or floating over it. */

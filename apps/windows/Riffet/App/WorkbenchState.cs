@@ -11,14 +11,6 @@ using Riffet.Theme.Generated;
 
 namespace Riffet.Shell;
 
-public enum InspectorTab
-{
-    Changes,
-    Files,
-    Browser,
-    Plugins,
-}
-
 /// <summary>
 /// Observable workbench view state synchronized from <see cref="WinHostClient"/> events.
 /// Strictly UI-facing projection; protocol rules stay in Kotlin (<c>:client</c>).
@@ -48,6 +40,8 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         private set { _currentServer = value; OnPropertyChanged(); OnPropertyChanged(nameof(IsConnected)); }
     }
 
+    private readonly SessionInspectorStore _inspector = new();
+
     private string? _selectedSessionId;
     public string? SelectedSessionId
     {
@@ -57,6 +51,7 @@ public sealed class WorkbenchState : INotifyPropertyChanged
             if (_selectedSessionId == value) return;
             _selectedSessionId = value;
             IsWorking = LatestCore is { Working: true } core && core.SessionId == value;
+            NotifyInspectorChange(_inspector.SwitchSession(value));
             OnPropertyChanged();
             OnPropertyChanged(nameof(SelectedSession));
         }
@@ -88,11 +83,13 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         set { _isSidebarOpen = value; OnPropertyChanged(); }
     }
 
-    private bool _isInspectorOpen;
     public bool IsInspectorOpen
     {
-        get => _isInspectorOpen;
-        set { _isInspectorOpen = value; OnPropertyChanged(); }
+        get => _inspector.IsOpen;
+        set
+        {
+            if (_inspector.SetOpen(value)) OnPropertyChanged();
+        }
     }
 
     private InspectorPlacement _inspectorPlacement = InspectorPlacement.Docked;
@@ -102,11 +99,19 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         set { _inspectorPlacement = value; OnPropertyChanged(); }
     }
 
-    private InspectorTab _activeInspectorTab = InspectorTab.Changes;
     public InspectorTab ActiveInspectorTab
     {
-        get => _activeInspectorTab;
-        set { _activeInspectorTab = value; OnPropertyChanged(); }
+        get => _inspector.ActiveTab;
+        set
+        {
+            if (_inspector.SetActiveTab(value)) OnPropertyChanged();
+        }
+    }
+
+    private void NotifyInspectorChange((bool OpenChanged, bool TabChanged) changed)
+    {
+        if (changed.TabChanged) OnPropertyChanged(nameof(ActiveInspectorTab));
+        if (changed.OpenChanged) OnPropertyChanged(nameof(IsInspectorOpen));
     }
 
     private bool _isTerminalOpen;
@@ -212,7 +217,11 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         SelectedSessionId = null;
         Sessions.Clear();
         Projects.Clear();
-        if (entry != CurrentServer) OpenTabs.Clear();
+        if (entry != CurrentServer)
+        {
+            OpenTabs.Clear();
+            NotifyInspectorChange(_inspector.Clear());
+        }
         CurrentServer = entry;
         LastErrorBanner = null;
     }
@@ -291,16 +300,8 @@ public sealed class WorkbenchState : INotifyPropertyChanged
         DetailRequested?.Invoke();
     }
 
-    public void ToggleInspector(InspectorTab? tab = null)
-    {
-        if (tab is not null && ActiveInspectorTab != tab.Value)
-        {
-            ActiveInspectorTab = tab.Value;
-            IsInspectorOpen = true;
-            return;
-        }
-        IsInspectorOpen = !IsInspectorOpen;
-    }
+    public void ToggleInspector(InspectorTab? tab = null) =>
+        NotifyInspectorChange(_inspector.Toggle(tab));
 
     public void ApplyHostEvent(string eventType, string payloadJson)
     {

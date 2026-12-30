@@ -4,6 +4,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Workbench
+
+- The side panel now keeps its open state, tabs, and active tab separately for each conversation on Web, Mac, and Windows instead of sharing them across conversations in the same project.
+
 ### Fixes
 
 - Agent call rows keep the called Agent’s identity instead of repeated spinners. Open a call directly from its row, expand the full request or reply separately, and read concise progress instead of raw commands.

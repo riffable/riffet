@@ -374,7 +374,6 @@ final class Workbench {
         sidebar.workbench = self
         terminalDock.workbench = self
         callSplit.configure(baseURL: baseURL)
-        panels.onDrop = { [weak self] key in self?.terminalDock.forget(projectId: key) }
         subscriptions.observe(self.listStore.listPresentation) { [weak self] presentation in
             guard let self else { return }
             if presentation !== self.listPresentation { self.listPresentation = presentation }
@@ -793,13 +792,13 @@ final class Workbench {
         visitProject(session.projectId)
         if redirect(session.id) { return }
         navigationIntent += 1
-        if selected?.projectId != session.projectId || showingHome {
+        if selected?.id != session.id || showingHome {
             exitInspectorMaximized()
         }
-        if selected?.id != session.id {
+        let sessionChanged = selected?.id != session.id
+        if sessionChanged {
             if showsTerminalPage { showsTerminalPage = false }
             terminalDock.hide()
-            terminalDock.dropAgentTabs(keeping: session.terminalId)
         }
         store.select(session: session)
         // Leave Home only after the destination is mirrored: `select` has already written the
@@ -811,6 +810,9 @@ final class Workbench {
         if page != nil { page = nil }
         if attemptGroupSelection != nil { attemptGroupSelection = nil }
         if showingHome { showingHome = false }
+        if sessionChanged {
+            terminalDock.dropAgentTabs(keeping: session.terminalId)
+        }
         if role == .main {
             AppStateDefaults.set(session.id, forKey: lastSessionKey)
             rememberMemberSession(session)

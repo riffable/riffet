@@ -59,7 +59,7 @@ import { useSessionViews, setViewVisible } from './session/viewPrefs';
 import { useSidebarViews } from './panels/useSidebarViews';
 import { loadingPanel, PanelHost } from './WorkbenchPanels';
 import type { PanelChrome } from './panels/PanelChrome';
-import { panelScopeKey } from './panels/panelTabs';
+import { panelContextKey, panelScopeKey } from './panels/panelTabs';
 import { PanelPlacementContext, usePanelPlacement } from './panels/usePanelPlacement';
 import { PageScaffold } from './PageScaffold';
 import { PluginView } from '@/plugins/PluginView';
@@ -412,9 +412,8 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
   useLayoutEffect(() => {
     ui.setPerSessionViews(perSessionPanelViews);
   }, [perSessionPanelViews, ui]);
-  // The panel follows the project/member scope for project tabs (changes, files, shells) and the
-  // active conversation for `per-session` views (browser, phone screen); swapped before paint so
-  // switching between a member and a regular conversation in the same directory never leaks panel state.
+  // The side panel is isolated per conversation (and per project/member home page when no session
+  // is active); swapped before paint so switching conversations never flashes another session's panel.
   useLayoutEffect(() => {
     ui.switchPanelContext(panelScope, selectedSessionId);
   }, [panelScope, selectedSessionId, ui]);
@@ -1461,7 +1460,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
       <SplitDirectionContext.Provider value={useWorkspaceCanvas ? splitDirection : undefined}>
         <PanelHost
           project={project}
-          panelKey={panelScope}
+          panelKey={panelContextKey(panelScope, selectedSessionId)}
           sessionId={session?.id}
           desktop={desktop}
           placement={panelPlacement}

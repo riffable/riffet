@@ -15,21 +15,39 @@ struct PreviewTarget: Equatable {
 extension Workbench {
     // MARK: Side panel
 
-    /// The panel scope key: regular projects use `projectId`; team members (even when bound to a code
-    /// directory) get `member:<memberId>:<projectId>` so member panel state never leaks into regular sessions.
-    func inspectorKey(for session: Session) -> String {
-        if let memberId = session.agentMemberId ?? member(of: session)?.id ?? project(session.projectId)?.agentMemberId {
-            return "member:\(memberId):\(session.projectId)"
-        }
-        return session.projectId
-    }
+    /// Panel state key: every conversation has its own isolated panel state (`session:<sessionId>`).
+    func inspectorKey(for session: Session) -> String { InspectorPanels.sessionKey(session.id) }
 
     var inspectorKey: String {
         if !showingHome, let selected { return inspectorKey(for: selected) }
-        return currentProjectId ?? "home"
+        return InspectorPanels.homeKey(projectId: currentProjectId, memberId: currentProjectId.flatMap { project($0)?.agentMemberId })
     }
 
     var currentInspectorSessionId: String? { !showingHome ? selected?.id : nil }
+
+    /// Every stored panel key belonging to [projectId] (its conversations plus any project/member home key),
+    /// paired with that conversation's own agent terminal ID so refreshing shells never drops another session's agent terminal.
+    func inspectorKeys(forProject projectId: String) -> [(key: String, agentTerminalId: String?)] {
+        var result: [(key: String, agentTerminalId: String?)] = []
+        var seen: Set<String> = []
+        for session in list.sessions where session.projectId == projectId {
+            let key = inspectorKey(for: session)
+            if panels.states[key] != nil, seen.insert(key).inserted {
+                result.append((key, session.terminalId))
+            }
+        }
+        let homeKey = InspectorPanels.homeKey(projectId: projectId)
+        if panels.states[homeKey] != nil, seen.insert(homeKey).inserted {
+            result.append((homeKey, nil))
+        }
+        let memberSuffix = ":\(projectId)"
+        for key in panels.states.keys where key.hasPrefix("home:member:") && key.hasSuffix(memberSuffix) {
+            if seen.insert(key).inserted {
+                result.append((key, nil))
+            }
+        }
+        return result
+    }
 
     func isPerSessionInspectorTab(_ tab: InspectorTab) -> Bool {
         inspectorViews.first { $0.tab == tab }?.isPerSession == true
@@ -39,8 +57,8 @@ extension Workbench {
         panels.prunePerSessionTabs(Set(inspectorViews.filter(\.isPerSession).map(\.tab)))
     }
 
-    /// The panel's combined state for the current project/member scope and active conversation.
-    var inspector: InspectorPanelState { panels.mergedState(key: inspectorKey, sessionId: currentInspectorSessionId) }
+    /// The panel's state for the active conversation (or home scope when no conversation is open).
+    var inspector: InspectorPanelState { panels.state(inspectorKey) }
 
     func inspectorState(of key: String) -> InspectorPanelState { panels.state(key) }
 
@@ -57,11 +75,11 @@ extension Workbench {
     func setInspectorOpen(_ open: Bool) {
         guard !inspectorUnavailable else { return }
         if open { page = nil }
-        panels.setOpen(open, key: inspectorKey, sessionId: currentInspectorSessionId)
+        panels.setOpen(open, key: inspectorKey)
     }
 
     func selectInspectorTab(_ tab: InspectorTab) {
-        panels.selectTab(tab, key: inspectorKey, sessionId: currentInspectorSessionId, perSession: isPerSessionInspectorTab(tab))
+        panels.selectTab(tab, key: inspectorKey, perSession: isPerSessionInspectorTab(tab), hasSession: currentInspectorSessionId != nil)
     }
 
     /// The panel button is lit while the panel shows what it stands for (a view or the new-tab page).
@@ -126,8 +144,7 @@ extension Workbench {
         let serial = pendingPanelSerial
         if panel == InspectorTab.changes.id || panel == InspectorTab.files.id {
             pendingPanel = nil
-            let targetKey = list.sessions.first { $0.id == sessionId }.map(inspectorKey(for:)) ?? inspectorKey
-            panels.openTab(InspectorTab(rawValue: panel), key: targetKey, sessionId: sessionId, perSession: false)
+            panels.openTab(InspectorTab(rawValue: panel), key: InspectorPanels.sessionKey(sessionId), perSession: false, hasSession: true)
             return
         }
         pendingPanel = (sessionId, panel)
@@ -160,17 +177,17 @@ extension Workbench {
     func showInspector(_ tab: InspectorTab) {
         guard !inspectorUnavailable else { return }
         page = nil
-        panels.openTab(tab, key: inspectorKey, sessionId: currentInspectorSessionId, perSession: isPerSessionInspectorTab(tab))
+        panels.openTab(tab, key: inspectorKey, perSession: isPerSessionInspectorTab(tab), hasSession: currentInspectorSessionId != nil)
     }
 
     /// Opens a tab of the panel, such as a shell's.
     func openInspectorTab(_ tab: InspectorTab) { showInspector(tab) }
 
-    /// Closes [tab] of the panel of [projectId] (the scope on screen when nil). Its neighbour shows;
+    /// Closes [tab] of the panel of [projectId] (the key on screen when nil). Its neighbour shows;
     /// closing the last one closes the panel, which opens on the new-tab page next time.
     /// [shown] is the tabs on screen: a view that is not offered now keeps its place without showing.
     func closeInspectorTab(_ tab: InspectorTab, projectId: String? = nil, among shown: [InspectorTab]? = nil) {
-        panels.closeTab(tab, key: projectId ?? inspectorKey, sessionId: currentInspectorSessionId, among: shown, isPerSession: isPerSessionInspectorTab)
+        panels.closeTab(tab, key: projectId ?? inspectorKey, among: shown)
     }
 
     /// Takes away tabs that cannot stay (a shell that ended on its own, another conversation's terminal).
@@ -224,14 +241,14 @@ extension Workbench {
             exitInspectorMaximized()
         } else {
             showsTerminalPage = false
-            panels.setMaximized(true, key: inspectorKey, sessionId: currentInspectorSessionId)
+            panels.setMaximized(true, key: inspectorKey)
             // The conversation stays laid out under the panel; its composer must not keep the keys.
             if let window = NSApp.keyWindow, window.firstResponder is NSTextView { window.makeFirstResponder(nil) }
         }
     }
 
     func exitInspectorMaximized(_ key: String? = nil) {
-        panels.setMaximized(false, key: key ?? inspectorKey, sessionId: key == nil ? currentInspectorSessionId : nil)
+        panels.setMaximized(false, key: key ?? inspectorKey)
     }
 
     func noteProjectTypes(_ projectId: String) {

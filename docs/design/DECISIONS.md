@@ -2451,6 +2451,13 @@ Mac 保留窗口按钮的位置，右侧依次放服务器范围、全局搜索�
 - **否决**：在 `shadow-pop` / `shadow-peek` / `shadow-composer` 上再叠加 `border` 或 `ring`；在浮层上使用 1px 双物理像素粗框；在已有原生高光边或 DWM 窗框的表面再画内框。
 - **规则**：`docs/design/system/foundations.md` §6、`docs/design/riffet-style.md` §3 / §6、`docs/design/system/components/overlays.md`、`docs/design/system/android.md`、`docs/design/system/windows.md`、`scripts/check-design-rules.mjs`。
 
+## 2026-12-30 · 侧边面板完全按会话隔离
+
+- **决定**：右侧边面板的开合状态、打开的页签列表、当前页签与全屏/最大化状态全部按会话（`session:<sessionId>`）独立管理；无活动会话的新建/项目首页使用独立的 `home:<scope>` 桶。同一项目下会话 A 打开的面板与页签（含文件、变更、Shell、浏览器与插件视图）不再跟随到会话 B，切到未打开过面板的会话一律保持收起，切回原会话时恢复。Web 升级存储键为 `riffet.panelTabs.v2`、Mac 升级为 `riffet.inspector-sessions`（并清理旧的项目级键），`instances: 'per-session'` 瞬态视图仍只留内存不持久化；Windows 的 `WorkbenchState` 同步按会话隔离 `IsInspectorOpen` / `ActiveInspectorTab`。替代 2026-12-12 决定中「面板的开合与页签按项目记住」以及后续 `per-session` 双桶合并规则。
+- **原因**：右侧栏承载的是当前会话正在阅读和操作的上下文；按项目共享开合与页签会导致在会话 A 打开右侧栏后切到同项目会话 B 依然强行展开、挤占会话 B 的阅读空间，双桶合并（`projectOpen || sessionOpen`）也使行为难以预期。
+- **否决**：保留项目级桶与 `per-session` 桶并存的合并规则。
+- **规则**：[界面](system/surfaces.md) §3；`apps/web/src/app/state/uiStore.ts`、`apps/web/src/app/panels/panelTabs.ts`、`apps/macos/Riffet/App/InspectorPanels.swift`、`apps/macos/Riffet/App/WorkbenchInspector.swift`、`apps/windows/Riffet/App/WorkbenchState.cs`。
+
 ## 2026-12-31 · Agent 调用是通往另一个会话的入口
 
 - **决定**：Web 调用行保留被调用方的标志或头像，运行中不用 Spinner 替换身份。默认展示本次请求的首行和一行可读进展；「等你确认」「已回复」等只在相应状态出现。点击行直接进入被调用会话，独立的展开箭头查看完整请求或回复，停止操作留在展开内。

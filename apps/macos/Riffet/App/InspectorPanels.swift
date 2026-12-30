@@ -16,9 +16,8 @@ extension InspectorTab {
     }
 }
 
-/// The side panel's state for one project (or `home` when there is none): whether it is open, and the
-/// tabs the reader opened in it. A tab is what is open there: a view, a shell of the project, or the
-/// new-tab page.
+/// The side panel's state for one conversation (`session:<id>`) or home scope (`home:...`): whether
+/// it is open, and the tabs the reader opened in it. A tab is a view, a shell, or the new-tab page.
 struct InspectorPanelState: Codable, Equatable {
     var open = false
     /// The tab shown; one of `tabs` while the panel is open.
@@ -66,78 +65,43 @@ struct InspectorPanelState: Codable, Equatable {
         let limit = Int(BudgetsKt.PANEL_TABS_BUDGET_TABS_PER_PROJECT)
         while tabs.count > limit, let index = tabs.firstIndex(where: { $0 != tab }) { tabs.remove(at: index) }
     }
-    /// Settles a per-session bucket: holds only per-session view tabs (never `.start`), closes when empty.
-    mutating func settleSession() {
-        tabs.removeAll(where: \.isStart)
-        if !open { maximized = false }
-        if open && !tab.isStart && !tabs.contains(tab) {
-            tabs.append(tab)
-        }
-        if tabs.isEmpty {
-            open = false
-            maximized = false
-            tab = .start
-        } else if !tab.isStart && !tabs.contains(tab) {
-            tab = tabs[0]
-        }
-    }
 }
 
-/// The side panel's state per project/member scope (and `home`), remembered across launches, plus
-/// in-memory per-session state for `instances: "per-session"` views (browser, phone screen).
+/// The side panel's state isolated per conversation (`session:<id>`) and home scope (`home:...`),
+/// remembered across launches. Views declared `instances: "per-session"` (browser, phone screen)
+/// live in the conversation's in-memory state and are omitted when persisting to UserDefaults.
 /// Written only by the reader's own actions; the most recently used `PANEL_TABS_BUDGET.rememberedProjects` are kept.
 /// Windows share one stored map.
 @MainActor
 @Observable
 final class InspectorPanels {
-    private(set) var states: [String: InspectorPanelState] = InspectorPanels.load()
-    private(set) var sessionStates: [String: InspectorPanelState] = [:]
-    private static let storageKey = "riffet.inspector-projects"
-    /// The per-conversation map this replaced.
-    private static let retiredKey = "riffet.inspector-states"
+    private(set) var states: [String: InspectorPanelState]
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var perSessionTabs: Set<InspectorTab> = []
+    static let storageKey = "riffet.inspector-sessions"
+    /// Retired project-scoped and legacy maps replaced by session-isolated storage.
+    static let retiredKeys = ["riffet.inspector-projects", "riffet.inspector-states"]
     private static var limit: Int { Int(BudgetsKt.PANEL_TABS_BUDGET_REMEMBERED_PROJECTS) }
 
-    /// Told when a project's state is dropped (nothing left in it, or past the limit), so what is kept
-    /// beside it can go too.
+    /// Panel key for a conversation (`session:<sessionId>`).
+    static func sessionKey(_ sessionId: String) -> String { "session:\(sessionId)" }
+
+    /// Panel key for a new-session / project / member home page (no active conversation).
+    static func homeKey(projectId: String?, memberId: String? = nil) -> String {
+        guard let projectId, !projectId.isEmpty else { return "home" }
+        if let memberId, !memberId.isEmpty { return "home:member:\(memberId):\(projectId)" }
+        return "home:\(projectId)"
+    }
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.states = Self.load(from: defaults)
+    }
+
+    /// Told when a panel state is dropped (nothing left in it, or past the limit).
     @ObservationIgnored var onDrop: ((String) -> Void)?
 
     func state(_ key: String) -> InspectorPanelState { states[key] ?? InspectorPanelState() }
-
-    func sessionState(_ sessionId: String) -> InspectorPanelState { sessionStates[sessionId] ?? InspectorPanelState() }
-
-    /// All panel keys bound to [projectId]: the regular project key plus any `member:<memberId>:<projectId>` scopes.
-    func keys(forProject projectId: String) -> [String] {
-        var result = [projectId]
-        let suffix = ":\(projectId)"
-        for key in states.keys where key.hasPrefix("member:") && key.hasSuffix(suffix) {
-            result.append(key)
-        }
-        return result
-    }
-
-    /// Combines the scope's project tabs with the active conversation's `per-session` tabs.
-    func mergedState(key: String, sessionId: String?) -> InspectorPanelState {
-        let project = state(key)
-        let session = sessionId.map { sessionState($0) }
-        let projectTabs = project.tabs
-        let sessionTabs = session?.tabs ?? []
-        let tabs = projectTabs + sessionTabs
-        let projectOpen = project.open && !projectTabs.isEmpty
-        let sessionOpen = session?.open == true && !sessionTabs.isEmpty
-        let open = projectOpen || sessionOpen
-        var merged = InspectorPanelState()
-        merged.open = open
-        merged.tabs = tabs
-        if let session, !session.tab.isStart, sessionTabs.contains(session.tab) {
-            merged.tab = session.tab
-        } else if projectTabs.contains(project.tab) {
-            merged.tab = project.tab
-        } else {
-            merged.tab = tabs.first ?? .start
-        }
-        merged.maximized = open && (project.maximized || session?.maximized == true)
-        return merged
-    }
 
     func update(_ key: String, _ change: (inout InspectorPanelState) -> Void) {
         var state = states[key] ?? InspectorPanelState()
@@ -159,25 +123,12 @@ final class InspectorPanels {
         persistKey(key)
     }
 
-    func updateSession(_ sessionId: String, _ change: (inout InspectorPanelState) -> Void) {
-        var state = sessionStates[sessionId] ?? InspectorPanelState()
-        let before = state
-        change(&state)
-        state.settleSession()
-        guard state != before else { return }
-        if state.isDefault {
-            sessionStates[sessionId] = nil
-        } else {
-            state.touched = Date().timeIntervalSince1970
-            sessionStates[sessionId] = state
-        }
-    }
-
-    /// Removes legacy persisted `per-session` tabs from project/member buckets so browser/phone-screen
-    /// tabs never bleed across conversations after upgrading.
+    /// Registers `instances: "per-session"` tabs so they never persist across launches and are pruned from home buckets.
     func prunePerSessionTabs(_ perSession: Set<InspectorTab>) {
+        guard perSession != perSessionTabs else { return }
+        perSessionTabs = perSession
         guard !perSession.isEmpty else { return }
-        for key in Array(states.keys) {
+        for key in Array(states.keys) where !key.hasPrefix("session:") {
             guard let existing = states[key], existing.tabs.contains(where: { perSession.contains($0) }) else { continue }
             update(key) { state in
                 state.tabs.removeAll { perSession.contains($0) }
@@ -185,139 +136,100 @@ final class InspectorPanels {
                 if state.tabs.isEmpty { state.open = false; state.maximized = false }
             }
         }
-    }
-
-    func setOpen(_ open: Bool, key: String, sessionId: String?) {
-        if !open {
-            update(key) { $0.open = false; $0.maximized = false }
-            if let sessionId { updateSession(sessionId) { $0.open = false; $0.maximized = false } }
-            return
+        var stored = Self.load(from: defaults)
+        var storedChanged = false
+        for (key, existing) in stored where existing.tabs.contains(where: { perSession.contains($0) }) {
+            stored[key] = persistable(existing)
+            storedChanged = true
         }
-        let hasProjectTabs = !state(key).tabs.isEmpty
-        let session = sessionId.map { sessionState($0) }
-        let hasSessionTabs = session.map { !$0.tabs.isEmpty } ?? false
-        let activeIsSession = hasSessionTabs && session.map { !$0.tab.isStart && $0.tabs.contains($0.tab) } == true
-        if !hasProjectTabs && !hasSessionTabs {
-            update(key) { $0.open = true; $0.tab = .start }
-        } else if activeIsSession, let sessionId {
-            updateSession(sessionId) { $0.open = true }
-        } else if hasProjectTabs {
-            update(key) { $0.open = true }
-        } else if let sessionId {
-            updateSession(sessionId) { state in
-                state.open = true
-                if state.tab.isStart, let first = state.tabs.first { state.tab = first }
-            }
+        if storedChanged, let data = try? JSONEncoder().encode(stored) {
+            defaults.set(data, forKey: Self.storageKey)
         }
     }
 
-    func selectTab(_ tab: InspectorTab, key: String, sessionId: String?, perSession: Bool) {
-        if perSession {
-            guard let sessionId else { return }
-            updateSession(sessionId) { state in
-                if !tab.isStart && !state.tabs.contains(tab) { state.tabs.append(tab) }
-                state.tab = tab
-            }
-            return
-        }
-        update(key) { $0.tab = tab }
-        if let sessionId, sessionStates[sessionId] != nil {
-            updateSession(sessionId) { $0.tab = .start }
+    func setOpen(_ open: Bool, key: String) {
+        update(key) { state in
+            state.open = open
+            if !open { state.maximized = false }
+            else if state.tabs.isEmpty { state.tab = .start }
+            else if !state.tabs.contains(state.tab) { state.tab = state.tabs[0] }
         }
     }
 
-    func openTab(_ tab: InspectorTab, key: String, sessionId: String?, perSession: Bool) {
-        let merged = mergedState(key: key, sessionId: sessionId)
-        if perSession {
-            guard let sessionId else { return }
-            let already = sessionState(sessionId).tabs.contains(tab)
-            if !already && merged.open && merged.tab.isStart {
-                update(key) { state in
-                    state.tabs.removeAll(where: \.isStart)
-                    if state.tabs.isEmpty { state.open = false; state.tab = .start }
-                    else if state.tab.isStart { state.tab = state.tabs[0] }
-                }
-            }
-            updateSession(sessionId) { $0.open = true; $0.tab = tab }
-            return
-        }
-        update(key) { $0.open = true; $0.tab = tab }
-        if let sessionId, sessionStates[sessionId] != nil {
-            updateSession(sessionId) { $0.tab = .start }
+    func selectTab(_ tab: InspectorTab, key: String, perSession: Bool, hasSession: Bool) {
+        if perSession && !hasSession { return }
+        update(key) { state in
+            if !tab.isStart && !state.tabs.contains(tab) { state.tabs.append(tab) }
+            state.tab = tab
         }
     }
 
-    func closeTab(_ tab: InspectorTab, key: String, sessionId: String?, among shown: [InspectorTab]?, isPerSession: (InspectorTab) -> Bool) {
-        let merged = mergedState(key: key, sessionId: sessionId)
-        let visible = shown ?? merged.tabs
-        let remaining = visible.filter { $0 != tab }
-        if isPerSession(tab), let sessionId {
-            updateSession(sessionId) { state in
-                state.tabs.removeAll { $0 == tab }
-                if state.tab == tab { state.tab = .start }
-                if state.tabs.isEmpty { state.open = false }
-            }
-        } else {
-            update(key) { state in
-                state.tabs.removeAll { $0 == tab }
-                if state.tab == tab { state.tab = state.tabs.first ?? .start }
-                if state.tabs.isEmpty { state.open = false }
-            }
+    func openTab(_ tab: InspectorTab, key: String, perSession: Bool, hasSession: Bool) {
+        if perSession && !hasSession { return }
+        update(key) { state in
+            state.open = true
+            state.tab = tab
         }
-        if remaining.isEmpty {
-            update(key) { state in
+    }
+
+    func closeTab(_ tab: InspectorTab, key: String, among shown: [InspectorTab]?) {
+        update(key) { state in
+            let visible = shown ?? state.tabs
+            let remaining = visible.filter { $0 != tab }
+            state.tabs.removeAll { $0 == tab }
+            if remaining.isEmpty {
                 state.tabs.removeAll(where: \.isStart)
                 state.open = false
                 state.maximized = false
                 state.tab = state.tabs.first ?? .start
+                return
             }
-            if let sessionId, sessionStates[sessionId] != nil {
-                updateSession(sessionId) { $0.open = false; $0.maximized = false; $0.tab = .start }
-            }
-            return
-        }
-        if merged.tab == tab {
-            let nextTab = remaining[min(visible.firstIndex(of: tab) ?? 0, remaining.count - 1)]
-            if isPerSession(nextTab), let sessionId {
-                updateSession(sessionId) { $0.open = true; $0.tab = nextTab }
-            } else {
-                update(key) { $0.open = true; $0.tab = nextTab }
-                if let sessionId, sessionStates[sessionId] != nil {
-                    updateSession(sessionId) { $0.tab = .start }
-                }
+            if state.tab == tab {
+                state.tab = remaining[min(visible.firstIndex(of: tab) ?? 0, remaining.count - 1)]
+            } else if !state.tabs.contains(state.tab) {
+                state.tab = state.tabs.first ?? .start
             }
         }
     }
 
-    func setMaximized(_ maximized: Bool, key: String, sessionId: String?) {
-        if !maximized {
-            update(key) { $0.maximized = false }
-            if let sessionId, sessionStates[sessionId] != nil {
-                updateSession(sessionId) { $0.maximized = false }
+    func setMaximized(_ maximized: Bool, key: String) {
+        update(key) { state in
+            if maximized {
+                state.open = true
+                state.maximized = true
+            } else {
+                state.maximized = false
             }
-            return
         }
-        let merged = mergedState(key: key, sessionId: sessionId)
-        if let sessionId, !merged.tab.isStart, sessionState(sessionId).tabs.contains(merged.tab) {
-            updateSession(sessionId) { $0.open = true; $0.maximized = true }
-        } else {
-            update(key) { $0.open = true; $0.maximized = true }
+    }
+
+    private func persistable(_ state: InspectorPanelState?) -> InspectorPanelState? {
+        guard var copy = state else { return nil }
+        if !perSessionTabs.isEmpty {
+            copy.tabs.removeAll { perSessionTabs.contains($0) }
+            if perSessionTabs.contains(copy.tab) { copy.tab = copy.tabs.first ?? .start }
+            if copy.tabs.isEmpty {
+                copy.open = false
+                copy.maximized = false
+                copy.tab = .start
+            }
         }
+        return copy.isDefault ? nil : copy
     }
 
     private func persistKey(_ key: String) {
         // Windows share one stored map; each writes only its own key into what is stored now.
-        var stored = Self.load()
-        stored[key] = states[key]
+        var stored = Self.load(from: defaults)
+        stored[key] = persistable(states[key])
         if stored.count > Self.limit {
             for (key, _) in stored.sorted(by: { $0.value.touched < $1.value.touched }).prefix(stored.count - Self.limit) { stored[key] = nil }
         }
-        if let data = try? JSONEncoder().encode(stored) { UserDefaults.standard.set(data, forKey: Self.storageKey) }
+        if let data = try? JSONEncoder().encode(stored) { defaults.set(data, forKey: Self.storageKey) }
     }
 
-    private static func load() -> [String: InspectorPanelState] {
-        UserDefaults.standard.removeObject(forKey: retiredKey)
-        guard let data = UserDefaults.standard.data(forKey: storageKey) else { return [:] }
+    private static func load(from defaults: UserDefaults) -> [String: InspectorPanelState] {
+        for key in retiredKeys { defaults.removeObject(forKey: key) }
+        guard let data = defaults.data(forKey: storageKey) else { return [:] }
         return (try? JSONDecoder().decode([String: InspectorPanelState].self, from: data)) ?? [:]
     }
 }
