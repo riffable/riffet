@@ -28,6 +28,7 @@ co-change:
 ## 不变量
 
 - `NativeSession.tsx` 中 `TranscriptView`、`Composer`、抽屉与侧边栏保持稳定树位置与 key，不因配置切换或重渲染重建挂载。
+- 控制面瞬态状态（`switchingModel`、`switchingConfig`、`reconfigure` 阻塞、CLI 重启静默期）与转录行结构资格分层（`nativeSessionState.ts#findRetryableFailedRunId`、`nativeSessionState.ts#resolveTranscriptTerminalAccess`），不得在切换模型/配置期间卸载失败行内按钮或抖动 `rowContext`。
 - `TerminalView.tsx` 的 binary 协议探测、心跳与 lease epoch 校验必须保持协议一致；shell 终端是侧边面板的页签（`TerminalPane.tsx`），随面板在收起动画结束后卸载，避免空跑 WebSocket。
 - 涉及 `NativeSession` 文案的拆分文件留在 `apps/web/src/app/terminal/` 内以保持 Lingui `terminal` 区域归属。
 

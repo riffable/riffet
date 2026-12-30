@@ -75,7 +75,7 @@ import { useNativeSessionHeader, type NativeSessionDialog } from './nativeSessio
 import { useSessionLineage } from './nativeSessionLineage';
 import { useNativeSessionNotices } from './nativeSessionNotices';
 import { useNativeLiveOutputs } from './nativeSessionOutputs';
-import { turnActiveBeforeStatus } from './nativeSessionState';
+import { resolveTranscriptTerminalAccess, turnActiveBeforeStatus } from './nativeSessionState';
 import { ComposerSlotContext, SessionComposerSlot, useViewDotsShift } from './nativeSessionViews';
 import { ConversationQueryCard, type QueryName } from './ConversationQueries';
 import { useConversationCommands } from './useConversationCommands';
@@ -593,7 +593,8 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const switchView = useCallback(() => latest.current.switchNativeView(), []);
   const { provider, stop, respondInteraction, submit, retryableFailedRunId, retryFailedTurn, compactContext } = useNativeSendCommands({
     session, sessionId: session.id, native, submitIntent, slashCatalog: slash.catalog, capabilities: backendCapabilities, assistantMain, supportsNewTopic, transcriptScrollRef, showOnDelivery, recipientAlive,
-    retryBlocked: archived || held || working || starting || Boolean(sendingInitial) || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
+    retryEligible: !archived && !held && !working && !sendingInitial,
+    retryGuarded: starting || switchingConfig || switchingModel || native.sending || native.interrupting || native.hasUnknownSubmission,
     serverOffline, sendDisabledReason: serverAvailability.sendDisabledReason, onError,
     roomSend: roomEnabled && !archived && !held ? room.send : undefined,
   });
@@ -634,11 +635,13 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   });
   const settingsLinks = useMemo(() => remoteSession ? undefined : failureSettings(stores, backendId, session.backendProfileId),
     [remoteSession, stores, backendId, session.backendProfileId]);
-  const inspectTerminal = !blockage && supportsTerminal && terminalLive && !drawer && !archived ? openTerminal : undefined;
+  const terminalAccess = resolveTranscriptTerminalAccess({ supportsTerminal, terminalLive, drawer, archived, blockageOwnsTerminal });
+  const inspectTerminal = terminalAccess.userRunTerminal ? openTerminal : undefined;
+  const failureTerminal = terminalAccess.failureTerminal ? openTerminal : undefined;
   const failureNavigation = useMemo(() => ({
-    terminal: inspectTerminal,
+    terminal: failureTerminal,
     ...settingsLinks, remote: remoteSession,
-  }), [inspectTerminal, settingsLinks, remoteSession]);
+  }), [failureTerminal, settingsLinks, remoteSession]);
   const openRequiredAction = knownRequiredAction?.target === 'terminal' && supportsTerminal && terminalLive && !drawer
     ? { label: t`打开终端`, run: openTerminal }
     : requiredSettings && settingsLinks

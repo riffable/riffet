@@ -407,11 +407,153 @@ async function checkDesignAxeA11y(browser: Browser, baseUrl: string): Promise<vo
   }
 }
 
+async function checkModelSwitchHeightStability(
+  browser: Browser,
+  baseUrl: string,
+  failedSessionId: string,
+): Promise<void> {
+  const label = 'session:model-switch-stability';
+  const { context, page, errors } = await openFreshPage(browser, baseUrl, DESKTOP, 'light');
+  let releaseModelResponse: (() => void) | undefined;
+  try {
+    // Switching models on a failed-turn session must cause 0px shift while switchingModel is in flight and after settle,
+    // and the single-line FailureNotice primitive itself must keep identical height with vs without its size="xs" action.
+    let resolveInFlight!: () => void;
+    const requestInFlight = new Promise<void>((resolve) => { resolveInFlight = resolve; });
+    const modelResponseGate = new Promise<void>((resolve) => { releaseModelResponse = resolve; });
+
+    await page.route(`**/api/sessions/${encodeURIComponent(failedSessionId)}/native/model`, async (route) => {
+      const payload = route.request().postDataJSON() as { model?: string } | null;
+      const sessionRes = await context.request.get(`${baseUrl}/api/sessions/${encodeURIComponent(failedSessionId)}`);
+      const currentSession = await sessionRes.json() as Record<string, unknown>;
+      resolveInFlight();
+      await modelResponseGate;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ...currentSession,
+          model: payload?.model ?? 'opus',
+          configPending: true,
+          configRevision: Number(currentSession.configRevision ?? 0) + 1,
+        }),
+      });
+    });
+
+    await page.goto(`${baseUrl}/c/${encodeURIComponent(failedSessionId)}`, { waitUntil: 'domcontentloaded' });
+    await waitForAppSettled(page);
+
+    const alert = page.locator('[data-transcript-rows] [role="alert"]').last();
+    await alert.waitFor({ state: 'visible', timeout: 10_000 });
+    await alert.locator('button').first().waitFor({ state: 'visible', timeout: 10_000 });
+    const modelTrigger = page.locator('button:visible').filter({ hasText: /Sonnet/i }).last();
+    await modelTrigger.waitFor({ state: 'visible', timeout: 10_000 });
+
+    // Layer 1 check: single-line Notice/FailureNotice height must not change when its xs action slot mounts/unmounts.
+    const noticeParity = await page.evaluate(() => {
+      const rowsRoot = document.querySelector<HTMLElement>('[data-transcript-rows]');
+      const lastAlert = rowsRoot ? Array.from(rowsRoot.querySelectorAll<HTMLElement>('[role="alert"]')).at(-1) : undefined;
+      const actionSlot = lastAlert?.querySelector('button')?.parentElement;
+      if (!lastAlert || !actionSlot) return { error: 'missing failure alert or action slot' };
+      const withActionHeight = lastAlert.getBoundingClientRect().height;
+      const previousDisplay = actionSlot.style.display;
+      actionSlot.style.display = 'none';
+      const withoutActionHeight = lastAlert.getBoundingClientRect().height;
+      actionSlot.style.display = previousDisplay;
+      return { withActionHeight, withoutActionHeight };
+    });
+    if ('error' in noticeParity) throw new Error(`[${label}] ${noticeParity.error}`);
+    if (Math.abs(noticeParity.withActionHeight - noticeParity.withoutActionHeight) > 0.5) {
+      throw new Error(`[${label}] FailureNotice height changed without action slot: with=${noticeParity.withActionHeight}px without=${noticeParity.withoutActionHeight}px`);
+    }
+
+    const sampleGeometry = () => page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-transcript-scroll]');
+      const rowsRoot = document.querySelector<HTMLElement>('[data-transcript-rows]');
+      const alerts = rowsRoot ? Array.from(rowsRoot.querySelectorAll<HTMLElement>('[role="alert"]')) : [];
+      const lastAlert = alerts.at(-1);
+      if (!scroller || !rowsRoot || !lastAlert) return { error: 'missing transcript or failure alert' };
+      const alertRect = lastAlert.getBoundingClientRect();
+      const rows = Array.from(rowsRoot.querySelectorAll<HTMLElement>('[data-row-key]')).map((el) => {
+        const rect = el.getBoundingClientRect();
+        return { key: el.dataset.rowKey ?? '', top: rect.top, height: rect.height };
+      });
+      return {
+        scrollHeight: scroller.scrollHeight,
+        scrollTop: scroller.scrollTop,
+        alertTop: alertRect.top,
+        alertHeight: alertRect.height,
+        retryMounted: Boolean(lastAlert.querySelector('button')),
+        rows,
+      };
+    });
+
+    await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-transcript-scroll]');
+      if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    });
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    await modelTrigger.click();
+    const nextOption = page.locator('[role="listbox"] [role="option"], [role="listbox"] button').filter({ hasText: /Opus/i }).first();
+    await nextOption.waitFor({ state: 'visible', timeout: 5_000 });
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    const before = await sampleGeometry();
+    if ('error' in before) throw new Error(`[${label}] before: ${before.error}`);
+    if (!before.retryMounted) throw new Error(`[${label}] expected Retry button inside failure alert before model switch`);
+    if (before.alertHeight > 44) throw new Error(`[${label}] expected single-line failure alert (<=44px), got ${before.alertHeight}px`);
+
+    await nextOption.click();
+    await requestInFlight;
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    const during = await sampleGeometry();
+    releaseModelResponse?.();
+    if ('error' in during) throw new Error(`[${label}] during: ${during.error}`);
+
+    await page.locator('button:visible').filter({ hasText: /Opus/i }).last().waitFor({ state: 'visible', timeout: 5_000 });
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    const after = await sampleGeometry();
+    if ('error' in after) throw new Error(`[${label}] after: ${after.error}`);
+
+    const assertZeroShift = (phase: 'during' | 'after', snap: typeof before) => {
+      if (!snap.retryMounted) throw new Error(`[${label}] (${phase}) Retry button unmounted during model switch`);
+      if (Math.abs(snap.scrollHeight - before.scrollHeight) > 0.5) {
+        throw new Error(`[${label}] (${phase}) scrollHeight shifted: ${before.scrollHeight} -> ${snap.scrollHeight}`);
+      }
+      if (Math.abs(snap.alertHeight - before.alertHeight) > 0.5) {
+        throw new Error(`[${label}] (${phase}) failure alert height shifted: ${before.alertHeight} -> ${snap.alertHeight}`);
+      }
+      if (Math.abs(snap.alertTop - before.alertTop) > 0.5) {
+        throw new Error(`[${label}] (${phase}) failure alert top shifted: ${before.alertTop} -> ${snap.alertTop}`);
+      }
+      const beforeRows = new Map(before.rows.map((row) => [row.key, row]));
+      for (const row of snap.rows) {
+        const prev = beforeRows.get(row.key);
+        if (!prev) continue;
+        if (Math.abs(row.top - prev.top) > 0.5 || Math.abs(row.height - prev.height) > 0.5) {
+          throw new Error(`[${label}] (${phase}) row ${row.key} shifted: top ${prev.top}->${row.top}, height ${prev.height}->${row.height}`);
+        }
+      }
+    };
+
+    assertZeroShift('during', during);
+    assertZeroShift('after', after);
+    await assertNoHorizontalOverflow(page, label);
+    assertNoErrors(label, errors);
+  } finally {
+    releaseModelResponse?.();
+    await context.close();
+  }
+}
+
 async function main(): Promise<void> {
   const startedAt = Date.now();
   const harness = await startWebUiHarness({ forceBuild });
   try {
-    const { browser, baseUrl, seededSessionId } = harness;
+    const { browser, baseUrl, seededSessionId, failedSessionId } = harness;
     const checks: Array<{ name: string; run: () => Promise<void> }> = [
       {
         name: 'workbench:desktop',
@@ -432,6 +574,10 @@ async function main(): Promise<void> {
       {
         name: 'session:mobile',
         run: () => checkSessionSurface(browser, baseUrl, seededSessionId, MOBILE, 'session:mobile'),
+      },
+      {
+        name: 'session:model-switch-stability',
+        run: () => checkModelSwitchHeightStability(browser, baseUrl, failedSessionId),
       },
       {
         name: 'settings:desktop',

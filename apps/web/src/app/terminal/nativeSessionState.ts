@@ -1,6 +1,41 @@
 import type { InboxAction, NativeStatus, Run, SessionControlSnapshot } from '@contracts';
 import type { TimelineItem } from '../session/model';
-import { isTurnLive, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
+import { isSteerRun, isTurnLive, runOccupying, runStatusIn } from '../../../../../packages/timeline/src/standing';
+
+/**
+ * Resolves the latest retryable failed turn from durable conversation state only.
+ * Transient control-plane states (model/config switches, CLI restarts, in-flight sends) must NOT
+ * clear this id — doing so unmounts the Retry button inside `StatusRow`, invalidates `rowContext`,
+ * and triggers vertical jumps in the transcript. Those states guard execution in `retryFailedTurn`.
+ */
+export function findRetryableFailedRunId(runs: readonly Run[], retryEligible: boolean): string | undefined {
+  if (!retryEligible) return undefined;
+  const latestRun = [...runs]
+    .filter((run) => run.native && !isSteerRun(run))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .at(-1);
+  return latestRun && runStatusIn(latestRun, 'task_failed') && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
+}
+
+/**
+ * Separates historical failure-card terminal navigation from live delivery-recovery links:
+ * - `failureTerminal`: stays available across transient `reconfigure`/`stop` blockages so switching
+ *   models never unmounts the "打开终端" row inside historical `FailureNotice` cards.
+ * - `userRunTerminal`: only yields when the active blockage itself owns terminal recovery.
+ */
+export function resolveTranscriptTerminalAccess(input: {
+  supportsTerminal: boolean;
+  terminalLive: boolean;
+  drawer: boolean;
+  archived: boolean;
+  blockageOwnsTerminal: boolean;
+}): { failureTerminal: boolean; userRunTerminal: boolean } {
+  const base = input.supportsTerminal && input.terminalLive && !input.drawer && !input.archived;
+  return {
+    failureTerminal: base,
+    userRunTerminal: base && !input.blockageOwnsTerminal,
+  };
+}
 
 /** Inbox actions keyed by the run id the dock renders. An entry id and its command id can name different copies. */
 export function inboxActionsByRun(control: SessionControlSnapshot | undefined, runs: readonly Run[]): ReadonlyMap<string, readonly InboxAction[]> | undefined {

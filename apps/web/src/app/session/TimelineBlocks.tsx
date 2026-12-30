@@ -1,7 +1,7 @@
 import { memo, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Trans, useLingui } from '@lingui/react/macro';
 import {
-  IconChevronRight, IconCircle, IconCircleAlert, IconCircleCheck, IconCircleDashed,
+  IconChevronRight, IconCircle, IconCircleCheck, IconCircleDashed,
   IconDownload, IconListTodo, IconRefreshCw, IconFolder, IconX,
 } from '@/components/icons';
 import type { ActiveTurnState, ErrorRecoveryTarget, OutputRate, Run, RunMetrics } from '@contracts';
@@ -472,7 +472,6 @@ export function FailureNotice({ title, hint, code, detail, reveal, actions, targ
   return (
     <Notice
       tone="danger"
-      icon={<IconCircleAlert className="mt-0.5 size-4 shrink-0 text-danger" />}
       action={actions}
       className="flex-wrap items-start gap-x-2.5 gap-y-2"
     >

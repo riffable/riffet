@@ -8,7 +8,7 @@ import { referenceLabel } from '../session/agentMentions';
 import { nativeSlashRoutes } from '../session/slashRouting';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import type { useSessionSync } from '../session/useSessionSync';
-import { isSteerRun, runStatusIn } from '../../../../../packages/timeline/src/standing';
+import { findRetryableFailedRunId } from './nativeSessionState';
 
 type NativeSync = ReturnType<typeof useSessionSync>;
 
@@ -44,7 +44,7 @@ function isMainMention(session: Session, ref: AgentContextReference): boolean {
  * end first, as a message does. The callbacks are stable; they read the latest state through a ref,
  * so the composer and its dock sit out streamed frames.
  */
-export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, supportsNewTopic = assistantMain, transcriptScrollRef, showOnDelivery, recipientAlive, retryBlocked, serverOffline, sendDisabledReason, onError, roomSend }: {
+export function useNativeSendCommands({ session, sessionId, native, submitIntent, slashCatalog, capabilities, assistantMain, supportsNewTopic = assistantMain, transcriptScrollRef, showOnDelivery, recipientAlive, retryEligible, retryGuarded, serverOffline, sendDisabledReason, onError, roomSend }: {
   session: Session;
   sessionId: string;
   native: NativeSync;
@@ -56,8 +56,10 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
   transcriptScrollRef: RefObject<TranscriptScrollHandle | null>;
   showOnDelivery: (commandId: string) => void;
   recipientAlive: RefObject<boolean>;
-  /** Something else is under way or the conversation cannot take a message, so no failed send is offered again. */
-  retryBlocked: boolean;
+  /** Durable conversation eligibility for offering Retry on the latest failed turn. */
+  retryEligible: boolean;
+  /** Transient control-plane or send lock checked at click-time without unmounting Retry. */
+  retryGuarded: boolean;
   serverOffline: boolean;
   sendDisabledReason: string;
   onError: (message: string) => void;
@@ -66,16 +68,12 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
 }) {
   const { t } = useLingui();
   const provider = useMemo(() => nativeSlashRoutes(slashCatalog, capabilities), [slashCatalog, capabilities]);
-  const retryableFailedRunId = useMemo(() => {
-    if (retryBlocked) return undefined;
-    const latestRun = [...native.runs]
-      .filter((run) => run.native && !isSteerRun(run))
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-      .at(-1);
-    return latestRun && runStatusIn(latestRun, 'task_failed') && latestRun.native?.input.text.trim() ? latestRun.id : undefined;
-  }, [retryBlocked, native.runs]);
-  const latest = useRef({ session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError, retryableFailedRunId });
-  latest.current = { session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError, retryableFailedRunId };
+  const retryableFailedRunId = useMemo(
+    () => findRetryableFailedRunId(native.runs, retryEligible),
+    [retryEligible, native.runs],
+  );
+  const latest = useRef({ session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError, retryableFailedRunId, retryGuarded });
+  latest.current = { session, sessionId, native, submitIntent, provider, capabilities, assistantMain, supportsNewTopic, roomSend, onError, retryableFailedRunId, retryGuarded };
   const stop = useCallback(() => { void latest.current.native.cancel(); }, []);
   // An answer is the reader acting at the end, as a message is: the card leaving takes the view down with it.
   const respondInteraction = useCallback((...args: Parameters<typeof native.respondInteraction>) => {
@@ -136,12 +134,12 @@ export function useNativeSendCommands({ session, sessionId, native, submitIntent
   }, [recipientAlive, showOnDelivery, t]);
   const retryFailedTurn = useCallback(async (runId: string) => {
     const run = latest.current.native.runs.find((item) => item.id === runId);
-    if (runId !== latest.current.retryableFailedRunId || !run?.native?.input.text.trim()) return;
+    if (latest.current.retryGuarded || runId !== latest.current.retryableFailedRunId || !run?.native?.input.text.trim()) return;
     if (serverOffline) { onError(sendDisabledReason); return; }
     try {
       const attachments = await Promise.all((run.native.input.attachmentIds ?? []).map((id) => api.attachmentMetadata(id)));
       // Loading the original files can outlive this conversation or a corrected outcome.
-      if (!recipientAlive.current || latest.current.sessionId !== run.sessionId || latest.current.retryableFailedRunId !== runId) return;
+      if (!recipientAlive.current || latest.current.retryGuarded || latest.current.sessionId !== run.sessionId || latest.current.retryableFailedRunId !== runId) return;
       const context = restoreContext({
         context: run.native.input.context,
         references: run.native.input.references,

@@ -31,6 +31,7 @@ export interface WebUiHarness {
   baseUrl: string;
   browser: Browser;
   seededSessionId: string;
+  failedSessionId: string;
   close(): Promise<void>;
 }
 
@@ -177,8 +178,92 @@ function writeSyntheticIsolatedPlugin(pluginDir: string): void {
 `);
 }
 
+/** Seeds an overflowing conversation whose final turn failed with a retryable API error, matching the model-switch height-stability scenario. */
+function seedFailedTurnConversation(store: Store, projectId: string): string {
+  const session = store.createSession({ projectId, kind: 'native', backendId: 'claude', title: 'UI Smoke Failed Turn Session', model: 'sonnet' });
+  const writer = JournalLaneWriter.open(store.journal, session.id);
+  let tick = 0;
+  const stamp = () => new Date(Date.UTC(2026, 11, 21) + (++tick) * 5_000).toISOString();
+  const makeEvent = (nativeId: string, type: 'user_message_chunk' | 'agent_message_chunk', text: string, turnId: string): NativeWorkbenchEvent => ({
+    sequence: 0,
+    sessionId: session.id,
+    type,
+    data: { content: { type: 'text', text } },
+    createdAt: stamp(),
+    nativeId,
+    nativeTurnId: turnId,
+  });
+
+  for (let index = 1; index <= 5; index += 1) {
+    const turnId = `ft${index}`;
+    writer.turnStarted(turnId, stamp());
+    writer.commit({
+      events: [
+        makeEvent(`fu${index}`, 'user_message_chunk', `Prior question ${index}: fill transcript height so the bottom error row pins against the composer.`, turnId),
+        makeEvent(`fa${index}`, 'agent_message_chunk', `Prior reply ${index}: `.repeat(12), turnId),
+      ],
+      cursor: `f${index}`,
+    });
+    writer.turnEnded(turnId, 'completed', stamp());
+  }
+
+  const failedTurnId = 'ft-failed';
+  const run = store.acceptNativeRun(
+    session.id,
+    'smoke-failed-cmd',
+    { text: 'Trigger rate-limited reply for model switch stability check', attachmentIds: [], context: [] },
+    { model: 'sonnet', mode: 'default' },
+  );
+  const nowMs = Date.now();
+  store.applyRunEvent(run.id, { type: 'taken' }, { delivery: 'preparing', stage: 'runtime' });
+  store.applyRunEvent(run.id, { type: 'fenced', at: nowMs }, { delivery: 'dispatching', stage: 'writing' });
+  store.applyRunEvent(run.id, { type: 'submitted', at: nowMs }, { delivery: 'input_sent', stage: 'input_sent' });
+  store.applyRunEvent(run.id, {
+    type: 'receipt',
+    via: 'echo',
+    at: nowMs,
+    nativeMessageId: 'fu-failed',
+    turn: { nativeSessionId: 'smoke-native-failed', turnId: failedTurnId },
+  }, { delivery: 'observed', stage: 'executing', nativeMessageId: 'fu-failed', nativeSessionId: 'smoke-native-failed', nativeTurnId: failedTurnId }, { state: 'running' });
+  store.applyRunEvent(run.id, {
+    type: 'ended',
+    outcome: 'failed',
+    at: nowMs,
+    error: 'Upstream provider error',
+  }, { delivery: 'failed', stage: 'provider_failed' }, { state: 'failed', error: 'Upstream provider error' });
+
+  writer.turnStarted(failedTurnId, stamp());
+  writer.commit({
+    events: [
+      {
+        sequence: 0,
+        sessionId: session.id,
+        runId: run.id,
+        type: 'user_message_chunk',
+        data: { content: { type: 'text', text: 'Trigger rate-limited reply for model switch stability check' } },
+        createdAt: stamp(),
+        nativeId: 'fu-failed',
+        nativeTurnId: failedTurnId,
+      },
+      {
+        sequence: 0,
+        sessionId: session.id,
+        runId: run.id,
+        type: 'run_failed',
+        data: { error: 'Upstream provider error' },
+        createdAt: stamp(),
+        nativeId: 'ferr-failed',
+        nativeTurnId: failedTurnId,
+      },
+    ],
+    cursor: 'f-failed',
+  });
+  writer.turnEnded(failedTurnId, 'failed', stamp());
+  return session.id;
+}
+
 /** Seeds a deterministic multi-turn conversation with long unwrapped code and markdown tables to stress layout invariants. */
-function seedConversation(store: Store, projectDir: string): string {
+function seedConversation(store: Store, projectDir: string): { seededSessionId: string; failedSessionId: string } {
   mkdirSync(projectDir, { recursive: true });
   execFileSync('git', ['init', '-q'], { cwd: projectDir, stdio: 'ignore' });
   const project = store.createProject(projectDir, 'UI Smoke Project');
@@ -224,7 +309,8 @@ function seedConversation(store: Store, projectDir: string): string {
     });
     writer.turnEnded(turnId, 'completed', stamp());
   }
-  return session.id;
+  const failedSessionId = seedFailedTurnConversation(store, project.id);
+  return { seededSessionId: session.id, failedSessionId };
 }
 
 function isExpectedUnavailableBackend(url: string, status: number): boolean {
@@ -337,7 +423,7 @@ export async function startWebUiHarness(options: { forceBuild?: boolean } = {}):
       cliPath: '/nonexistent/agent-cli',
     });
     app = created.app;
-    const seededSessionId = seedConversation(created.store, projectDir);
+    const { seededSessionId, failedSessionId } = seedConversation(created.store, projectDir);
     const address = await app.listen({ host: '127.0.0.1', port: 0 });
     const baseUrl = address.replace(/\/$/, '');
 
@@ -359,6 +445,7 @@ export async function startWebUiHarness(options: { forceBuild?: boolean } = {}):
       baseUrl,
       browser,
       seededSessionId,
+      failedSessionId,
       async close() {
         await browser?.close().catch(() => undefined);
         await app?.close().catch(() => undefined);

@@ -14,7 +14,25 @@ export interface LayoutShiftRecord {
   value: number;
   /** No animation or transition of a layout property was running (or had just ended) at the time. */
   unanimated: boolean;
+  /** Shift happened inside `[data-transcript-rows]` within 500ms of an input outside the transcript while the scroller viewport stayed fixed. */
+  crossRegion?: boolean;
   sources: LayoutShiftSource[];
+}
+
+export interface CrossRegionShiftCheck {
+  inputInsideTranscript: boolean;
+  sources: readonly { insideTranscript: boolean; scrollerResized: boolean; previousY: number; currentY: number }[];
+}
+
+/**
+ * Chromium marks every layout shift within 500 ms of any click/keypress as `hadRecentInput`, which
+ * silently hides shifts inside the transcript caused by clicking control-plane UI (model picker,
+ * header, composer chrome). When the input originated outside `[data-transcript-rows]` and the
+ * shifted row's own scroller viewport did not resize, any vertical shift of a transcript row is a real bug.
+ */
+export function isCrossRegionTranscriptShift(input: CrossRegionShiftCheck): boolean {
+  if (input.inputInsideTranscript) return false;
+  return input.sources.some((source) => source.insideTranscript && !source.scrollerResized && Math.abs(source.currentY - source.previousY) >= 1);
 }
 
 /** The Layout Instability API's entry; not in the DOM typings. */
@@ -104,6 +122,18 @@ export function describeNode(node: Node | null): string {
 const MAX_KEPT = 1000;
 const rect = (value: DOMRectReadOnly): Rect => ({ x: Math.round(value.x), y: Math.round(value.y), width: Math.round(value.width), height: Math.round(value.height) });
 
+const insideTranscriptRows = (node: Node | EventTarget | null): boolean => (
+  node instanceof Element && Boolean(node.closest('[data-transcript-rows]'))
+);
+
+function captureScrollerSizes(): Map<Element, { width: number; height: number }> {
+  const sizes = new Map<Element, { width: number; height: number }>();
+  for (const element of document.querySelectorAll('[data-transcript-scroll]')) {
+    sizes.set(element, { width: element.clientWidth, height: element.clientHeight });
+  }
+  return sizes;
+}
+
 /**
  * Starts reporting layout shifts in development (or in any build when [force] is true): each one to
  * the console (unless [log] is false) and to `window.__layoutShifts`, and to [onShift]. Returns the
@@ -112,6 +142,18 @@ const rect = (value: DOMRectReadOnly): Rect => ({ x: Math.round(value.x), y: Mat
 export function installLayoutShiftMonitor({ log = true, force = false, onShift }: { log?: boolean; force?: boolean; onShift?: (record: LayoutShiftRecord) => void } = {}): () => void {
   if ((!import.meta.env.DEV && !force) || typeof PerformanceObserver === 'undefined' || !PerformanceObserver.supportedEntryTypes?.includes('layout-shift')) return () => {};
   const shifts = (window.__layoutShifts ??= []);
+  let lastInput: { insideTranscript: boolean; scrollers: Map<Element, { width: number; height: number }> } = {
+    insideTranscript: false,
+    scrollers: new Map(),
+  };
+  const onInput = (event: Event) => {
+    lastInput = {
+      insideTranscript: insideTranscriptRows(event.target),
+      scrollers: captureScrollerSizes(),
+    };
+  };
+  document.addEventListener('pointerdown', onInput, { capture: true, passive: true });
+  document.addEventListener('keydown', onInput, { capture: true, passive: true });
   const onTransitionDone = (event: TransitionEvent) => {
     if (!PAINT_ONLY.has(event.propertyName)) note(event.timeStamp);
   };
@@ -120,17 +162,38 @@ export function installLayoutShiftMonitor({ log = true, force = false, onShift }
   if (installs++ === 0) sampler = requestAnimationFrame(sample);
   const observer = new PerformanceObserver((list) => {
     for (const entry of list.getEntries() as LayoutShift[]) {
-      if (entry.hadRecentInput) continue;
+      let crossRegion = false;
+      if (entry.hadRecentInput) {
+        crossRegion = !geometryAround(entry.startTime) && isCrossRegionTranscriptShift({
+          inputInsideTranscript: lastInput.insideTranscript,
+          sources: entry.sources.map((source) => {
+            const insideTranscript = insideTranscriptRows(source.node);
+            const scroller = insideTranscript && source.node instanceof Element ? source.node.closest('[data-transcript-scroll]') : null;
+            const before = scroller ? lastInput.scrollers.get(scroller) : undefined;
+            const scrollerResized = !scroller || !before
+              || Math.abs(scroller.clientWidth - before.width) >= 1
+              || Math.abs(scroller.clientHeight - before.height) >= 1;
+            return {
+              insideTranscript,
+              scrollerResized,
+              previousY: source.previousRect.y,
+              currentY: source.currentRect.y,
+            };
+          }),
+        });
+        if (!crossRegion) continue;
+      }
       const record: LayoutShiftRecord = {
         at: Math.round(entry.startTime),
         value: entry.value,
         unanimated: !geometryAround(entry.startTime),
+        ...(crossRegion ? { crossRegion: true } : {}),
         sources: entry.sources.map((source) => ({ node: describeNode(source.node), previous: rect(source.previousRect), current: rect(source.currentRect) })),
       };
       shifts.push(record);
       if (shifts.length > MAX_KEPT) shifts.splice(0, shifts.length - MAX_KEPT);
       onShift?.(record);
-      if (log) console.warn(`[layout-shift] ${record.value.toFixed(4)}${record.unanimated ? ' unanimated' : ''}`, ...entry.sources.map((source, index) => ({ ...record.sources[index], element: source.node })));
+      if (log) console.warn(`[layout-shift] ${record.value.toFixed(4)}${record.unanimated ? ' unanimated' : ''}${crossRegion ? ' (cross-region)' : ''}`, ...entry.sources.map((source, index) => ({ ...record.sources[index], element: source.node })));
     }
   });
   observer.observe({ type: 'layout-shift', buffered: true });
@@ -140,6 +203,8 @@ export function installLayoutShiftMonitor({ log = true, force = false, onShift }
     stopped = true;
     if (--installs === 0) { cancelAnimationFrame(sampler); spans = []; sampledRunning = false; }
     observer.disconnect();
+    document.removeEventListener('pointerdown', onInput, true);
+    document.removeEventListener('keydown', onInput, true);
     document.removeEventListener('transitionend', onTransitionDone, true);
     document.removeEventListener('transitioncancel', onTransitionDone, true);
   };

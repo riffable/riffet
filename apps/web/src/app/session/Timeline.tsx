@@ -339,7 +339,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
       {sendFailure && (
         <div className="@container w-full max-w-[min(82%,560px)] max-md:max-w-full">
           <FailureNotice navigation={failureNavigation} title={delivery} {...sendFailure} actions={(retry || restore) && (
-            <div className="flex w-full flex-wrap justify-end gap-1.5 @sm:w-auto">
+            <div className="flex flex-wrap justify-end gap-1.5">
               {retry}
               {restore}
             </div>
