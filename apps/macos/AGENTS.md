@@ -33,3 +33,4 @@
 ## 运行
 
 - 正在运行的 App 可能是使用者正在用的那个。不要用 `riffet://` 链接驱动它来验收界面；用 `build.sh` 重启 App 之前先问。
+- 原生状态协调器（`InspectorPanels`、`TerminalDock`、`CallSplitController` 等）的隔离与回归测试规则见 [测试与验证规范](../../docs/guide/testing.md)，用例写在 `RiffetTests/` 并使用独立临时 `UserDefaults` suite，不得写入本机 `UserDefaults.standard`。

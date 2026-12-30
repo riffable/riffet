@@ -66,3 +66,4 @@
 - 插件能用的组件和样式在 `packages/plugin-web`；给它加的 UiKit 成员设为可选，SDK 在旧宿主上要能退回。基础样式由 `pnpm gen:plugin-style` 生成，Mac 用的那份也会一起生成。
 - 写入列表副本前从同源存储预算里扣除草稿、偏好和其他服务器的键。超限时优先保留置顶和运行中的会话。监控里的 `localStorage` 按键和值的 UTF-16 字节数统计。
 - 侧栏、导航栏、标签栏和会话信息等首屏壳层依赖的状态，统一随 `/api/bootstrap`（轻量摘要）和 `list-cache.ts` 同步水合，不在 `WorkbenchEffects` 里用 `useEffect(loaded)` 串行拉取，避免刷新首帧缺图标后再跳出来。
+- 客户端状态机与交互不变量的测试规则见 [测试与验证规范](../../docs/guide/testing.md)：单 store 规则优先追加到 `src/app/state/` 或 `src/app/workspace/` 已有测试文件，跨 store 的工作台不变量集中在 `src/app/state/workbenchInvariants.test.ts`。
