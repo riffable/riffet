@@ -19,7 +19,15 @@ export function openDerivedDatabase(layout: StorageLayoutPaths | undefined, prof
         PRIMARY KEY (session_id, message_id));
       CREATE INDEX IF NOT EXISTS message_index_session ON message_index(session_id); CREATE INDEX IF NOT EXISTS message_index_at ON message_index(at);
       CREATE TABLE IF NOT EXISTS message_index_sessions (session_id TEXT PRIMARY KEY, indexed_at TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS derived_meta (key TEXT PRIMARY KEY, json TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS derived_meta (key TEXT PRIMARY KEY, json TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS url_titles (
+        url TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT '',
+        expires_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS url_titles_expires ON url_titles(expires_at);`);
     return db;
   };
   let opened: DatabaseSync | undefined;
@@ -45,6 +53,44 @@ export function getDerivedMeta<T>(port: StorePort, key: string, fallback: T): T 
 
 export function setDerivedMeta(port: StorePort, key: string, value: unknown): void {
   port.derivedSql('INSERT INTO derived_meta(key,json) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET json=excluded.json').run(key, JSON.stringify(value));
+}
+
+const URL_TITLES_MAX_ROWS = 2000;
+
+export function readUrlTitles(
+  port: StorePort,
+  urls: readonly string[],
+  nowMs: number,
+): Record<string, { title?: string; kind?: string }> {
+  if (!urls.length) return {};
+  const unique = [...new Set(urls)];
+  const stmt = port.derivedSql('SELECT title, kind, expires_at FROM url_titles WHERE url=?');
+  const out: Record<string, { title?: string; kind?: string }> = {};
+  for (const url of unique) {
+    const row = stmt.get(url) as { title: string; kind: string; expires_at: number } | undefined;
+    if (!row || row.expires_at <= nowMs) continue;
+    out[url] = row.title ? { title: row.title, ...(row.kind ? { kind: row.kind } : {}) } : {};
+  }
+  return out;
+}
+
+export function writeUrlTitle(
+  port: StorePort,
+  url: string,
+  value: { title?: string; kind?: string },
+  expiresAt: number,
+  nowMs: number,
+): void {
+  port.derivedSql(
+    'INSERT INTO url_titles(url,title,kind,expires_at,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(url) DO UPDATE SET title=excluded.title,kind=excluded.kind,expires_at=excluded.expires_at,updated_at=excluded.updated_at',
+  ).run(url, value.title ?? '', value.kind ?? '', expiresAt, nowMs);
+  const count = (port.derivedSql('SELECT COUNT(*) AS n FROM url_titles').get() as { n: number } | undefined)?.n ?? 0;
+  if (count > URL_TITLES_MAX_ROWS) {
+    port.derivedSql('DELETE FROM url_titles WHERE expires_at<=?').run(nowMs);
+    port.derivedSql(
+      'DELETE FROM url_titles WHERE url IN (SELECT url FROM url_titles ORDER BY updated_at ASC LIMIT ?)',
+    ).run(Math.max(1, count - URL_TITLES_MAX_ROWS + 100));
+  }
 }
 
 /**

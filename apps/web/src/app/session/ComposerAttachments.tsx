@@ -8,7 +8,9 @@ import { AgentLogo } from '@/components/AgentLogo';
 import { basename } from '@/lib/utils';
 import { useStore, type Store } from '@/lib/store';
 import { Tip } from '@/components/ui/tooltip';
+import { AttachmentFileCard } from './AttachmentFileCard';
 import { COMPOSER_IMAGE_TILE, focusIndexAfterRemoval, formatBytes, isImageAttachment, type PendingUpload } from './composerAttachmentIntake';
+import type { PastedTextCard } from './composerPastedText';
 import { ImageViewer } from './ImageViewer';
 import { quoteLabel } from './quotes';
 
@@ -45,13 +47,13 @@ function Chip({ icon, children, meta, title, removeLabel, disabled, onRemove, on
   const label = removeLabel ?? t`移除`;
   return (
     <Tip label={title}>
-      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-small bg-subtle pl-1.5 pr-0.5 text-xs text-fg-2 md:h-6 md:min-h-0">
+      <span className="group/chip inline-flex min-h-7 max-w-64 min-w-0 items-center gap-1 rounded-control border border-line bg-subtle pl-2 pr-1 text-xs text-fg-2">
         <span className="shrink-0 text-fg-3 [&_svg]:size-3">{icon}</span>
         {onOpen ? <button type="button" data-attachment-tile disabled={disabled} onClick={onOpen} className="min-h-11 min-w-0 truncate rounded-piece text-left hover:underline focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-50 md:min-h-0">{children}</button> : <span className="min-w-0 truncate">{children}</span>}
         {meta && <span className="shrink-0 tabular-nums text-fg-3">{meta}</span>}
         {onRemove
-          ? <button type="button" data-attachment-tile aria-label={label} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded-piece text-fg-4 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50 md:size-4"><IconX className="size-3" /></button>
-          : <span aria-hidden className="size-11 shrink-0 md:size-4" />}
+          ? <button type="button" data-attachment-tile aria-label={label} disabled={disabled} onClick={onRemove} className="grid size-11 shrink-0 place-items-center rounded-piece text-fg-4 hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-50 md:size-5"><IconX className="size-3" /></button>
+          : <span aria-hidden className="size-11 shrink-0 md:size-5" />}
       </span>
     </Tip>
   );
@@ -125,8 +127,9 @@ function UploadingTile({ name }: { name: string }) {
 }
 
 function UploadProgress({ progress, size }: { progress: Store<{ sent: number }>; size: number }) {
+  const { t } = useLingui();
   const sent = useStore(progress, value => value.sent);
-  return sent ? `${Math.floor(sent / size * 100)}%` : formatBytes(size);
+  return sent ? t`上传中 · ${Math.floor(sent / size * 100)}%` : formatBytes(size);
 }
 
 export interface ComposerAttachmentsProps {
@@ -136,6 +139,8 @@ export interface ComposerAttachmentsProps {
   hiddenMask?: string;
   /** Quotes taken from answers, after the references (quotes.ts). */
   quotes: readonly string[];
+  /** Collapsed long-paste plain-text cards (§5.3). */
+  pastedTexts?: readonly PastedTextCard[];
   /** Each drawn where its attachment will appear, in its shape, so finishing an upload moves nothing. */
   pending: readonly PendingUpload[];
   progressForUpload: (key: string) => Store<{ sent: number }> | undefined;
@@ -147,6 +152,8 @@ export interface ComposerAttachmentsProps {
   onRemoveUpload?: (key: string) => void;
   onRemoveReference: (index: number) => void;
   onRemoveQuote: (index: number) => void;
+  onOpenPastedText?: (id: string) => void;
+  onRemovePastedText?: (id: string) => void;
   onOpenReferenceSession?: (id: string) => void;
   /**
    * Accepted so the host can hand the rail the same intake path it uses for the window-level drop.
@@ -158,12 +165,15 @@ export interface ComposerAttachmentsProps {
 }
 
 /** Memoized: the host re-renders on every keystroke of the draft, and the rail does not depend on it. */
-export const ComposerAttachments = memo(function ComposerAttachments({ attachments, references, hiddenMask, quotes, pending, progressForUpload, disabled, variant = 'rail', onRemoveAttachment, onRemoveReference, onRemoveQuote, onOpenReferenceSession, onRetryUpload, onRemoveUpload, onError }: ComposerAttachmentsProps): ReactNode {
+export const ComposerAttachments = memo(function ComposerAttachments({ attachments, references, hiddenMask, quotes, pastedTexts = [], pending, progressForUpload, disabled, variant = 'rail', onRemoveAttachment, onRemoveReference, onRemoveQuote, onOpenPastedText, onRemovePastedText, onOpenReferenceSession, onRetryUpload, onRemoveUpload, onError }: ComposerAttachmentsProps): ReactNode {
   const { t } = useLingui();
   const railRef = useRef<HTMLDivElement>(null);
   const pendingFocusRef = useRef<{ index?: number; attachmentId?: string; reference?: PromptContextReference; quotes?: readonly string[] } | undefined>(undefined);
   const images = attachments.filter(isImageAttachment);
   const files = attachments.filter((attachment) => !isImageAttachment(attachment));
+  const pendingImages = pending.filter((upload) => upload.image && !upload.error);
+  const pendingFiles = pending.filter((upload) => !upload.image && !upload.error);
+  const failedUploads = pending.filter((upload) => upload.error);
   const uploading = pending.length > 0;
 
   /**
@@ -206,16 +216,17 @@ export const ComposerAttachments = memo(function ComposerAttachments({ attachmen
     onRemoveAttachment(attachment.id);
   };
 
-  if (!attachments.length && !chips.length && !quotes.length && !uploading) return null;
+  if (!attachments.length && !chips.length && !quotes.length && !pastedTexts.length && !uploading) return null;
 
   if (variant === 'summary') {
+    const attachmentTotal = attachments.length + pastedTexts.length;
     // Content only: the host keeps the button, its chevron and its `aria-expanded`.
     return (
       <>
         <IconPaperclip className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">
           {[
-            attachments.length ? t`${attachments.length} 个附件` : '',
+            attachmentTotal ? t`${attachmentTotal} 个附件` : '',
             chips.length + quotes.length ? t`${chips.length + quotes.length} 个引用` : '',
             uploading ? t`上传中` : '',
           ].filter(Boolean).join(' · ')}
@@ -224,12 +235,14 @@ export const ComposerAttachments = memo(function ComposerAttachments({ attachmen
     );
   }
 
+  const hasImages = images.length > 0 || pendingImages.length > 0;
+  const hasFileCards = files.length > 0 || pastedTexts.length > 0 || pendingFiles.length > 0 || failedUploads.length > 0;
+
   return (
-    <div ref={railRef} className="flex flex-col gap-1.5 px-3 pt-3">
-      {/* References and attachments stay on separate rows: thumbnails would push a reference chip
-          onto the next line anyway, and two stable rows beat one mixed, reflowing one (§5.4). */}
+    <div ref={railRef} className="flex max-h-36 flex-col gap-2 overflow-y-auto px-3 pt-3">
+      {/* 1. Context row: quotes, session references and non-inline file references (§2.1, §5.4). */}
       {(chips.length > 0 || quotes.length > 0) && (
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-2">
           {references.map((reference, index) => {
             // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) are marked in the text, not drawn as chips.
             if (isAgentReference(reference) || hiddenMask?.[index] === '1') return null;
@@ -246,29 +259,72 @@ export const ComposerAttachments = memo(function ComposerAttachments({ attachmen
           ))}
         </div>
       )}
-      {(images.length > 0 || files.length > 0 || uploading) && (
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* 2. Image rail: horizontal scrolling strip of 64px tiles, kept strictly separate from file cards (§5.1). */}
+      {hasImages && (
+        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-0.5 pt-1">
           {images.map((attachment) => (
             <ImageTile key={attachment.id} attachment={attachment} disabled={disabled} onRemove={() => removeAttachment(attachment)} onError={onError} />
           ))}
-          {pending.filter((upload) => upload.image && !upload.error).map((upload) => <UploadingTile key={upload.key} name={upload.name} />)}
+          {pendingImages.map((upload) => <UploadingTile key={upload.key} name={upload.name} />)}
+        </div>
+      )}
+      {/* 3. Structured 44px file & pasted-text card row (§5.2, §5.3). */}
+      {hasFileCards && (
+        <div className="flex flex-wrap items-center gap-2">
           {files.map((attachment) => (
-            <Chip key={attachment.id} icon={<IconPaperclip />} title={attachment.name} meta={formatBytes(attachment.size)} removeLabel={t`移除 ${attachment.name}`} disabled={disabled} onRemove={() => removeAttachment(attachment)}>
-              {attachment.name}
-            </Chip>
+            <AttachmentFileCard
+              key={attachment.id}
+              name={attachment.name}
+              mimeType={attachment.mimeType}
+              size={attachment.size}
+              disabled={disabled}
+              focusTile
+              removeLabel={t`移除 ${attachment.name}`}
+              onRemove={() => removeAttachment(attachment)}
+            />
           ))}
-          {pending.filter((upload) => !upload.image && !upload.error).map((upload) => {
+          {pastedTexts.map((card) => (
+            <AttachmentFileCard
+              key={card.id}
+              name={card.title || t`粘贴的文本`}
+              category="pasted"
+              subtitle={t`文本 · ${card.lines} 行 · ${formatBytes(card.bytes)}`}
+              title={card.title || t`粘贴的文本`}
+              disabled={disabled}
+              focusTile
+              onOpen={onOpenPastedText ? () => onOpenPastedText(card.id) : undefined}
+              removeLabel={t`移除粘贴的文本`}
+              onRemove={onRemovePastedText ? () => onRemovePastedText(card.id) : undefined}
+            />
+          ))}
+          {pendingFiles.map((upload) => {
             const progress = progressForUpload(upload.key);
-            return <Chip key={upload.key} icon={<Spinner />} title={upload.name}
-              meta={progress && <UploadProgress progress={progress} size={upload.size} />}
-              removeLabel={t`取消上传 ${upload.name}`} onRemove={() => onRemoveUpload?.(upload.key)}>
-              {upload.name}
-            </Chip>;
+            return (
+              <AttachmentFileCard
+                key={upload.key}
+                name={upload.name}
+                size={upload.size}
+                status="uploading"
+                subtitle={progress ? <UploadProgress progress={progress} size={upload.size} /> : t`上传中`}
+                focusTile
+                removeLabel={t`取消上传 ${upload.name}`}
+                onRemove={() => onRemoveUpload?.(upload.key)}
+              />
+            );
           })}
-          {pending.filter(upload => upload.error).map(upload => (
-            <Chip key={upload.key} icon={<IconPaperclip />} title={upload.error} removeLabel={t`移除 ${upload.name}`} disabled={disabled} onRemove={() => onRemoveUpload?.(upload.key)}>
-              <button type="button" data-attachment-tile disabled={disabled} onClick={() => onRetryUpload?.(upload.key)} className="text-danger underline underline-offset-2" aria-label={t`重试上传 ${upload.name}`}>{upload.name} · {upload.error === t`请重新选择文件` ? t`请重新选择文件` : t`上传失败`}</button>
-            </Chip>
+          {failedUploads.map((upload) => (
+            <AttachmentFileCard
+              key={upload.key}
+              name={upload.name}
+              title={upload.error}
+              status="error"
+              subtitle={upload.error === t`请重新选择文件` ? t`请重新选择文件` : t`上传失败 · 重试`}
+              disabled={disabled}
+              focusTile
+              onOpen={onRetryUpload ? () => onRetryUpload(upload.key) : undefined}
+              removeLabel={t`移除 ${upload.name}`}
+              onRemove={() => onRemoveUpload?.(upload.key)}
+            />
           ))}
         </div>
       )}

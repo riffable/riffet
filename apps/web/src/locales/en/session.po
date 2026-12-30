@@ -34,12 +34,6 @@ msgstr "{0, plural, one {# commit} other {# commits}}"
 msgid "{0} 个文件"
 msgstr "{0, plural, one {# file} other {# files}}"
 
-#. placeholder {0}: attachments.length
-#: src/app/session/Composer.tsx
-#: src/app/session/ComposerAttachments.tsx
-msgid "{0} 个附件"
-msgstr "{0, plural, one {# attachment} other {# attachments}}"
-
 #. placeholder {0}: formatRemaining(remaining)
 #: src/app/session/NativeInteractionCard.tsx
 msgid "{0} 后自动拒绝"
@@ -64,6 +58,12 @@ msgstr "{0} is offline. Reconnect to send."
 #: src/app/session/NativeInteractionCard.tsx
 msgid "{0} 自动拒绝"
 msgstr "Auto-deny at {0}"
+
+#. placeholder {0}: card.lines
+#. placeholder {1}: formatBytes(card.bytes)
+#: src/app/session/UserMessageParts.tsx
+msgid "{0} 行 · {1}"
+msgstr "{0} lines · {1}"
 
 #. placeholder {0}: stats.turnCount
 #: src/app/session/RoomParticipants.tsx
@@ -99,6 +99,14 @@ msgstr "{agents, plural, one {# subagent} other {# subagents}} and {workflows, p
 #: src/app/session/ZoomPanImage.tsx
 msgid "{alt}，可缩放"
 msgstr "{alt}, zoomable"
+
+#: src/app/session/Composer.tsx
+msgid "{attachmentCount} 个附件"
+msgstr "{attachmentCount} attachments"
+
+#: src/app/session/ComposerAttachments.tsx
+msgid "{attachmentTotal} 个附件"
+msgstr "{attachmentTotal} attachments"
 
 #: src/app/session/SessionAside.tsx
 msgid "{background} 进行中"
@@ -451,11 +459,19 @@ msgstr "Context length"
 msgid "上传中"
 msgstr "Uploading"
 
-#: src/app/session/Composer.tsx
+#. placeholder {0}: Math.floor(sent / size * 100)
 #: src/app/session/ComposerAttachments.tsx
+msgid "上传中 · {0}%"
+msgstr "Uploading · {0}%"
+
+#: src/app/session/Composer.tsx
 #: src/app/session/useComposerUploads.ts
 msgid "上传失败"
 msgstr "Upload failed"
+
+#: src/app/session/ComposerAttachments.tsx
+msgid "上传失败 · 重试"
+msgstr "Upload failed · Retry"
 
 #: src/app/session/ComposerDock.tsx
 msgid "上次记录 · "
@@ -704,6 +720,10 @@ msgstr "Your messages"
 msgid "侧边聊天"
 msgstr "Side chat"
 
+#: src/app/session/UserMessageParts.tsx
+msgid "保存"
+msgstr "Save"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "保存修改"
 msgstr "Save changes"
@@ -818,6 +838,7 @@ msgstr "All finished"
 #: src/app/session/ImageViewer.tsx
 #: src/app/session/messageCommands.tsx
 #: src/app/session/SubagentSession.tsx
+#: src/app/session/UserMessageParts.tsx
 msgid "关闭"
 msgstr "Close"
 
@@ -1336,6 +1357,7 @@ msgstr "Note"
 #: src/app/session/MarkLayer.tsx
 #: src/app/session/ProseRichBlocks.tsx
 #: src/app/session/Timeline.tsx
+#: src/app/session/UserMessageParts.tsx
 msgid "复制"
 msgstr "Copy"
 
@@ -1487,6 +1509,10 @@ msgstr "Expand"
 #: src/app/session/DirectoryMenu.tsx
 msgid "展开 {0} 的 Worktree"
 msgstr "Expand worktrees of {0}"
+
+#: src/app/session/MessageAttachments.tsx
+msgid "展开其余 {overflowCount} 张图片"
+msgstr "Show {overflowCount} more images"
 
 #: src/app/session/DirectoryMenu.tsx
 msgid "展开其余 {remaining} 个"
@@ -2083,6 +2109,7 @@ msgstr "Favorite folders"
 #: src/app/session/SessionAside.tsx
 #: src/app/session/SideDiscussion.tsx
 #: src/app/session/TranscriptRowView.tsx
+#: src/app/session/UserMessageParts.tsx
 msgid "收起"
 msgstr "Collapse"
 
@@ -2125,6 +2152,7 @@ msgstr "Discard"
 msgid "整页显示"
 msgstr "Full page"
 
+#: src/app/session/AttachmentFileCard.tsx
 #: src/app/session/ComposerMenus.tsx
 msgid "文件"
 msgstr "Files"
@@ -2155,6 +2183,16 @@ msgstr "The file is large; the source below is truncated."
 #: src/app/session/ImageViewer.tsx
 msgid "文字识别失败，请重试"
 msgstr "Text recognition failed. Try again."
+
+#: src/app/session/AttachmentFileCard.tsx
+msgid "文本"
+msgstr "Text"
+
+#. placeholder {0}: card.lines
+#. placeholder {1}: formatBytes(card.bytes)
+#: src/app/session/ComposerAttachments.tsx
+msgid "文本 · {0} 行 · {1}"
+msgstr "Text · {0} lines · {1}"
 
 #: src/app/session/useSessionReturn.ts
 msgid "新会话"
@@ -2360,6 +2398,7 @@ msgid "无缓存命中"
 msgstr "No cache hits"
 
 #: src/app/session/TranscriptRowView.tsx
+#: src/app/session/UserMessageParts.tsx
 msgid "显示全部"
 msgstr "Show all"
 
@@ -2946,6 +2985,7 @@ msgstr "Remove"
 msgid "移除 {0}"
 msgstr "Remove {0}"
 
+#: src/app/session/AttachmentFileCard.tsx
 #: src/app/session/ComposerAttachments.tsx
 msgid "移除 {name}"
 msgstr "Remove {name}"
@@ -2966,6 +3006,10 @@ msgstr "Remove document"
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "移除材料 {0}"
 msgstr "Remove document {0}"
+
+#: src/app/session/ComposerAttachments.tsx
+msgid "移除粘贴的文本"
+msgstr "Remove pasted text"
 
 #: src/app/session/OutputTurnMenu.tsx
 msgid "第 {number} 回合"
@@ -3017,6 +3061,11 @@ msgstr "Manage rules…"
 #: src/app/model-chat/ModelChatContextTab.tsx
 msgid "粘贴只读参考片段"
 msgstr "Paste read-only reference text"
+
+#: src/app/session/ComposerAttachments.tsx
+#: src/app/session/UserMessageParts.tsx
+msgid "粘贴的文本"
+msgstr "Pasted text"
 
 #: src/app/session/speed.ts
 msgid "精确 token 数"
@@ -3410,6 +3459,10 @@ msgstr "Skip these questions"
 msgid "转为 Agent 任务"
 msgstr "Promote to Agent task"
 
+#: src/app/session/UserMessageParts.tsx
+msgid "转为正文"
+msgstr "Insert as text"
+
 #: src/app/session/ComposerPickers.tsx
 msgid "输入"
 msgstr "Input"
@@ -3500,6 +3553,10 @@ msgstr "{hidden, plural, one {# more call} other {# more calls}}"
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "还有 {hidden} 条记录"
 msgstr "{hidden} more"
+
+#: src/app/session/MessageAttachments.tsx
+msgid "还有 {hiddenFileCount} 个文件"
+msgstr "{hiddenFileCount} more files"
 
 #: src/app/session/SessionAside.tsx
 msgid "还有 {hiddenOpen} 项"
@@ -3697,10 +3754,9 @@ msgstr "Important"
 msgid "重试"
 msgstr "Retry"
 
-#. placeholder {0}: upload.name
-#: src/app/session/ComposerAttachments.tsx
-msgid "重试上传 {0}"
-msgstr "Retry uploading {0}"
+#: src/app/session/AttachmentFileCard.tsx
+msgid "重试上传 {name}"
+msgstr "Retry upload {name}"
 
 #: src/app/session/SideDiscussion.tsx
 #: src/app/session/Timeline.tsx
@@ -3808,7 +3864,7 @@ msgstr "Outside the project folder; read-only preview of {path}"
 msgid "预算已用完"
 msgstr "Budget used up"
 
-#: src/app/session/MessageAttachments.tsx
+#: src/app/session/AttachmentFileCard.tsx
 msgid "预览：{name}"
 msgstr "Preview: {name}"
 

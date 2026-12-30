@@ -256,16 +256,111 @@ struct RowBuilder {
     }
 
     private mutating func userMessage(_ item: TimelineItemUser, stopShown: Bool = true, hasTurnOutput: Bool = false, x: CGFloat, y: CGFloat, width: CGFloat) -> CGFloat {
-        let limit = max(120, width - 96)
+        let limit = max(120, min(width * 0.80, 600))
+        let deliveryLimit = max(120, min(width * 0.88, 640))
         var cursor = y
+        var hasSection = false
+
+        let peer = item.senderName == nil ? CallDeliveryKt.parsePeerMessage(text: item.text) : nil
+        let roomEnvelope = item.senderName == nil && peer == nil && item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
+        let callDelivery = item.senderName == nil && item.from == nil ? CallDeliveryKt.parseCallDelivery(text: item.text) : nil
+        let rawDisplayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
+        let displayText = item.senderName != nil ? item.text : (peer?.body ?? CallDeliveryKt.stripCallBrief(text: rawDisplayText))
+        let split = (peer == nil && callDelivery == nil) ? Self.splitLeadingQuotes(displayText) : (quotes: [], body: displayText)
+
+        // 1. Context & References layer (session references + extracted leading `> ` quotes).
+        if !item.references.isEmpty {
+            let detailWidth = min(limit, 480)
+            let detailX = x + width - detailWidth
+            for reference in item.references {
+                let id = "session-reference:\(reference.snapshotRef)"
+                let open = ui.isOpen(id)
+                fragments.append(Fragment(frame: CGRect(x: detailX, y: cursor, width: detailWidth, height: style.row), kind: .disclosure(DisclosureSpec(
+                    icon: .symbol("text.bubble", size: 12, color: style.color(\.fg3)),
+                    title: reference.title, titleFont: style.font(12), chevron: .always(open: open), action: .toggle(id)
+                ))))
+                cursor += style.row
+                if open {
+                    let summary = String(localized: "引用于 \(formatDateTime(value: reference.capturedAt) ?? reference.capturedAt)") + "\n\n" + sessionReferenceExcerpt(excerpt: reference.excerpt) + (reference.coverage.completeness == "partial" ? "\n\n" + String(localized: "仅含部分历史") : "")
+                        + (reference.coverage.activeTurnIncomplete?.boolValue == true ? "\n\n" + String(localized: "引用时本轮尚未结束") : "")
+                        + "\n\n" + String(localized: "原文副本随本会话保存")
+                        + "\n\n" + String(localized: "仅保存提问和回答文字，不含工具记录和附件内容")
+                    cursor += textBlock(text.plain(summary, size: 12, color: style.color(\.fg3), lineHeight: 18), x: detailX + 24, y: cursor, width: detailWidth - 24) + 6
+                    let source = ButtonSpec(title: String(localized: "打开原会话"), action: .openURL(SessionLink.url(reference.sessionId)), loading: false)
+                    cursor += flow([(buttonSize(source), Fragment.Kind.button(source))], right: x + width, width: detailWidth, y: cursor, spacing: 4)
+                    if let original = ui.referencePage(reference.snapshotRef) {
+                        cursor += textBlock(text.plain(original.text, size: 12, color: style.color(\.fg), lineHeight: 18), x: detailX + 24, y: cursor, width: detailWidth - 24) + 6
+                        var paging: [(CGSize, Fragment.Kind)] = []
+                        if original.page > 0 {
+                            let previous = ButtonSpec(title: String(localized: "上一页"), action: .sessionReferencePage(reference.snapshotRef, original.page - 1), loading: false)
+                            paging.append((buttonSize(previous), .button(previous)))
+                        }
+                        if original.page + 1 < original.count {
+                            let next = ButtonSpec(title: String(localized: "下一页"), action: .sessionReferencePage(reference.snapshotRef, original.page + 1), loading: false)
+                            paging.append((buttonSize(next), .button(next)))
+                        }
+                        cursor += flow(paging, right: x + width, width: detailWidth, y: cursor, spacing: 4)
+                    } else {
+                        let state = ui.activityTextState(reference.snapshotRef)
+                        let read = ButtonSpec(title: String(localized: "查看引用时的记录"), action: .loadSessionReference(reference.snapshotRef), loading: state.loading)
+                        cursor += flow([(buttonSize(read), Fragment.Kind.button(read))], right: x + width, width: detailWidth, y: cursor, spacing: 4)
+                    }
+                }
+            }
+            hasSection = true
+        }
+
+        if !split.quotes.isEmpty {
+            if hasSection { cursor += Space.sm }
+            let textMaxW = max(44, limit - 28)
+            for (index, quote) in split.quotes.enumerated() {
+                if index > 0 { cursor += Space.xs }
+                let quoteId = "user-quote:\(item.key):\(index)"
+                let quoteOpen = ui.isOpen(quoteId)
+                let attr = NSMutableAttributedString()
+                attr.append(text.symbol("text.quote", size: 11, color: style.color(\.fg3)))
+                attr.append(text.plain(" " + quote, size: 12, color: style.color(\.fg3), lineHeight: 17))
+                let fullQuote = TextLayout(attr, width: textMaxW)
+                let truncated = Self.textLineCount(fullQuote) > 2
+                let shownQuote = quoteOpen || !truncated ? fullQuote : TextLayout(attr, width: textMaxW, maximumLines: 2)
+                let toggle = truncated ? ButtonSpec(title: quoteOpen ? String(localized: "收起") : String(localized: "展开全部"), action: .toggle(quoteId), loading: false, compact: true) : nil
+                let toggleSize = toggle.map(buttonSize)
+                let stripW = min(limit, max(44, max(shownQuote.size.width, toggleSize?.width ?? 0) + 28))
+                let stripH = shownQuote.size.height + 12 + (toggleSize.map { $0.height + 2 } ?? 0)
+                let stripX = x + width - stripW
+                fragments.append(Fragment(frame: CGRect(x: stripX, y: cursor, width: stripW, height: stripH), kind: .box(BoxSpec(fill: style.color(\.bgSubtle, 0.6), stroke: style.color(\.line), radius: style.radii.control))))
+                fragments.append(Fragment(frame: CGRect(x: stripX + 8, y: cursor + 6, width: 2, height: max(8, shownQuote.size.height)), kind: .box(BoxSpec(fill: style.color(\.lineStrong), radius: 1))))
+                fragments.append(Fragment(frame: CGRect(x: stripX + 16, y: cursor + 6, width: shownQuote.size.width, height: shownQuote.size.height), kind: .text(shownQuote, selectable: true)))
+                if let toggle, let toggleSize {
+                    fragments.append(Fragment(frame: CGRect(x: stripX + stripW - 10 - toggleSize.width, y: cursor + 6 + shownQuote.size.height + 2, width: toggleSize.width, height: toggleSize.height), kind: .button(toggle)))
+                }
+                cursor += stripH
+            }
+            hasSection = true
+        }
+
+        if let roomEnvelope, roomEnvelope.hasSections {
+            if hasSection { cursor += Space.sm }
+            cursor += roomEnvelopeDisclosure(roomEnvelope, key: item.key, right: x + width, limit: limit, y: cursor)
+            hasSection = true
+        }
+
+        // 2. Media & Materials layer: image gallery and non-image file cards strictly separated.
         let attachments = Array(item.attachments)
         if !attachments.isEmpty {
-            let imageCandidates = attachments.filter { attachment in
-                let mimeType = attachment.id.flatMap { TranscriptAttachments.metadata($0)?.mimeType } ?? attachment.mimeType
-                return mimeType.map { $0.hasPrefix("image/") } ?? (attachment.type != "file")
-            }.count
-            let tile = imageCandidates > 1
-            var items: [(CGSize, Fragment.Kind)] = []
+            struct AttachmentImageEntry {
+                let source: TimelineImageSource
+                let name: String
+                let declared: CGSize?
+            }
+            struct AttachmentFileEntry {
+                let attachment: UserAttachment
+                let name: String
+                let mimeType: String?
+                let metadata: TranscriptAttachments.Metadata?
+            }
+            var imageEntries: [AttachmentImageEntry] = []
+            var fileEntries: [AttachmentFileEntry] = []
             for attachment in attachments {
                 let metadata = attachment.id.flatMap { TranscriptAttachments.metadata($0) }
                 let mimeType = metadata?.mimeType ?? attachment.mimeType
@@ -278,95 +373,141 @@ struct RowBuilder {
                 } else {
                     nil
                 }
-                let imageFailed = source.flatMap { ImageSizes.size(ImageSizes.key($0, projectId: projectId)) }
-                    .map { $0.width <= 0 || $0.height <= 0 } ?? false
-                let isImage = mimeType.map { $0.hasPrefix("image/") } ?? (attachment.type != "file")
-                if let source, isImage, !imageFailed {
+                let lowerMime = mimeType?.lowercased()
+                let isImage = lowerMime.map { $0.hasPrefix("image/") && $0 != "image/svg+xml" } ?? (attachment.type != "file")
+                if let source, isImage {
                     let declared: CGSize? = if let w = attachment.width?.doubleValue, let h = attachment.height?.doubleValue, w > 0, h > 0 {
                         CGSize(width: w, height: h)
                     } else {
                         nil
                     }
-                    let (size, spec) = userAttachmentImage(source, label: name, tile: tile, declared: declared, width: limit)
-                    items.append((size, .image(spec)))
+                    imageEntries.append(AttachmentImageEntry(source: source, name: name, declared: declared))
                 } else {
-                    let label = metadata.map { "\(name) · \(ByteCountFormatter.string(fromByteCount: $0.size, countStyle: .binary))" } ?? name
-                    let action = attachment.id.map { TranscriptAction.previewAttachment(id: $0, name: name) }
-                        ?? attachment.path.map { TranscriptAction.openFile(path: $0, line: nil) }
-                    let help = attachment.id == nil ? nil : String(localized: "预览 \(name)")
-                    let chip = ChipSpec(text: label, symbol: "doc", action: action, help: help)
-                    items.append((chipSize(chip, size: 12, padX: 10, padY: 6, width: limit), .chip(chip)))
+                    fileEntries.append(AttachmentFileEntry(attachment: attachment, name: name, mimeType: mimeType, metadata: metadata))
                 }
             }
-            cursor += flow(items, right: x + width, width: limit, y: cursor, spacing: 6) + 6
+
+            if !imageEntries.isEmpty {
+                if hasSection { cursor += Space.sm }
+                let count = imageEntries.count
+                let imagesOpenId = "user-images-all:\(item.key)"
+                let showAllImages = count <= 6 || ui.isOpen(imagesOpenId)
+                let visibleImages = showAllImages ? imageEntries : Array(imageEntries.prefix(6))
+                let imageSpacing: CGFloat = count >= 4 ? Space.xs : Space.sm
+                let tileEdge: CGFloat? = count == 1 ? nil : (count <= 3 ? 96 : 80)
+                let galleryWidth: CGFloat = count >= 4 ? min(limit, 80 * 3 + Space.xs * 2) : limit
+                let laidOut = visibleImages.map { entry in
+                    userAttachmentImage(entry.source, label: entry.name, tileEdge: tileEdge, declared: entry.declared, width: galleryWidth)
+                }
+                cursor += flowImages(laidOut, right: x + width, width: galleryWidth, y: cursor, spacing: imageSpacing)
+                if count > 6 {
+                    cursor += Space.xs
+                    let more = ButtonSpec(
+                        title: showAllImages ? String(localized: "收起图片") : String(localized: "+\(count - 6) 张图片"),
+                        action: .toggle(imagesOpenId),
+                        loading: false,
+                        compact: true
+                    )
+                    let moreSize = buttonSize(more)
+                    fragments.append(Fragment(frame: CGRect(x: x + width - moreSize.width, y: cursor, width: moreSize.width, height: moreSize.height), kind: .button(more)))
+                    cursor += moreSize.height
+                }
+                hasSection = true
+            }
+
+            if !fileEntries.isEmpty {
+                if hasSection { cursor += Space.sm }
+                let filesOpenId = "user-files-all:\(item.key)"
+                let showAllFiles = fileEntries.count <= 4 || ui.isOpen(filesOpenId)
+                let visibleFiles = showAllFiles ? fileEntries : Array(fileEntries.prefix(4))
+                for (index, entry) in visibleFiles.enumerated() {
+                    if index > 0 { cursor += Space.sm }
+                    let shortName = Self.middleTruncatedFilename(entry.name, maxLength: 32)
+                    let ext = (entry.name as NSString).pathExtension.uppercased()
+                    let sizeText = entry.metadata.map { ByteCountFormatter.string(fromByteCount: $0.size, countStyle: .file) }
+                    let meta = [ext.isEmpty ? nil : ext, sizeText].compactMap { $0 }.joined(separator: " · ")
+                    let label = meta.isEmpty ? shortName : "\(shortName) · \(meta)"
+                    let symbol = Self.fileAttachmentSymbol(name: entry.name, mimeType: entry.mimeType)
+                    let action = entry.attachment.id.map { TranscriptAction.previewAttachment(id: $0, name: entry.name) }
+                        ?? entry.attachment.path.map { TranscriptAction.openFile(path: $0, line: nil) }
+                    let help = entry.attachment.id == nil ? entry.name : String(localized: "预览 \(entry.name)")
+                    let chip = ChipSpec(text: label, symbol: symbol, action: action, help: help)
+                    let measured = chipSize(chip, size: action == nil ? 12 : 11.5, padX: action == nil ? 10 : 8, padY: 7, width: limit)
+                    let cardHeight = max(32, measured.height)
+                    fragments.append(Fragment(frame: CGRect(x: x + width - measured.width, y: cursor, width: measured.width, height: cardHeight), kind: .chip(chip)))
+                    cursor += cardHeight
+                }
+                if fileEntries.count > 4 {
+                    cursor += Space.xs
+                    let more = ButtonSpec(
+                        title: showAllFiles ? String(localized: "收起文件") : String(localized: "还有 \(fileEntries.count - 4) 个文件"),
+                        action: .toggle(filesOpenId),
+                        loading: false,
+                        compact: true
+                    )
+                    let moreSize = buttonSize(more)
+                    fragments.append(Fragment(frame: CGRect(x: x + width - moreSize.width, y: cursor, width: moreSize.width, height: moreSize.height), kind: .button(more)))
+                    cursor += moreSize.height
+                }
+                hasSection = true
+            }
         }
-        let peer = item.senderName == nil ? CallDeliveryKt.parsePeerMessage(text: item.text) : nil
-        let roomEnvelope = item.senderName == nil && peer == nil && item.from == nil ? RoomTimelineKt.parseRoomEnvelope(text: item.text) : nil
-        if let roomEnvelope, roomEnvelope.hasSections {
-            cursor += roomEnvelopeDisclosure(roomEnvelope, key: item.key, right: x + width, limit: limit, y: cursor)
-        }
-        let callDelivery = item.senderName == nil && item.from == nil ? CallDeliveryKt.parseCallDelivery(text: item.text) : nil
-        let rawDisplayText = roomEnvelope?.hasSections == true ? roomEnvelope!.body : item.text
-        let displayText = item.senderName != nil ? item.text : (peer?.body ?? CallDeliveryKt.stripCallBrief(text: rawDisplayText))
+
+        // 3. Body bubble (skipped for pure-attachment / pure-reference messages).
         if let peer {
+            if hasSection { cursor += Space.sm }
             cursor += placeDeliveryBubble(body: peer.body, sender: peer.title.isEmpty ? peer.backendId : peer.title,
-                                          sessionId: peer.sessionId, detail: peer.backendId, right: x + width, limit: limit, y: cursor)
+                                          sessionId: peer.sessionId, detail: peer.backendId, right: x + width, limit: deliveryLimit, y: cursor)
+            hasSection = true
         } else if let callDelivery {
+            if hasSection { cursor += Space.sm }
             cursor += placeDeliveryBubble(body: callDelivery.body, sender: callDelivery.agentName, sessionId: callDelivery.callId,
-                                          detail: callDelivery.branch, right: x + width, limit: limit, y: cursor)
-        } else if !displayText.isEmpty {
+                                          detail: callDelivery.branch, right: x + width, limit: deliveryLimit, y: cursor)
+            hasSection = true
+        } else if !split.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if hasSection { cursor += Space.sm }
+            let padX: CGFloat = 16
+            let innerLimit = max(44, limit - padX * 2)
             let body = CallRowSpec.highlightUserMentions(
-                text.plain(displayText, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true),
-                text: displayText,
+                text.plain(split.body, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true),
+                text: split.body,
                 agents: item.run?.native?.input.agents,
                 style: style
             )
-            let layout = TextLayout(body, width: limit - 28)
-            let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
-            let origin = CGPoint(x: x + width - bubble.width, y: cursor)
-            fragments.append(Fragment(frame: CGRect(origin: origin, size: bubble), kind: .box(BoxSpec(fill: style.color(\.bgBubble), radius: style.radii.floating))))
-            fragments.append(Fragment(frame: CGRect(x: origin.x + 14, y: origin.y + 10, width: layout.size.width, height: layout.size.height), kind: .text(layout, selectable: true)))
-            cursor += bubble.height + 6
-        }
-        for reference in item.references {
-            let id = "session-reference:\(reference.snapshotRef)"
-            let detailX = x + width - min(limit, 480)
-            let detailWidth = min(limit, 480)
-            let open = ui.isOpen(id)
-            fragments.append(Fragment(frame: CGRect(x: detailX, y: cursor, width: detailWidth, height: style.row), kind: .disclosure(DisclosureSpec(
-                icon: .symbol("text.bubble", size: 12, color: style.color(\.fg3)),
-                title: reference.title, titleFont: style.font(12), chevron: .always(open: open), action: .toggle(id)
-            ))))
-            cursor += style.row
-            if open {
-                let summary = String(localized: "引用于 \(formatDateTime(value: reference.capturedAt) ?? reference.capturedAt)") + "\n\n" + sessionReferenceExcerpt(excerpt: reference.excerpt) + (reference.coverage.completeness == "partial" ? "\n\n" + String(localized: "仅含部分历史") : "")
-                    + (reference.coverage.activeTurnIncomplete?.boolValue == true ? "\n\n" + String(localized: "引用时本轮尚未结束") : "")
-                    + "\n\n" + String(localized: "原文副本随本会话保存")
-                    + "\n\n" + String(localized: "仅保存提问和回答文字，不含工具记录和附件内容")
-                cursor += textBlock(text.plain(summary, size: 12, color: style.color(\.fg3), lineHeight: 18), x: detailX + 24, y: cursor, width: detailWidth - 24) + 6
-                let source = ButtonSpec(title: String(localized: "打开原会话"), action: .openURL(SessionLink.url(reference.sessionId)), loading: false)
-                cursor += flow([(buttonSize(source), Fragment.Kind.button(source))], right: x + width, width: detailWidth, y: cursor, spacing: 4)
-                if let original = ui.referencePage(reference.snapshotRef) {
-                    cursor += textBlock(text.plain(original.text, size: 12, color: style.color(\.fg), lineHeight: 18), x: detailX + 24, y: cursor, width: detailWidth - 24) + 6
-                    var paging: [(CGSize, Fragment.Kind)] = []
-                    if original.page > 0 {
-                        let previous = ButtonSpec(title: String(localized: "上一页"), action: .sessionReferencePage(reference.snapshotRef, original.page - 1), loading: false)
-                        paging.append((buttonSize(previous), .button(previous)))
-                    }
-                    if original.page + 1 < original.count {
-                        let next = ButtonSpec(title: String(localized: "下一页"), action: .sessionReferencePage(reference.snapshotRef, original.page + 1), loading: false)
-                        paging.append((buttonSize(next), .button(next)))
-                    }
-                    cursor += flow(paging, right: x + width, width: detailWidth, y: cursor, spacing: 4)
-                } else {
-                    let state = ui.activityTextState(reference.snapshotRef)
-                    let read = ButtonSpec(title: String(localized: "查看引用时的记录"), action: .loadSessionReference(reference.snapshotRef), loading: state.loading)
-                    cursor += flow([(buttonSize(read), Fragment.Kind.button(read))], right: x + width, width: detailWidth, y: cursor, spacing: 4)
-                }
+            let fullLayout = TextLayout(body, width: innerLimit)
+            let totalLines = Self.textLineCount(fullLayout)
+            let expandId = "user-expand:\(item.key)"
+            let collapsible = totalLines >= 10
+            let expanded = !collapsible || ui.isOpen(expandId)
+            let shownLayout = expanded ? fullLayout : TextLayout(body, width: innerLimit, maximumLines: 8)
+            let padY: CGFloat = (expanded ? totalLines : 8) > 1 ? 12 : 10
+            let toggleSpec = collapsible ? ButtonSpec(
+                title: expanded ? String(localized: "收起") : String(localized: "展开全部"),
+                action: .toggle(expandId),
+                loading: false,
+                compact: true
+            ) : nil
+            let toggleSize = toggleSpec.map(buttonSize)
+            let stableWidth = collapsible ? max(fullLayout.size.width, shownLayout.size.width) : shownLayout.size.width
+            let bubbleWidth = min(limit, max(44, max(stableWidth, toggleSize?.width ?? 0) + padX * 2))
+            let bubbleHeight = shownLayout.size.height + padY * 2 + (toggleSize.map { $0.height + Space.xs } ?? 0)
+            let origin = CGPoint(x: x + width - bubbleWidth, y: cursor)
+            let isOtherSender = item.senderName != nil || item.from != nil
+            let boxSpec = isOtherSender
+                ? BoxSpec(fill: style.color(\.accentSoft), stroke: style.color(\.accent, 0.15), radius: style.radii.floating)
+                : BoxSpec(fill: style.color(\.bgBubble), radius: style.radii.floating)
+            fragments.append(Fragment(frame: CGRect(origin: origin, size: CGSize(width: bubbleWidth, height: bubbleHeight)), kind: .box(boxSpec)))
+            let textX = bubbleWidth == 44 ? origin.x + max(0, (bubbleWidth - shownLayout.size.width) / 2) : origin.x + padX
+            fragments.append(Fragment(frame: CGRect(x: textX, y: origin.y + padY, width: shownLayout.size.width, height: shownLayout.size.height), kind: .text(shownLayout, selectable: true)))
+            if let toggleSpec, let toggleSize {
+                fragments.append(Fragment(frame: CGRect(x: origin.x + bubbleWidth - padX - toggleSize.width, y: origin.y + padY + shownLayout.size.height + Space.xs, width: toggleSize.width, height: toggleSize.height), kind: .button(toggleSpec)))
             }
+            cursor += bubbleHeight
+            hasSection = true
         }
-        // Status, its actions, time and copy share one line at the message's trailing edge; what
-        // does not fit wraps leftwards beneath, and an opened error reads under the line.
+
+        if hasSection { cursor += Space.xs }
+        // 4. Meta info row: status, actions, time and copy share one line at the message's trailing edge.
         let noticeOwnsRecovery = item.run.map { $0.id == blockageNoticeRunId && SendPhaseKt.messageRecovery(run: $0).needsCheck } ?? false
         var footerStatus = noticeOwnsRecovery ? nil : userStatus(item, stopShown: stopShown, hasTurnOutput: hasTurnOutput)
         let sendFailure = !noticeOwnsRecovery && !item.failureShown && item.run?.id != messageCheckRunId
@@ -1575,30 +1716,30 @@ struct RowBuilder {
 
     // MARK: Small pieces
 
-    /// Matches `MessageAttachments.tsx`'s `imageBox`: uniform 72×72 square tiles when a message has
-    /// multiple images, and a clamped 240pt box when there is only one.
-    private mutating func userAttachmentImage(_ source: TimelineImageSource, label: String, tile: Bool, declared: CGSize?, width: CGFloat) -> (CGSize, ImageSpec) {
+    /// Tiered user attachment image geometry (§5.1): single image preserves natural ratio up to 240pt,
+    /// 2–3 images use 96×96 square tiles, 4+ images use 80×80 tiles. Load failures retain the box size
+    /// rather than collapsing into a thin text bar.
+    private mutating func userAttachmentImage(_ source: TimelineImageSource, label: String, tileEdge: CGFloat?, declared: CGSize?, width: CGFloat) -> (CGSize, ImageSpec) {
         let key = ImageSizes.key(source, projectId: projectId)
         let known = ImageSizes.size(key)
-        if let known, known.width <= 0 || known.height <= 0 {
-            return (CGSize(width: min(width, 240), height: 18), ImageSpec(source: source, projectId: projectId, label: label, placeholder: false, failed: true, crop: true))
-        }
-        if tile {
+        let failed = known.map { $0.width <= 0 || $0.height <= 0 } ?? false
+        if let tileEdge {
             if known == nil { pending.insert("image:\(key)") }
-            let edge = min(72, width)
-            return (CGSize(width: edge, height: edge), ImageSpec(source: source, projectId: projectId, label: label, placeholder: known == nil, failed: false, crop: true))
+            let edge = min(tileEdge, width)
+            return (CGSize(width: edge, height: edge), ImageSpec(source: source, projectId: projectId, label: label, placeholder: known == nil, failed: failed, crop: true))
         }
         // Not loaded in this launch: the size the message declares, else the one it had last time
         // (checked again when the image arrives).
+        let validKnown: CGSize? = failed ? nil : known
         var remembered: CGSize?
-        if known == nil, declared == nil {
+        if validKnown == nil, declared == nil {
             remembered = ImageSizes.remembered(key)
-            if remembered != nil { pending.insert("image:\(key)") }
+            if !failed, remembered != nil { pending.insert("image:\(key)") }
         }
-        guard let size = known ?? declared ?? remembered, size.width > 0, size.height > 0 else {
-            pending.insert("image:\(key)")
-            let edge = min(240, width)
-            return (CGSize(width: edge, height: edge), ImageSpec(source: source, projectId: projectId, label: label, placeholder: true, failed: false, crop: true))
+        guard let size = validKnown ?? declared ?? remembered, size.width > 0, size.height > 0 else {
+            if !failed { pending.insert("image:\(key)") }
+            let edge = min(failed ? 160 : 240, width)
+            return (CGSize(width: edge, height: edge), ImageSpec(source: source, projectId: projectId, label: label, placeholder: !failed, failed: failed, crop: true))
         }
         let longEdge = min(240, width)
         let natural = size.width / size.height
@@ -1608,7 +1749,7 @@ struct RowBuilder {
         let scale = min(1.0, min(size.width / boxWidth, size.height / boxHeight))
         return (
             CGSize(width: max(1, round(boxWidth * scale)), height: max(1, round(boxHeight * scale))),
-            ImageSpec(source: source, projectId: projectId, label: label, placeholder: false, failed: false, crop: true)
+            ImageSpec(source: source, projectId: projectId, label: label, placeholder: !failed && validKnown == nil, failed: failed, crop: true)
         )
     }
 

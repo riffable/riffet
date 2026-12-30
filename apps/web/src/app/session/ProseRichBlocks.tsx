@@ -87,6 +87,7 @@ export interface ProseRenderContextValue {
   readonly mathModules?: MathModules;
   readonly chapters: boolean;
   readonly frozen: boolean;
+  readonly streaming: boolean;
   readonly footnoteIdPrefix: string;
   readonly InlineRuns: ComponentType<{ runs: readonly InlineRun[] }>;
   readonly BlockList: ComponentType<{ blocks: readonly DisplayBlock[] }>;
@@ -99,6 +100,7 @@ export const ProseRenderContext = createContext<ProseRenderContextValue>({
   diagramFrame: defaultDiagramFrame,
   chapters: false,
   frozen: false,
+  streaming: false,
   footnoteIdPrefix: 'prose',
   InlineRuns: EmptyInlineRuns,
   BlockList: EmptyBlockList,

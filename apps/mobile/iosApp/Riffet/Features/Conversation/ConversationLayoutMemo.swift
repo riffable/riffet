@@ -229,14 +229,178 @@ struct TrailingWrapLayout: Layout {
     }
 }
 
-/// Right-aligned user attachments: single image capped at 240pt long edge; multiple images pack into 76pt tiles.
+/// Constrains a trailing-aligned child (user message bubble, quote strip) to `min(proposedWidth * ratio, maxWidth)`
+/// without `GeometryReader`, preserving exact single-pass `sizeThatFits` for UIKit/LazyVStack cells.
+struct TrailingBubbleLayout: Layout {
+    var ratio: CGFloat = 0.84
+    var maxWidth: CGFloat = 600
+    var minWidth: CGFloat = 44
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let subview = subviews.first else { return .zero }
+        let available = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 340
+        let limit = max(minWidth, min(available * ratio, maxWidth))
+        let measured = subview.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+        return CGSize(width: available, height: measured.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let subview = subviews.first else { return }
+        let limit = max(minWidth, min(bounds.width * ratio, maxWidth))
+        let measured = subview.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+        let width = min(limit, max(minWidth, measured.width))
+        subview.place(at: CGPoint(x: bounds.maxX - width, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: measured.height))
+    }
+}
+
+/// Semantic SF Symbol for a non-image file attachment across the 8 design-spec categories (§5.2).
+func conversationFileSymbol(name: String, mimeType: String?) -> String {
+    let ext = (name as NSString).pathExtension.lowercased()
+    let mime = mimeType?.lowercased() ?? ""
+    if ext == "pdf" || mime == "application/pdf" { return "doc.richtext" }
+    if ["csv", "tsv", "xls", "xlsx", "numbers", "ods"].contains(ext) || mime.contains("csv") || mime.contains("spreadsheet") || mime.contains("excel") {
+        return "tablecells"
+    }
+    if [
+        "swift", "ts", "tsx", "js", "jsx", "mjs", "cjs", "kt", "kts", "java", "py", "rs", "go",
+        "c", "h", "cpp", "hpp", "cc", "cs", "rb", "php", "sh", "bash", "zsh", "fish",
+        "json", "yaml", "yml", "toml", "xml", "html", "htm", "css", "scss", "less", "sql",
+        "gradle", "pbxproj", "dockerfile", "makefile", "lua", "r", "m", "mm", "vue", "svelte",
+    ].contains(ext) || mime.contains("json") || mime.contains("javascript") || mime.contains("xml") {
+        return "chevron.left.forwardslash.chevron.right"
+    }
+    if ["md", "markdown", "txt", "rtf", "doc", "docx", "pages", "odt", "log"].contains(ext) || mime.hasPrefix("text/") {
+        return "doc.text"
+    }
+    if ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "jar", "war"].contains(ext) || mime.contains("zip") || mime.contains("compressed") || mime.contains("archive") {
+        return "doc.zipper"
+    }
+    if ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "aiff", "wma"].contains(ext) || mime.hasPrefix("audio/") {
+        return "waveform"
+    }
+    if ["mp4", "mov", "m4v", "mkv", "avi", "webm", "wmv", "flv"].contains(ext) || mime.hasPrefix("video/") {
+        return "film"
+    }
+    return "doc"
+}
+
+/// Formatted `EXT · 体积` metadata line for a structured file card.
+func conversationFileMeta(name: String, size: Int64?) -> String {
+    let ext = (name as NSString).pathExtension.uppercased()
+    let sizeText = size.flatMap { $0 > 0 ? ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) : nil }
+    return [ext.isEmpty ? nil : ext, sizeText].compactMap { $0 }.joined(separator: " · ")
+}
+
+/// Extracts leading `> ` quote blocks from a user message. When no non-blank body remains, keeps
+/// the original text untouched so quote-only prompts still render inside a bubble.
+func conversationSplitLeadingQuotes(_ text: String) -> (quotes: [String], body: String) {
+    let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+    let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    var quotes: [String] = []
+    var index = 0
+    func isQuoteLine(_ line: String) -> Bool {
+        line == ">" || line.hasPrefix("> ")
+    }
+    while index < lines.count && isQuoteLine(lines[index]) {
+        var quote: [String] = []
+        while index < lines.count && isQuoteLine(lines[index]) {
+            let line = lines[index]
+            quote.append(line.hasPrefix("> ") ? String(line.dropFirst(2)) : "")
+            index += 1
+        }
+        quotes.append(quote.joined(separator: "\n"))
+        while index < lines.count && lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+            index += 1
+        }
+    }
+    guard !quotes.isEmpty else { return ([], text) }
+    let body = index < lines.count ? lines[index...].joined(separator: "\n") : ""
+    guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ([], text) }
+    return (quotes, body)
+}
+
+/// Shared 44pt two-line structured file card for both sent user messages and composer drafts (§5.2).
+struct ConversationFileCardSurface<Trailing: View>: View {
+    let name: String
+    var mimeType: String? = nil
+    let subtitle: String
+    var subtitleDanger = false
+    @ViewBuilder let trailing: () -> Trailing
+    @Environment(\.palette) private var palette
+
+    init(
+        name: String,
+        mimeType: String? = nil,
+        subtitle: String,
+        subtitleDanger: Bool = false,
+        @ViewBuilder trailing: @escaping () -> Trailing
+    ) {
+        self.name = name
+        self.mimeType = mimeType
+        self.subtitle = subtitle
+        self.subtitleDanger = subtitleDanger
+        self.trailing = trailing
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+        HStack(spacing: 8) {
+            ZStack {
+                RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius, style: .continuous)
+                    .fill(palette.press)
+                Image(systemName: conversationFileSymbol(name: name, mimeType: mimeType))
+                    .riffetFont(.caption)
+                    .foregroundStyle(palette.fg2)
+            }
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                    .riffetFont(.caption, weight: .medium)
+                    .foregroundStyle(palette.fg)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .riffetFont(.meta)
+                        .monospacedDigit()
+                        .foregroundStyle(subtitleDanger ? palette.danger : palette.fg3)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            trailing()
+        }
+        .padding(.horizontal, RiffetMetrics.floatingGap)
+        .frame(minWidth: 160, maxWidth: 220, minHeight: 44, maxHeight: 44, alignment: .leading)
+        .background(palette.bgSubtle, in: shape)
+        .overlay {
+            shape.strokeBorder(palette.line, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
+extension ConversationFileCardSurface where Trailing == EmptyView {
+    init(name: String, mimeType: String? = nil, subtitle: String, subtitleDanger: Bool = false) {
+        self.init(name: name, mimeType: mimeType, subtitle: subtitle, subtitleDanger: subtitleDanger, trailing: { EmptyView() })
+    }
+}
+
+/// Right-aligned layered user attachments (§5.1 & §5.2): image gallery row(s) separated from
+/// non-image file cards by 8pt. Images tier as 1 (240pt), 2–3 (96×96), 4–6 (80/72×80/72, 3 cols),
+/// and >6 with a `+N` overlay on the 6th tile.
 struct ConversationUserAttachments: View {
     let workbench: Workbench
     let projectID: String
     let attachments: [UserAttachment]
     @Environment(\.palette) private var palette
+    @Environment(\.padLayout) private var padLayout
+    @State private var showAllImages = false
+    @State private var showAllFiles = false
     private static let singleLongEdge: CGFloat = 240
-    private static let multiTileSize: CGFloat = 76
 
     private func knownMetadata(for id: String) -> Attachment? {
         let key = workbench.resources.transcriptImages.attachmentKey(workbench.resources.attachmentURL(id)?.absoluteString ?? id)
@@ -244,11 +408,16 @@ struct ConversationUserAttachments: View {
     }
 
     private func isImageOrUnresolved(_ attachment: UserAttachment) -> Bool {
-        if let id = attachment.id, let known = knownMetadata(for: id) {
-            let mime = known.mimeType.lowercased()
-            return mime.hasPrefix("image/") && mime != "image/svg+xml"
+        if let id = attachment.id {
+            if let known = knownMetadata(for: id) {
+                let mime = known.mimeType.lowercased()
+                return mime.hasPrefix("image/") && mime != "image/svg+xml"
+            }
+            if !conversationAttachmentIsImage(attachment), attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
+                return true
+            }
         }
-        return conversationAttachmentIsImage(attachment) || (attachment.id != nil && (attachment.name == attachment.id || (attachment.mimeType == nil && attachment.type == nil)))
+        return conversationAttachmentIsImage(attachment)
     }
 
     private func attachmentIdentity(_ attachment: UserAttachment, index: Int) -> String {
@@ -258,34 +427,286 @@ struct ConversationUserAttachments: View {
     }
 
     var body: some View {
-        let tileSize: CGFloat? = attachments.filter(isImageOrUnresolved).count > 1 ? Self.multiTileSize : nil
-        TrailingWrapLayout(spacing: 6) {
-            ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
-                Group {
-                    if let id = attachment.id {
-                        let known = knownMetadata(for: id)
-                        let knownIsImage = known.map {
-                            let mime = $0.mimeType.lowercased()
-                            return mime.hasPrefix("image/") && mime != "image/svg+xml"
-                        } ?? false
-                        if !conversationAttachmentIsImage(attachment), known == nil, attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
-                            ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name, tileSize: tileSize, singleLongEdge: Self.singleLongEdge)
-                        } else if conversationAttachmentIsImage(attachment) || knownIsImage {
-                            let label = (attachment.name == id ? known?.name : nil) ?? attachment.name
-                            let size = conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue)
-                                ?? conversationPixelSize(known?.width?.doubleValue, known?.height?.doubleValue)
-                            ConversationImage(workbench: workbench, projectID: projectID, source: "", label: label, attachmentID: id, pixelSize: size, trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
-                        } else {
-                            let label = (attachment.name == id ? known?.name : nil) ?? attachment.name
-                            ConversationAttachmentLink(workbench: workbench, id: id, name: label, mimeType: attachment.mimeType ?? known?.mimeType)
-                        }
-                    } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
-                        ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
-                    } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }
-                }
-                .id(attachmentIdentity(attachment, index: index))
+        let imageAttachments = attachments.filter(isImageOrUnresolved)
+        let fileAttachments = attachments.filter { !isImageOrUnresolved($0) }
+        VStack(alignment: .trailing, spacing: 8) {
+            if !imageAttachments.isEmpty {
+                imageGallery(imageAttachments)
+            }
+            if !fileAttachments.isEmpty {
+                fileCards(fileAttachments)
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    @ViewBuilder
+    private func imageGallery(_ images: [UserAttachment]) -> some View {
+        let count = images.count
+        let visibleImages = (count > 6 && !showAllImages) ? Array(images.prefix(6)) : images
+        let overflow = count > 6 && !showAllImages ? count - 6 : 0
+        let compactTile: CGFloat = (padLayout.width > 0 && padLayout.width < 360) ? 72 : 80
+        let tileSize: CGFloat? = count == 1 ? nil : (count <= 3 ? 96 : compactTile)
+        let spacing: CGFloat = count >= 4 ? 4 : 8
+        let gridMaxWidth: CGFloat? = count >= 4 ? compactTile * 3 + spacing * 2 : nil
+
+        VStack(alignment: .trailing, spacing: 4) {
+            TrailingWrapLayout(spacing: spacing) {
+                ForEach(Array(visibleImages.enumerated()), id: \.offset) { index, attachment in
+                    let isOverflowTile = overflow > 0 && index == 5
+                    imageItem(attachment, tileSize: tileSize)
+                        .id(attachmentIdentity(attachment, index: index))
+                        .overlay {
+                            if let tileSize {
+                                let tileShape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+                                ZStack {
+                                    tileShape.strokeBorder(palette.line.opacity(0.6), lineWidth: 1)
+                                        .allowsHitTesting(false)
+                                    if isOverflowTile {
+                                        Button { showAllImages = true } label: {
+                                            ZStack {
+                                                tileShape.fill(Color.black.opacity(0.55))
+                                                Text("+\(overflow)")
+                                                    .riffetFont(.headline, weight: .semibold)
+                                                    .monospacedDigit()
+                                                    .foregroundStyle(.white)
+                                            }
+                                            .frame(width: tileSize, height: tileSize)
+                                            .contentShape(tileShape)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "查看其余 \(overflow) 张图片", bundle: .riffet))
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+            .frame(maxWidth: gridMaxWidth ?? .infinity, alignment: .trailing)
+
+            if count > 6 && showAllImages {
+                Button { showAllImages = false } label: {
+                    Text(String(localized: "收起图片", bundle: .riffet))
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.fg3)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(RiffetDimPressStyle())
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func imageItem(_ attachment: UserAttachment, tileSize: CGFloat?) -> some View {
+        if let id = attachment.id {
+            let known = knownMetadata(for: id)
+            let knownIsImage = known.map {
+                let mime = $0.mimeType.lowercased()
+                return mime.hasPrefix("image/") && mime != "image/svg+xml"
+            } ?? false
+            if !conversationAttachmentIsImage(attachment), !knownIsImage, attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
+                ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name, tileSize: tileSize, singleLongEdge: Self.singleLongEdge)
+            } else {
+                let label = (attachment.name == id ? known?.name : nil) ?? attachment.name
+                let size = conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue)
+                    ?? conversationPixelSize(known?.width?.doubleValue, known?.height?.doubleValue)
+                ConversationImage(workbench: workbench, projectID: projectID, source: "", label: label, attachmentID: id, pixelSize: size, trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+            }
+        } else if let path = attachment.path {
+            ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+        }
+    }
+
+    @ViewBuilder
+    private func fileCards(_ files: [UserAttachment]) -> some View {
+        let visibleFiles = (files.count > 4 && !showAllFiles) ? Array(files.prefix(4)) : files
+        VStack(alignment: .trailing, spacing: 8) {
+            ForEach(Array(visibleFiles.enumerated()), id: \.offset) { _, attachment in
+                if let id = attachment.id {
+                    let known = knownMetadata(for: id)
+                    let name = (attachment.name == id ? known?.name : nil) ?? attachment.name
+                    ConversationAttachmentLink(workbench: workbench, id: id, name: name, mimeType: attachment.mimeType ?? known?.mimeType, size: known?.size)
+                } else {
+                    ConversationFileCardSurface(
+                        name: attachment.name,
+                        mimeType: attachment.mimeType,
+                        subtitle: conversationFileMeta(name: attachment.name, size: nil)
+                    )
+                }
+            }
+            if files.count > 4 {
+                Button { showAllFiles.toggle() } label: {
+                    Text(showAllFiles ? String(localized: "收起文件", bundle: .riffet) : String(localized: "还有 \(files.count - 4) 个文件", bundle: .riffet))
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.fg3)
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(RiffetDimPressStyle())
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+/// Responsive user message bubble (84% up to 600pt, min 44pt) with 8-line default folding (§3.1 & §3.2).
+struct ConversationUserBubble: View {
+    let itemKey: String
+    let rawText: String
+    let attributed: AttributedString
+    let isOtherSender: Bool
+    let forceExpand: Bool
+    let padLayout: PadLayout
+    @Environment(\.palette) private var palette
+    @Environment(\.conversationDisclosureState) private var disclosureState
+    @Environment(\.conversationReadAction) private var readAction
+    @ScaledMetric(relativeTo: .body) private var fontSize = RiffetTranscript.proseSize
+    @State private var localExpanded = false
+
+    private var expandKey: String { "user-expand." + itemKey }
+    private var isExpanded: Bool {
+        get { forceExpand || (disclosureState?[expandKey] ?? localExpanded) }
+        nonmutating set {
+            if let disclosureState { disclosureState[expandKey] = newValue }
+            else { localExpanded = newValue }
+        }
+    }
+
+    private var estimatedInnerWidth: CGFloat {
+        let sceneWidth = padLayout.width > 0 ? padLayout.width : 390
+        let chrome = padLayout.sidebarInset + (padLayout.inspectorDocked ? RiffetMetrics.detailsWidth : 0)
+        let columnWidth = min(max(240, sceneWidth - chrome), RiffetMetrics.readingWidth) - 2 * RiffetMetrics.pageInset
+        return max(44, min(columnWidth * 0.84, 600) - 28)
+    }
+
+    private var isCollapsible: Bool {
+        let newlineCount = rawText.reduce(into: 0) { if $1 == "\n" { $0 += 1 } }
+        guard rawText.count >= 120 || newlineCount >= 9 else { return false }
+        let font = RiffetSans.uiFont(size: fontSize)
+        let layout = TextLayout(NSAttributedString(string: rawText, attributes: [.font: font]), width: estimatedInnerWidth)
+        let glyphs = layout.manager.glyphRange(for: layout.container)
+        var lines = 0
+        layout.manager.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in lines += 1 }
+        return lines >= 10
+    }
+
+    var body: some View {
+        let bubbleFill = isOtherSender ? palette.accentSoft : palette.bgBubble
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.groupRadius + RiffetSidePanes.subtitleGap / 2, style: .continuous)
+        let collapsible = isCollapsible
+        let collapsed = collapsible && !isExpanded
+
+        TrailingBubbleLayout(ratio: 0.84, maxWidth: 600, minWidth: 44) {
+            VStack(alignment: .trailing, spacing: 0) {
+                Text(attributed)
+                    .modifier(ConversationReadingFont())
+                    .foregroundStyle(palette.fg)
+                    .tint(palette.accent)
+                    .lineLimit(collapsed ? 8 : nil)
+                    .textSelection(.enabled)
+                    .frame(alignment: .leading)
+                    .mask {
+                        if collapsed {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 36)
+                            }
+                        } else {
+                            Color.black
+                        }
+                    }
+                if collapsible {
+                    Button {
+                        readAction()
+                        isExpanded.toggle()
+                    } label: {
+                        Text(collapsed ? String(localized: "展开全部", bundle: .riffet) : String(localized: "收起", bundle: .riffet))
+                            .riffetFont(.caption, weight: .medium)
+                            .foregroundStyle(palette.fg2)
+                            .frame(minHeight: RiffetMetrics.hitTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RiffetDimPressStyle())
+                    .padding(.top, RiffetSidePanes.subtitleGap / 2)
+                }
+            }
+            .padding(.horizontal, RiffetMetrics.chipInset)
+            .padding(.top, RiffetSidePanes.barGap)
+            .padding(.bottom, collapsible ? RiffetSidePanes.subtitleGap / 2 : RiffetSidePanes.barGap)
+            .background(bubbleFill, in: shape)
+            .overlay {
+                if isOtherSender {
+                    shape.strokeBorder(palette.accent.opacity(0.15), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+}
+
+/// Extracted leading `> ` quote strip shown right-aligned above the user message bubble (§5.4).
+struct ConversationUserQuoteStrip: View {
+    let text: String
+    @Environment(\.palette) private var palette
+    @State private var showFull = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+        TrailingBubbleLayout(ratio: 0.84, maxWidth: 600, minWidth: 44) {
+            Button { showFull = true } label: {
+                HStack(alignment: .top, spacing: 6) {
+                    Capsule()
+                        .fill(palette.lineStrong)
+                        .frame(width: 2)
+                    Image(systemName: "text.quote")
+                        .riffetFont(.meta)
+                        .foregroundStyle(palette.fg3)
+                        .padding(.top, RiffetSidePanes.subtitleGap / 2)
+                        .accessibilityHidden(true)
+                    Text(text)
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.fg3)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, RiffetSidePanes.barGap)
+                .padding(.vertical, RiffetTranscript.listItemGap)
+                .background(palette.bgSubtle.opacity(0.6), in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.line, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
+            .buttonStyle(RiffetDimPressStyle())
+            .sheet(isPresented: $showFull) {
+                NavigationStack {
+                    ScrollView {
+                        Text(text)
+                            .modifier(ConversationReadingFont())
+                            .foregroundStyle(palette.fg)
+                            .textSelection(.enabled)
+                            .padding(RiffetMetrics.pageInset)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .navigationTitle(String(localized: "引用内容", bundle: .riffet))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button(String(localized: "完成", bundle: .riffet)) { showFull = false }
+                        }
+                        ToolbarItem(placement: .primaryAction) {
+                            Button(String(localized: "复制", bundle: .riffet), systemImage: "doc.on.doc") {
+                                UIPasteboard.general.string = text
+                                showFull = false
+                            }
+                        }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+        }
     }
 }

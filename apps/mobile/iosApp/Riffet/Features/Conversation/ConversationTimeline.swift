@@ -298,6 +298,8 @@ struct ConversationTimelineItem: View {
     let workbench: Workbench
     let projectID: String
     @Environment(\.palette) private var palette
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.padLayout) private var padLayout
     @Environment(\.conversationSelectText) private var selectText
     @Environment(\.conversationQuote) private var quote
     @Environment(\.conversationMarkActions) private var markActions
@@ -343,32 +345,49 @@ struct ConversationTimelineItem: View {
                 if let delivery = callDelivery { return delivery.body }
                 return user.senderName == nil ? CallDeliveryKt.stripCallBrief(text: user.text) : user.text
             }()
-            VStack(alignment: .trailing, spacing: 8) {
-                if !user.attachments.isEmpty {
-                    ConversationUserAttachments(workbench: workbench, projectID: projectID, attachments: user.attachments)
+            let split = (peerMessage == nil && callDelivery == nil) ? conversationSplitLeadingQuotes(copyableText) : (quotes: [], body: copyableText)
+            let bubbleBody = split.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : split.body
+            let isOtherSender = user.senderName != nil || user.from != nil
+            let mentionBg = colorScheme == .dark ? palette.fg.opacity(0.10) : palette.bgElevated.opacity(0.75)
+            VStack(alignment: .trailing, spacing: 4) {
+                VStack(alignment: .trailing, spacing: 8) {
+                    if !user.references.isEmpty || !split.quotes.isEmpty {
+                        VStack(alignment: .trailing, spacing: 4) {
+                            ForEach(user.references, id: \.snapshotRef) { reference in
+                                ConversationSessionReferenceChip(workbench: workbench, recipientID: user.event.sessionId, reference: reference)
+                            }
+                            ForEach(Array(split.quotes.enumerated()), id: \.offset) { _, quoteText in
+                                ConversationUserQuoteStrip(text: quoteText)
+                            }
+                        }
+                    }
+                    if !user.attachments.isEmpty {
+                        ConversationUserAttachments(workbench: workbench, projectID: projectID, attachments: user.attachments)
+                    }
+                    if let peer = peerMessage {
+                        PeerMessageBubble(workbench: workbench, projectID: projectID, itemKey: user.key,
+                                          peer: peer, at: user.event.createdAt)
+                    } else if let delivery = callDelivery {
+                        CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
+                                           delivery: delivery, at: user.event.createdAt)
+                    } else if !bubbleBody.isEmpty {
+                        ConversationUserBubble(
+                            itemKey: user.key,
+                            rawText: bubbleBody,
+                            attributed: conversationUserMessageText(
+                                bubbleBody,
+                                linkColor: palette.accent,
+                                underlineColor: palette.lineStrong,
+                                agents: user.run?.native?.input.agents,
+                                mentionBackground: mentionBg
+                            ).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4)),
+                            isOtherSender: isOtherSender,
+                            forceExpand: findHighlight != nil,
+                            padLayout: padLayout
+                        )
+                    }
                 }
-                ForEach(user.references, id: \.snapshotRef) { reference in
-                    ConversationSessionReferenceChip(workbench: workbench, recipientID: user.event.sessionId, reference: reference)
-                }
-                if let peer = peerMessage {
-                    PeerMessageBubble(workbench: workbench, projectID: projectID, itemKey: user.key,
-                                      peer: peer, at: user.event.createdAt)
-                } else if let delivery = callDelivery {
-                    CallDeliveryBubble(workbench: workbench, projectID: projectID, callerSessionID: user.event.sessionId,
-                                       delivery: delivery, at: user.event.createdAt)
-                } else if !user.text.isEmpty {
-                    Text(conversationUserMessageText(
-                        copyableText,
-                        linkColor: palette.accent,
-                        underlineColor: palette.lineStrong,
-                        agents: user.run?.native?.input.agents,
-                        mentionBackground: palette.accentSoft
-                    ).highlighting(findHighlight, only: findHighlight?.nth, color: palette.warning.opacity(0.4))).modifier(ConversationReadingFont()).foregroundStyle(palette.fg).tint(palette.accent).textSelection(.enabled)
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                        .frame(maxWidth: 300, alignment: .trailing)
-                }
-                if peerMessage == nil && callDelivery == nil && (!user.text.isEmpty || user.senderName != nil) {
+                if peerMessage == nil && callDelivery == nil && (!user.text.isEmpty || !user.attachments.isEmpty || !user.references.isEmpty || user.senderName != nil) {
                     let sender = conversationAgentSender(user.from)
                     let date = ServerTime.date(user.event.createdAt)
                     if user.senderName != nil || sender != nil || date != nil {
@@ -386,6 +405,7 @@ struct ConversationTimelineItem: View {
                 }
                 if let sendFailure, let run = user.run {
                     sendFailureNotice(sendFailure, run: run, key: user.key)
+                        .padding(.top, 4)
                 } else if let run = user.run, !user.failureShown, !noticeOwnsRecovery,
                    case let label = messageOwnsCheck ? (blockage.map({ L10n.shared.blockageTitle(blockage: $0) }) ?? "") : nativeDeliveryLabel(run, stopShown: stopShown && !(blockage?.reason == "stop_release_unconfirmed" && blockage?.target?.runId == run.id), hasTurnOutput: hasTurnOutput), !label.isEmpty {
                     let status = Label { Text(label) } icon: {
@@ -440,7 +460,7 @@ struct ConversationTimelineItem: View {
                         .riffetFont(.caption).foregroundStyle(palette.accent)
                         .disabled(workbench.sendState.pendingRunIds.contains(run.id))
                 }
-            }.frame(maxWidth: .infinity, alignment: .trailing).padding(.leading, 30)
+            }.frame(maxWidth: .infinity, alignment: .trailing)
                 .task(id: "\(user.run?.id ?? ""):\(needsCheck):\(workbench.isConnected)") {
                     guard let run = user.run, needsCheck, let session = workbench.selected, session.id == run.sessionId else { return }
                     let entry = try? await workbench.loadCatalog(session.agentID, profileID: session.backendProfileId, projectID: session.projectId)
@@ -842,7 +862,7 @@ struct ConversationUnresolvedAttachment: View {
             if let known {
                 if known.mimeType.lowercased().hasPrefix("image/"), known.mimeType.lowercased() != "image/svg+xml" {
                     ConversationImage(workbench: workbench, projectID: projectID, source: "", label: known.name, attachmentID: id, pixelSize: conversationPixelSize(known.width?.doubleValue, known.height?.doubleValue), trailing: true, maxHeight: singleLongEdge, maxWidth: singleLongEdge, tileSize: tileSize)
-                } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name, mimeType: known.mimeType) }
+                } else { ConversationAttachmentLink(workbench: workbench, id: id, name: known.name, mimeType: known.mimeType, size: known.size) }
             } else { ConversationAttachmentLink(workbench: workbench, id: id, name: name) }
         }
         .task(id: allowed ? key : nil) {
@@ -865,6 +885,7 @@ struct ConversationAttachmentLink: View {
     let id: String
     let name: String
     var mimeType: String? = nil
+    var size: Int64? = nil
     private var pdf: Bool { mimeType?.lowercased() == "application/pdf" || (name as NSString).pathExtension.lowercased() == "pdf" }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.palette) private var palette
@@ -872,13 +893,21 @@ struct ConversationAttachmentLink: View {
     @State private var file: ProjectTempCopy?
     @State private var error: String?
     @State private var loading = false
+    private var resolvedSize: Int64? {
+        if let size, size > 0 { return size }
+        let key = workbench.resources.transcriptImages.attachmentKey(workbench.resources.attachmentURL(id)?.absoluteString ?? id)
+        return ConversationLayoutMemo.shared.metadata(attachment: key)?.size
+    }
     var body: some View {
         VStack(alignment: .trailing) {
             Button { showPreview = true } label: {
-                Label(name, systemImage: "doc").riffetFont(.caption).lineLimit(1).truncationMode(.middle)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(palette.press, in: Capsule())
-            }.buttonStyle(.plain).foregroundStyle(palette.fg3).frame(maxWidth: 240, alignment: .trailing)
+                ConversationFileCardSurface(
+                    name: name,
+                    mimeType: mimeType,
+                    subtitle: conversationFileMeta(name: name, size: resolvedSize)
+                )
+            }
+            .buttonStyle(RiffetDimPressStyle())
         }.sheet(isPresented: $showPreview, onDismiss: { file = nil }) {
             NavigationStack {
                 Group {
@@ -975,7 +1004,21 @@ private struct ConversationSessionReferenceChip: View {
     @State private var error: String?
     @Environment(\.palette) private var palette
     var body: some View {
-        Button { opened = true } label: { Label(reference.title, systemImage: "text.bubble").riffetFont(.caption) }
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+        Button { opened = true } label: {
+            Label(reference.title, systemImage: "text.bubble")
+                .riffetFont(.caption)
+                .foregroundStyle(palette.fg2)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .background(palette.bgSubtle, in: shape)
+                .overlay {
+                    shape.strokeBorder(palette.line, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+        }
+        .buttonStyle(RiffetDimPressStyle())
         .sheet(isPresented: $opened) {
             NavigationStack {
                 ScrollView {

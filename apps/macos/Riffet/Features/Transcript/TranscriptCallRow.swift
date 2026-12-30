@@ -79,17 +79,38 @@ struct CallRowSpec: Equatable {
         )
     }
 
-    /// Highlights inline `@mentions` on a sent user message bubble using the existing `riffetCodeChip` fill.
+    /// Highlights inline `@mentions` on a sent user message bubble with high-contrast elevated fill
+    /// and accent ink so mentions stand out clearly on `bgBubble` in both light and dark appearances.
     nonisolated static func highlightUserMentions(_ base: NSAttributedString, text: String, agents: [AgentMention]?, style: TranscriptStyle) -> NSAttributedString {
         guard let agents, !agents.isEmpty else { return base }
         let labels = agents.map { agentMentionLabel(mention: $0, fallbackLabel: builtinAgentLabel($0.backendId)) }
         let ranges = mentionRanges(text: text, labels: labels)
         guard !ranges.isEmpty else { return base }
         let marked = NSMutableAttributedString(attributedString: base)
-        let chipFill = style.color(\.accentSoft)
+        let chipFill = style.dark ? style.color(\.fg, 0.10) : style.color(\.bgElevated, 0.75)
+        let chipForeground = style.color(\.accent)
+        let characters = marked.mutableString
+        let breathing = MarkdownStyle.inlineCodePad + MarkdownStyle.inlineCodeMargin
+        func isSpace(_ unit: unichar) -> Bool { unit == 0x20 || unit == 0xA0 || unit == 0x202F || unit == 0x09 || unit == 0x0A }
+        func addKern(_ delta: CGFloat, at index: Int) {
+            guard delta > 0, index >= 0, index < characters.length else { return }
+            let current = marked.attribute(.kern, at: index, effectiveRange: nil) as? CGFloat ?? 0
+            marked.addAttribute(.kern, value: current + delta, range: NSRange(location: index, length: 1))
+        }
         for range in ranges {
             let nsRange = NSRange(location: Int(range.start), length: Int(range.end - range.start))
-            if NSMaxRange(nsRange) <= marked.length { marked.addAttribute(.riffetCodeChip, value: chipFill, range: nsRange) }
+            guard nsRange.location >= 0, nsRange.length > 0, NSMaxRange(nsRange) <= marked.length else { continue }
+            marked.addAttribute(.riffetCodeChip, value: chipFill, range: nsRange)
+            marked.addAttribute(.foregroundColor, value: chipForeground, range: nsRange)
+            if nsRange.location > 0 {
+                let prev = characters.character(at: nsRange.location - 1)
+                addKern(isSpace(prev) ? 2 : breathing, at: nsRange.location - 1)
+            }
+            let after = NSMaxRange(nsRange)
+            if after < characters.length {
+                let next = characters.character(at: after)
+                addKern(isSpace(next) ? 2 : breathing, at: after - 1)
+            }
         }
         return marked
     }
@@ -108,19 +129,24 @@ extension RowBuilder {
         return h + Space.xxs * 2
     }
 
-    /// Renders a returned `[Riffet 调用结果]` delivery envelope as a muted bubble with sender attribution.
+    /// Renders a returned `[Riffet 调用结果]` delivery envelope as a collaborative bubble with sender attribution.
     mutating func placeDeliveryBubble(body message: String, sender: String, sessionId: String, detail: String?, right: CGFloat, limit: CGFloat, y: CGFloat) -> CGFloat {
         var cursor = y
+        let padX: CGFloat = 16
         let body = text.plain(message, size: MarkdownStyle.bodySize, color: style.color(\.fg), lineHeight: MarkdownStyle.bodyLineHeight, linkify: true)
-        let layout = TextLayout(body, width: limit - 28)
-        let bubble = CGSize(width: layout.size.width + 28, height: layout.size.height + 20)
+        let layout = TextLayout(body, width: max(44, limit - padX * 2))
+        let multiLine = Self.textLineCount(layout) > 1
+        let padY: CGFloat = multiLine ? 12 : 10
+        let bubbleWidth = min(limit, max(44, layout.size.width + padX * 2))
+        let bubble = CGSize(width: bubbleWidth, height: layout.size.height + padY * 2)
         let origin = CGPoint(x: right - bubble.width, y: cursor)
         fragments.append(Fragment(
             frame: CGRect(origin: origin, size: bubble),
-            kind: .box(BoxSpec(fill: style.color(\.bgSubtle), stroke: style.color(\.line), radius: style.radii.floating))
+            kind: .box(BoxSpec(fill: style.color(\.accentSoft), stroke: style.color(\.accent, 0.15), radius: style.radii.floating))
         ))
+        let textX = bubbleWidth == 44 ? origin.x + max(0, (bubbleWidth - layout.size.width) / 2) : origin.x + padX
         fragments.append(Fragment(
-            frame: CGRect(x: origin.x + 14, y: origin.y + 10, width: layout.size.width, height: layout.size.height),
+            frame: CGRect(x: textX, y: origin.y + padY, width: layout.size.width, height: layout.size.height),
             kind: .text(layout, selectable: true)
         ))
         cursor += bubble.height + 4
@@ -138,7 +164,117 @@ extension RowBuilder {
             frame: CGRect(x: right - attrLayout.size.width, y: cursor, width: attrLayout.size.width, height: attrLayout.size.height),
             kind: .text(attrLayout, selectable: false)
         ))
-        return (cursor + attrLayout.size.height + 6) - y
+        return (cursor + attrLayout.size.height) - y
+    }
+
+    mutating func flowImages(_ items: [(CGSize, ImageSpec)], right: CGFloat, width: CGFloat, y: CGFloat, spacing: CGFloat) -> CGFloat {
+        var lines: [[(CGSize, ImageSpec)]] = [[]]
+        var used: CGFloat = 0
+        for item in items {
+            if !lines[lines.count - 1].isEmpty, used + spacing + item.0.width > width {
+                lines.append([])
+                used = 0
+            }
+            used += (lines[lines.count - 1].isEmpty ? 0 : spacing) + item.0.width
+            lines[lines.count - 1].append(item)
+        }
+        var cursor = y
+        let radius = min(8, style.radii.container)
+        for (index, line) in lines.enumerated() {
+            if index > 0 { cursor += spacing }
+            let lineWidth = line.reduce(0) { $0 + $1.0.width } + spacing * CGFloat(max(0, line.count - 1))
+            var cx = right - lineWidth
+            let height = line.map(\.0.height).max() ?? 0
+            for item in line {
+                let frame = CGRect(x: cx, y: cursor, width: item.0.width, height: item.0.height)
+                if item.1.failed {
+                    fragments.append(Fragment(frame: frame, kind: .box(BoxSpec(fill: style.color(\.bgSubtle), stroke: style.color(\.line), radius: radius))))
+                }
+                fragments.append(Fragment(frame: frame, kind: .image(item.1)))
+                cx += item.0.width + spacing
+            }
+            cursor += height
+        }
+        return cursor - y
+    }
+
+    static func textLineCount(_ layout: TextLayout) -> Int {
+        let glyphs = layout.manager.glyphRange(for: layout.container)
+        var count = 0
+        layout.manager.enumerateLineFragments(forGlyphRange: glyphs) { _, _, _, _, _ in count += 1 }
+        return count
+    }
+
+    /// Extracts leading `> ` quote blocks from a user message. If no non-blank body remains, keeps
+    /// the original message verbatim so quote-only prompts still render in a bubble.
+    static func splitLeadingQuotes(_ text: String) -> (quotes: [String], body: String) {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        var quotes: [String] = []
+        var index = 0
+        func isQuoteLine(_ line: String) -> Bool {
+            line == ">" || line.hasPrefix("> ")
+        }
+        while index < lines.count && isQuoteLine(lines[index]) {
+            var quote: [String] = []
+            while index < lines.count && isQuoteLine(lines[index]) {
+                let line = lines[index]
+                quote.append(line.hasPrefix("> ") ? String(line.dropFirst(2)) : "")
+                index += 1
+            }
+            quotes.append(quote.joined(separator: "\n"))
+            while index < lines.count && lines[index].trimmingCharacters(in: .whitespaces).isEmpty {
+                index += 1
+            }
+        }
+        guard !quotes.isEmpty else { return ([], text) }
+        let body = index < lines.count ? lines[index...].joined(separator: "\n") : ""
+        guard !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ([], text) }
+        return (quotes, body)
+    }
+
+    /// Semantic SF Symbol for a non-image file attachment across the 8 design-spec categories (§5.2).
+    static func fileAttachmentSymbol(name: String, mimeType: String?) -> String {
+        let ext = (name as NSString).pathExtension.lowercased()
+        let mime = mimeType?.lowercased() ?? ""
+        if ext == "pdf" || mime == "application/pdf" { return "doc.richtext" }
+        if ["csv", "tsv", "xls", "xlsx", "numbers", "ods"].contains(ext) || mime.contains("csv") || mime.contains("spreadsheet") || mime.contains("excel") {
+            return "tablecells"
+        }
+        if [
+            "swift", "ts", "tsx", "js", "jsx", "mjs", "cjs", "kt", "kts", "java", "py", "rs", "go",
+            "c", "h", "cpp", "hpp", "cc", "cs", "rb", "php", "sh", "bash", "zsh", "fish",
+            "json", "yaml", "yml", "toml", "xml", "html", "htm", "css", "scss", "less", "sql",
+            "gradle", "pbxproj", "dockerfile", "makefile", "lua", "r", "m", "mm", "vue", "svelte",
+        ].contains(ext) || mime.contains("json") || mime.contains("javascript") || mime.contains("xml") {
+            return "chevron.left.forwardslash.chevron.right"
+        }
+        if ["md", "markdown", "txt", "rtf", "doc", "docx", "pages", "odt", "log"].contains(ext) || mime.hasPrefix("text/") {
+            return "doc.text"
+        }
+        if ["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "rar", "dmg", "pkg", "jar", "war"].contains(ext) || mime.contains("zip") || mime.contains("compressed") || mime.contains("archive") {
+            return "doc.zipper"
+        }
+        if ["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "aiff", "wma"].contains(ext) || mime.hasPrefix("audio/") {
+            return "waveform"
+        }
+        if ["mp4", "mov", "m4v", "mkv", "avi", "webm", "wmv", "flv"].contains(ext) || mime.hasPrefix("video/") {
+            return "film"
+        }
+        return "doc"
+    }
+
+    /// Middle-truncates a filename while preserving its extension (`architecture-…-v2.pdf`).
+    static func middleTruncatedFilename(_ name: String, maxLength: Int = 32) -> String {
+        guard name.count > maxLength else { return name }
+        let ext = (name as NSString).pathExtension
+        let stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+        let suffix = ext.isEmpty ? "" : ".\(ext)"
+        let budget = max(6, maxLength - suffix.count - 1)
+        if stem.count <= budget { return name }
+        let tailCount = min(max(3, budget / 3), stem.count / 2)
+        let headCount = max(3, budget - tailCount)
+        return "\(stem.prefix(headCount))…\(stem.suffix(tailCount))\(suffix)"
     }
 }
 

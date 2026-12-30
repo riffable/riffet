@@ -30,6 +30,8 @@ import { markdownBlocks } from './markdownBlocks';
 import { MarkdownTable, MarkdownTableCell } from './MarkdownTable';
 import { mayContainMath, useMath, type MathModules } from './mathRenderer';
 import { useRemembered } from './rememberedState';
+import { InlineWebLink } from './InlineWebLink';
+import { isBareWebAutolink } from './userLinkPresentation';
 import { VisualizationPreview } from './VisualizationPreview';
 import { rewriteVisualizationReferences, visualizationReferenceFromHref } from '../../../../../packages/timeline/src/index';
 import { BUILTIN_DIAGRAM_LANGUAGES, PROSE_BUDGET } from '@contracts';
@@ -338,8 +340,8 @@ const components: Components = {
   h5: (props) => <MarkdownHeadingElement tag="h5" {...props} />,
   h6: (props) => <MarkdownHeadingElement tag="h6" {...props} />,
   pre: ({ children, node }) => markdownPre(children, node),
-  a({ children, href }) {
-    return <InsideLink.Provider value><MarkdownLink href={href}>{children}</MarkdownLink></InsideLink.Provider>;
+  a({ children, href, node }) {
+    return <InsideLink.Provider value><MarkdownLink href={href} node={node}>{children}</MarkdownLink></InsideLink.Provider>;
   },
   code({ children, className }) {
     if (className && /\bmath-inline\b/.test(className)) return <PendingMath display={false}>{children}</PendingMath>;
@@ -364,10 +366,11 @@ const components: Components = {
  * A link to a local file opens it in the side preview. The href is the file itself, so a modified
  * or middle click opens it in a tab and the browser's own "save link" downloads it.
  */
-function MarkdownLink({ href, children }: { href: string | undefined; children: ReactNode }) {
+function MarkdownLink({ href, node, children }: { href: string | undefined; node?: ExtraProps['node']; children: ReactNode }) {
   const { t } = useLingui();
   const files = useFileAccess();
   const resources = useTranscriptResources();
+  const block = useContext(FenceBlock);
   const visualization = visualizationReferenceFromHref(href);
   if (visualization) {
     if (resources) {
@@ -384,7 +387,17 @@ function MarkdownLink({ href, children }: { href: string | undefined; children: 
     if (target.kind !== 'web' || /^\/api\//.test(href)) return <span>{children}</span>;
   }
   if (target.kind === 'text') return <Tip label={href}><span>{children}</span></Tip>;
-  if (target.kind === 'web') return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  if (target.kind === 'web') {
+    if (href) {
+      const rawText = textOf(children);
+      const hasRichChildren = !node?.children || node.children.length !== 1 || node.children[0]?.type !== 'text';
+      const hasExplicitTitle = Boolean(node?.properties && 'title' in node.properties && node.properties.title);
+      if (isBareWebAutolink(href, rawText, { hasExplicitTitle, hasRichChildren })) {
+        return <InlineWebLink href={href} rawText={rawText} resolveTitle={!block.live} />;
+      }
+    }
+    return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
+  }
   // Only file links are left here; without a file service they are plain text (and `files` narrows below).
   if (!files) return <Tip label={href}><span>{children}</span></Tip>;
   const path = resolveTranscriptPath(files, target.path);

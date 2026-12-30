@@ -17,29 +17,87 @@ struct TranscriptText {
     func plain(_ string: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, mono: Bool = false, lineHeight: CGFloat? = nil, linkify: Bool = false) -> NSAttributedString {
         let font = mono ? style.mono(size, weight) : style.font(size, weight)
         var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
-        if let lineHeight {
+        let lineSpacing = lineHeight.map { style.lineGap(size: size, lineHeight: $0) }
+        if let lineSpacing {
             let paragraph = NSMutableParagraphStyle()
-            paragraph.lineSpacing = style.lineGap(size: size, lineHeight: lineHeight)
+            paragraph.lineSpacing = lineSpacing
             attributes[.paragraphStyle] = paragraph
         }
         guard linkify else { return NSAttributedString(string: string, attributes: attributes) }
         let pieces = BareURLs.split(string, includeEmails: false)
-        guard pieces.contains(where: { $0.link != nil }) else { return NSAttributedString(string: string, attributes: attributes) }
+        let hasLinks = pieces.contains(where: { $0.link != nil })
         let result = NSMutableAttributedString()
-        var linkAttributes = attributes
-        linkAttributes[.foregroundColor] = style.color(style.link)
-        linkAttributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
-        linkAttributes[.underlineColor] = style.color(\.lineStrong)
-        for piece in pieces {
-            if let link = piece.link {
-                var run = linkAttributes
-                run[.link] = link
-                result.append(NSAttributedString(string: piece.text, attributes: run))
-            } else {
-                result.append(NSAttributedString(string: piece.text, attributes: attributes))
+        if hasLinks {
+            var linkAttributes = attributes
+            linkAttributes[.foregroundColor] = style.color(style.link)
+            linkAttributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            linkAttributes[.underlineColor] = style.color(\.lineStrong)
+            for piece in pieces {
+                if let link = piece.link {
+                    var run = linkAttributes
+                    run[.link] = link
+                    result.append(NSAttributedString(string: piece.text, attributes: run))
+                } else {
+                    result.append(NSAttributedString(string: piece.text, attributes: attributes))
+                }
+            }
+        } else {
+            result.append(NSAttributedString(string: string, attributes: attributes))
+        }
+        Self.applySoftBreakParagraphStyles(to: result, lineSpacing: lineSpacing)
+        return result
+    }
+
+    /// Applies per-paragraph wrapping for linkified user messages without altering the underlying
+    /// characters (so copy, selection, find highlights, and `@mention` offsets remain exact).
+    /// Paragraphs containing a bare URL (≥ 24 chars) or an unspaced ASCII identifier (≥ 28 chars)
+    /// switch to character wrapping so long tokens start immediately after preceding prose instead
+    /// of pushing to the next line and tearing a large gap.
+    private static func applySoftBreakParagraphStyles(to attributed: NSMutableAttributedString, lineSpacing: CGFloat?) {
+        let ns = attributed.string as NSString
+        guard ns.length > 0 else { return }
+        let wordStyle = NSMutableParagraphStyle()
+        wordStyle.lineBreakMode = .byWordWrapping
+        wordStyle.lineBreakStrategy = .standard
+        if let lineSpacing { wordStyle.lineSpacing = lineSpacing }
+
+        let charStyle = NSMutableParagraphStyle()
+        charStyle.lineBreakMode = .byCharWrapping
+        charStyle.lineBreakStrategy = .standard
+        if let lineSpacing { charStyle.lineSpacing = lineSpacing }
+
+        var offset = 0
+        while offset < ns.length {
+            let range = ns.paragraphRange(for: NSRange(location: offset, length: 0))
+            let paragraphText = ns.substring(with: range)
+            let needsCharWrap = hasLongLink(in: attributed, range: range) || hasLongUnspacedASCII(in: paragraphText)
+            attributed.addAttribute(.paragraphStyle, value: needsCharWrap ? charStyle : wordStyle, range: range)
+            offset = NSMaxRange(range)
+        }
+    }
+
+    private static func hasLongLink(in attributed: NSAttributedString, range: NSRange) -> Bool {
+        var found = false
+        attributed.enumerateAttribute(.link, in: range, options: []) { value, sub, stop in
+            if value != nil, sub.length >= 24 {
+                found = true
+                stop.pointee = true
             }
         }
-        return result
+        return found
+    }
+
+    private static func hasLongUnspacedASCII(in text: String) -> Bool {
+        var run = 0
+        for scalar in text.unicodeScalars {
+            if scalar.value > 0x20 && scalar.value < 0x7F {
+                run += 1
+                if run >= 28 { return true }
+            } else {
+                run = 0
+            }
+        }
+        return false
     }
 
     /// An SF Symbol as a text attachment, centred on the cap height of a [size]pt line.

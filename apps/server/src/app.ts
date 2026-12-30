@@ -119,6 +119,7 @@ import { registerVoiceRoutes } from './routes/voice.js';
 import { registerChangesRoutes } from './routes/changes.js';
 import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerOcrRoutes } from './routes/ocr.js';
+import { registerUrlTitleRoutes } from './routes/url-title.js';
 import { closeImageOcr, imageOcrCache } from './previews/image-ocr.js';
 import { changesTransport } from './workspace/index-client.js';
 import { ChangesClient, changesExecutable } from './changes/client.js';
@@ -973,6 +974,7 @@ export async function createApp(options: AppOptions = {}) {
   registerWorkspaceRoutes(app,deps);
   registerChangesRoutes(app,deps,timeline);
   registerOcrRoutes(app);
+  registerUrlTitleRoutes(app,store);
   registerGitRoutes(app,deps,{
     pullRequest:(project,branch)=>codeHosting.pullRequestForProject(project,branch),
     createPullRequest:(project,branch,options)=>codeHosting.createPullRequestForProject(project,branch,options),

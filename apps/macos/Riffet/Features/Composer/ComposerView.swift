@@ -56,7 +56,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
     @State private var focusBoundary = ComposerFocusBoundary()
     @State private var dictation = MacDictationSession()
 
-    private let lineHeight: CGFloat = 21
+    private let lineHeight: CGFloat = 24
     private let fullscreenButtonSize: CGFloat = 28
 
     private var isFullscreen: Bool { fullscreen?.wrappedValue == true }
@@ -201,35 +201,91 @@ struct ComposerView<Controls: View, Trailing: View>: View {
         .zIndex(menuOpen ? 10 : 0)
     }
 
-    /// The input surface: attachments, the text view and the toolbar.
-    private var box: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if !model.items.isEmpty || !features.references.isEmpty || model.desktopContext != nil {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: Space.sm) {
-                        if let context = model.desktopContext {
-                            DesktopContextChip(context: context) { model.desktopContext = nil }
-                                .transition(.opacity)
+    private static func isComposerImage(_ item: ComposerModel.Item) -> Bool {
+        let mime = item.file.mimeType.lowercased()
+        return mime.hasPrefix("image/") && mime != "image/svg+xml"
+    }
+
+    @ViewBuilder
+    private var attachmentRail: some View {
+        let hasContextRow = model.desktopContext != nil || !features.references.isEmpty
+        let imageItems = model.items.filter(Self.isComposerImage)
+        let fileItems = model.items.filter { !Self.isComposerImage($0) }
+        if hasContextRow || !imageItems.isEmpty || !fileItems.isEmpty {
+            let fileRowCount = (fileItems.count + 1) / 2
+            let layerCount = (hasContextRow ? 1 : 0) + (imageItems.isEmpty ? 0 : 1) + (fileItems.isEmpty ? 0 : 1)
+            let estimatedHeight = Space.md
+                + (hasContextRow ? CGFloat(28) : 0)
+                + (imageItems.isEmpty ? 0 : CGFloat(70))
+                + (fileItems.isEmpty ? 0 : CGFloat(fileRowCount) * 44 + CGFloat(max(0, fileRowCount - 1)) * Space.sm + 6)
+                + CGFloat(max(0, layerCount - 1)) * Space.sm
+            let layers = VStack(alignment: .leading, spacing: Space.sm) {
+                if hasContextRow {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Space.sm) {
+                            if let context = model.desktopContext {
+                                DesktopContextChip(context: context) { model.desktopContext = nil }
+                                    .transition(.opacity)
+                            }
+                            ForEach(features.references, id: \.self) { reference in
+                                ReferenceChip(reference: reference, remove: { features.removeReference?(reference) }, open: reference.sessionId.map { id in { features.openSessionReference?(id) } })
+                                    .transition(.opacity)
+                            }
                         }
-                        ForEach(features.references, id: \.self) { reference in
-                            ReferenceChip(reference: reference, remove: { features.removeReference?(reference) }, open: reference.sessionId.map { id in { features.openSessionReference?(id) } })
-                                .transition(.opacity)
+                        .padding(.horizontal, Space.md)
+                    }
+                }
+                if !imageItems.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: Space.sm) {
+                            ForEach(imageItems) { item in
+                                AttachmentChip(item: item, projectId: features.projectId, unavailableReason: serverUnavailableReason, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
+                                    .transition(.opacity)
+                            }
                         }
-                        ForEach(model.items) { item in
-                            AttachmentChip(item: item, projectId: features.projectId, unavailableReason: serverUnavailableReason, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
-                                .transition(.opacity)
+                        .padding(.horizontal, Space.md)
+                        .padding(.top, Space.xs)
+                    }
+                }
+                if !fileItems.isEmpty {
+                    let rowStarts = Array(stride(from: 0, to: fileItems.count, by: 2))
+                    VStack(alignment: .leading, spacing: Space.sm) {
+                        ForEach(rowStarts, id: \.self) { start in
+                            HStack(spacing: Space.sm) {
+                                ForEach(fileItems[start..<min(start + 2, fileItems.count)]) { item in
+                                    AttachmentChip(item: item, projectId: features.projectId, unavailableReason: serverUnavailableReason, retry: { model.retry(item.id, upload: upload) }, remove: { model.remove(item.id) })
+                                        .transition(.opacity)
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, Space.md)
-                    .padding(.top, 6)
+                    .padding(.top, Space.xs)
                 }
-                .padding(.top, Space.sm)
-                .transition(.opacity)
             }
+            .padding(.top, Space.md)
+
+            if estimatedHeight > 148 {
+                ScrollView(.vertical, showsIndicators: true) {
+                    layers
+                }
+                .frame(height: 148)
+                .transition(.opacity)
+            } else {
+                layers
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    /// The input surface: attachments, the text view and the toolbar.
+    private var box: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            attachmentRail
             ZStack(alignment: .topLeading) {
                 if model.text.isEmpty && !composing {
                     Text(placeholder)
-                        .font(RiffetFont.body)
+                        .font(.riffet(size: S(MarkdownStyle.bodySize)))
                         .foregroundStyle(palette.fg4)
                         .padding(.top, Space.xxs)
                         .allowsHitTesting(false)
@@ -244,7 +300,7 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                     onFocusAnswered: { [model] in model.focusAnswered = $0 },
                     caretRequest: model.caretRequest,
                     enterSends: features.enterSends,
-                    fontSize: S(14),
+                    fontSize: S(MarkdownStyle.bodySize),
                     resize: motion,
                     onSubmit: { interrupt in if sendEnabled && !model.schedulingLater { submit(interrupt: interrupt) } },
                     onPasteFiles: { board in serverUnavailableReason == nil ? model.paste(upload: upload) : ComposerModel.holdsAttachment(board) },
@@ -714,58 +770,18 @@ struct AttachmentChip: View {
     @State private var previewHidden = false
 
     var body: some View {
-        HStack(spacing: Space.sm) {
+        Group {
             if isImage {
-                Button(action: preview) { thumbnail.contentShape(Rectangle()) }
-                    .buttonStyle(.plain)
-                    .opacity(previewHidden ? 0 : 1)
-                    .tip("预览")
-                    .accessibilityLabel("预览")
-                    .accessibilityValue(Text(verbatim: displayName))
+                imageTile
             } else {
-                thumbnail.accessibilityHidden(true)
+                fileCard
             }
-            VStack(alignment: .leading, spacing: 1) {
-                Text(displayName).font(RiffetFont.caption).foregroundStyle(palette.fg).lineLimit(1)
-                Group {
-                    switch item.state {
-                    case .queued: Text("等待上传")
-                    case .uploading:
-                        if let source = item.file.source, source.size > 0 {
-                            Text(Double(item.file.progress.sent) / Double(source.size), format: .percent.precision(.fractionLength(0)))
-                        } else { Text("上传中…") }
-                    case let .uploaded(attachment):
-                        let byteCount = Int64(item.file.bytes.size) > 0 ? Int64(item.file.bytes.size) : attachment.size
-                        Text(ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file))
-                    case let .failed(failure):
-                        HStack(spacing: Space.xs) {
-                            if let detail = failure.detail {
-                                Button(failure.message) { failureDetail = detail }
-                                    .buttonStyle(.plain).foregroundStyle(palette.danger).tip("查看详情")
-                            } else {
-                                Text(failure.message).foregroundStyle(palette.danger)
-                            }
-                            Button("重试", action: retry).buttonStyle(.plain).foregroundStyle(palette.accent).fixedSize()
-                                .disabled(unavailableReason != nil).tip(unavailableReason ?? "")
-                        }
-                    }
-                }
-                .font(RiffetFont.footnote)
-                .foregroundStyle(palette.fg3)
-                .lineLimit(1)
-            }
-            .frame(maxWidth: 150, alignment: .leading)
-            .noticeSheet("错误详情", message: $failureDetail)
         }
-        .padding(Space.xs)
-        .padding(.trailing, Space.xs)
-        .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
             Button(action: remove) {
                 Image(icon: "xmark").font(.riffet(size: S(8), weight: .bold))
                     .foregroundStyle(palette.primaryFg)
-                    .frame(width: Space.lg, height: Space.lg)
+                    .frame(width: 20, height: 20)
                     .background(Circle().fill(palette.fg3))
                     .frame(width: Space.xl, height: Space.xl)
                     .contentShape(Rectangle())
@@ -779,40 +795,143 @@ struct AttachmentChip: View {
             .allowsHitTesting(hovering || removeFocused)
         }
         .onHover { hovering = $0 }
+        .noticeSheet("错误详情", message: $failureDetail)
         .task(id: item.id) {
             guard isImage, item.file.preview == nil, loadedPreview == nil, case let .uploaded(attachment) = item.state else { return }
             loadedPreview = await ImageLoader.shared.image(for: .attachment(attachment.id), projectId: projectId)
         }
     }
 
-    private var thumbnail: some View {
-        Group {
-            if let preview = item.file.preview ?? loadedPreview {
-                Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
-            } else if isImage {
-                Image(icon: "photo").font(RiffetFont.body).foregroundStyle(palette.fg3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(palette.bgMuted)
-            } else {
-                Image(icon: "doc.fill").font(RiffetFont.body).foregroundStyle(palette.fg3)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(palette.bgMuted)
+    private var imageTile: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
+        return ZStack {
+            switch item.state {
+            case .queued, .uploading:
+                VStack(spacing: Space.xxs) {
+                    Spinner(size: .small)
+                    if case .uploading = item.state, let source = item.file.source, source.size > 0 {
+                        Text(Double(item.file.progress.sent) / Double(source.size), format: .percent.precision(.fractionLength(0)))
+                            .font(RiffetFont.footnote)
+                            .monospacedDigit()
+                            .foregroundStyle(palette.fg3)
+                    }
+                }
+                .frame(width: 64, height: 64)
+                .background(palette.bgSubtle, in: shape)
+                .overlay(shape.strokeBorder(palette.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            case let .failed(failure):
+                VStack(spacing: Space.xxs) {
+                    Image(icon: "photo")
+                        .font(RiffetFont.body)
+                        .foregroundStyle(palette.danger)
+                    Button("重试", action: retry)
+                        .buttonStyle(.plain)
+                        .font(RiffetFont.footnote)
+                        .foregroundStyle(palette.accent)
+                        .disabled(unavailableReason != nil)
+                        .tip(unavailableReason ?? failure.message)
+                }
+                .frame(width: 64, height: 64)
+                .background(palette.bgSubtle, in: shape)
+                .overlay(shape.strokeBorder(palette.danger.opacity(0.45), lineWidth: 1))
+                .onTapGesture {
+                    if let detail = failure.detail { failureDetail = detail }
+                }
+            case .uploaded:
+                Button(action: preview) {
+                    Group {
+                        if let preview = item.file.preview ?? loadedPreview {
+                            Image(nsImage: preview).resizable().aspectRatio(contentMode: .fill)
+                        } else {
+                            Image(icon: "photo").font(RiffetFont.body).foregroundStyle(palette.fg3)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(palette.bgMuted)
+                        }
+                    }
+                    .frame(width: 64, height: 64)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(palette.line, lineWidth: 1))
+                    .background(ImageViewerAnchorView(anchor: imageAnchor).id(item.id).allowsHitTesting(false))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(previewHidden ? 0 : 1)
+                .tip(item.file.name)
+                .accessibilityLabel("预览")
+                .accessibilityValue(Text(verbatim: item.file.name))
             }
         }
-        .frame(width: 36, height: 36)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .background(ImageViewerAnchorView(anchor: imageAnchor).id(item.id).allowsHitTesting(false))
+        .frame(width: 64, height: 64)
     }
 
-    private var isImage: Bool { item.file.mimeType.hasPrefix("image/") }
+    private var fileCard: some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.container, style: .continuous)
+        return HStack(spacing: Space.sm) {
+            ZStack {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(palette.bgMuted)
+                Image(icon: RowBuilder.fileAttachmentSymbol(name: item.file.name, mimeType: item.file.mimeType))
+                    .font(.riffet(size: S(14)))
+                    .foregroundStyle(palette.fg2)
+            }
+            .frame(width: 28, height: 28)
+            .accessibilityHidden(true)
 
-    private var displayName: String {
-        let name = item.file.name
-        if name.hasPrefix("粘贴的图片") || name.hasPrefix("pasted.") { // i18n-ignore: matches generated attachment file name
-            let ext = (name as NSString).pathExtension.uppercased()
-            return ext.isEmpty ? "PNG" : ext
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.file.name)
+                    .font(RiffetFont.text(RiffetTextSize.xs, weight: .medium))
+                    .foregroundStyle(palette.fg)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                fileSubtitle
+                    .font(RiffetFont.footnote)
+                    .monospacedDigit()
+                    .foregroundStyle(palette.fg3)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return name
+        .padding(.horizontal, Space.sm)
+        .frame(minWidth: 160, maxWidth: 220, minHeight: 44, maxHeight: 44, alignment: .leading)
+        .background(hovering ? palette.bgHover : palette.bgSubtle, in: shape)
+        .overlay(shape.strokeBorder(palette.line, lineWidth: 1))
+        .tip(item.file.name)
+    }
+
+    @ViewBuilder
+    private var fileSubtitle: some View {
+        switch item.state {
+        case .queued:
+            Text("等待上传")
+        case .uploading:
+            if let source = item.file.source, source.size > 0 {
+                let pct = Int((Double(item.file.progress.sent) / Double(source.size) * 100).rounded())
+                Text(String(localized: "上传中 · \(pct)%"))
+            } else {
+                Text("上传中…")
+            }
+        case let .uploaded(attachment):
+            let byteCount = Int64(item.file.bytes.size) > 0 ? Int64(item.file.bytes.size) : attachment.size
+            let sizeText = ByteCountFormatter.string(fromByteCount: byteCount, countStyle: .file)
+            let ext = (item.file.name as NSString).pathExtension.uppercased()
+            Text(ext.isEmpty ? sizeText : "\(ext) · \(sizeText)")
+        case let .failed(failure):
+            HStack(spacing: Space.xs) {
+                if let detail = failure.detail {
+                    Button(failure.message) { failureDetail = detail }
+                        .buttonStyle(.plain).foregroundStyle(palette.danger).tip("查看详情")
+                } else {
+                    Text(failure.message).foregroundStyle(palette.danger)
+                }
+                Button("重试", action: retry).buttonStyle(.plain).foregroundStyle(palette.accent).fixedSize()
+                    .disabled(unavailableReason != nil).tip(unavailableReason ?? "")
+            }
+        }
+    }
+
+    private var isImage: Bool {
+        let mime = item.file.mimeType.lowercased()
+        return mime.hasPrefix("image/") && mime != "image/svg+xml"
     }
 
     /// The web's composer chip opens its image in the viewer; uploaded ones load the stored original.

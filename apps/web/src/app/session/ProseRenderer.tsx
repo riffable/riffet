@@ -65,7 +65,9 @@ import {
   type ResourceComponents,
 } from './ProseRichBlocks';
 import { RememberedScope } from './rememberedState';
+import { InlineWebLink } from './InlineWebLink';
 import { useTranscriptResources } from './transcriptResources';
+import { isBareWebAutolink } from './userLinkPresentation';
 import { VisualizationPreview } from './VisualizationPreview';
 
 export { isSafeWebUrl, safeImageSrc };
@@ -408,8 +410,13 @@ function ProseLinkRun({ run }: { run: Extract<InlineRun, { kind: 'link' }> }) {
 
   if (run.linkKind === 'web') {
     if (!isSafeWebUrl(run.href)) return <span>{content}</span>;
+    const trimmedHref = run.href.trim();
+    const rawText = run.text || trimmedHref;
+    if (isBareWebAutolink(trimmedHref, rawText, { hasExplicitTitle: Boolean(run.title), isCodeStyled: run.style !== 0 })) {
+      return <InlineWebLink href={trimmedHref} rawText={rawText} resolveTitle={!ctx.streaming} />;
+    }
     const anchor = (
-      <a href={run.href.trim()} target="_blank" rel="noreferrer noopener">
+      <a href={trimmedHref} target="_blank" rel="noreferrer noopener">
         {content}
       </a>
     );
@@ -909,6 +916,7 @@ export const ProseRenderer = memo(function ProseRenderer({
   bare = false,
   muted = false,
   thought = false,
+  streaming = false,
   chapters = false,
   frozen = false,
   projectPath,
@@ -971,12 +979,13 @@ export const ProseRenderer = memo(function ProseRenderer({
       mathModules,
       chapters,
       frozen,
+      streaming: Boolean(streaming),
       footnoteIdPrefix,
       InlineRuns,
       BlockList: ProseBlockList,
       MarkdownPreview: ProseMarkdownPreview,
     }),
-    [onOpenFile, conversationFiles, projectPath, diagramFrame, resourceComponents, mathModules, chapters, frozen, footnoteIdPrefix],
+    [onOpenFile, conversationFiles, projectPath, diagramFrame, resourceComponents, mathModules, chapters, frozen, streaming, footnoteIdPrefix],
   );
 
   const content = (

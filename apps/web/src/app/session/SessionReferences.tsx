@@ -12,8 +12,8 @@ import { Markdown } from './Markdown';
 /** The Agents or team members a sent message @-mentioned (docs/AGENT-CALLS.md, docs/TEAM.md); the calls they led to are rows of their own. */
 export function MentionedAgents({ agents }: { agents?: readonly AgentMention[] }) {
   if (!agents?.length) return null;
-  return <div className="flex max-w-[82%] flex-wrap justify-end gap-1.5">
-    {agents.map(agent => <span key={agent.memberId ? `member:${agent.memberId}` : `${agent.backendId}/${agent.backendProfileId ?? ''}`} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-md bg-subtle px-2 text-xs text-fg-2">
+  return <div className="flex max-w-[min(80%,600px)] flex-wrap justify-end gap-2 max-sm:max-w-[84%]">
+    {agents.map(agent => <span key={agent.memberId ? `member:${agent.memberId}` : `${agent.backendId}/${agent.backendProfileId ?? ''}`} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2">
       <AgentLogo backend={agent.backendId} size={12} /><span className="truncate">{agent.memberId ? (agent.label || agent.memberId) : backendLabel(agent.backendId)}</span>
     </span>)}
   </div>;
@@ -59,8 +59,8 @@ export function SessionReferences({ references, recipientSessionId, onOpenSessio
     finally { if (revision === requestRevision.current) setLoading(false); }
   };
   return <>
-    <div className="flex max-w-[82%] flex-wrap justify-end gap-1.5">
-      {references.map(reference => <button key={reference.sessionId} type="button" onClick={() => { requestRevision.current += 1; setLoading(false); setSelected(reference); setOriginal(undefined); setError(''); }} className="inline-flex min-h-11 max-w-64 items-center gap-1.5 rounded-md bg-subtle px-2 text-xs text-fg-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus md:min-h-7">
+    <div className="flex max-w-[min(80%,600px)] flex-wrap justify-end gap-2 max-sm:max-w-[84%]">
+      {references.map(reference => <button key={reference.sessionId} type="button" onClick={() => { requestRevision.current += 1; setLoading(false); setSelected(reference); setOriginal(undefined); setError(''); }} className="inline-flex min-h-7 max-w-64 items-center gap-1.5 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2 transition-colors hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus no-hover:min-h-11">
         <AgentLogo backend={reference.backendId} size={12} /><span className="truncate">{reference.title}</span>
       </button>)}
     </div>

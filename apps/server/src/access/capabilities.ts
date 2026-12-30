@@ -57,6 +57,8 @@ const RULES: readonly Rule[] = [
   // Text recognition reads an image. POST carries its source and starts a cancellable response.
   { path: '/api/ocr/capabilities', methods: READ, access: 'read' },
   { path: '/api/ocr/image', methods: ['POST'], access: 'read' },
+  { path: '/api/url-title', methods: READ, access: 'read' },
+  { path: '/api/url-title/batch', methods: ['POST'], access: 'read' },
   { path: '/api/projects/:id/file/ocr', methods: ['POST'], access: 'read' },
   { path: '/api/sessions/:id/media/ocr', methods: ['POST'], access: 'read' },
   { path: '/api/attachments/:id/ocr', methods: ['POST'], access: 'read' },

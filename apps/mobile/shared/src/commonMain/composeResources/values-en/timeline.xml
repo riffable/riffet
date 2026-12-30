@@ -20,6 +20,7 @@
     <string name="timeline_unknown_type">Unknown type</string>
     <string name="timeline_stop">Stop</string>
     <string name="timeline_collapse">Collapse</string>
+    <string name="timeline_expand_all">Expand all</string>
     <string name="timeline_more">More</string>
 
     <!-- Activity rows -->
@@ -36,6 +37,16 @@
 
     <!-- Attachments and markdown media -->
     <string name="timeline_attachment">Attachment</string>
+    <string name="timeline_file">File</string>
+    <string name="timeline_more_files">%1$d more files</string>
+    <string name="timeline_link_lark_doc">Lark Doc</string>
+    <string name="timeline_link_lark_wiki">Lark Wiki</string>
+    <string name="timeline_link_lark_sheet">Lark Sheet</string>
+    <string name="timeline_link_lark_base">Lark Base</string>
+    <string name="timeline_link_lark_board">Lark Board</string>
+    <string name="timeline_link_lark_slides">Lark Slides</string>
+    <string name="timeline_link_lark_minutes">Lark Minutes</string>
+    <string name="timeline_link_lark_drive">Lark Drive</string>
     <string name="timeline_interactive_preview">Interactive preview · %1$s</string>
     <string name="timeline_open_interactive_preview">Open interactive preview</string>
     <string name="timeline_image_original">View original</string>

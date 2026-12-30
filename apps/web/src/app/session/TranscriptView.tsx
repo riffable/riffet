@@ -28,6 +28,7 @@ import { useEarlierHistory, type EarlierLoad } from './useEarlierHistory';
 import { markedTurns, SessionMarksContext } from './marks';
 import { MarkLayer } from './MarkLayer';
 import { useTranscriptResources } from './transcriptResources';
+import { extractResolvableUrls, hydrateCachedUrlTitles } from './useUrlTitle';
 import { buildLayout, indexAt, OVERSCAN_MIN, segmentsCover, windowSegments, type RowLayout, type Segment } from './virtualRows';
 import { RememberedScope, RememberedValues } from './rememberedState';
 import { laneTurnOf } from '@/sync/rows';
@@ -149,6 +150,23 @@ interface Props {
 export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, onOpenSession, timeline, timelineVersion = 0, resetVersion = 0, turns: suppliedTurns, turnsVersion = 0, loaded, catchingUp = false, historyLoad: suppliedHistoryLoad, onRetryHistory, running, activeTurnId, root, onOpenPath, onRevealPath, onOpenTerminal, empty, lead, children, pendingConfirmationCount = 0, hasMoreHistory, completedProcessesOpen, newTopicDivider = false, callSender, resolveCallSender, owner, historyContextIncomplete, historyStale, loadingEarlier, onLoadEarlier, hasMoreLater, loadingLater, onLoadLater, onReaderEnd, onJumpToLatest, onLoadTurn, onFind, onLoadPlace, onExpandRow, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun, retryableFailedRunId, retryFailedTurnBlockedReason, onRetryFailedTurn, failureNavigation, onTurnAction, onDiscuss, onQuote, runActionPending, noticeRunId, metricsByRun, turnStatusByTurn, linkedActivities, persistedHeights, persistedRemembered, focus, outlineTarget, progress: suppliedProgress }: Props) {
   const { t } = useLingui();
   const resources = useTranscriptResources();
+  // Batch-hydrate SQLite-cached URL titles for this conversation within the switch fade window (Strategy A).
+  useEffect(() => {
+    if (resources || !timeline.length) return;
+    const urls: string[] = [];
+    for (let i = timeline.length - 1; i >= 0 && urls.length < 30; i -= 1) {
+      const item = timeline[i];
+      if (!item || (item.kind !== 'user' && item.kind !== 'assistant')) continue;
+      for (const url of extractResolvableUrls(item.text)) {
+        urls.push(url);
+        if (urls.length >= 30) break;
+      }
+    }
+    if (!urls.length) return;
+    const controller = new AbortController();
+    hydrateCachedUrlTitles(urls, controller.signal);
+    return () => controller.abort();
+  }, [resources, sessionId, timelineVersion, timeline]);
   const [confirmationOffscreen, setConfirmationOffscreen] = useState(false);
   /**
    * What a screen reader hears: the conversation's state changes, not its rows. The list itself is

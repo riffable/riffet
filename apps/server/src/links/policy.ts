@@ -112,6 +112,8 @@ const RULES: readonly Rule[] = [
   { path: '/api/plugin-icons', prefix: true, methods: READ, policy: 'serve' },
   { path: '/api/settings', methods: READ, policy: 'serve' },
   { path: '/api/ocr/capabilities', methods: READ, policy: 'serve' },
+  { path: '/api/url-title', methods: READ, policy: 'serve' },
+  { path: '/api/url-title/batch', methods: ['POST'], policy: 'serve' },
   { path: '/api/task-workspaces/location', methods: READ, policy: 'serve' },
   { path: '/api/native/runtime/stats', methods: READ, policy: 'serve' },
   { path: '/api/integrations', methods: READ, policy: 'serve' },

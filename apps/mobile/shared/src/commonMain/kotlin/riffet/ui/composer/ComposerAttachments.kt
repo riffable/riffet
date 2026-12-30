@@ -3,34 +3,51 @@ package riffet.ui.composer
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.Attachment
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.gesture.riffetHorizontalScroll
+import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetMotion
 import riffet.ui.theme.LocalRiffetTypography
-import riffet_mobile.shared.generated.resources.*
+import riffet.ui.timeline.AttachmentFileCard
+import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.composer_attachment_upload_failed
+import riffet_mobile.shared.generated.resources.composer_remove_attachment
+import riffet_mobile.shared.generated.resources.session_cancel
+import riffet_mobile.shared.generated.resources.session_retry
 
 @Composable
 internal fun UploadRow(batch: UploadBatch) {
@@ -56,6 +73,16 @@ internal fun UploadRow(batch: UploadBatch) {
     }
 }
 
+// design-rules: allow §5.1 specifies 64dp draft image tile
+private val ComposerImageTileSize = 64.dp
+// design-rules: allow §5.2 caps draft file rail to two card rows (96dp)
+private val ComposerFileRailMaxHeight = 96.dp
+
+/**
+ * Layered draft attachment tray (`docs/design/user-message-and-composer.md` §5.1–§5.2):
+ * - Row 1: horizontal scrollable 64dp image thumbnail rail with >= 44dp close hit target;
+ * - Row 2: non-image files rendered as shared 44dp [AttachmentFileCard] items.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AttachmentChips(
@@ -64,53 +91,107 @@ internal fun AttachmentChips(
     onRemove: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
     val colors = LocalRiffetColors.current
-    val typography = LocalRiffetTypography.current
-    FlowRow(
+    val surfaces = LocalRiffetSurfaces.current
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val imageShape = RoundedCornerShape(style.rowRadius)
+    val itemGap = metrics.controlInset
+    val tightGap = metrics.controlInset / 2
+    val removeLabel = stringResource(Res.string.composer_remove_attachment)
+    val (images, files) = remember(attachments) {
+        attachments.partition { it.mimeType.startsWith("image/", ignoreCase = true) }
+    }
+
+    Column(
         modifier = modifier.fillMaxWidth().animateContentSize(motion.spatial()),
-        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
-        verticalArrangement = Arrangement.spacedBy(metrics.controlInset / 3),
+        verticalArrangement = Arrangement.spacedBy(itemGap),
     ) {
-        attachments.forEach { attachment ->
-            val thumbnail = thumbnails[attachment.id]
+        if (images.isNotEmpty()) {
             Row(
                 modifier = Modifier
-                    .background(if (LocalInterfaceStyle.current.components.composer.tonal) LocalRiffetSurfaces.current.card else LocalRiffetSurfaces.current.press, RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                    .padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    .fillMaxWidth()
+                    .riffetHorizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(itemGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (thumbnail != null) {
-                    Image(
-                        bitmap = thumbnail,
-                        contentDescription = null,
-                        modifier = Modifier.size(metrics.iconSize).background(colors.bg, RoundedCornerShape(metrics.controlRadius / 2)),
-                    )
-                } else {
-                    Icon(
-                        if (attachment.mimeType.startsWith("image/")) RiffetIcons.Image else RiffetIcons.Message,
-                        contentDescription = null,
-                        tint = colors.fg3,
-                        modifier = Modifier.size(14.dp),
+                images.forEach { attachment ->
+                    val thumbnail = thumbnails[attachment.id]
+                    Box(modifier = Modifier.size(ComposerImageTileSize)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(imageShape)
+                                .background(surfaces.card)
+                                .border(1.dp, colors.line, imageShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (thumbnail != null) {
+                                Image(
+                                    bitmap = thumbnail,
+                                    contentDescription = attachment.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = RiffetIcons.Image,
+                                    contentDescription = attachment.name,
+                                    tint = colors.fg3,
+                                    modifier = Modifier.size(metrics.iconSize),
+                                )
+                            }
+                        }
+                        // >= 44dp touch target anchored to top-right over a compact visible badge.
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(metrics.controlHeight)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = removeLabel,
+                                ) { onRemove(attachment.id) },
+                            contentAlignment = Alignment.TopEnd,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(tightGap)
+                                    .size(metrics.iconSize)
+                                    .clip(CircleShape)
+                                    .background(Color.Black.copy(alpha = 0.65f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = RiffetIcons.Close,
+                                    contentDescription = removeLabel,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(metrics.smallIconSize),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (files.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = ComposerFileRailMaxHeight)
+                    .verticalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(itemGap),
+                verticalArrangement = Arrangement.spacedBy(itemGap),
+            ) {
+                files.forEach { attachment ->
+                    AttachmentFileCard(
+                        name = attachment.name,
+                        mimeType = attachment.mimeType,
+                        sizeBytes = attachment.size,
+                        onRemove = { onRemove(attachment.id) },
+                        removeLabel = removeLabel,
                     )
                 }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = attachment.name,
-                    style = typography.caption,
-                    color = colors.fg2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(120.dp),
-                )
-                IconAction(
-                    icon = RiffetIcons.Close,
-                    description = stringResource(Res.string.composer_remove_attachment),
-                    enabled = true,
-                    onClick = { onRemove(attachment.id) },
-                    size = 28.dp,
-                )
             }
         }
     }

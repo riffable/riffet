@@ -125,7 +125,6 @@ struct ConversationComposer: View {
 
     private var editor: some View {
         VStack(alignment: .leading, spacing: RiffetMetrics.floatingGap) {
-            attachmentChips
             if archived {
                 HStack { Text("会话已归档").foregroundStyle(palette.fg3); Spacer(); Button("恢复会话") { Task { await workbench.update(session, archived: false) } }.tint(palette.accent) }
                     .riffetFont(.label).padding(.horizontal, 16).frame(minHeight: ConversationComposer.barHeight).riffetComposerSurface()
@@ -272,6 +271,7 @@ struct ConversationComposer: View {
     /// One floating card. The input keeps a single call site; focus and content only add the footer.
     private var card: some View {
         VStack(spacing: 0) {
+            attachmentChips
             let liveMentions = draft.liveMentions()
             if !liveMentions.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -476,33 +476,111 @@ struct ConversationComposer: View {
             toolGlyph("plus")
         }.disabled(draft.uploading).accessibilityLabel("添加附件、引用或命令")
     }
+    private static func isImageMime(_ mimeType: String) -> Bool {
+        let lower = mimeType.lowercased()
+        return lower.hasPrefix("image/") && lower != "image/svg+xml"
+    }
+
     @ViewBuilder private var attachmentChips: some View {
-        if !draft.pendingFiles.isEmpty || !draft.references.isEmpty || !draft.attachments.isEmpty {
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(draft.pendingFiles) { file in
-                        PendingAttachmentChip(file: file, draft: draft, workbench: workbench, projectID: session.projectId)
-                    }
-                    ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
-                        HStack(spacing: 4) {
-                            if reference.kind == "session", let id = reference.sessionId {
-                                Button { draft.save(); Task { await workbench.open(sessionID: id) } } label: {
-                                    Label(reference.title ?? id, systemImage: "text.bubble").lineLimit(1)
-                                }.buttonStyle(.plain)
-                            } else { Label((reference.path as NSString).lastPathComponent, systemImage: "at").lineLimit(1) }
-                            Button("移除引用", systemImage: "xmark.circle.fill") { draft.references.removeAll { $0 == reference } }
-                                .labelStyle(.iconOnly).frame(width: 30, height: 32).contentShape(Rectangle().inset(by: -7))
-                        }.riffetFont(.caption).padding(.leading, 10).background(palette.press, in: Capsule())
-                    }
-                    ForEach(draft.attachments, id: \.id) { attachment in
-                        if attachment.mimeType.hasPrefix("image/") && attachment.mimeType != "image/svg+xml" {
-                            ComposerThumbnail(workbench: workbench, attachmentID: attachment.id, name: attachment.name) { draft.attachments.removeAll { $0.id == attachment.id } }
-                        } else {
-                            HStack(spacing: 4) { Label(attachment.name, systemImage: "doc").lineLimit(1); Button("移除附件", systemImage: "xmark.circle.fill") { draft.attachments.removeAll { $0.id == attachment.id } }.labelStyle(.iconOnly).frame(width: 30, height: 32).contentShape(Rectangle().inset(by: -7)) }.riffetFont(.caption).padding(.leading, 10).background(palette.press, in: Capsule())
+        let pendingImages = draft.pendingFiles.filter { Self.isImageMime($0.mimeType) }
+        let pendingNonImages = draft.pendingFiles.filter { !Self.isImageMime($0.mimeType) }
+        let uploadedImages = draft.attachments.filter { Self.isImageMime($0.mimeType) }
+        let uploadedNonImages = draft.attachments.filter { !Self.isImageMime($0.mimeType) }
+        let hasReferences = !draft.references.isEmpty
+        let hasImages = !pendingImages.isEmpty || !uploadedImages.isEmpty
+        let hasFiles = !pendingNonImages.isEmpty || !uploadedNonImages.isEmpty
+        if hasReferences || hasImages || hasFiles {
+            VStack(alignment: .leading, spacing: 8) {
+                // 1. Context reference chips row (session references & file references).
+                if hasReferences {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(draft.references.enumerated()), id: \.offset) { _, reference in
+                                let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+                                HStack(spacing: 4) {
+                                    if reference.kind == "session", let id = reference.sessionId {
+                                        Button { draft.save(); Task { await workbench.open(sessionID: id) } } label: {
+                                            Label(reference.title ?? id, systemImage: "text.bubble")
+                                                .foregroundStyle(palette.fg2)
+                                                .lineLimit(1)
+                                        }.buttonStyle(.plain)
+                                    } else {
+                                        Label((reference.path as NSString).lastPathComponent, systemImage: "at")
+                                            .foregroundStyle(palette.fg2)
+                                            .lineLimit(1)
+                                    }
+                                    Button(String(localized: "移除引用", bundle: .riffet), systemImage: "xmark.circle.fill") {
+                                        draft.references.removeAll { $0 == reference }
+                                    }
+                                    .labelStyle(.iconOnly)
+                                    .foregroundStyle(palette.fg3)
+                                    .frame(width: 28, height: 28)
+                                    .contentShape(Rectangle().inset(by: -8))
+                                }
+                                .riffetFont(.caption)
+                                .padding(.leading, RiffetSidePanes.barGap)
+                                .padding(.trailing, RiffetSidePanes.subtitleGap / 2)
+                                .frame(minHeight: 28)
+                                .background(palette.bgSubtle, in: shape)
+                                .overlay {
+                                    shape.strokeBorder(palette.line, lineWidth: 1)
+                                        .allowsHitTesting(false)
+                                }
+                            }
                         }
+                        .padding(.horizontal, RiffetMetrics.groupGap)
                     }
+                    .scrollIndicators(.hidden)
                 }
-            }.scrollIndicators(.hidden)
+
+                // 2. 64×64 image horizontal thumbnail rail.
+                if hasImages {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(pendingImages) { file in
+                                ComposerPendingImageTile(file: file, draft: draft, workbench: workbench, projectID: session.projectId)
+                            }
+                            ForEach(uploadedImages, id: \.id) { attachment in
+                                ComposerThumbnail(workbench: workbench, attachmentID: attachment.id, name: attachment.name) {
+                                    draft.attachments.removeAll { $0.id == attachment.id }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, RiffetMetrics.groupGap)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+
+                // 3. 44pt two-line structured file cards row.
+                if hasFiles {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(pendingNonImages) { file in
+                                ComposerPendingFileCard(file: file, draft: draft, workbench: workbench, projectID: session.projectId)
+                            }
+                            ForEach(uploadedNonImages, id: \.id) { attachment in
+                                ConversationFileCardSurface(
+                                    name: attachment.name,
+                                    mimeType: attachment.mimeType,
+                                    subtitle: conversationFileMeta(name: attachment.name, size: attachment.size)
+                                ) {
+                                    Button(String(localized: "移除附件", bundle: .riffet), systemImage: "xmark.circle.fill") {
+                                        draft.attachments.removeAll { $0.id == attachment.id }
+                                    }
+                                    .labelStyle(.iconOnly)
+                                    .riffetFont(.caption)
+                                    .foregroundStyle(palette.fg3)
+                                    .frame(width: 28, height: 36)
+                                    .contentShape(Rectangle().inset(by: -8))
+                                }
+                            }
+                        }
+                        .padding(.horizontal, RiffetMetrics.groupGap)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+            }
+            .padding(.top, RiffetMetrics.groupGap)
         }
     }
     private var picked: (Result<[ImportedAttachment], Error>) -> Void {
@@ -714,37 +792,177 @@ struct CatalogStatusSlot: View {
     }
 }
 
-/// A picked image as a small preview, with its remove control on the corner.
+/// A picked image as a 64×64 preview tile with a 1pt border, tap-to-preview sheet, and corner remove button (§5.1).
 private struct ComposerThumbnail: View {
     let workbench: Workbench
     let attachmentID: String
     let name: String
     let remove: () -> Void
     @State private var image: UIImage?
+    @State private var previewImage: UIImage?
+    @State private var preview = false
     @Environment(\.palette) private var palette
     private var key: String { "thumbnail:" + attachmentID }
     var body: some View {
         let shown = image ?? ConversationLayoutMemo.shared.image(key)
-        ZStack {
-            if let shown { Image(uiImage: shown).resizable().scaledToFill() }
-            else { Image(systemName: "photo").foregroundStyle(palette.fg3) }
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+        Button {
+            if shown != nil { preview = true }
+        } label: {
+            ZStack {
+                if let shown {
+                    Image(uiImage: shown).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "photo").foregroundStyle(palette.fg3)
+                }
+            }
+            .frame(width: 64, height: 64)
+            .background(palette.bgSubtle)
+            .clipShape(shape)
+            .overlay {
+                shape.strokeBorder(palette.line, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
         }
-        .frame(width: 44, height: 44)
-        .background(palette.press)
-        .clipShape(RoundedRectangle(cornerRadius: RiffetMetrics.rowRadius))
+        .buttonStyle(.plain)
         .overlay(alignment: .topTrailing) {
-            Button("移除附件", systemImage: "xmark.circle.fill", action: remove)
-                .labelStyle(.iconOnly).riffetFont(.body).symbolRenderingMode(.palette).foregroundStyle(.white, .black.opacity(0.55))
-                .frame(width: 30, height: 30, alignment: .topTrailing).contentShape(Rectangle().inset(by: -7)).offset(x: 6, y: -6)
+            Button(String(localized: "移除附件", bundle: .riffet), systemImage: "xmark.circle.fill", action: remove)
+                .labelStyle(.iconOnly)
+                .riffetFont(.headline)
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .black.opacity(0.6))
+                .frame(width: 24, height: 24, alignment: .topTrailing)
+                .contentShape(Rectangle().inset(by: -10))
+                .offset(x: 6, y: -6)
         }
-        .padding(.top, 6).padding(.trailing, 6)
-        .accessibilityElement(children: .contain).accessibilityLabel(name)
+        .padding(.top, RiffetTranscript.listItemGap)
+        .padding(.trailing, RiffetTranscript.listItemGap)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
         .task(id: attachmentID) {
             guard shown == nil, let url = workbench.resources.attachmentURL(attachmentID),
                   let data = try? await workbench.resources.data(for: url) else { return }
-            let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data, maximumPixelSize: 160) }.value
+            let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data, maximumPixelSize: 192) }.value
             if let decoded { ConversationLayoutMemo.shared.store(decoded, for: key); image = decoded }
         }
+        .sheet(isPresented: $preview) {
+            NavigationStack {
+                ZStack {
+                    Color.black.ignoresSafeArea()
+                    if let full = previewImage ?? shown {
+                        Image(uiImage: full)
+                            .resizable()
+                            .scaledToFit()
+                            .padding()
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                }
+                .navigationTitle(name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "完成", bundle: .riffet)) { preview = false }
+                    }
+                }
+                .task(id: attachmentID) {
+                    guard previewImage == nil, let url = workbench.resources.attachmentURL(attachmentID),
+                          let data = try? await workbench.resources.data(for: url) else { return }
+                    let decoded = await Task.detached(priority: .userInitiated) { ConversationImageDecoder.decode(data, maximumPixelSize: 1_600) }.value
+                    if let decoded { previewImage = decoded }
+                }
+            }
+        }
+    }
+}
+
+/// Pending image upload slot matching the 64×64 thumbnail rail (§5.1).
+private struct ComposerPendingImageTile: View {
+    let file: ImportedAttachment
+    let draft: MessageDraft
+    let workbench: Workbench
+    let projectID: String?
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: RiffetMetrics.controlRadius, style: .continuous)
+        Menu {
+            if !draft.uploading, let projectID {
+                Button(String(localized: "重试上传", bundle: .riffet)) {
+                    Task { await draft.retry(file, workbench: workbench, projectID: projectID) }
+                }
+            }
+            Button(String(localized: "移除", bundle: .riffet), role: .destructive) { draft.removePending(file.id) }
+        } label: {
+            ZStack {
+                if draft.uploading {
+                    ProgressView()
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "photo.badge.exclamationmark")
+                            .foregroundStyle(palette.danger)
+                        Text(String(localized: "重试", bundle: .riffet))
+                            .riffetFont(.meta)
+                            .foregroundStyle(palette.accent)
+                    }
+                }
+            }
+            .frame(width: 64, height: 64)
+            .background(palette.bgSubtle, in: shape)
+            .overlay {
+                shape.strokeBorder(draft.uploading ? palette.line : palette.danger.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: draft.uploading ? [4, 3] : []))
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.top, RiffetTranscript.listItemGap)
+        .padding(.trailing, RiffetTranscript.listItemGap)
+    }
+}
+
+/// Pending non-image file upload card matching the 44pt structured file card row (§5.2).
+private struct ComposerPendingFileCard: View {
+    let file: ImportedAttachment
+    let draft: MessageDraft
+    let workbench: Workbench
+    let projectID: String?
+    @Environment(\.palette) private var palette
+
+    private var subtitle: String {
+        if draft.uploading {
+            if draft.activeFile == file.id, file.byteCount > 0 {
+                let pct = Int((Double(draft.progress.sent) / Double(file.byteCount) * 100).rounded())
+                return String(localized: "上传中 · \(pct)%", bundle: .riffet)
+            }
+            return String(localized: "上传中…", bundle: .riffet)
+        }
+        return String(localized: "上传失败 · 重试", bundle: .riffet)
+    }
+
+    var body: some View {
+        Menu {
+            if !draft.uploading, let projectID {
+                Button(String(localized: "重试上传", bundle: .riffet)) {
+                    Task { await draft.retry(file, workbench: workbench, projectID: projectID) }
+                }
+            }
+            Button(String(localized: "移除", bundle: .riffet), role: .destructive) { draft.removePending(file.id) }
+        } label: {
+            ConversationFileCardSurface(
+                name: file.name,
+                mimeType: file.mimeType,
+                subtitle: subtitle,
+                subtitleDanger: !draft.uploading
+            ) {
+                if draft.uploading {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "exclamationmark.circle")
+                        .riffetFont(.caption)
+                        .foregroundStyle(palette.danger)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 }
 

@@ -5,6 +5,7 @@ import { isAgentReference, isSessionReference, type PromptContextReference } fro
 import { stripAgentPickerSlots } from './agentMentions';
 import { unsavedDrafts } from './composerDraft';
 import { attachmentSizeError, type PendingUpload } from './composerAttachmentIntake';
+import { joinPastedTextCards, type PastedTextCard } from './composerPastedText';
 import { joinQuotes } from './quotes';
 import { leadingSlashCommand } from './slashMenu';
 import type { SlashCommand } from './model';
@@ -24,6 +25,7 @@ interface UseComposerSubmitOptions {
   setScheduledAt: Dispatch<SetStateAction<Date | null>>;
   textRef: MutableRefObject<string>;
   quotesRef: MutableRefObject<string[]>;
+  pastedTextsRef?: MutableRefObject<PastedTextCard[]>;
   textRevisionRef: MutableRefObject<number>;
   attachmentsRef: MutableRefObject<Attachment[]>;
   pendingUploadsRef: MutableRefObject<PendingUpload[]>;
@@ -36,6 +38,7 @@ interface UseComposerSubmitOptions {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   updateText: (next: string) => void;
   updateQuotes: (next: string[]) => void;
+  clearPastedTexts?: () => void;
   updateAttachments: (updater: Attachment[] | ((current: Attachment[]) => Attachment[])) => void;
   updateReferences: (next: PromptContextReference[]) => void;
   resetDroppedMentions: () => void;
@@ -78,6 +81,7 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       setScheduledAt,
       textRef,
       quotesRef,
+      pastedTextsRef,
       textRevisionRef,
       attachmentsRef,
       pendingUploadsRef,
@@ -90,6 +94,7 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       textareaRef,
       updateText,
       updateQuotes,
+      clearPastedTexts,
       updateAttachments,
       updateReferences,
       resetDroppedMentions,
@@ -102,7 +107,9 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       onSubmitPersisted,
       onError,
     } = options;
-    const body = stripAgentPickerSlots(textRef.current);
+    const rawBody = stripAgentPickerSlots(textRef.current);
+    const pastedCards = pastedTextsRef?.current ?? [];
+    const body = joinPastedTextCards(pastedCards, rawBody);
     const targetLater = later ?? scheduledAt ?? undefined;
     if (!body.trim() || serverActionDisabled || submitDisabled || submittingRef.current || pendingUploadsRef.current.length > 0 || dictating) return;
     if (targetLater && !onSendLater) return;
@@ -111,7 +118,7 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       return;
     }
     // A Markdown quote prepended here would turn a command into a prompt, including for scheduled sends.
-    const command = quotesRef.current.length && options.commands ? leadingSlashCommand(body) : undefined;
+    const command = (quotesRef.current.length || pastedCards.length) && options.commands ? leadingSlashCommand(rawBody) : undefined;
     if (command && !options.commands?.some(item => item.name === command.name && item.kind === 'skill')) {
       onError(t`请先移除附件和引用`);
       return;
@@ -138,6 +145,7 @@ export function useComposerSubmit(options: UseComposerSubmitOptions) {
       if (textRevisionRef.current === submittedTextRevision) {
         updateText('');
         if (quotesRef.current.length) updateQuotes([]);
+        if (pastedCards.length) clearPastedTexts?.();
         resetDroppedMentions();
         clearTrigger();
       }

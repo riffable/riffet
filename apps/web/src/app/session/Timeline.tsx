@@ -2,7 +2,7 @@ import { createContext, memo, useCallback, useContext, useMemo, type ReactNode }
 import { i18n } from '@lingui/core';
 import { msg } from '@lingui/core/macro';
 import { Trans, useLingui } from '@lingui/react/macro';
-import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTextQuote, IconTriangleAlert } from '@/components/icons';
+import { IconBot, IconBrain, IconChevronRight, IconCopy, IconCornerUpRight, IconEllipsis, IconGitBranch, IconImageDown, IconRotateCcw, IconTriangleAlert } from '@/components/icons';
 import type { AgentMember, CapturedSessionReference, NativeBackendId, NativeRunRecovery, Run, RunMetrics } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
 import { OwnerAvatar } from '@/components/OwnerAvatar';
@@ -11,7 +11,6 @@ import { Collapse } from '@/components/ui/collapse';
 import { ShimmerText } from '@/components/ui/controls';
 import { CopyButton } from '@/components/ui/copy-button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tip } from '@/components/ui/tooltip';
 import { textOf } from '@/lib/errors';
 import { copyWithToast } from '@/lib/files';
@@ -30,7 +29,7 @@ import { MarkedIndicator, MarkMenuItem, markBodies, type MarkTarget } from './ma
 import { MessageAttachments } from './MessageAttachments';
 import { commandIcon, MessageCommandResults, useMessageCommandItems } from './messageCommands';
 import { canRestoreUnsentRun, type ReasoningChannel, type UserAttachment } from './model';
-import { quoteLabel, splitQuotes } from './quotes';
+import { splitQuotes } from './quotes';
 import { useRemembered } from './rememberedState';
 import { revealOnOwnHover, useRestReveal } from './sessionLayout';
 import { MentionedAgents, SessionReferences } from './SessionReferences';
@@ -39,6 +38,7 @@ import { Disclosure, FailureNotice, TurnTokens } from './TimelineBlocks';
 import { useSessionViewShows } from './sessionViewPrefs';
 import { ToolVerbLabel } from './TimelineTools';
 import { useTranscriptResources } from './transcriptResources';
+import { CollapsibleUserBubble, UserMessageQuotes } from './UserMessageParts';
 
 export { BackgroundWorkIndicator, CodeBlock, compactDuration, DiffView, Disclosure, FileDiffView, ImageBlock, PlanBlock, PlanList, StatusRow, WorkingIndicator } from './TimelineBlocks';
 export { MergedToolRow, TaskNotificationRow, ToolContents, toolIcons, ToolMetaSlot, ToolRow, ToolTargetSlot, ToolVerbLabel, TurnTriggerBlock, useItemsDiffStats, JobRow } from './TimelineTools';
@@ -114,25 +114,6 @@ export function AnswerActions({ text, runId, onTurnAction, mark, at, readable = 
 const statusRow = 'min-h-lh no-hover:min-h-11';
 const statusAction = 'no-hover:min-h-11';
 
-/** The quotes a message starts with (quotes.ts), as chips under it; one opens to the whole quote. */
-function MessageQuotes({ quotes }: { quotes: string[] }) {
-  if (!quotes.length) return null;
-  return (
-    <div className="flex max-w-[82%] flex-wrap justify-end gap-1.5">
-      {quotes.map((quote, index) => (
-        <Popover key={index}>
-          <PopoverTrigger asChild>
-            <button type="button" className="inline-flex min-h-11 max-w-64 items-center gap-1.5 rounded-control bg-subtle px-2 text-xs text-fg-2 hover:bg-hover focus-visible:ring-2 focus-visible:ring-focus data-[state=open]:bg-hover md:min-h-7">
-              <IconTextQuote className="size-3 shrink-0 text-fg-3" /><span className="truncate">{quoteLabel(quote)}</span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent align="end" className="max-h-80 w-96 overflow-y-auto px-4 py-3"><Markdown text={quote} /></PopoverContent>
-        </Popover>
-      ))}
-    </div>
-  );
-}
-
 export const TopicDivider = memo(function TopicDivider({ time, collapsible, collapsed, onToggle }: {
   time?: string;
   collapsible?: boolean;
@@ -180,7 +161,9 @@ function CallResultMarkdown({ text, worktreeRoot }: { text: string; worktreeRoot
   return <FileAccessContext.Provider value={worktreeFiles}><Markdown text={text} /></FileAccessContext.Provider>;
 }
 
-export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, outcomeInNotice = false, runActionPending, onOpenTerminal, failureNavigation, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
+export const UserMessage = memo(function UserMessage({ rememberKey, stopShown = true, hasTurnOutput = false, progressShown = false, from, sender, branch, markdown = false, text, attachments, references, recipientSessionId, onOpenSession, more, time, footerPinned, metaSlot, dimmed, run, failureShown = false, outcomeInNotice = false, runActionPending, onOpenTerminal, failureNavigation, onRetryNativeRun, onCancelNativeRun, onCheckNativeRun, onContinueNativeRun, nativeRecoveries, onRestoreNativeRun }: {
+  /** Stable key used to remember local long-message fold state within the session. */
+  rememberKey?: string;
   /** The turn stopped with nothing after this prompt, so the prompt is where 已停止 is told. */
   stopShown?: boolean;
   /** The notice above the composer states this run's unknown outcome and offers the check. */
@@ -273,33 +256,46 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
             {sender.backendId ? <AgentLogo backend={sender.backendId} size={11} /> : <IconBot aria-hidden className="size-3" />}
           </span>
         );
+  const hasBody = quoted.body.trim().length > 0 || Boolean(more);
+  const multilineBody = quoted.body.includes('\n') || quoted.body.length > 36;
+  const effectiveRememberKey = rememberKey ?? run?.id ?? (time ? `${time}:${text.slice(0, 24)}` : undefined);
+
   return (
-    <div className={cn('flex flex-col items-end gap-1.5', dimmed && 'opacity-45 transition-opacity')}>
-      <div className={cn(
-        'min-w-0 break-words rounded-bubble px-4 py-2.5 text-base text-fg',
-        markdown ? 'max-w-[min(88%,640px)]' : 'max-w-[min(82%,560px)] whitespace-pre-wrap',
-        peerSender ? 'bg-accent-soft ring-1 ring-inset ring-accent/15' : 'bg-bubble',
-        dimmed && 'line-through decoration-fg-4',
-      )}>
-        {markdown ? (worktreeRoot || branch
-          ? <CallResultMarkdown text={quoted.body} worktreeRoot={worktreeRoot} />
-          : <Markdown text={quoted.body} />
-        ) : (
-          <MessageWithMentions
-            text={quoted.body}
-            agents={run?.native?.input.agents}
-            files={run?.native?.input.context}
-            sessions={references ?? run?.native?.contextSnapshots}
-          />
-        )}
-        {more && <div className="mt-1 flex whitespace-normal">{more}</div>}
-      </div>
-      <MessageQuotes quotes={quoted.quotes} />
-      <MessageAttachments attachments={attachments} />
+    <div className={cn('flex flex-col items-end gap-2', dimmed && 'opacity-45 transition-opacity')}>
+      {/* 1. Context layer: leading block quotes, session references, and legacy unwritten mentions (§2.1, §5.4). */}
+      <UserMessageQuotes quotes={quoted.quotes} />
       {recipientSessionId && !resources && <SessionReferences references={references ?? run?.native?.contextSnapshots} recipientSessionId={recipientSessionId} onOpenSession={onOpenSession} />}
       {!resources && <MentionedAgents agents={unwrittenMentions(quoted.body, run?.native?.input.agents)} />}
+      {/* 2. Media & files layer: image gallery row then structured file card row (§5.1, §5.2). */}
+      <MessageAttachments attachments={attachments} />
+      {/* 3. Prompt body bubble: omitted for attachment-only or quote-only messages (§2.1, §3). */}
+      {hasBody && (
+        <div className={cn(
+          'min-w-11 break-words rounded-bubble px-4 text-base leading-[1.65] text-fg',
+          multilineBody ? 'py-3' : 'py-2.5',
+          markdown ? 'max-w-[min(88%,640px)]' : 'max-w-[min(80%,600px)] max-sm:max-w-[84%] whitespace-pre-wrap',
+          peerSender ? 'bg-accent-soft ring-1 ring-inset ring-accent/15' : 'bg-bubble',
+          dimmed && 'line-through decoration-fg-4',
+        )}>
+          <CollapsibleUserBubble rememberKey={effectiveRememberKey} disabled={Boolean(more)}>
+            {markdown ? (worktreeRoot || branch
+              ? <CallResultMarkdown text={quoted.body} worktreeRoot={worktreeRoot} />
+              : <Markdown text={quoted.body} />
+            ) : (
+              <MessageWithMentions
+                text={quoted.body}
+                agents={run?.native?.input.agents}
+                files={run?.native?.input.context}
+                sessions={references ?? run?.native?.contextSnapshots}
+              />
+            )}
+          </CollapsibleUserBubble>
+          {more && <div className="mt-1 flex whitespace-normal">{more}</div>}
+        </div>
+      )}
+      {/* 4. Meta & quick-action row: sits 4px below the bubble (§6). */}
       {(text || time || delivery || sender || metaSlot) && (
-        <div data-slot="message-meta" {...rest} className={cn('message-meta-band flex max-w-[82%] cursor-default select-none flex-wrap items-center justify-end gap-x-2 gap-y-1 px-1 text-2xs text-fg-3 transition-opacity', statusRow, !footerPinned && !delivery && !from && !sender && !resources && revealOnOwnHover)}>
+        <div data-slot="message-meta" {...rest} className={cn('message-meta-band -mt-1 flex max-w-[min(80%,600px)] max-sm:max-w-[84%] cursor-default select-none flex-wrap items-center justify-end gap-x-2 gap-y-1 px-1 text-2xs text-fg-3 transition-opacity', statusRow, !footerPinned && !delivery && !from && !sender && !resources && revealOnOwnHover)}>
           {peerSender && (
             peerSender.sessionId && onOpenSession
               ? <button type="button" onClick={() => onOpenSession(peerSender.sessionId!)} className="inline-flex items-center gap-1.5 text-fg-2 underline-offset-2 hover:text-fg hover:underline">{senderAvatar}{peerSender.name}</button>
@@ -337,7 +333,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
         </div>
       )}
       {sendFailure && (
-        <div className="@container w-full max-w-[min(82%,560px)] max-md:max-w-full">
+        <div className="@container w-full max-w-[min(80%,600px)] max-sm:max-w-full">
           <FailureNotice navigation={failureNavigation} title={delivery} {...sendFailure} actions={(retry || restore) && (
             <div className="flex flex-wrap justify-end gap-1.5">
               {retry}
@@ -346,7 +342,7 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
           )} />
         </div>
       )}
-      {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[82%]"><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
+      {!taskOutcome && deliveryError && <Collapse open={errorOpen} className="w-full max-w-[min(80%,600px)] max-sm:max-w-full"><FailureDetails text={deliveryError} className="rounded-container bg-subtle p-3 text-xs text-fg-3" /></Collapse>}
       {failedTask && <div className="w-full"><FailureNotice title={t`任务失败`} {...failedTask} navigation={failureNavigation} /></div>}
       {taskOutcome === 'unknown' && run && (outcomeInNotice ? Boolean(continueAction || deliveryError) : !failureShown || continueAction) && <div className="flex max-w-full flex-col gap-2 self-start text-xs text-fg-3">
         <div className="flex flex-wrap items-center gap-3">

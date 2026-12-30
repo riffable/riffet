@@ -20,6 +20,7 @@
     <string name="timeline_unknown_type">未知类型</string>
     <string name="timeline_stop">停止</string>
     <string name="timeline_collapse">收起</string>
+    <string name="timeline_expand_all">展开全部</string>
     <string name="timeline_more">更多</string>
 
     <!-- Activity rows -->
@@ -36,6 +37,16 @@
 
     <!-- Attachments and markdown media -->
     <string name="timeline_attachment">附件</string>
+    <string name="timeline_file">文件</string>
+    <string name="timeline_more_files">还有 %1$d 个文件</string>
+    <string name="timeline_link_lark_doc">飞书文档</string>
+    <string name="timeline_link_lark_wiki">飞书知识库</string>
+    <string name="timeline_link_lark_sheet">飞书表格</string>
+    <string name="timeline_link_lark_base">多维表格</string>
+    <string name="timeline_link_lark_board">飞书画板</string>
+    <string name="timeline_link_lark_slides">飞书幻灯片</string>
+    <string name="timeline_link_lark_minutes">飞书妙记</string>
+    <string name="timeline_link_lark_drive">飞书云盘</string>
     <string name="timeline_interactive_preview">交互预览 · %1$s</string>
     <string name="timeline_open_interactive_preview">打开交互预览</string>
     <string name="timeline_image_original">查看原图</string>

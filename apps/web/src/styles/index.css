@@ -1313,6 +1313,11 @@ html:root {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.25rem), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 2.25rem), transparent);
 }
+.user-bubble-collapsed {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2.75rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2.75rem), transparent);
+}
 /* Riffet style's `inlineCode: plain`: no chip, the monospace face and one ink step lighter set it apart. */
 .md :not(pre) > code {
   color: var(--fg-2);

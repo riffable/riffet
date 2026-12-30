@@ -8,14 +8,15 @@ import { MediaPreview, mediaPreviewKind } from '@/components/MediaPreview';
 import { PdfPreview } from '@/components/PdfPreview';
 import { startDownload } from '@/lib/files';
 import { Button } from '@/components/ui/button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Tip } from '@/components/ui/tooltip';
 import { isPdfFile, mayPreviewFile, usePreviewTheme } from '@/lib/content-preview';
 import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { api, attachmentPath, imageDisplayUrl, imageOriginalUrl } from '@/lib/api';
 import { MessageCommandsContext } from './messageCommands';
 import { boundedCache } from '@/lib/bounded-cache';
-import { cn, formatBytes, pixelEdge } from '@/lib/utils';
+import { cn, pixelEdge } from '@/lib/utils';
+import { AttachmentFileCard } from './AttachmentFileCard';
 import { ImageViewer, loadedImageSize, rememberImageSize } from './ImageViewer';
 import { ASSEMBLY_MS, useLingering } from './sessionLayout';
 import { useImageSource } from './imageSource';
@@ -24,8 +25,14 @@ import { useTranscriptResources, type TranscriptResources } from './transcriptRe
 import { PrintImage, PrintRenderingContext } from './printRendering';
 import { registerBounded } from '@/lib/cache-registry';
 
-/** Uniform square tile used whenever a message carries more than one image. */
+/** Uniform square tile sizes per gallery tier (`docs/design/user-message-and-composer.md` §5.1). */
+const TILE_MEDIUM = 96;
+const TILE_GRID = 80;
 const TILE = 72;
+/** Maximum image tiles shown inline before folding overflow into a `+N` overlay on the 6th tile. */
+const MAX_VISIBLE_IMAGES = 6;
+/** Maximum non-image file cards shown inline before folding overflow behind a toggle button. */
+const MAX_VISIBLE_FILES = 4;
 /** Long edge of a lone image, clamped like DeepSeek Chat: extreme ratios are cropped, never squeezed. */
 const SINGLE_LONG_EDGE = 240;
 /** Aspect ratios outside this band are cropped (`object-fit: cover`) to keep a usable box. */
@@ -53,12 +60,16 @@ function declaredSize(value: { width?: unknown; height?: unknown }): { width: nu
 const metadataCache = boundedCache<string, UserAttachment>({ limit: 500 });
 registerBounded('attachment-metadata', metadataCache, 500);
 
-const attachmentChip = 'inline-flex min-h-6 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-small bg-muted px-2 text-xs text-fg-2 no-hover:min-h-11';
+const attachmentChip = 'inline-flex min-h-7 min-w-0 max-w-[min(14rem,100%)] items-center gap-1 rounded-control border border-line bg-subtle px-2 text-xs text-fg-2 no-hover:min-h-11';
+
+export type ImageGalleryVariant = 'single' | 'medium' | 'grid' | 'tile';
 
 export interface ImageBox { width: number; height: number; objectPosition: string; }
 
-/** One image's thumbnail box: `tile` crops to a square, `single` honours the natural ratio. */
-export function imageBox(variant: 'single' | 'tile', size?: { width: number; height: number }): ImageBox {
+/** One image's thumbnail box: `single` honours natural ratio; multi-image tiers crop to crisp squares. */
+export function imageBox(variant: ImageGalleryVariant, size?: { width: number; height: number }): ImageBox {
+  if (variant === 'medium') return { width: TILE_MEDIUM, height: TILE_MEDIUM, objectPosition: 'center' };
+  if (variant === 'grid') return { width: TILE_GRID, height: TILE_GRID, objectPosition: 'center' };
   if (variant === 'tile') return { width: TILE, height: TILE, objectPosition: 'center' };
   // `pixelEdge` also rejects NaN/Infinity, which would otherwise round to NaN and collapse the box
   // this function exists to keep stable.
@@ -81,22 +92,26 @@ export function imageBox(variant: 'single' | 'tile', size?: { width: number; hei
   };
 }
 
-/**
- * Decided only from what the message carries before any fetch (its receipt, or a frozen transcript's
- * resources), so an id-only receipt resolving later cannot flip the gallery between tiles and a lone
- * image, and a remount lays out the same as the first mount. A type still unknown counts as an image.
- */
-export function messageImageVariant(attachments: readonly UserAttachment[], frozen?: TranscriptResources['resources']): 'single' | 'tile' {
-  const images = attachments.filter(attachment => {
-    const type = (attachment.id ? frozen?.[attachment.id]?.mimeType : undefined) ?? attachment.mimeType;
-    return !type || type.toLowerCase().startsWith('image/');
-  }).length;
-  return images > 1 ? 'tile' : 'single';
+function isImageCandidate(attachment: UserAttachment, frozen?: TranscriptResources['resources']): boolean {
+  const type = (attachment.id ? frozen?.[attachment.id]?.mimeType : undefined) ?? attachment.mimeType;
+  if (type) return type.toLowerCase().startsWith('image/');
+  return attachment.type !== 'file';
 }
 
-function MessageAttachment({ attachment, variant }: { attachment: UserAttachment; variant: 'single' | 'tile' }) {
+/**
+ * Decided only from what the message carries before any fetch (its receipt, or a frozen transcript's
+ * resources), so an id-only receipt resolving later cannot flip the gallery between tiers.
+ */
+export function messageImageVariant(attachments: readonly UserAttachment[], frozen?: TranscriptResources['resources']): 'single' | 'medium' | 'grid' {
+  const images = attachments.filter(attachment => isImageCandidate(attachment, frozen)).length;
+  if (images <= 1) return 'single';
+  return images <= 3 ? 'medium' : 'grid';
+}
+
+function MessageAttachment({ attachment, variant, overflowCount, onExpandOverflow }: { attachment: UserAttachment; variant: ImageGalleryVariant; overflowCount?: number; onExpandOverflow?: () => void }) {
   const { t } = useLingui();
   const printing = useContext(PrintRenderingContext);
+  const [previewOpen, setPreviewOpen] = useState(false);
   // The conversation the attachment was sent in, which finds the server it is on (docs/guide/multi-server.md §3.2).
   const ownerId = useContext(MessageCommandsContext)?.sessionId;
   const { diagrams } = useServerDiagrams(ownerId);
@@ -170,7 +185,7 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
             type="button"
             aria-label={t`图片无法加载，重试：${metadata.name}`}
             onClick={() => setRetry(value => value + 1)}
-            className="grid shrink-0 place-items-center rounded-card bg-muted text-fg-4 transition-colors hover:text-fg-3"
+            className="grid shrink-0 place-items-center rounded-container bg-muted text-fg-4 ring-1 ring-inset ring-line/60 transition-colors hover:text-fg-3"
             style={{ width: box.width, height: box.height }}
           >
             <IconImage className="size-5" />
@@ -181,44 +196,54 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
     const shown = loaded || seen !== undefined;
     // The thumbnail can fill in the display box, but only the attachment metadata describes the original.
     const originalSize = declaredSize(metadata);
+    const tileButton = (
+      /* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */
+      <button
+        type="button"
+        aria-label={overflowCount ? t`展开其余 ${overflowCount} 张图片` : t`预览图片：${name}`}
+        title={name}
+        onClick={overflowCount && onExpandOverflow ? onExpandOverflow : undefined}
+        className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-container bg-muted ring-1 ring-inset ring-line-strong/45 transition-opacity hover:opacity-90', easing && 'transition-[width,height,opacity] duration-[var(--duration-base)] ease-out-soft')}
+        style={{ width: box.width, height: box.height }}
+      >
+        <img
+          className={cn('size-full object-cover', !shown && 'opacity-0')}
+          src={displaySource}
+          alt={name}
+          loading="lazy"
+          decoding="async"
+          style={{ objectPosition: box.objectPosition }}
+          onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            rememberImageSize(displaySource, naturalWidth, naturalHeight);
+            // Self-heal legacy or wrong metadata, and a remembered size the file no longer has
+            // (a native path rewritten in place), but never re-measure a box we already trust.
+            if (naturalWidth && naturalHeight && !size) {
+              // As the page assembles the thumbnail takes its box at once, with everything else.
+              setEasing(assembled);
+              setSize((current) => current ?? declaredSize({ width: naturalWidth, height: naturalHeight }));
+            }
+            setLoaded(true);
+          }}
+          onError={() => setImageFailed(true)}
+        />
+        {!shown && <Spinner className="absolute size-4 text-fg-4" />}
+        {overflowCount && overflowCount > 0 && (
+          <span className="absolute inset-0 grid place-items-center bg-black/55 text-sm font-medium tabular-nums text-white">
+            +{overflowCount}
+          </span>
+        )}
+      </button>
+    );
+    if (overflowCount && onExpandOverflow) return tileButton;
     return (
       <ImageViewer src={originalSource} name={name} originalSize={originalSize}>
-          {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
-          <button
-            type="button"
-            aria-label={t`预览图片：${name}`}
-            title={name}
-            className={cn('relative grid shrink-0 place-items-center overflow-hidden rounded-card bg-muted transition-opacity hover:opacity-90', easing && 'transition-[width,height,opacity] duration-[var(--duration-base)] ease-out-soft')}
-            style={{ width: box.width, height: box.height }}
-          >
-            <img
-              className={cn('size-full object-cover', !shown && 'opacity-0')}
-              src={displaySource}
-              alt={name}
-              loading="lazy"
-              decoding="async"
-              style={{ objectPosition: box.objectPosition }}
-              onLoad={(event) => {
-                const { naturalWidth, naturalHeight } = event.currentTarget;
-                rememberImageSize(displaySource, naturalWidth, naturalHeight);
-                // Self-heal legacy or wrong metadata, and a remembered size the file no longer has
-                // (a native path rewritten in place), but never re-measure a box we already trust.
-                if (naturalWidth && naturalHeight && !size) {
-                  // As the page assembles the thumbnail takes its box at once, with everything else.
-                  setEasing(assembled);
-                  setSize((current) => current ?? declaredSize({ width: naturalWidth, height: naturalHeight }));
-                }
-                setLoaded(true);
-              }}
-              onError={() => setImageFailed(true)}
-            />
-            {!shown && <Spinner className="absolute size-4 text-fg-4" />}
-          </button>
+        {/* design-rules: allow ImageViewer's DialogTrigger needs the button itself as its direct child, which a Tip wrapper would replace */}
+        {tileButton}
       </ImageViewer>
     );
   }
 
-  const content = <><IconPaperclip className="size-3 shrink-0" /><span className="truncate">{name}</span>{metadata.size !== undefined && <span className="shrink-0 text-fg-4">{formatBytes(metadata.size)}</span>}</>;
   const previewUrl = metadata.id && resources ? frozen?.previewUrl : source ? `${source}${source.includes('?') ? '&' : '?'}render=preview&${previewTheme}` : undefined;
   const pdf = isPdfFile(name, metadata.mimeType);
   // Existing share packages serve the original as a generic download and keep its playable
@@ -227,42 +252,96 @@ function MessageAttachment({ attachment, variant }: { attachment: UserAttachment
   const canPreview = metadata.size === undefined || metadata.size <= FILE_BUDGET.inlineAttachmentBytes;
   if (source && (mediaKind || (canPreview && (pdf || (previewUrl && mayPreviewFile(name, metadata.mimeType, diagrams)))))) {
     return (
-      <Dialog>
-        <Tip label={name}><DialogTrigger asChild>
-          <button type="button" aria-label={t`预览：${name}`} className={`${attachmentChip} hover:bg-hover`}>{content}</button>
-        </DialogTrigger></Tip>
-        <DialogContent mobileFullscreen size="workspace" className="h-[min(85dvh,900px)] overflow-hidden" aria-describedby={undefined}>
-          <DialogHeader className="flex-row items-center gap-2">
-            <DialogTitle className="min-w-0 flex-1 truncate text-sm" title={name}>{name}</DialogTitle>
-            <Tip label={t`下载`}>
-              <Button size="icon-xs" variant="quiet" asChild>
-                <a href={source} download={name} aria-label={t`下载`}><IconDownload /></a>
-              </Button>
-            </Tip>
-          </DialogHeader>
-          {pdf
-            ? <PdfPreview key={source} title={name} url={source} size={metadata.size} onDownload={() => startDownload(source)} />
-            : mediaKind
-              ? <MediaPreview key={source} title={name} url={source} kind={mediaKind} onDownload={() => startDownload(source)} />
-              : previewUrl && <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />}
-        </DialogContent>
-      </Dialog>
+      <>
+        <AttachmentFileCard
+          name={name}
+          mimeType={metadata.mimeType}
+          size={metadata.size}
+          onOpen={() => setPreviewOpen(true)}
+        />
+        <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+          <DialogContent mobileFullscreen size="workspace" className="h-[min(85dvh,900px)] overflow-hidden" aria-describedby={undefined}>
+            <DialogHeader className="flex-row items-center gap-2">
+              <DialogTitle className="min-w-0 flex-1 truncate text-sm" title={name}>{name}</DialogTitle>
+              <Tip label={t`下载`}>
+                <Button size="icon-xs" variant="quiet" asChild>
+                  <a href={source} download={name} aria-label={t`下载`}><IconDownload /></a>
+                </Button>
+              </Tip>
+            </DialogHeader>
+            {pdf
+              ? <PdfPreview key={source} title={name} url={source} size={metadata.size} onDownload={() => startDownload(source)} />
+              : mediaKind
+                ? <MediaPreview key={source} title={name} url={source} kind={mediaKind} onDownload={() => startDownload(source)} />
+                : previewUrl && <ContentPreview title={name} url={previewUrl} onDownload={() => startDownload(source)} />}
+          </DialogContent>
+        </Dialog>
+      </>
     );
   }
   return source && metadata.mimeType
-    ? <Tip label={name}><a href={source} download={name} className={`${attachmentChip} hover:bg-hover`}>{content}</a></Tip>
-    : <Tip label={name}><span className={attachmentChip}>{content}</span></Tip>;
+    ? <AttachmentFileCard name={name} mimeType={metadata.mimeType} size={metadata.size} href={source} download={name} />
+    : <AttachmentFileCard name={name} mimeType={metadata.mimeType} size={metadata.size} />;
 }
 
 export const MessageAttachments = memo(function MessageAttachments({ attachments }: { attachments: UserAttachment[] }) {
   const resources = useTranscriptResources();
+  const [filesExpanded, setFilesExpanded] = useState(false);
+  const [imagesExpanded, setImagesExpanded] = useState(false);
   if (!attachments.length) return null;
-  // Older receipts can omit the MIME type; those still count as image candidates so a screenshot
-  // history keeps laying out as a gallery instead of flipping to chips.
+
+  const images = attachments.filter(attachment => isImageCandidate(attachment, resources?.resources));
+  const files = attachments.filter(attachment => !isImageCandidate(attachment, resources?.resources));
   const variant = messageImageVariant(attachments, resources?.resources);
+
+  const visibleImages = !imagesExpanded && images.length > MAX_VISIBLE_IMAGES ? images.slice(0, MAX_VISIBLE_IMAGES) : images;
+  const hiddenImageCount = !imagesExpanded && images.length > MAX_VISIBLE_IMAGES ? images.length - MAX_VISIBLE_IMAGES : 0;
+  const visibleFiles = !filesExpanded && files.length > MAX_VISIBLE_FILES ? files.slice(0, MAX_VISIBLE_FILES) : files;
+  const hiddenFileCount = !filesExpanded && files.length > MAX_VISIBLE_FILES ? files.length - MAX_VISIBLE_FILES : 0;
+
   return (
-    <div className="flex max-w-[82%] flex-wrap items-end justify-end gap-1.5">
-      {attachments.map((attachment, index) => <MessageAttachment key={`${attachment.id ?? attachment.name}:${index}`} attachment={attachment} variant={variant} />)}
+    <div className="flex w-full max-w-[min(80%,600px)] flex-col items-end gap-2 max-sm:max-w-[84%]">
+      {visibleImages.length > 0 && (
+        <div
+          className={cn(
+            'flex flex-wrap justify-end',
+            variant === 'grid' ? 'max-w-[248px] gap-1' : 'gap-2',
+          )}
+        >
+          {visibleImages.map((attachment, index) => {
+            const isOverflowTile = hiddenImageCount > 0 && index === visibleImages.length - 1;
+            return (
+              <MessageAttachment
+                key={`${attachment.id ?? attachment.name}:${index}`}
+                attachment={attachment}
+                variant={variant}
+                overflowCount={isOverflowTile ? hiddenImageCount : undefined}
+                onExpandOverflow={isOverflowTile ? () => setImagesExpanded(true) : undefined}
+              />
+            );
+          })}
+        </div>
+      )}
+      {visibleFiles.length > 0 && (
+        <div className="flex w-full flex-wrap items-center justify-end gap-2">
+          {visibleFiles.map((attachment, index) => (
+            <MessageAttachment
+              key={`${attachment.id ?? attachment.name}:${index}`}
+              attachment={attachment}
+              variant={variant}
+            />
+          ))}
+          {hiddenFileCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setFilesExpanded(true)}
+              className="inline-flex h-11 items-center rounded-container border border-line bg-subtle px-3 text-xs text-fg-2 transition-colors hover:bg-hover hover:text-fg focus-visible:ring-2 focus-visible:ring-focus"
+            >
+              <Trans>还有 {hiddenFileCount} 个文件</Trans>
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 });

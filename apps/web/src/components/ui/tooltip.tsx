@@ -43,8 +43,8 @@ export function Tip({ label, kbd, side = 'bottom', children, disabled }: { label
           hideWhenDetached
           className="ui-floating-content z-(--z-tooltip) flex max-w-72 items-center gap-2 rounded-small bg-toast px-2 py-1 text-xs text-white shadow-pop origin-(--radix-popper-transform-origin) animate-in fill-mode-both fade-in-0 zoom-in-[var(--enter-scale)] duration-[var(--duration-fast)] ease-[var(--ease-decelerate)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-[var(--enter-scale)] data-[state=closed]:duration-[var(--duration-exit-fast)] data-[state=closed]:ease-[var(--ease-accelerate)]"
         >
-          <span>{label}</span>
-          {kbd && <span className="rounded-piece bg-white/15 px-1 font-sans text-2xs text-white/80">{kbd}</span>}
+          <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+          {kbd && <span className="shrink-0 rounded-piece bg-white/15 px-1 font-sans text-2xs text-white/80">{kbd}</span>}
         </TooltipPrimitive.Content>
       </TooltipPrimitive.Portal>
     </TooltipPrimitive.Root>

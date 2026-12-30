@@ -10,6 +10,7 @@ import riffet.ui.platform.rememberRiffetPainter
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -326,10 +327,12 @@ internal fun AttachmentImage(
     onDownload: (() -> Unit)? = null,
     dimensions: String? = null,
     bytes: Long? = null,
+    overlayCount: Int? = null,
 ) {
     riffet.ui.page.TraceLifecycle("image")
     val colors = TimelineTheme.colors
     val density = LocalDensity.current
+    val shape = RoundedCornerShape(LocalInterfaceStyle.current.rowRadius)
 
     val resolved = rememberImageUrl(source)
     val image = resolved as? ResolvedUrl.Ready
@@ -344,14 +347,41 @@ internal fun AttachmentImage(
     )
     val state by key(painter) { painter.state.collectAsState() }
 
-    PreviewImage(
-        modifier = modifier.size(box.width, box.height)
-            .clip(RoundedCornerShape(LocalInterfaceStyle.current.rowRadius))
+    Box(
+        modifier = modifier
+            .size(box.width, box.height)
+            .clip(shape)
+            .border(1.dp, colors.line.copy(alpha = 0.6f), shape)
             .imagePlaceholder(resolved.needsPlaceholder(state), otherwise = colors.bgMuted)
             .imageActions(state, painter, source, url, label, detail, onDownload, dimensions, bytes),
-        resolved = resolved, painter = painter, state = state, label = label, detail = detail,
-        shortEdge = minOf(box.width, box.height), scale = ContentScale.Crop, alignment = box.alignment,
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        PreviewImage(
+            modifier = Modifier.fillMaxSize(),
+            resolved = resolved,
+            painter = painter,
+            state = state,
+            label = label,
+            detail = detail,
+            shortEdge = minOf(box.width, box.height),
+            scale = ContentScale.Crop,
+            alignment = box.alignment,
+        )
+        if (overlayCount != null && overlayCount > 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+$overlayCount",
+                    style = TimelineTheme.type.headline.copy(fontFeatureSettings = "tnum"),
+                    color = Color.White,
+                )
+            }
+        }
+    }
 }
 
 /** The slot belongs to the row. A late decode must never resize it or move the reading anchor. */

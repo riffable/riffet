@@ -1,78 +1,111 @@
 package riffet.ui.timeline
 
-import riffet.ui.platform.AttachmentMetadata
-import riffet.ui.platform.RiffetImageAuth
-import riffet.ui.platform.fetchAttachmentMetadata
-
-import riffet.ui.design.LocalInterfaceStyle
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
-import androidx.compose.material3.Text
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import riffet.ui.preview.PlatformPdfPreview
-import riffet.ui.preview.htmlPreviewSupported
-import riffet.ui.preview.nativePdfSupported
-import io.ktor.http.encodeURLPathPart
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import io.ktor.http.encodeURLPathPart
 import org.jetbrains.compose.resources.stringResource
 import riffet.core.UserAttachment
-import riffet.ui.files.formatBytes
-import riffet_mobile.shared.generated.resources.*
+import riffet.ui.design.LocalInterfaceStyle
+import riffet.ui.design.LocalRiffetSurfaces
+import riffet.ui.platform.AttachmentMetadata
+import riffet.ui.platform.RiffetImageAuth
+import riffet.ui.platform.fetchAttachmentMetadata
+import riffet.ui.preview.PlatformPdfPreview
+import riffet.ui.preview.htmlPreviewSupported
+import riffet.ui.preview.nativePdfSupported
+import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.timeline_attachment
+import riffet_mobile.shared.generated.resources.timeline_close
+import riffet_mobile.shared.generated.resources.timeline_collapse
+import riffet_mobile.shared.generated.resources.timeline_download
+import riffet_mobile.shared.generated.resources.timeline_image
+import riffet_mobile.shared.generated.resources.timeline_more_files
+import riffet_mobile.shared.generated.resources.timeline_preview_failed
+import riffet_mobile.shared.generated.resources.timeline_unknown_type
 
 /*
- * Ported from apps/web/src/app/session/MessageAttachments.tsx.
+ * Layered attachment gallery for sent user messages (`docs/design/user-message-and-composer.md` §5.1–§5.2).
  *
- * The part that is genuinely behaviour rather than taste is [imageBox]: a lone image is clamped to
- * a readable size, an extreme aspect ratio is *cropped* rather than squeezed into a strip, and a
- * small screenshot is never upscaled past its own pixels. Those rules keep thumbnails readable
- * when dimensions are present.
- *
- * The pixels are drawn by [AttachmentImage] (TimelineImages.kt): the same box, filled with a real
- * image through Coil, cropped with the box's own alignment. A message that carries an image with no
- * id, or an image whose bytes are gone, falls back to a chip or an honest failure label rather than
- * an empty box.
+ * Images and non-image files are always partitioned into separate rows so thumbnails never mix on
+ * the same baseline as 44dp file cards.
  */
 
-/** Uniform square tile used whenever a message carries more than one image. */
-private const val TILE = 72
+/** Uniform square tile size for 2–3 images. */
+private const val GALLERY_MEDIUM_TILE = 96
 
-/** Long edge of a lone image, clamped like DeepSeek Chat: extreme ratios are cropped, never squeezed. */
+/** Compact 3-column grid tile sizes for 4+ images. */
+private const val GALLERY_COMPACT_TILE = 80
+private const val GALLERY_COMPACT_TILE_NARROW = 72
+
+/** Maximum visible image tiles before the 6th tile shows `+N`. */
+private const val MAX_VISIBLE_IMAGES = 6
+
+/** Maximum visible file cards before collapsing behind an expand button. */
+private const val MAX_VISIBLE_FILES = 4
+
+/** Long edge of a lone image: extreme ratios are cropped, never squeezed. */
 private const val SINGLE_LONG_EDGE = 240
 
 /** Aspect ratios outside this band are cropped to keep a usable box. */
 private const val MIN_RATIO = 0.25
 private const val MAX_RATIO = 4.0
 
+private const val METADATA_CACHE_LIMIT = 200
+private val attachmentMetadataCache = LinkedHashMap<String, AttachmentMetadata>()
+
+private fun cachedAttachmentMetadata(id: String): AttachmentMetadata? = attachmentMetadataCache[id]
+
+private fun rememberAttachmentMetadata(id: String, value: AttachmentMetadata) {
+    if (attachmentMetadataCache.size >= METADATA_CACHE_LIMIT) {
+        val oldest = attachmentMetadataCache.keys.firstOrNull()
+        if (oldest != null) attachmentMetadataCache.remove(oldest)
+    }
+    attachmentMetadataCache[id] = value
+}
+
 /** Where the crop keeps the content: the top of a tall image, the left of a wide one. */
 internal data class ImageBox(val width: Dp, val height: Dp, val alignment: Alignment)
 
 /**
- * One image's box: [tile] crops to a square, otherwise the natural ratio is honoured inside the
- * clamp band.
- *
- * An unknown pixel size gets a square slot. The caller keeps that slot for this row's lifetime,
- * even when metadata arrives later, so an image cannot move the surrounding transcript.
+ * One image's box: [tile] crops to a square of [tileSize], otherwise the natural ratio is honoured
+ * inside the clamp band.
  */
-internal fun imageBox(tile: Boolean, width: Long?, height: Long?): ImageBox {
-    if (tile) return ImageBox(TILE.dp, TILE.dp, Alignment.Center)
+internal fun imageBox(
+    tile: Boolean,
+    width: Long?,
+    height: Long?,
+    tileSize: Dp = GALLERY_MEDIUM_TILE.dp,
+): ImageBox {
+    if (tile) return ImageBox(tileSize, tileSize, Alignment.Center)
     val declaredWidth = pixelEdge(width)
     val declaredHeight = pixelEdge(height)
     if (declaredWidth == null || declaredHeight == null) {
@@ -85,7 +118,6 @@ internal fun imageBox(tile: Boolean, width: Long?, height: Long?): ImageBox {
     // Never upscale past the original pixels; a small screenshot stays small and crisp.
     val scale = minOf(1.0, declaredWidth / boxWidth, declaredHeight / boxHeight)
     return ImageBox(
-        // `.toInt()` first: Compose defines `dp` on Int/Float/Double, not on Long.
         width = maxOf(1L, kotlin.math.round(boxWidth * scale).toLong()).toInt().dp,
         height = maxOf(1L, kotlin.math.round(boxHeight * scale).toLong()).toInt().dp,
         alignment = when {
@@ -96,39 +128,183 @@ internal fun imageBox(tile: Boolean, width: Long?, height: Long?): ImageBox {
     )
 }
 
+internal fun isImageAttachmentReceipt(attachment: UserAttachment): Boolean {
+    val mime = attachment.mimeType
+    if (mime != null) return mime.startsWith("image/", ignoreCase = true)
+    if (attachment.type == "image") return true
+    return attachment.type != "file" && !attachment.id.isNullOrEmpty()
+}
+
+internal fun imageAttachmentCount(attachments: List<UserAttachment>): Int =
+    attachments.count(::isImageAttachmentReceipt)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MessageAttachments(attachments: List<UserAttachment>) {
     if (attachments.isEmpty()) return
-    // Decide gallery geometry from the receipt once. Resolving a missing MIME type must not
-    // rearrange the other thumbnails after the reader has landed on the page.
-    val tile = remember(attachments) { imageAttachmentCount(attachments) > 1 }
-    FlowRow(
-        // Right-aligned, like the bubble they belong to (`justify-end` on the web).
-        horizontalArrangement = Arrangement.End,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val metrics = LocalInterfaceStyle.current.metrics
+    val layerGap = metrics.controlInset
+    val files = LocalFileAccess.current
+    val (imageAttachments, fileAttachments) = remember(attachments, files != null) {
+        attachments.partition { attachment ->
+            isImageAttachmentReceipt(attachment) &&
+                (!attachment.id.isNullOrEmpty() || (attachment.path != null && files != null))
+        }
+    }
+
+    Column(
         modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(layerGap),
     ) {
-        attachments.forEach { attachment ->
-            AttachmentView(attachment, tile)
+        if (imageAttachments.isNotEmpty()) {
+            ImageAttachmentGallery(imageAttachments)
+        }
+        if (fileAttachments.isNotEmpty()) {
+            FileAttachmentGroup(fileAttachments)
         }
     }
 }
 
-internal fun imageAttachmentCount(attachments: List<UserAttachment>): Int =
-    attachments.count { it.mimeType?.startsWith("image/", ignoreCase = true) != false }
+// design-rules: allow §5.1 gallery compact-grid narrow screen breakpoint
+private val GalleryNarrowBreakpoint = 260.dp
 
 @Composable
-private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
+private fun ImageAttachmentGallery(images: List<UserAttachment>) {
+    val metrics = LocalInterfaceStyle.current.metrics
+    val tileGap = metrics.controlInset
+    val compactGap = metrics.controlInset / 2
+    val count = images.size
+    when {
+        count == 1 -> {
+            AttachmentView(attachment = images.first(), tile = false, tileSize = SINGLE_LONG_EDGE.dp)
+        }
+        count <= 3 -> {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(tileGap, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                images.forEach { attachment ->
+                    AttachmentView(attachment = attachment, tile = true, tileSize = GALLERY_MEDIUM_TILE.dp)
+                }
+            }
+        }
+        else -> {
+            val visible = remember(images) { images.take(MAX_VISIBLE_IMAGES) }
+            val overflow = (count - MAX_VISIBLE_IMAGES).takeIf { it > 0 }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val tileSize = if (maxWidth < GalleryNarrowBreakpoint) GALLERY_COMPACT_TILE_NARROW.dp else GALLERY_COMPACT_TILE.dp
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(compactGap),
+                ) {
+                    visible.chunked(3).forEachIndexed { rowIndex, rowItems ->
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(compactGap, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            rowItems.forEachIndexed { colIndex, attachment ->
+                                val flatIndex = rowIndex * 3 + colIndex
+                                val tileOverlay = if (flatIndex == MAX_VISIBLE_IMAGES - 1) overflow else null
+                                AttachmentView(
+                                    attachment = attachment,
+                                    tile = true,
+                                    tileSize = tileSize,
+                                    overlayCount = tileOverlay,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FileAttachmentGroup(fileAttachments: List<UserAttachment>) {
+    val keySeed = remember(fileAttachments) {
+        fileAttachments.joinToString("|") { it.id ?: it.path ?: it.name }
+    }
+    var expanded by rememberSaveable(keySeed) { mutableStateOf(false) }
+    val hiddenCount = (fileAttachments.size - MAX_VISIBLE_FILES).coerceAtLeast(0)
+    val visible = if (expanded || hiddenCount == 0) fileAttachments else fileAttachments.take(MAX_VISIBLE_FILES)
+    val colors = TimelineTheme.colors
+    val surfaces = LocalRiffetSurfaces.current
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val shape = RoundedCornerShape(style.controlRadius)
+    val cardGap = metrics.controlInset
+    val compactGap = metrics.controlInset / 2
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(cardGap),
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(cardGap, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(cardGap),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            visible.forEach { attachment ->
+                AttachmentView(attachment = attachment, tile = false, tileSize = GALLERY_MEDIUM_TILE.dp)
+            }
+        }
+        if (hiddenCount > 0) {
+            val label = if (expanded) {
+                stringResource(Res.string.timeline_collapse)
+            } else {
+                stringResource(Res.string.timeline_more_files, hiddenCount)
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = metrics.chipHeight)
+                    .clip(shape)
+                    .background(surfaces.card)
+                    .border(1.dp, colors.line, shape)
+                    .clickable(role = Role.Button, onClickLabel = label) { expanded = !expanded }
+                    .padding(horizontal = metrics.controlInset, vertical = compactGap),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    style = TimelineTheme.type.caption.copy(fontFeatureSettings = "tnum"),
+                    color = colors.fg2,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentView(
+    attachment: UserAttachment,
+    tile: Boolean,
+    tileSize: Dp,
+    overlayCount: Int? = null,
+) {
     val designMetrics = LocalInterfaceStyle.current.metrics
     val id = attachment.id
-    // Older receipts may omit MIME type and name. An untyped receipt keeps its original image
-    // placeholder, so resolving its metadata never grows a file chip into a thumbnail.
-    var metadata by remember(attachment) { mutableStateOf<AttachmentMetadata?>(null) }
+    var metadata by remember(attachment, id) {
+        mutableStateOf(id?.let(::cachedAttachmentMetadata))
+    }
     val needsType = attachment.mimeType == null && attachment.type != "image" && !id.isNullOrEmpty()
+    val wantsFileSize = !isImageAttachmentReceipt(attachment) && !id.isNullOrEmpty() && metadata == null
     LaunchedEffect(attachment, id) {
-        if (!needsType) return@LaunchedEffect
-        metadata = fetchAttachmentMetadata(id)
+        if ((!needsType && !wantsFileSize) || id.isNullOrEmpty()) return@LaunchedEffect
+        cachedAttachmentMetadata(id)?.let {
+            metadata = it
+            return@LaunchedEffect
+        }
+        val fetched = fetchAttachmentMetadata(id)
+        if (fetched != null) {
+            rememberAttachmentMetadata(id, fetched)
+            metadata = fetched
+        }
     }
     val mimeType = metadata?.mimeType ?: attachment.mimeType
     // The web shows "附件" when the metadata name is just the id.
@@ -146,18 +322,15 @@ private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
         else -> null
     }
     val download = files?.downloadAttachment?.takeIf { files.canDownload && !id.isNullOrEmpty() }
-    val label = metadata?.size?.let { "$name · ${formatBytes(it)}" } ?: name
     val pdf = mimeType?.substringBefore(';').equals("application/pdf", ignoreCase = true) || rawName.endsWith(".pdf", ignoreCase = true)
     val pdfApi = if (pdf && nativePdfSupported) RiffetImageAuth.activeApi() else null
     val canPreview = if (pdf) pdfApi != null else htmlPreviewSupported
     var preview by remember(id) { mutableStateOf(false) }
     var pdfFailed by remember(id, preview) { mutableStateOf(false) }
-    val fileChip: @Composable () -> Unit = {
-        Chip(text = label, onClick = if (canPreview && !id.isNullOrEmpty()) ({ preview = true }) else download?.let { action -> { action(checkNotNull(id), name) } })
-    }
+
     if (imageSource != null && isImage) {
         // Image geometry comes from the receipt, so delayed pixel dimensions do not resize a thumbnail.
-        val box = remember(attachment, tile) { imageBox(tile, attachment.width, attachment.height) }
+        val box = remember(attachment, tile, tileSize) { imageBox(tile, attachment.width, attachment.height, tileSize) }
         AttachmentImage(
             box = box,
             source = imageSource,
@@ -170,9 +343,20 @@ private fun AttachmentView(attachment: UserAttachment, tile: Boolean) {
                 imageSource is ImageSource.ProjectFile && files?.canDownload == true -> ({ files.download(imageSource.path) })
                 else -> null
             },
+            overlayCount = overlayCount,
         )
     } else {
-        fileChip()
+        val openAction: (() -> Unit)? = when {
+            canPreview && !id.isNullOrEmpty() -> ({ preview = true })
+            download != null && !id.isNullOrEmpty() -> ({ download(id, name) })
+            else -> null
+        }
+        AttachmentFileCard(
+            name = name,
+            mimeType = mimeType,
+            sizeBytes = metadata?.size,
+            onClick = openAction,
+        )
     }
     if (preview && !id.isNullOrEmpty()) {
         Dialog(onDismissRequest = { preview = false }, properties = DialogProperties(usePlatformDefaultWidth = false)) {

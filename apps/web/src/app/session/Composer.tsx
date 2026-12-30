@@ -42,11 +42,13 @@ import { useSwitchSettling } from './sessionFrame';
 import { useHeld } from './sessionLayout';
 import { useComposerAutosize } from './useComposerAutosize';
 import { useComposerDraftSync } from './useComposerDraftSync';
+import { useComposerPastedTexts } from './useComposerPastedTexts';
 import { useComposerSubmit } from './useComposerSubmit';
 import { useComposerTrigger } from './useComposerTrigger';
 import { useComposerUploads } from './useComposerUploads';
 import { followContentHeight, useComposerWindowDrop } from './useComposerWindowDrop';
 import { useDictation } from './useDictation';
+import { PastedTextDialog } from './UserMessageParts';
 
 export { acknowledgeRecoveredCreationDraft, compactTokens, ModePicker, readDraft, writeDraft };
 export type { ComposerProps };
@@ -532,16 +534,27 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     refocusDraft();
   };
 
-  /*
-   * The rail is memoized, so it gets callbacks that never change and forward to this render's
-   * handlers — the ones above close over the host's latest props.
-   */
-  const railHandlersRef = useRef({ removeAttachment, removeReference, changeReference, removeQuote, ingestFiles });
-  railHandlersRef.current = { removeAttachment, removeReference, changeReference, removeQuote, ingestFiles };
+  const insertAtCaret = useCallback((snippet: string) => {
+    const el = textareaRef.current;
+    const current = textRef.current;
+    const start = el ? el.selectionStart : current.length;
+    const end = el ? el.selectionEnd : current.length;
+    const next = `${current.slice(0, start)}${snippet}${current.slice(end)}`;
+    updateText(next);
+    const caret = start + snippet.length;
+    requestAnimationFrame(() => { textareaRef.current?.focus(); textareaRef.current?.setSelectionRange(caret, caret); });
+  }, [updateText]);
+  const pastedTexts = useComposerPastedTexts({ fullscreen, insertAtCaret });
+  useEffect(() => { pastedTexts.updateCards([]); }, [storageKey]);
+
+  const railHandlersRef = useRef({ removeAttachment, removeReference, changeReference, removeQuote, ingestFiles, openPasted: pastedTexts.openEditor, removePasted: pastedTexts.removeCard });
+  railHandlersRef.current = { removeAttachment, removeReference, changeReference, removeQuote, ingestFiles, openPasted: pastedTexts.openEditor, removePasted: pastedTexts.removeCard };
   const [railHandlers] = useState(() => ({
     onRemoveAttachment: (id: string) => railHandlersRef.current.removeAttachment(id),
     onRemoveReference: (index: number) => railHandlersRef.current.removeReference(index),
     onRemoveQuote: (index: number) => railHandlersRef.current.removeQuote(index),
+    onOpenPastedText: (id: string) => railHandlersRef.current.openPasted(id),
+    onRemovePastedText: (id: string) => railHandlersRef.current.removePasted(id),
     onDropFiles: (dropped: File[]) => { void railHandlersRef.current.ingestFiles(dropped); },
     onError: (message: string) => onErrorRef.current(message),
   }));
@@ -571,6 +584,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setScheduledAt,
     textRef,
     quotesRef,
+    pastedTextsRef: pastedTexts.cardsRef,
     textRevisionRef,
     attachmentsRef,
     pendingUploadsRef,
@@ -583,6 +597,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     textareaRef,
     updateText,
     updateQuotes,
+    clearPastedTexts: () => pastedTexts.updateCards([]),
     updateAttachments,
     updateReferences,
     resetDroppedMentions: atomicMentions.resetDroppedMentions,
@@ -597,7 +612,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   });
   // Not while dictating: the result still to come rewrites the draft, and would bring back what was just sent.
   const sendLaterDisabled = serverActionDisabled || props.submitDisabled || submitting || uploading || dictating;
-  const canSubmit = Boolean(trimmed) && !sendLaterDisabled;
+  const canSubmit = Boolean(trimmed || pastedTexts.cards.length) && !sendLaterDisabled;
   submitUnknownRef.current = () => { void submit(); };
 
   const hero = variant === 'hero';
@@ -620,9 +635,10 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   // Inline mentions (`@member`, `@Agent`, `@file`, `@session`) live inside the text, not as top chips.
   const mentions = useMemo(() => composerMentions(text, visibleReferences), [text, visibleReferences]);
   const referenceCount = mentions.chipCount + quotes.length;
+  const attachmentCount = attachments.length + pastedTexts.cards.length;
   const attachedSummary = [
     referenceCount ? t`${referenceCount} 个引用` : '',
-    attachments.length ? t`${attachments.length} 个附件` : '',
+    attachmentCount ? t`${attachmentCount} 个附件` : '',
     pendingUploads.some(item => item.error) ? t`上传失败` : uploading ? t`上传中` : '',
   ].filter(Boolean).join(' · ');
   /*
@@ -658,18 +674,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       </button>
     </Tip>
   ) : null;
-  const stripContent = (referenceCount > 0 || attachments.length > 0 || uploading) ? <>
-    {/*
-      Desktop shows the rail outright; a phone keeps the one-line summary and its expand
-      toggle it has always had, because the rail would push the textarea off a small screen.
-      Both variants come from one component, so a draft can never look different on the two.
-    */}
+  const stripContent = (referenceCount > 0 || attachmentCount > 0 || uploading) ? <>
     {(!isMobile || attachmentsExpanded) && <ComposerAttachments
       variant="rail"
       attachments={attachments}
       references={visibleReferences}
       hiddenMask={mentions.hiddenMask}
       quotes={quotes}
+      pastedTexts={pastedTexts.cards}
       onOpenReferenceSession={props.onOpenReferenceSession ? openReferenceSession : undefined}
       pending={pendingUploads}
       progressForUpload={progressForUpload}
@@ -815,10 +827,14 @@ export const Composer = memo(function Composer(props: ComposerProps) {
               onBlur={() => { atomicMentions.onBlurReset(); scheduleBlurClose(); }}
               onPaste={(event) => {
                 const pasted = clipboardFiles(event.clipboardData);
-                if (!pasted.length || serverActionDisabled || props.attachmentsAllowed === false) return;
-                // Native text insertion preserves the selection and undo history for mixed pastes.
-                if (!event.clipboardData.getData('text/plain')) event.preventDefault();
-                void ingestFiles(pasted);
+                const plain = event.clipboardData.getData('text/plain');
+                if (pasted.length) {
+                  if (serverActionDisabled || props.attachmentsAllowed === false) return;
+                  if (!plain) event.preventDefault();
+                  void ingestFiles(pasted);
+                  return;
+                }
+                if (plain && pastedTexts.captureLongPaste(plain)) event.preventDefault();
               }}
               onKeyDown={(event) => {
                 atomicMentions.onKeyDownStart();
@@ -991,11 +1007,13 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         </div>
       </ComposerFullscreen>
 
-      {/*
-        A file is being dragged somewhere over the page. No dashed border and no backdrop: the point
-        is to say where the file will land, not to dim the work behind it, and a translucent scrim
-        over a transcript the user is reading mid-sentence costs more than the hint is worth.
-      */}
+      <PastedTextDialog
+        card={pastedTexts.editingCard}
+        open={Boolean(pastedTexts.editingCard)}
+        onOpenChange={(open) => { if (!open) pastedTexts.closeEditor(); }}
+        onUpdate={(nextText) => { if (pastedTexts.editingCard) pastedTexts.saveCard(pastedTexts.editingCard.id, nextText); }}
+        onConvertToBody={() => { if (pastedTexts.editingCard) pastedTexts.convertToBody(pastedTexts.editingCard.id); }}
+      />
       {windowDragging && !dragging && <ComposerWindowDropOverlay />}
     </div>
   );

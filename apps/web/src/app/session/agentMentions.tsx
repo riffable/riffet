@@ -7,7 +7,9 @@ import { backendLabel } from '@/lib/backends';
 import { cn, readStored, writeStored } from '@/lib/utils';
 import { useAgentModelChoice, type AgentModelValue } from './agentModelChoice';
 import { splitBareUrls } from './bareUrls';
+import { InlineWebLink, renderBreakableText } from './InlineWebLink';
 import { ModelPicker } from './ModelPicker';
+import { isBareWebAutolink, splitBreakableToken, splitLongTokens } from './userLinkPresentation';
 
 /*
  * The team members and Agents `@` offers (docs/AGENT-CALLS.md §6, docs/TEAM.md §4.3). A mention is written into
@@ -177,16 +179,26 @@ export function droppedMentions(text: string, references: readonly PromptContext
 
 /** Paint vertically only. A horizontal ring would cover the space between two mentions. */
 const MARK = 'box-decoration-clone rounded-piece bg-accent-soft py-0.5';
-/** Matches `.md a` (`docs/design/DECISIONS.md` 2026-11-18): accent text with an always-visible subtle underline. */
-const LINK = 'text-accent underline decoration-line-strong decoration-1 underline-offset-3 hover:decoration-accent';
+/** Quiet inline mention inside a sent user bubble, aligned with Riffet's borderless neutral style. */
+const BUBBLE_MENTION = 'box-decoration-clone rounded-piece bg-fg/[0.06] px-1 py-0.5 font-medium text-fg';
+
+function renderPlainWithLongTokens(text: string): ReactNode {
+  const pieces = splitLongTokens(text);
+  if (pieces.length === 1 && !pieces[0]!.breakable) return text;
+  return pieces.map((piece, index) => (
+    piece.breakable
+      ? <span key={index} className="[overflow-wrap:anywhere]">{renderBreakableText(splitBreakableToken(piece.text))}</span>
+      : <Fragment key={index}>{piece.text}</Fragment>
+  ));
+}
 
 function renderBareLinks(text: string): ReactNode {
   const parts = splitBareUrls(text);
-  if (parts.length === 1 && !parts[0]!.href) return text;
+  if (parts.length === 1 && !parts[0]!.href) return renderPlainWithLongTokens(text);
   return parts.map((part, index) => (
     part.href
-      ? <a key={index} href={part.href} target="_blank" rel="noreferrer noopener" className={LINK}>{part.text}</a>
-      : <Fragment key={index}>{part.text}</Fragment>
+      ? <InlineWebLink key={index} href={part.href} rawText={part.text} resolveTitle={isBareWebAutolink(part.href, part.text)} />
+      : <Fragment key={index}>{renderPlainWithLongTokens(part.text)}</Fragment>
   ));
 }
 
@@ -203,7 +215,7 @@ export function MessageWithMentions({ text, agents, files, sessions }: {
     ...(sessions?.map(session => session.title || session.sessionId) ?? []),
   ];
   if (!labels.length) return <>{renderBareLinks(text)}</>;
-  return <>{withMentionMarks(text, labels, (value, _index, key) => <mark key={key} className={`${MARK} mx-0.5 px-0.5 text-fg`}>{value}</mark>, renderBareLinks)}</>;
+  return <>{withMentionMarks(text, labels, (value, _index, key) => <mark key={key} className={BUBBLE_MENTION}>{value}</mark>, renderBareLinks)}</>;
 }
 
 /** The Agents a message mentioned that its text does not name; older messages carried them beside the text. */

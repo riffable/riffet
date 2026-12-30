@@ -925,6 +925,13 @@ export class Store {
     return workspaceRecords.saveNativeInteractionReceipt(this.port, sessionId, requestId, receipt);
   }
 
+  getUrlTitles(urls: readonly string[], nowMs = Date.now()): Record<string, { title?: string; kind?: string }> {
+    return derivedSearch.readUrlTitles(this.port, urls, nowMs);
+  }
+  saveUrlTitle(url: string, value: { title?: string; kind?: string }, expiresAt: number, nowMs = Date.now()): void {
+    derivedSearch.writeUrlTitle(this.port, url, value, expiresAt, nowMs);
+  }
+
   shrinkMemory(): void {
     shrinkSqliteMemory(this.db);
     shrinkSqliteMemory(this.journalDb);

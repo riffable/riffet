@@ -6,6 +6,7 @@ import { inlineReferenceLabel, mentionRanges, referenceLabel, restoreAgentPicker
 import type { PendingUpload } from './composerAttachmentIntake';
 import { creationDraftRemainder, markDraftUnsaved, readDraft, recoveredCreationEvent, unsavedDrafts, writeDraft, type StoredDraft } from './composerDraft';
 import { joinQuotes, splitQuotes } from './quotes';
+import { extractResolvableUrls, prefetchUrlTitles } from './useUrlTitle';
 
 // One-shot draft commands passed as props must survive neither StrictMode's remount check nor a host
 // that unmounts and remounts the composer (for example switching between transcript and terminal).
@@ -221,6 +222,14 @@ export function useComposerDraftSync(options: {
   useEffect(() => {
     onDraftChange?.(Boolean(text.trim() || quotes.length || attachments.length));
   }, [attachments.length, onDraftChange, quotes.length, text]);
+
+  // Prefetch URL titles while the user is composing so sent messages render real titles on frame 0 (Strategy A).
+  useEffect(() => {
+    const urls = extractResolvableUrls(text);
+    if (!urls.length) return;
+    const timer = window.setTimeout(() => prefetchUrlTitles(urls), 300);
+    return () => window.clearTimeout(timer);
+  }, [text]);
 
   useEffect(() => {
     if (!storageKey.startsWith('riffet.draft.new:')) return;

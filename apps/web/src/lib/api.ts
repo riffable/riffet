@@ -418,6 +418,12 @@ export const api = {
     if (sessionId) params.set('sessionId', sessionId);
     return request<MessageSearchResult>(`/api/search/messages?${params.toString()}`, { signal });
   },
+  /** Resolves a page or Lark/Feishu document title for inline links inside messages. */
+  urlTitle: (url: string, signal?: AbortSignal) =>
+    request<{ title?: string; kind?: string }>(`/api/url-title?${new URLSearchParams({ url }).toString()}`, { signal }),
+  /** Batch-hydrates cached or newly resolved URL titles from the server's derived SQLite store. */
+  urlTitleBatch: (urls: readonly string[], cachedOnly = false, signal?: AbortSignal) =>
+    request<{ titles: Record<string, { title?: string; kind?: string }> }>('/api/url-title/batch', { ...json('POST', { urls, cachedOnly }), signal }),
   nativeInteraction: (id: string, response: NativeInteractionResponse) => request<NativeInteractionResult>(`/api/sessions/${encodeURIComponent(id)}/native/interaction`, json('POST', response)),
   /** Pushes the auto-deny back; the stream then delivers the interaction with its new `expiresAt`. */
   extendNativeInteraction: (id: string, interactionId: string) => request<NativeInteraction>(`/api/sessions/${encodeURIComponent(id)}/native/interaction/extend`, json('POST', { interactionId })),

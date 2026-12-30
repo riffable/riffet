@@ -6,14 +6,18 @@ import riffet.ui.theme.LocalRiffetMotion
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -42,17 +46,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextLinkStyles
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import riffet.ui.focus.SelectableText
 import riffet.core.ReasoningChannel
@@ -75,30 +82,37 @@ import org.jetbrains.compose.resources.stringResource
  * distinguished only by colour (`--fg-2` against `--fg`), and folds raw thinking to one row.
  */
 
-/** Plain prompt text with bare web links annotated and optional find highlight overlaid. */
-private fun userMessageText(
-    text: String,
-    highlight: FindHighlight?,
-    mark: Color,
-    linkColor: Color,
-    linkListener: LinkInteractionListener,
-): AnnotatedString {
-    val links = findBareUrls(text)
-    val findAt = findOccurrenceOffset(text, highlight)
-    if (links.isEmpty() && findAt < 0) return AnnotatedString(text)
-    val linkStyles = TextLinkStyles(style = SpanStyle(color = linkColor))
-    return buildAnnotatedString {
-        append(text)
-        for (link in links) {
-            addLink(LinkAnnotation.Url(link.url, linkStyles, linkListener), link.start, link.end)
-        }
-        if (findAt >= 0 && highlight != null) {
-            addStyle(SpanStyle(background = mark), findAt, findAt + highlight.needle.length)
+private const val USER_MESSAGE_FOLD_LINES = 8
+private const val USER_MESSAGE_FOLD_MIN_TOTAL_LINES = 10
+
+@Composable
+private fun rememberLarkSourceLabels(): (LinkSourceKind) -> String {
+    val doc = stringResource(Res.string.timeline_link_lark_doc)
+    val wiki = stringResource(Res.string.timeline_link_lark_wiki)
+    val sheet = stringResource(Res.string.timeline_link_lark_sheet)
+    val base = stringResource(Res.string.timeline_link_lark_base)
+    val board = stringResource(Res.string.timeline_link_lark_board)
+    val slides = stringResource(Res.string.timeline_link_lark_slides)
+    val minutes = stringResource(Res.string.timeline_link_lark_minutes)
+    val drive = stringResource(Res.string.timeline_link_lark_drive)
+    return remember(doc, wiki, sheet, base, board, slides, minutes, drive) {
+        { kind ->
+            when (kind) {
+                LinkSourceKind.LARK_DOC -> doc
+                LinkSourceKind.LARK_WIKI -> wiki
+                LinkSourceKind.LARK_SHEET -> sheet
+                LinkSourceKind.LARK_BASE -> base
+                LinkSourceKind.LARK_BOARD -> board
+                LinkSourceKind.LARK_SLIDES -> slides
+                LinkSourceKind.LARK_MINUTES -> minutes
+                LinkSourceKind.LARK_DRIVE -> drive
+                else -> ""
+            }
         }
     }
 }
 
-/** The prompt: right-aligned bubble, attachments, delivery state and time. */
+/** The prompt: right-aligned quotes, references, attachments, bubble, delivery state and time. */
 @Composable
 internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurnOutput: Boolean = false) {
     // A peer session message or a called member/Agent's answer reads as theirs; a called conversation's first message shows the request, not the brief.
@@ -114,6 +128,7 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
         return
     }
     val shownText = remember(item.text, senderName) { if (senderName == null) riffet.shared.stripCallBrief(item.text) else item.text }
+    val (quotes, body) = remember(shownText) { splitLeadingQuotes(shownText) }
     rememberResourceEnvironment()
     val designMetrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -148,216 +163,406 @@ internal fun UserRow(item: TimelineItem.User, stopShown: Boolean = true, hasTurn
     var checking by remember(item.key) { mutableStateOf(false) }
     var checked by remember(item.key) { mutableStateOf<NativeRunRecovery?>(null) }
     var confirmContinue by remember(item.key) { mutableStateOf(false) }
+    var openedQuote by remember(item.key) { mutableStateOf<String?>(null) }
 
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.End,
-    ) {
-        Box(
-            modifier = Modifier
-                // The web caps this at `min(82%, 560px)`. On a phone the percentage is the binding
-                // half, and a fixed cap keeps a one-word prompt from being a full-width band.
-                .widthIn(max = 300.dp)
-                .clip(RoundedCornerShape(LocalInterfaceStyle.current.groupRadius))
-                .background(LocalRiffetSurfaces.current.selected)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+    val hasQuotes = quotes.isNotEmpty()
+    val hasReferences = item.references.isNotEmpty()
+    val hasAttachments = item.attachments.isNotEmpty()
+    val hasBody = body.isNotBlank()
+    val find = LocalFindHighlight.current
+
+    val layerGap = designMetrics.controlInset
+    val tightGap = designMetrics.controlInset / 2
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // design-rules: allow §3.1 caps user bubble width at 600dp on tablets/wide screens
+        val bubbleMaxWidth = minOf(maxWidth * 0.84f, 600.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.End,
         ) {
-            // The prompt is selectable: a browser gives the web this for free, and on Compose
-            // `SelectionContainer` is that same native long-press/handles/Copy menu. It wraps
-            // the bubble's text — one row, not the `LazyColumn` — so lazy item reuse is
-            // untouched and a row that scrolls off simply unregisters its own selection.
-            val find = LocalFindHighlight.current
-            val findMark = colors.warningSoft
-            val linkColor = colors.accent
-            val uriHandler = LocalUriHandler.current
-            val linkListener = remember(uriHandler) {
-                LinkInteractionListener { annotation ->
-                    if (annotation is LinkAnnotation.Url) runCatching { uriHandler.openUri(annotation.url) }
+            if (hasQuotes) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(tightGap),
+                ) {
+                    quotes.forEach { quote ->
+                        UserQuoteBar(
+                            quote = quote,
+                            maxWidth = bubbleMaxWidth,
+                            find = find,
+                            onClick = { openedQuote = quote },
+                        )
+                    }
                 }
             }
-            val text = remember(shownText, find, findMark, linkColor, linkListener) {
-                userMessageText(shownText, find, findMark, linkColor, linkListener)
+            if (hasReferences) {
+                if (hasQuotes) Spacer(Modifier.height(layerGap))
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(layerGap),
+                ) {
+                    item.references.forEach { reference ->
+                        SessionReferenceChip(reference, item.event.sessionId, maxWidth = bubbleMaxWidth)
+                    }
+                }
             }
-            // The marked line, for find to bring it into view in a prompt taller than the screen.
-            val markedAt = remember(shownText, find) { findOccurrenceOffset(shownText, find).takeIf { it >= 0 } }
-            val markLine = remember { FloatArray(2) }
-            val anchor = LocalFindAnchor.current
-            SelectableText {
-                Text(
-                    text = text,
-                    style = TimelineTheme.prose.body,
-                    color = colors.fg,
-                    onTextLayout = { layout ->
-                        val line = markedAt?.takeIf { it < layout.layoutInput.text.length }?.let(layout::getLineForOffset)
-                        markLine[0] = line?.let(layout::getLineTop) ?: 0f
-                        markLine[1] = line?.let(layout::getLineBottom) ?: 0f
-                    },
-                    modifier = Modifier.findAnchor(anchor, markedAt != null, remember(markLine) { { markLine[0] to markLine[1] } }),
-                )
+            if (hasAttachments) {
+                if (hasQuotes || hasReferences) Spacer(Modifier.height(layerGap))
+                MessageAttachments(item.attachments)
             }
-        }
-        item.references.forEach { reference ->
-            SessionReferenceChip(reference, item.event.sessionId)
-        }
-        if (item.attachments.isNotEmpty()) {
-            Spacer(Modifier.height(6.dp))
-            MessageAttachments(item.attachments)
-        }
-        // Copy leads the delivery/time line under the bubble, the mirror of the answer's action row.
-        // Delivery stays compact beside the time; the complete failure is opened below this row.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End,
-            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-        ) {
-            if (sendFailure == null && recoverableRun != null && restore != null) {
-                MessageMenuButton(shownText, onRestore = { restore(recoverableRun) })
-            } else {
-                CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message), size = designMetrics.inlineControlHeight)
-            }
-            val showDelivery = delivery != null && sendFailure == null
-            if (showDelivery || time != null || item.from != null || senderName != null) {
-                val showTime = time != null && !sending
-                Spacer(Modifier.width(4.dp))
-                if (senderName != null) {
-                    Text(text = senderName, style = type.caption, color = colors.fg3, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                } else if (item.from != null) {
-                    Icon(RiffetIcons.Bot, null, modifier = Modifier.size(12.dp), tint = colors.fg3)
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = stringResource(if (item.from == "peer") Res.string.timeline_from_peer else Res.string.timeline_from_coordinator),
-                        style = type.caption,
-                        color = colors.fg3,
-                        maxLines = 1,
-                        softWrap = false,
+            if (hasBody) {
+                if (hasQuotes || hasReferences || hasAttachments) Spacer(Modifier.height(layerGap))
+                val bubbleBg = LocalRiffetSurfaces.current.selected
+                val pillBg = Color.Transparent
+                val findMark = colors.warningSoft
+                val linkColor = colors.accent
+                val uriHandler = LocalUriHandler.current
+                val linkListener = remember(uriHandler) {
+                    LinkInteractionListener { annotation ->
+                        if (annotation is LinkAnnotation.Url) runCatching { uriHandler.openUri(annotation.url) }
+                    }
+                }
+                val larkSourceLabel = rememberLarkSourceLabels()
+                val formatted = remember(body, find, findMark, linkColor, pillBg, linkListener, larkSourceLabel) {
+                    buildUserMessageText(
+                        text = body,
+                        highlight = find,
+                        mark = findMark,
+                        linkColor = linkColor,
+                        pillBg = pillBg,
+                        linkListener = linkListener,
+                        larkSourceLabel = larkSourceLabel,
                     )
                 }
-                if ((senderName != null || item.from != null) && (item.run?.isSteer() == true || showDelivery || showTime)) {
-                    Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
+                // The marked offset, for find to bring it into view in a prompt taller than the screen.
+                val markedAt = formatted.markedOffset
+                val markLine = remember { FloatArray(2) }
+                val anchor = LocalFindAnchor.current
+                var expanded by rememberSaveable(item.key) { mutableStateOf(false) }
+                var foldable by remember(item.key, body, bubbleMaxWidth) { mutableStateOf(false) }
+                val forceExpanded = markedAt != null
+                val collapsed = foldable && !expanded && !forceExpanded
+                val maxLines = when {
+                    collapsed -> USER_MESSAGE_FOLD_LINES
+                    expanded || forceExpanded -> Int.MAX_VALUE
+                    else -> USER_MESSAGE_FOLD_MIN_TOTAL_LINES
                 }
-                if (item.run?.isSteer() == true) {
-                    Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)
-                    Spacer(Modifier.width(4.dp))
-                }
-                if (showDelivery) {
-                    if (deliveryError != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f, fill = false)
-                                .heightIn(min = designMetrics.inlineControlHeight)
+                val bodyStyle = TimelineTheme.prose.body.copy(lineBreak = LineBreak.Simple)
+
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = designMetrics.controlHeight, max = bubbleMaxWidth)
+                        .clip(RoundedCornerShape(LocalInterfaceStyle.current.groupRadius))
+                        .background(bubbleBg)
+                        .padding(
+                            start = designMetrics.rowPadding,
+                            end = designMetrics.rowPadding,
+                            top = designMetrics.controlInset,
+                            bottom = if (foldable && !forceExpanded) designMetrics.focusWidth else designMetrics.controlInset,
+                        ),
+                ) {
+                    Box(
+                        modifier = if (collapsed) {
+                            Modifier
+                                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                .drawWithContent {
+                                    drawContent()
+                                    val fadeStart = ((size.height - 40.dp.toPx()) / size.height).coerceIn(0f, 1f) // design-rules: allow §3.2 40dp alpha fade mask
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            0f to Color.Black,
+                                            fadeStart to Color.Black,
+                                            1f to Color.Transparent,
+                                        ),
+                                        blendMode = BlendMode.DstIn,
+                                    )
+                                }
+                        } else {
+                            Modifier
+                        },
+                    ) {
+                        // The prompt is selectable: `SelectionContainer` wraps one row's text so
+                        // lazy item reuse stays untouched and off-screen rows unregister cleanly.
+                        SelectableText {
+                            Text(
+                                text = formatted.text,
+                                style = bodyStyle,
+                                color = colors.fg,
+                                maxLines = maxLines,
+                                overflow = TextOverflow.Clip,
+                                onTextLayout = { layout ->
+                                    if (!collapsed && layout.lineCount >= USER_MESSAGE_FOLD_MIN_TOTAL_LINES) {
+                                        foldable = true
+                                    }
+                                    val line = markedAt?.takeIf { it < layout.layoutInput.text.length }?.let(layout::getLineForOffset)
+                                    markLine[0] = line?.let(layout::getLineTop) ?: 0f
+                                    markLine[1] = line?.let(layout::getLineBottom) ?: 0f
+                                },
+                                modifier = Modifier.findAnchor(anchor, markedAt != null, remember(markLine) { { markLine[0] to markLine[1] } }),
+                            )
+                        }
+                    }
+                    if (foldable && !forceExpanded) {
+                        val toggleLabel = stringResource(if (collapsed) Res.string.timeline_expand_all else Res.string.timeline_collapse)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .heightIn(min = designMetrics.controlHeight)
                                 .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
-                                .clickable(
-                                    role = Role.Button,
-                                    onClickLabel = stringResource(if (errorOpen) Res.string.settings_collapse else Res.string.settings_expand),
-                                ) { errorOpen = !errorOpen }
-                                .padding(horizontal = 4.dp),
+                                .clickable(role = Role.Button, onClickLabel = toggleLabel) {
+                                    expanded = !expanded
+                                }
+                                .padding(horizontal = layerGap),
+                            contentAlignment = Alignment.Center,
                         ) {
+                            Text(
+                                text = toggleLabel,
+                                style = type.caption,
+                                color = colors.fg2,
+                            )
+                        }
+                    }
+                }
+            }
+            // Copy leads the delivery/time line under the bubble, the mirror of the answer's action row.
+            // Delivery stays compact beside the time; the complete failure is opened below this row.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                if (sendFailure == null && recoverableRun != null && restore != null) {
+                    MessageMenuButton(shownText, onRestore = { restore(recoverableRun) })
+                } else {
+                    CopyTextButton(shownText, stringResource(Res.string.timeline_copy_message), size = designMetrics.inlineControlHeight)
+                }
+                val showDelivery = delivery != null && sendFailure == null
+                if (showDelivery || time != null || item.from != null || senderName != null) {
+                    val showTime = time != null && !sending
+                    Spacer(Modifier.width(4.dp))
+                    if (senderName != null) {
+                        Text(text = senderName, style = type.caption, color = colors.fg3, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    } else if (item.from != null) {
+                        Icon(RiffetIcons.Bot, null, modifier = Modifier.size(12.dp), tint = colors.fg3)
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(if (item.from == "peer") Res.string.timeline_from_peer else Res.string.timeline_from_coordinator),
+                            style = type.caption,
+                            color = colors.fg3,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                    if ((senderName != null || item.from != null) && (item.run?.isSteer() == true || showDelivery || showTime)) {
+                        Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                    if (item.run?.isSteer() == true) {
+                        Icon(RiffetIcons.Steer, stringResource(Res.string.timeline_steer), modifier = Modifier.size(12.dp), tint = colors.fg3)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    if (showDelivery) {
+                        if (deliveryError != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f, fill = false)
+                                    .heightIn(min = designMetrics.inlineControlHeight)
+                                    .clip(RoundedCornerShape(LocalInterfaceStyle.current.controlRadius))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = stringResource(if (errorOpen) Res.string.settings_collapse else Res.string.settings_expand),
+                                    ) { errorOpen = !errorOpen }
+                                    .padding(horizontal = 4.dp),
+                            ) {
+                                Text(
+                                    text = delivery,
+                                    style = type.caption,
+                                    color = colors.fg3,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Chevron(open = errorOpen, size = 12.dp)
+                            }
+                            if (showTime) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
+                        } else {
                             Text(
                                 text = delivery,
                                 style = type.caption,
                                 color = colors.fg3,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            Chevron(open = errorOpen, size = 12.dp)
+                            if (showTime) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
                         }
-                        if (showTime) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
-                    } else {
-                        Text(
-                            text = delivery,
-                            style = type.caption,
-                            color = colors.fg3,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (showTime) Text("·", style = type.caption, color = colors.fg4, modifier = Modifier.padding(horizontal = 4.dp))
+                    }
+                    if (showTime) {
+                        Text(text = time, style = type.caption, color = colors.fg3, softWrap = false)
                     }
                 }
-                if (showTime) {
-                    Text(text = time, style = type.caption, color = colors.fg3, softWrap = false)
+                if (messageRun != null && messageRun.isSteer() && messageRun.canCancel() && controlStore != null) {
+                    val sendState by controlStore.sendState.collectAsState()
+                    IconAction(
+                        icon = RiffetIcons.Close,
+                        label = stringResource(Res.string.timeline_cancel_steer),
+                        size = designMetrics.inlineControlHeight,
+                        enabled = controlConnection is riffet.ui.state.RiffetConnectionState.Live && messageRun.id !in sendState.pendingRunIds,
+                    ) { scope.launch { controlStore.cancelRun(messageRun) } }
                 }
             }
-            if (messageRun != null && messageRun.isSteer() && messageRun.canCancel() && controlStore != null) {
-                val sendState by controlStore.sendState.collectAsState()
-                IconAction(
-                    icon = RiffetIcons.Close,
-                    label = stringResource(Res.string.timeline_cancel_steer),
-                    size = designMetrics.inlineControlHeight,
-                    enabled = controlConnection is riffet.ui.state.RiffetConnectionState.Live && messageRun.id !in sendState.pendingRunIds,
-                ) { scope.launch { controlStore.cancelRun(messageRun) } }
-            }
-        }
-        if (sendFailure != null) {
-            FailureNotice(
-                failure = sendFailure, title = delivery,
-                modifier = Modifier.widthIn(max = 300.dp).padding(top = designMetrics.controlInset / 2),
-            ) {
-                if (recoverableRun != null && restore != null) {
-                    TextButton(onClick = { restore(recoverableRun) }) {
-                        Text(stringResource(Res.string.timeline_restore_unsent), style = type.caption)
+            if (sendFailure != null) {
+                FailureNotice(
+                    failure = sendFailure, title = delivery,
+                    modifier = Modifier.widthIn(max = bubbleMaxWidth).padding(top = designMetrics.controlInset / 2),
+                ) {
+                    if (recoverableRun != null && restore != null) {
+                        TextButton(onClick = { restore(recoverableRun) }) {
+                            Text(stringResource(Res.string.timeline_restore_unsent), style = type.caption)
+                        }
                     }
+                    FailureRecoveryButton(sendFailure.recoveryTarget)
                 }
-                FailureRecoveryButton(sendFailure.recoveryTarget)
             }
-        }
-        val run = item.run
-        val retryFailed = LocalRetryFailedRun.current
-        if (messageCheckBlockage != null && controlStore != null) {
-            TextButton(enabled = !blockagePending && controlConnection is riffet.ui.state.RiffetConnectionState.Live, onClick = {
-                scope.launch {
-                    try { controlStore.runBlockageAction(messageCheckBlockage, messageCheckBlockage.actions.first()) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
-                }
-            }) { Text(stringResource(Res.string.composer_check_status), style = type.caption) }
-        } else if (run != null && recoveryStore != null && !noticeOwnsCheck && messageRecovery(run).needsCheck) {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = !checking, onClick = {
-                    checking = true
-                    scope.launch { try { checked = recoveryStore.checkRun(run) } finally { checking = false } }
+            val run = item.run
+            val retryFailed = LocalRetryFailedRun.current
+            if (messageCheckBlockage != null && controlStore != null) {
+                TextButton(enabled = !blockagePending && controlConnection is riffet.ui.state.RiffetConnectionState.Live, onClick = {
+                    scope.launch {
+                        try { controlStore.runBlockageAction(messageCheckBlockage, messageCheckBlockage.actions.first()) }
+                        catch (cancelled: CancellationException) { throw cancelled }
+                        catch (failure: Throwable) { snackbar?.show(failure.message.orEmpty()) }
+                    }
                 }) { Text(stringResource(Res.string.composer_check_status), style = type.caption) }
-                if (messageRecovery(run).canRetry) {
+            } else if (run != null && recoveryStore != null && !noticeOwnsCheck && messageRecovery(run).needsCheck) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     TextButton(enabled = !checking, onClick = {
                         checking = true
-                        scope.launch { try { recoveryStore.retryRun(run) } finally { checking = false } }
-                    }) { Text(stringResource(Res.string.composer_retry_request), style = type.caption) }
+                        scope.launch { try { checked = recoveryStore.checkRun(run) } finally { checking = false } }
+                    }) { Text(stringResource(Res.string.composer_check_status), style = type.caption) }
+                    if (messageRecovery(run).canRetry) {
+                        TextButton(enabled = !checking, onClick = {
+                            checking = true
+                            scope.launch { try { recoveryStore.retryRun(run) } finally { checking = false } }
+                        }) { Text(stringResource(Res.string.composer_retry_request), style = type.caption) }
+                    }
+                    if (checked?.canContinue == true) {
+                        TextButton(enabled = !checking, onClick = { confirmContinue = true }) {
+                            Text(if (checked!!.queuedRunIds.isEmpty()) stringResource(Res.string.composer_continue) else stringResource(Res.string.composer_continue_queued, checked!!.queuedRunIds.size), style = type.caption)
+                        }
+                    }
                 }
-                if (checked?.canContinue == true) {
-                    TextButton(enabled = !checking, onClick = { confirmContinue = true }) {
-                        Text(if (checked!!.queuedRunIds.isEmpty()) stringResource(Res.string.composer_continue) else stringResource(Res.string.composer_continue_queued, checked!!.queuedRunIds.size), style = type.caption)
+            } else if (run != null && retryFailed != null && canRerunFailedTask(run)) {
+                TextButton(onClick = { retryFailed(run) }) {
+                    Text(stringResource(Res.string.session_retry_turn), style = type.caption)
+                }
+            }
+            if (confirmContinue && checked != null && recoveryStore != null) {
+                val result = checked!!
+                ConfirmDialog(
+                    title = if (result.queuedRunIds.isEmpty()) stringResource(Res.string.confirm_continue_title) else stringResource(Res.string.confirm_continue_queued_title, result.queuedRunIds.size),
+                    message = stringResource(Res.string.composer_continue_unknown),
+                    confirmLabel = stringResource(Res.string.composer_continue),
+                    onConfirm = {
+                        confirmContinue = false
+                        checking = true
+                        scope.launch { try { recoveryStore.continueRun(result.run, result.queuedRunIds); checked = null } finally { checking = false } }
+                    },
+                    onDismiss = { confirmContinue = false },
+                )
+            }
+            AnimatedVisibility(visible = errorOpen && deliveryError != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
+                Box(Modifier.widthIn(max = bubbleMaxWidth).padding(top = 4.dp)) {
+                    SelectableText {
+                        Text(text = deliveryError.orEmpty(), style = type.caption, color = colors.fg2)
                     }
                 }
             }
-        } else if (run != null && retryFailed != null && canRerunFailedTask(run)) {
-            TextButton(onClick = { retryFailed(run) }) {
-                Text(stringResource(Res.string.session_retry_turn), style = type.caption)
-            }
         }
-        if (confirmContinue && checked != null && recoveryStore != null) {
-            val result = checked!!
-            ConfirmDialog(
-                title = if (result.queuedRunIds.isEmpty()) stringResource(Res.string.confirm_continue_title) else stringResource(Res.string.confirm_continue_queued_title, result.queuedRunIds.size),
-                message = stringResource(Res.string.composer_continue_unknown),
-                confirmLabel = stringResource(Res.string.composer_continue),
-                onConfirm = {
-                    confirmContinue = false
-                    checking = true
-                    scope.launch { try { recoveryStore.continueRun(result.run, result.queuedRunIds); checked = null } finally { checking = false } }
-                },
-                onDismiss = { confirmContinue = false },
-            )
-        }
-        AnimatedVisibility(visible = errorOpen && deliveryError != null, enter = motion.expandIn(), exit = motion.collapseOut()) {
-            Box(Modifier.widthIn(max = 300.dp).padding(top = 4.dp)) {
+    }
+    openedQuote?.let { activeQuote ->
+        riffet.ui.pickers.PickerOverlay(
+            title = stringResource(Res.string.timeline_quote),
+            onDismiss = { openedQuote = null },
+        ) {
+            val inset = riffet.ui.pickers.SheetInset
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = inset, vertical = 8.dp),
+            ) {
                 SelectableText {
-                    Text(text = deliveryError.orEmpty(), style = type.caption, color = colors.fg2)
+                    Text(
+                        text = activeQuote,
+                        style = TimelineTheme.prose.body,
+                        color = colors.fg,
+                    )
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = inset, vertical = 4.dp),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CopyTextButton(
+                    text = activeQuote,
+                    label = stringResource(Res.string.timeline_copy),
+                    size = designMetrics.inlineControlHeight,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun UserQuoteBar(
+    quote: String,
+    maxWidth: Dp,
+    find: FindHighlight?,
+    onClick: () -> Unit,
+) {
+    val colors = TimelineTheme.colors
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val shape = RoundedCornerShape(style.controlRadius)
+    val preview = remember(quote) { quoteLabel(quote) }
+    val previewText = remember(preview, find, colors.warningSoft) {
+        highlightedText(preview, find, colors.warningSoft)
+    }
+    Row(
+        modifier = Modifier
+            .widthIn(max = maxWidth)
+            .height(IntrinsicSize.Min)
+            .clip(shape)
+            .background(colors.bgSubtle.copy(alpha = 0.6f))
+            .border(1.dp, colors.line, shape)
+            .clickable(
+                role = Role.Button,
+                onClickLabel = stringResource(Res.string.timeline_quote),
+                onClick = onClick,
+            )
+            .padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 2),
+        horizontalArrangement = Arrangement.spacedBy(metrics.controlInset),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(metrics.focusWidth)
+                .fillMaxHeight()
+                .background(colors.lineStrong, RoundedCornerShape(1.dp)),
+        )
+        Text(
+            text = previewText,
+            style = TimelineTheme.type.caption,
+            color = colors.fg3,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -546,19 +751,44 @@ private fun streamingReasoningLine(text: String): String {
 }
 
 @Composable
-private fun SessionReferenceChip(reference: riffet.contracts.CapturedSessionReference, recipientId: String) {
+private fun SessionReferenceChip(
+    reference: riffet.contracts.CapturedSessionReference,
+    recipientId: String,
+    maxWidth: Dp = Dp.Unspecified,
+) {
     val store = LocalSessionReferenceStore.current
     val openSource = LocalSessionReferenceOpen.current
     val scope = rememberCoroutineScope()
+    val colors = TimelineTheme.colors
+    val surfaces = LocalRiffetSurfaces.current
+    val style = LocalInterfaceStyle.current
+    val metrics = style.metrics
+    val shape = RoundedCornerShape(style.controlRadius)
     var opened by remember(reference.snapshotRef) { mutableStateOf(false) }
     var original by remember(reference.snapshotRef) { mutableStateOf<List<String>?>(null) }
     var page by remember(reference.snapshotRef) { mutableStateOf(0) }
     var loading by remember(reference.snapshotRef) { mutableStateOf(false) }
     var failure by remember(reference.snapshotRef) { mutableStateOf<String?>(null) }
-    TextButton(onClick = { opened = true }) {
-        Icon(RiffetIcons.Message, null, Modifier.size(14.dp))
-        Spacer(Modifier.width(4.dp))
-        Text(reference.title, style = TimelineTheme.type.caption)
+    Row(
+        modifier = Modifier
+            .widthIn(max = maxWidth)
+            .heightIn(min = metrics.inlineControlHeight)
+            .clip(shape)
+            .background(surfaces.card)
+            .border(1.dp, colors.line, shape)
+            .clickable(role = Role.Button, onClickLabel = reference.title) { opened = true }
+            .padding(horizontal = metrics.controlInset, vertical = metrics.controlInset / 2),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(RiffetIcons.Message, null, Modifier.size(metrics.smallIconSize), tint = colors.fg3)
+        Spacer(Modifier.width(metrics.controlInset / 2))
+        Text(
+            text = reference.title,
+            style = TimelineTheme.type.caption,
+            color = colors.fg2,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
     if (opened) riffet.ui.pickers.PickerOverlay(title = reference.title, onDismiss = { opened = false }, fullHeight = true) {
         val colors = riffet.ui.theme.LocalRiffetColors.current
