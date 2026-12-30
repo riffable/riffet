@@ -2458,6 +2458,13 @@ Mac 保留窗口按钮的位置，右侧依次放服务器范围、全局搜索�
 - **否决**：保留项目级桶与 `per-session` 桶并存的合并规则。
 - **规则**：[界面](system/surfaces.md) §3；`apps/web/src/app/state/uiStore.ts`、`apps/web/src/app/panels/panelTabs.ts`、`apps/macos/Riffet/App/InspectorPanels.swift`、`apps/macos/Riffet/App/WorkbenchInspector.swift`、`apps/windows/Riffet/App/WorkbenchState.cs`。
 
+## 2026-12-30 · 主仓不再维护演示插件
+
+- **决定**：删除此前 `examples/plugins/` 下的 `example.*` 演示包及对应公共市场记录。新插件从 `riffet plugin init` 的本地模板开始，完整实现参考随应用内置插件和独立仓库 `riffable/riffet-plugins`。修订 2026-11-17「每个扩展点都有公开的参考实现」和 2026-11-30 关于在主仓保留最小样例的安排：参考表仍覆盖每个扩展点，但可以链接外部官方实现；`pnpm check:plugins` 只检查本地 `plugins/riffet/` 目录，不对外部仓库做源码校验。HTTP 验收改用测试内生成的包，不再把公开示例当作测试夹具。
+- **原因**：这些样例与官方可选插件、内置实现和 CLI 模板重复，继续保留需要同时维护文档、市场记录和验收依赖。外部官方仓库已经承担完整实现的公开参考作用。
+- **否决**：为每个扩展点在主仓永久保留一个演示包；把演示源码改名后继续作为测试夹具维护；让检查脚本联网验证外部插件仓库。
+- **规则**：`docs/PLUGINS.md`「参考实现」、`docs/PLUGINS.zh-CN.md`「参考实现」、`scripts/check-plugin-references.mjs`、`apps/server/src/plugins-host/acceptance.test.ts`。
+
 ## 2026-12-31 · Agent 调用是通往另一个会话的入口
 
 - **决定**：Web 调用行保留被调用方的标志或头像，运行中不用 Spinner 替换身份。默认展示本次请求的首行和一行可读进展；「等你确认」「已回复」等只在相应状态出现。点击行直接进入被调用会话，独立的展开箭头查看完整请求或回复，停止操作留在展开内。

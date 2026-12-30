@@ -163,15 +163,15 @@ riffet plugin pack ./my-plugin --out my-plugin.tgz
 riffet plugin install my-plugin.tgz
 ```
 
-| Extension point | Built in | [Official](https://github.com/riffable/riffet-plugins) and examples |
+| Extension point | Built in | [Official plugins](https://github.com/riffable/riffet-plugins) |
 | :--- | :--- | :--- |
-| Agent backend *(experimental)* | `cursor`, `antigravity`, `grok`, `droid`¹ | `example.echo` |
-| Model source | — | `riffet.litellm`, `example.gateway-models` |
+| Agent backend *(experimental)* | `cursor`, `antigravity`, `grok`, `droid`¹ | — |
+| Model source | — | `riffet.litellm` |
 | Session view | `canvas`¹, `trace`¹ | — |
-| Side panel | `browser`¹ | `riffet.android`, `example.session-stats` |
-| Page | `code-studio` | `example.workbench-sample` |
+| Side panel | `browser`¹ | `riffet.android` |
+| Page | `code-studio` | — |
 | Command | `translate` | — |
-| Appearance | `avatars` | `riffet.appearance-paper`, `riffet.avatars-dicebear`, `riffet.icon-packs`, `example.tux-theme`, `example.graphite-theme`, `example.mono-icons` |
+| Appearance | `avatars` | `riffet.appearance-paper`, `riffet.avatars-dicebear`, `riffet.icon-packs` |
 | Diagrams | — | `riffet.diagrams` (D2, PlantUML, Graphviz, Vega) |
 | IM channel, sharing, speech | `channel-feishu` | `riffet.channel-telegram`, `riffet.share-s3`, `riffet.speech-local` |
 

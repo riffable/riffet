@@ -1,8 +1,7 @@
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PLUGIN_MARKET_BUDGET, PLUGIN_QUERY_BUDGET, PLUGIN_QUERY_ROUTE, type AppearanceCatalog, type PluginDescriptor, type PluginsResponse } from '../../../../packages/contracts/src/index.js';
@@ -10,16 +9,18 @@ import { packPlugin, tarball } from '../../../../scripts/pack-plugin.js';
 import { readDirectory } from './archive.js';
 import { createApp } from '../app.js';
 import * as marketHttp from './market-http.js';
+import { writeAcceptanceFixture, type AcceptanceFixture } from './acceptance-fixtures.js';
 
-// Phase F acceptance (docs/design/plugin-system.md): the sample packages in examples/plugins/, installed and
-// run through the HTTP API of a real app, the way a user or the CLI would.
+// Phase F acceptance (docs/design/plugin-system.md): minimal local packages installed and run through
+// the HTTP API of a real app, the way a user or the CLI would.
 
 // Encrypted remote requests pass transport authorization; unencrypted ones lack `admin`.
 const trustedRemote = '192.0.2.9';
 const untrustedRemote = '192.0.2.10';
-const examples = resolve(fileURLToPath(new URL('.', import.meta.url)), '../../../../examples/plugins');
 const cleanups: Array<() => Promise<unknown> | unknown> = [];
+const fixtureRoots = new Map<AcceptanceFixture, Promise<string>>();
 afterEach(async () => {
+  fixtureRoots.clear();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -55,16 +56,29 @@ async function boot(devPlugins: string[] = [], existingStateDir?: string, auth =
   return { app, stateDir, call, upload, list, row, plugins, authHeaders };
 }
 
-/** A copy of a sample with one file replaced and a new version, packed (without the packer's own checks, so the server's are what is tested). */
-async function variant(sample: string, version: string, files: Record<string, string> = {}): Promise<Buffer> {
-  const directory = join(await temp(), sample);
-  await cp(join(examples, sample), directory, { recursive: true });
+async function fixtureDirectory(name: AcceptanceFixture): Promise<string> {
+  const existing = fixtureRoots.get(name);
+  if (existing) return existing;
+  const created = (async () => {
+    const directory = join(await temp(), name);
+    await writeAcceptanceFixture(directory, name);
+    return directory;
+  })();
+  fixtureRoots.set(name, created);
+  return created;
+}
+
+/** A copy of a fixture with one file replaced and a new version, packed without the packer's own checks. */
+async function variant(name: AcceptanceFixture, version: string, files: Record<string, string> = {}): Promise<Buffer> {
+  const directory = join(await temp(), name);
+  await cp(await fixtureDirectory(name), directory, { recursive: true });
   const manifestFile = join(directory, 'riffet-plugin.json');
   await writeFile(manifestFile, JSON.stringify({ ...JSON.parse(await readFile(manifestFile, 'utf8')), version }));
   for (const [path, body] of Object.entries(files)) await writeFile(join(directory, path), body);
   return tarball(await readDirectory(directory));
 }
-const sample = async (name: string) => (await packPlugin(join(examples, name))).archive;
+const sample = async (name: AcceptanceFixture) => (await packPlugin(await fixtureDirectory(name))).archive;
+const packedSample = async (name: AcceptanceFixture) => packPlugin(await fixtureDirectory(name));
 const palettesOf = (catalog: AppearanceCatalog) => catalog.palettes.filter(item => item.plugin === 'example.graphite-theme');
 
 /** A model server the installed sample can reach through its configured gateway address. */
@@ -158,7 +172,7 @@ describe('the sample packages, installed through the HTTP API', () => {
 
   it('links and unlinks development packages only through authenticated local requests', async () => {
     const { app, call, row, stateDir } = await boot();
-    const pkg = join(examples, 'graphite-theme');
+    const pkg = await fixtureDirectory('graphite-theme');
     const url = '/api/integrations/development';
     const remoteHeaders: Record<string, string>[] = [{ 'x-forwarded-for': '203.0.113.9', 'x-forwarded-proto': 'https' }, { forwarded: 'for=203.0.113.9', 'x-forwarded-proto': 'https' }, { 'tailscale-user-login': 'remote@example.com' }];
     for (const headers of remoteHeaders) {
@@ -181,7 +195,7 @@ describe('the sample packages, installed through the HTTP API', () => {
   });
 
   it('uninstalls environment development packages through encrypted administrator sessions and rejects unencrypted remote callers', async () => {
-    const pkg = join(examples, 'graphite-theme');
+    const pkg = await fixtureDirectory('graphite-theme');
     const { app, call, row, stateDir } = await boot([pkg], undefined, true);
     const selected = await row('example.graphite-theme');
     expect(selected).toMatchObject({ source: 'development', developmentPath: expect.any(String) });
@@ -282,7 +296,7 @@ describe('the sample packages, installed through the HTTP API', () => {
     await upload(await sample('graphite-theme'), []);
     const before = palettesOf((await call('GET', '/api/appearance')).json() as AppearanceCatalog)[0]!.asset;
 
-    const palette = JSON.parse(await readFile(join(examples, 'graphite-theme/assets/graphite.json'), 'utf8')) as { palette: { light: Record<string, string> } };
+    const palette = JSON.parse(await readFile(join(await fixtureDirectory('graphite-theme'), 'assets/graphite.json'), 'utf8')) as { palette: { light: Record<string, string> } };
     palette.palette.light.accent = '#2f5d8a';
     expect((await upload(await variant('graphite-theme', '1.1.0', { 'assets/graphite.json': JSON.stringify(palette) }), [])).statusCode).toBe(200);
     const after = palettesOf((await call('GET', '/api/appearance')).json() as AppearanceCatalog)[0]!.asset;
@@ -326,7 +340,7 @@ describe('the public plugin index', () => {
   }
 
   it('installs the release the index lists and refuses content it does not vouch for', async () => {
-    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const packed = await packedSample('graphite-theme');
     await index(packed, await variant('graphite-theme', '1.0.0', { 'README.md': 'changed' }));
     const { call, row } = await boot();
     const offer = await call('GET', '/api/integrations/market/example.graphite-theme');
@@ -343,7 +357,7 @@ describe('the public plugin index', () => {
   });
 
   it('lists several sources, pins an install to its source and refuses the same id from another', async () => {
-    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const packed = await packedSample('graphite-theme');
     // Entries with the wrong types are someone else's mistake: they are left out, the rest of the source is listed.
     const added = await index(packed, packed.archive, undefined, [
       { id: 'acme.broken', versions: [{ version: '1.0.0', archive: 'b.tgz', integrity: 'sha256-0', hostApi: { server: 1 } }] },
@@ -369,7 +383,7 @@ describe('the public plugin index', () => {
   });
 
   it('checks only pinned sources once per day across clients and restarts, keeping manual refresh independent of the deadline', async () => {
-    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const packed = await packedSample('graphite-theme');
     const url = await index(packed, packed.archive);
     const { app, stateDir, call } = await boot();
     const id = 'example.graphite-theme';
@@ -417,7 +431,7 @@ describe('the public plugin index', () => {
   });
 
   it('discards a delayed update after its source is disabled and shares a pending index read with manual refresh', async () => {
-    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const packed = await packedSample('graphite-theme');
     await index(packed, packed.archive);
     const { call } = await boot();
     const id = 'example.graphite-theme';
@@ -439,7 +453,7 @@ describe('the public plugin index', () => {
   });
 
   it('serves a stale cached market index immediately when browsing and refreshes it in the background', async () => {
-    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const packed = await packedSample('graphite-theme');
     const url = await index(packed, packed.archive);
     const { call } = await boot();
     const id = 'example.graphite-theme';
@@ -477,7 +491,7 @@ describe('the public plugin index', () => {
   });
 
   it('checks every redirect hop of a download before requesting it', async () => {
-    const packed = await packPlugin(join(examples, 'graphite-theme'));
+    const packed = await packedSample('graphite-theme');
     await index(packed, packed.archive, 'http://download.example/graphite.tgz');
     const { call, row } = await boot();
     const requested: string[] = [];
@@ -669,7 +683,7 @@ describe('explicitly trusted local installations', () => {
 describe('a minimal Agent with a non-built-in id', () => {
   // The title is the contract: nothing in the core, the web selectors or the Mac display is edited for this Agent.
   it('completes a session flow over HTTP on example.echo with no core enum, web selector or Mac display branch', async () => {
-    const { call, row } = await boot([join(examples, 'echo')]);
+    const { call, row } = await boot([await fixtureDirectory('echo')]);
     const client = { 'x-riffet-features': 'plugin-agents' };
     expect(await row('example.echo')).toMatchObject({ source: 'development', enabled: true, declared: { agentBackends: [{ id: 'example.echo' }] } });
 

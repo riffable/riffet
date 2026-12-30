@@ -8,51 +8,38 @@ The SDK package name is unified as `@riffet/plugin-api`. For legacy package impo
 
 ## Quick start
 
-`examples/plugins/` contains runnable sample packages, each with its own README:
-
-| Sample | How it runs | What it demonstrates |
-| --- | --- | --- |
-| `gateway-models` | Installed (separate process) | OpenAI-compatible gateway as a model source; settings and secrets; `models.provide`, `network`; async `prepare()` paired with sync `resolve()` |
-| `graphite-theme` | Installed (assets only) | Palette (light and dark) and preset; requires no capabilities |
-| `tux-theme` | Installed (assets only) | Full appearance pack: light and dark palettes, dual-scene `underlay` wallpapers, custom SVG logos, and a combined preset |
-| `echo` | Development package (`riffet plugin dev`) | Minimal Agent with a non-built-in ID: describe, open, send, reply, stop |
-| `session-stats` | Development package or installed | Custom Web view: reads sessions in an isolated frame through the message bridge (`sessions.read`) |
+Create a local plugin with `riffet plugin init ./my-plugin`. Add `--template speech` for a speech provider. Then build, link, and pack it from its directory:
 
 ```sh
-# Build, validate, and archive automatically; no repository scripts required
-riffet plugin pack examples/plugins/graphite-theme --out /tmp/graphite-theme.tgz
-riffet plugin install /tmp/graphite-theme.tgz
-
-# Build, link to the running local server, watch for changes, and reload
-riffet plugin dev examples/plugins/echo
-# Remove the persistent development link when finished
-riffet plugin unlink example.echo
+riffet plugin dev ./my-plugin
+riffet plugin pack ./my-plugin --out /tmp/my-plugin.tgz
+riffet plugin install /tmp/my-plugin.tgz
 ```
 
-Add `--yes` or `--grant models.provide,network` when installing packages that request capabilities. Development code executes inside the server process with Riffet's permissions; when the server is stopped, `dev` only registers the directory so it takes effect on the next start without launching a separate server.
+`dev` watches and rebuilds the package; remove its persistent development link with `riffet plugin unlink <id>`. Add `--yes` or `--grant <capability,...>` when installing packages that request capabilities. Development code executes inside the server process with Riffet's permissions; when the server is stopped, `dev` only registers the directory so it takes effect on the next start without launching a separate server.
 
 The smallest package is a directory containing `riffet-plugin.json` plus the files it references.
 
 ### Reference implementations
 
-Every extension point and static declaration has at least one public reference implementation to read when writing a new plugin. Built-in plugins live in `plugins/riffet/` and ship with the app; minimal samples live in `examples/plugins/`; optional official plugins are maintained in the separate [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) repository and published to the public plugin registry. `pnpm check:plugins` validates this table in `docs/PLUGINS.md`: every key in `Contributions` and `PluginDeclarations`, and every value in `COMMAND_MENUS`, must have a row whose referenced directories exist and use that item, or state why none exists yet.
+Each extension point and static declaration has a row below. Built-in plugins live in `plugins/riffet/` and ship with the app; optional official plugins are maintained in the separate [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) repository. `pnpm check:plugins` checks every key in `Contributions` and `PluginDeclarations`, and every value in `COMMAND_MENUS`, against this table. Local reference directories must exist and use the item; external official links and rows explaining why no implementation exists are not source-checked.
 
 | Extension point or static declaration | Reference | Start reading |
 | --- | --- | --- |
-| `agentBackends` | `plugins/riffet/cursor`, `plugins/riffet/antigravity`, `examples/plugins/echo` | `echo` is the minimal shape; Cursor is a complete driver |
+| `agentBackends` | `plugins/riffet/cursor`, `plugins/riffet/antigravity` | Complete CLI drivers with sessions, streaming, interrupts, and history |
 | `accountSummary` | `plugins/riffet/codex-account` | Built-in account plugin generates a quota summary from host-bound read-only snapshots, reusing `page` for details. See [codex-account-plugin.md](design/codex-account-plugin.md) |
-| `modelSources` | `examples/plugins/gateway-models` | Sample `server/index.mjs`: async `prepare()` paired with sync `resolve()`; for a full gateway adapter (`role: 'adapter'`) and quota (`usage`), see [riffet-plugins / litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) |
-| `views` | `plugins/riffet/canvas`, `plugins/riffet/trace`, `plugins/riffet/code-studio`, `plugins/riffet/browser`, `examples/plugins/session-stats`, `examples/plugins/declarative-tools`, `examples/plugins/workbench-sample` | One each for session view, sidebar, isolated view, declarative renderer, and top-level `main` view |
-| `queries` | `examples/plugins/workbench-sample` | Views read structured server data through the `plugin.query` bridge call, paired with `host.views.invalidate` for incremental refresh |
+| `modelSources` | [riffet.litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) | Gateway adapter (`role: 'adapter'`), asynchronous model discovery, and quota (`usage`) |
+| `views` | `plugins/riffet/canvas`, `plugins/riffet/trace`, `plugins/riffet/code-studio`, `plugins/riffet/browser` | Session view, trace, top-level page, and sidebar implementations |
+| `queries` | [riffet.github](https://github.com/riffable/riffet-plugins/tree/main/plugins/github) | Structured query handlers for repository data |
 | `assistantEvents` | None yet (no plugin in the core repository emits events; an external finance plugin is the first consumer) | Manifest declares topics; in-process runtime calls `host.assistant?.emit` |
 | `approvals` (runtime, no manifest declaration) | None yet (no plugin in the core repository requests approvals) | In-process runtime uses `host.approvals?.request` to place pending write operations into Inbox, and implements `Contributions.approvals.decide(id, actionId, context)` outside `contributes` to execute the user's choice. See [PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md) |
 | `assistantPack` | None yet (same as above) | Place a Claude Code plugin folder under `assets/` in the package. See [ASSISTANT.md](ASSISTANT.md) §8.2 |
-| `commands` | `plugins/riffet/canvas`, `examples/plugins/declarative-tools` | Commands in the command palette and declarative views |
+| `commands` | `plugins/riffet/canvas` | Commands in the command palette and plugin views |
 | `commands.menus: message` | `plugins/riffet/translate` | `translator.ts`: reads `context.message`, returns `text` |
 | `commands.menus: selection` | `plugins/riffet/translate` | `translator.ts`: reads `context.selection`, returns `text` |
 | `modelUses` | `plugins/riffet/translate` | Declaration in `index.ts` and call with `use` in `translator.ts` |
-| `tasks`, `taskProviders` | `examples/plugins/project-tasks` | Sample `server/index.mjs` is the minimal task provider; for a full implementation, see [riffet-plugins / android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) |
-| `appearance` | `examples/plugins/graphite-theme`, `examples/plugins/tux-theme`, `examples/plugins/mono-icons` | Assets-only packages; for the official paper-and-ink theme, see [riffet-plugins / appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper) |
+| `tasks`, `taskProviders` | [riffet.android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) | Gradle, Logcat, and configuration task providers |
+| `appearance` | [riffet.appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper), [riffet.icon-packs](https://github.com/riffable/riffet-plugins/tree/main/plugins/icon-packs) | Palettes, fonts, backgrounds, presets, and icon packs |
 | `diagrams` | None yet (optional diagram plugins are maintained in a separate plugin repository) | Pure static browser script; see [Offline diagrams](#offline-diagrams) |
 | `avatarStyles` | `plugins/riffet/avatars` | `seal.ts`; for the DiceBear style pack, see [riffet-plugins / avatars-dicebear](https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear) |
 | `agentTools`, `channels`, `page` | `plugins/riffet/browser` | `activate.ts`, `page.ts` |
@@ -61,8 +48,8 @@ Every extension point and static declaration has at least one public reference i
 | `imChannels` | `plugins/riffet/channel-feishu` | Declarations in `index.ts`; `provider.ts`: connection, turn rendering, interactions, and setup configuration; for the Telegram plugin, see [riffet-plugins / channel-telegram](https://github.com/riffable/riffet-plugins/tree/main/plugins/channel-telegram). Gating, binding, and sessions are handled by the core channel layer ([channels.md](design/channels.md)) |
 | `mailProviders` | None yet (the first implementation is `feishu-mail` in a separate internal plugin repository; a public reference will be added once a second provider lands) | `packages/plugin-api/src/mail-provider.ts`; core manages state, HTML sanitization, inbox approvals, and the `riffet.mail` tool group in `apps/server/src/mail/`, with the Web UI in `apps/web/src/app/mail/` |
 | `codeHostingProviders` | None yet (the default GitHub adapter is built into core; the first external plugin implementation is `codebase` in a separate internal plugin repository) | `packages/plugin-api/src/code-hosting-provider.ts`; core manages remote repository matching, MR/CI, inbox approvals, and the `riffet.code_hosting` tool group in `apps/server/src/code-hosting/`, with the Web UI in `apps/web/src/app/code/` |
-| `speechRecognizer` | `examples/plugins/speech-mock` | Sample `server/index.mjs` is the minimal recognizer; for a full local `sherpa-onnx` implementation, see [riffet-plugins / speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local) ([VOICE.md](VOICE.md) §5) |
-| `sharePublisher` | `examples/plugins/share-local` | Sample `server/index.mjs` is the minimal share publisher; for a full S3 implementation, see [riffet-plugins / share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3); requires explicit trust |
+| `speechRecognizer` | [riffet.speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local) | Local `sherpa-onnx` recognizer with model installation and lifecycle handling ([VOICE.md](VOICE.md) §5) |
+| `sharePublisher` | [riffet.share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3) | S3-compatible publisher with deploy, find, remove, verify, and public URL handling; requires explicit trust |
 | `runtimeHooks` | None yet ([riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) is written but not yet listed: core currently only invokes runtime hooks in Codex-family runtimes, the Claude driver is not wired up yet, and hooks do not receive the resolved model source address) | — |
 
 ```
@@ -332,8 +319,8 @@ Builds run in a plugin-local temporary directory and atomically replace `dist/pa
 Archive entries are sorted by path with fixed modification times and permissions, so identical files produce identical archive bytes. Neither packing nor installation runs package scripts or `npm install/prepack`; runtime dependencies must be bundled into the package. Limits are 32 MB compressed archive, 96 MB unpacked, and 4,000 files, rejecting path traversal, links, device nodes, and duplicate files; ZIP archives additionally verify directory entries, headers, CRCs, and actual uncompressed sizes. Palettes, fonts, and images run their own validation.
 
 ```sh
-riffet plugin pack examples/plugins/graphite-theme --out /tmp/graphite.zip
-riffet plugin install /tmp/graphite.zip
+riffet plugin pack ./my-plugin --out /tmp/my-plugin.zip
+riffet plugin install /tmp/my-plugin.zip
 
 cd <external-plugin-repo>/android-project-build
 pnpm install --frozen-lockfile
@@ -426,7 +413,7 @@ Repositories under the `riffable` organization may omit `versions` and use `rele
 }
 ```
 
-`versions` must be ordered newest-first; incorrect ordering fails the build. The build downloads every archive and verifies ID, version, and digest. Versions already published in the public index cannot change contents (packages in this repo must bump their version when modified); `--published none` skips that check. Relative links in READMEs are rewritten to point to source; the index carries both raw Markdown (for client renderers) and sanitized HTML for the site (stripping raw HTML and unsafe link protocols). Packages inside this repo need only `{ "path": "examples/plugins/echo" }` (relative to repository root) and are packed and hosted by the site build. Built-in plugins are listed automatically and marked as shipped with Riffet. Build logic is shared with `riffet plugin index build` (`apps/server/src/plugins-host/index-builder.ts`), with the site build adding built-in plugins, site HTML, and `page`.
+`versions` must be ordered newest-first; incorrect ordering fails the build. The build downloads every archive and verifies ID, version, and digest. Versions already published in the public index cannot change contents (packages in this repo must bump their version when modified); `--published none` skips that check. Relative links in READMEs are rewritten to point to source; the index carries both raw Markdown (for client renderers) and sanitized HTML for the site (stripping raw HTML and unsafe link protocols). A local package can be listed with `{ "path": "path/to/plugin" }` (relative to the repository root) and is packed and hosted by the site build. Built-in plugins are listed automatically and marked as shipped with Riffet. Build logic is shared with `riffet plugin index build` (`apps/server/src/plugins-host/index-builder.ts`), with the site build adding built-in plugins, site HTML, and `page`.
 
 ## Versions, rollback, and data
 
@@ -455,7 +442,7 @@ A plugin can send authorized project files, model source profiles, and secrets t
 
 `AgentBackend` (`packages/plugin-api/src/agent.ts`, `AGENT_PROTOCOL_VERSION = 1`) will continue to evolve via additive changes. Built-in, development, and explicitly trusted installed packages may provide Agents; sandboxed installs declaring `contributes.agentBackends` are rejected because there is no cross-process Agent runtime yet.
 
-`examples/plugins/echo/` is the minimal shape. Read it in this order:
+Start with the Cursor or Antigravity driver in `plugins/riffet/`. The main implementation points are:
 
 1. `profiles`, `capabilities`, `available`: describe the Agent; undeclared capabilities are not exposed.
 2. `open`: open or resume a native session; core stores the returned ID.

@@ -2,10 +2,9 @@
 // one Agent's sessions and execution to Riffet, and the restricted host it gets for doing so.
 //
 // EXPERIMENTAL. This is the first cut, derived from the core's internal `NativeBackendDriver` and
-// `NativeBackendHost`, which stay behind it as an adapter layer. Cursor (phase E2) is its first real
-// implementation and `examples/plugins/echo` the minimal one. It may change without a version bump
-// until implementations beyond Cursor have settled it; `AGENT_PROTOCOL_VERSION` moves once the shape
-// is stable.
+// `NativeBackendHost`, which stay behind it as an adapter layer. Cursor is its first real
+// implementation. It may change without a version bump until implementations beyond Cursor have
+// settled it; `AGENT_PROTOCOL_VERSION` moves once the shape is stable.
 //
 // The split of duties: a plugin detects its Agent, describes its profiles and capabilities, opens or
 // resumes a native session, sends input, stops a turn, answers interactions, reads history and

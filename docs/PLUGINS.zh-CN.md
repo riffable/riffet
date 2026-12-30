@@ -8,51 +8,38 @@ SDK 的源码命名已统一为 `@riffet/plugin-api`；旧开发包的导入迁�
 
 ## 快速开始
 
-`examples/plugins/` 下有可以直接运行的样例，每个目录有自己的 README：
-
-| 样例 | 运行方式 | 展示什么 |
-| --- | --- | --- |
-| `gateway-models` | 安装（独立进程） | 兼容 OpenAI 的网关作为模型源；设置项与密钥；`models.provide`、`network`；异步 `prepare()` 配同步 `resolve()` |
-| `graphite-theme` | 安装（只有资源） | 配色（明暗各一套）与预设；不需要任何能力 |
-| `tux-theme` | 安装（只有资源） | 完整外观包：明暗配色、双景底层壁纸（`underlay`）、自定义 SVG 标志与组合预设 |
-| `echo` | 开发包（`riffet plugin dev`） | 非内置 ID 的最小 Agent：描述、打开、发送、回复、停止 |
-| `session-stats` | 开发包或安装 | 自定义 Web 视图：在隔离框架里经消息桥读会话（`sessions.read`） |
+运行 `riffet plugin init ./my-plugin` 创建本地插件；语音提供方可加 `--template speech`。然后在插件目录构建、关联和打包：
 
 ```sh
-# 自动构建、校验、打包；无需调用仓库脚本
-riffet plugin pack examples/plugins/graphite-theme --out /tmp/graphite-theme.tgz
-riffet plugin install /tmp/graphite-theme.tgz
-
-# 构建、关联正在运行的本机服务、监听修改并重载
-riffet plugin dev examples/plugins/echo
-# 结束监听后，按需解除持久开发关联
-riffet plugin unlink example.echo
+riffet plugin dev ./my-plugin
+riffet plugin pack ./my-plugin --out /tmp/my-plugin.tgz
+riffet plugin install /tmp/my-plugin.tgz
 ```
 
-带能力的安装包加 `--yes` 或 `--grant models.provide,network`。开发代码在服务进程内执行，拥有 Riffet 的权限；服务停止时 `dev` 只登记目录，下次启动生效，不另起服务。
+`dev` 会监听修改并重新构建；用 `riffet plugin unlink <id>` 删除持久开发关联。安装有能力的包时加 `--yes` 或 `--grant <能力,...>`。开发代码在服务进程内执行，拥有 Riffet 的权限；服务停止时 `dev` 只登记目录，下次启动生效，不另起服务。
 
 最小的包是一个目录：`riffet-plugin.json` 加它引用的文件。
 
 ### 参考实现
 
-每个扩展点和静态声明都有至少一个公开的参考实现，写新插件时从它开始读。内置插件在 `plugins/riffet/`，随应用提供；最小样例在 `examples/plugins/`；官方可选插件维护在独立的 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 仓库并发布到公共插件源。`pnpm check:plugins` 检查这张表：`Contributions` 与 `PluginDeclarations` 的每个键、`COMMAND_MENUS` 的每个值都要有一行，引用的目录要存在并且确实用到了这一项；暂无参考的写明原因。
+每个扩展点和静态声明在下表都有一行。内置插件在 `plugins/riffet/`，随应用提供；官方可选插件维护在独立的 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 仓库。`pnpm check:plugins` 核对 `Contributions` 与 `PluginDeclarations` 的每个键、`COMMAND_MENUS` 的每个值都有对应行。本地参考目录必须存在且确实用到该项；外部官方链接和说明暂无实现的行不做源码检查。
 
 | 扩展点或静态声明 | 参考 | 先读 |
 | --- | --- | --- |
-| `agentBackends` | `plugins/riffet/cursor`、`plugins/riffet/antigravity`、`examples/plugins/echo` | `echo` 是最小形状；Cursor 是完整驱动 |
+| `agentBackends` | `plugins/riffet/cursor`、`plugins/riffet/antigravity` | 完整的 CLI 驱动，包含会话、流式输出、中断与历史 |
 | `accountSummary` | `plugins/riffet/codex-account` | 内置账号插件从宿主绑定的只读快照生成额度摘要，详情复用 `page`。见[账号插件](design/codex-account-plugin.md) |
-| `modelSources` | `examples/plugins/gateway-models` | 样例的 `server/index.mjs`：异步 `prepare()` 配同步 `resolve()`；完整网关适配器（`role: 'adapter'`）和额度（`usage`）见 [riffet-plugins / litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) |
-| `views` | `plugins/riffet/canvas`、`plugins/riffet/trace`、`plugins/riffet/code-studio`、`plugins/riffet/browser`、`examples/plugins/session-stats`、`examples/plugins/declarative-tools`、`examples/plugins/workbench-sample` | 会话视图、侧栏、隔离视图、声明式渲染器、顶层 `main` 视图各一个 |
-| `queries` | `examples/plugins/workbench-sample` | 视图经消息桥 `plugin.query` 读服务端结构化数据，配合 `host.views.invalidate` 增量刷新 |
+| `modelSources` | [riffet.litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) | 网关适配器（`role: 'adapter'`）、异步模型目录与额度（`usage`） |
+| `views` | `plugins/riffet/canvas`、`plugins/riffet/trace`、`plugins/riffet/code-studio`、`plugins/riffet/browser` | 会话视图、调用链、顶层页面与侧栏实现 |
+| `queries` | [riffet.github](https://github.com/riffable/riffet-plugins/tree/main/plugins/github) | 仓库数据的结构化查询处理 |
 | `assistantEvents` | 暂无（核心仓库没有发事件的插件；外部的理财插件是第一个使用者） | 清单声明主题，进程内的运行时调用 `host.assistant?.emit` |
 | `approvals`（运行时，无清单声明） | 暂无（核心仓库没有请求审批的插件） | 进程内的运行时用 `host.approvals?.request` 把待执行的写操作放进收件箱，`contributes` 之外在 `Contributions.approvals.decide(id, actionId, context)` 里执行用户的选择，见 [插件架构](PLUGIN_ARCHITECTURE.md)「收件箱审批」 |
 | `assistantPack` | 暂无（同上） | 包内 `assets/` 下放一个 Claude Code 插件文件夹，见 [助理](ASSISTANT.md) §8.2 |
-| `commands` | `plugins/riffet/canvas`、`examples/plugins/declarative-tools` | 命令面板与声明式视图里的命令 |
+| `commands` | `plugins/riffet/canvas` | 命令面板与插件视图里的命令 |
 | `commands.menus: message` | `plugins/riffet/translate` | `translator.ts`：读 `context.message`，返回 `text` |
 | `commands.menus: selection` | `plugins/riffet/translate` | `translator.ts`：读 `context.selection`，返回 `text` |
 | `modelUses` | `plugins/riffet/translate` | `index.ts` 的声明与 `translator.ts` 里带 `use` 的调用 |
-| `tasks`、`taskProviders` | `examples/plugins/project-tasks` | 样例的 `server/index.mjs` 是最小任务提供方；完整实现见 [riffet-plugins / android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) |
-| `appearance` | `examples/plugins/graphite-theme`、`examples/plugins/tux-theme`、`examples/plugins/mono-icons` | 只有资源的包；官方纸墨主题见 [riffet-plugins / appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper) |
+| `tasks`、`taskProviders` | [riffet.android](https://github.com/riffable/riffet-plugins/tree/main/plugins/android) | Gradle、Logcat 与运行配置任务提供方 |
+| `appearance` | [riffet.appearance-paper](https://github.com/riffable/riffet-plugins/tree/main/plugins/appearance-paper)、[riffet.icon-packs](https://github.com/riffable/riffet-plugins/tree/main/plugins/icon-packs) | 配色、字体、背景、预设与图标包 |
 | `diagrams` | 暂无（可选图表插件在独立插件仓库维护） | 纯静态浏览器脚本，见[离线图表](#离线图表) |
 | `avatarStyles` | `plugins/riffet/avatars` | `seal.ts`；DiceBear 风格包见 [riffet-plugins / avatars-dicebear](https://github.com/riffable/riffet-plugins/tree/main/plugins/avatars-dicebear) |
 | `agentTools`、`channels`、`page` | `plugins/riffet/browser` | `activate.ts`、`page.ts` |
@@ -61,8 +48,8 @@ riffet plugin unlink example.echo
 | `imChannels` | `plugins/riffet/channel-feishu` | `index.ts` 的声明；`provider.ts`：连接、回合渲染、交互与接入配置；Telegram 插件见 [riffet-plugins / channel-telegram](https://github.com/riffable/riffet-plugins/tree/main/plugins/channel-telegram)。门禁、绑定与会话由核心通道层负责（[通道方案](design/channels.md)「插件化」） |
 | `mailProviders` | 暂无（首个实现位于独立内部插件仓库的 `feishu-mail`，公开参考待第二个提供商接入时补齐） | `packages/plugin-api/src/mail-provider.ts`；核心在 `apps/server/src/mail/` 托管状态、HTML 消毒、收件箱审批与 `riffet.mail` 工具组，Web 页面在 `apps/web/src/app/mail/` |
 | `codeHostingProviders` | 暂无（默认 GitHub 适配内置于核心，首个外部插件实现位于独立内部插件仓库的 `codebase`） | `packages/plugin-api/src/code-hosting-provider.ts`；核心在 `apps/server/src/code-hosting/` 托管远端仓库匹配、MR/CI、收件箱审批与 `riffet.code_hosting` 工具组，Web 页面在 `apps/web/src/app/code/` |
-| `speechRecognizer` | `examples/plugins/speech-mock` | 样例的 `server/index.mjs` 是最小识别器；本机 sherpa-onnx 完整实现见 [riffet-plugins / speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local)（[VOICE.md](VOICE.md) §5） |
-| `sharePublisher` | `examples/plugins/share-local` | 样例的 `server/index.mjs` 是最小分享发布器；完整 S3 实现见 [riffet-plugins / share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3)；需要显式信任 |
+| `speechRecognizer` | [riffet.speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local) | 本机 `sherpa-onnx` 识别器，包含模型安装与生命周期处理（[VOICE.md](VOICE.md) §5） |
+| `sharePublisher` | [riffet.share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3) | S3 兼容存储发布器，覆盖部署、查找、删除、校验与公开 URL；需要显式信任 |
 | `runtimeHooks` | 暂无（[riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) 已写好但未上架：核心目前只在 Codex 系运行时调用运行时钩子，Claude 驱动尚未接入，钩子也拿不到模型源解析后的地址） | — |
 
 ```
@@ -332,8 +319,8 @@ if (output?.deliveryVersionId && workflows?.deliveryFiles && workflows.deliveryD
 条目按路径排序、固定修改时间和文件权限；同样的文件产生同样的归档字节。安装和打包都不运行包脚本，不执行 `npm install/prepack`，运行依赖必须随包分发。限制保持为归档 32 MB、解包 96 MB、4000 个文件，禁止路径穿越、链接、设备与重复文件；ZIP 另校验目录、文件头、CRC 和真实解压大小。配色、字体和图片继续各自校验。
 
 ```sh
-riffet plugin pack examples/plugins/graphite-theme --out /tmp/graphite.zip
-riffet plugin install /tmp/graphite.zip
+riffet plugin pack ./my-plugin --out /tmp/my-plugin.zip
+riffet plugin install /tmp/my-plugin.zip
 
 cd <外部插件仓库>/android-project-build
 pnpm install --frozen-lockfile
@@ -426,7 +413,7 @@ Web 工作台首次加载插件列表后异步检查，侧栏插件中心显示�
 }
 ```
 
-`versions` 新版本在前，顺序不对则构建失败。构建会下载每个归档、核对 ID、版本与摘要，不符则失败；已在公共索引里的版本内容不能再变（本仓库的包改了文件就要升版本），`--published none` 跳过这项检查。说明的相对链接改为指向源码；索引同时带 Markdown 原文（客户端用自己的渲染器）和页面用的 HTML（原始 HTML 与不安全的链接协议被去掉）。本仓库里的包只写 `{ "path": "examples/plugins/echo" }`（相对仓库根目录），构建时打包并由站点托管。内置插件自动列出，标为随 Riffet 提供。构建逻辑与 `riffet plugin index build` 共用（`apps/server/src/plugins-host/index-builder.ts`），站点另加内置插件、页面用的 HTML 和 `page`。
+`versions` 新版本在前，顺序不对则构建失败。构建会下载每个归档、核对 ID、版本与摘要，不符则失败；已在公共索引里的版本内容不能再变（本仓库的包改了文件就要升版本），`--published none` 跳过这项检查。说明的相对链接改为指向源码；索引同时带 Markdown 原文（客户端用自己的渲染器）和页面用的 HTML（原始 HTML 与不安全的链接协议被去掉）。本地包可以只写 `{ "path": "path/to/plugin" }`（相对仓库根目录），构建时打包并由站点托管。内置插件自动列出，标为随 Riffet 提供。构建逻辑与 `riffet plugin index build` 共用（`apps/server/src/plugins-host/index-builder.ts`），站点另加内置插件、页面用的 HTML 和 `page`。
 
 ## 版本、回滚与数据
 
@@ -455,7 +442,7 @@ Web 工作台首次加载插件列表后异步检查，侧栏插件中心显示�
 
 `AgentBackend`（`packages/plugin-api/src/agent.ts`，`AGENT_PROTOCOL_VERSION` 为 1）还会变，只做可加性变更。内置、开发包与显式可信安装包可以提供 Agent；隔离安装包声明 `contributes.agentBackends` 仍被拒绝，目前没有跨进程 Agent 实现。
 
-`examples/plugins/echo/` 是最小形状，按这个顺序读：
+从 `plugins/riffet/` 下的 Cursor 或 Antigravity 驱动开始读，重点看以下实现点：
 
 1. `profiles`、`capabilities`、`available`：描述 Agent；没有声明的能力不会被开放。
 2. `open`：打开或恢复原生会话，返回的 ID 由核心保存。

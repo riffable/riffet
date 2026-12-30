@@ -317,7 +317,7 @@ Web 和 macOS 将文件、变更面板接入视图目录，保留现有布局与
 
 验收：新增资源包无需增加主题枚举或重新生成客户端；停用后回退默认外观并保留选择引用；离线缓存与包更新身份正确；用户修改与已冻结分享不依赖插件继续安装；只读 `/api/themes` 的客户端不受影响。
 
-实施状态：完成，有缺口。资源包 `riffet.appearance-paper` 与样例 `example.graphite-theme` 不改主题枚举；停用后回退默认外观并保留选择引用（Web `appearance-select`，Mac `AppearanceModel`）；资产按内容哈希寻址，升级后旧版本仍安装时旧地址有效；插件外观不写入 `themes.json`。已冻结分享把插件配色复制为独立主题（`shares/service.test.ts`）；Mac 分享窗口原先只列主题库、丢掉正在使用的插件配色，2026-11-06 改为与 Web 一样列出。缺口：分享不复制插件字体和背景；Web Service Worker 的外观缓存不清理旧条目；没有测试断言启用资源包时 `GET /api/themes` 不变。
+实施状态：完成，有缺口。资源包 `riffet.appearance-paper` 与验收测试中的临时主题包不改主题枚举；停用后回退默认外观并保留选择引用（Web `appearance-select`，Mac `AppearanceModel`）；资产按内容哈希寻址，升级后旧版本仍安装时旧地址有效；插件外观不写入 `themes.json`。已冻结分享把插件配色复制为独立主题（`shares/service.test.ts`）；Mac 分享窗口原先只列主题库、丢掉正在使用的插件配色，2026-11-06 改为与 Web 一样列出。缺口：分享不复制插件字体和背景；Web Service Worker 的外观缓存不清理旧条目；没有测试断言启用资源包时 `GET /api/themes` 不变。
 
 ### 阶段 D：项目任务与 Android 样本
 
@@ -356,7 +356,7 @@ E3 设置与客户端：Cursor 设置、CLI 管理、项目配置描述改为插
 
 验收：独立模型源、主题包和自定义视图在各自声明支持的宿主上可安装；非内置 Agent ID 无需修改核心枚举、Web 选择器或 Mac 显示分支即可完成最小会话流程；失败不损坏现有安装；旧任务和页面资产仍有效；未经授权的跨项目读写与命令执行被执行边界拒绝。
 
-实施状态：部分完成，第三方分发尚未开放。独立安装、授权、版本与回滚、数据版本、独立进程（Node 权限模型）、操作系统隔离、样例包、打包脚本和 [插件开发指南](../PLUGINS.md)，以及 Web 的隔离框架消息桥与 Mac 的 WKWebView 已完成。第三方边界的实测结果：Node 权限模型不限制网络和信号，向服务进程发 `SIGKILL` 即可杀死服务；macOS 上用 Seatbelt（`sandbox-exec`）补上，进程只能执行 Node、只读自己的包与状态目录、只能给自己发信号、默认没有网络，授予 `network` 才能对外连接（服务自己的端口除外），由 `plugins-host/install.test.ts` 在无 Node 权限模型的条件下单独断言。其他平台没有等价实现：安装包拒绝激活，除非操作员设 `RIFFET_UNSAFE_PLUGIN_PROCESS=1` 并接受状态里一直显示的警告。每个平台实际强制什么、哪些仍不受限（CPU、磁盘、授权后合法读到的内容），见 PLUGIN_ARCHITECTURE.md「执行位置」。验收由 `plugins-host/acceptance.test.ts` 经 HTTP 接口覆盖：样例模型源与主题包的安装和目录、损坏的新版本回到旧版本、旧版本的资产地址在其版本还装着时继续有效、`example.echo`（`examples/plugins/echo`，开发包）在没有任何核心分支的情况下完成会话、发送、回复与完成。缺口：已安装包不能提供 Agent 后端，非内置 Agent ID 只由可信开发包验证；（以下三项已补：新版本提升 `dataVersion` 后激活失败时，宿主在重启上一个版本前把这次升级的备份放回；Mac 按自己的桥协议版本核对 `hostApi.web`；Web 与 Mac 取入口脚本时地址带 `?v=<integrity 或版本>`。）旧版本的文件只在手动卸载时清理；签名与来源验证未定；Linux、Windows 没有操作系统隔离；`session-stats` 样例的安装与文件路由没有端到端测试，Mac 的 WKWebView 承接只做了编译。
+实施状态：部分完成，第三方分发尚未开放。独立安装、授权、版本与回滚、数据版本、独立进程（Node 权限模型）、操作系统隔离、临时验收包、打包脚本和 [插件开发指南](../PLUGINS.md)，以及 Web 的隔离框架消息桥与 Mac 的 WKWebView 已完成。第三方边界的实测结果：Node 权限模型不限制网络和信号，向服务进程发 `SIGKILL` 即可杀死服务；macOS 上用 Seatbelt（`sandbox-exec`）补上，进程只能执行 Node、只读自己的包与状态目录、只能给自己发信号、默认没有网络，授予 `network` 才能对外连接（服务自己的端口除外），由 `plugins-host/install.test.ts` 在无 Node 权限模型的条件下单独断言。其他平台没有等价实现：安装包拒绝激活，除非操作员设 `RIFFET_UNSAFE_PLUGIN_PROCESS=1` 并接受状态里一直显示的警告。每个平台实际强制什么、哪些仍不受限（CPU、磁盘、授权后合法读到的内容），见 PLUGIN_ARCHITECTURE.md「执行位置」。验收由 `plugins-host/acceptance.test.ts` 经 HTTP 接口覆盖：样例模型源与主题包的安装和目录、损坏的新版本回到旧版本、旧版本的资产地址在其版本还装着时继续有效、非内置 ID 的临时 Agent 开发包在没有任何核心分支的情况下完成会话、发送、回复与完成。缺口：已安装包不能提供 Agent 后端，非内置 Agent ID 只由可信开发包验证；（以下三项已补：新版本提升 `dataVersion` 后激活失败时，宿主在重启上一个版本前把这次升级的备份放回；Mac 按自己的桥协议版本核对 `hostApi.web`；Web 与 Mac 取入口脚本时地址带 `?v=<integrity 或版本>`。）旧版本的文件只在手动卸载时清理；签名与来源验证未定；Linux、Windows 没有操作系统隔离；Mac 的 WKWebView 承接只做了编译。
 
 ### 依赖与顺序
 
@@ -378,7 +378,7 @@ E 是工作量和回归风险最大的阶段，建议的顺序是：A 与 E1 同
 | --- | --- | --- |
 | 生命周期实现：演进现有 registry，或适配 Cordis 的 effect 与依赖管理 | 阶段 A | 已定：演进现有 registry（代次、暂存提交、按插件串行、依赖排序与反向停用），没有引入 Cordis，公共协议中没有 Cordis 对象 |
 | manifest 的存放形式与最终字段名 | 阶段 A | 已定：开发包与独立包用包根的 `riffet-plugin.json`，内置包在 TS 中导出 `PluginManifest`，结构保持第 3 节草案（见第 3 节末尾） |
-| 公共 Agent 协议的事件与投递确认字段 | 阶段 E2 | 已定为实验性 v1：`AGENT_PROTOCOL_VERSION` 为 1，投递分 `submitted`、`accepted`、`completed`；Cursor 与 `example.echo` 之外的实现出现后再冻结 |
+| 公共 Agent 协议的事件与投递确认字段 | 阶段 E2 | 已定为实验性 v1：`AGENT_PROTOCOL_VERSION` 为 1，投递分 `submitted`、`accepted`、`completed`；Cursor 等真实 Agent 实现稳定后再冻结 |
 | `/api/cursor/*`、`cursorSessionId` 等 Cursor 兼容项的退役 | 移动端改用通用接口之后 | 仍在使用这些字段与接口的客户端版本 |
 | 内置主题迁出为资源包 | 移动端能消费资源包之后 | 移动端仍依赖生成的主题枚举 |
 | Mac 用 WebView 承接仅 Web 实现的视图 | 阶段 F | 已定并实现：非内置包的侧栏视图由 WKWebView 承接，经同一消息桥（校验在 Swift 侧重新实现）；内置的画布不承接 |

@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Every plugin extension point and static declaration has a public reference implementation
+// Every plugin extension point and static declaration has a row in the public reference table
 // (docs/PLUGINS.md「Reference implementations」/ docs/PLUGINS.zh-CN.md「参考实现」). Checks both tables against the source: each key of `Contributions`
 // (packages/plugin-api/src/index.ts) and `PluginDeclarations` (packages/contracts/src/plugins.ts), and each
-// value of `COMMAND_MENUS`, has a row; a row names directories that exist and use what the row says, or says
-// why there is none yet ("None yet (...)" / "暂无（…）"). Run by `pnpm check:plugins`.
+// value of `COMMAND_MENUS`, has a row. Local directories must exist and use what the row says. Rows may also
+// link to the official external plugin repository or say why no implementation exists yet
+// ("None yet (...)" / "暂无（…）"). External sources are not checked here. Run by `pnpm check:plugins`.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
@@ -71,14 +72,16 @@ function checkGuide(guidePath, heading, nonePrefix, nonePattern, noneLabel) {
       continue;
     }
     const directories = [...references.matchAll(/`([^`]+)`/g)].map(match => match[1]);
-    if (!directories.length) { problems.push(`${guidePath}: ${keys.join(', ')}: names no reference directory`); continue; }
+    const external = /https:\/\/github\.com\/riffable\/riffet-plugins\/tree\/main\/plugins\//.test(references);
+    if (!directories.length && !external) { problems.push(`${guidePath}: ${keys.join(', ')}: names no local directory or official external reference`); continue; }
     const texts = [];
     for (const directory of directories) {
-      if (!/^(?:plugins\/riffet|examples\/plugins)\/[^/]+$/.test(directory)) problems.push(`${guidePath}: ${directory}: a reference lives in plugins/riffet/ or examples/plugins/`);
+      if (!/^plugins\/riffet\/[^/]+$/.test(directory)) problems.push(`${guidePath}: ${directory}: a local reference must live in plugins/riffet/`);
       else if (!existsSync(join(root, directory))) problems.push(`${guidePath}: ${directory}: does not exist`);
       else texts.push(...files(directory).map(file => readFileSync(file, 'utf8')));
     }
     for (const key of keys) {
+      if (!directories.length) continue;
       const menu = /^commands\.menus: (.+)$/.exec(key);
       const ok = menu ? uses(texts, 'menus') && texts.some(text => text.includes(`'${menu[1]}'`) || text.includes(`"${menu[1]}"`)) : uses(texts, key);
       if (!ok) problems.push(`${guidePath}: ${key}: none of ${directories.join(', ')} uses it`);

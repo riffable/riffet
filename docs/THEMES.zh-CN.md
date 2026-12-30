@@ -227,12 +227,7 @@ Android 内置 Lucide。启用图标包插件后，可在「设置 → 外观 �
 
 macOS 默认用 SF Symbols，可在外观设置中选 Riffet 的 Lucide 图标。旧 `lucide` 选择沿用 Riffet，七个下架图标包的选择回到默认。该选择是本机偏好（L 类）。
 
-纯资源插件在 `contributes.appearance.iconPacks` 声明 `{ id, title, asset }`，无需脚本或能力授权。参考 [mono-icons 示例](../examples/plugins/mono-icons/riffet-plugin.json)：该示例只覆盖加号与菜单，其余使用默认图标。打包方式：
-
-```sh
-pnpm exec tsx scripts/pack-plugin.ts examples/plugins/mono-icons --out /tmp/mono-icons.tgz
-riffet plugin install /tmp/mono-icons.tgz
-```
+纯资源插件在 `contributes.appearance.iconPacks` 声明 `{ id, title, asset }`，无需脚本或能力授权。完整实现见 [riffet.icon-packs](https://github.com/riffable/riffet-plugins/tree/main/plugins/icon-packs)，可从插件市场安装，或在本地检出后运行 `riffet plugin pack <插件目录>`。
 
 启用插件后重新打开外观设置，目录会刷新。图标包最多 1 MiB，结构如下：
 

@@ -163,15 +163,15 @@ riffet plugin pack ./my-plugin --out my-plugin.tgz
 riffet plugin install my-plugin.tgz
 ```
 
-| 扩展点 | 内置 | [官方插件](https://github.com/riffable/riffet-plugins)与示例 |
+| 扩展点 | 内置 | [官方插件](https://github.com/riffable/riffet-plugins) |
 | :--- | :--- | :--- |
-| Agent 后端 *（实验性）* | `cursor`、`antigravity`、`grok`、`droid`¹ | `example.echo` |
-| 模型源 | — | `riffet.litellm`、`example.gateway-models` |
+| Agent 后端 *（实验性）* | `cursor`、`antigravity`、`grok`、`droid`¹ | — |
+| 模型源 | — | `riffet.litellm` |
 | 会话视图 | `canvas`¹、`trace`¹ | — |
-| 侧边面板 | `browser`¹ | `riffet.android`、`example.session-stats` |
-| 页面 | `code-studio` | `example.workbench-sample` |
+| 侧边面板 | `browser`¹ | `riffet.android` |
+| 页面 | `code-studio` | — |
 | 命令 | `translate` | — |
-| 外观 | `avatars` | `riffet.appearance-paper`、`riffet.avatars-dicebear`、`riffet.icon-packs`、`example.tux-theme`、`example.graphite-theme`、`example.mono-icons` |
+| 外观 | `avatars` | `riffet.appearance-paper`、`riffet.avatars-dicebear`、`riffet.icon-packs` |
 | 图表 | — | `riffet.diagrams`（D2、PlantUML、Graphviz、Vega） |
 | IM 通道、分享、语音 | `channel-feishu` | `riffet.channel-telegram`、`riffet.share-s3`、`riffet.speech-local` |
 

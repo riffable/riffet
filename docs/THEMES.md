@@ -224,12 +224,7 @@ Android ships Lucide built in. Once an icon-pack plugin is enabled, users can sw
 
 macOS defaults to SF Symbols and lets users choose Riffet's Lucide icons in Appearance settings. Legacy `lucide` selections continue using Riffet icons, while the seven removed packs revert to default. Selection is a local preference (Type L).
 
-Asset-only plugins declare `{ id, title, asset }` under `contributes.appearance.iconPacks` with no scripts or capability grants required. See the [mono-icons example](../examples/plugins/mono-icons/riffet-plugin.json), which overrides only Plus and Menu while keeping default icons for everything else. Pack with:
-
-```sh
-pnpm exec tsx scripts/pack-plugin.ts examples/plugins/mono-icons --out /tmp/mono-icons.tgz
-riffet plugin install /tmp/mono-icons.tgz
-```
+Asset-only plugins declare `{ id, title, asset }` under `contributes.appearance.iconPacks` with no scripts or capability grants required. See [riffet.icon-packs](https://github.com/riffable/riffet-plugins/tree/main/plugins/icon-packs) for a complete package. Install it from the plugin marketplace, or pack a local checkout with `riffet plugin pack <plugin-directory>`.
 
 Reopening Appearance settings after enabling the plugin refreshes the catalog. Icon packs are limited to 1 MiB with this structure:
 

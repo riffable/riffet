@@ -31,7 +31,6 @@ packages/plugin-api/src/index.ts   插件可用的全部接口（@riffet/plugin-
 packages/contracts/src/plugins.ts       静态声明（视图、命令）、声明 ID 规则
 plugins/index.ts                   内置插件清单，按优先级排列
 plugins/riffet/<name>/             随应用构建的插件（cursor、antigravity、grok、droid、canvas、trace、code-studio、browser、avatars、translate、channel-feishu）
-examples/plugins/<name>/           最小样例与参考实现，部分发布到公共插件源
 riffable/riffet-plugins/plugins/   官方可选插件独立仓库，各自定版本发 Release 并上架到公共插件源
 <外部插件仓库>/<name>/           其他独立分发的插件，每个目录一个 manifest
 apps/server/src/plugins/           注册与生命周期、声明校验、本地开发包、存储与路由
@@ -289,7 +288,7 @@ Mac：W 类工作路径。Mac、iOS 和 Android 的原生会话围栏使用现�
 
 错误码：`invalid_request`、`unknown_method`、`invalid_params`、`denied`（缺能力）、`forbidden`、`not_found`（含别的项目的会话）、`rate_limited`、`too_large`、`unsupported`、`failed`。`sessions.read` 授予读取视图所属项目里会话的时间线行，行里有对话与工具输入输出，授权时按这个分量看。
 
-- 客户端：`packages/plugin-web/src/bridge-client.ts` 无依赖，随视图一起打包：`connect()` 返回连接，`call(method, params)` 带类型地调用，`on('context' | 'theme', fn)` 监听推送，主题变量默认写到文档根上，视图的 CSS 直接用 `var(--fg)`。协议类型（`BridgeMethods`、`BridgeEvents`、`BRIDGE_LIMITS`）从 `@riffet/plugin-web` 导出。样例：`examples/plugins/session-stats/`。
+- 客户端：`packages/plugin-web/src/bridge-client.ts` 无依赖，随视图一起打包：`connect()` 返回连接，`call(method, params)` 带类型地调用，`on('context' | 'theme', fn)` 监听推送，主题变量默认写到文档根上，视图的 CSS 直接用 `var(--fg)`。协议类型（`BridgeMethods`、`BridgeEvents`、`BRIDGE_LIMITS`）从 `@riffet/plugin-web` 导出。
 - Mac：非内置包、声明 `web` 客户端、有 `webEntry`、位于侧栏或文件预览的视图，在没有原生渲染器时用 `WKWebView` 承接；内置的仅 Web 视图仍不可用。页面由 `riffet-plugin://<插件 id>/index.html` 的 scheme handler 提供，脚本经带令牌的客户端取回并校验 `integrity`；数据存储是非持久的，内容规则列表在没有 `network` 时拦截所有网络请求，除引导页外的导航一律拒绝。页内的垫片在文档开始时提供同样的端口语义（`MessageChannel` 一端留在页内，经 `WKScriptMessageHandler` 与 `evaluateJavaScript` 往返），所以同一个客户端不改就能用；引导页遵循与 Web 相同的握手协议，垫片只回应第一次，之后的握手不新建桥，限流与未完成计数不会被重置。请求的校验用 Swift 再实现一遍，调色板用同一套角色名推送。`navigation.*` 要求视图可见且是或包含窗口的第一响应者，否则 `denied`；长按链接预览关闭；`commands.execute` 经带令牌的客户端 POST 到命令路由。入口脚本的地址带 `?v=<入口 integrity，没有则包版本>`，升级后不会命中旧缓存。Mac 另按自己的桥协议版本（1）核对 `compatibility.web.range`（范围匹配与服务端的 `satisfies` 相同），不兼容的视图不提供，与服务端判 `ok: false` 同。
 
 ## 助理扩展点

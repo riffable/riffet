@@ -4,7 +4,7 @@
 //   pnpm build:site [--out dist/site] [--published <index url>|none]
 //
 // A record in site/plugins/registry/<id>.json is one of
-//   { "path": "examples/plugins/echo" }                       a package in this repository, packed here,
+//   { "path": "path/to/plugin" }                             a package in this repository, packed here,
 //   { "id", "source", "license"?, "releases": { "repository", "tag", "readme"? } }
 // every GitHub release tagged <tag>/v<x.y.z> in one of this organisation's repositories, so a new version needs no
 // change here, or
