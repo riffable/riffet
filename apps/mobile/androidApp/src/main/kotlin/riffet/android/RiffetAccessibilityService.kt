@@ -111,6 +111,8 @@ class RiffetAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        // This service tracks the main display only. Older releases check the window at use time.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && event.displayId > Display.DEFAULT_DISPLAY) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED &&
             event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_REMOVED != 0
@@ -143,7 +145,7 @@ class RiffetAccessibilityService : AccessibilityService() {
                         packageName = pkg,
                         activityName = activity,
                         windowId = winId,
-                        displayId = 0,
+                        displayId = Display.DEFAULT_DISPLAY,
                         updatedAtMs = now,
                     )
                     if (next.packageName != prev?.packageName || next.activityName != prev.activityName || next.windowId != prev.windowId) {
@@ -402,15 +404,12 @@ class RiffetAccessibilityService : AccessibilityService() {
 
     /** API 30+. Android allows one screenshot about every 333 ms; calls are spaced and retried once. */
     @RequiresApi(Build.VERSION_CODES.R)
-    suspend fun screenshot(): Shot = shots.withLock {
-        val wait = lastShotAt + SHOT_INTERVAL_MILLIS - SystemClock.uptimeMillis()
-        if (wait > 0) delay(wait)
+    suspend fun screenshot(): Shot = shots.capture {
         var shot = shotOnce()
         if (shot is Shot.Failed && shot.message == INTERVAL_TOO_SHORT) {
             delay(SHOT_INTERVAL_MILLIS * 3)
             shot = shotOnce()
         }
-        lastShotAt = SystemClock.uptimeMillis()
         shot
     }
 
@@ -420,11 +419,16 @@ class RiffetAccessibilityService : AccessibilityService() {
             override fun onSuccess(result: ScreenshotResult) {
                 val bitmap = runCatching {
                     result.hardwareBuffer.use { buffer ->
+                        if (!continuation.isActive) return
                         val hardware = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) ?: return@runCatching null
-                        hardware.copy(Bitmap.Config.ARGB_8888, false).also { hardware.recycle() }
+                        try { hardware.copy(Bitmap.Config.ARGB_8888, false) } finally { hardware.recycle() }
                     }
                 }.getOrNull()
-                if (continuation.isActive) continuation.resume(bitmap?.let(Shot::Ok) ?: Shot.Failed("The screenshot could not be read"))
+                if (bitmap == null) {
+                    continuation.resume(Shot.Failed("The screenshot could not be read"))
+                } else {
+                    continuation.resume(Shot.Ok(bitmap)) { _, shot, _ -> shot.bitmap.recycle() }
+                }
             }
 
             override fun onFailure(errorCode: Int) {
@@ -498,16 +502,29 @@ class RiffetAccessibilityService : AccessibilityService() {
         var lastEventAt: Long = 0L
             private set
 
-        private val shots = Mutex()
-
-        @Volatile
-        private var lastShotAt = 0L
+        private val shots = ScreenshotThrottle(SHOT_INTERVAL_MILLIS, SystemClock::uptimeMillis)
 
         /** Turned on in the system settings, whether or not it is bound right now. */
         fun enabled(context: Context): Boolean {
             val component = ComponentName(context, RiffetAccessibilityService::class.java)
             val list = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             return list.split(':').any { ComponentName.unflattenFromString(it) == component }
+        }
+    }
+}
+
+/** Android still counts a submitted screenshot when the caller cancels before the callback. */
+internal class ScreenshotThrottle(private val intervalMillis: Long, private val now: () -> Long) {
+    private val lock = Mutex()
+    private var nextShotAt = 0L
+
+    suspend fun <T> capture(request: suspend () -> T): T = lock.withLock {
+        val wait = nextShotAt - now()
+        if (wait > 0) delay(wait)
+        try {
+            request()
+        } finally {
+            nextShotAt = now() + intervalMillis
         }
     }
 }

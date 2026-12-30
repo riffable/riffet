@@ -774,6 +774,15 @@ msgstr "Stop this stream"
 msgid "允许在各自的 Worktree 中写入"
 msgstr "Allow edits in separate worktrees"
 
+#. placeholder {0}: device.name
+#: src/app/session/ToolsPicker.tsx
+msgid "允许委派 {0} 主屏"
+msgstr "Delegate main screen access for {0}"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "允许委派时打开指定应用和链接"
+msgstr "Let delegates open specified apps and links"
+
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
 msgstr "Stop the current task before handing it off"
@@ -3816,6 +3825,10 @@ msgstr "Preview image: {0}"
 #: src/app/session/MessageAttachments.tsx
 msgid "预览图片：{name}"
 msgstr "Preview image: {name}"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "首轮主屏授权 · {name}"
+msgstr "First-turn screen access · {name}"
 
 #: src/app/session/MarkLayer.tsx
 msgctxt "session-highlight-action"

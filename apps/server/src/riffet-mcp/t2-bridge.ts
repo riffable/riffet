@@ -8,6 +8,7 @@ import type { VirtualDisplayActionName, VirtualDisplayTarget } from '@riffet/plu
 import type { PublicDevice } from '../auth.js';
 import { AppError } from '../errors.js';
 import { locateAdb, RIFFET_PACKAGES, type AdbResult } from './adb.js';
+import { VIRTUAL_SCREEN_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import { attachTcpMediaSource, normalizeStreamStartArgs, normalizeVirtualScreenApps, streamStartResult, type MediaHub, type MediaAppInfo, type StreamStartParams } from './media-hub.js';
 
 /*
@@ -104,6 +105,7 @@ export interface T2Status {
   session?: T2SessionInfo & { uptimeMs?: number };
   /** Which transport answered: server-side adb or the on-device plugin relay. */
   transport?: 'adb' | 'wireless-plugin';
+  wireless?: { paired: boolean; phase?: string; detail?: string };
 }
 
 export interface T2LaunchInput { packageName: string; component?: string; target?: VirtualDisplayTarget }
@@ -592,7 +594,7 @@ export class T2Bridge {
   canRelayViaPlugin(device: PublicDevice): boolean {
     if (!this.deviceChannel || this.deviceChannel.online?.(device.id) === false) return false;
     if (device.allowControl !== true || !(device.capabilities ?? []).includes('plugin.call')) return false;
-    return (device.mobilePlugins ?? []).some(plugin => plugin.id === T2_VIRTUAL_SCREEN_PLUGIN && plugin.enabled === true);
+    return (device.mobilePlugins ?? []).some(plugin => plugin.id === T2_VIRTUAL_SCREEN_PLUGIN && plugin.enabled === true && plugin.active !== false);
   }
 
   /** Probe adb / dex / running session without starting anything. */
@@ -625,24 +627,23 @@ export class T2Bridge {
     }
   }
 
-  /** Map the plugin's status payload onto the server T2Status shape. */
   private async pluginStatus(device: PublicDevice, sessionId: string): Promise<T2Status> {
-    const status = await this.relayPluginOp(device, sessionId, 'status', {}, Math.min(this.pluginFastTimeoutMs, 4_000));
+    const status = await this.relayPluginOp(device, sessionId, 'status', {}, Math.min(this.pluginFastTimeoutMs, VIRTUAL_SCREEN_BUDGET.statusTimeoutMs));
     const running = status.running === true;
     const paired = status.paired === true;
     const result: T2Status = {
       adbState: paired || running ? 'ready' : 'absent',
-      dexPath: this.dexPath,
-      dexReady: true,
-      serial: T2_WIRELESS_SERIAL,
-      running,
-      transport: 'wireless-plugin',
+      dexPath: this.dexPath, dexReady: true, serial: T2_WIRELESS_SERIAL,
+      running, transport: 'wireless-plugin',
+      wireless: {
+        paired,
+        ...(typeof status.phase === 'string' ? { phase: status.phase } : {}),
+        ...(!running && typeof status.detail === 'string' ? { detail: status.detail } : {}),
+      },
     };
     if (running) {
       result.session = {
-        deviceId: device.id,
-        serial: T2_WIRELESS_SERIAL,
-        localPort: 0,
+        deviceId: device.id, serial: T2_WIRELESS_SERIAL, localPort: 0,
         displayId: Number(status.displayId ?? 0),
         width: Number(status.width ?? T2_DEFAULT_WIDTH),
         height: Number(status.height ?? T2_DEFAULT_HEIGHT),

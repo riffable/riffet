@@ -80,7 +80,7 @@
 
 | 模块 / ID | 职责 | 对外暴露的操作 | 为什么必须在手机原生端 |
 |---|---|---|---|
-| **屏幕操控（主屏）** `riffet.mobile.screen-agent` | 主屏无障碍读屏 + **通用视觉/画布操控** | 结构化：`observe`、`act`、`launch`；视觉/画布：`capture_frame`、`watch_frame`、`act_if_unchanged`、`wait_visual`、`act_gestures`、`status` | 需访问无障碍树、本地零 Token 帧差轮询、低延迟手势注入与急停检查 |
+| **屏幕操控（主屏）** `riffet.mobile.screen-agent` | 主屏无障碍读屏 + **通用视觉/画布操控** | 结构化：`observe`、`act`、`launch`；视觉/画布：`capture_frame`、`watch_frame`、`act_if_unchanged`、`act_and_observe`、`wait_visual`、`act_gestures`、`status` | 需访问无障碍树、本地零 Token 帧差轮询、低延迟手势注入与急停检查 |
 | **屏幕操控（后台副屏）** `riffet.mobile.virtual-screen` | 无线调试 T2 隐藏 `VirtualDisplay` 中继 | `status`、`launch`、`capture`、`tap`、`drag`、`key`、`stop`（后续对齐视觉等待/弧线手势） | 需本机 SPAKE25519 无线配对、loopback `T2Daemon` 管理与零 USB 副屏流 |
 | **系统通知桥** `riffet.mobile.notifications` | 系统通知监听、过滤脱敏与 `RemoteInput` 快速回复 | `list`、`reply`、`dismiss`、`rules.*` | 依赖 Android 原生 `NotificationListenerService` |
 | **端侧规则引擎** `riffet.mobile.reflex` | 声明式选择器规则的毫秒级本地执行器 | `snapshot`、`rules.list`、`rules.propose`、`rules.import_gkd`、`stats` | 10–100 ms 级界面响应无法走端云往返 |
@@ -109,10 +109,23 @@
 4. **`status`**
    - 入参：`{}`
    - 返回：`{ id, ops, hasBaseline, packageName, activityName }`，供市场插件做能力检测与前台读取。
-5. **`watch_frame`** 接收 `{frameId, roi?, timeoutMs?}`。立即比对一次，之后每次间隔 500 ms，最多等 30 秒。灰度差至少 14 的像素占到区域的 5% 时返回 `changed: true`，当前帧失效。窗口变化或无法核实画面也按变化处理。超时返回 `timedOut: true`，没有操作授权含义。监测期间不上传图像。
+5. **`watch_frame`** 接收 `{frameId, roi?, timeoutMs?}`。立即比对一次，之后每次间隔 500 ms，最多等 30 秒。灰度差至少 14 的像素占到区域的 5% 时返回 `changed: true`，当前帧失效。窗口变化或无法核实画面也按变化处理。超时返回 `timedOut: true`，没有操作授权含义。默认只返回变化标记。
+
+   手机返回 `supportsDecisionWatch` 时，服务端可传 `decisionWatch: true` 和最多八个 `rois`，省略则看全屏。只有同窗同尺寸的有效变化才上传图片，返回新的帧号、采样次数、首末采样耗时和命中的区域下标。空样本跳过，换窗或撤权停止。
 6. **`act_if_unchanged`** 接收 `{frameId, roi?, gestures}`。只接受一个 `tap` 或 `drag`。点击位置和拖动路径都必须在观察区域内。可传 `label` 给手机的风险判断。手机取得独占操作权后再次比较，核对前台窗口，消费帧 ID，再执行手势。成功返回 `executed: 1`。出现 `FRAME_CHANGED` 或 `FRAME_EXPIRED` 时重新观察并判断。
 
-两项操作使用同一区域，默认全屏。可传 `[left, top, right, bottom]`，坐标为 0–999。区域要包含决定依据和操作目标。灰度采样可能漏掉小字、等亮度颜色和两次采样间一闪而过的变化。只用于可撤销的低风险操作。付款、授权与账号操作留给本人。
+7. **`act_and_observe`** 在上项基础上接收 `maxFrameAgeMs`、`changeRoi` 和 `timeoutMs`。帧龄从手机开始取图算起，包含上传和决策。手机在同一次独占操作中复查并执行，再按 `changeRoi` 等待变化、返回新图。动作成功但回读失败时可返回 `executed:1` 和 `observationError`。超时或中断先读取当前页。
+
+8. `entry_if_unchanged`、`round_if_unchanged` 和 `exit_if_unchanged` 复用单击和回读，默认按无障碍树复核入口、页面与编号、退出按钮。出口只能用经核实的节点点击。
+   当帧返回 `supportsVisualRegion: true` 时，入口和局内操作可同时指定 `visualPackage`、`visualRegion` 和全屏 `roi`。仅当区域内无控件时，允许模型按截图判断。应用、窗口、范围、遮挡和触点仍由手机核对。已有控件核验失败时交接本人。视觉点按后，若触点在 `changeRoi` 内，手机还核对其中的触点邻域。回读的 `matchedRoi` 为 0 时命中原区域，为 1 时命中触点邻域。
+
+`supportsFrameWait` 允许 `wait_visual` 消费当前会话的 `frameId`，直接上传命中帧，超时返回最近可用帧，换窗或出现更新帧则停止。原有无帧号请求仍等待画面稳定。带回读的点按可传 `refreshOnChange`，仅在提交前像素变化时尝试补拍同一窗口，返回 `actionError` 和 `executed: 0`。
+
+`supportsReturnWait` 允许 `act_and_observe` 或 `round_if_unchanged` 的单击指定包含触点的 `waitForReturn` 区域。以点按前为基准，`departed` 表示区域曾变化，`returned` 表示随后恢复相似。结果仍须另行判断。
+
+新的帧引用为 16 字符，调用方按不透明字符串使用。`FRAME_UNKNOWN` 表示引用无法识别，`FRAME_CONSUMED` 表示刚用过，`FRAME_CHANGED` 表示画面或基线变化，`FRAME_EXPIRED` 表示超时。只保留最近一次失效原因，更早的引用可能返回未知。
+
+监测和操作默认核对全屏。可传 `[left, top, right, bottom]`，坐标为 0–999。区域要包含决定依据和操作目标。灰度采样可能漏掉小字、等亮度颜色和两次采样间一闪而过的变化。只用于可撤销的低风险操作。付款、授权与账号操作留给本人。
 
 #### 在独立决策期间监测画面
 
@@ -180,10 +193,16 @@ const result = await actOnScreenFrame(devices, {
   - 插件在市场中按需安装，清单 `defaultEnabled: true` 表示安装后即启用（市场安装本身就是显式选择）；`requiresTrustedHost: true`，以可信宿主插件身份运行。
   - 插件仓固定的 `@riffet/plugin-api` 早于 `host.devices`，`bridge.ts` 内用最小结构接口（`PluginDeviceCallResult` / `PluginDevicesHost` / `HostWithDevices`）兼容旧 SDK 类型；在 Riffet ≥ 0.15 上直接运行真实的 `host.devices`。
   - `sharp` 不作为插件依赖：`load-sharp.ts` 用运行时非字面量规格符加载，先 `await import('sharp')`，再用锚定 `process.argv[1]` 的 `createRequire` 回退到 Riffet 服务端自带的 `sharp`；`riffet plugin pack` 的 esbuild 因此不会尝试打包这个原生模块。
-- **底层接口映射**（通过 `host.devices.invokePlugin` 调用手机通用 `riffet.mobile.screen-agent`）：
+**与 Android Control 协作**
+
+普通导航和弹窗用 Control。核对场景后，插件增加棋盘视图、校准与动作语义。可选 `host.devices.currentFrame(sessionId, deviceId?)` 取得同会话、同设备、当前连接上的帧引用和尺寸，既不抓图也不扩大授权。普通插件不继承子会话的临时画布权限。
+
+新宿主的 `invokePlugin` 在画布调用后返回独立的 `receipt`。兼容插件可从等待建议取 `control.until.changed` 交给 Control，或直接复用按帧等待与单次动作回读。手势与输入只由手机执行，旧设备不支持的条件不能静默丢弃。
+
+**底层接口映射**（通过 `host.devices.invokePlugin` 调用手机通用 `riffet.mobile.screen-agent`）
   - `game_observe_board` → `screen-agent.capture_frame` + 服务端匹配 Profile + 叠加坐标网格与 ROI 高清裁切；
   - `game_wait_turn` → `screen-agent.wait_visual`（传入 Profile 的 `turnWatchRois` / `lumaCondition` / `minChangeRatio`）+ 网格叠加与 ROI 裁切；
-  - `game_play` 带 `frameId` 时仅接受一次点按或拖动，经 `act_if_unchanged` 复查，失败后重新观察。其余批次 → 将 `tap` / `drag_card` / `select_and_play` / `wait_stable` 翻译为通用 `screen-agent.act_gestures`（`tap` / `arc_drag` / `multi_tap` / `wait_stable`）；
+  - `game_play` 带 `frameId` 时仅接受一次点按或拖动，新手机用 `act_and_observe` 核验并回读，旧接口用 `act_if_unchanged`。结果不明先观察。其余批次 → 将 `tap` / `drag_card` / `select_and_play` / `wait_stable` 翻译为通用 `screen-agent.act_gestures`（`tap` / `arc_drag` / `multi_tap` / `wait_stable`）；
   - `game_profiles` → 纯服务端读写内置与 `stateDir` 持久化 Profile；
   - `game_status` → 调用 `screen-agent.status` 获取前台与基线状态 + 服务端 Profile 列表。
 

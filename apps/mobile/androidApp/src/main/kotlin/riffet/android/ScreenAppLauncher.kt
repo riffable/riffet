@@ -1,6 +1,8 @@
 package riffet.android
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
 import kotlinx.coroutines.CancellationException
@@ -9,20 +11,49 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
+import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
 import riffet.shared.AppPolicy
 import riffet.shared.ScreenRefs
+import java.net.URI
+import java.net.URISyntaxException
+
+private val applicationId = Regex("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+")
+
+/** A bad link must never turn into an app-only launch, a name lookup or a default-handler launch. */
+internal fun JsonObject.validOpenTarget(): Boolean {
+    if (keys.any { it != "package" && it != "url" && it != "observe" }) return false
+    val pkg = this["package"] as? JsonPrimitive ?: return false
+    if (!pkg.isString || pkg.content.length > 255 || !applicationId.matches(pkg.content)) return false
+    if ("observe" in this && this["observe"] != JsonPrimitive(true) && this["observe"] != JsonPrimitive(false)) return false
+    if ("url" !in this) return true
+    val url = this["url"] as? JsonPrimitive ?: return false
+    return url.isString && webAddress(url.content) != null
+}
+
+internal fun webAddress(text: String): URI? {
+    val uri = try { URI(text) } catch (_: URISyntaxException) { return null }
+    if (uri.scheme != "https" && uri.scheme != "http") return null
+    val host = uri.host ?: return null
+    if (uri.rawUserInfo != null || (uri.port != -1 && uri.port !in 1..65535)) return null
+    val authority = if (uri.port == -1) host else "$host:${uri.port}"
+    return uri.takeIf { it.rawAuthority == authority }
+}
 
 internal suspend fun ScreenActionGate.launch(
     service: RiffetAccessibilityService,
     refs: ScreenRefs,
     call: DeviceCall,
 ): DeviceCallOutcome {
+    val directed = call.capability == DeviceCapability.APP_OPEN
+    if (directed && !call.args.validOpenTarget()) return invalid("Expected an exact package and an optional HTTP(S) URL")
     val name = call.string("name")
     val pkg = call.string("package")
         ?: name?.let { n ->
@@ -31,12 +62,33 @@ internal suspend fun ScreenActionGate.launch(
         }
         ?: return invalid(if (name != null) "No app named $name; list the apps" else "package or name is required")
     if (policies.policy(pkg) == AppPolicy.BLOCK) return DeviceCallOutcome.failure(DeviceErrorCode.NOT_ALLOWED, "The owner blocks control of ${appLabel(pkg) ?: pkg} on this device")
-    val intent = context.packageManager.getLaunchIntentForPackage(pkg)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val pm = context.packageManager
+    val launcher = pm.getLaunchIntentForPackage(pkg)
         ?: return invalid("$pkg is not installed or cannot be opened")
+    if (directed && (pkg == context.packageName || launcher.component?.packageName != pkg)) {
+        return invalid("The target package cannot be opened")
+    }
+    val url = if (directed) call.string("url") else null
+    val intent = if (url == null) launcher else {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE).setPackage(pkg)
+        if (view.resolveActivity(pm)?.packageName != pkg) return invalid("The selected app cannot open this link")
+        view
+    }
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     // A bound accessibility service may start activities from the background.
-    withContext(Dispatchers.Main) {
-        ensureActive()
-        service.startActivity(intent)
+    refs.withheld()
+    try {
+        withContext(Dispatchers.Main) {
+            ensureActive()
+            checkControl(service, pkg)
+            service.startActivity(intent)
+        }
+    } catch (failure: ConditionFailure) {
+        return DeviceCallOutcome.failure(failure.code, failure.message)
+    } catch (_: ActivityNotFoundException) {
+        return invalid("The target app is no longer available")
+    } catch (_: SecurityException) {
+        return DeviceCallOutcome.failure(DeviceErrorCode.NOT_ALLOWED, "Android blocked the launch")
     }
     val end = SystemClock.uptimeMillis() + GATE_LAUNCH_MILLIS
     var front = false
@@ -79,6 +131,11 @@ internal suspend fun ScreenActionGate.launch(
         }
     } else null
     currentCoroutineContext().ensureActive()
+    try {
+        checkControl(service, pkg)
+    } catch (failure: ConditionFailure) {
+        return DeviceCallOutcome.failure(failure.code, "Launch was sent. ${failure.message}")
+    }
     val actual = service.rootInActiveWindow?.packageName?.toString()
     front = actual == pkg
     if (BuildConfig.BUILD_TYPE == "benchmark" && call.bool("observe") == true) {

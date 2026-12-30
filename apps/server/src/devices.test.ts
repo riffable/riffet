@@ -14,6 +14,7 @@ import type { AddressInfo } from 'node:net';
 import type { AdbRunner } from './riffet-mcp/adb.js';
 import type { ApnsTransport } from './push/apns.js';
 import { seedRun } from './store/testing.js';
+import { VIRTUAL_SCREEN_BUDGET } from '../../../packages/contracts/src/budgets.js';
 
 const TOKEN='test-access-token-with-more-than-24-characters';
 function makeAuth() { const dir=mkdtempSync(join(tmpdir(),'riffet-devices-')); return {dir,auth:new Auth(dir,{token:TOKEN})}; }
@@ -341,6 +342,91 @@ describe('device channel',()=>{
       await expect(pending).resolves.toMatchObject({ status: 'cancelled', error: { code: 'DEVICE_RESULT_UNKNOWN' } });
       expect(other.events.some(item => item.event === 'call')).toBe(false);
     } finally {
+      await booted.close();
+      await rm(booted.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps a newer canvas observation when a previous wait returns late or is cancelled', async () => {
+    const b = await bootChannel();
+    const id = b.auth.issueDevice('Phone').device.id;
+    const ids: string[] = [];
+    const disconnect = b.devices.connect(id, (event, data) => {
+      if (event === 'call') ids.push((data as { callId: string }).callId);
+    });
+    const request = (op: string, signal?: AbortSignal) => b.devices.call({
+      sessionId: 'canvas', deviceId: id, capability: 'plugin.call', timeoutMs: 3000, signal,
+      args: { pluginId: 'riffet.mobile.screen-agent', op, args: {} },
+    });
+    try {
+      const stop = new AbortController();
+      const cancelled = request('wait_visual', stop.signal);
+      const late = request('wait_visual');
+      const latest = request('capture_frame');
+      const picture = { packageName: 'example.canvas', width: 400, height: 800 };
+      b.devices.answer(id, ids[2]!, { ok: true, result: { ...picture, frameId: 'new' } });
+      await latest;
+      b.devices.answer(id, ids[1]!, { ok: true, result: { ...picture, frameId: 'old' } });
+      stop.abort();
+      await Promise.all([cancelled, late]);
+      expect(b.devices.currentFrame(id, 'canvas')?.frameId).toBe('new');
+      expect(b.devices.currentFrame(id, 'other')).toBeUndefined();
+    } finally {
+      disconnect();
+      await b.close();
+      await rm(b.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('retires only the silent control stream and never replays an interrupted screen action', async () => {
+    const booted = await bootChannel();
+    const id = booted.auth.issueDevice('Phone').device.id;
+    const probeMs = VIRTUAL_SCREEN_BUDGET.statusTimeoutMs;
+    const invoke = (op: string, timeoutMs: number = probeMs) => booted.devices.call({
+      sessionId: 'recovery', deviceId: id, capability: 'plugin.call', timeoutMs,
+      args: { pluginId: 'riffet.mobile.virtual-screen', op, args: {} },
+    });
+    const dial = () => {
+      const calls: string[] = [];
+      const close = vi.fn();
+      const disconnect = booted.devices.connect(id, (event, data) => {
+        if (event === 'call') calls.push((data as { callId: string }).callId);
+      }, close);
+      return { calls, close, disconnect };
+    };
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const old = dial();
+    try {
+      const short = invoke('capture', 1000);
+      vi.advanceTimersByTime(1000);
+      expect((await short).error?.code).toBe('DEVICE_TIMEOUT');
+      const slow = invoke('capture');
+      const answered = invoke('status');
+      booted.devices.answer(id, old.calls.at(-1)!, { ok: true, result: {} });
+      vi.advanceTimersByTime(probeMs);
+      expect((await answered).status).toBe('answered');
+      expect((await slow).error?.code).toBe('DEVICE_TIMEOUT');
+      expect(old.close).not.toHaveBeenCalled();
+
+      const stalled = invoke('status');
+      const write = invoke('tap', probeMs * 2);
+      const replacement = dial();
+      try {
+        vi.advanceTimersByTime(probeMs);
+        expect((await stalled).error?.code).toBe('DEVICE_TIMEOUT');
+        expect((await write).error?.code).toBe('DEVICE_RESULT_UNKNOWN');
+        expect(old.close).toHaveBeenCalledOnce();
+        old.disconnect(); // HTTP close can arrive after the next dial.
+        expect(replacement.calls).toEqual([]);
+        const fresh = invoke('status');
+        booted.devices.answer(id, replacement.calls[0]!, { ok: true, result: {} });
+        expect((await fresh).status).toBe('answered');
+        expect(replacement.close).not.toHaveBeenCalled();
+        expect(old.calls).toHaveLength(5);
+      } finally { replacement.disconnect(); }
+    } finally {
+      old.disconnect();
+      vi.useRealTimers();
       await booted.close();
       await rm(booted.dir, { recursive: true, force: true });
     }

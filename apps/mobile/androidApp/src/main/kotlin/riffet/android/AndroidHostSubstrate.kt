@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.os.SystemClock
+import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.Dispatchers
@@ -84,9 +85,17 @@ internal class AndroidPluginStorage(context: Context, pluginId: String) : Plugin
     override fun keys(): Set<String> = prefs.all.keys.toSet()
 }
 
+/** Screenshots and gestures both target the default display. An event alone cannot identify it. */
+private fun AccessibilityNodeInfo.isMainAppWindow(): Boolean {
+    val active = window ?: return false
+    return active.isActive && active.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+        (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || active.displayId == Display.DEFAULT_DISPLAY)
+}
+
 /** Window events can describe a transient notification instead of the app behind it. */
-private fun RiffetAccessibilityService.activePlaceNow(): ForegroundPlace? {
+internal fun RiffetAccessibilityService.activePlaceNow(): ForegroundPlace? {
     val root = rootInActiveWindow ?: return null
+    if (!root.isMainAppWindow()) return null
     val pkg = root.packageName?.toString()?.takeIf { it.isNotBlank() } ?: return null
     val cached = RiffetAccessibilityService.currentPlace.value
     return cached?.takeIf { it.packageName == pkg && it.windowId == root.windowId }
@@ -229,8 +238,7 @@ internal class AndroidNodeQueryPort(
         val place = service.activePlaceNow() ?: return null
         if (!safety.checkAction(place.packageName, place.activityName).allowed) return null
         val root = service.appWindowRoots().firstOrNull() ?: return null
-        fun activeApp() = root.window?.let { it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION } == true
-        if (!activeApp() || root.windowId != place.windowId || root.packageName?.toString() != place.packageName) return null
+        if (!root.isMainAppWindow() || root.windowId != place.windowId || root.packageName?.toString() != place.packageName) return null
         val (w, h) = AndroidScreen.size(service)
         val map = LinkedHashMap<String, UiNode>(256)
         val budget = intArrayOf(maxNodes.coerceIn(1, 4000))
@@ -252,7 +260,7 @@ internal class AndroidNodeQueryPort(
         }
 
         val rootId = visit(root, null, 0, 0)
-        if (!activeApp() || service.activePlaceNow() != place || !safety.checkAction(place.packageName, place.activityName).allowed) return null
+        if (!root.isMainAppWindow() || service.activePlaceNow() != place || !safety.checkAction(place.packageName, place.activityName).allowed) return null
         return UiTreeSnapshot(
             place = place,
             screenWidth = w,
@@ -329,16 +337,16 @@ internal class AndroidVisionPipe(
         return when (val shot = service.screenshot()) {
             RiffetAccessibilityService.Shot.Secure -> CapturedFrame(null, 0, 0, null, now, secure = true)
             is RiffetAccessibilityService.Shot.Failed -> null
-            is RiffetAccessibilityService.Shot.Ok -> withContext(Dispatchers.Default) {
-                try {
+            is RiffetAccessibilityService.Shot.Ok -> try {
+                withContext(Dispatchers.Default) {
                     val bmp = shot.bitmap
                     if (service.activePlaceNow() != place) return@withContext null
                     val luma = if (includeLuma) downsampleLuma(bmp, now) else null
                     val (jpegBytes, outW, outH) = if (includeJpeg) encodeJpeg(bmp, maxEdge.coerceIn(256, 1600)) else Triple(null, bmp.width, bmp.height)
                     CapturedFrame(jpegBytes, outW, outH, luma, now, secure = false)
-                } finally {
-                    shot.bitmap.recycle()
                 }
+            } finally {
+                shot.bitmap.recycle()
             }
         }
     }
@@ -486,6 +494,9 @@ internal class AndroidActuator(
     private val nodes: AndroidNodeQueryPort,
     private val vision: VisionPipe,
 ) : Actuator {
+    override val supportsGuardedTargets: Boolean = true
+    override fun supportsWebOrigin(packageName: String): Boolean = browserAddressId(packageName) != null &&
+        HostPermission.NODES_QUERY in permissions && HostPermission.ACT_DISCRETE in permissions && HostPermission.ACT_GESTURE in permissions
 
     override suspend fun perform(
         op: ActuatorOp,
@@ -508,8 +519,8 @@ internal class AndroidActuator(
         if (requiredPerm !in permissions) {
             return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "Plugin lacks permission '${requiredPerm.wire}'")
         }
-        if (requiredPerm == HostPermission.ACT_GESTURE && place == null) {
-            return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "No active window for a gesture")
+        if (place == null && requiredPerm != HostPermission.APP_LAUNCH && op !is ActuatorOp.GlobalAction) {
+            return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "No active app window on the main display")
         }
 
         val targetPkg = when (op) {
@@ -526,6 +537,19 @@ internal class AndroidActuator(
             else -> null
         }
 
+        val frame = when (op) {
+            is ActuatorOp.TapPoint -> op.frame
+            is ActuatorOp.DragStroke -> op.frame
+            else -> null
+        }
+        if (frame != null && (frame.exitOnly || frame.entryLabel != null || frame.roundLabel != null || frame.pageLabel != null || frame.webHost != null)) {
+            if (op !is ActuatorOp.TapPoint || place == null || HostPermission.NODES_QUERY !in permissions ||
+                HostPermission.ACT_DISCRETE !in permissions) {
+                return ActResult.failure(DeviceErrorCode.NOT_ALLOWED, "A verified button requires host node access")
+            }
+            return service.performVerifiedTap(frame, op.point, place, safety)
+        }
+
         if (op !is ActuatorOp.GlobalAction) {
             val quickTexts = collectQuickOverlayTexts(service)
             val verdict = safety.checkAction(targetPkg, activeAct, quickTexts, targetLabel)
@@ -535,11 +559,6 @@ internal class AndroidActuator(
         }
 
         val (width, height) = AndroidScreen.size(service)
-        val frame = when (op) {
-            is ActuatorOp.TapPoint -> op.frame
-            is ActuatorOp.DragStroke -> op.frame
-            else -> null
-        }
         if (frame != null) {
             frame.rejection(service.activePlaceNow())?.let { return it }
             currentCoroutineContext().ensureActive()

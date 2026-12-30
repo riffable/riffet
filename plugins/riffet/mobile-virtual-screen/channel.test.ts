@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { VIRTUAL_SCREEN_BUDGET } from '@riffet/contracts';
 import type {
   PluginChannelContext,
   PluginChannelSocket,
@@ -15,17 +16,15 @@ import {
   BACKPRESSURE_BYTES,
   CHANNEL_ID,
   FRAME_INTERVAL_MS,
+  IDLE_INTERVAL_MS,
   POST_ACTION_KICK_MS,
   STATIC_INTERVAL_MS,
+  VS2_FLAG_CONFIG,
   VS2_HEADER_BYTES,
   VS2_MAGIC,
   VS2_VERSION,
   decodeBinaryFrame,
 } from './protocol.js';
-
-// The accessibility fallback reads the materialized frame through node:fs/promises; mock it for deterministic bytes.
-const readFileMock = vi.hoisted(() => vi.fn());
-vi.mock('node:fs/promises', () => ({ readFile: readFileMock }));
 
 const A11Y_JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
 
@@ -162,7 +161,7 @@ function fakeSocket(initialBuffered = 0): FakeSocket {
 function fakeVirtualDisplay(overrides: Partial<Record<keyof FakeVD, MockFn>> = {}): FakeVD {
   return {
     status: overrides.status ?? vi.fn(async () => runningStatus),
-    capture: overrides.capture ?? vi.fn(async () => frame),
+    capture: overrides.capture ?? vi.fn(async (_, request) => request.target === 'main' ? { ...frame, displayId: 0 } : frame),
     launch: overrides.launch ?? vi.fn(async () => ({ deviceId: 'dev-1', displayId: 42, packageName: 'com.android.settings' })),
     tap: overrides.tap ?? vi.fn(async () => undefined),
     drag: overrides.drag ?? vi.fn(async () => undefined),
@@ -648,6 +647,21 @@ describe('mobile-virtual-screen channel', () => {
     ac.abort();
   });
 
+  it('restores main before the first probe resolves even with a running virtual display', async () => {
+    const vd = fakeVirtualDisplay();
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal);
+    handler.message(JSON.stringify({ type: 'mode', target: 'main' }));
+    await flushMicrotasks();
+    expect(sentMessages(socket)).toEqual([
+      { type: 'status', ...runningStatus, target: 'main', mainTransport: 'daemon' },
+    ]);
+    expect(vd.capture.mock.calls.map(call => call[1].target)).toEqual(['main']);
+    expect(decodeBinaryFrame(socket.binary[0]!).displayId).toBe(0);
+    ac.abort();
+  });
+
   it('switches mode immediately, clears the watermark, kicks a frame, and routes ops by target', async () => {
     const vd = fakeVirtualDisplay();
     const socket = fakeSocket();
@@ -749,13 +763,11 @@ describe('mobile-virtual-screen channel', () => {
   };
 
   function accessibilityHost(): { invokePlugin: MockFn } {
-    readFileMock.mockResolvedValue(A11Y_JPEG);
     const invokePlugin = vi.fn(async (req: { op: string }) => {
       if (req.op === 'capture_frame') {
         return {
           ok: true, deviceId: 'dev-a',
-          result: { width: 1080, height: 2400, timestampMs: 777, displayId: 0 },
-          files: [{ fileId: 'f1', path: '/tmp/mvs-frame.jpg', mimeType: 'image/jpeg', name: 'frame.jpg' }],
+          result: { width: 1080, height: 2400, timestampMs: 777, jpegBase64: Buffer.from(A11Y_JPEG).toString('base64') },
         } satisfies PluginDeviceCallResult;
       }
       return { ok: true, deviceId: 'dev-a', result: {} } satisfies PluginDeviceCallResult;
@@ -772,10 +784,9 @@ describe('mobile-virtual-screen channel', () => {
     openChannel(vd, socket, ac.signal, { devices: [screenAgentDevice], invokePlugin });
     await flushMicrotasks();
 
-    expect(readFileMock).toHaveBeenCalledWith('/tmp/mvs-frame.jpg');
     expect(sentMessages(socket).at(-1)).toMatchObject({ target: 'main', mainTransport: 'accessibility' });
     expect(invokePlugin).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: 'riffet.mobile.screen-agent', op: 'capture_frame', args: { maxEdge: 640 },
+      pluginId: 'riffet.mobile.screen-agent', op: 'capture_frame', args: { preview: true, maxEdge: 640 }, signal: ac.signal,
     }));
     expect(socket.binary).toHaveLength(1);
     const decoded = decodeBinaryFrame(socket.binary[0]!);
@@ -838,26 +849,21 @@ describe('mobile-virtual-screen channel', () => {
     ac.abort();
   });
 
-  it('does not select accessibility when the device is offline or the plugin is disabled', async () => {
+  it.each([
+    { ...screenAgentDevice, online: false },
+    { ...screenAgentDevice, mobilePlugins: [{ ...screenAgentDevice.mobilePlugins[0]!, enabled: false }] },
+    { ...screenAgentDevice, mobilePlugins: [{ ...screenAgentDevice.mobilePlugins[0]!, active: false }] },
+  ])('does not select accessibility when the device or plugin is inactive (%#)', async device => {
     const stoppedNoAdb: PluginVirtualDisplayStatus = { ...stoppedStatus, adbState: 'no-adb' };
     const vd = fakeVirtualDisplay({ status: vi.fn(async () => stoppedNoAdb) });
     const invokePlugin = vi.fn();
     const socket = fakeSocket();
     const ac = new AbortController();
-    const offline = [{ ...screenAgentDevice, online: false }];
-    const disabled = [{ ...screenAgentDevice, mobilePlugins: [{ ...screenAgentDevice.mobilePlugins[0]!, enabled: false }] }];
-
-    const h1 = openChannel(vd, socket, ac.signal, { devices: offline, invokePlugin });
+    openChannel(vd, socket, ac.signal, { devices: [device], invokePlugin });
     await flushMicrotasks();
     expect(sentMessages(socket).at(-1)).toMatchObject({ mainTransport: 'none', target: 'virtual' });
+    expect(invokePlugin).not.toHaveBeenCalled();
     ac.abort();
-
-    const ac2 = new AbortController();
-    const socket2 = fakeSocket();
-    openChannel(vd, socket2, ac2.signal, { devices: disabled, invokePlugin });
-    await flushMicrotasks();
-    expect(sentMessages(socket2).at(-1)).toMatchObject({ mainTransport: 'none' });
-    ac2.abort();
   });
 
   // -------------------------------------------------------------------------
@@ -938,6 +944,27 @@ describe('mobile-virtual-screen channel', () => {
     await vi.advanceTimersByTimeAsync(FRAME_INTERVAL_MS * 5);
     expect(vstream.stream).toHaveBeenCalledTimes(1);
 
+    ac.abort();
+  });
+
+  it('recovers from CONFIG without a keyframe, surfaces failed JPEG capture and backs off until recovery', async () => {
+    const vstream = fakeStream();
+    const { socket, ac, vd } = await openAvcStream(vstream);
+    const before = vd.capture.mock.calls.length;
+    vstream.callbacks!.onState('live');
+    vstream.callbacks!.onFrame(vs2Frame(undefined, VS2_FLAG_CONFIG));
+    vd.capture.mockRejectedValueOnce(new Error('Wireless debugging unavailable'));
+    await vi.advanceTimersByTimeAsync(VIRTUAL_SCREEN_BUDGET.firstFrameTimeoutMs);
+    expect(vstream.detach).toHaveBeenCalledTimes(1);
+    expect(sentMessages(socket)).toContainEqual({ type: 'media-info', codec: 'jpeg' });
+    expect(sentMessages(socket)).toContainEqual({
+      type: 'error', code: 'CAPTURE_FAILED', message: 'Wireless debugging unavailable',
+    });
+    await vi.advanceTimersByTimeAsync(IDLE_INTERVAL_MS - POST_ACTION_KICK_MS - 1);
+    expect(vd.capture).toHaveBeenCalledTimes(before + 1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(decodeBinaryFrame(socket.binary.at(-1)!)).toMatchObject({ displayId: 42 });
+    expect(vstream.stream).toHaveBeenCalledTimes(1);
     ac.abort();
   });
 
@@ -1071,7 +1098,7 @@ describe('mobile-virtual-screen channel', () => {
 
   it('auto-falls-back to accessibility when an old APK answers main with displayId !== 0', async () => {
     const { invokePlugin } = accessibilityHost();
-    const vd = fakeVirtualDisplay(); // running adb-ready status + frame with displayId 42
+    const vd = fakeVirtualDisplay({ capture: vi.fn(async () => frame) }); // Old APK always returns display 42.
     const socket = fakeSocket();
     const ac = new AbortController();
     const handler = openChannel(vd, socket, ac.signal, { devices: [screenAgentDevice], invokePlugin });
@@ -1091,9 +1118,8 @@ describe('mobile-virtual-screen channel', () => {
     // The transport switched and the real main screen was captured via screen-agent.
     expect(sentMessages(socket).some(m => m.type === 'status' && m.mainTransport === 'accessibility')).toBe(true);
     expect(invokePlugin).toHaveBeenCalledWith(expect.objectContaining({
-      pluginId: 'riffet.mobile.screen-agent', op: 'capture_frame', args: { maxEdge: 640 },
+      pluginId: 'riffet.mobile.screen-agent', op: 'capture_frame', args: { preview: true, maxEdge: 640 }, signal: ac.signal,
     }));
-    expect(readFileMock).toHaveBeenCalledWith('/tmp/mvs-frame.jpg');
 
     // The delivered frame is the accessibility JPEG, not the daemon's wrong-screen bytes.
     expect(socket.binary).toHaveLength(1);
@@ -1105,6 +1131,23 @@ describe('mobile-virtual-screen channel', () => {
     const callsBefore = invokePlugin.mock.calls.filter(c => c[0].op === 'capture_frame').length;
     await vi.advanceTimersByTimeAsync(360);
     expect(invokePlugin.mock.calls.filter(c => c[0].op === 'capture_frame').length).toBeGreaterThan(callsBefore);
+    ac.abort();
+  });
+
+  it('never sends virtual frames to a main viewer after a mode switch or an old APK reply', async () => {
+    let complete!: (value: PluginVirtualDisplayFrame) => void;
+    const pending = new Promise<PluginVirtualDisplayFrame>(resolve => { complete = resolve; });
+    const vd = fakeVirtualDisplay({ capture: vi.fn(async () => pending) });
+    const socket = fakeSocket();
+    const ac = new AbortController();
+    const handler = openChannel(vd, socket, ac.signal);
+    await flushMicrotasks();
+    handler.message!(JSON.stringify({ type: 'mode', target: 'main' }));
+    complete(frame);
+    await vi.advanceTimersByTimeAsync(POST_ACTION_KICK_MS);
+    expect(vd.capture).toHaveBeenCalledTimes(2);
+    expect(socket.binary).toHaveLength(0);
+    expect(sentMessages(socket).filter(m => m.code === 'CAPTURE_FAILED')).toHaveLength(1);
     ac.abort();
   });
 });

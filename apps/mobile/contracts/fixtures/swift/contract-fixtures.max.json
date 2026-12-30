@@ -9027,6 +9027,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9061,6 +9062,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9095,6 +9097,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9129,6 +9132,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9163,6 +9167,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9197,6 +9202,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9231,6 +9237,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9265,6 +9272,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9299,6 +9307,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9333,6 +9342,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9367,6 +9377,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9401,6 +9412,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9435,6 +9447,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9469,6 +9482,42 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ]
+      }
+    ]
+  },
+  "DeviceReport#$.capabilities[]=app.open": {
+    "platform": "android",
+    "appVersion": "text",
+    "capabilities": [
+      "app.open"
+    ],
+    "allowControl": true,
+    "installationId": "text",
+    "push": {
+      "token": "text",
+      "topic": "text",
+      "environment": "production",
+      "activityStartToken": "text",
+      "activityToken": "text"
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9503,6 +9552,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9537,6 +9587,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9571,6 +9622,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9599,6 +9651,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9633,6 +9686,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9667,6 +9721,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9714,6 +9769,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9751,6 +9807,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9788,6 +9845,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9825,6 +9883,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9862,6 +9921,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9899,6 +9959,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9936,6 +9997,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -9973,6 +10035,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10010,6 +10073,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10047,6 +10111,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10084,6 +10149,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10121,6 +10187,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10158,6 +10225,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10195,6 +10263,45 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
+        "permissions": [
+          "text"
+        ],
+        "ops": [
+          "text"
+        ],
+        "appScope": "all",
+        "allowedPackages": [
+          "text"
+        ]
+      }
+    ],
+    "verificationCode": "text"
+  },
+  "DeviceInfo#$.capabilities[]=app.open": {
+    "id": "text",
+    "name": "text",
+    "platform": "android",
+    "appVersion": "text",
+    "createdAt": "text",
+    "lastSeenAt": "text",
+    "online": true,
+    "capabilities": [
+      "app.open"
+    ],
+    "allowControl": true,
+    "push": {
+      "route": "direct",
+      "reason": "no_key",
+      "detail": "text"
+    },
+    "mobilePlugins": [
+      {
+        "id": "text",
+        "name": "text",
+        "version": "text",
+        "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10232,6 +10339,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10269,6 +10377,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10306,6 +10415,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10343,6 +10453,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10380,6 +10491,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10417,6 +10529,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10454,6 +10567,7 @@
         "name": "text",
         "version": "text",
         "enabled": true,
+        "active": true,
         "permissions": [
           "text"
         ],
@@ -10578,6 +10692,16 @@
     "deadline": "text",
     "createdAt": "text"
   },
+  "DeviceCall#$.capability=app.open": {
+    "callId": "text",
+    "sessionId": "text",
+    "capability": "app.open",
+    "args": {
+      "key": null
+    },
+    "deadline": "text",
+    "createdAt": "text"
+  },
   "DeviceCall#$.capability=riffet.appearance": {
     "callId": "text",
     "sessionId": "text",
@@ -10646,6 +10770,7 @@
     "createdAt": "text",
     "kind": "act",
     "package": "text",
+    "reportedRound": 1,
     "steps": [
       {
         "action": "text",
@@ -10666,6 +10791,7 @@
     "createdAt": "text",
     "kind": "launch",
     "package": "text",
+    "reportedRound": 1,
     "steps": [
       {
         "action": "text",
@@ -10686,6 +10812,7 @@
     "createdAt": "text",
     "kind": "authorize",
     "package": "text",
+    "reportedRound": 1,
     "steps": [
       {
         "action": "text",

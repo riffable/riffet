@@ -6,7 +6,7 @@ import {
   T2Bridge,
   type T2Point,
 } from './t2-bridge.js';
-import { errorResult, type McpToolResult } from './tool-catalog.js';
+import { errorResult, imageResult, type McpToolResult } from './tool-catalog.js';
 import { VIRTUAL_SCREEN_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 
 /*
@@ -65,12 +65,17 @@ export interface T2ToolSpec {
   required?: string[];
 }
 
+// Panel routing can start a paired daemon on demand. Probes must not report that as a live connection.
+function virtualStatusResult(status: Awaited<ReturnType<T2Bridge['getStatus']>>) {
+  return status.wireless?.paired && !status.running ? { ...status, adbState: 'paired' } : { ...status };
+}
+
 const ERRORS = 'Errors: DEVICE_NOT_ALLOWED (device not in this conversation or control is off; finance packages are blocked), T2_ADB_UNAVAILABLE, T2_DEX_MISSING, T2_DAEMON_FAILED, T2_TIMEOUT, INVALID_ARGUMENT.';
 
 export const T2_TOOL_SPECS: readonly T2ToolSpec[] = [
   {
     name: 'device_virtual_status',
-    description: `Probe the Android phone for adb reachability, the T2 daemon dex, and whether its hidden background virtual display is running (displayId, trusted, ownFocus). Read-only; does not start anything. ${ERRORS}`,
+    description: `Probe the Android phone for adb reachability, the T2 daemon dex, and whether its hidden background virtual display is running (displayId, trusted, ownFocus). For the wireless plugin, paired means a saved pairing only. Check running and wireless.phase before use. Read-only; does not start anything. ${ERRORS}`,
     properties: {},
   },
   {
@@ -343,16 +348,6 @@ export function resolveT2DeviceId(args: Record<string, unknown>, devices: readon
   return deviceId;
 }
 
-function imageResult(structured: Record<string, unknown>, jpegBase64: string): McpToolResult {
-  return {
-    content: [
-      { type: 'text', text: JSON.stringify(structured) },
-      { type: 'image', data: jpegBase64, mimeType: 'image/jpeg' },
-    ],
-    structuredContent: structured,
-  };
-}
-
 async function observeFrame(bridge: T2Bridge, deviceId: string, devices: readonly string[], args: { maxEdge: number; drawGrid: boolean }, sessionId?: string): Promise<McpToolResult> {
   const frame = await bridge.capture(deviceId, devices, { maxEdge: args.maxEdge, quality: 80 }, ...sessionArgs(sessionId));
   let data = frame.jpegBase64;
@@ -431,7 +426,7 @@ export async function callT2Tool(options: CallT2ToolOptions): Promise<McpToolRes
     switch (name) {
       case 'device_virtual_status': {
         const status = await bridge.getStatus(deviceId, devices, ...sessionArgs(sessionId));
-        const value = { ...status };
+        const value = virtualStatusResult(status);
         return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: value };
       }
       case 'device_virtual_launch': {
@@ -479,7 +474,7 @@ export async function callT2Tool(options: CallT2ToolOptions): Promise<McpToolRes
         await bridge.authorize?.(deviceId, devices);
         const connection = await bridge.connectWireless(input);
         const status = await bridge.getStatus(deviceId, devices, ...sessionArgs(sessionId));
-        const value = { device: deviceId, ...connection, status };
+        const value = { device: deviceId, ...connection, status: virtualStatusResult(status) };
         return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }], structuredContent: value };
       }
       default:

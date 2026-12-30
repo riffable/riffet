@@ -21,6 +21,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
@@ -423,17 +424,27 @@ private fun DeviceCall.pluginOp(pluginId: String): String? =
     if (capability == DeviceCapability.PLUGIN_CALL && args["pluginId"] == JsonPrimitive(pluginId))
         (args["op"] as? JsonPrimitive)?.content else null
 
+/** The server keeps a decision watch only for the lifetime of its source frame. */
+fun DeviceCall.isDecisionWatch(): Boolean =
+    pluginOp("riffet.mobile.screen-agent") == "watch_frame" &&
+        (args["args"] as? JsonObject)?.get("decisionWatch") == JsonPrimitive(true)
+
 /** Keep in sync with server boundAction. A partial batch cannot safely start again on redial. */
-private val screenGestureWrites = setOf("act_if_unchanged", "act_gestures")
+private val screenGestureWrites = setOf("act_if_unchanged", "act_and_observe", "entry_if_unchanged", "round_if_unchanged", "exit_if_unchanged", "act_gestures")
+private val screenFrameReads = setOf("capture_frame", "watch_frame", "wait_visual")
+private const val VIRTUAL_SCREEN = "riffet.mobile.virtual-screen"
+private val virtualScreenReads = setOf("status", "capture", "list_apps")
 private val realtimeWrites = setOf("start", "intent", "stop")
 private fun DeviceCall.screenWrite(): Boolean =
     capability == DeviceCapability.SCREEN_ACT || capability == DeviceCapability.SCREEN_ACT_CONDITIONAL ||
         (capability == DeviceCapability.APP_LAUNCH && args["list"] != JsonPrimitive(true)) ||
+        capability == DeviceCapability.APP_OPEN || capability == DeviceCapability.OPEN_URL ||
         pluginOp("riffet.mobile.screen-agent") in screenGestureWrites ||
+        pluginOp(VIRTUAL_SCREEN)?.let { it !in virtualScreenReads } == true ||
         pluginOp("riffet.mobile.realtime-canvas") in realtimeWrites
 
 private fun DeviceCall.boundToConnection(): Boolean =
-    screenWrite() || pluginOp("riffet.mobile.screen-agent") == "watch_frame" ||
+    screenWrite() || pluginOp(VIRTUAL_SCREEN) != null || pluginOp("riffet.mobile.screen-agent") in screenFrameReads ||
         pluginOp("riffet.mobile.realtime-canvas") == "summary"
 
 /**
@@ -550,7 +561,10 @@ class DeviceGate(
             }
         }
         AppLog.log(TAG, "done ${call(call.callId)} ok=${outcome.ok} ${outcome.code ?: ""}")
-        journal.record(call.callId, outcome, if (read) 0L else deadline)
+        // Live captures and decision watches cannot be replayed. Writes still retain their receipts.
+        if (call.pluginOp(VIRTUAL_SCREEN) != "capture" && !call.isDecisionWatch()) {
+            journal.record(call.callId, outcome, if (read) 0L else deadline)
+        }
         answer(call, outcome)
     }
 
@@ -585,7 +599,7 @@ class DeviceGate(
     private companion object {
         const val TAG = "device"
         /** What the stop refuses; reading the screen stays possible. */
-        val CONTROL = setOf(DeviceCapability.SCREEN_ACT, DeviceCapability.SCREEN_ACT_CONDITIONAL, DeviceCapability.APP_LAUNCH)
+        val CONTROL = setOf(DeviceCapability.SCREEN_ACT, DeviceCapability.SCREEN_ACT_CONDITIONAL, DeviceCapability.APP_LAUNCH, DeviceCapability.APP_OPEN)
         const val ANSWER_GRACE_MILLIS = 60_000L
     }
 }

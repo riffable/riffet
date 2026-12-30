@@ -96,6 +96,12 @@ class ScreenAgentPlugin(
             ScreenAgentErrors.FAILED,
             "screen-agent is not activated",
         )
+        if ("waitForReturn" in ctx.args && ctx.op != OP_ACT_AND_OBSERVE && ctx.op != OP_ROUND_IF_UNCHANGED) {
+            return PluginCallResult.Error(ScreenAgentErrors.INVALID_ARGUMENT, "waitForReturn is only available on observed taps")
+        }
+        if ("webHost" in ctx.args && ctx.op != OP_ENTRY_IF_UNCHANGED && ctx.op != OP_ROUND_IF_UNCHANGED && ctx.op != OP_EXIT_IF_UNCHANGED) {
+            return PluginCallResult.Error(ScreenAgentErrors.INVALID_ARGUMENT, "webHost requires a guarded target")
+        }
         val h = current.host
         val visual = current.visual
         return when (ctx.op) {
@@ -104,7 +110,8 @@ class ScreenAgentPlugin(
             OP_LAUNCH -> launch(h, ctx)
             OP_CAPTURE_FRAME -> visual.captureFrame(h, ctx)
             OP_WATCH_FRAME -> visual.watchFrame(h, ctx)
-            OP_ACT_IF_UNCHANGED -> visual.actIfUnchanged(h, ctx)
+            OP_ACT_IF_UNCHANGED, OP_ACT_AND_OBSERVE, OP_EXIT_IF_UNCHANGED,
+            OP_ENTRY_IF_UNCHANGED, OP_ROUND_IF_UNCHANGED -> visual.actIfUnchanged(h, ctx)
             OP_WAIT_VISUAL -> visual.waitVisual(h, ctx)
             OP_ACT_GESTURES -> visual.actGestures(h, ctx)
             OP_STATUS -> visual.status(h, ctx)
@@ -644,6 +651,10 @@ class ScreenAgentPlugin(
         const val OP_CAPTURE_FRAME = "capture_frame"
         const val OP_WATCH_FRAME = "watch_frame"
         const val OP_ACT_IF_UNCHANGED = "act_if_unchanged"
+        const val OP_ACT_AND_OBSERVE = "act_and_observe"
+        const val OP_EXIT_IF_UNCHANGED = "exit_if_unchanged"
+        const val OP_ENTRY_IF_UNCHANGED = "entry_if_unchanged"
+        const val OP_ROUND_IF_UNCHANGED = "round_if_unchanged"
         const val OP_WAIT_VISUAL = "wait_visual"
         const val OP_ACT_GESTURES = "act_gestures"
         const val OP_STATUS = "status"
@@ -655,6 +666,10 @@ class ScreenAgentPlugin(
             OP_CAPTURE_FRAME,
             OP_WATCH_FRAME,
             OP_ACT_IF_UNCHANGED,
+            OP_ACT_AND_OBSERVE,
+            OP_EXIT_IF_UNCHANGED,
+            OP_ENTRY_IF_UNCHANGED,
+            OP_ROUND_IF_UNCHANGED,
             OP_WAIT_VISUAL,
             OP_ACT_GESTURES,
             OP_STATUS,

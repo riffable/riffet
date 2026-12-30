@@ -11,7 +11,7 @@
  * `riffet.mail`: unified read/draft/approval-gated mail tools backed by enabled `mailProviders`;
  * `riffet.code_hosting`: unified code-hosting, MR/PR, checks, search and approval-gated write tools backed by enabled `codeHostingProviders`.
  */
-export type ToolGroupId = 'riffet.core' | typeof AGENT_CALL_TOOL_GROUP | typeof SESSION_MESSAGE_TOOL_GROUP | typeof MAIL_TOOL_GROUP | typeof CODE_HOSTING_TOOL_GROUP | `device:${string}` | `server:${string}` | `${string}.${string}/${string}`;
+export type ToolGroupId = 'riffet.core' | typeof AGENT_CALL_TOOL_GROUP | typeof SESSION_MESSAGE_TOOL_GROUP | typeof MAIL_TOOL_GROUP | typeof CODE_HOSTING_TOOL_GROUP | `device:${string}` | `share-screen:${string}` | `share-open:${string}` | `call-screen:${string}` | `server:${string}` | `${string}.${string}/${string}`;
 export const AGENT_CALL_TOOL_GROUP = 'riffet.agents';
 export const SESSION_MESSAGE_TOOL_GROUP = 'riffet.sessions';
 export const MAIL_TOOL_GROUP = 'riffet.mail';
@@ -19,7 +19,11 @@ export const CODE_HOSTING_TOOL_GROUP = 'riffet.code_hosting';
 export const RIFFET_TOOL_GROUPS = ['riffet.core'] as const satisfies readonly ToolGroupId[];
 export const TOOL_GROUP_MAX = 32;
 
-const DEVICE_TOOL_GROUP = /^device:[A-Za-z0-9._-]{1,100}$/;
+export function isScreenDelegationGroup(group: string): boolean {
+  return group.startsWith('share-screen:') || group.startsWith('share-open:') || group.startsWith('call-screen:');
+}
+
+const DEVICE_TOOL_GROUP = /^(?:device|share-screen|share-open|call-screen):[A-Za-z0-9._-]{1,100}$/;
 const SERVER_TOOL_GROUP = /^server:[0-9a-f-]{36}$/i;
 const PLUGIN_TOOL_GROUP = /^[a-z0-9][a-z0-9-]*\.[a-z0-9][a-z0-9.-]*\/[a-z0-9][a-z0-9.-]{0,63}$/;
 
@@ -74,7 +78,7 @@ export interface InboxNoticeList { notices: RiffetNotice[] }
 export const DEVICE_PLATFORMS = ['android', 'ios', 'mac', 'windows'] as const;
 export type DevicePlatform = typeof DEVICE_PLATFORMS[number];
 /** T0 first, then T1. A device reports only those it can serve right now. */
-export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'screen.act.conditional', 'app.launch', 'riffet.appearance', 'window.capture', 'plugin.call'] as const;
+export const DEVICE_CAPABILITIES = ['notify', 'clipboard.read', 'clipboard.write', 'location', 'photo', 'open_url', 'alarm', 'screen.observe', 'screen.act', 'screen.act.conditional', 'app.launch', 'app.open', 'riffet.appearance', 'window.capture', 'plugin.call'] as const;
 export type DeviceCapability = typeof DEVICE_CAPABILITIES[number];
 /** One paired client's own local workbench preferences. An empty request reads them. */
 export interface DeviceAppearanceRequest {
@@ -95,7 +99,10 @@ export interface DeviceMobilePluginInfo {
   id: string;
   name: string;
   version: string;
+  /** Owner's local switch. */
   enabled: boolean;
+  /** Host activation at report time. Older devices omit it. Each operation still checks its prerequisites. */
+  active?: boolean;
   /** e.g. ["events.read", "nodes.query", "act.discrete", "vision.capture"]. */
   permissions: string[];
   /** Supported remote ops, e.g. ["snapshot", "rules.list", "rules.propose"]. */
@@ -171,12 +178,14 @@ export interface DeviceAdbGrant { restrictedSettings: 'allowed' | 'unsupported';
 export interface RiffetDeviceActionStep { action: string; target?: string; effect?: string; code?: string; }
 /**
  * `GET /api/sessions/:id/device-actions`: what a conversation did on a device's screen (`screen.act`,
- * `app.launch`), one record per call that reached the device. `category` and `authorizedBy` come from
+ * `app.launch`, `app.open`), one record per call that reached the device. `category` and `authorizedBy` come from
  * the first irreversible step; `code` is why the call or its failing step did not succeed.
  */
 export interface RiffetDeviceAction {
   id: string; sessionId: string; deviceId: string; createdAt: string;
   kind: 'act' | 'launch' | 'authorize'; package?: string; steps: RiffetDeviceActionStep[];
+  /** Operator-reported round of a delegated canvas tap. Not a settlement. */
+  reportedRound?: number;
   category?: string; authorizedBy?: string; ok: boolean; code?: string;
 }
 

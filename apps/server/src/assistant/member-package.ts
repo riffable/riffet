@@ -5,6 +5,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
   TEAM_BUDGET,
   defaultMemberCapabilities,
+  isScreenDelegationGroup,
   isToolGroupId,
   type AgentMember,
   type AgentMemberAvatarInput,
@@ -41,6 +42,7 @@ import type { AgentTeamService } from './team.js';
 
 export const MEMBER_PACKAGE_EXTENSION = '.riffet-member';
 const MANIFEST = 'manifest.json';
+const portableGroup = (group: ToolGroupId) => !group.startsWith('server:') && !group.startsWith('device:') && !isScreenDelegationGroup(group);
 const MCP_FILE = '.mcp.json';
 const SETTINGS_FILE = '.claude/settings.json';
 const SKILLS_DIR = '.claude/skills';
@@ -329,7 +331,7 @@ function gatherMemberPackage({ team, memberMemory }: ExportSource, memberId: str
     if (chosen.size) throw new AppError('INVALID_ARGUMENT', 'Unknown member memory selection');
   }
 
-  const toolGroups = (member.toolGroups ?? []).filter(group => !group.startsWith('server:') && !group.startsWith('device:'));
+  const toolGroups = (member.toolGroups ?? []).filter(portableGroup);
   for (const group of toolGroups) if (group.includes('/')) plugins.add(group.slice(0, group.indexOf('/')));
   const now = new Date().toISOString();
   const manifest: MemberPackageManifest = {
@@ -469,7 +471,7 @@ function readManifest(data: Uint8Array): MemberPackageManifest {
       : undefined
   ));
   const requires = isObject(raw.requires) ? raw.requires : {};
-  const groups = list<ToolGroupId>(member.toolGroups, item => (isToolGroupId(item) && !item.startsWith('server:') && !item.startsWith('device:') ? item : undefined));
+  const groups = list<ToolGroupId>(member.toolGroups, item => isToolGroupId(item) && portableGroup(item) ? item : undefined);
   const dailyRuns = typeof (member.budget as Json | undefined)?.dailyRuns === 'number' ? (member.budget as { dailyRuns: number }).dailyRuns : TEAM_BUDGET.defaultDailyRuns;
   return {
     format: 1,

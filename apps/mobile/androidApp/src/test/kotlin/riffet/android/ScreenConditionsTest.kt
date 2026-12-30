@@ -14,6 +14,11 @@ import riffet.contracts.DeviceCall
 import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
+import riffet.mobile.plugin.ForegroundPlace
+import riffet.mobile.plugin.GestureFrame
+import riffet.mobile.plugin.PointNorm
+import riffet.mobile.plugin.RectNorm
+import kotlin.time.TimeSource
 import riffet.shared.ScreenNode
 import riffet.shared.ScreenRead
 import riffet.shared.ScreenRefs
@@ -36,6 +41,103 @@ class ScreenConditionsTest {
         ScreenWindow(id, "app", pkg, active = active, root = root)
 
     private fun screen(vararg windows: ScreenWindow) = refs.snapshot(ScreenRead(windows.toList(), 100, 100))
+
+    @Test
+    fun visualScopeAllowsAToolbarOutsideTheCanvasButNeverOverridesControlsOrExit() {
+        val place = ForegroundPlace(pkg, windowId = 1)
+        val deadline = TimeSource.Monotonic.markNow()
+        val area = RectNorm(0, 100, 999, 870)
+        val entry = GestureFrame(place, deadline, entryLabel = "练习", visualRegion = area) { true }
+        val round = GestureFrame(place, deadline, pageLabel = "练习室", roundLabel = "#0003", visualRegion = area) { true }
+        val toolbar = ScreenNode(editable = true, left = 10, right = 90, top = 2, bottom = 9)
+        val footer = ScreenNode(clickable = true, left = 10, right = 90, top = 90, bottom = 100)
+        val canvas = window(root = ScreenNode(children = listOf(toolbar, footer)))
+        val point = PointNorm(250, 445)
+        for (task in listOf(entry, round)) {
+            assertTrue(screen(canvas).verifiedTargets(task, point, place).isEmpty())
+            assertFailsWith<ConditionFailure> { screen(canvas).verifiedTargets(task, PointNorm(250, 55), place) }
+            assertFailsWith<ConditionFailure> { screen(canvas.copy(truncated = true)).verifiedTargets(task, point, place) }
+            val other = footer.copy(text = "其他入口", top = 40, bottom = 50)
+            assertFailsWith<ConditionFailure> { screen(window(root = other)).verifiedTargets(task, point, place) }
+            assertFailsWith<ConditionFailure> { screen(window(root = other.copy(left = 60))).verifiedTargets(task, point, place) }
+        }
+        val strict = GestureFrame(place, deadline, entryLabel = "练习") { true }
+        val exit = GestureFrame(place, deadline, exitOnly = true, visualRegion = area) { true }
+        val sensitive = GestureFrame(place, deadline, entryLabel = "支付", visualRegion = area) { true }
+        for (bad in listOf(strict, exit, sensitive)) {
+            assertFailsWith<ConditionFailure> { screen(canvas).verifiedTargets(bad, point, place) }
+        }
+    }
+
+    @Test
+    fun scopedBrowserTapRequiresCompleteNativeAddressOutsideThePage() {
+        val chrome = ForegroundPlace("com.android.chrome", windowId = 1)
+        val url = "https://example.org/play"
+        val bar = ScreenNode(className = "android.widget.EditText", text = url, right = 90, bottom = 10,
+            resourceId = "com.android.chrome:id/url_bar")
+        fun address(
+            node: ScreenNode, place: ForegroundPlace = chrome, truncated: Boolean = false, point: PointNorm = PointNorm(500, 500),
+        ): String? {
+            val app = window(root = node).copy(packageName = place.packageName, truncated = truncated)
+            val read = ScreenRead(listOf(app), 100, 100)
+            return refs.snapshot(read).verifiedAddress(read, place, "example.org", point).text
+        }
+        assertEquals(url, address(bar))
+        val samsung = chrome.copy(packageName = "com.sec.android.app.sbrowser")
+        assertEquals(url, address(bar.copy(resourceId = "com.sec.android.app.sbrowser:id/location_bar_edit_text"), samsung))
+        val port = "https://example.org:443"
+        assertEquals(port, address(bar.copy(text = port)))
+        for (bad in listOf("example.org", "http://example.org", "https://example.org.bad", "https://example.org@other.org",
+            "https://other.org/?url=$url", "https://example.org:444", "$url…", url + "x".repeat(500))) {
+            assertFailsWith<ConditionFailure> { address(bar.copy(text = bad)) }
+        }
+        for (bad in listOf(bar.copy(resourceId = "url_bar"), bar.copy(focused = true), bar.copy(editable = true),
+            bar.copy(showingHint = true), bar.copy(text = null, desc = url), ScreenNode(children = listOf(bar, bar)),
+            ScreenNode(className = "android.webkit.WebView", children = listOf(bar)))) {
+            assertFailsWith<ConditionFailure> { address(bad) }
+        }
+        assertFailsWith<ConditionFailure> { address(bar, truncated = true) }
+        assertFailsWith<ConditionFailure> { address(bar, point = PointNorm(500, 50)) }
+        assertFailsWith<ConditionFailure> { address(bar, chrome.copy(windowId = 2)) }
+        assertFailsWith<ConditionFailure> { address(bar, chrome.copy(packageName = "unknown.app")) }
+    }
+
+    @Test
+    fun constrainedTapsRequireExactIndependentControlsAndCurrentPage() {
+        val place = ForegroundPlace(pkg, windowId = 1)
+        val deadline = TimeSource.Monotonic.markNow()
+        val point = PointNorm(500, 500)
+        val exit = GestureFrame(place, deadline, exitOnly = true) { true }
+        val entry = GestureFrame(place, deadline, entryLabel = "练习") { true }
+        val round = GestureFrame(place, deadline, roundLabel = "#0003", pageLabel = "练习室") { true }
+        val button = ScreenNode(text = "确认离桌", clickable = true, left = 10, top = 40, right = 90, bottom = 60)
+        val title = ScreenNode(text = "练习室", left = 5, top = 5, right = 40, bottom = 10)
+        val number = title.copy(text = "#0003", top = 15, bottom = 20)
+        fun verify(frame: GestureFrame, vararg controls: ScreenNode) =
+            screen(window(root = ScreenNode(children = controls.toList()))).verifiedTargets(frame, point, place)
+
+        assertEquals("确认离桌", verify(exit, button).single().label)
+        val scheduled = button.copy(text = "本手结束后离桌")
+        assertEquals(scheduled.text, verify(exit, scheduled).single().label)
+        assertFailsWith<ConditionFailure> { verify(exit, scheduled.copy(text = "取消本手结束后离桌")) }
+        assertFailsWith<ConditionFailure> { verify(exit, scheduled.copy(checkable = true)) }
+        assertEquals("练习", verify(entry, button.copy(text = "练习")).single().label)
+        for (bad in listOf(button.copy(text = "确认"), button.copy(text = "返回"), button.copy(text = "确认离桌并支付"),
+            button.copy(desc = "支付"), button.copy(resourceId = "test:id/btn_pay"), button.copy(clickable = false),
+            button.copy(enabled = false), button.copy(password = true), button.copy(children = listOf(field)))) {
+            assertFailsWith<ConditionFailure> { verify(exit, bad) }
+        }
+        assertFailsWith<ConditionFailure> { verify(exit, button, button.copy(top = 0, bottom = 10)) }
+        assertFailsWith<ConditionFailure> { verify(exit, button, button.copy(text = "其他")) }
+        assertFailsWith<ConditionFailure> { verify(entry, button.copy(text = "快速入座"), button.copy(text = "练习", left = 60)) }
+        assertEquals(listOf("练习室", "#0003"), verify(round, title, number).map { it.label })
+        assertFailsWith<ConditionFailure> { verify(round, title.copy(text = "普通房"), number) }
+        assertFailsWith<ConditionFailure> { verify(round, title, number.copy(text = "#0004")) }
+        assertFailsWith<ConditionFailure> { verify(round, title, number, number) }
+        assertFailsWith<ConditionFailure> { verify(round, title, number, number.copy(text = "#0004")) }
+        assertFailsWith<ConditionFailure> { verify(round, title, number, button.copy(text = "支付")) }
+        assertFailsWith<ConditionFailure> { screen(window(root = button).copy(truncated = true)).verifiedTargets(exit, point, place) }
+    }
 
     @Test
     fun searchRebindsOnlyToAnEmptyEditorInTheSameAppVersionAndSession() = runTest {
@@ -88,6 +190,33 @@ class ScreenConditionsTest {
         assertEquals("match", receipts[1].jsonObject.string("verified"))
         assertEquals("SCREEN_CHANGED", receipts[2].jsonObject.string("code"))
         assertEquals(4, executed)
+    }
+
+    @Test
+    fun settledActionReusesItsReadUnlessTheScreenChangedOrControlEnded() {
+        val settled = screen(window(root = field.copy(text = "after")))
+        val latest = screen(window(root = field.copy(text = "later")))
+        val observed = 4L to settled
+        val own = ScreenRefs()
+        val other = ScreenRefs()
+        other.observe(latest, null)
+        val stable = own.actionReadback(true, null, observed, 4, { error("Unchanged action already read") }, { true })
+        assertEquals(settled, stable)
+        assertEquals(latest, own.actionReadback(true, null, observed, 5, { latest }, { true }))
+        for (partial in listOf(screen(), screen(window().copy(truncated = true)))) {
+            assertEquals(latest, own.actionReadback(true, null, 4L to partial, 4, { latest }, { true }))
+        }
+        assertEquals(latest, own.actionReadback(true, "GUARD_CHANGED", observed, 4, { latest }, { true }))
+        own.observe(settled, null)
+        assertNull(own.actionReadback(true, null, observed, 4, { latest }, { false }))
+        assertNull(own.sentId)
+        for (code in listOf(DeviceErrorCode.DENIED, DeviceErrorCode.HANDOFF_REQUIRED, DeviceErrorCode.STOPPED)) {
+            own.observe(settled, null)
+            assertNull(own.actionReadback(true, code, observed, 5, { error("Do not read after handoff") }, { true }))
+            assertNull(own.sentId)
+            assertNull(own.sent)
+            assertEquals(latest, other.sent)
+        }
     }
 
     @Test
@@ -243,6 +372,27 @@ class ScreenConditionsTest {
         assertTrue(page(field, result).replacedAppContent(before))
         assertFalse(page(result).replacedAppContent(before))
         assertFalse(page(tab, result, field, field).replacedAppContent(before))
+    }
+
+    @Test
+    fun directedOpenRejectsAnInvalidLinkInsteadOfLaunchingTheAppAlone() {
+        fun target(url: String) = buildJsonObject {
+            put("package", pkg)
+            put("url", url)
+            put("observe", true)
+        }
+        assertTrue(target("https://example.org:8443/path?q=1#top").validOpenTarget())
+        assertTrue(target("http://example.org/").validOpenTarget())
+        assertTrue(buildJsonObject { put("package", pkg) }.validOpenTarget())
+        for (url in listOf("", "file:///test", "intent://example.org", "https:example.org",
+            "https:///example.org", "https://host@example.org", "https://@example.org", "https://host\\@example.org",
+            "https://host%40example.org", "https://example.org:", "https://example.org:65536", "https://example.org\n")) {
+            assertFalse(target(url).validOpenTarget(), url)
+        }
+        assertFalse(buildJsonObject { put("name", "App") }.validOpenTarget())
+        assertFalse(buildJsonObject { put("package", pkg); put("list", true) }.validOpenTarget())
+        assertFalse(buildJsonObject { put("package", pkg); put("url", true) }.validOpenTarget())
+        assertFalse(buildJsonObject { put("package", "App"); put("url", "https://example.org") }.validOpenTarget())
     }
 
     @Test

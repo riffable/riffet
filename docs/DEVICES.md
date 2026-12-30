@@ -36,7 +36,7 @@ Riffet 自己的基础工具在支持按次注入的后端里**始终带上**（
 
 设备同样**每个对话自己选**，在输入框的「技能与工具」里勾「控制 <设备名>」（工具组 `device:<设备>`，能力见 §4）。只列出在线且设备侧已允许被操作的设备；已选上但离线的仍列出并标「离线」，以便取消。新对话沿用上次的选择，但只带上此刻在线的那些。一台都没有、对话里也没选过时，这个入口不出现。想让它不出现，就在手机上关掉「允许 Agent 操作这台设备」，或在「设置 › 设备管理」里移除那台设备。2026-11-10 起；此前的按端配置与 `riffet.core` 组已删除（旧客户端发来的 `riffet.core` 直接忽略）。
 
-- 没勾设备就没有设备工具，不占上下文。
+- 主屏委派仅在本次会话有效，详见[主屏画布与委派](#主屏画布与委派)。
 - 「技能与工具」是通用入口：用户自己装的 MCP 与 skill 按对话开关也放在这里（会话字段 `extensionsOff`，见 [EXTENSIONS.md](EXTENSIONS.md)「按对话开关 MCP 与 Skill」）。
 - 开启的组控制体积：手机操控收敛到约 8 个工具加一个批量工具，详细用法放进 skill 由 Agent 按需读取。不依赖各 CLI 是否延迟加载 MCP 工具定义。
 - 工具列表保持稳定：设备上下线不改工具清单，用 `device` 参数寻址；设备离线时在截止前等待重连，到期返回 `DEVICE_UNREACHABLE`。这样也不打乱 CLI 的提示缓存，不依赖 `list_changed`。
@@ -47,6 +47,8 @@ Riffet 自己的基础工具在支持按次注入的后端里**始终带上**（
 2. 之后从其他端继续该会话沿用快照：CLI 启动时才加载 MCP，中途变更需要重启，也会打乱提示缓存。
 3. 没有端的入口（定时唤醒、设备触发器）继承所属会话的快照。
 4. 已有会话在「技能与工具」里改动，CLI 正在运行时，等它空闲后重启再生效：Claude、Antigravity 由驱动自己重启（`configPending`）；其他 Agent 由 `AgentReclaimer.restartWhenRested` 停掉 CLI，下一条消息按新的选择拉起并续接原会话。Codex 的 app-server 不认 MCP 的 `tools/list_changed`，`config/mcpServer/reload` 和对已加载线程再 `thread/resume` 也不会刷新模型看到的工具，只有线程卸载后重新加载才会（0.172 实测），所以 app-server 要一起停掉。重启前 Web 在菜单底部提示「Agent 空闲时重启后生效」。
+
+Web 手机屏幕在当前浏览器标签页内按会话记住上一次选屏。切换焦点、隐藏面板或重连后仍看原来的屏幕。面板收到首帧后才显示绿色状态和延迟。Mac 原生面板也等首帧，选屏由各自的视图实例管理。
 
 ### 两层开关
 
@@ -133,7 +135,11 @@ Codex 的两条实测结论：
 
 **设备自报**：`PUT /api/devices/me`（只认设备令牌，`Authorization: Bearer wkn_…`）`DeviceReport {platform: 'android'|'ios'|'mac', appVersion, capabilities: DeviceCapability[], allowControl: boolean}`，返回本机的 `DeviceInfo`。每次连上设备流前发送一次，能力或开关变化时再发；Android 关着「允许 Agent 操作这台设备」时不连设备流，每次连上服务器仍以 `allowControl: false` 发一次，带上 `installationId`，重新配对留下的旧记录照样合并。服务端合并进 `DeviceRecord`（存 `devices.json`），不认识的能力 id 丢弃。`GET /api/devices` 返回 `{devices: DeviceInfo[]}`，`DeviceInfo {id, name, platform?, appVersion?, createdAt, lastSeenAt?, online, capabilities, allowControl}`；从未自报的设备（含配对的浏览器）`capabilities: []`、`allowControl: false`。
 
-**能力 id**（`DeviceCapability`）：T0 为 `notify`、`clipboard.read`、`clipboard.write`、`location`、`photo`、`open_url`、`alarm`，Mac 另有 `window.capture`；T1 起追加 `screen.observe`、`screen.act`、`screen.act.conditional`、`app.launch`。设备只上报本机当前真正可用的能力（权限已授予、系统支持）。
+**能力 id**（`DeviceCapability`）：T0 为 `notify`、`clipboard.read`、`clipboard.write`、`location`、`photo`、`open_url`、`alarm`，Mac 另有 `window.capture`；T1 起追加 `screen.observe`、`screen.act`、`screen.act.conditional`、`app.launch`。新版 Android 还上报 `app.open`。设备只上报本机当前真正可用的能力（权限已授予、系统支持）。
+
+Agent 用 `list_devices` 区分在线、控制通道和插件。列表连接也计入 `online`，只有设备调用流打开时 `controlConnected` 才为真。调用仍可能超时。被调用的会话需要机主单独选择设备。
+
+手机插件的 `enabled` 表示机主开关，`active` 表示上报时是否已激活，旧手机可能省略。无线中转仅保留配对时，`device_virtual_status` 返回 `adbState: paired`。启动失败先看 `wireless.phase` 和 `wireless.detail`。
 
 **设备流**：`GET /api/devices/me/stream`（SSE，只认设备令牌）。连接期间调用可以送达，断开后可重放的调用等待重连。撤销设备时立即断开。`DeviceInfo.online` 另外也算该设备身份开着的 `/api/lists/stream`（SSE 或 WebSocket），所以没开操作权限的手机、iPhone 和配对的浏览器开着 Riffet 时也显示在线；推送是否跳过仍只看设备流。每个事件都带 `data`（JSON）：
 
@@ -184,7 +190,7 @@ Codex 的两条实测结论：
 
 **调用队列**：存在设置表 `riffet-mcp:device-calls`，`{…DeviceCall, deviceId, status: pending | answered | expired | cancelled, deliveredAt?, fileIds?, receipt?, error?}`。先写入再下发；服务启动时为可重放且未结束的调用重新设截止定时器，重启后设备连上照样收到重放，结果没人等就只留记录。截止时写过 `deliveredAt` 的记 `DEVICE_TIMEOUT`，否则 `DEVICE_UNREACHABLE`，两者都给设备流发 `cancel`。Agent 的请求中断（shim 连接断开）时调用记为 `cancelled` 并发 `cancel`。撤销设备时它的待处理调用立即以 `DEVICE_UNREACHABLE` 结束。已结束的保留 24 小时、最多 500 条。
 
-外观写入、`screen.act`（含预授权）、`screen.act.conditional`、启动应用（`app.launch` 且 `list` 不为 `true`）、主屏插件的 `watch_frame`、`act_if_unchanged`、`act_gestures` 和实时画布的启动、摘要、意图、停止 只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
+外观写入、`screen.act`（含预授权）、`screen.act.conditional`、打开链接和应用（`open_url`、`app.open`、`app.launch` 且 `list` 不为 `true`）、虚拟屏插件、主屏插件的取图与视觉操作和实时画布的启动、摘要、意图、停止只发到当前选定的设备流。离线时直接拒绝，断线或服务重启后不补发。重连后用新的观察或截图取得当前连接的引用，旧的 `snapshotId` 和 `frameId` 不能用于新请求。若返回 `DEVICE_RESULT_UNKNOWN`，先确认上次操作的结果，避免重复执行。
 
 **预约**：不另存，由待触发的唤醒推导：会话未归档、快照含 `device:<id>`、`dueAt` 在未来。调度器在唤醒创建与离开 `pending`（取消、触发、失败、错过）时通知 `DeviceChannel`，后者向快照里的设备发 `lease` / `lease-cancel`。会话中途改了工具组不补发撤销，设备到点连上即可。
 
@@ -230,9 +236,51 @@ iOS 会挂起后台 App，设备流和前台服务都靠不住。Riffet 发布�
 | `apps/server/src/push/routes.ts` | `/api/settings/push` |
 | `apps/server/src/server-id.ts` | 持久的 `serverId` |
 
+### Android 的打开、观察与执行
+
+同一会话从启动、导航到操作使用三个入口。应用查询、进阶批次、主屏投屏、副屏生命周期、实时控制、审批等保留各自接口。没有指定设备时，必须只有一台已选设备。
+
+| 入口 | 例子 | 结果 |
+|---|---|---|
+| `device_open` | `{app:"Browser",url:"https://example.org/"}` | 名称唯一精确匹配才打开。多个或没有匹配时返回候选。已有包名用 `package` 代替 `app` |
+| `device_observe` | `{view:"auto"}` | 普通读取只返回控件。显式 auto 在支持的手机上可为缺控件的内容区补图。mixed 请求树和截图，visual 取得可核验的帧 |
+| `device_act` | `{from:"快照编号",tap:{ref:"@e3"}}` | 也可以指定唯一按钮的 `label`。按图点按使用 `from` 传帧号，`tap.point` 传 0–999 网格坐标，另传 `maxAgeMs` |
+
+只给网址时由系统选择处理程序。指定应用和网址需要手机声明 `app.open`。手机按包名定向打开 HTTP(S) 地址。只有应用名或包名时旧手机可用 `app.launch`。启动检查的是前台包，网页是否正确还需核对。启动后缺观察只补读，不重复打开。
+
+`until` 选择一种等候条件，可加 `withinMs`。检查出现用 `appears:{label:"下一页"}`，检查文字变化用 `labelChanged:{resourceId:"…"}`。两者需要快照，可单独观察或跟在一次引用点按后。只等稳定用 `device_observe({until:{stable:true}})`。
+
+观察或点按都可用 `changed:[左,上,右,下]` 捕捉第一次变化。观察时 `changed:true` 同时看全屏和已确认的局部。缺少基准时先给初始图并标记 `baselineOnly`。反复出现的按钮可在点按时用包含触点的 `returned` 区域。需要看中间结果时用 `changed`。
+
+新请求在 `result.receipt` 分别返回输入状态 `input`、等候结果 `wait` 和可用的观察编号 `observationId`。输入已发送或状态未知，先核对目标，不重发。业务结果 `outcome` 初始为 unknown。旧参数继续按原有协议处理，不能和新参数混用。
+
+### 主屏画布与委派
+
+兼容旧请求时，Android 的游戏和无节点网页用 `device_observe({canvas:true})`。只传 `waitMs` 时，有同会话上一帧就等全屏变化，否则立即取图。只等某块区域变化时加 `changeRoi`。先核对前台应用、页面、遮挡和倒计时，读不到新图就停。静默的主屏截图与副屏状态探测默认等 4 秒，原连接没有新回执且没有普通待重发请求时断开重连。
+
+支持 `supportsDecisionWatch` 的手机返回主屏画面后，会在 Agent 思考时自动监测委派指定的观察区，未指定时监测全屏。每次最多 10 秒，收到下一个画面请求、撤权、断线或本轮结束即停。服务端仅在内存中保留首次变化的图片。
+
+变化后即使画面恢复，旧点击也会收到 `executed:0`。同一页面的历史图在前，当前图在后。只有当前帧号可用于新决定。主会话的推理继续运行，手机独立采样。旧版客户端沿用点击前复查。
+
+`device_act({frameId, maxFrameAgeMs:2000, steps:[{action:'tap',x:500,y:700}], observe:true})` 要求主屏插件声明 `act_and_observe`。时限和等待均为 1–10000 毫秒。可用 `roi` 指定需要复核的依据和触点，`changeRoi` 指定回读区域。读回失败或丢回执后先查现场，禁止补点。
+
+反复出现的操作按钮可用 `waitForReturn: [左,上,右,下]` 代替 `changeRoi`。区域须包含触点，且上一帧报告 `supportsReturnWait`。一次点按后在手机上等该区域先变化再恢复。若需要抢先看到结算或中间状态，用 `changeRoi` 直接等变化。两个模式均要核对回图后再判断。
+
+手机在发送手势前发现画面变化或过期时，可在同一窗口返回新图、`executed: 0` 和 `actionError`（`FRAME_CHANGED` 或 `FRAME_EXPIRED`）。原点按未发送。按新图重新决定。接管或换窗不走这条路径。
+
+普通会话可传非个人页面标签 `pageKey`，在确认页面身份后参考返回的 `suggestedChangeRoi`。本机服务端按设备、应用、截图尺寸与标签的摘要索引，最多保留最近 64 条出现变化的观察区。用相同标签读屏时加 `forgetRegion:true` 删除。提示仅用于观察，不保存点击、授权或图像。设备调用的回执和附件沿用各自的保留规则。
+
+[主屏委派](AGENT-CALLS.md#限轮与续场)由本机 Web 开启。调用时指定一台 `canDelegateScreen` 为真的手机。带 `screenScope` 时先查 `supportsScreenScope`。纯画布可在委派时指定应用与视觉区域，检查帧中的 `supportsVisualRegion`。委派返回画面和 `frameId`，省略附件编号与路径。子会话无权读写机主的持久观察提示。机主可以在任一会话撤销。Mac 属于 W 类，新增委派开关仅在 Web。
+
+当前连接只保留一个候选等待区。相同会话、应用、活动和画面尺寸下，连续两次在同一局部区域等到变化，才建议再次观察该区域。支持 `supportsFrameWait` 的手机在只给 `waitMs` 时同时观察该区域和全屏，返回首张命中画面。显式指定的区域优先。等待超时或切换环境即丢弃候选。入口、退出和断线清空临时经验。候选不替模型点按，也不作为结算证据。
+
+画布结果的 `timing.deviceRoundTripMs` 从服务端投递算到收到回执，包含传输和手机等待。`previousFrameToRequestMs` 仅在对应最近一帧时提供，从服务端收到图算到下次基于该图发起请求，包含图片处理、传输、排队和模型时间。两者不能单独用于推断模型推理耗时。
+
+`executed:1` 表示已提交。若有 `observationError`，先重新读屏，不补点。`timedOut` 仅表示没等到目标变化，仍要查看结果图。入口、轮内、退出都使用各自声明的操作，旧客户端缺能力时停止。
+
 ### 协议（R3，T1）
 
-T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、且「允许被调用」开着时才上报 `screen.observe`、`screen.act`、`screen.act.conditional`、`app.launch`。
+T1 只操作主屏（虚拟屏是 R4）。设备在无障碍服务已开启、且「允许被调用」开着时才上报 `screen.observe`、`screen.act`、`screen.act.conditional`、`app.launch`。新版 Android 还上报 `app.open`。
 
 **观察**（`screen.observe`）
 
@@ -304,7 +352,9 @@ Android 可传 `observe: true`，还需 `screen.observe`。只有界面安静且
 
 | 工具 | 能力 | 默认 / 最长等待 |
 | --- | --- | --- |
-| `device_observe({since?, includeScreenshot?})` | `screen.observe` | 30 / 120 秒 |
+| `device_open({app?, package?, url?})`（Android） | `app.open`、`app.launch` 或 `open_url` | 30 / 120 秒 |
+| `device_observe({view?, from?, until?, since?})` | `screen.observe`、控件等待或画布读屏 | 30 / 120 秒，视觉等待另计 |
+| `device_act({from, tap, maxAgeMs?, until?})` | 控件条件操作或主屏画布 | 90 / 300 秒，视觉等待另计 |
 | `device_act({steps, snapshotId?, observe?})` | `screen.act` 或 `screen.act.conditional` | 90 / 300 秒（可能等本人确认） |
 | `device_authorize({app, action, summary, content?, validMinutes})` | `screen.act` | 120 / 300 秒 |
 | `device_launch_app({package?, name?, observe?})` | `app.launch` | 30 / 120 秒 |
@@ -313,7 +363,9 @@ Android 可传 `observe: true`，还需 `screen.observe`。只有界面安静且
 
 服务端只把每个工具声明过的字段转给设备（`steps` 里也只认上表字段），Agent 塞进的其他字段一律丢弃；`authorize.action` 不接受 `pay`。
 
-**审计**：每次进入调用队列的 `screen.act` / `screen.act.conditional` / `app.launch`（不含列表；参数校验或前置检查就被拒的不算）调用结束，服务端写一条 `RiffetDeviceAction {id, sessionId, deviceId, createdAt, kind: 'act' | 'launch' | 'authorize', package?, steps: [{action, target?, effect?, code?}], category?, authorizedBy?, ok, code?}`，存设置表 `riffet-mcp:device-actions`（最近 500 条），`GET /api/sessions/:id/device-actions` 按时间倒序返回。时间线与 Web 的展示是后续任务。
+普通 Android 操作可复用同一批次末步读到的完整页面。屏幕修订号变化时重新读取，机主拒绝、接管、停止或撤权时清除旧观察。限轮委派的审计记录中，`reportedRound` 为执行者报告的操作轮号。
+
+**审计**：每次进入调用队列的 `screen.act` / `screen.act.conditional` / `app.launch`（不含列表；参数校验或前置检查就被拒的不算）以及验帧单击调用结束，服务端写一条 `RiffetDeviceAction {id, sessionId, deviceId, createdAt, kind: 'act' | 'launch' | 'authorize', package?, steps: [{action, target?, effect?, code?}], category?, authorizedBy?, ok, code?}`，存设置表 `riffet-mcp:device-actions`（最近 500 条），`GET /api/sessions/:id/device-actions` 按时间倒序返回。时间线与 Web 的展示是后续任务。
 
 ### 实现（R3，服务端）
 

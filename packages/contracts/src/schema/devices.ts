@@ -39,6 +39,7 @@ export const DeviceMobilePluginInfoSchema = z.object({
   name: z.string().min(1).max(120),
   version: z.string().min(1).max(64),
   enabled: z.boolean(),
+  active: z.boolean().optional(),
   permissions: z.array(z.string().min(1).max(120)).max(64),
   ops: z.array(z.string().min(1).max(120)).max(64),
   appScope: z.enum(['all', 'allowlist']).optional(),
@@ -80,6 +81,7 @@ export const DeviceLeaseSchema = z.object({ id: z.string(), sessionId: z.string(
 export const RiffetDeviceActionSchema = z.object({
   id: z.string(), sessionId: z.string(), deviceId: z.string(), createdAt: z.string(),
   kind: z.enum(['act', 'launch', 'authorize']).meta({ open: true }), package: z.string().optional(),
+  reportedRound: z.number().int().positive().optional(),
   steps: z.array(z.object({ action: z.string(), target: z.string().optional(), effect: z.string().optional(), code: z.string().optional() })),
   category: z.string().optional(), authorizedBy: z.string().optional(), ok: z.boolean(), code: z.string().optional(),
 });

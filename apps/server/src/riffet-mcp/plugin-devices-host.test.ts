@@ -2,8 +2,9 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DeviceInfo } from '@riffet/contracts';
+import type { DeviceCall, DeviceInfo } from '@riffet/contracts';
 import type { PluginDevicesHost } from '@riffet/plugin-api';
+import { createApp } from '../app.js';
 import type { PublicDevice } from '../auth.js';
 import { createPluginDevicesHost, type PluginDevicesHostDeps } from './plugin-devices-host.js';
 
@@ -55,6 +56,46 @@ describe('createPluginDevicesHost gates', () => {
     const { host } = setup({ groups: [] });
     const res = await host.invokePlugin(baseReq);
     expect(res).toMatchObject({ ok: false, code: 'DEVICE_NOT_ALLOWED' });
+  });
+
+  it('keeps panel previews separate from the active decision and withholds a late frame after revocation', async () => {
+    const stateDir = await tempDir();
+    const b = await createApp({ stateDir, token: 'screen-preview-test-token-more-than-24-characters', cliPath: '/nonexistent/cursor-agent' });
+    await b.dispatch.close();
+    const deviceId = b.auth.issueDevice('Phone').device.id;
+    const pluginId = 'riffet.mobile.screen-agent';
+    const calls: DeviceCall[] = [];
+    const disconnect = b.devices.connect(deviceId, (event, data) => { if (event === 'call') calls.push(data as DeviceCall); });
+    try {
+      b.devices.report(deviceId, { platform: 'android', allowControl: true, appVersion: '1', capabilities: ['plugin.call'],
+        mobilePlugins: [{ id: pluginId, name: 'Screen', version: '1', enabled: true, permissions: ['vision.capture'],
+          ops: ['capture_frame', 'watch_frame'] }] });
+      const { id: sessionId } = b.store.createSession({ projectId: b.store.createProject(stateDir, 'preview').id, kind: 'native', toolGroups: [`device:${deviceId}`] });
+      b.store.acceptNativeRun(sessionId, crypto.randomUUID(), { text: 'observe', attachmentIds: [], context: [] }, { mode: 'default' });
+      const host = createPluginDevicesHost(b);
+      const capture = (args = {}) => host.invokePlugin({ sessionId, pluginId, op: 'capture_frame', args });
+      const source = capture();
+      const result = { frameId: 'decision', width: 200, height: 300, packageName: 'example.app', supportsDecisionWatch: true };
+      b.devices.answer(deviceId, calls[0]!.callId, { ok: true, result });
+      await source;
+      expect(calls[1]?.args.op).toBe('watch_frame');
+      const show = capture({ preview: true, maxEdge: 640, sessionId: 'forged' });
+      const preview = calls[2]!;
+      expect([sessionId, 'forged']).not.toContain(preview.sessionId);
+      expect(preview.args).toEqual({ pluginId, op: 'capture_frame', args: { maxEdge: 640 } });
+      expect(host.currentFrame?.(sessionId)?.frameId).toBe('decision');
+      const file = await b.devices.attach(deviceId, preview.callId, { dataBase64: '/9j/2Q==' });
+      b.devices.answer(deviceId, preview.callId, { ok: true, result: { ...result, frameId: 'display', fileId: file.fileId } });
+      expect((await show).result).toEqual({ width: 200, height: 300, jpegBase64: '/9j/2Q==' });
+      expect(b.devices.get(preview.callId)).toBeUndefined();
+      expect(host.currentFrame?.(sessionId)?.frameId).toBe('decision');
+      expect(b.devices.get(calls[1]!.callId)?.status).toBe('pending');
+      expect(calls).toHaveLength(3);
+      const late = capture({ preview: true });
+      b.store.updateSession(sessionId, { toolGroups: [] });
+      b.devices.answer(deviceId, calls[3]!.callId, { ok: true, result });
+      expect(await late).toMatchObject({ ok: false, code: 'DEVICE_NOT_ALLOWED' });
+    } finally { disconnect(); await b.app.close(); }
   });
 
   it('rejects a device the session did not bind', async () => {

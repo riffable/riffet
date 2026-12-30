@@ -59,12 +59,16 @@ describe('member packages', () => {
     expect(manifest.memory).toEqual([{ file: 'kept.md', redactions: 1 }]);
     expect(manifest.member.target.permissionMode).toBeUndefined();
 
+    // An older or edited package cannot grant device access to the receiving member.
+    manifest.member.toolGroups.push('device:phone', 'share-screen:phone', 'share-open:phone', 'call-screen:phone');
+    const importedBytes = zipSync({ ...entries, 'manifest.json': strToU8(JSON.stringify(manifest)) });
+    expect(previewMemberImport(server.team, importedBytes, server.context).manifest.member.toolGroups).toEqual(['riffet.agents']);
     const preview = previewMemberImport(server.team, bytes, server.context);
     expect(preview.executables.map(item => item.kind).sort()).toEqual(['hook', 'mcp', 'mcp']);
     const count = server.team.list().length;
     expect(server.team.list()).toHaveLength(count);
 
-    const result = await importMemberPackage(server.team, bytes, { placeholders: { GITHUB_TOKEN: 'mine-token-value' } }, server.context);
+    const result = await importMemberPackage(server.team, importedBytes, { placeholders: { GITHUB_TOKEN: 'mine-token-value' } }, server.context);
     expect(result.member.id).not.toBe(source.id);
     expect(result.member.origin?.packageId).toBe(manifest.packageId);
     expect(result.member.capabilities).toMatchObject({ orchestrate: false, workbenchAdmin: false, delegations: true });

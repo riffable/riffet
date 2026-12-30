@@ -1,6 +1,9 @@
 import type { DeviceCapability } from '../../../../packages/contracts/src/index.js';
 import { DEVICE_BUDGET } from '../../../../packages/contracts/src/budgets.js';
 import type { PublicDevice } from '../auth.js';
+import { frameAction, frameObservation } from './screen-frames.js';
+import { controlFields, controlTarget as TARGET_PROPERTIES } from './control-input.js';
+import { DEVICE_OPEN_TOOL } from './device-open.js';
 import { AppError } from '../errors.js';
 import { deviceObserveDescription, screenRules } from '../prompts/index.js';
 import type { DeviceTool } from './tool-catalog.js';
@@ -197,12 +200,6 @@ const GESTURE_TAP_SCHEMA = {
   },
 };
 
-const TARGET_PROPERTIES = {
-  resourceId: { type: 'string', minLength: 1, maxLength: DEVICE_BUDGET.screenTargetChars, description: 'Exact resourceId.' },
-  label: { type: 'string', minLength: 1, maxLength: DEVICE_BUDGET.screenTargetChars, description: 'Exact visible label.' },
-  focused: { type: 'boolean', enum: [true] },
-};
-
 const SEARCH_SCHEMAS = ['learn_search', 'search'].map(action => ({
   type: 'object', additionalProperties: false,
   required: action === 'learn_search' ? ['action', 'ref', 'resultId', 'text'] : ['action', 'searchId', 'text'],
@@ -254,28 +251,28 @@ const CONDITIONAL_STEP_SCHEMAS = CONDITIONAL_ACTIONS.map(action => ({
 export const SCREEN_TOOLS: readonly DeviceTool[] = [
   {
     name: 'device_observe', capability: 'screen.observe', wait: { initial: 30, max: 120 },
-    description: deviceObserveDescription(),
+    description: deviceObserveDescription() + ' Use visual view for canvases. Check the page, target and deadline.',
     properties: {
+      ...controlFields(true), pageKey: frameObservation.pageKey, forgetRegion: frameObservation.forgetRegion,
       since: { type: 'string', description: 'snapshotId of your last observation, to get a diff.' },
-      includeScreenshot: { type: 'boolean', description: 'Also attach a screenshot (costs context).' },
-      annotateRefs: { type: 'boolean', description: 'Server-side only: draw the @eN Set-of-Mark boxes on the screenshot. Requires includeScreenshot; the device never receives this field.' },
+      annotateRefs: { type: 'boolean', description: 'Draw @eN boxes on a mixed screenshot.' },
     },
     args: input => {
       const since = str(input.since, 'since', 100), shot = bool(input.includeScreenshot, 'includeScreenshot');
       // Validated here but consumed by the server result path only; it must never reach the device.
       bool(input.annotateRefs, 'annotateRefs');
-      return { ...(since ? { since } : {}), ...(shot !== undefined ? { includeScreenshot: shot } : {}) };
+      return { ...(since ? { since } : {}), ...(shot !== undefined ? { includeScreenshot: shot } : {}), ...(input.autoScreenshot === true && { autoScreenshot: true }) };
     },
   },
   {
     name: 'device_act', capability: 'screen.act', wait: { initial: 90, max: 300 }, audit: 'act',
-    description: 'For a keypad or other fixed buttons, use steps as an array of exact visible labels, e.g. ["3","×","8","="], with snapshotId and observe:true. Do not translate these labels to refs. Each label must match one button. For sensitive actions like sending or deleting, use a separate tap by ref. Otherwise use step objects. Stop at the first failure (stoppedAt). Conditional batches require the latest snapshotId and allow wait_for, tap_when, type_when, wait_change, and one optional opening tap with ref. With snapshotId and observe: true, a single tap or vertical scroll by ref also rechecks the observed target. A tap_when requires a subsequent conditional step. With a fresh snapshotId and observe: true, learn_search focuses an empty search field, types text without submitting and waits for resultId. Reuse its searchId with search and new text. Each runs alone. Put wait_change last to observe a changed label for a known resourceId. wait_change and guarded actions require observe: true. Use wait_stable after launching or navigating when you do not know the next target. Set `observe: true` to return the screen afterwards. Prefer refs over x/y. Irreversible taps (send, delete, submit, order) may wait for the owner to confirm on the phone unless a device_authorize grant matches. Never try to pay or transfer money.',
+    description: 'For one tap with readback, give from and tap. Use a ref or exact button label for controls, or a point with maxAgeMs for a visual frame. Verify the result before continuing. Never repeat uncertain input. Use steps for batches and gestures, with snapshotId and observe:true for conditional steps or exact button label arrays. Stop at stoppedAt. Send or delete only in a separate tap by ref. Never pay or transfer money.',
     properties: {
+      ...controlFields(false), pageKey: frameAction.pageKey, roi: frameAction.roi,
       steps: { type: 'array', minItems: 1, maxItems: MAX_STEPS, items: { anyOf: [TARGET_PROPERTIES.label, STEP_SCHEMA, GESTURE_TAP_SCHEMA, ...CONDITIONAL_STEP_SCHEMAS, ...SEARCH_SCHEMAS] } },
-      snapshotId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'Required for label arrays, conditional steps and guarded single taps or scrolls. Omit for ordinary step objects such as multiple taps, type, swipe or back.' },
-      observe: { type: 'boolean', description: 'Return the screen after the steps.' },
+      snapshotId: { type: 'string', minLength: 1, maxLength: SNAPSHOT_CHARS, description: 'For steps only. Required with label arrays, conditional batches and guarded taps or scrolls.' },
+      observe: { type: 'boolean', description: 'For steps only. Return the resulting screen.' },
     },
-    required: ['steps'],
     args: input => {
       const steps = input.steps;
       if (!Array.isArray(steps) || steps.length < 1 || steps.length > MAX_STEPS) throw invalid(`steps must list 1 to ${MAX_STEPS} steps`);
@@ -334,6 +331,7 @@ export const SCREEN_TOOLS: readonly DeviceTool[] = [
       return { authorize: { app, action, summary, ...(content !== undefined ? { content } : {}), validMinutes } };
     },
   },
+  DEVICE_OPEN_TOOL,
   {
     name: 'device_launch_app', capability: 'app.launch', wait: { initial: 30, max: 120 }, audit: 'launch',
     description: 'Open one app and wait for the foreground. From device_list_apps, pass only package and omit name. Use name alone when only the display name is known. foreground: false comes with frontPackage / frontApp, what is in front instead (e.g. a dual-app chooser). On Android, request observe to get the target window with the launch. If observation is missing, observe separately without launching again.',
@@ -358,7 +356,7 @@ const HELP_TOPICS = ['observe', 'steps', 'flow', 'errors'] as const;
 
 export const SCREEN_HELP_TOOL = {
   name: 'device_help',
-  description: 'The phone-control guide, without touching the phone: observation format, step fields and effects, a typical send-a-message flow, errors and what to do. Read it before your first device_act.',
+  description: 'The phone-control guide, without touching the phone: observation format, step fields and effects, a typical send-a-message flow, errors and what to do. Use for advanced batches and troubleshooting.',
   inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: HELP_TOPICS, description: 'Omit for all.' } }, additionalProperties: false },
 };
 

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { NativeBackendId } from '@riffet/contracts';
 import { createApp } from '../app.js';
 
 const MASTER = 'plugin-call-test-master-token-with-more-than-24-characters';
@@ -56,8 +57,8 @@ async function boot() {
     return { id: issued.device.id, token: issued.token, calls };
   };
   const project = booted.store.createProject(dir, 'plugin');
-  const mcp = (deviceId: string) => {
-    const session = booted.store.createSession({ projectId: project.id, kind: 'native', toolGroups: ['riffet.core', `device:${deviceId}`] });
+  const mcp = (deviceId: string, backendId?: NativeBackendId) => {
+    const session = booted.store.createSession({ projectId: project.id, kind: 'native', backendId, toolGroups: ['riffet.core', `device:${deviceId}`] });
     const spec = booted.riffetMcp.server(session.id)!;
     const token = (JSON.parse(readFileSync(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;
     const rpc = (method: string, params?: unknown) => booted.app.inject({ method: 'POST', url: '/api/riffet-mcp', headers: bearer(token), payload: { method, params } }).then(response => response.json().result);
@@ -101,7 +102,7 @@ describe('device_plugin_call calls', () => {
         sessionId: session.id, deviceId: id, capability: 'plugin.call', timeoutMs: 5000,
         args: { pluginId, op, args: {} }, ...(signal ? { signal } : {}),
       });
-      const bound = ['watch_frame', 'act_if_unchanged', 'act_gestures'];
+      const bound = ['capture_frame', 'wait_visual', 'act_and_observe', 'entry_if_unchanged', 'round_if_unchanged', 'exit_if_unchanged', 'watch_frame', 'act_if_unchanged', 'act_gestures'];
       for (const op of bound) expect((await invoke(op)).error?.code).toBe('DEVICE_UNREACHABLE');
       const calls: Call[] = [];
       const connect = () => booted.devices.connect(id, (event, data) => {
@@ -178,6 +179,30 @@ describe('device_plugin_call calls', () => {
       expect(phone.calls.map(call => call.args)).toEqual(allowed.map(call => ({
         pluginId: call.pluginId, op: call.op, args: call.args ?? {},
       })));
+    } finally { await booted.close(); }
+  });
+
+  it('returns inline virtual captures once as image content and skips inactive plugins', async () => {
+    const booted = await boot();
+    try {
+      const pluginId = 'riffet.mobile.virtual-screen';
+      const mobilePlugins = [{ ...PLUGINS[0]!, active: false }, { ...PLUGINS[0]!, id: pluginId, ops: ['capture', 'status'] }];
+      const phone = await booted.device({ ...ANDROID, mobilePlugins }, call =>
+        call.args.op === 'capture' ? { jpegBase64: '/9j/2Q==', displayId: 8 } : { running: true });
+      const { rpc } = booted.mcp(phone.id, 'codex');
+      const inactive = await rpc('tools/call', { name: 'device_plugin_call', arguments: { pluginId: PLUGINS[0]!.id, op: 'snapshot' } });
+      expect(inactive.content[0].text).toContain('DEVICE_CAPABILITY_MISSING');
+      const frame = await rpc('tools/call', { name: 'device_plugin_call', arguments: { pluginId, op: 'capture' } });
+      expect(phone.calls).toHaveLength(1);
+      expect(frame.structuredContent.result).toEqual({ displayId: 8 });
+      expect(frame.content[0].text).not.toContain('jpegBase64');
+      expect(frame.content[1]).toEqual({ type: 'image', mimeType: 'image/jpeg', data: '/9j/2Q==' });
+      const claudeMcp = booted.mcp(phone.id, 'claude');
+      const claude = await claudeMcp.rpc('tools/call', { name: 'device_plugin_call', arguments: { pluginId, op: 'capture' } });
+      expect(claude.structuredContent).toBeUndefined();
+      expect(claude.content).toEqual(frame.content);
+      const status = await claudeMcp.rpc('tools/call', { name: 'device_plugin_call', arguments: { pluginId, op: 'status' } });
+      expect(status.structuredContent.result).toEqual({ running: true });
     } finally { await booted.close(); }
   });
 
@@ -261,7 +286,10 @@ describe('mobilePlugins persistence', () => {
       const record = listed.json().devices.find((item: { id: string }) => item.id === phone.id);
       expect(record.mobilePlugins).toEqual(PLUGINS);
       const mcp = booted.mcp(phone.id);
+      const leave = booted.devices.attend(phone.id);
       const result = await mcp.rpc('tools/call', { name: 'list_devices', arguments: {} });
+      leave();
+      expect(result.structuredContent.devices[0]).toMatchObject({ online: true, controlConnected: false });
       const devices = result.structuredContent.devices as Array<{ id: string; mobilePlugins?: unknown }>;
       expect(devices.find(item => item.id === phone.id)?.mobilePlugins).toEqual(PLUGINS);
     } finally { await booted.close(); }

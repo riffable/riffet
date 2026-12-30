@@ -40,6 +40,7 @@ Claude Code。Journal 管转写，Hook 管请求，画面管按键、忙闲与�
 
 - `index.ts#continuationKey` 取配置目录真实路径。同目录的提供商可跨模型家族用 `--resume` 续聊。
 - `models.ts#launchContext` 启动时取窗口（提供商 > 网关目录 > CLI）；`--mcp-config` 的 `timeout` 用毫秒。
+- 设备截图用 MCP `content`，`structuredContent` 会遮住图片。
 - `/plan` 静态列出，`/goal` 交 CLI，`/autocompact` 设置只认 CLI 列出的内置命令，同名 Skill 优先。
 - Journal 独立摄取（活跃/未释放 `uncertain` 300 ms，空闲满 30 s 5 s，事件立即唤醒）；`transcript-repairs.ts#planLifecycleRepair` 修旧游标，`input-receipts.ts#scanInputs` 续扫；用量按 `stepId` 覆盖并可静默补尾。
 - `--settings` 设 `skillOverrides.auto-mode-setup=off`，未配 `tui` 时默认 `fullscreen`；`launch.ts#inspectClaudeScreen` 判键盘归属并识引导页；`AskUserQuestion` 透传 `description`/`preview`，双栏预览与多题标 `attention`，按调用 ID 收到结果即撤下等待。作答取 `row-mapper.ts#questionAnswers`。

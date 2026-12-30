@@ -199,6 +199,9 @@ class FakeVisionPipe : VisionPipe {
 }
 
 class FakeActuator : Actuator {
+    override var supportsGuardedTargets = false
+    var browser: String? = null
+    override fun supportsWebOrigin(packageName: String) = packageName == browser
     val ops = mutableListOf<ActuatorOp>()
     val settles = mutableListOf<SettleMode>()
     var result: ActResult = ActResult.success()

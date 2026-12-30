@@ -15,6 +15,8 @@ import kotlinx.serialization.json.put
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.Closeable
+import java.io.EOFException
+import java.io.IOException
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
@@ -42,7 +44,7 @@ class T2LocalClient private constructor(
     /** Sends one serialized NDJSON command and returns the parsed response object on `ok: true`. */
     suspend fun request(op: String, extra: Map<String, Any?> = emptyMap()): JsonObject = lock.withLock {
         withContext(Dispatchers.IO) {
-            check(isOpen) { "T2 daemon socket is closed" }
+            if (!isOpen) throw IOException("T2 daemon socket is closed")
             val id = nextId++
             val req = buildJsonObject {
                 put("id", id)
@@ -61,10 +63,16 @@ class T2LocalClient private constructor(
                     }
                 }
             }
-            writer.write(req.toString())
-            writer.write("\n")
-            writer.flush()
-            val line = reader.readLine() ?: error("T2 daemon closed connection during '$op'")
+            val line = try {
+                writer.write(req.toString())
+                writer.write("\n")
+                writer.flush()
+                reader.readLine() ?: throw EOFException("T2 daemon closed connection during '$op'")
+            } catch (error: IOException) {
+                // A late response on this serialized stream must never satisfy the next request.
+                close()
+                throw error
+            }
             val obj = T2ClientJson.parseToJsonElement(line) as? JsonObject
                 ?: error("T2 daemon returned non-object JSON")
             if ((obj["ok"] as? JsonPrimitive)?.booleanOrNull != true) {

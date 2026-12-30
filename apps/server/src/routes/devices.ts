@@ -58,7 +58,7 @@ export function registerDeviceRoutes(app: FastifyInstance, deps: RouteDeps): voi
       // A device that stopped reading is dropped; it replays what it missed when it reconnects.
       if (reply.raw.writableLength > SERVER_BUDGET.eventStreamBackpressureBytes) { reply.raw.end(); return; }
       reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-    });
+    }, () => reply.raw.destroy());
     reply.raw.on('close', () => { disconnect(); streams.delete(reply.raw); });
   });
   app.post<{ Params: { callId: string } }>('/api/devices/me/calls/:callId/result', async request => devices.answer(me(request), request.params.callId, request.body));

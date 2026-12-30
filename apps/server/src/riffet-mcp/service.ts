@@ -1,12 +1,12 @@
 import { CHANGES_READ_TOOLS, workflowTools, WORKFLOW_TOOLS } from './workflow-tools.js';
 import { canSessionAskUser, isLinkedMemberSession, isPrivateMemberInteractiveSession, isPublicSession } from '../session-audience.js';
-import { toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
+import { type ScreenProgress, type ScreenProgressInput, toolObject as object, type BoundAssistantTool, type ToolDefinition } from '../assistant-capability.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { AgentToolGroup } from '@riffet/plugin-api';
 import type { AgentMember, Session, RiffetWakeup, ServerInfo, WorkItem, WorkItemQuestion, NativeBackendId } from '../../../../packages/contracts/src/index.js';
 import type { SessionReferenceService } from '../context-references/service.js';
 import type { Auth } from '../auth.js';
-import { type NativeRiffetMcpHost, type RiffetMcpServerSpec } from '../backends/types.js';
+import type { NativeBackendTraits, NativeRiffetMcpHost, RiffetMcpServerSpec } from '../backends/types.js';
 import { RIFFET_MCP_NAME } from '../extension-toggles.js';
 import { AppError } from '../errors.js';
 import { parseTriggers } from '../orchestration/automation.js';
@@ -20,6 +20,7 @@ import { workbenchAppearanceTools, type WorkbenchAppearance } from './workbench-
 import { deviceGroupIds, type DeviceChannel } from './devices.js';
 import type { NoticeLog } from './notices.js';
 import { isWindowDevice, WINDOW_TOOLS } from './window.js';
+import { canvasIssue, delegatedTools, scopedOps, whileDelegated } from './screen-frames.js';
 import { isScreenDevice, SCREEN_ERRORS, SCREEN_HELP_TOOL, SCREEN_TOOLS, screenHelp } from './screen.js';
 import { isPluginCallDevice, PLUGIN_CALL_TOOLS } from './plugin-call.js';
 import { T2Bridge } from './t2-bridge.js';
@@ -47,6 +48,9 @@ export { RIFFET_MCP_NAME };
 /** What the agent tools do (`agent-calls/service.ts`, given by `app.ts`). */
 export interface AgentCallTools {
   callsAllowed(session: Session): boolean;
+  checkScreenProgress?(session: Session, input: ScreenProgressInput): ScreenProgress | undefined;
+  canDelegateScreen?(session: Session, id: string, open?: boolean): boolean;
+  delegatedScreen?(session: Session, listing?: boolean): string | undefined;
   agentList(caller: Session, args: Record<string, unknown>): Promise<Record<string, unknown>>;
   agentCall(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
   agentWait(caller: Session, args: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>>;
@@ -98,8 +102,8 @@ export interface RiffetMcpDeps {
   activeWorkbenchRun?(sessionId: string): string | undefined;
   /** Whether the default conversation for a prewarmed project starts a task. */
   composerTasks?: (member: boolean) => boolean;
-  /** The calling backend's own MCP tool timeout, used to clamp remote and terminal waits. */
-  callerMcpTimeoutSeconds?: (backendId: NativeBackendId) => number | undefined;
+  /** The caller's MCP time limit and handling of multimodal results. */
+  callerMcpTraits?: (backendId: NativeBackendId) => Pick<NativeBackendTraits, 'mcpToolTimeoutSeconds' | 'mcpStructuredContentHidesImages'> | undefined;
   /** Whether a session runs the direct model-chat runner, which gets no Riffet MCP server. */
   isModelChat: (backendId: NativeBackendId | undefined) => boolean;
   /** Async remote-job completion delivery (SSE watchers, foreground leases). */
@@ -291,6 +295,14 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return deviceGroupIds(session).filter(id => this.deps.auth.device(id));
   }
 
+  private delegatedScreen(session: Session, listing = false): string | undefined {
+    if (session.origin?.kind !== 'call') return;
+    const id = this.deps.agentCalls?.()?.delegatedScreen?.(session, listing);
+    if (!id) return;
+    const device = this.deps.auth.device(id);
+    return device?.platform === 'android' && device.allowControl ? id : undefined;
+  }
+
   /** The host grants machines to the conversation, regardless of where it was opened. */
   private serversOf(session: Session): ServerInfo[] {
     const ids = serverGroupIds(session);
@@ -300,9 +312,12 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     return ids.map(id => byId.get(id)).filter((item): item is ServerInfo => Boolean(item));
   }
 
+  private callerMcpTraits(session: Session) {
+    return session.backendId ? this.deps.callerMcpTraits?.(session.backendId) : undefined;
+  }
+
   private remoteMaxWait(session: Session): number {
-    const callerTimeout = session.backendId ? this.deps.callerMcpTimeoutSeconds?.(session.backendId) : undefined;
-    return maxRemoteWaitSeconds(callerTimeout);
+    return maxRemoteWaitSeconds(this.callerMcpTraits(session)?.mcpToolTimeoutSeconds);
   }
 
   private remoteTools(session: Session): ToolDefinition[] {
@@ -450,6 +465,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       ...(main ? Array.from(this.catalog?.commands.values() ?? [], command => command.definition) : []),
       ...this.pluginTools(session), ...this.remoteTools(session)];
     const devices = this.devicesOf(session);
+    const delegated = !devices.length && this.delegatedScreen(session, true);
+    if (delegated) devices.push(delegated);
     if (!devices.length) return core;
     const names = Object.fromEntries(devices.map(id => [id, this.deps.auth.device(id)!.name]));
     const common = {
@@ -463,10 +480,17 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       description: `${tool.description} Errors: ${errors}.`,
       inputSchema: object({ ...tool.properties, ...common }, [...tool.required ?? [], ...(devices.length > 1 ? ['device'] : [])]),
     });
+    if (delegated) {
+      const state = this.deps.agentCalls?.()?.checkScreenProgress?.(session, {});
+      const open = state?.scope?.open ? [{
+        name: 'device_open', description: 'Open the caller-defined starting destination once before navigation. No arguments. Then verify the page with device_observe.', inputSchema: object({}),
+      }] : [];
+      return [...core, ...open, ...delegatedTools(common, state)];
+    }
     return [
       ...core, ...DEVICE_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)),
       ...(windows ? WINDOW_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
-      ...(screen ? [...SCREEN_TOOLS.map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL] : []),
+      ...(screen ? [...SCREEN_TOOLS.filter(tool => tool.name !== 'device_open' || virtual).map(tool => listed(tool, `${DEVICE_ERRORS}, ${SCREEN_ERRORS}`)), SCREEN_HELP_TOOL] : []),
       ...(pluginCalls ? PLUGIN_CALL_TOOLS.map(tool => listed(tool, DEVICE_ERRORS)) : []),
       ...(virtual ? t2ToolDefinitions(devices, names) : []),
       ...(realtimeDevices.length ? realtimeCanvasToolDefinitions(realtimeDevices, names) : []),
@@ -512,6 +536,10 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     // Native validation may await process/RPC evidence; re-read revocation and tool groups before dispatch.
     session = this.deps.store.getSession(sessionId);
     if (session.archivedAt) throw new AppError('ARCHIVED_SESSION', 'This conversation is archived', 409);
+    if (raw.name === 'device_open' && raw.arguments !== undefined &&
+        (!raw.arguments || typeof raw.arguments !== 'object' || Array.isArray(raw.arguments))) {
+      return errorResult('INVALID_ARGUMENT', 'Expected a destination object');
+    }
     const args = (raw.arguments && typeof raw.arguments === 'object' && !Array.isArray(raw.arguments) ? raw.arguments : {}) as Record<string, unknown>;
     if (typeof raw.name === 'string' && TERMINAL_NAMES.has(raw.name)) {
       const terminal = this.deps.terminal?.();
@@ -522,7 +550,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         return textResult(await callTerminalTool(terminal, raw.name, args, {
           projectId: session.projectId,
           findTerminal: id => this.deps.store.findTerminal(id),
-          callerSeconds: session.backendId ? this.deps.callerMcpTimeoutSeconds?.(session.backendId) : undefined,
+          callerSeconds: this.callerMcpTraits(session)?.mcpToolTimeoutSeconds,
           signal,
         }));
       } catch (error) {
@@ -594,7 +622,7 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} requires a paired Android phone in this conversation`);
       }
       try {
-        return await callT2Tool({ bridge: this.t2Bridge(), devices: t2Devices, name: raw.name, args, signal, sessionId: session.id });
+        return this.deviceOutput(session, await callT2Tool({ bridge: this.t2Bridge(), devices: t2Devices, name: raw.name, args, signal, sessionId: session.id }));
       } catch (error) {
         if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
         throw error;
@@ -743,8 +771,32 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       if (!calls || isLinkedMemberSession(session) || !calls.callsAllowed(session)) return errorResult('TOOL_NOT_AVAILABLE', `${raw.name} is not available in this conversation`);
       try {
         switch (raw.name) {
-          case 'agent_list': return textResult(await calls.agentList(session, args));
-          case 'agent_call': return textResult(await calls.agentCall(session, args, signal));
+          case 'agent_list': {
+            const view = await calls.agentList(session, args);
+            if (args.screenCall === undefined || !view.screenProgress || typeof view.call !== 'string') return textResult(view);
+            const owner = this.deps.store.getSession(session.id);
+            const devices = this.devicesOf(owner).filter(id => this.deps.auth.device(id)?.allowControl &&
+              calls.canDelegateScreen?.(owner, id, !!(view.screenProgress as ScreenProgress).scope?.open));
+            return textResult({ ...view, ...this.deps.devices.audit.screenReport(view.call, devices) });
+          }
+          case 'agent_call': {
+            if (args.screenDevice !== undefined) {
+              const id = stringArg(args, 'screenDevice', 100, true)!;
+              if (!this.devicesOf(session).includes(id) || !calls.canDelegateScreen?.(session, id)) {
+                return errorResult('DEVICE_NOT_ALLOWED', 'The owner must enable screen delegation on this conversation');
+              }
+              const device = this.deps.auth.device(id);
+              if (device?.platform !== 'android' || !device.allowControl || !this.deps.devices.online(id)) {
+                return errorResult('DEVICE_UNREACHABLE', 'The selected Android control channel is not connected');
+              }
+              if ((args.screenScope as ScreenProgress['scope'])?.open && !device.capabilities?.includes('app.open')) {
+                return errorResult('DEVICE_CAPABILITY_MISSING', 'The selected phone cannot open a fixed starting destination');
+              }
+              const issue = canvasIssue(device, args.screenScope !== undefined ? scopedOps : undefined);
+              if (issue) return errorResult('DEVICE_CAPABILITY_MISSING', issue);
+            }
+            return textResult(await calls.agentCall(session, args, signal));
+          }
           case 'agent_wait': return textResult(await calls.agentWait(session, args, signal));
           case 'agent_stop': return textResult(await calls.agentStop(session, args));
           case 'agent_read': return textResult(await calls.agentRead(session, args));
@@ -779,6 +831,26 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
         throw error;
       }
     }
+    if (screenTool && !this.devicesOf(session).length) {
+      const id = this.delegatedScreen(session);
+      if (id) {
+        if ('pageKey' in args || 'forgetRegion' in args || !['device_open', 'device_observe', 'device_act'].includes(screenTool.name)) {
+          return errorResult('DEVICE_NOT_ALLOWED', 'This call only has canvas observation and guarded taps');
+        }
+        try {
+          const calls = this.deps.agentCalls?.();
+          const check = calls?.checkScreenProgress?.bind(calls, session);
+          if (!check) return errorResult('DEVICE_NOT_ALLOWED', 'Cannot verify screen delegation');
+          const granted = () => this.delegatedScreen(this.deps.store.getSession(session.id)) === id;
+          const result = await whileDelegated(this.deps.store, session.id, granted, signal,
+            stop => callDeviceTool(this.deps, session, [id], screenTool, args, stop, check, granted));
+          return this.deviceOutput(session, result);
+        } catch (error) {
+          if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
+          throw error;
+        }
+      }
+    }
     // A group removed from the conversation stops working at once, even in a CLI launched with it.
     const available = screenTool || raw.name === SCREEN_HELP_TOOL.name ? this.screenTools(session)
       : windowTool ? this.windowTools(session)
@@ -787,7 +859,8 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     if (!available) return errorResult('TOOL_NOT_AVAILABLE', `${String(raw.name)} is not available in this conversation`);
     try {
       if (raw.name === SCREEN_HELP_TOOL.name) return { content: [{ type: 'text', text: screenHelp(args) }] };
-      return deviceTool ? await callDeviceTool(this.deps, session, this.devicesOf(session), deviceTool, args, signal) : await this.call(session, tool!.name, args);
+      if (deviceTool) return this.deviceOutput(session, await callDeviceTool(this.deps, session, this.devicesOf(session), deviceTool, args, signal));
+      return await this.call(session, tool!.name, args);
     }
     catch (error) {
       if (error instanceof AppError && error.statusCode < 500) return errorResult(error.code, error.message);
@@ -901,7 +974,22 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
       }
       case 'list_devices': {
         const usable = new Set(this.devicesOf(session));
-        return textResult({ devices: this.deps.devices.list().filter(device => usable.has(device.id)) });
+        const delegated = !usable.size && this.delegatedScreen(session);
+        return textResult({ devices: this.deps.devices.list().filter(d => usable.has(d.id) || delegated === d.id)
+          .map(device => {
+            const controlConnected = this.deps.devices.online(device.id);
+            if (delegated) {
+              const screenProgress = this.deps.agentCalls?.()?.checkScreenProgress?.(session, {});
+              const tools = screenProgress?.scope?.open && !screenProgress.opening ? ['device_open', 'device_observe', 'device_act'] : ['device_observe', 'device_act'];
+              return { id: device.id, name: device.name, platform: device.platform, controlConnected, scope: 'main-screen', tools, screenProgress };
+            }
+            const issue = canvasIssue(device);
+            return { ...device, controlConnected, supportsScreenScope: !issue && !canvasIssue(device, scopedOps),
+              canDelegateOpen: Boolean(controlConnected && !issue && device.capabilities.includes('app.open') &&
+                this.deps.agentCalls?.()?.canDelegateScreen?.(session, device.id, true)),
+              canDelegateScreen: Boolean(controlConnected && !issue && this.deps.agentCalls?.()?.canDelegateScreen?.(session, device.id)),
+              ...(device.platform === 'android' && device.allowControl && issue ? { screenIssue: issue } : {}) };
+          }) });
       }
       case 'agent_member': {
         const team = this.deps.team?.();
@@ -914,4 +1002,10 @@ export class RiffetMcpService implements NativeRiffetMcpHost {
     }
   }
 
+  /** Device results also carry their metadata in the text block alongside the image. */
+  private deviceOutput(session: Session, result: McpToolResult): McpToolResult {
+    if (!this.callerMcpTraits(session)?.mcpStructuredContentHidesImages || !result.content.some(block => block.type === 'image')) return result;
+    const { structuredContent: _metadata, ...visible } = result;
+    return visible;
+  }
 }

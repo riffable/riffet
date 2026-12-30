@@ -191,6 +191,13 @@ describe('callT2Tool dispatch', () => {
     expect(bridge.getStatus).toHaveBeenCalledWith('dev1', DEVICES);
   });
 
+  it('reports a stale wireless pairing without claiming adb is ready', async () => {
+    const wireless = { paired: true, phase: 'FAILED', detail: 'No service' };
+    const bridge = fakeBridge({ getStatus: vi.fn(async () => ({ adbState: 'ready', running: false, wireless })) });
+    const result = await call('device_virtual_status', {}, bridge);
+    expect(result.structuredContent).toMatchObject({ adbState: 'paired', running: false, wireless });
+  });
+
   it('launch forwards package, component and dimensions', async () => {
     const bridge = fakeBridge();
     const result = await call('device_virtual_launch', { packageName: 'com.example.app', component: 'com.example.app/.Main', width: 720, height: 1280, dpi: 320 }, bridge);

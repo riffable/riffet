@@ -29,7 +29,8 @@ describe('orchestration submissions', () => {
     const { projectDir, store, nativeBackends, dispatch, call } = await boot();
     await dispatch.close();
     const project = store.createProject(projectDir, 'handoff');
-    const source = store.createSession({ projectId: project.id, kind: 'native', title: 'Imported conversation' });
+    const source = store.createSession({ projectId: project.id, kind: 'native', title: 'Imported conversation',
+      toolGroups: ['device:phone', 'share-screen:phone', 'share-open:phone'] });
     store.indexMessages([
       { sessionId: source.id, messageId: 'native-user', kind: 'user', text: 'Keep the migration backwards compatible', at: '2026-01-01T00:00:00.000Z' },
       { sessionId: source.id, messageId: 'native-assistant', kind: 'assistant', text: 'The old reader still accepts the new format', at: '2026-01-01T00:01:00.000Z' },
@@ -38,6 +39,7 @@ describe('orchestration submissions', () => {
     const fork = await call('POST', `/api/sessions/${source.id}/fork`, { clientSessionId: 'history-fork', commandId: 'fork-command' });
     expect(fork.statusCode).toBe(202);
     expect(fork.json().run).toBeUndefined();
+    expect(store.getSession('history-fork').toolGroups).toEqual(['device:phone']);
     expect(store.listRuns('history-fork')).toHaveLength(0);
     // Retrying an idle fork with the same idempotency keys returns the created session.
     expect((await call('POST', `/api/sessions/${source.id}/fork`, { clientSessionId: 'history-fork', commandId: 'fork-command' })).json()).toMatchObject({ session: { id: 'history-fork' } });

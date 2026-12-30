@@ -45,6 +45,8 @@ export const LANE_WINDOW = {
  */
 export const DEVICE_BUDGET = {
   screenStepTimeoutMs: 10_000,
+  /** Local read-only hints for previously observed canvas regions. */
+  screenRegionHints: 64,
   screenTargetChars: 300,
   /** Separate a changed reading from the independent observation after a guarded tap. */
   screenRecheckMs: 120,
@@ -62,6 +64,10 @@ export const LINK_PUSH_BUDGET = {
 
 /** Android virtual-screen / T2 bridge: loopback frame framing and captured-image decode ceilings. */
 export const VIRTUAL_SCREEN_BUDGET = {
+  /** Wait for a video frame before returning to JPEG on this screen. */
+  firstFrameTimeoutMs: 10_000,
+  /** Read-only status probes do not start the wireless daemon. */
+  statusTimeoutMs: 4_000,
   /** Largest declared VS2 frame the incremental framer accepts before it resyncs (64 MiB). */
   maxFrameBytes: 64 * MIB,
   /** Sharp `limitInputPixels` for a captured frame before grid/SOM overlay (64 Mi pixels). */

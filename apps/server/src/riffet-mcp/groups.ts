@@ -1,4 +1,4 @@
-import { isToolGroupId, TOOL_GROUP_MAX, type ToolGroupId } from '../../../../packages/contracts/src/index.js';
+import { isScreenDelegationGroup, isToolGroupId, TOOL_GROUP_MAX, type ToolGroupId } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 
 export { isToolGroupId };
@@ -15,9 +15,28 @@ export function toolGroupList(value: unknown, name = 'toolGroups'): ToolGroupId[
   return groups;
 }
 
+// The caller picks a share permission. Only AgentCallService can create the child grant.
+export function validateScreenGroups(groups: readonly ToolGroupId[], current: readonly ToolGroupId[] = [], member = false): void {
+  for (const group of groups) {
+    if (member && isScreenDelegationGroup(group) && !current.includes(group)) {
+      throw new AppError('INVALID_TOOL_GROUPS', 'Team members cannot grant screen delegation');
+    }
+    if (group.startsWith('call-screen:') && !current.includes(group)) {
+      throw new AppError('INVALID_TOOL_GROUPS', 'Only a new work call can receive a delegated screen');
+    }
+    if (group.startsWith('share-screen:') && !groups.includes(`device:${group.slice('share-screen:'.length)}`)) {
+      throw new AppError('INVALID_TOOL_GROUPS', 'Screen delegation requires control of the same device');
+    }
+    if (group.startsWith('share-open:') && !groups.includes(`share-screen:${group.slice('share-open:'.length)}`)) {
+      throw new AppError('INVALID_TOOL_GROUPS', 'Opening a destination requires screen delegation on the same device');
+    }
+  }
+}
+
 /** Linked pickers may echo or omit hidden machines. Only the host can change the grants. */
 export function linkedToolGroups(groups: ToolGroupId[], current: readonly ToolGroupId[] = []): ToolGroupId[] {
   const added = groups.filter(group => !current.includes(group));
+  if (added.some(isScreenDelegationGroup)) throw new AppError('INVALID_TOOL_GROUPS', 'Only the local owner can delegate a screen');
   if (added.some(group => group.startsWith('server:'))) {
     throw new AppError('INVALID_TOOL_GROUPS', 'A request over a server link cannot grant access to another server');
   }
@@ -27,8 +46,12 @@ export function linkedToolGroups(groups: ToolGroupId[], current: readonly ToolGr
   return toolGroupList([...kept, ...added]);
 }
 
-/** Refuses a `device:<id>` group naming a device that is not paired. */
+/** Device controls and their delegation grants belong to the same pairing. */
+export function isPairedGroup(group: ToolGroupId, paired: (id: string) => boolean): boolean {
+  return (!group.startsWith('device:') && !isScreenDelegationGroup(group)) || paired(group.slice(group.indexOf(':') + 1));
+}
+
 export function requirePairedDevices(groups: readonly ToolGroupId[], paired: (id: string) => boolean): void {
-  const unknown = groups.find(group => group.startsWith('device:') && !paired(group.slice('device:'.length)));
+  const unknown = groups.find(group => !isPairedGroup(group, paired));
   if (unknown) throw new AppError('UNKNOWN_DEVICE', `${unknown} names no paired device`, 400);
 }

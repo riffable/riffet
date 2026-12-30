@@ -40,6 +40,8 @@ co-change:
 
 ## 外部行为
 
+- `devices.currentFrame` 只读当前会话的有效主屏引用。插件用 `receipt` 区分输入和等待结果。
+
 - `speech.ts#SpeechProvider` 的整轮接口可选。写入边界只用于传输，提供方在本次播放内选择推理边界。
 
 - `kit/context-transcript.ts#projectTranscript` 接受递归字段投影，无法编码成 JSON 时按行读取。

@@ -774,6 +774,15 @@ msgstr "停止此路输出"
 msgid "允许在各自的 Worktree 中写入"
 msgstr "允许在各自的 Worktree 中写入"
 
+#. placeholder {0}: device.name
+#: src/app/session/ToolsPicker.tsx
+msgid "允许委派 {0} 主屏"
+msgstr "允许委派 {0} 主屏"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "允许委派时打开指定应用和链接"
+msgstr "允许委派时打开指定应用和链接"
+
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
 msgstr "先停止当前任务再交接"
@@ -3816,6 +3825,10 @@ msgstr "预览图片：{0}"
 #: src/app/session/MessageAttachments.tsx
 msgid "预览图片：{name}"
 msgstr "预览图片：{name}"
+
+#: src/app/session/ToolsPicker.tsx
+msgid "首轮主屏授权 · {name}"
+msgstr "首轮主屏授权 · {name}"
 
 #: src/app/session/MarkLayer.tsx
 msgctxt "session-highlight-action"

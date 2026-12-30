@@ -90,6 +90,14 @@ object GesturePlanner {
 class GestureFrame(
     private val expectedPlace: ForegroundPlace,
     private val expiresAt: TimeMark,
+    val exitOnly: Boolean = false,
+    val entryLabel: String? = null,
+    val roundLabel: String? = null,
+    val pageLabel: String? = null,
+    /** Explicit image-only area within expectedPlace. Never applies to exit controls. */
+    val visualRegion: RectNorm? = null,
+    /** If set, the host must verify the active browser's HTTPS origin at dispatch. */
+    val webHost: String? = null,
     private val isCurrent: () -> Boolean,
 ) {
     fun rejection(activePlace: ForegroundPlace?): ActResult? = when {
@@ -162,6 +170,12 @@ data class ActResult(
 
 /** Host-owned action execution port shared by all mobile plugins. */
 interface Actuator {
+    /** Opt in only when the host verifies entry, exit and round constraints at dispatch. */
+    val supportsGuardedTargets: Boolean get() = false
+
+    /** Whether the host recognizes this browser's native address control. */
+    fun supportsWebOrigin(packageName: String): Boolean = false
+
     suspend fun perform(
         op: ActuatorOp,
         settle: SettleMode = SettleMode.NONE,

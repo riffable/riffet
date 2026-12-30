@@ -2,7 +2,7 @@ import { workflowTarget } from './workflow.js';
 import { randomUUID } from 'node:crypto';
 import { isLinkedMemberSession, isPublicSession } from '../session-audience.js';
 import {
-  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, isStandingMemberBackend,
+  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, isScreenDelegationGroup, isStandingMemberBackend,
   type WorkflowStep, type WorkflowAttempt, type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
   type NativeRunInput, type Project, type RiffetNotice, type Run, type Session, type SessionTitleSource, type ToolGroupId,
@@ -18,6 +18,8 @@ import { AgentDirectory, agentValue, bounded, memberValue, modelSelection, parse
 import { CallResults, runOf, type TurnResult } from './results.js';
 import { ACTIVE_SESSION_STATES, endedRun, isCancelledRun, isTerminalCallState, receivedRun, resultReady, runningRun, steerFallbackRun, steerRun, uncertainRun } from './state.js';
 import { executionOfLifecycle, lifecycleOf } from '../store/run-lifecycle.js';
+import type { ScreenProgress, ScreenProgressInput } from '../assistant-capability.js';
+import { advanceScreen, screenBrief, screenCheckpoint, screenProgress } from './screen-progress.js';
 import { AgentCallStore, type CallTurnRow } from './store.js';
 
 /*
@@ -36,7 +38,7 @@ export interface AgentCallDeps {
   store: Store;
   timeline: Pick<TimelineService, 'ready' | 'outline' | 'page' | 'turnText'> & Partial<Pick<TimelineService, 'runTurn'>>;
   orchestration: {
-    start(body: NativeSessionRequest, text: string, origin: { kind: 'call'; sessionId: string; runId?: string }, ids: { sessionId: string; commandId: string }, options?: { titleSource?: SessionTitleSource }): Promise<{ id: string }>;
+    start(body: NativeSessionRequest, text: string, origin: { kind: 'call'; sessionId: string; runId?: string }, ids: { sessionId: string; commandId: string }, options?: { titleSource?: SessionTitleSource; screenDevice?: string; beforeLaunch?: () => void }): Promise<{ id: string }>;
     message(sessionId: string, text: string, commandId: string): Run;
     steer?(sessionId: string, text: string, commandId: string): Promise<AgentCallSteerAttempt>;
   };
@@ -76,6 +78,8 @@ export class AgentCallService {
   private readonly results: CallResults;
   private readonly delivery: DeliveryCoordinator;
   private readonly off: Array<() => void> = [];
+  /** Only held until orchestration returns and the new first turn is recorded. */
+  private readonly openingScreens = new Map<string, { sessionId: string; progress?: ScreenProgress }>();
   /** In-flight stops keyed by the concrete run id being stopped. */
   private readonly stopping = new Map<string, Promise<TurnResult>>();
   /**
@@ -146,13 +150,17 @@ export class AgentCallService {
   }
 
   /** Client cards include current progress. The caller's tool list also omits server-initiated calls. */
-  list(callerSessionId: string, audience: 'client' | 'caller' = 'client'): AgentCall[] {
+  list(callerSessionId: string, audience: 'client' | 'caller' = 'client'): Array<AgentCall & { screenProgress?: ScreenProgress }> {
     const clientView = audience === 'client';
     const entries = this.calls.forCaller(callerSessionId).filter(entry => clientView || !entry.turns[0]?.byServer);
     const members = entries.some(entry => entry.session.agentMemberId)
       ? new Map(this.deps.team?.()?.list({ includeArchived: true }).map(member => [member.id, member.name]))
       : undefined;
-    return entries.map(entry => this.results.view(entry, clientView, members?.get(entry.session.agentMemberId ?? '')));
+    return entries.map(entry => {
+      const view = this.results.view(entry, clientView, members?.get(entry.session.agentMemberId ?? ''));
+      const state = entry.turns[0]?.screen;
+      return !clientView && state && !state.superseded ? { ...view, screenProgress: screenProgress(state) } : view;
+    });
   }
 
   /** Forgets the turns of deleted conversations. */
@@ -192,6 +200,12 @@ export class AgentCallService {
   async agentList(caller: Session, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
     this.requireCaller(caller);
     const named = stringArg(args, 'agent', 300, false);
+    if (args.screenCall !== undefined) {
+      if (named) throw new AppError('INVALID_ARGUMENT', 'Specify screenCall or agent, not both');
+      const { session, first } = this.owned(caller, stringArg(args, 'screenCall', 200, true)!);
+      if (!first.screen || first.mode !== 'work') throw new AppError('CALL_NOT_FOUND', 'No bounded screen task for this call', 404);
+      return { call: session.id, state: session.state, screenProgress: screenProgress(first.screen), superseded: !!first.screen.superseded };
+    }
     if (named) return await this.directory.describe(caller, named);
     const { agents, note } = await this.directory.callable(caller);
     return { agents, calls: this.callsOf(caller), ...(note ? { note } : {}) };
@@ -206,6 +220,7 @@ export class AgentCallService {
       title: call.title, mode: call.mode, state: call.state, turns: call.turns.length,
       ...(call.turns.at(-1)?.runId ? { latestRunId: call.turns.at(-1)!.runId } : {}),
       ...(call.model ? { model: call.model } : {}),
+      ...(call.screenProgress && { screenProgress: call.screenProgress }),
     }));
   }
 
@@ -219,6 +234,10 @@ export class AgentCallService {
     const callId = stringArg(args, 'call', 200, false);
     if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before the call opened', 499);
 
+    if (!args.screenDevice && ['screenRoundLimit', 'screenRoundStart', 'screenResumeFrom', 'screenScope'].some(k => args[k] !== undefined)) {
+      throw new AppError('INVALID_ARGUMENT', 'Screen task options require screenDevice');
+    }
+    if (callId && args.screenDevice !== undefined) throw new AppError('INVALID_ARGUMENT', 'screenDevice is only available when opening a new call');
     const opened = callId
       ? await this.follow(caller, callId, prompt, callerRunId)
       : { turn: await this.open(caller, args, prompt, callerRunId, signal) };
@@ -413,15 +432,77 @@ export class AgentCallService {
     return title || undefined;
   }
 
+  canDelegateScreen(caller: Session, id: string, open = false): boolean {
+    return !caller.archivedAt && !isPublicSession(caller) && !caller.agentMemberId &&
+      (!caller.origin || caller.origin.kind === 'fork' || caller.origin.kind === 'handoff' || caller.origin.kind === 'attempt') &&
+      caller.toolGroups?.includes(`device:${id}`) === true && caller.toolGroups.includes(`share-screen:${id}`) &&
+      (!open || caller.toolGroups.includes(`share-open:${id}`));
+  }
+
+  /** A scoped screen grant belongs to the original work turn, never to a follow-up or fork. */
+  delegatedScreen(session: Session, listing = false): string | undefined {
+    if (session.archivedAt || session.origin?.kind !== 'call' || !session.origin.sessionId || session.origin.groupId) return;
+    const id = session.toolGroups?.find(group => group.startsWith('call-screen:'))?.slice('call-screen:'.length);
+    if (!id) return;
+    const first = this.calls.firstForCall(session.id);
+    // The CLI can request its schema while start() is returning. Execution always needs the recorded turn.
+    const opening = this.openingScreens.get(id);
+    if (!first && (!listing || opening?.sessionId !== session.id)) return;
+    if (first && (first.byServer || first.mode !== 'work' || first.callerSessionId !== session.origin.sessionId ||
+        first.screen?.superseded || first.abandonedByStop || this.stopping.has(first.runId) || this.ended(first.runId))) return;
+    let owner: Session;
+    try { owner = this.deps.store.getSession(session.origin.sessionId); } catch { return; }
+    return this.canDelegateScreen(owner, id, !!(first ? first.screen : opening?.progress)?.scope?.open) ? id : undefined;
+  }
+
+  checkScreenProgress(session: Session, input: ScreenProgressInput): ScreenProgress | undefined {
+    const first = this.calls.firstForCall(session.id);
+    if (!first && !Object.keys(input).length) {
+      const id = this.delegatedScreen(session, true);
+      return id ? this.openingScreens.get(id)?.progress : undefined;
+    }
+    if (!first?.screen) {
+      if (input.open || input.completedRounds !== undefined || input.currentRound !== undefined || input.settledRound !== undefined) {
+        throw new AppError('INVALID_ARGUMENT', 'This call has no round limit');
+      }
+      return;
+    }
+    if (!this.delegatedScreen(this.deps.store.getSession(session.id))) throw new AppError('DEVICE_NOT_ALLOWED', 'Screen grant ended', 403);
+    const next = advanceScreen(first.screen, input);
+    // Preserve the latest observed boundary even if the associated tap is refused.
+    if (next.currentRound !== first.screen.currentRound || next.settledRound !== first.screen.settledRound ||
+        next.opening !== first.screen.opening || next.navigating !== first.screen.navigating) this.calls.saveScreen(first.runId, next);
+    const progress = screenProgress(next);
+    if (input.tap && !input.exitOnly) {
+      if (progress.exitOnly) throw new AppError('DEVICE_NOT_ALLOWED', 'Round limit reached. Only observe or use a verified exit.', 403);
+      if (input.currentRound && next.settledRound === input.currentRound) {
+        throw new AppError('DEVICE_NOT_ALLOWED', 'This round has settled. Observe the next round or use a verified exit.', 403);
+      }
+    }
+    return progress;
+  }
+
+  private screenSource(caller: Session, callId: string, device: string) {
+    const { first, session } = this.owned(caller, callId);
+    if (first.mode !== 'work' || !first.screen || first.screen.superseded || !session.toolGroups?.includes(`call-screen:${device}`)) {
+      throw new AppError('DEVICE_NOT_ALLOWED', 'Resume the latest bounded work call for this screen', 403);
+    }
+    const run = runOf(this.deps.store, first.runId);
+    if (!run || !endedRun(run, 'agent-calls/service.screenSource') || this.stopping.has(first.runId) || this.unfinishedRuns(callId).length) {
+      throw new AppError('CALL_BUSY', 'The previous screen task must finish before resuming', 409);
+    }
+    return { runId: first.runId, screen: first.screen };
+  }
+
   /**
    * Capabilities a provider `work` call inherits from its caller: keeps the caller's selected
    * tool groups (devices, remote servers, plugins, etc.) except loop/delegation-only groups.
-   * Read-only consultations, shared chats, and archived callers do not inherit.
+   * Read-only consultations, shared chats, archived callers, and bounded `screenDevice` calls do not inherit.
    */
-  private inheritedToolGroups(caller: Session, mode: AgentCallMode): ToolGroupId[] | undefined {
-    if (mode !== 'work' || caller.archivedAt || isPublicSession(caller)) return undefined;
+  private inheritedToolGroups(caller: Session, mode: AgentCallMode, screenDevice: string | undefined): ToolGroupId[] | undefined {
+    if (mode !== 'work' || screenDevice || caller.archivedAt || isPublicSession(caller)) return undefined;
     const inherited = (caller.toolGroups ?? []).filter(group =>
-      group !== AGENT_CALL_TOOL_GROUP && !group.startsWith('share-screen:') && !group.startsWith('call-screen:'));
+      group !== AGENT_CALL_TOOL_GROUP && !isScreenDelegationGroup(group));
     return inherited.length ? inherited : undefined;
   }
 
@@ -433,7 +514,17 @@ export class AgentCallService {
     const worktree = booleanArg(args, 'worktree');
     if (worktree && mode !== 'work') throw new AppError('INVALID_ARGUMENT', 'worktree is only used with mode "work"');
     const memberId = parseMemberValue(value);
+    const screenDevice = stringArg(args, 'screenDevice', 100, false);
+    if (args.screenDevice !== undefined && (!screenDevice || memberId || mode !== 'work' || !this.canDelegateScreen(caller, screenDevice))) {
+      throw new AppError('DEVICE_NOT_ALLOWED', 'A provider work call requires the owner to enable screen delegation for this device', 403);
+    }
     if (memberId) return await this.openMember(caller, memberId, mode, worktree, prompt, callerRunId, signal);
+    const resume = stringArg(args, 'screenResumeFrom', 200, args.screenResumeFrom !== undefined);
+    const previous = resume && screenDevice ? this.screenSource(caller, resume, screenDevice) : undefined;
+    const screen = screenCheckpoint(args, previous?.screen);
+    if (screen?.scope?.open && (!screenDevice || !this.canDelegateScreen(caller, screenDevice, true))) {
+      throw new AppError('DEVICE_NOT_ALLOWED', 'A starting destination requires the owner’s separate launch grant', 403);
+    }
     const { entry, profile, pin } = await this.directory.target(caller, value);
     if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before the call opened', 499);
     const profileId = profile.id;
@@ -455,16 +546,47 @@ export class AgentCallService {
     if (signal?.aborted) throw new AppError('CALL_ABORTED', 'The request was cancelled before starting the call', 499);
     const title = titleFromMessage(prompt) || entry.label;
     const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
-    const text = this.brief(caller, mode, project, prompt, undefined, worktree);
-    const toolGroups = this.inheritedToolGroups(caller, mode);
-    const session = await this.deps.orchestration.start({
-      projectId: project.id, title, backendId: entry.backendId, backendProfileId: profileId,
-      agentMemberId: null,
-      ...(model ? { model } : {}), ...(approval ? { approval } : {}), ...(toolGroups ? { toolGroups } : {}),
-    }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
+    const brief = this.brief(caller, mode, project, prompt, undefined, worktree);
+    const text = screenDevice ? `[Riffet] ${screenBrief(screen)}\n\n${brief}` : brief;
+    const toolGroups = this.inheritedToolGroups(caller, mode, screenDevice);
+    const beforeLaunch = () => {
+      if (!screenDevice || !this.canDelegateScreen(this.deps.store.getSession(caller.id), screenDevice, !!screen?.scope?.open)) {
+        throw new AppError('DEVICE_NOT_ALLOWED', 'Screen delegation was revoked', 403);
+      }
+      if (resume) this.screenSource(caller, resume, screenDevice);
+    };
+    if (screenDevice) {
+      beforeLaunch();
+      // Revoking the parent's share pauses access. Re-enabling it cannot create a second operator.
+      const busy = this.openingScreens.has(screenDevice) || this.deps.store.listActiveRuns().some(run => {
+        const child = this.deps.store.getSession(run.sessionId);
+        if (!child.toolGroups?.includes(`call-screen:${screenDevice}`)) return false;
+        const first = this.calls.firstForCall(child.id);
+        return first && !this.ended(first.runId);
+      });
+      if (busy) throw new AppError('CALL_BUSY', 'The delegated screen is already in use', 409);
+      this.openingScreens.set(screenDevice, { sessionId, ...(screen && { progress: screenProgress(screen) }) });
+    }
+    let session: { id: string };
+    try {
+      session = await this.deps.orchestration.start({
+        projectId: project.id, title, backendId: entry.backendId, backendProfileId: profileId,
+        agentMemberId: null,
+        ...(model ? { model } : {}), ...(approval ? { approval } : {}), ...(toolGroups ? { toolGroups } : {}),
+      }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT, ...(screenDevice ? { screenDevice, beforeLaunch } : {}) });
+    } finally {
+      if (screenDevice) this.openingScreens.delete(screenDevice);
+    }
     const run = this.deps.store.listRuns(session.id)[0];
     if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);
-    this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, createdAt: run.createdAt });
+    this.deps.store.transaction(() => {
+      if (resume && screenDevice && previous) {
+        const source = this.screenSource(caller, resume, screenDevice);
+        if (JSON.stringify(source.screen) !== JSON.stringify(previous.screen)) throw new AppError('CALL_BUSY', 'The previous screen task changed', 409);
+        this.calls.saveScreen(source.runId, { ...source.screen, superseded: true });
+      }
+      this.calls.insert({ runId: run.id, callId: session.id, callerSessionId: caller.id, ...(callerRunId ? { callerRunId } : {}), prompt, mode, screen, createdAt: run.createdAt });
+    });
     this.emitChange(caller.id);
     const notes = [note, limited].filter((item): item is string => Boolean(item));
     return { ...this.calls.get(run.id)!, ...(notes.length ? { notes } : {}) };

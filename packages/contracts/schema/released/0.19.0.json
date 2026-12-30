@@ -28281,6 +28281,7 @@
                 "screen.act",
                 "screen.act.conditional",
                 "app.launch",
+                "app.open",
                 "riffet.appearance",
                 "window.capture",
                 "plugin.call"
@@ -28358,6 +28359,9 @@
                   "maxLength": 64
                 },
                 "enabled": {
+                  "type": "boolean"
+                },
+                "active": {
                   "type": "boolean"
                 },
                 "permissions": {
@@ -28514,6 +28518,7 @@
                 "screen.act",
                 "screen.act.conditional",
                 "app.launch",
+                "app.open",
                 "riffet.appearance",
                 "window.capture",
                 "plugin.call"
@@ -28574,6 +28579,9 @@
                   "maxLength": 64
                 },
                 "enabled": {
+                  "type": "boolean"
+                },
+                "active": {
                   "type": "boolean"
                 },
                 "permissions": {
@@ -28661,6 +28669,7 @@
               "screen.act",
               "screen.act.conditional",
               "app.launch",
+              "app.open",
               "riffet.appearance",
               "window.capture",
               "plugin.call"
@@ -28842,6 +28851,11 @@
           },
           "package": {
             "type": "string"
+          },
+          "reportedRound": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
           },
           "steps": {
             "type": "array",

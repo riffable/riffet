@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -31,9 +32,9 @@ import riffet.mobile.plugin.MobilePluginManifest
 import riffet.mobile.plugin.PluginCallContext
 import riffet.mobile.plugin.PluginCallResult
 import riffet.mobile.t2.wireless.T2LocalClient
-import riffet.mobile.t2.wireless.WirelessT2Phase
 import riffet.shared.AppPolicy
 import riffet.shared.DeviceControl
+import java.io.IOException
 
 /**
  * Untethered R4/T2 background VirtualDisplay relay plugin (`riffet.mobile.virtual-screen`).
@@ -109,7 +110,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
         return when (ctx.op) {
             "status" -> handleStatus()
             "launch" -> handleLaunch(context, ctx.args)
-            "capture" -> handleCapture(context, ctx.args)
+            "capture" -> handleCapture(context, ctx.args, ctx.deadlineEpochMs)
             "tap" -> handleTap(context, ctx.args)
             "drag" -> handleDrag(context, ctx.args)
             "key" -> handleKey(context, ctx.args)
@@ -142,22 +143,21 @@ internal class VirtualScreenPlugin : MobilePlugin {
         PluginCallResult.Error("INVALID_ARGUMENT", "target must be 'main' or 'virtual'")
 
     private suspend fun handleStatus(): PluginCallResult {
-        val snap = WirelessAdbBootstrap.state.value
-        var client = WirelessAdbBootstrap.activeClient()
-        var uptimeMs: Long? = null
-        if (client != null) {
-            val pong = runCatching { client.request("ping") }.getOrNull()
-            if (pong == null) {
-                WirelessAdbBootstrap.stopDaemon()
-                client = null
-            } else {
-                uptimeMs = (pong["uptimeMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
-            }
+        val client = WirelessAdbBootstrap.activeClient()
+        val pong = try {
+            client?.request("ping")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
         }
-        val ready = client?.ready
+        WirelessAdbBootstrap.discardDisconnectedClient()
+        val snap = WirelessAdbBootstrap.state.value
+        val ready = client?.ready?.takeIf { pong != null && WirelessAdbBootstrap.activeClient() === client }
+        val uptimeMs = (pong?.get("uptimeMs") as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
         return PluginCallResult.Ok(
             buildJsonObject {
-                put("running", client != null && ready != null)
+                put("running", ready != null)
                 put("paired", snap.paired)
                 put("phase", snap.phase.name)
                 snap.pairingEndpoint?.port?.let { put("pairingPort", it) }
@@ -172,7 +172,7 @@ internal class VirtualScreenPlugin : MobilePlugin {
                     put("frameReady", r.frameReady)
                     put("inputReady", r.inputReady)
                 }
-                uptimeMs?.let { put("uptimeMs", it) }
+                if (ready != null && uptimeMs != null) put("uptimeMs", uptimeMs)
                 snap.detail?.let { put("detail", it) }
                 snap.lastStage?.let { put("lastStage", it) }
                 snap.lastRawError?.let { put("lastRawError", it) }
@@ -219,26 +219,34 @@ internal class VirtualScreenPlugin : MobilePlugin {
         }
     }
 
-    private suspend fun handleCapture(context: Context, args: JsonObject): PluginCallResult {
+    private suspend fun handleCapture(context: Context, args: JsonObject, deadlineMs: Long): PluginCallResult {
         val target = targetOf(args) ?: return invalidTarget()
         val maxEdge = ((args["maxEdge"] as? JsonPrimitive)?.intOrNull ?: 800).coerceIn(64, 1280)
         val quality = ((args["quality"] as? JsonPrimitive)?.intOrNull ?: 70).coerceIn(10, 90)
         val includeLuma = (args["includeLuma"] as? JsonPrimitive)?.booleanOrNull == true
         val sinceTimestampMs = (args["sinceTimestampMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull() ?: 0L
-        val client = ensureT2Client(context).getOrElse { err ->
+        val cached = WirelessAdbBootstrap.activeClient()
+        var client = cached ?: ensureT2Client(context).getOrElse { err ->
             return PluginCallResult.Error("T2_ADB_UNAVAILABLE", err.message ?: "Virtual display unavailable")
         }
+        val options = buildMap<String, Any?> {
+            put("target", target)
+            put("maxEdge", maxEdge)
+            put("quality", quality)
+            put("includeLuma", includeLuma)
+        }
         return runDaemonOp {
-            val resp = client.request(
-                "capture",
-                buildMap {
-                    put("target", target)
-                    put("maxEdge", maxEdge)
-                    put("quality", quality)
-                    put("includeLuma", includeLuma)
-                    if (sinceTimestampMs > 0L) put("sinceTimestampMs", sinceTimestampMs)
-                },
-            )
+            val resp = try {
+                client.request("capture", if (sinceTimestampMs > 0L) options + ("sinceTimestampMs" to sinceTimestampMs) else options)
+            } catch (error: IOException) {
+                // Only this read may be reissued. A new display needs a full frame and a new watermark.
+                currentCoroutineContext().ensureActive()
+                if (cached == null || System.currentTimeMillis() >= deadlineMs || !DeviceControl.allowed.value) throw error
+                WirelessAdbBootstrap.bootstrapLocalDaemon(context, failedClient = cached).getOrThrow()
+                if (System.currentTimeMillis() >= deadlineMs || !DeviceControl.allowed.value) throw error
+                client = WirelessAdbBootstrap.activeClient() ?: throw error
+                client.request("capture", options)
+            }
             val respDisplayId = (resp["displayId"] as? JsonPrimitive)?.intOrNull
                 ?: if (target == "main") 0 else client.ready.displayId
             if ((resp["unchanged"] as? JsonPrimitive)?.booleanOrNull == true) {
@@ -382,7 +390,10 @@ internal class VirtualScreenPlugin : MobilePlugin {
             )
         } catch (e: T2LocalClient.T2LocalException) {
             PluginCallResult.Error(e.code, e.message)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Throwable) {
+            WirelessAdbBootstrap.discardDisconnectedClient()
             PluginCallResult.Error("T2_TEXT_FAILED", e.message ?: "Clipboard paste failed")
         }
     }
@@ -514,10 +525,10 @@ internal class VirtualScreenPlugin : MobilePlugin {
         PluginCallResult.Ok(block())
     } catch (e: T2LocalClient.T2LocalException) {
         PluginCallResult.Error(e.code, e.message)
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: Throwable) {
-        if (WirelessAdbBootstrap.state.value.phase == WirelessT2Phase.READY) {
-            WirelessAdbBootstrap.stopDaemon()
-        }
+        WirelessAdbBootstrap.discardDisconnectedClient()
         PluginCallResult.Error("T2_DAEMON_FAILED", e.message ?: "Virtual display request failed")
     }
 

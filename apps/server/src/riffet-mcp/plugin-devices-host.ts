@@ -1,4 +1,6 @@
 import type { PluginDeviceCallFile, PluginDeviceCallResult, PluginDevicesHost, PluginVstreamCallbacks, PluginVstreamPointerRequest, PluginVstreamRequest, PluginVirtualDisplayHost } from '@riffet/plugin-api';
+import { controlReceipt } from './control-receipt.js';
+import { SCREEN_PLUGIN } from './screen-frames.js';
 import { materializeAttachment } from '../backends/attachments.js';
 import type { Auth } from '../auth.js';
 import { AppError } from '../errors.js';
@@ -36,6 +38,7 @@ const failure = (deviceId: string, code: string, message: string): PluginDeviceC
 function boundDeviceIds(deps: PluginDevicesHostDeps, sessionId: string): string[] {
   let session;
   try { session = deps.store.getSession(sessionId); } catch { return []; }
+  if (session.archivedAt) return [];
   return deviceGroupIds(session).filter(id => Boolean(deps.auth.device(id)));
 }
 
@@ -70,6 +73,19 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
   };
 
   return {
+    currentFrame(sessionId, requested) {
+      const bound = boundDeviceIds(deps, sessionId);
+      const deviceId = requested ?? (bound.length === 1 ? bound[0] : undefined);
+      if (!deviceId || !bound.includes(deviceId)) return;
+      const device = deps.auth.device(deviceId);
+      if (!device?.allowControl || device.platform !== 'android' || !device.capabilities?.includes('plugin.call') ||
+          !device.mobilePlugins?.some(p => p.id === 'riffet.mobile.screen-agent' && p.enabled && p.active !== false)) return;
+      const frame = deps.devices.currentFrame(deviceId, sessionId);
+      if (!frame) return;
+      const { frameId, packageName, width, height, frameWait, returnWait } = frame;
+      return { deviceId, frameId, packageName, width, height, frameWait, returnWait };
+    },
+
     listForSession(sessionId) {
       return boundDeviceIds(deps, sessionId).map(id => deps.devices.info(deps.auth.device(id)!));
     },
@@ -119,13 +135,29 @@ export function createPluginDevicesHost(deps: PluginDevicesHostDeps): PluginDevi
       }
 
       try {
+        const preview = pluginId === SCREEN_PLUGIN && op === 'capture_frame' && args.preview === true;
+        const decision = !preview && pluginId === SCREEN_PLUGIN && ['capture_frame', 'wait_visual', 'act_and_observe', 'act_if_unchanged'].includes(op);
         const call = await deps.devices.call({
           sessionId, deviceId, capability: 'plugin.call',
-          args: { pluginId, op, args },
+          args: preview ? { pluginId, op, preview, args: { maxEdge: args.maxEdge } } : { pluginId, op, args },
+          ...(decision && { decision: { granted: () => boundDeviceIds(deps, sessionId).includes(deviceId!) } }),
           timeoutMs: timeoutSeconds * 1000,
           ...(request.signal ? { signal: request.signal } : {}),
         });
-        return await settle(deviceId, call);
+        const outcome = call.receipt?.outcome;
+        if (preview && outcome?.ok) {
+          if (request.signal?.aborted || !boundDeviceIds(deps, sessionId).includes(deviceId) || !deps.auth.device(deviceId)?.allowControl) {
+            return failure(deviceId, 'DEVICE_NOT_ALLOWED', 'Screen preview access ended');
+          }
+          if (!call.changeImage) return failure(deviceId, 'DEVICE_FAILED', 'No preview image was uploaded');
+          const { width, height, timestampMs } = outcome.result;
+          return { ok: true, deviceId, result: { width, height, timestampMs, jpegBase64: call.changeImage.toString('base64') } };
+        }
+        const response = await settle(deviceId, call);
+        if (decision) {
+          response.receipt = controlReceipt(call, op === 'capture_frame' || op === 'wait_visual');
+        }
+        return response;
       } catch (error) {
         return failure(deviceId, 'DEVICE_CALL_FAILED', error instanceof Error ? error.message : 'The device call failed');
       }

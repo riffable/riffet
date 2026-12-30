@@ -9,7 +9,7 @@ verify:
 
 ## 职责
 
-Web 右侧栏的统一「手机屏幕」面板（清单标题 `手机屏幕` / `Phone Screen`）：把会话绑定 Android 手机的画面以自适应帧率（活跃 ~11 FPS、静止回退 ~2 FPS）的二进制 JPEG 帧推到浏览器 `<canvas>`，并把鼠标/触摸手势、经典三键导航、图标工具栏动作与文本回传。面板在 `主屏(main)` 与 `副屏(virtual)` 间切换：副屏走 R4/T2 隐藏虚拟显示；主屏优先走同一 T2/ADB（含无线插件中继，`adbState==='ready'`），未配对无线调试时回退到 `riffet.mobile.screen-agent` 无障碍插件（`capture_frame`/`act_gestures`/`act`/`launch`，约 350ms 平缓帧率，帧文件经 `node:fs/promises` 读回后用同一二进制帧格式下发）。WebCodecs 可用时改走 `virtualDisplay.stream` 的 VS2 H.264 推流（CONFIG/KEY/DELTA），解码器报错或源不可用自动回退 JPEG；H.264 模式指针经 `virtualDisplay.pointer` 快道实时下发，另有应用搜索启动器（`listApps`）。本插件只做通道与面板，不实现 adb、dex 守护或坐标换算。
+「手机屏幕」面板和通道。副屏使用 T2 隐藏显示，主屏优先使用 T2，也可用无障碍插件。Web 优先推送 H.264，Mac 通过同一通道拉取 JPEG。adb、dex 守护和坐标换算由宿主负责。
 
 ## 入口
 
@@ -22,22 +22,25 @@ Web 右侧栏的统一「手机屏幕」面板（清单标题 `手机屏幕` / `
 
 - 只导入 `@riffet/plugin-api`、`@riffet/contracts`、React/npm 依赖与本包文件；不得导入 `apps/`、其他插件包或 Node 模块到 `web/`（`pnpm check:plugins`）。
 - 坐标统一为守护进程的 0..999 归一化网格，不是像素；入站消息必须先过 `protocol.ts#parseClientMessage` 白名单（坐标整数 0..999、keyCode 0..1000、Java 包名、drag 点数/时长上限、`mode`/`text`(≤2000)/`rotate`/`action`），非法消息回 `error` 且不触达宿主。
-- 每条连接持有 `target: 'main'|'virtual'`：首次探测时若虚拟显示 `running===true` 默认 `virtual`，否则在 `mainTransport!=='none'` 时默认 `main`，都不可用回退 `virtual` 待机；客户端 `{type:'mode',target}` 同步生效（重置 `lastTimestampMs`/`unchangedStreak` 并立即补帧），且始终优先于默认值。`mainTransport` 由 `status.adbState==='ready'`（daemon，含无线插件配对）或 `listForSession` 中在线且启用 `riffet.mobile.screen-agent` 的 Android 设备（accessibility）决定，否则 `none`；`status` 帧回带 `target` 与 `mainTransport`。
-- 双传输路由：`virtual` 与 main 的 daemon 档都调 `host.devices.virtualDisplay.*` 并带 `target`；main 的 accessibility 档改走 `host.devices.invokePlugin({pluginId:'riffet.mobile.screen-agent'})`——capture 用 `capture_frame({maxEdge})` 后读 `files[0].path` 字节走 `encodeBinaryFrame`，tap/drag 用 `act_gestures`（drag 只取首尾点的 `arc_drag`、`arcHeight:0`），4/3/187 与 notifications/quick_settings/text 用 `act({steps,observe:false})`，launch 用 `launch`。
+- 每条连接持有 `target: 'main'|'virtual'`：首次探测时若虚拟显示 `running===true` 默认 `virtual`，否则在 `mainTransport!=='none'` 时默认 `main`，都不可用回退 `virtual` 待机；客户端 `{type:'mode',target}` 同步生效（重置 `lastTimestampMs`/`unchangedStreak` 并立即补帧），且始终优先于默认值。`mainTransport` 由 `status.adbState==='ready'`（daemon，含无线插件配对）或 `listForSession` 中在线且启用 `riffet.mobile.screen-agent` 的 Android 设备（accessibility，排除 `active:false`）决定，否则 `none`；`status` 帧回带 `target` 与 `mainTransport`。
+- 双传输路由：`virtual` 与 main 的 daemon 档都调 `host.devices.virtualDisplay.*` 并带 `target`；main 的 accessibility 档改走 `host.devices.invokePlugin({pluginId:'riffet.mobile.screen-agent'})`——capture 用 `capture_frame({preview:true,maxEdge})`，宿主仅在内存中转发图片，tap/drag 用 `act_gestures`（drag 只取首尾点的 `arc_drag`、`arcHeight:0`），4/3/187 与 notifications/quick_settings/text 用 `act({steps,observe:false})`，launch 用 `launch`。
 - 每条连接一个自适应泵：活跃期按目标 90ms 周期扣减本帧耗时（~11 FPS），连续 5 次 `unchanged` 后回退到 450ms 省电，画面变化或收到交互动作后立刻切回活跃并在 40ms 后补帧；`socket.bufferedAmount > 512 KiB` 跳帧；未运行 2000ms 探一次状态；运行期不再周期性阻塞探状态，仅在抓帧失败或 `launch`/`stop` 时重探。
 - 抓帧透传 `sinceTimestampMs`，端侧回 `unchanged: true` 时跳过发送；新帧以 20 字节定长头（magic `'RF'` v1）+ 原始 JPEG 二进制帧下发，Web 端用 `createImageBitmap` 绘制到 `<canvas>`（兼容旧 JSON `frame` 消息），并经 `ResizeObserver` 发送 `viewport` 调整分辨率。
-- H.264 推流：面板开连按 `isWebCodecsSupported()` 发 `watch{codec:'avc'|'jpeg'}`；通道仅在 `preferredCodec==='avc'`、宿主有 `virtualDisplay.stream` 且路由为 daemon 时按 `{target,maxEdge,fps:30,bitrate:1500000}` 挂接，VS2 字节零拷贝直发并计入 `recentFrameTimes`（pong FPS），挂接期间停车 JPEG 泵（靠 state/动作 kick 恢复）。`live` 发 `media-info{codec:'avc'}`；`unavailable`/`lost` 记 `vstreamFailedForTarget`（同 target 不重试，直到 mode 切换或 launch）、detach、发 `media-info{codec:'jpeg'}` 并回 JPEG 泵；`revoked` detach 后 `socket.close(4403)`。mode/rotate/stop/watch jpeg/abort 都 detach。`idr` 直转 `streamHandle.requestIdr()`。
+- H.264 推流：面板开连按 `isWebCodecsSupported()` 发 `watch{codec:'avc'|'jpeg'}`；通道仅在 `preferredCodec==='avc'`、宿主有 `virtualDisplay.stream` 且路由为 daemon 时按 `{target,maxEdge,fps:30,bitrate:1500000}` 挂接，VS2 字节零拷贝直发并计入 `recentFrameTimes`（pong FPS），挂接期间由原有调度器等待首个关键帧，收到后暂停拉帧。`live` 发 `media-info{codec:'avc'}`；`unavailable`/`lost` 记 `vstreamFailedForTarget`（同 target 不重试，直到 mode 切换或 launch）、detach、发 `media-info{codec:'jpeg'}` 并回 JPEG 泵；`revoked` detach 后 `socket.close(4403)`。mode/rotate/stop/watch jpeg/abort 都 detach。`idr` 直转 `streamHandle.requestIdr()`。
 - 指针快道：`pointer{phase,x,y}` 在 `handleMessage` 同步处理、不进动作链；有 `virtualDisplay.pointer` 且非 main 无障碍档时直接转发 `{target,phase,x,y}`。`list_apps` 调 `virtualDisplay.listApps`，旧 APK 报错回 `apps:[]`。
-- 旧 APK 主屏兜底：JPEG 泵在 main daemon 收到全帧且 `displayId!==0`（旧端忽略 `target:'main'` 回了副屏）且存在在线 screen-agent 设备时，立即把 `mainTransport` 切到 `accessibility`、推 status、重置水印并改抓 `capture_frame`，不展示错屏。
+- 旧 APK 主屏兜底：JPEG 泵在 main daemon 收到全帧且 `displayId!==0`（旧端忽略 `target:'main'` 回了副屏）时，通过可用的 screen-agent 重抓主屏，成功后切换传输并推送状态，失败时报错，禁止下发副屏图像。
 - 任何宿主/捕获异常都转成 `{"type":"error",...}`，不抛出连接；动作按连接内 Promise 链顺序执行，单个失败不阻塞后续消息。
-- 定时器只在连接 `context.signal` abort（socket 关闭或插件停用）时清理；`launch`/`stop` 后立即强制刷新一次状态。
+- 切屏时作废上个目标的推流与在途截图，连接 `context.signal` abort（socket 关闭或插件停用）时清理定时器；`launch`/`stop` 后立即强制刷新一次状态。
 
 ## 外部行为
 
+- 无障碍投屏与 Agent 读屏各用独立的帧。预览不打断决策监测，面板操作仍使旧帧失效。
+- Web 在当前标签页的 `sessionStorage` 按会话记住主屏或副屏。重连先发 `mode`，服务端的初始默认值不能覆盖已选屏。切屏丢弃旧帧和进行中的手势。
+- 启动失败时由 `MediaHub` 通知等待中的面板。超过 `VIRTUAL_SCREEN_BUDGET.firstFrameTimeoutMs` 仍无关键帧也会回退到 JPEG。首张截图失败时立即返回 `CAPTURE_FAILED`，按空闲间隔重试，图片恢复后继续推送。
 - 通道首条消息必为 `status`（透传 `PluginVirtualDisplayStatus` 并回带 `target`/`mainTransport`；宿主无 `virtualDisplay` 时合成 `adbState: 'no-adb'` 的未运行状态），其后为 `frame` / `media-info` / `apps` / `error`。
 - 客户端消息：`tap`/`drag`/`key`/`launch`/`stop`/`viewport` 之外，新增 `mode{target}`、`text{text}`、`rotate`、`action{name:'notifications'|'quick_settings'}`，以及 Wave 2 的 `watch{codec}`、`pointer{phase,x,y}`、`idr`、`list_apps`。`tap`/`drag`/`key`/`launch`/`text`/`rotate`/`action` 按当前 `target` 与传输档路由到 `virtualDisplay` 或 screen-agent；`pointer`/`idr`/`list_apps` 走快道；设备解析、`allowControl`、金融包黑名单等授权与安全判定在核心宿主，本包不重复。
 - Web 端 pointer 手势：JPEG/无障碍档位移小于阈值按 `tap`（按压点），否则按采样路径发一条 `drag`（含 `durationMs`）；H.264 档 down 即发 `pointer:down`、move 按 ~16ms 节流、抬起/取消发 `up`/`cancel`。画布聚焦后支持键盘快捷键（Esc→4、Enter→66、Backspace→67、方向键→19..22，在输入框内不触发）；电源/音量/旋转/通知/截图/文本/应用为纯图标轨道，底部为返回/桌面/最近任务三键。应用弹层与空副屏待机均为搜索启动器（按 label/包名过滤，回车可直接发裸包名），点击行即 launch 并关闭。
-- 面板仅 `clients: ['web']`、`instances: 'per-session'`、`when.hasSession`；Mac 端不消费此通道。
+- 面板仅 `clients: ['web']`、`instances: 'per-session'`、`when.hasSession`；Mac 原生面板也复用此通道，请求 JPEG。
 
 ## 排障
 

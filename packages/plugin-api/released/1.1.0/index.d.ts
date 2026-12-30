@@ -421,6 +421,8 @@ export interface PluginDeviceCallFile {
 }
 /** The settled outcome of a `plugin.call` forwarded to a paired phone. */
 export interface PluginDeviceCallResult {
+    /** Phone dispatch and wait evidence for main-screen operations. A wait alone cannot verify an outcome. */
+    receipt?: Record<string, unknown>;
     ok: boolean;
     /** The device the call actually went to, even when the request named none. */
     deviceId: string;
@@ -599,6 +601,16 @@ export interface PluginGitReader {
 }
 /** What an in-process plugin may ask of the paired phones bound to a conversation. */
 export interface PluginDevicesHost {
+    /** Only the latest main-screen reference in this bound conversation. Never reads the phone or grants control. */
+    currentFrame?(sessionId: string, deviceId?: string): {
+        deviceId: string;
+        frameId: string;
+        packageName?: string;
+        width?: number;
+        height?: number;
+        frameWait: boolean;
+        returnWait: boolean;
+    } | undefined;
     /** The snapshot's devices that are still paired; a revoked device is dropped. */
     listForSession(sessionId: string): DeviceInfo[];
     /**

@@ -14,7 +14,7 @@ import { withoutQuickChats } from '../chat/quick-chat.js';
 import { clientSupportsFeature, requireBackendVisibleToClient, projectVisibleToClient, requireSessionVisibleToClient, sessionVisibleToClient, visibleSessionsForClient } from '../native/client-features.js';
 import { assertTaskWorkspaceAvailable, taskWorkspaceRequestDigest } from '../task-workspaces/index.js';
 import { linkOfRequest } from '../links/socket.js';
-import { linkedToolGroups, requirePairedDevices, toolGroupList } from '../riffet-mcp/groups.js';
+import { linkedToolGroups, requirePairedDevices, toolGroupList, validateScreenGroups } from '../riffet-mcp/groups.js';
 import { launchExtensionsOff } from '../../../../packages/contracts/src/index.js';
 import { applicableExtensionsOff, extensionsOffList } from '../extensions/toggles.js';
 import type { PreparedSessionReference } from '../context-references/service.js';
@@ -448,6 +448,7 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
   if(body.tags!==undefined)patch.tags=tags(body.tags);
   const groups=body.toolGroups===undefined?undefined:toolGroupList(body.toolGroups);
   if(groups){
+    validateScreenGroups(groups,session.toolGroups,Boolean(session.agentMemberId));
     requirePairedDevices(groups,deviceId=>Boolean(deps.auth.device(deviceId)));
     if(groups.length&&nativeBackends.isModelChat(session.backendId))throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
     // Reject a combined archive and invalid pick before cancelling any queued input.
@@ -490,7 +491,11 @@ export async function patchSession(deps: RouteDeps, id: string, body: SessionPat
     }
     if(groups){
       // Merge against the latest grants under the session lock, after any asynchronous teardown.
-      const allowed=linkedFrom?linkedToolGroups(groups,store.getSession(id).toolGroups):groups;
+      const latest=store.getSession(id);
+      const previous=latest.toolGroups;
+      validateScreenGroups(groups,previous,Boolean(latest.agentMemberId));
+      requirePairedDevices(groups,deviceId=>Boolean(deps.auth.device(deviceId)));
+      const allowed=linkedFrom?linkedToolGroups(groups,previous):groups;
       patch.toolGroups=allowed.length?allowed:undefined;
     }
     // The tools and extensions of a conversation are read when its CLI launches. A backend that relaunches an idle CLI for a

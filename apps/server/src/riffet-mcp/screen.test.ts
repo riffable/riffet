@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { controlReceipt } from './control-receipt.js';
+import { AgentCallStore } from '../agent-calls/store.js';
+import { describe, it, expect, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { request as httpRequest, type IncomingMessage } from 'node:http';
@@ -6,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createApp } from '../app.js';
 
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
 const MASTER = 'screen-tools-test-master-token-with-more-than-24-characters';
 const ANDROID = { platform: 'android', appVersion: '1.0', capabilities: ['screen.observe', 'screen.act', 'app.launch'], allowControl: true };
 const CONDITIONAL = { ...ANDROID, capabilities: [...ANDROID.capabilities, 'screen.act.conditional'] };
@@ -509,7 +512,6 @@ describe('screen tools (T1)', () => {
 
 describe('window tools (Mac, T0)', () => {
   const MAC = { platform: 'mac', appVersion: '1.0', capabilities: ['notify', 'window.capture'], allowControl: true };
-  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
 
   it('lists the window tools for a Mac only', async () => {
     const booted = await boot();
@@ -549,4 +551,455 @@ describe('window tools (Mac, T0)', () => {
       expect(result.content[0].text).toMatch(/^DEVICE_CAPABILITY_MISSING/);
     } finally { await booted.close(); }
   });
+});
+
+const CANVAS = {
+  ...ANDROID, capabilities: ['plugin.call', 'clipboard.read'],
+  mobilePlugins: [{ id: 'riffet.mobile.screen-agent', name: 'Screen', version: '1.0.0', enabled: true, active: true,
+    permissions: ['vision.capture', 'act.discrete'], ops: ['capture_frame', 'act_and_observe', 'wait_visual'] }],
+};
+const frame = { frameId: 'frame', width: 450, height: 1000, packageName: 'example.canvas' };
+const tap = { frameId: 'frame', maxFrameAgeMs: 2000, steps: [{ action: 'tap', x: 50, y: 90 }], observe: true };
+
+it('rejects an inactive screen plugin before dispatch even on a connected phone', async () => {
+  const b = await boot();
+  try {
+    const phone = await b.device({ ...CANVAS, mobilePlugins: [{ ...CANVAS.mobilePlugins[0], active: false }] }, () => frame);
+    const { session, rpc } = b.mcp(phone.id);
+    b.store.updateSession(session.id, { toolGroups: ['riffet.core', 'riffet.agents', `device:${phone.id}`, `share-screen:${phone.id}`] });
+    const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
+    const devices = (await call('list_devices', {})).structuredContent.devices;
+    expect(devices).toMatchObject([{ controlConnected: true, canDelegateScreen: false, screenIssue: expect.any(String) }]);
+    for (const result of [await call('device_observe', { canvas: true }), await call('agent_call', { screenDevice: phone.id })]) {
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('DEVICE_CAPABILITY_MISSING');
+    }
+    expect(phone.calls).toHaveLength(0);
+  } finally { await b.close(); }
+});
+
+it('routes one timed canvas tap with readback, and learns only a confirmed observation region', async () => {
+  const b = await boot();
+  try {
+    const phone = await b.device(CANVAS, call => call.args.op === 'act_and_observe' ? { ...frame, changed: true, executed: 1 } : frame);
+    const { rpc, session } = b.mcp(phone.id);
+    const action = (args: object) => rpc('tools/call', { name: 'device_act', arguments: args });
+    for (const args of [{ ...tap, maxFrameAgeMs: undefined }, { ...tap, roi: [200,0,999,999] }, { ...tap, snapshotId: 'id' }]) {
+      expect((await action(args)).isError).toBe(true);
+    }
+    for (const fields of [{ exitOnly: true }, { currentRound: 5, roundLabel: '#5' }, { entryLabel: 'Practice' }]) {
+      expect((await action({ steps: tap.steps, observe: true, ...fields })).isError).toBe(true);
+    }
+    const changeRoi = [20,40,120,180];
+    await action({ ...tap, pageKey: 'table', changeRoi, waitMs: 750 });
+    expect(phone.calls.map(c => c.args)).toEqual([{ pluginId: 'riffet.mobile.screen-agent', op: 'act_and_observe',
+      args: { frameId: 'frame', roi: [0,0,999,999], gestures: [{ type: 'tap', point: [50,90] }], maxFrameAgeMs: 2000, timeoutMs: 750, changeRoi } }]);
+    expect(b.devices.audit.list(session.id)).toMatchObject([{ package: 'example.canvas', steps: [{ action: 'tap', effect: 'frame_changed' }] }]);
+    const next = b.mcp(phone.id);
+    const hint = async (pageKey: string, forgetRegion = false) => (await next.rpc('tools/call', {
+      name: 'device_observe', arguments: { canvas: true, pageKey, forgetRegion },
+    })).structuredContent.result.suggestedChangeRoi;
+    expect(await hint('table')).toEqual(changeRoi);
+    expect(await hint('lobby')).toBeUndefined();
+    await hint('table', true);
+    expect(await hint('table')).toBeUndefined();
+    const old = await b.device(ANDROID, () => ({}));
+    expect((await b.mcp(old.id).rpc('tools/call', { name: 'device_act', arguments: tap })).isError).toBe(true);
+    expect(old.calls).toHaveLength(0);
+  } finally { await b.close(); }
+});
+
+it('limits a delegated MCP session to canvas reads and guarded taps even with forged requests', async () => {
+  const b = await boot();
+  try {
+    let fileId: string | undefined;
+    const phone = await b.device(CANVAS, async (call, upload) => {
+      if (call.args.op === 'capture_frame') {
+        fileId = await upload('frame.png', 'image/png', PNG);
+        return { ...frame, fileId };
+      }
+      if (call.args.op === 'wait_visual') b.store.updateSession(parent.id, { toolGroups: [`device:${phone.id}`] });
+      return frame;
+    });
+    const parent = b.mcp(phone.id).session;
+    b.store.updateSession(parent.id, { toolGroups: [`device:${phone.id}`, `share-screen:${phone.id}`] });
+    const { session, rpc } = b.mcp();
+    b.store.updateSession(session.id, { toolGroups: [`call-screen:${phone.id}`], origin: { kind: 'call', sessionId: parent.id } });
+    const run = b.store.acceptNativeRun(session.id, crypto.randomUUID(), { text: 'test', attachmentIds: [], context: [] }, { mode: 'default' });
+    new AgentCallStore(b.store.db).insert({ runId: run.id, callId: session.id, callerSessionId: parent.id, prompt: 'test', mode: 'work', createdAt: run.createdAt });
+    const names = (await rpc('tools/list')).tools.map(({ name }: { name: string }) => name).filter((name: string) => name.startsWith('device_'));
+    expect(names.sort()).toEqual(['device_act', 'device_observe']);
+    const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
+    const observed = await call('device_observe', { canvas: true });
+    expect(observed.structuredContent.result.frameId).toBe('frame');
+    expect(observed.content.some((block: { type: string }) => block.type === 'image')).toBe(true);
+    expect(fileId).toBeTruthy();
+    expect(JSON.stringify(observed)).not.toContain(fileId!);
+    expect(observed.structuredContent.result).not.toHaveProperty('files');
+    expect((await call('device_act', tap)).isError).toBeUndefined();
+    expect((await call('device_act', { steps: tap.steps })).isError).toBe(true);
+    expect((await call('device_observe', { canvas: true, pageKey: 'table', forgetRegion: true })).isError).toBe(true);
+    for (const name of ['device_plugin_call', 'device_clipboard_read', 'device_authorize', 'device_virtual_status']) {
+      expect((await call(name, {})).isError).toBe(true);
+    }
+    const interrupted = await call('device_observe', { canvas: true, changeRoi: [0,0,300,300] });
+    expect(interrupted.isError).toBe(true);
+    expect(interrupted.content[0].text).toContain('DEVICE_NOT_ALLOWED');
+    expect((await call('device_act', tap)).isError).toBe(true);
+    expect(phone.calls).toHaveLength(3);
+  } finally { await b.close(); }
+});
+
+it.each(['tap', 'watch'])('ends a delegated screen on owner handoff during %s even after reconnect', async source => {
+  const b = await boot();
+  try {
+    const plugin = CANVAS.mobilePlugins[0]!;
+    const phone = await b.device({ ...CANVAS, mobilePlugins: [{ ...plugin, ops: [...plugin.ops, 'watch_frame'] }] });
+    const requests: string[] = [];
+    const handoff = { ok: false, code: 'DEVICE_HANDOFF_REQUIRED', message: 'Owner required' };
+    const connect = () => b.devices.connect(phone.id, (event, data) => {
+      if (event !== 'call') return;
+      const call = data as Call;
+      requests.push(call.callId);
+      if (call.args.op === 'watch_frame') return;
+      b.devices.answer(phone.id, call.callId, source === 'tap' ? handoff : { ok: true, result: { ...frame, supportsDecisionWatch: true } });
+    });
+    let disconnect = connect();
+    try {
+      const parent = b.mcp(phone.id).session;
+      b.store.updateSession(parent.id, { toolGroups: [`device:${phone.id}`, `share-screen:${phone.id}`] });
+      const { session, rpc } = b.mcp();
+      b.store.updateSession(session.id, { toolGroups: [`call-screen:${phone.id}`], origin: { kind: 'call', sessionId: parent.id } });
+      const run = b.store.acceptNativeRun(session.id, crypto.randomUUID(), { text: 'test', attachmentIds: [], context: [] }, { mode: 'default' });
+      new AgentCallStore(b.store.db).insert({ runId: run.id, callId: session.id, callerSessionId: parent.id, prompt: 'test', mode: 'work', createdAt: run.createdAt });
+      const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
+      if (source === 'tap') {
+        expect((await call('device_act', tap)).content[0].text).toContain('DEVICE_HANDOFF_REQUIRED');
+      } else {
+        await call('device_observe', {});
+        expect(b.devices.get(requests[1]!)?.args.op).toBe('watch_frame');
+        b.devices.answer(phone.id, requests[1]!, handoff);
+      }
+      disconnect();
+      disconnect = connect();
+      await vi.waitFor(() => expect(b.store.getSession(session.id).toolGroups).not.toContain(`call-screen:${phone.id}`));
+      expect((await call('device_observe', { canvas: true })).isError).toBe(true);
+      expect((await call('device_act', { ...tap, frameId: 'new' })).isError).toBe(true);
+      expect(requests).toHaveLength(source === 'tap' ? 1 : 2);
+      expect(b.store.getSession(parent.id).toolGroups).toContain(`share-screen:${phone.id}`);
+    } finally { disconnect(); }
+  } finally { await b.close(); }
+});
+
+it('enforces delegated entry, exact round identity and exit independently of the number of known settlements', async () => {
+  const b = await boot();
+  try {
+    const visual = { packageName: 'example.canvas', region: [0, 60, 999, 900] as [number, number, number, number] };
+    const scope = { entryLabels: ['Practice'], pageLabel: 'Practice room', roundPrefix: '#', visual };
+    const ops = [...CANVAS.mobilePlugins[0]!.ops, 'entry_if_unchanged', 'round_if_unchanged', 'exit_if_unchanged'];
+    let observed = { ...frame, supportsVisualRegion: false };
+    const phone = await b.device({ ...CANVAS, mobilePlugins: [{ ...CANVAS.mobilePlugins[0], ops }] }, call =>
+      call.args.op === 'entry_if_unchanged' ? { executed: 1, observationError: 'FRAME_CHANGED' }
+        : call.args.op === 'round_if_unchanged' ? { ...observed, executed: 1, timedOut: true, changed: true }
+          : call.args.op === 'exit_if_unchanged' ? { ...observed, executed: 1 } : observed);
+    const { session: parent, rpc: ownerRpc } = b.mcp(phone.id);
+    b.store.updateSession(parent.id, { toolGroups: ['riffet.agents', `device:${phone.id}`, `share-screen:${phone.id}`] });
+    const { session, rpc } = b.mcp();
+    b.store.updateSession(session.id, { toolGroups: [`call-screen:${phone.id}`], origin: { kind: 'call', sessionId: parent.id } });
+    const run = b.store.acceptNativeRun(session.id, crypto.randomUUID(), { text: 'practice', attachmentIds: [], context: [] }, { mode: 'default' });
+    new AgentCallStore(b.store.db).insert({
+      runId: run.id, callId: session.id, callerSessionId: parent.id, prompt: 'practice', mode: 'work', createdAt: run.createdAt,
+      screen: { startRound: 1, lastRound: 10, completedRounds: 0, navigating: true, scope },
+    });
+    const act = (fields: object) => rpc('tools/call', { name: 'device_act', arguments: { ...tap, ...fields } });
+    const read = (fields: object) => rpc('tools/call', { name: 'device_observe', arguments: { canvas: true, ...fields } });
+    expect((await read({ waitMs: -1, currentRound: 10 })).isError).toBe(true);
+    for (const arg of [{ currentRound: 0, entryLabel: 'Buy in' }, { currentRound: 0 }, { currentRound: 4, roundLabel: '#0005' },
+      { currentRound: 4, roundLabel: '#0004', pageLabel: 'Other' }, { currentRound: 4, roundLabel: '#4e0' }]) {
+      expect((await act({ ...arg, completedRounds: 0 })).isError).toBe(true);
+    }
+    expect((await act({ currentRound: 0, entryLabel: 'Practice', visualPackage: 'other.app' })).isError).toBe(true);
+    const enter = () => act({ entryLabel: 'Practice', roi: [40, 80, 60, 100] });
+    await read({ waitMs: 1000 });
+    expect((await enter()).content[0].text).toContain('DEVICE_CAPABILITY_MISSING');
+    observed = { ...frame, supportsVisualRegion: true, packageName: 'other.app' };
+    await read({ waitMs: 1000 });
+    expect((await enter()).content[0].text).toContain('DEVICE_NOT_ALLOWED');
+    observed = { ...frame, supportsVisualRegion: true };
+    await read({});
+    expect(phone.calls.map(c => c.args.op)).toEqual(['capture_frame', 'wait_visual', 'capture_frame']);
+    expect(phone.calls[1]!.args.args).toEqual({ rois: [[0, 0, 999, 999]], timeoutMs: 1000 });
+    phone.calls.length = 0;
+    expect((await act({ currentRound: 0, completedRounds: 1, entryLabel: 'Practice' })).content[0].text).toContain('INVALID_ARGUMENT');
+    expect((await act({ currentRound: 0, frameId: 'older', entryLabel: 'Practice' })).content[0].text).toContain('FRAME_CHANGED');
+    const entry = await enter();
+    expect(entry.structuredContent.result).toMatchObject({ executed: 1, observationError: 'FRAME_CHANGED', nextStep: expect.stringContaining('Never replay') });
+    const resumed = await read({ currentRound: 4, settledRound: 4, completedRounds: 1, waitMs: 1000 });
+    expect(resumed.structuredContent.result.screenProgress).toMatchObject({ completedRounds: 1, currentRound: 4, lastRound: 10, exitOnly: false });
+    expect((await act({ roundLabel: '#0005' })).isError).toBeUndefined();
+    expect(b.devices.audit.list(session.id)[0]).toMatchObject({ reportedRound: 5, steps: [{ effect: 'wait_timed_out' }] });
+    expect(b.devices.audit.screenReport(parent.id, [phone.id]).roundReceipts).toEqual([]);
+    expect(b.devices.audit.screenReport(session.id, ['other']).roundReceipts).toEqual([]);
+    const end = await read({ currentRound: 10, completedRounds: 2, settledRound: 10 });
+    expect(end.structuredContent.result.screenProgress).toMatchObject({ completedRounds: 2, exitOnly: true });
+    expect(end.structuredContent.result.roundReceipts).toEqual([{ round: 5, dispatched: 1, waitTimeouts: 1, readbackFailed: 0, unconfirmed: 0 }]);
+    expect((await act({ currentRound: 10, completedRounds: 2, roundLabel: '#0010' })).isError).toBe(true);
+    expect((await act({ exitOnly: true, entryLabel: 'Practice' })).isError).toBe(true);
+    expect((await act({ exitOnly: true })).isError).toBeUndefined();
+    expect(phone.calls.map(c => c.args.op)).toEqual(['entry_if_unchanged','capture_frame','round_if_unchanged','capture_frame','exit_if_unchanged']);
+    for (const index of [0, 2]) expect(phone.calls[index]!.args.args).toMatchObject({
+      visualPackage: visual.packageName, visualRegion: visual.region, roi: [0, 0, 999, 999],
+    });
+    expect(phone.calls[2]!.args.args).toMatchObject({ pageLabel: scope.pageLabel, roundLabel: '#0005' });
+    expect(phone.calls[4]!.args.args).not.toHaveProperty('visualRegion');
+    expect(phone.calls[4]!.args.args).toMatchObject({ pageLabel: scope.pageLabel });
+    const report = { name: 'agent_list', arguments: { screenCall: session.id } };
+    expect((await ownerRpc('tools/call', report)).structuredContent).toMatchObject({
+      lastExit: { dispatchConfirmed: true }, roundReceipts: [{ round: 5, dispatched: 1, waitTimeouts: 1 }],
+    });
+    const other = b.mcp(phone.id);
+    b.store.updateSession(other.session.id, { toolGroups: ['riffet.agents', `device:${phone.id}`, `share-screen:${phone.id}`] });
+    expect((await other.rpc('tools/call', report)).isError).toBe(true);
+    b.store.updateSession(parent.id, { toolGroups: ['riffet.agents', `device:${phone.id}`] });
+    expect((await ownerRpc('tools/call', report)).structuredContent.roundReceipts).toEqual([]);
+    expect(phone.calls).toHaveLength(5);
+  } finally { await b.close(); }
+});
+
+it('keeps a repeated wait suggestion on one stream, scoped to the session and viewport, and discards misses', async () => {
+  const b = await boot();
+  try {
+    let changed = true, width = 450;
+    const phone = await b.device(CANVAS, call => ({ ...frame, width, supportsFrameWait: true,
+      ...(call.args.op === 'wait_visual' && { changed, timedOut: !changed }) }));
+    const a = b.mcp(phone.id), other = b.mcp(phone.id);
+    const region = [10, 100, 400, 700];
+    const wait = async (caller = a) => (await caller.rpc('tools/call', {
+      name: 'device_observe', arguments: { canvas: true, changeRoi: region },
+    })).structuredContent.result.suggestedChangeRoi;
+    expect(await wait()).toBeUndefined();
+    expect(await wait()).toEqual(region);
+    await a.rpc('tools/call', { name: 'device_observe', arguments: { canvas: true, waitMs: 700 } });
+    expect(phone.calls.at(-1)!.args.args).toEqual({ frameId: 'frame', rois: [region, [0,0,999,999]], timeoutMs: 700 });
+    const action = await a.rpc('tools/call', { name: 'device_act', arguments: tap });
+    expect(action.structuredContent.result.timing).toMatchObject({ previousFrameToRequestMs: expect.any(Number), deviceRoundTripMs: expect.any(Number) });
+    expect(await wait(other)).toBeUndefined();
+    expect(phone.calls.at(-1)!.args.args).not.toHaveProperty('frameId');
+    expect(await wait()).toBeUndefined();
+    expect(await wait()).toEqual(region);
+    width = 420;
+    expect(await wait()).toBeUndefined();
+    changed = false;
+    expect(await wait()).toBeUndefined();
+    changed = true;
+    expect(await wait()).toBeUndefined();
+    expect(await wait()).toEqual(region);
+  } finally { await b.close(); }
+});
+
+it('waits for a recurring control in one guarded tap and never sends an unsupported request', async () => {
+  const b = await boot();
+  try {
+    let supported = false;
+    const phone = await b.device(CANVAS, call => call.args.op === 'capture_frame'
+      ? { ...frame, supportsReturnWait: supported }
+      : { ...frame, executed: 1, departed: true, returned: true });
+    const { rpc } = b.mcp(phone.id);
+    const read = () => rpc('tools/call', { name: 'device_observe', arguments: { canvas: true } });
+    const area = [20, 60, 120, 180];
+    const act = (extra = {}) => rpc('tools/call', { name: 'device_act', arguments: { ...tap, waitForReturn: area, waitMs: 700, ...extra } });
+    await read();
+    expect((await act()).isError).toBe(true);
+    supported = true;
+    await read();
+    for (const invalid of [{ changeRoi: area }, { waitForReturn: [100, 200, 300, 400] }, { frameId: 'older' }]) {
+      expect((await act(invalid)).isError).toBe(true);
+    }
+    expect((await act()).structuredContent.result).toMatchObject({ executed: 1, departed: true, returned: true });
+    expect(phone.calls.map(c => c.args.op)).toEqual(['capture_frame', 'capture_frame', 'act_and_observe']);
+    expect(phone.calls.at(-1)!.args.args).toMatchObject({ frameId: 'frame', waitForReturn: area, timeoutMs: 700 });
+  } finally { await b.close(); }
+});
+
+it('observes while the model decides and rejects a tap after a transient change, even on return to the same picture', async () => {
+  const b = await boot();
+  try {
+    const watchable = { ...CANVAS.mobilePlugins[0]!, ops: [...CANVAS.mobilePlugins[0]!.ops, 'watch_frame'] };
+    let n = 0;
+    const phone = await b.device({ ...CANVAS, mobilePlugins: [watchable] }, async (call, upload) => {
+      if (call.args.op === 'watch_frame') {
+        if (phone.calls.length > 2) return new Promise(() => {});
+        return { ...frame, changed: true, samples: 2, frameId: 'brief', fileId: await upload('brief.png', 'image/png', PNG) };
+      }
+      return { ...frame, supportsDecisionWatch: true, frameId: ++n === 1 ? 'frame' : 'fresh',
+        fileId: await upload('current.png', 'image/png', PNG), ...(call.args.op === 'act_and_observe' && { executed: 1 }) };
+    });
+    const { rpc, session } = b.mcp(phone.id);
+    b.store.acceptNativeRun(session.id, crypto.randomUUID(), { text: 'test', attachmentIds: [], context: [] }, { mode: 'default' });
+    const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
+    await call('device_observe', { view: 'visual' });
+    await vi.waitFor(() => expect(phone.calls.map(c => c.args.op)).toEqual(['capture_frame', 'watch_frame', 'watch_frame']));
+    expect(phone.calls[2]!.args.args).toMatchObject({ frameId: 'brief', decisionWatch: true });
+    const denied = await call('device_act', { from: 'frame', tap: { point: [50, 90] }, maxAgeMs: 2000 });
+    expect(denied.isError).toBe(true);
+    expect(denied.structuredContent.result).toMatchObject({ frameId: 'fresh', actionError: 'FRAME_CHANGED', executed: 0, receipt: { input: 'not_sent' } });
+    expect(denied.content.filter((item: { type: string }) => item.type === 'image')).toHaveLength(2);
+    expect(b.devices.get(phone.calls[2]!.callId)).toBeUndefined();
+    expect(phone.calls.some(c => c.args.op === 'act_and_observe')).toBe(false);
+    expect(b.devices.audit.list(session.id)).toMatchObject([{ ok: false, code: 'FRAME_CHANGED' }]);
+    expect((await call('device_observe', { from: 'fresh' })).isError).toBeFalsy();
+    const acted = await call('device_act', { ...tap, frameId: 'fresh' });
+    expect(acted.structuredContent.result.executed).toBe(1);
+    await vi.waitFor(() => expect(phone.calls.at(-1)?.args.op).toBe('watch_frame'));
+    const pending = phone.calls.at(-1)!.callId;
+    expect(b.devices.get(pending)?.status).toBe('pending');
+    b.store.updateSession(session.id, { toolGroups: ['riffet.core'] });
+    await vi.waitFor(() => expect(b.devices.get(pending)).toBeUndefined());
+    expect(() => b.devices.answer(phone.id, pending, { ok: true, result: frame })).toThrow();
+  } finally { await b.close(); }
+});
+
+it('distinguishes a watched target from an interruption elsewhere and cancels on reconnect', async () => {
+  const b = await boot();
+  try {
+    const plugin = { ...CANVAS.mobilePlugins[0]!, ops: [...CANVAS.mobilePlugins[0]!.ops, 'watch_frame'] };
+    const phone = await b.device({ ...CANVAS, mobilePlugins: [plugin] });
+    const { session } = b.mcp(phone.id);
+    b.store.acceptNativeRun(session.id, crypto.randomUUID(), { text: 'observe', attachmentIds: [], context: [] }, { mode: 'default' });
+    const regions = { action: [0, 500, 999, 999], result: [0, 0, 999, 499] };
+    let pending = '', id = 0;
+    const disconnect = b.devices.connect(phone.id, (event, data) => {
+      const c = data as Call;
+      if (event === 'call' && c.args.op === 'watch_frame') pending = c.callId;
+      else if (event === 'call') b.devices.answer(phone.id, c.callId, { ok: true,
+        result: { ...frame, frameId: 'seen' + ++id, supportsDecisionWatch: true, supportsFrameWait: true } });
+    });
+    try {
+      const read = (op: string, args: object) => b.devices.call({ sessionId: session.id, deviceId: phone.id,
+        capability: 'plugin.call', args: { pluginId: plugin.id, op, args }, timeoutMs: 1000, decision: { granted: () => true, regions } });
+      await read('capture_frame', {});
+      for (const [matchedRoi, condition, expected] of [
+        [1, {}, 'none'], [0, {}, 'matched'], [0, { minChangeRatio: 0.9 }, 'none'],
+        [0, { lumaCondition: { roi: regions.action, above: 128 } }, 'none'],
+      ] as const) {
+        expect(b.devices.get(pending)?.args.args).toMatchObject({ rois: [regions.action, regions.result] });
+        b.devices.answer(phone.id, pending, { ok: true, result: { ...frame, frameId: 'change' + id, changed: true, matchedRoi, samples: 2 } });
+        await Promise.resolve();
+        const response = await read('wait_visual', { frameId: 'seen' + id, rois: [regions.action], ...condition });
+        expect(controlReceipt(response, true)).toMatchObject({ wait: expected, input: 'not_sent' });
+      }
+      const replacement = b.devices.connect(phone.id, () => {});
+      expect(b.devices.get(pending)).toBeUndefined();
+      replacement();
+      expect(b.devices.currentFrame(phone.id, session.id)).toBeUndefined();
+    } finally { disconnect(); }
+  } finally { await b.close(); }
+});
+
+it.each(['FRAME_CHANGED', 'FRAME_EXPIRED'])('returns a replacement image and records zero dispatch on %s', async code => {
+  const b = await boot();
+  try {
+    const phone = await b.device(CANVAS, async (call, upload) => call.args.op === 'capture_frame'
+      ? { ...frame, supportsFrameWait: true }
+      : { ...frame, frameId: 'fresh', fileId: await upload('fresh.png', 'image/png', PNG), executed: 0, actionError: code });
+    const { rpc, session } = b.mcp(phone.id);
+    await rpc('tools/call', { name: 'device_observe', arguments: { canvas: true } });
+    const denied = await rpc('tools/call', { name: 'device_act', arguments: tap });
+    expect(denied.isError).toBe(true);
+    expect(denied.content.some((block: { type: string }) => block.type === 'image')).toBe(true);
+    expect(denied.structuredContent.result).toMatchObject({ executed: 0, frameId: 'fresh', actionError: code });
+    expect(b.devices.audit.list(session.id)).toMatchObject([{ ok: false, code }]);
+    expect(phone.calls).toHaveLength(2);
+    expect(phone.calls[1]!.args.args).toMatchObject({ refreshOnChange: true });
+  } finally { await b.close(); }
+});
+
+it('opens only a unique Android destination, then binds control waits and label taps to this session and its latest snapshot', async () => {
+  const b = await boot();
+  try {
+    const phone = await b.device({ ...CONDITIONAL, capabilities: [...CONDITIONAL.capabilities, 'app.open', 'open_url'] }, c => {
+      if (c.args.list) return { apps: ['one', 'two'].map(id => ({ package: 'example.' + id, app: c.args.query === 'Twin' ? 'Twin' : id })) };
+      if (c.capability === 'app.open') return { foreground: true, observation: { snapshotId: 'launch' } };
+      if (c.capability === 'screen.observe') return { snapshotId: 'tree' };
+      return { steps: [{ action: c.args.snapshotId === 'launch' ? 'wait_for' : 'tap', ok: true }], observation: { snapshotId: 'after' } };
+    });
+    const { rpc, session } = b.mcp(phone.id);
+    const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
+    expect((await call('device_open', { app: 'Twin' })).structuredContent.result.candidates).toHaveLength(2);
+    for (const url of ['intent://a', 'https://bad@host.test', 'https://a.test\\@b.test', 'https://%65xample.org:']) {
+      expect((await call('device_open', { app: 'one', url })).isError).toBe(true);
+    }
+    expect(phone.calls).toHaveLength(1);
+    const url = 'https://example.test/play';
+    const opened = await call('device_open', { app: 'One', url });
+    expect(opened.structuredContent.result.receipt).toMatchObject({ input: 'sent', observationId: 'launch', outcome: 'unknown' });
+    expect(phone.calls[2]).toMatchObject({ capability: 'app.open', args: { package: 'example.one', url, observe: true } });
+    const wait = await call('device_observe', { from: 'launch', until: { appears: { label: 'Play' } } });
+    expect(wait.structuredContent.result.receipt).toMatchObject({ input: 'not_sent', wait: 'matched', observationId: 'after' });
+    const click = { from: 'after', tap: { label: 'Play' } };
+    const other = b.mcp(phone.id);
+    expect((await other.rpc('tools/call', { name: 'device_act', arguments: click })).isError).toBe(true);
+    expect((await call('device_act', click)).structuredContent.result.receipt.input).toBe('sent');
+    expect(phone.calls[4]?.args.steps).toEqual([{ action: 'tap_label', label: 'Play' }]);
+    expect((await call('device_observe', { view: 'mixed' })).structuredContent.result.receipt.observationId).toBe('tree');
+    expect(phone.calls.at(-1)?.args).toEqual({ includeScreenshot: true });
+    expect((await call('device_act', click)).isError).toBe(true);
+    await call('device_observe', { view: 'auto' });
+    expect(phone.calls.at(-1)?.args).toEqual({ autoScreenshot: true });
+    expect(b.devices.audit.list(session.id).map(a => a.kind)).toEqual(['act', 'launch']);
+    const old = await b.device(ANDROID, () => ({}));
+    expect((await b.mcp(old.id).rpc('tools/call', { name: 'device_open', arguments: { package: 'example.one', url } })).isError).toBe(true);
+    expect(old.calls).toHaveLength(0);
+  } finally { await b.close(); }
+});
+
+it('limits a scoped launch to one caller-selected destination and ties named visual waits and taps to the new frame', async () => {
+  const b = await boot();
+  try {
+    const region = [10, 70, 200, 300] as [number, number, number, number];
+    const visual = { packageName: frame.packageName, region };
+    const scope = { visual, open: { url: 'https://example.test/practice' }, regions: { actionArea: region },
+      entryLabels: ['Practice'], pageLabel: 'Practice room', roundPrefix: '#' };
+    const ops = [...CANVAS.mobilePlugins[0]!.ops, 'entry_if_unchanged', 'round_if_unchanged', 'exit_if_unchanged'];
+    let seq = 0, switched = false;
+    const phone = await b.device({ ...CANVAS, capabilities: [...CANVAS.capabilities, 'app.open'], mobilePlugins: [{ ...CANVAS.mobilePlugins[0], ops }] }, async (c, upload) =>
+      switched ? { fileId: await upload('other.png', 'image/png', PNG), packageName: 'other.app' } :
+      c.capability === 'app.open' ? { foreground: true, package: frame.packageName, frontApp: 'hidden' } : { ...frame, frameId: 'o' + ++seq, supportsFrameWait: true, supportsReturnWait: true,
+        supportsVisualRegion: true, supportsWebOrigin: seq > 1, changed: true, ...(c.args.op === 'round_if_unchanged' && { executed: 1, returned: true }) });
+    const parent = b.mcp(phone.id).session;
+    b.store.updateSession(parent.id, { toolGroups: [`device:${phone.id}`, `share-screen:${phone.id}`] });
+    const { session, rpc } = b.mcp();
+    b.store.updateSession(session.id, { toolGroups: [`call-screen:${phone.id}`], origin: { kind: 'call', sessionId: parent.id } });
+    const run = b.store.acceptNativeRun(session.id, crypto.randomUUID(), { text: 'practice', attachmentIds: [], context: [] }, { mode: 'default' });
+    new AgentCallStore(b.store.db).insert({ runId: run.id, callId: session.id, callerSessionId: parent.id, prompt: 'practice', mode: 'work',
+      createdAt: run.createdAt, screen: { startRound: 1, lastRound: 1, completedRounds: 0, navigating: true, scope } });
+    const call = (name: string, args: object) => rpc('tools/call', { name, arguments: args });
+    expect((await call('device_open', {})).isError).toBe(true);
+    b.store.updateSession(parent.id, { toolGroups: [`device:${phone.id}`, `share-screen:${phone.id}`, `share-open:${phone.id}`] });
+    expect((await rpc('tools/list')).tools.map((t: { name: string }) => t.name)).toContain('device_open');
+    expect((await call('device_open', [])).isError).toBe(true);
+    expect((await call('device_open', { url: 'https://other.test/' })).isError).toBe(true);
+    expect((await call('device_observe', {})).isError).toBe(true);
+    const launches = await Promise.all([call('device_open', {}), call('device_open', {})]);
+    expect(launches.filter(x => !x.isError)).toHaveLength(1);
+    expect(JSON.stringify(launches)).not.toContain('hidden');
+    expect(phone.calls[0]?.args).toEqual({ package: frame.packageName, url: scope.open.url });
+    expect((await call('device_observe', { until: { changed: 'actionArea' } })).structuredContent.result.receipt.observationId).toBe('o1');
+    const action = { currentRound: 1, roundLabel: '#001', tap: { point: [50,90] }, maxAgeMs: 700 };
+    expect((await call('device_act', { ...action, from: 'o1' })).isError).toBe(true);
+    await call('device_observe', { from: 'o1', until: { changed: 'actionArea', withinMs: 1500 } });
+    expect(phone.calls[2]?.args.args).toMatchObject({ frameId: 'o1', rois: [region], timeoutMs: 1500 });
+    expect((await call('device_act', { ...action, from: 'o1' })).isError).toBe(true);
+    const acted = await call('device_act', { ...action, from: 'o2', until: { returned: 'actionArea' } });
+    expect(acted.structuredContent.result.receipt).toMatchObject({ input: 'sent', wait: 'matched', outcome: 'unknown', observationId: 'o3' });
+    expect(phone.calls[3]?.args.args).toMatchObject({ webHost: 'example.test', frameId: 'o2', waitForReturn: region });
+    expect((await call('device_observe', { settledRound: 1 })).structuredContent.result.screenProgress.exitOnly).toBe(true);
+    expect((await call('device_act', { ...action, from: 'o4' })).isError).toBe(true);
+    expect(phone.calls).toHaveLength(5);
+    switched = true;
+    const outside = await call('device_observe', {});
+    expect(outside.isError).toBe(true);
+    expect(outside.content.map((c: { type: string }) => c.type)).not.toContain('image');
+    expect(b.store.getSession(session.id).toolGroups).not.toContain(`call-screen:${phone.id}`);
+  } finally { await b.close(); }
 });

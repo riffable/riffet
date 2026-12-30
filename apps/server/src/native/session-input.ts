@@ -9,7 +9,7 @@ import type { SettingsService } from '../settings/index.js';
 import type { Store } from '../store.js';
 import { readTerminalAppearance, resolveTerminalAppearance } from '../terminal/appearance.js';
 import { applicableExtensionsOff, extensionsOffList } from '../extension-toggles.js';
-import { linkedToolGroups, toolGroupList } from '../riffet-mcp/groups.js';
+import { isPairedGroup, linkedToolGroups, toolGroupList, validateScreenGroups } from '../riffet-mcp/groups.js';
 
 const LINKED_MEMBER_CREATION_FIELDS = new Set(['kind', 'projectId', 'agentMemberId', 'clientSessionId', 'title', 'initialMessage']);
 
@@ -117,8 +117,9 @@ export async function resolveNativeSessionInput(deps: { store: Store; settings: 
   const explicitGroups=body.toolGroups!==undefined?toolGroupList(body.toolGroups):undefined;
   const picked=linkedMember?[]:explicitGroups??(member?.toolGroups?.length?toolGroupList(member.toolGroups):[]);
   if(quickChat&&picked.length)throw new AppError('INVALID_TOOL_GROUPS','A quick chat has no Riffet tools');
+  validateScreenGroups(picked,[],Boolean(member));
   const allowed=linkedServer?linkedToolGroups(picked):picked;
-  const toolGroups=allowed.filter(group=>!group.startsWith('device:')||Boolean(deps.auth?.device(group.slice('device:'.length))));
+  const toolGroups=allowed.filter(group=>isPairedGroup(group,id=>Boolean(deps.auth?.device(id))));
   const requestedOff=headers!==undefined&&body.extensionsOff!==undefined?extensionsOffList(body.extensionsOff):[];
   if(quickChat&&requestedOff.length)throw new AppError('INVALID_EXTENSIONS_OFF','A quick chat has no extensions to switch off');
   // Kinds this backend cannot switch off are dropped, so the stored list is what a launch applies.

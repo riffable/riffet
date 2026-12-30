@@ -1,6 +1,7 @@
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import type { AgentCallMode, Run, Session } from '../../../../packages/contracts/src/index.js';
 import { normalizeRunIdentity, normalizeSessionIdentity, type IdentifiedSession } from '../session-identity.js';
+import type { ScreenCheckpoint } from './screen-progress.js';
 import type { DeliveryState } from './state.js';
 
 /** One turn a caller asked of a called conversation (`agent_call_turns`, docs/AGENT-CALLS.md §7). */
@@ -14,6 +15,7 @@ export interface CallTurnRow {
   callerRunId?: string;
   prompt: string;
   mode: AgentCallMode;
+  screen?: ScreenCheckpoint;
   /** The caller stopped waiting: the answer is sent to it as a message when the turn ends (§4.1). */
   background: boolean;
   /** Background delivery is suppressed (caller stopped or permanently undeliverable). */
@@ -41,6 +43,7 @@ interface Raw {
   caller_run_id: string | null;
   prompt: string;
   mode: string;
+  screen_progress: string | null;
   background: number;
   suppressed: number;
   abandoned_by_stop: number;
@@ -69,6 +72,7 @@ const row = (raw: Raw): CallTurnRow => ({
   ...(raw.caller_run_id ? { callerRunId: raw.caller_run_id } : {}),
   prompt: raw.prompt,
   mode: raw.mode === 'work' ? 'work' : 'consult',
+  ...(raw.screen_progress ? { screen: JSON.parse(raw.screen_progress) as ScreenCheckpoint } : {}),
   background: raw.background === 1,
   suppressed: raw.suppressed === 1,
   abandonedByStop: raw.abandoned_by_stop === 1,
@@ -93,6 +97,7 @@ export class AgentCallStore {
     );
     const additions: Array<[string, string]> = [
       ['active_run_id', 'TEXT'],
+      ['screen_progress', 'TEXT'],
       ['suppressed', 'INTEGER NOT NULL DEFAULT 0'],
       ['abandoned_by_stop', 'INTEGER NOT NULL DEFAULT 0'],
       ['delivered_revision', 'INTEGER NOT NULL DEFAULT 0'],
@@ -101,6 +106,11 @@ export class AgentCallStore {
     ];
     for (const [name, definition] of additions) {
       if (!columns.has(name)) this.db.exec(`ALTER TABLE agent_call_turns ADD COLUMN ${name} ${definition}`);
+    }
+    if (columns.has('screen_round_limit') && columns.has('completed_rounds')) {
+      this.db.exec(`UPDATE agent_call_turns SET screen_progress=json_object(
+        'startRound', 1, 'lastRound', screen_round_limit, 'completedRounds', completed_rounds)
+        WHERE screen_round_limit IS NOT NULL AND screen_progress IS NULL`);
     }
     this.db.exec('CREATE INDEX IF NOT EXISTS agent_call_turns_active_run ON agent_call_turns(active_run_id)');
     // Backfill legacy rows that already settled before watermark columns existed.
@@ -118,17 +128,21 @@ export class AgentCallStore {
     return stmt;
   }
 
-  insert(turn: Pick<CallTurnRow, 'runId' | 'callId' | 'callerSessionId' | 'callerRunId' | 'prompt' | 'mode' | 'createdAt' | 'byServer'>): void {
+  insert(turn: Pick<CallTurnRow, 'runId' | 'callId' | 'callerSessionId' | 'callerRunId' | 'prompt' | 'mode' | 'createdAt' | 'byServer' | 'screen'>): void {
     const mode = turn.byServer ? 'check' : turn.mode;
     // A synchronous steer fallback may have been recorded by onRunChanged before steer() returns.
     // Fill in its caller without changing the delivery state that observer has already recorded.
     this.sql(`INSERT INTO agent_call_turns(
-        run_id, active_run_id, call_id, caller_session_id, caller_run_id, prompt, mode,
+        run_id, active_run_id, call_id, caller_session_id, caller_run_id, prompt, mode, screen_progress,
         background, suppressed, abandoned_by_stop, delivered_revision, delivered_state, delivered_run_id, delivered_at, created_at
-      ) VALUES(?,?,?,?,?,?,?,0,0,0,0,NULL,NULL,NULL,?)
+      ) VALUES(?,?,?,?,?,?,?,?,0,0,0,0,NULL,NULL,NULL,?)
     ON CONFLICT(run_id) DO UPDATE SET caller_run_id=excluded.caller_run_id
       WHERE caller_run_id IS NULL AND excluded.caller_run_id IS NOT NULL`)
-      .run(turn.runId, turn.runId, turn.callId, turn.callerSessionId, turn.callerRunId ?? null, turn.prompt, mode, turn.createdAt);
+      .run(turn.runId, turn.runId, turn.callId, turn.callerSessionId, turn.callerRunId ?? null, turn.prompt, mode, turn.screen ? JSON.stringify(turn.screen) : null, turn.createdAt);
+  }
+
+  saveScreen(runId: string, state: ScreenCheckpoint): void {
+    this.sql('UPDATE agent_call_turns SET screen_progress=? WHERE run_id=?').run(JSON.stringify(state), runId);
   }
 
   get(runId: string): CallTurnRow | undefined {

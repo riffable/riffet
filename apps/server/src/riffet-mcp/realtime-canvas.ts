@@ -59,7 +59,7 @@ export function hasRealtimeCanvasDevice(device: PublicDevice | undefined): boole
   if (!device || device.platform !== 'android') return false;
   if (!(device.capabilities ?? []).includes('plugin.call')) return false;
   return (device.mobilePlugins ?? []).some(
-    plugin => plugin.id === REALTIME_CANVAS_PLUGIN_ID && plugin.enabled === true,
+    plugin => plugin.id === REALTIME_CANVAS_PLUGIN_ID && plugin.enabled === true && plugin.active !== false,
   );
 }
 

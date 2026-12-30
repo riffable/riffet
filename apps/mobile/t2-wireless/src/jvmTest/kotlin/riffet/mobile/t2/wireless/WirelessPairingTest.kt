@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import java.io.DataInputStream
+import java.io.IOException
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.net.ServerSocket
@@ -14,6 +15,8 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -180,6 +183,11 @@ class WirelessPairingTest {
                 assertTrue(pingLine.contains(""""op":"ping""""))
                 writer.write("""{"id":2,"ok":true,"displayId":12,"uptimeMs":42}""" + "\n")
                 writer.flush()
+                assertTrue(reader.readLine().contains(""""op":"capture""""))
+                writer.write("""{"id":3,"ok":false,"code":"NO_FRAME"}""" + "\n")
+                writer.flush()
+                assertTrue(reader.readLine().contains(""""op":"tap""""))
+                // Drop the response after receiving input. Its effect is unknown.
             }
         }
         try {
@@ -188,6 +196,11 @@ class WirelessPairingTest {
                 val pong = client.request("ping")
                 assertEquals(12, (pong["displayId"] as? JsonPrimitive)?.intOrNull)
                 assertEquals(42, (pong["uptimeMs"] as? JsonPrimitive)?.intOrNull)
+                assertFailsWith<T2LocalClient.T2LocalException> { client.request("capture") }
+                assertTrue(client.isOpen)
+                assertFailsWith<IOException> { client.request("tap") }
+                assertFalse(client.isOpen)
+                assertFailsWith<IOException> { client.request("ping") }
             }
             srvThread.join(3_000)
         } finally {

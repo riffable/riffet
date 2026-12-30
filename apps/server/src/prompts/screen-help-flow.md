@@ -14,7 +14,7 @@
 - Restore temporary permissions granted for this task and verify their final state. Leave existing permissions as found.
 
 # Typical Flow: Sending a Message in a Chat App (e.g., WeChat, `com.tencent.mm`)
-1. On Android, use `device_launch_app {name: "WeChat", observe: true}` (or its display name on the phone). Use the returned observation, or call `device_observe` if missing. Check the actual screen before acting. Some phones have a second copy of the same app (app clone / dual app) and ask which to open: if the user did not specify, ask instead of guessing; the copy showing a login screen is not the active one.
+1. On Android, use `device_open {app: "WeChat"}` (or its display name on the phone). Use the returned observation, or call `device_observe` if missing. Check the actual screen before acting. Some phones have a second copy of the same app (app clone / dual app) and ask which to open: if the user did not specify, ask instead of guessing; the copy showing a login screen is not the active one.
 2. Open the chat: tap the contact, or tap search, type the name, and tap the result. Verify the chat header shows the right person.
 3. `device_act {steps: [{action: "type", ref: <input>, text: <message>}, {action: "tap", ref: <send button>}], observe: true}`; verify `type` returned `verified` and the message appeared. Many chat apps reveal the send button only after text is entered: when there is no send button yet, type with `observe: true` first, then tap the newly appeared `ref`.
 4. Tapping send is irreversible: the phone may prompt the user to confirm (the call waits) unless a matching pre-authorization exists.

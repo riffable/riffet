@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
+import { isScreenDelegationGroup } from '../../../../packages/contracts/src/index.js';
 import type {
   AttemptCleanup,
   AttemptComparison,
@@ -59,6 +60,11 @@ export type SteerAttempt =
   | { status: 'unavailable'; reason: 'unsupported' | 'waiting' | 'no_active_turn' };
 
 export class OrchestrationService {
+  private inheritedGroups(source: Session) {
+    const toolGroups = source.toolGroups?.filter(group => !isScreenDelegationGroup(group));
+    return toolGroups?.length ? { toolGroups } : {};
+  }
+
   private readonly operations = new Map<string, Promise<void>>();
   private closed = false;
   private readonly attempts: AttemptManager;
@@ -350,7 +356,7 @@ export class OrchestrationService {
    * A conversation the server opens on someone's behalf, like the 助理's background runs (docs/ASSISTANT.md §7):
    * resolved as the composer would, with [origin] recorded. The same [ids] return the conversation the first try made.
    */
-  async start(body: NativeSessionRequest, text: string | NativeRunInput, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource; beforeLaunch?: () => void }): Promise<Session> {
+  async start(body: NativeSessionRequest, text: string | NativeRunInput, origin: SessionOrigin, ids: Required<Ids>, options?: { titleSource?: SessionTitleSource; beforeLaunch?: () => void; screenDevice?: string }): Promise<Session> {
     const { session } = await this.withOperation(`launch:${ids.sessionId}`, async () => {
       const again = this.relaunched(ids, origin, body.projectId);
       if (again) return again;
@@ -390,6 +396,7 @@ export class OrchestrationService {
           }
         }
       }
+      if (options?.screenDevice && origin.kind === 'call') input.toolGroups = [`call-screen:${options.screenDevice}`];
       options?.beforeLaunch?.();
       return this.launch(input, text, origin, effectiveIds, undefined, options?.titleSource, preparedReferences);
     });
@@ -503,7 +510,7 @@ export class OrchestrationService {
           ...(nativeFork ? { nativeSessionId: nativeFork.nativeSessionId } : {}),
           // The copy is the source's to show: this conversation is read from after it.
           ...(nativeFork?.inheritedBytes ? { inheritedHistory: { nativeSessionId: nativeFork.nativeSessionId, bytes: nativeFork.inheritedBytes } } : {}),
-          ...(source.toolGroups?.length ? { toolGroups: source.toolGroups } : {}),
+          ...this.inheritedGroups(source),
           ...sameLaunchExtensions(source, input),
         };
         if (note) {
@@ -637,7 +644,7 @@ export class OrchestrationService {
       const { result, updated } = store.transaction(() => {
         const created = store.createNativeSubmission(
           options.sessionId ?? randomUUID(),
-          { ...input, ...(source.toolGroups?.length ? { toolGroups: source.toolGroups } : {}), ...sameLaunchExtensions(source, input), origin: provenance },
+          { ...input, ...this.inheritedGroups(source), ...sameLaunchExtensions(source, input), origin: provenance },
           options.commandId ?? randomUUID(),
           textInput(text),
         );

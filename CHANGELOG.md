@@ -6,8 +6,16 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Android watches for screen changes while the Agent decides. A brief change can invalidate a tap even if the screen returns to its original state. The Agent receives the earlier and current pictures together.
+- On Android, Agents can open a link in a specified app, wait for a control or image change, and distinguish a sent tap from a confirmed result. Delegated tasks can start at a fixed destination and use named observation areas.
+- Android can reuse a fresh screen after an action, return the first matching game frame, and wait for a button to reappear after one tap. Delegated tasks count settlements and report confirmed taps by round.
 - Plugin authors can create a basic or speech provider project, then check, pack, and test it offline with the SDK bundled in Riffet. The CLI can also export the SDK archives or build against a local Riffet checkout.
 - Web keeps the current plugin page visible until the next page is ready, including when going back.
+- Web Phone Screen remembers your choice of main or virtual display for each conversation in the current browser tab. Web and Mac show connection errors and wait for a picture before showing a green status.
+- Claude Code receives device screenshots as images. Android rediscovers stale wireless debugging ports, checks the image and deadline before a guarded tap, and returns a fresh picture afterwards.
+- Android canvas reads with only a wait time now watch the whole screen for changes or return immediately when no previous frame is available. Delegated screenshots omit file IDs so agents can identify the frame ID for taps. A small change near a visual tap can trigger a fresh screenshot sooner.
+- When Android web games expose only browser controls, callers can specify the app and canvas area for an Agent to use screenshots for taps.
+- Web can grant a called Agent first-turn access to read and tap the Android main screen. Resumed practice keeps its original round limit. Android can check the entry button, page and round number. After the limit it accepts only verified exit buttons. Agents can see when the Android screen plugin is enabled but inactive. A handoff ends the called Agent’s screen access.
 - Read-aloud keeps technical symbols such as C# and words after formatted links. In Chinese answers it reads byte transfer rates such as 125 MB/s as an amount per second.
 - Read-aloud preserves paragraphs, headings and list breaks so compatible speech providers can pace them differently.
 - Read-aloud keeps consecutive sentences together on streaming voices. Compatible providers can keep the same voice context throughout a reply.

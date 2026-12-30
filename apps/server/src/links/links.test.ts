@@ -614,6 +614,26 @@ describe('server links', () => {
     expect(b.store.getSession(session.id).toolGroups).toBeUndefined();
   });
 
+  it('cannot upgrade a shared screen to a launch grant over a link or restore it after revocation', async () => {
+    const project = b.store.createProject(tmpdir(), 'screen grants');
+    const session = b.store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex' });
+    const phone = b.auth.issueDevice('phone').device.id;
+    const screen = { toolGroups: [`device:${phone}`, `share-screen:${phone}`] };
+    const open = { toolGroups: [...screen.toolGroups, `share-open:${phone}`] };
+    const local = `/api/sessions/${session.id}`;
+    const linked = `/api/servers/${b.serverId}/sessions/${session.id}`;
+    expect((await b.call('PATCH', local, screen)).status).toBe(200);
+    expect((await a.call('PATCH', linked, open)).body.error?.code).toBe('INVALID_TOOL_GROUPS');
+    expect((await b.call('PATCH', local, open)).status).toBe(200);
+    expect((await a.call('PATCH', linked, open)).status).toBe(200);
+    expect((await b.call('PATCH', local, screen)).status).toBe(200);
+    expect((await a.call('PATCH', linked, open)).body.error?.code).toBe('INVALID_TOOL_GROUPS');
+    expect(b.store.getSession(session.id).toolGroups).toEqual(screen.toolGroups);
+    b.auth.revokeDevice(phone);
+    expect((await b.call('PATCH', local, open)).body.error?.code).toBe('UNKNOWN_DEVICE');
+    expect((await b.call('PATCH', local, { toolGroups: [] })).status).toBe(200);
+  });
+
   async function sessionMcp(session: Session) {
     const spec = a.riffetMcp.server(session.id)!;
     const token = (JSON.parse(await readFile(spec.args[spec.args.indexOf('--credential') + 1]!, 'utf8')) as { credential: string }).credential;

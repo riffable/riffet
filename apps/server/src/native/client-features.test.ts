@@ -253,6 +253,23 @@ describe('pi client compatibility', () => {
     await expect(resolveNativeSessionInput(deps, { projectId: project.id, backendId: 'pi' }, {})).rejects.toMatchObject({ code: 'INVALID_BACKEND' });
   });
 
+  it('keeps a launch grant only with local screen control on the same paired phone', async () => {
+    const { store, settings, nativeBackends, projectDir } = await boot();
+    const projectId = store.createProject(projectDir, 'screen-links').id;
+    const paired = new Set(['one', 'two']);
+    const deps = { store, settings, nativeBackends, auth: { device: (id: string) => paired.has(id) } };
+    const pick = (toolGroups: string[], headers = {}) => resolveNativeSessionInput(deps, { projectId, toolGroups }, headers);
+    const screen = ['device:one', 'share-screen:one'];
+    const open = [...screen, 'share-open:one'];
+    expect((await pick(screen)).toolGroups).toEqual(screen);
+    expect((await pick(open)).toolGroups).toEqual(open);
+    await expect(pick(['device:one', 'share-open:one'])).rejects.toMatchObject({ code: 'INVALID_TOOL_GROUPS' });
+    await expect(pick([...screen, 'device:two', 'share-open:two'])).rejects.toMatchObject({ code: 'INVALID_TOOL_GROUPS' });
+    await expect(pick(open, { 'x-riffet-link': 'peer-1' })).rejects.toMatchObject({ code: 'INVALID_TOOL_GROUPS' });
+    paired.delete('one');
+    expect((await pick([...open, 'device:two'])).toolGroups).toEqual(['device:two']);
+  });
+
   it('validates and stores terminal appearance independently of an accepted creation receipt', async () => {
     const { app, store, projectDir } = await boot();
     const project = store.createProject(projectDir, 'appearance');

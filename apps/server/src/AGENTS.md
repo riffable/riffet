@@ -37,7 +37,7 @@ verify:
 - 通道上下文为零时，`stats/ledger.ts#lastPromptTokens` 按结束时间截断，后台续跑可能复用回合 ID 和回执。
 - 成员导出预览和打包共用 `assistant/member-package.ts#gatherMemberPackage`。清单计入文件数和解压大小，记忆经 `MemberMemoryService.exportFiles` 排除已忘掉的主题。
 - `riffet-mcp/service.ts#serversOf` 每次按会话当前的 `server:<id>` 和互联列表取可用机器。授权由会话所属服务器校验，后续消息共用，撤销后下一次调用立即生效。
-- `riffet-mcp/devices.ts#boundAction` 绑定主屏、启动、预授权和实时画布，断线不重发；`device_plugin_call` 拒绝虚拟屏 `target: main`。
+- `riffet-mcp/devices.ts#boundAction` 绑定主屏、启动、预授权和实时画布，断线不重发。虚拟屏拒绝 `target: main`。委派首轮独占，逐次核权，前后台交接撤权。开应用另需 `share-open`。监测绑定连接、会话与运行，变化拒绝旧点击。按轮只计手机回执。
 - `wait_change.identity` 限 `tap(ref)` 后复查，须带 `observe: true`，勿去身份重发。
 - 各来源独立读登录状态，未激活只给静态信息。
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
@@ -51,7 +51,7 @@ verify:
 
 ## 排障
 
-- 启动附带观察还需 `screen.observe`，无画面时只补读。安装页先核对来源和目标，见 `prompts/screen-help-flow.md`。
+- `device_open` 定向链接需 `app.open`。观察引用只认当前连接和会话，缺图只补读。安装核对来源和目标。
 - 默认 `riffet pair` 原样绘制 `/api/pairing/code` 的 `payload`，保留证书指纹和候选地址；仅显式 `--url` 或旧服务缺载荷时用 `pairing.ts#pairingPayload` 组码。v1 缺省 HTTP，读取时合并 `host`/`hosts` 去重。
 - 进程列表为空或恢复长期占锁：先 `riffet doctor --json` 看 riffet-process，再核对任务目录 exit/lifetime/cancel；任务宿主与主命令是不同实例，宿主退出或查询失败不能据此释放主命令锁；源码开发用 `pnpm build:process` 刷新原生模块和任务宿主。
 - WSL 下 Agent 命中 Windows npm 脚本：看 `doctor --json` 的 `environment.pathSource`；自动解析的 PATH 把默认挂载盘排在 Linux 目录后，显式 `RIFFET_PATH` 保留用户顺序。
@@ -74,7 +74,7 @@ verify:
 - 新会话没用上预热进程：日志出现 `prewarm: a new session did not match the warm one`（`packages/plugin-api/src/kit/warm-pool.ts`），日志带着持有键和想要的键，对比即知哪个字段不同。
 - `riffet start`/`restart` 启动失败或等得久：监听前写 `server.log` 的 `[riffet] starting: <阶段>`，就绪写 `ready in …`，慢先看最长段；`cli/startup.ts#waitForStartup` 只在进程退出或 `SERVER_BUDGET.startupStallMs` 内无新日志时报错，卡住的进程不结束、`riffet stop` 会结束它。持 `server.lock` 但未写 `<stateDir>/daemon.json` 的 `serve` 算启动中，各命令都等它或报告，不拉第二个撞锁。
 - `riffet update` 报 `Could not tell which source CLI process <pid> uses`：`cli/source-update.ts#assertSourceProcessesStopped` 读不到 cwd，无法判断相对路径 `dist/cli.js` 或 `apps/server/src/cli.ts` 是否本仓库入口；核对原生模块对该实例 argv/cwd 的读权限，无原生模块才回退 ps/lsof。
-- 设备在「设置 › 设备管理」显示离线但 App 开着且能用：`DeviceInfo.online` 来自 `riffet-mcp/devices.ts`，要么开着设备流，要么开着以该设备身份认证的 `/api/lists/stream`（`attend`）；两条都没有时看客户端列表流是否在后台被关——没开操作权限的 Android、iPhone 和浏览器永远离线。
+- `DeviceInfo.online` 含列表流。控制看 `list_devices.controlConnected`，插件看 `active` 和 `screenIssue`。投屏启动错误交给 MediaHub 回退 JPEG。
 - 环境与依赖：`doctor --json` 列出 Node、`riffet-mux`/`tmux`、各 CLI、端口和数据目录。
 - 数据库疑似损坏：启动一分钟后 worker 对 `workbench.db`、`journal.db` 各跑只读 `quick_check`（`storage/integrity.ts`），失败只写一条 integrity check 错误日志、不删不改；`doctor` Storage 节另查跨库一致性（孤儿块、无会话日志、derived 超前等）；恢复用 `riffet restore --backup <dir> --state-dir <空目录>`。
 - 跨会话搜两个字符的词（如「部署」）漏掉很久以前的消息：不足 3 字符或含通配符的查询用不上 trigram 索引，按 `message_index_at` 从新到旧读，最多 `MESSAGE_SEARCH_BUDGET.scanRows` 条（`store.ts#searchIndexedMessages`）；索引超过行数时更早消息搜不到且不告知截断，按会话搜索不受限。

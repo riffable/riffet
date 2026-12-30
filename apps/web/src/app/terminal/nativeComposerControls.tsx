@@ -308,6 +308,9 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
   const extensionsOffered = useExtensionsOffered(archived ? undefined : extensionPick);
   // A called conversation cannot call further (docs/AGENT-CALLS.md §3).
   const callsOffered = !(remoteSession && session.agentMemberId) && session.origin?.kind !== 'call' && session.origin?.kind !== 'room' && offersRiffetTools(backendCapabilities);
+  const origin = session.origin?.kind;
+  const screenAccess = remoteSession ? undefined : origin === 'call' ? 'received'
+    : callsOffered && !session.agentMemberId && (!origin || origin === 'fork' || origin === 'handoff' || origin === 'attempt') ? 'delegate' : undefined;
   const serverId = serverOfObject(session.id) ?? serverOfObject(session.projectId);
   const { catalog: catalogStore, nav } = useStores();
   const projects = useLists((state) => state.projects);
@@ -342,8 +345,8 @@ export function useNativeComposerControls({ session, backendCapabilities, backen
     [callsOffered, session.projectId, serverId, catalogBackends, teamMembers, session.agentMemberId],
   );
   const toolsPicker = useMemo(() => (!archived && (phonesOffered || extensionsOffered || callsOffered || matchedRules.length > 0)
-    ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} rules={rulesPick} agents={callsOffered} servers={!remoteSession} onError={onError} footnote={toolsFootnote} ruleFootnote={session.terminalId || session.nativeSessionId ? t`下条消息生效` : undefined} />
-    : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, matchedRules.length, extensionPick, rulesPick, remoteSession, toolGroupsValue, changeToolGroups, onError, toolsFootnote, session.terminalId, session.nativeSessionId, t]);
+    ? <ToolsPicker value={toolGroupsValue} onChange={changeToolGroups} extensions={extensionPick} rules={rulesPick} agents={callsOffered} servers={!remoteSession} screenAccess={screenAccess} onError={onError} footnote={toolsFootnote} ruleFootnote={session.terminalId || session.nativeSessionId ? t`下条消息生效` : undefined} />
+    : undefined), [archived, phonesOffered, extensionsOffered, callsOffered, matchedRules.length, extensionPick, rulesPick, remoteSession, screenAccess, toolGroupsValue, changeToolGroups, onError, toolsFootnote, session.terminalId, session.nativeSessionId, t]);
   const modelPicker = useMemo(() => (backendCapabilities?.supportsModelSelection
     ? <NativeModelPicker open={modelOpen} setOpen={setModelOpen} changeModel={changeModel} session={session} serverId={serverId} catalog={catalog} continuations={continuations} profiles={profiles} providerLabel={providerLabel} modelFallback={modelFallback} loading={catalogLoading && !catalog.length} refreshing={catalogLoading} catalogError={catalogError} disabled={pickersBlocked} {...(pickerBlocked ? { blockedReason: pickerBlocked } : {})} onError={onError} onSessionChanged={onSessionChanged} onSwitchingChange={onSwitchingModel} refreshCatalog={onRetryCatalog} />
     : undefined), [modelOpen, setModelOpen, changeModel, backendCapabilities?.supportsModelSelection, session, serverId, catalog, continuations, profiles, providerLabel, modelFallback, catalogLoading, catalogError, pickersBlocked, pickerBlocked, onError, onSessionChanged, onSwitchingModel, onRetryCatalog]);

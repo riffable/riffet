@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import { AGENT_CALL_TOOL_GROUP, CODE_HOSTING_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
+import { AGENT_CALL_TOOL_GROUP, CODE_HOSTING_TOOL_GROUP, MAIL_TOOL_GROUP, RULE_OFF_PREFIX, SESSION_MESSAGE_TOOL_GROUP, TOOL_PICKER_BUDGET, isScreenDelegationGroup, type DeviceInfo, type LoadedExtensions, type NativeBackendId, type PluginDescriptor, type ServerInfo, type ToolGroupId } from '@contracts';
 import type { IconComponent } from '@riffet/plugin-web';
-import { IconGitPullRequest, IconInbox, IconBot, IconCircleAlert, IconLaptop, IconListChecks, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSettings2, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
+import { IconExternalLink, IconGitPullRequest, IconInbox, IconBot, IconCircleAlert, IconLaptop, IconListChecks, IconMessagesSquare, IconPuzzle, IconRotateCw, IconServer, IconSettings2, IconSmartphone, IconSparkle, IconWrench } from '@/components/icons';
 import { Spinner } from '@/components/ui/controls';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, MenuSub } from '@/components/ui/dropdown-menu';
 import { Tip } from '@/components/ui/tooltip';
@@ -22,6 +22,7 @@ const SERVER_PICK_KEY = 'riffet.tool-groups.servers';
 /** Where the linked servers of conversations without a project are remembered; no project id has this form. */
 export const PROJECTLESS_PICK_SCOPE = '(projectless)';
 const DEVICE_PREFIX = 'device:';
+const CALL_SCREEN_PREFIX = 'call-screen:';
 const SERVER_PREFIX = 'server:';
 const RULE_PREFIX = RULE_OFF_PREFIX;
 
@@ -30,6 +31,30 @@ export const offersRiffetTools = (capabilities?: { supportsRiffetTools?: boolean
 
 export const phoneGroup = (deviceId: string) => `${DEVICE_PREFIX}${deviceId}` as ToolGroupId;
 export const serverGroup = (serverId: string) => `${SERVER_PREFIX}${serverId}` as ToolGroupId;
+
+type ScreenAccess = 'delegate' | 'received' | undefined;
+type ScreenDevice = Pick<DeviceInfo, 'id' | 'platform'>;
+
+/** Only the owner of an existing local conversation can add either grant. */
+function screenOptions(device: ScreenDevice, picked: readonly ToolGroupId[], access: ScreenAccess): ToolGroupId[] {
+  if (access !== 'delegate' || device.platform !== 'android' || !picked.includes(phoneGroup(device.id))) return [];
+  const share: ToolGroupId = `share-screen:${device.id}`;
+  return picked.includes(share) ? [share, `share-open:${device.id}`] : [share];
+}
+
+export function toggleToolGroup(
+  picked: readonly ToolGroupId[], group: ToolGroupId, on: boolean, phones: readonly ScreenDevice[], access: ScreenAccess,
+  available: (id: ToolGroupId) => boolean,
+): ToolGroupId[] {
+  // Recompute eligibility before adding anything. Re-selecting a device or its screen cannot revive a child grant.
+  const rest = picked.filter(id => id !== group);
+  const grants = phones.flatMap(device => screenOptions(device, rest, access));
+  const delegation = isScreenDelegationGroup(group);
+  if (on && delegation && !grants.includes(group)) return [...picked];
+  const kept = rest.filter(id => id.startsWith(CALL_SCREEN_PREFIX) ||
+    (isScreenDelegationGroup(id) ? grants.includes(id) : delegation || available(id)));
+  return on ? [...kept, group] : kept;
+}
 
 /** Riffet's own tools are always injected; a pick only names phones. Older snapshots may still carry `riffet.core`. */
 export const phoneGroups = (groups: readonly string[]): ToolGroupId[] => groups.filter((id): id is ToolGroupId => id.startsWith(DEVICE_PREFIX));
@@ -160,9 +185,10 @@ export function useControllablePhones(value: readonly string[]): { phones: Devic
     return () => { offDevices(); window.removeEventListener('focus', refresh); };
   }, [lists]);
   const named = phoneGroups(value);
-  const phones = (devices ?? []).filter((device) => device.platform && ((device.allowControl && device.online) || named.includes(phoneGroup(device.id))));
+  const received = value.filter((id) => id.startsWith(CALL_SCREEN_PREFIX)).map((id) => id.slice(CALL_SCREEN_PREFIX.length));
+  const phones = (devices ?? []).filter((device) => device.platform && ((device.allowControl && device.online) || named.includes(phoneGroup(device.id)) || received.includes(device.id)));
   // Until the first answer, a value that names a phone keeps the picker where it was.
-  return { phones, offered: phones.length > 0 || (!devices && named.length > 0) };
+  return { phones, offered: phones.length > 0 || received.length > 0 || (!devices && named.length > 0) };
 }
 
 export type ExtensionToggles = { mcp: boolean; skills: boolean };
@@ -290,13 +316,15 @@ export interface RulePick {
  * The plugin tools (the browser) and phones a conversation's agent may use (a phone's consent lives on the
  * phone, never here), and the MCP servers and skills it keeps. Riffet's own tools need no pick.
  */
-export function ToolsPicker({ value, onChange, extensions, rules, agents, servers: allowServers = false, disabled, footnote, ruleFootnote, onError }: {
-  value: readonly string[];
+export function ToolsPicker({ value, onChange, extensions, rules, agents, servers: allowServers = false, screenAccess, disabled, footnote, ruleFootnote, onError }: {
+  value: readonly ToolGroupId[];
   onChange: (next: ToolGroupId[]) => void;
   /** The conversation's Agent can call other Agents (docs/AGENT-CALLS.md): offers letting it call any of them. */
   agents?: boolean;
   /** Local conversations may mount linked servers for `remote_exec`; disabled on remote conversations to prevent chaining. */
   servers?: boolean;
+  /** Only an existing local conversation can delegate. A callee may revoke its own grant. */
+  screenAccess?: ScreenAccess;
   /** Absent when the backend cannot switch extensions or the conversation has no project to read them from. */
   extensions?: ExtensionPick;
   /** Workbench conversation rules matching the current session context. */
@@ -313,7 +341,8 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   const [open, setOpen] = useState(false);
   // Whether launch settings vs rule-only settings changed since opening; drives the footnote shown.
   const [changedKind, setChangedKind] = useState<'none' | 'rules' | 'launch'>('none');
-  const picked = pickedGroups(value);
+  const picked = value;
+  const received = picked.filter((id) => id.startsWith(CALL_SCREEN_PREFIX));
   const { phones } = useControllablePhones(value);
   const pluginGroups = usePluginToolGroups(value);
   const linkedServers = useLinkableServers(value, allowServers);
@@ -327,14 +356,12 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   };
 
   const toggle = (group: ToolGroupId, on: boolean) => {
-    // A phone, server or plugin group that is gone is dropped with the change.
-    const kept = picked.filter((id) => id !== group && (
+    onChange(toggleToolGroup(picked, group, on, phones, screenAccess, id =>
       id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP || id === CODE_HOSTING_TOOL_GROUP
       || phones.some((device) => phoneGroup(device.id) === id)
       || linkedServers.servers.some((server) => serverGroup(server.id) === id)
       || pluginGroups.rows.some((row) => row.id === id)
     ));
-    onChange(on ? [...kept, group] : kept);
   };
 
   const off = extensions?.off ?? rules?.off ?? [];
@@ -358,7 +385,24 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   )).length;
 
   const label = t`技能与工具`;
-  const rows = phones.map((device) => ({ id: phoneGroup(device.id), name: t`控制 ${device.name}`, offline: !device.online, icon: device.platform === 'mac' ? IconLaptop : IconSmartphone }));
+  const rows = phones.flatMap((device) => {
+    const id = phoneGroup(device.id);
+    const selected = picked.includes(id);
+    if (received.length && !selected) return [];
+    const row = { id, name: t`控制 ${device.name}`, offline: !device.online, icon: device.platform === 'mac' ? IconLaptop : IconSmartphone };
+    const [share, openGrant] = screenOptions(device, picked, screenAccess);
+    const deviceRows = [row];
+    if (share) deviceRows.push({ id: share, name: t`允许委派 ${device.name} 主屏`, offline: false, icon: IconBot });
+    if (openGrant) deviceRows.push({ id: openGrant, name: t`允许委派时打开指定应用和链接`, offline: false, icon: IconExternalLink });
+    return deviceRows;
+  });
+  if (screenAccess === 'received') {
+    for (const id of received) {
+      const deviceId = id.slice(CALL_SCREEN_PREFIX.length);
+      const name = phones.find((device) => device.id === deviceId)?.name ?? deviceId;
+      rows.push({ id, name: t`首轮主屏授权 · ${name}`, offline: false, icon: IconSmartphone });
+    }
+  }
   const serverRows = linkedServers.servers.map((server) => {
     const online = server.online && linkedStatus[server.id] !== 'offline';
     const status = !online ? t`离线` : !server.compatible ? t`版本不兼容` : !server.outbound ? t`未允许` : undefined;
@@ -367,7 +411,7 @@ export function ToolsPicker({ value, onChange, extensions, rules, agents, server
   // A revoked phone has no row, so it is not counted; until the list arrives, every pick is.
   const phonePicks = phoneGroups(picked);
   const serverPicks = serverGroups(picked);
-  const count = (phones.length ? phonePicks.filter((id) => rows.some((row) => row.id === id)).length : phonePicks.length)
+  const count = rows.filter((row) => picked.includes(row.id)).length + (phones.length ? 0 : phonePicks.length)
     + serverPicks.filter((id) => serverRows.some((row) => row.id === id)).length
     + picked.filter((id) => pluginGroups.available.includes(id) || (agents && (id === AGENT_CALL_TOOL_GROUP || id === SESSION_MESSAGE_TOOL_GROUP || id === MAIL_TOOL_GROUP || id === CODE_HOSTING_TOOL_GROUP))).length;
   const n = offCount;

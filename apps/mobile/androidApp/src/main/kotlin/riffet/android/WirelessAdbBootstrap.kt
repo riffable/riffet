@@ -4,11 +4,19 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import riffet.mobile.t2.wireless.AdbCommand
@@ -30,7 +38,9 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
 import java.security.SecureRandom
 import javax.net.ssl.SSLSocket
@@ -91,6 +101,7 @@ internal object WirelessAdbBootstrap {
     private var daemonSocket: Socket? = null
     @Volatile
     private var client: T2LocalClient? = null
+    private var startup: Deferred<Result<T2DaemonReady>>? = null
     @Volatile
     private var cachedIdentity: AdbIdentity? = null
 
@@ -115,7 +126,7 @@ internal object WirelessAdbBootstrap {
     fun uiStatus(): LocalWirelessT2Status = _state.value.toUiStatus()
 
     private fun updateState(transform: WirelessAdbSnapshot.() -> WirelessAdbSnapshot) {
-        _state.value = _state.value.transform()
+        _state.update { it.transform() }
         runCatching { RiffetDevice.platform.refresh() }
     }
 
@@ -137,18 +148,32 @@ internal object WirelessAdbBootstrap {
             .edit().putInt(KEY_LAST_CONNECT_PORT, port).apply()
     }
 
+    @Synchronized
     fun stopDaemon() {
+        startup?.cancel()
+        startup = null
+        releaseClient()
+    }
+
+    @Synchronized
+    fun discardDisconnectedClient() {
+        if (client?.isOpen == false) releaseClient()
+    }
+
+    private fun releaseClient() {
         runCatching { client?.close() }
         client = null
         runCatching { daemonSocket?.close() }
         daemonSocket = null
-        updateState { copy(phase = WirelessT2Phase.IDLE, daemon = null, detail = null) }
+        updateState { copy(phase = WirelessT2Phase.IDLE, daemon = null, detail = null, lastStage = null, lastRawError = null) }
     }
 
     /** Clears local paired state so the owner can re-pair with a fresh 6-digit code. */
+    @Synchronized
     fun resetPairing(context: Context) {
         stopDaemon()
         markPaired(context, false)
+        clearConnectPort(context)
         updateState { copy(phase = WirelessT2Phase.IDLE, pairingEndpoint = null, detail = null) }
     }
 
@@ -199,7 +224,6 @@ internal object WirelessAdbBootstrap {
             }
         }
         connectListener = makeListener(mgr, "connect") { ep ->
-            saveConnectPort(ctx, ep.port)
             updateState { copy(connectEndpoint = ep) }
         }
         runCatching { mgr.discoverServices(WirelessAdbMdns.PAIRING_SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, pairingListener) }
@@ -287,29 +311,49 @@ internal object WirelessAdbBootstrap {
         width: Int = 1080,
         height: Int = 2400,
         dpi: Int = 420,
+        failedClient: T2LocalClient? = null,
     ): Result<T2DaemonReady> = withContext(Dispatchers.IO) {
         val ctx = context?.applicationContext ?: return@withContext Result.failure(IllegalStateException("Not initialized"))
         appContext = ctx
-        val cachedPort = port ?: _state.value.connectEndpoint?.port
-
-        val first = bootstrapOnce(ctx, port, dexPath, width, height, dpi)
-        if (first.isSuccess) return@withContext first
-
-        // ColorOS 16 (and stock Android) restarts adbd on a fresh connect port when Wireless
-        // Debugging is toggled, leaving the cached port refusing ECONNREFUSED. Clear the stale
-        // endpoint, run one mDNS probe, and retry the whole bootstrap once on a different port.
-        val firstFailure = first.exceptionOrNull()
-        if (cachedPort != null && isConnectionRefused(firstFailure)) {
-            AppLog.log(TAG, "cached connect port $cachedPort refused; clearing stale endpoint and rediscovering")
-            updateState { copy(connectEndpoint = null) }
-            val freshPort = discoverConnectPortOnce(ctx)
-            if (freshPort != null && freshPort != cachedPort) {
-                AppLog.log(TAG, "discovered fresh connect port $freshPort; retrying T2 bootstrap")
-                saveConnectPort(ctx, freshPort)
-                return@withContext bootstrapOnce(ctx, freshPort, dexPath, width, height, dpi)
+        val attempt = synchronized(this@WirelessAdbBootstrap) {
+            if (!_state.value.paired) {
+                return@withContext Result.failure(IllegalStateException(str(ctx, riffet.shared.R.string.host_wireless_err_unpaired)))
+            }
+            if (failedClient != null && client !== failedClient && startup == null) {
+                return@withContext Result.failure(IOException("T2 session changed"))
+            }
+            // The first caller owns this attempt. Concurrent callers share success and failure.
+            startup ?: async(start = CoroutineStart.LAZY) {
+                bootstrapOnce(ctx, port, dexPath, width, height, dpi)
+            }.also { pending ->
+                startup = pending
+                pending.invokeOnCompletion { cause ->
+                    synchronized(this@WirelessAdbBootstrap) {
+                        if (startup === pending) {
+                            startup = null
+                            if (cause is CancellationException && client == null) releaseClient()
+                        }
+                    }
+                }
             }
         }
-        first
+        attempt.await()
+    }
+
+    private fun clearConnectPort(ctx: Context) {
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_LAST_CONNECT_PORT).apply()
+        updateState { copy(connectEndpoint = null) }
+    }
+
+    private fun connectLoopback(port: Int): Socket {
+        val socket = Socket()
+        try {
+            socket.connect(InetSocketAddress("127.0.0.1", port), 3_000)
+            return socket
+        } catch (error: Throwable) {
+            runCatching { socket.close() }
+            throw error
+        }
     }
 
     private suspend fun bootstrapOnce(
@@ -320,42 +364,51 @@ internal object WirelessAdbBootstrap {
         height: Int,
         dpi: Int,
     ): Result<T2DaemonReady> {
+        val owner = currentCoroutineContext()
         var stage = "init"
         return runCatching {
             activeClient()?.let { existing ->
-                if (runCatching { existing.request("ping") }.isSuccess) {
+                try {
+                    existing.request("ping")
                     return@runCatching existing.ready
+                } catch (_: IOException) {
+                    // The control socket is closed. Rebuild once under this attempt.
                 }
-                stopDaemon()
             }
-
-            stage = "discover-port"
-            var connectPort = port ?: _state.value.connectEndpoint?.port
-            if (connectPort == null) {
-                connectPort = discoverConnectPortOnce(ctx) ?: throw NoServiceException()
+            synchronized(this) {
+                owner.ensureActive()
+                discardDisconnectedClient()
+                updateState { copy(phase = WirelessT2Phase.CONNECTING, detail = null, lastStage = null, lastRawError = null) }
             }
-            require(connectPort in 1..65535) { str(ctx, riffet.shared.R.string.host_wireless_err_no_service) }
-
-            updateState { copy(phase = WirelessT2Phase.CONNECTING, detail = null, lastStage = null, lastRawError = null) }
             val identity = requireIdentity(ctx)
             val tokenBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
             val token = tokenBytes.joinToString("") { "%02x".format(it) }
 
+            stage = "discover-port"
+            val cached = port ?: _state.value.connectEndpoint?.port
+            var connectPort = cached ?: discoverConnectPortOnce(ctx) ?: throw NoServiceException()
+            require(connectPort in 1..65535) { str(ctx, riffet.shared.R.string.host_wireless_err_no_service) }
             stage = "tcp-connect:$connectPort"
-            val rawSocket = Socket()
-            try {
-                rawSocket.connect(InetSocketAddress("127.0.0.1", connectPort), 3_000)
-            } catch (connectErr: Throwable) {
-                runCatching { rawSocket.close() }
-                // Stale cached-port recovery (clear endpoint + mDNS rediscovery + full retry) is
-                // handled by bootstrapLocalDaemon so the stale endpoint is cleared first.
-                throw connectErr
+            val rawSocket = try {
+                connectLoopback(connectPort)
+            } catch (error: IOException) {
+                if (cached == null) throw error
+                // Only a failed TCP connection to a known port is safe to rediscover. Never
+                // repeat authentication, deployment or a daemon command on a later failure.
+                synchronized(this) {
+                    owner.ensureActive()
+                    clearConnectPort(ctx)
+                }
+                stage = "discover-port"
+                connectPort = discoverConnectPortOnce(ctx, excluding = cached) ?: throw NoServiceException()
+                stage = "tcp-connect:$connectPort"
+                connectLoopback(connectPort)
             }
-            saveConnectPort(ctx, connectPort)
-            rawSocket.soTimeout = 15_000
             var activeSocket: Socket = rawSocket
 
             try {
+                owner.ensureActive()
+                rawSocket.soTimeout = 15_000
                 var input = DataInputStream(BufferedInputStream(activeSocket.getInputStream()))
                 var output = BufferedOutputStream(activeSocket.getOutputStream())
 
@@ -401,18 +454,22 @@ internal object WirelessAdbBootstrap {
                 if (reply.command != AdbCommand.A_CNXN) {
                     throw UnpairedCertException("cmd=0x${reply.command.toString(16)}")
                 }
-                markPaired(ctx, true)
+                synchronized(this) {
+                    owner.ensureActive()
+                    saveConnectPort(ctx, connectPort)
+                    updateState { copy(phase = WirelessT2Phase.BOOTSTRAPPING_DAEMON, detail = null) }
+                }
 
                 // 2. Copy APK-bundled `riffet-t2.dex` via app external files dir (readable by shell UID 2000)
                 //    into `/data/local/tmp/riffet-t2.dex` with chmod 444 (Android 14+ read-only dex policy).
                 stage = "stage-dex"
-                updateState { copy(phase = WirelessT2Phase.BOOTSTRAPPING_DAEMON, detail = null) }
                 val dexBytes = runCatching { ctx.assets.open(ASSET_DEX_NAME).use { it.readBytes() } }.getOrNull()
                 if (dexBytes != null && dexBytes.isNotEmpty()) {
                     deployDexViaExternalFiles(ctx, dexBytes, dexPath, ::send, ::recvFor)
                 }
 
                 // 3. Open `shell:CLASSPATH=... app_process / riffet.t2.T2Daemon ...`
+                owner.ensureActive()
                 stage = "spawn-daemon"
                 val shellDest = T2BootstrapCommands.launchShellCommand(dexPath, token, width, height, dpi)
                 val localId = 3
@@ -434,20 +491,24 @@ internal object WirelessAdbBootstrap {
                             if (ready != null) {
                                 stage = "t2-local-connect:${ready.port}"
                                 val localClient = T2LocalClient.connect(ready, token)
-                                runCatching { client?.close() }
-                                runCatching { daemonSocket?.close() }
-                                daemonSocket = activeSocket
-                                client = localClient
-                                WirelessPairingNotifier.cancel(ctx)
-                                updateState {
-                                    copy(
-                                        phase = WirelessT2Phase.READY,
-                                        daemon = ready,
-                                        connectEndpoint = WirelessAdbEndpoint("127.0.0.1", connectPort, "connect", "connect"),
-                                        detail = null,
-                                        lastStage = "ready",
-                                        lastRawError = null,
-                                    )
+                                synchronized(this) {
+                                    if (!owner.isActive) {
+                                        localClient.close()
+                                        owner.ensureActive()
+                                    }
+                                    daemonSocket = activeSocket
+                                    client = localClient
+                                    WirelessPairingNotifier.cancel(ctx)
+                                    updateState {
+                                        copy(
+                                            phase = WirelessT2Phase.READY,
+                                            daemon = ready,
+                                            connectEndpoint = WirelessAdbEndpoint("127.0.0.1", connectPort, "connect", "connect"),
+                                            detail = null,
+                                            lastStage = "ready",
+                                            lastRawError = null,
+                                        )
+                                    }
                                 }
                                 AppLog.log(TAG, "wireless T2 ready displayId=${ready.displayId} port=${ready.port}")
                                 return@runCatching ready
@@ -467,31 +528,16 @@ internal object WirelessAdbBootstrap {
             onFailure = { err ->
                 val rawErr = "${err::class.simpleName}: ${err.message}"
                 AppLog.log(TAG, "wireless T2 bootstrap failed at $stage: $rawErr")
-                if (isCertRejected(err)) {
-                    markPaired(ctx, false)
-                }
+                if (err is CancellationException) throw err
                 val friendly = friendlyError(ctx, err, isPairing = false, stage = stage)
-                updateState { copy(phase = WirelessT2Phase.FAILED, detail = friendly, lastStage = stage, lastRawError = rawErr.take(240)) }
-                Result.failure(BootstrapAttemptFailure(err, friendly))
+                synchronized(this) {
+                    owner.ensureActive()
+                    if (isCertRejected(err)) markPaired(ctx, false)
+                    updateState { copy(phase = WirelessT2Phase.FAILED, detail = friendly, lastStage = stage, lastRawError = rawErr.take(240)) }
+                }
+                Result.failure(IllegalStateException(friendly, err))
             },
         )
-    }
-
-    private class BootstrapAttemptFailure(
-        raw: Throwable,
-        friendlyMessage: String,
-    ) : IllegalStateException(friendlyMessage, raw)
-
-    /** True when a bootstrap failure is a refused connection (cached adbd port rotated away). */
-    private fun isConnectionRefused(err: Throwable?): Boolean {
-        var cur: Throwable? = err
-        while (cur != null) {
-            if (cur is java.net.ConnectException) return true
-            val msg = cur.message.orEmpty()
-            if (msg.contains("ECONNREFUSED")) return true
-            cur = cur.cause
-        }
-        return false
     }
 
     private class NoServiceException : RuntimeException()
@@ -593,14 +639,12 @@ internal object WirelessAdbBootstrap {
     }
 
     /** Runs a bounded one-shot mDNS probe for `_adb-tls-connect._tcp` to pick up rotated ports. */
-    private suspend fun discoverConnectPortOnce(context: Context, timeoutMs: Long = 3_000L): Int? {
+    private suspend fun discoverConnectPortOnce(context: Context, excluding: Int? = null, timeoutMs: Long = 3_000L): Int? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val mgr = context.applicationContext.getSystemService(NsdManager::class.java) ?: return null
         val found = CompletableDeferred<Int>()
         val listener = makeListener(mgr, "connect") { ep ->
-            saveConnectPort(context, ep.port)
-            updateState { copy(connectEndpoint = ep) }
-            found.complete(ep.port)
+            if (ep.port != excluding) found.complete(ep.port)
         }
         return try {
             runCatching {
@@ -627,7 +671,9 @@ internal object WirelessAdbBootstrap {
             mgr.resolveService(service, object : NsdManager.ResolveListener {
                 override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) = Unit
                 override fun onServiceResolved(info: NsdServiceInfo) {
-                    val host = info.host?.hostAddress ?: return
+                    val address = info.host ?: return
+                    if (!address.isLoopbackAddress && runCatching { NetworkInterface.getByInetAddress(address) }.getOrNull() == null) return
+                    val host = address.hostAddress ?: return
                     val port = info.port
                     if (port in 1..65535) {
                         onFound(WirelessAdbEndpoint(host = host, port = port, serviceName = info.serviceName, kind = kind))
@@ -645,13 +691,8 @@ internal suspend fun ensureT2Client(
     dpi: Int = 420,
 ): Result<T2LocalClient> {
     WirelessAdbBootstrap.activeClient()?.let { return Result.success(it) }
-    val snap = WirelessAdbBootstrap.state.value
-    if (!snap.paired && snap.connectEndpoint == null) {
-        return Result.failure(IllegalStateException("Pair Wireless Debugging in Riffet Settings first"))
-    }
     val started = WirelessAdbBootstrap.bootstrapLocalDaemon(
         context = context,
-        port = snap.connectEndpoint?.port,
         width = width,
         height = height,
         dpi = dpi,

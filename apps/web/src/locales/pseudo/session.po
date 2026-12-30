@@ -774,6 +774,15 @@ msgstr ""
 msgid "允许在各自的 Worktree 中写入"
 msgstr ""
 
+#. placeholder {0}: device.name
+#: src/app/session/ToolsPicker.tsx
+msgid "允许委派 {0} 主屏"
+msgstr ""
+
+#: src/app/session/ToolsPicker.tsx
+msgid "允许委派时打开指定应用和链接"
+msgstr ""
+
 #: src/app/session/SessionHandoff.tsx
 msgid "先停止当前任务再交接"
 msgstr ""
@@ -3815,6 +3824,10 @@ msgstr ""
 
 #: src/app/session/MessageAttachments.tsx
 msgid "预览图片：{name}"
+msgstr ""
+
+#: src/app/session/ToolsPicker.tsx
+msgid "首轮主屏授权 · {name}"
 msgstr ""
 
 #: src/app/session/MarkLayer.tsx

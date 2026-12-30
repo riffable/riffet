@@ -99,7 +99,11 @@ export function harness(members: AgentMember[] = [], options: {
       async start(body, first, origin, ids, startOptions) {
         const { session, run } = store.createNativeSubmission(ids.sessionId, {
           projectId: body.projectId!, title: body.title, backendId: body.backendId as 'codex', origin,
-          ...(Array.isArray(body.toolGroups) && body.toolGroups.length ? { toolGroups: body.toolGroups as ToolGroupId[] } : {}),
+          ...(startOptions?.screenDevice
+            ? { toolGroups: [`call-screen:${startOptions.screenDevice}` as const] }
+            : Array.isArray(body.toolGroups) && body.toolGroups.length
+              ? { toolGroups: body.toolGroups as ToolGroupId[] }
+              : {}),
           ...(body.agentMemberId ? { agentMemberId: body.agentMemberId } : {}),
           ...(body.backendProfileId ? { backendProfileId: body.backendProfileId } : {}), ...(body.model ? { model: body.model } : {}), ...(body.approval ? { approval: body.approval } : {}),
         }, ids.commandId, text(first), undefined, startOptions);

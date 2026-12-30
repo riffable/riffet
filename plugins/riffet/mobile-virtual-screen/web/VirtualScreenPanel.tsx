@@ -128,7 +128,16 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   const [latency, setLatency] = useState<LatencySample | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [linkDown, setLinkDown] = useState(false);
-  const [target, setTarget] = useState<ScreenTarget>('virtual');
+  // A floating panel can be remounted when the workbench changes focus. Keep only
+  // the screen choice in this browser tab, scoped to this origin and conversation.
+  const targetKey = `${PLUGIN_ID}:target:${sessionId}`;
+  const [target, setTarget] = useState<ScreenTarget | undefined>(() => {
+    try {
+      const saved = window.sessionStorage.getItem(targetKey);
+      if (saved === 'main' || saved === 'virtual') return saved;
+    } catch { /* Storage disabled: keep the choice for the lifetime of this view. */ }
+    return undefined;
+  });
   const [mainTransport, setMainTransport] = useState<'daemon' | 'accessibility' | 'none'>('none');
   const [popover, setPopover] = useState<'text' | 'app' | null>(null);
   const [textValue, setTextValue] = useState('');
@@ -138,12 +147,10 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   const gesture = useRef<Gesture | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const targetRef = useRef<ScreenTarget>('virtual');
-  /** False on the first socket open so the server's smart default wins; true on reconnects. */
-  const everOpenedRef = useRef(false);
+  const targetRef = useRef(target);
   /** Latest decoded frame waiting for the bitmap decoder; single slot = coalescing. */
   const latestFrame = useRef<FrameJob | null>(null);
-  const draining = useRef(false);
+  const frameEpoch = useRef(0);
   const viewportEdge = useRef<number | undefined>(undefined);
   const videoStageRef = useRef<VideoStage | null>(null);
   /** Codec mirror for pointer handlers that are not recreated with every render. */
@@ -159,7 +166,21 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   const applyTarget = useCallback((next: ScreenTarget) => {
     targetRef.current = next;
     setTarget(next);
-  }, []);
+    try { window.sessionStorage.setItem(targetKey, next); } catch { /* In-memory selection still works. */ }
+  }, [targetKey]);
+
+  const clearCanvas = useCallback(() => {
+    frameEpoch.current++;
+    latestFrame.current = null;
+    gesture.current = null;
+    videoStageRef.current?.reset();
+    updateMediaCodec('jpeg');
+    setFrameReady(false);
+    setFrameSecure(false);
+    setLatency(null);
+    const canvas = canvasRef.current;
+    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+  }, [updateMediaCodec]);
 
   const send = useCallback((message: ClientMessage) => {
     const ws = socket.current;
@@ -186,10 +207,13 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     let retry: number | undefined;
     let openRaf: number | undefined;
     let delay = 1000;
+    let draining = false;
 
     const videoStage = new VideoStage(() => canvasRef.current, {
       onFrameReady: (width, height) => {
+        if (closed) return;
         setAspectRatio(`${width} / ${height}`);
+        setError(null);
         setFrameReady(true);
       },
       onSecureChange: black => setFrameSecure(black),
@@ -203,12 +227,13 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
 
     /** Draw the newest job, dropping any stale bitmap whose decode was overtaken. */
     const drainFrames = async (): Promise<void> => {
-      if (draining.current) return;
-      draining.current = true;
+      if (draining) return;
+      draining = true;
       try {
         while (latestFrame.current) {
           const job = latestFrame.current;
           latestFrame.current = null;
+          const epoch = frameEpoch.current;
           let bitmap: ImageBitmap | null = null;
           try {
             bitmap = await createImageBitmap(new Blob([job.bytes], { type: 'image/jpeg' }));
@@ -221,7 +246,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
             break;
           }
           // A newer frame arrived while decoding: this bitmap is stale, drop it without drawing.
-          if (latestFrame.current) {
+          if (latestFrame.current || epoch !== frameEpoch.current) {
             bitmap.close();
             continue;
           }
@@ -236,11 +261,12 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
           context2d?.drawImage(bitmap, 0, 0, job.width, job.height);
           bitmap.close();
           setAspectRatio(`${job.width} / ${job.height}`);
+          setError(null);
           setFrameSecure(job.secure);
           setFrameReady(true);
         }
       } finally {
-        draining.current = false;
+        draining = false;
       }
     };
 
@@ -249,25 +275,18 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
       void drainFrames();
     };
 
-    const clearCanvas = () => {
-      latestFrame.current = null;
-      setFrameReady(false);
-      setFrameSecure(false);
-      const canvas = canvasRef.current;
-      canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-    };
-
     const connect = () => {
+      clearCanvas();
+      let source: ScreenTarget | undefined;
       const ws = new WebSocket(channelUrl);
       socket.current = ws;
       ws.binaryType = 'arraybuffer';
       ws.onopen = () => {
+        if (closed || socket.current !== ws) return;
         delay = 1000;
         setLinkDown(false);
+        if (targetRef.current) send({ type: 'mode', target: targetRef.current });
         if (viewportEdge.current !== undefined) send({ type: 'viewport', maxEdge: viewportEdge.current });
-        // A reconnect is a fresh channel whose default would otherwise forget the user's mode; restore it.
-        if (everOpenedRef.current) send({ type: 'mode', target: targetRef.current });
-        everOpenedRef.current = true;
         // Ask for H.264 when the browser can decode it; the server confirms via media-info and the
         // panel only switches its pointer lane/badge once that confirmation arrives (older hosts stay JPEG).
         send({ type: 'watch', codec: isWebCodecsSupported() ? 'avc' : 'jpeg' });
@@ -275,16 +294,15 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         send({ type: 'ping', sentAt: performance.now() });
       };
       ws.onmessage = (event) => {
-        if (closed) return;
+        if (closed || socket.current !== ws) return;
         if (event.data instanceof ArrayBuffer) {
+          if (source !== targetRef.current) return;
           if (isVs2Frame(event.data)) {
-            setError(null);
             videoStage.pushVs2(event.data);
             return;
           }
           try {
             const frame = decodeBinaryFrame(event.data);
-            setError(null);
             enqueueFrame({
               bytes: frame.jpegBytes,
               width: frame.width,
@@ -301,16 +319,19 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         let message: ServerMessage;
         try { message = JSON.parse(event.data) as ServerMessage; } catch { return; }
         if (message.type === 'status') {
+          // The server may have pushed its default before receiving our mode message.
+          // Until it echoes our choice, ignore that source and its queued frames.
+          source = message.target ?? targetRef.current ?? 'virtual';
+          if (targetRef.current && source !== targetRef.current) return;
+          if (!targetRef.current) applyTarget(source);
           setStatus(message);
-          if (message.target === 'main' || message.target === 'virtual') applyTarget(message.target);
           if (message.mainTransport) setMainTransport(message.mainTransport);
           // A stopped virtual display clears its canvas; main mode keeps the last frame until the next one.
           if ((message.target ?? targetRef.current) === 'virtual' && !message.running) {
             clearCanvas();
-            setLatency(null);
           }
         } else if (message.type === 'frame') {
-          setError(null);
+          if (source !== targetRef.current) return;
           enqueueFrame({
             bytes: base64ToBytes(message.jpegBase64),
             width: message.width,
@@ -319,7 +340,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
             secure: message.secure,
           });
         } else if (message.type === 'media-info') {
-          updateMediaCodec(message.codec);
+          if (source === targetRef.current) updateMediaCodec(message.codec);
         } else if (message.type === 'apps') {
           setApps(message.apps);
           // Only cache non-empty results so a transient empty response retries on next open.
@@ -366,7 +387,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     };
     signal.addEventListener('abort', stop, { once: true });
     return () => { signal.removeEventListener('abort', stop); stop(); };
-  }, [channelUrl, visible, signal, send, applyTarget, updateMediaCodec]);
+  }, [channelUrl, visible, signal, send, applyTarget, clearCanvas, updateMediaCodec]);
 
   // Match the capture edge to the actual stage long edge using ResizeObserver's contentRect (zero forced reflow).
   useEffect(() => {
@@ -398,11 +419,11 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
 
   const virtualRunning = status?.running === true;
   const mainReady = mainTransport !== 'none';
-  const live = target === 'virtual' ? virtualRunning : mainReady;
+  const live = target === 'virtual' ? virtualRunning : target === 'main' && mainReady;
 
   useEffect(() => {
-    if (target === 'virtual' && !live) requestApps();
-  }, [target, live, requestApps]);
+    if (status && target === 'virtual' && !live) requestApps();
+  }, [status, target, live, requestApps]);
 
   // Periodic lightweight ping while live to measure capture + link latency without clock skew.
   useEffect(() => {
@@ -423,7 +444,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !frameReady || linkDown) return;
     const point = toNorm(event.currentTarget, event.clientX, event.clientY);
     if (!point) return;
     event.preventDefault();
@@ -482,6 +503,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   };
 
   const onCanvasKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+    if (!frameReady || linkDown) return;
     const keyCode = {
       Escape: KEY_BACK,
       Enter: 66,
@@ -500,13 +522,8 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
     if (next === targetRef.current) return;
     setPopover(null);
     applyTarget(next);
-    latestFrame.current = null;
-    videoStageRef.current?.reset();
-    setFrameReady(false);
-    setFrameSecure(false);
-    setLatency(null);
-    const canvas = canvasRef.current;
-    canvas?.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
+    setError(null);
+    clearCanvas();
     send({ type: 'mode', target: next });
   };
 
@@ -553,6 +570,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
   };
 
   const showCanvas = live;
+  const displaying = live && frameReady && !linkDown;
   const notice = error ?? (linkDown ? m.connectError : null);
   const adbTone = status?.adbState === 'ready' ? 'success' : status?.adbState === 'unauthorized' ? 'warning' : 'danger';
   const adbLabel = status ? m.adb[status.adbState] : '';
@@ -598,7 +616,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
             );
           })}
         </div>
-        <ui.StatusDot tone={linkDown ? 'warning' : live ? 'success' : 'idle'} pulse={live && !linkDown} />
+        <ui.StatusDot tone={notice ? 'warning' : displaying ? 'success' : 'idle'} pulse={displaying && !notice} />
         {target === 'main' && mainTransport === 'accessibility' ? (
           <span className="rounded bg-hover px-1.5 py-px text-[10px] leading-4 text-fg-3">{m.badgeAccessibility}</span>
         ) : target === 'virtual' && status?.displayId != null ? (
@@ -607,7 +625,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         {mediaCodec === 'avc' && (
           <span className="rounded bg-hover px-1.5 py-px font-mono text-[10px] leading-4 text-fg-3">H.264</span>
         )}
-        {live && !linkDown && latency && (
+        {displaying && latency && (
           <span
             title={latencyTooltip}
             className={`ml-auto font-mono text-[11px] tabular-nums leading-4 ${latencyTone}`}
@@ -622,12 +640,12 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
         <div className="flex min-w-0 flex-1 flex-col">
           <div ref={stageRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-subtle p-3">
             {!status ? (
-              <ui.Spinner className="size-5 text-fg-4" />
+              !notice && <ui.Spinner className="size-5 text-fg-4" />
             ) : showCanvas ? (
               <>
                 <canvas
                   ref={canvasRef}
-                  tabIndex={0}
+                  tabIndex={displaying ? 0 : -1}
                   draggable={false}
                   className={`block max-h-full max-w-full touch-none select-none rounded-xl bg-black/95 shadow-sm ring-1 ring-line/80 outline-none ${frameReady ? '' : 'opacity-0'}`}
                   style={aspectRatio ? { aspectRatio } : undefined}
@@ -638,7 +656,7 @@ function LiveScreen({ sessionId, visible, signal }: { sessionId: string; visible
                   onKeyDown={onCanvasKeyDown}
                   onContextMenu={(event) => event.preventDefault()}
                 />
-                {!frameReady && <ui.Spinner className="absolute size-5 text-fg-4" />}
+                {!frameReady && !notice && <ui.Spinner className="absolute size-5 text-fg-4" />}
                 {frameReady && frameSecure && (
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
                     <span className="rounded-md bg-black/65 px-2.5 py-1 text-xs text-white/80 backdrop-blur-sm">

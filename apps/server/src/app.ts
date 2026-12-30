@@ -450,8 +450,8 @@ export async function createApp(options: AppOptions = {}) {
   // already enforced by createPluginDevicesHost before attachViewer.
   const mediaHub=new MediaHub({
     auth,
-    onStartRequested:(deviceId,target,hint)=>{
-      void t2.startStream(deviceId,{
+    onStartRequested:async(deviceId,target,hint)=>{
+      await t2.startStream(deviceId,{
         target,
         ...(hint?.maxEdge!==undefined?{maxEdge:hint.maxEdge}:{}),
         ...(hint?.fps!==undefined?{fps:hint.fps}:{}),
@@ -460,6 +460,7 @@ export async function createApp(options: AppOptions = {}) {
         ...(hint?.height!==undefined?{height:hint.height}:{}),
       },hint?.sessionId?{sessionId:hint.sessionId}:undefined).catch(error=>{
         console.warn('[riffet] vstream start requested by a viewer failed',{deviceId,target,error:error instanceof Error?error.message:error});
+        throw error; // MediaHub notifies waiting viewers so their JPEG pump can resume.
       });
     },
   });
@@ -471,7 +472,7 @@ export async function createApp(options: AppOptions = {}) {
     if(info.allowControl!==true) mediaHub.teardownDevice(deviceId);
     return info;
   };
-  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,codeHosting:()=>codeHostingToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:member=>settings.getSettings().workItems?.[member?'memberComposerSessions':'composerSessions']===true,callerMcpTimeoutSeconds:backendId=>backendRegistry.get(backendId)?.traits?.mcpToolTimeoutSeconds,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
+  const riffetMcp=new RiffetMcpService({workflows:()=>workflowsRef,terminal:()=>terminal,questions:()=>questions,agentCalls:()=>agentCallsRef,room:()=>roomRef,sessionMessages:()=>sessionMessagesRef,chatReading:()=>channelsRef?.chatReading,mail:()=>mailToolsRef,codeHosting:()=>codeHostingToolsRef,team:()=>teamRef,links:()=>linksRef,boundWorkItem:id=>assistantWork?.boundWorkItem?.(id),workbenchAppearance,activeWorkbenchRun:createActiveWorkbenchRunResolver({store,nativeBackends:()=>nativeBackends,team:()=>teamRef}),workItems:()=>workItemsRef,assistant:()=>assistantRef,store,auth,contextReferences,credentials:riffetMcpCredentials,notices,devices,t2,workspace,orchestration:()=>{if(!orchestrationRef)throw new AppError('SERVICE_STARTING','The workbench is starting',503);return orchestrationRef;},plugins:()=>plugins,composerTasks:member=>settings.getSettings().workItems?.[member?'memberComposerSessions':'composerSessions']===true,callerMcpTraits:backendId=>backendRegistry.get(backendId)?.traits,isModelChat:backendId=>nativeBackends.isModelChat(backendId),remoteDelivery});
   // A state directory in the system temp directory is a test's, a probe's or a demo's: its `riffet-mux` daemons go with it.
   const terminal:TerminalService=new TerminalService(store,{stateDir,ephemeral,muxLimits:resourcePolicy.mux,shellSettings:()=>settings.getSettings().terminal,
     behaviour:{resolve:target=>nativeBackends.terminalBehaviour(target),launchEnv:()=>nativeBackends.catalog.terminalLaunchEnv()},

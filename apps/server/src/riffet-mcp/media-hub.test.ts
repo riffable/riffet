@@ -184,6 +184,27 @@ describe('MediaHub late join and IDR coalescing', () => {
     expect(start.mock.calls[0]![1]).toBe('main');
     h.dispose();
   });
+
+  it('reports a failed start to waiting viewers only, and ignores late failures after registration', async () => {
+    const start = vi.fn(async () => { throw new Error('Wireless debugging unavailable'); });
+    const h = new MediaHub({ onStartRequested: start });
+    const a = fakeViewer();
+    const b = fakeViewer();
+    h.attachViewer('d1', 'main', a.viewer);
+    h.attachViewer('d1', 'main', b.viewer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(a.states).toEqual([{ state: 'unavailable' }]);
+    expect(b.states).toEqual(a.states);
+
+    const c = fakeViewer();
+    h.attachViewer('d1', 'main', c.viewer);
+    h.registerMediaSource('d1', 'main', META, new FakeSourceSocket());
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(c.states).toEqual([{ state: 'live', meta: META }]);
+    h.dispose();
+  });
 });
 
 describe('MediaHub per-viewer backpressure', () => {
@@ -293,6 +314,17 @@ describe('MediaHub idle teardown', () => {
 
     expect(source.sent).not.toContain(JSON.stringify({ t: 'stop' }));
     expect(source.closeCalls).toHaveLength(0);
+  });
+
+  it('reclaims a late source after viewers left, even with viewers on the other target', () => {
+    const detach = hub.attachViewer('d1', 'main', fakeViewer().viewer);
+    detach();
+    vi.advanceTimersByTime(2_000);
+    const source = new FakeSourceSocket();
+    hub.registerMediaSource('d1', 'main', META, source);
+    hub.attachViewer('d1', 'virtual', fakeViewer().viewer);
+    vi.advanceTimersByTime(2_000);
+    expect(source.closeCalls).toHaveLength(1);
   });
 
   it('detach is idempotent', () => {

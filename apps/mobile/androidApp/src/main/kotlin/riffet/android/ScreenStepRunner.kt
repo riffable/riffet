@@ -22,6 +22,7 @@ import riffet.contracts.DeviceCallOutcome
 import riffet.contracts.DeviceCapability
 import riffet.contracts.DeviceErrorCode
 import riffet.mobile.plugin.PluginSafetyRules
+import riffet.mobile.plugin.PointNorm
 import riffet.shared.AppPolicy
 import riffet.shared.RiskCategory
 import riffet.shared.RiskClassifier
@@ -32,7 +33,10 @@ import riffet.shared.ScreenRefs
 import riffet.shared.ScreenSnapshot
 import riffet.shared.pixel
 
-private class StepOutcome(val json: JsonObject, val ok: Boolean, val after: ScreenSnapshot?, val submittedAt: Long? = null)
+private class StepOutcome(
+    val json: JsonObject, val ok: Boolean, val after: ScreenSnapshot?, val submittedAt: Long? = null,
+    val readRevision: Long? = null,
+)
 
 /** What the steps did so far; an owner's stop answers with these. */
 private class Progress(var screen: ScreenSnapshot, val batch: ScreenBatch) {
@@ -79,7 +83,7 @@ internal suspend fun ScreenActionGate.act(
     // Conditional steps read under the revision check, including the very first match.
     val progress = Progress(origin ?: read(service, refs).first, batch)
     var stoppedAt: Int? = null
-    var echo: Pair<Long, ScreenSnapshot>? = null
+    var readback: Pair<Long, ScreenSnapshot>? = null
     val stopped = stoppable {
         for ((index, step) in steps.withIndex()) {
             val outcome = try {
@@ -95,6 +99,9 @@ internal suspend fun ScreenActionGate.act(
             progress.submittedAt = outcome.submittedAt
             progress.results += outcome.json
             progress.screen = outcome.after ?: progress.screen
+            if (index == steps.lastIndex && outcome.ok && outcome.readRevision != null && outcome.after != null) {
+                readback = outcome.readRevision to outcome.after
+            }
             progress.screen.foreground?.let(::touch)
             if (!outcome.ok) {
                 stoppedAt = index
@@ -110,7 +117,7 @@ internal suspend fun ScreenActionGate.act(
             fun left() = GATE_EVENT_LAG_MILLIS - (SystemClock.uptimeMillis() - submitted)
             val id = input.target?.id
             if (id != null && input.text != null && (timeLeft(call) ?: Long.MAX_VALUE) > left()) {
-                echo = awaitInputEcho(service.screenRevision, revision, ::left, origin, id, input.text) {
+                readback = awaitInputEcho(service.screenRevision, revision, ::left, origin, id, input.text) {
                     if (canObserve(service, origin.foreground)) {
                         val (candidate, denied) = read(service, refs)
                         candidate.takeUnless { denied }
@@ -118,7 +125,7 @@ internal suspend fun ScreenActionGate.act(
                 }
             }
             val rest = left()
-            if (echo == null && rest > 0 && (timeLeft(call) ?: Long.MAX_VALUE) > rest) delay(rest)
+            if (readback == null && rest > 0 && (timeLeft(call) ?: Long.MAX_VALUE) > rest) delay(rest)
         }
     }
     if (stopped) {
@@ -127,37 +134,40 @@ internal suspend fun ScreenActionGate.act(
             else "The owner stopped screen control"
         progress.results += failed(steps.getOrNull(progress.results.size)?.action ?: "", DeviceErrorCode.STOPPED, message)
     }
-    val observation = if (call.bool("observe") == true && !stopped) {
+    currentCoroutineContext().ensureActive()
+    val failedCode = stoppedAt?.let { progress.results.getOrNull(it)?.string("code") }
+    val observation = refs.actionReadback(
+        call.bool("observe") == true, failedCode, readback, service.screenRevision.value,
+        read = {
+            // A successful wait returns the snapshot that proved the condition.
+            if (conditional && stoppedAt == null && steps.last().action in setOf("wait_for", "wait_change")) {
+                progress.screen
+            } else {
+                val (current, blocked) = read(service, refs)
+                current.takeUnless { blocked }
+            }
+        },
+        allowed = { current ->
+            (!conditional || current.foreground == origin?.foreground) && canObserve(service, current.foreground) &&
+                current.windows.none { it.type != "ime" && policies.policy(it.packageName) == AppPolicy.BLOCK }
+        },
+    )?.let { fresh ->
         currentCoroutineContext().ensureActive()
-        val early = echo?.takeIf { it.first == service.screenRevision.value }?.second
-        val (fresh, blocked) = if (early != null) {
-            early to false
-        } else if (conditional && stoppedAt == null &&
-            (steps.last().target == null || steps.last().action in setOf("wait_for", "wait_change"))
-        ) {
-            progress.screen to false
-        } else read(service, refs)
-        if (blocked || (conditional && (fresh.foreground != origin?.foreground || !canObserve(service, fresh.foreground)))) null
-        else {
-            val singleTap = steps.first().action == "tap" && steps.first().ref != null &&
-                (steps.size == 1 || (steps.size == 2 && steps.last().action == "wait_for"))
-            val settled = steps.singleOrNull()?.action == "wait_stable" && progress.results.singleOrNull()?.bool("stable") != false
-            val failedCode = stoppedAt?.let { progress.results.getOrNull(it)?.string("code") }
-            val full = steps.last().reading != null ||
-                (failedCode in setOf("SCREEN_CHANGED", "GUARD_CHANGED") && previous != null && fresh.replacedAppContent(previous)) ||
-                (stoppedAt == null && when {
-                    conditional && origin != null && steps.singleOrNull()?.action == "scroll" &&
-                        progress.results.singleOrNull()?.bool("ok") == true ->
-                        fresh.byRef.keys != origin.byRef.keys
-                    singleTap && origin != null -> fresh.replacedAppContent(origin, steps.first().ref) ||
-                        (steps.size == 1 && fresh.focusedAfterLayout(origin, steps.first().ref))
-                    settled && previous != null -> fresh.replacedAppContent(previous)
-                    else -> false
-                })
-            refs.observe(fresh, if (full) null else since) { fresh.foreground?.let(::appLabel)?.let { put("app", it) } }
-        }
-    } else {
-        null
+        val singleTap = steps.first().action == "tap" && steps.first().ref != null &&
+            (steps.size == 1 || (steps.size == 2 && steps.last().action == "wait_for"))
+        val settled = steps.singleOrNull()?.action == "wait_stable" && progress.results.singleOrNull()?.bool("stable") != false
+        val full = steps.last().reading != null ||
+            (failedCode in setOf("SCREEN_CHANGED", "GUARD_CHANGED") && previous != null && fresh.replacedAppContent(previous)) ||
+            (stoppedAt == null && when {
+                conditional && origin != null && steps.singleOrNull()?.action == "scroll" &&
+                    progress.results.singleOrNull()?.bool("ok") == true ->
+                    fresh.byRef.keys != origin.byRef.keys
+                singleTap && origin != null -> fresh.replacedAppContent(origin, steps.first().ref) ||
+                    (steps.size == 1 && fresh.focusedAfterLayout(origin, steps.first().ref))
+                settled && previous != null -> fresh.replacedAppContent(previous)
+                else -> false
+            })
+        refs.observe(fresh, if (full) null else since) { fresh.foreground?.let(::appLabel)?.let { put("app", it) } }
     }
     return DeviceCallOutcome.success(buildJsonObject {
         put("untrusted", true)
@@ -266,8 +276,10 @@ private suspend fun ScreenActionGate.step(
         }
         "wait_stable" -> {
             val stable = waitQuiet(GATE_QUIET_MILLIS, (step.timeoutMs ?: 3000).coerceIn(0, 10_000).toLong())
-            val after = read(service, refs).first
-            StepOutcome(ok(step.action) { put("effect", ScreenEffect.of(before, after)); if (!stable) put("stable", false) }, true, after)
+            val revision = service.screenRevision.value
+            val (after, blocked) = read(service, refs)
+            StepOutcome(ok(step.action) { put("effect", ScreenEffect.of(before, after)); if (!stable) put("stable", false) },
+                true, after, readRevision = revision.takeUnless { blocked })
         }
         "tap", "long_press" -> tap(service, refs, call, index, step, before)
         "type" -> type(service, refs, call, index, step, before)
@@ -361,7 +373,7 @@ private suspend fun ScreenActionGate.tap(
             (step.target?.focused == true && !handle.isFocused) ||
             (step.target != null && gate.asked && step.target.resolve(screen, pkg)?.ref != button.ref) ||
             (step.target != null && !step.target.matchesLabel(handle.text, handle.contentDescription, handle.isShowingHintText)) ||
-            (step.gestureField != null && (!handle.isEditable || !service.canTouchField(handle, button, screen))) ||
+            (step.gestureField != null && (!handle.isEditable || !service.canTouchNode(handle, button, screen))) ||
             !handle.isVisibleToUser || handle.window?.isActive != true || handle.isPassword) {
             throw ConditionFailure("SCREEN_CHANGED", "The button is no longer available")
         }
@@ -416,7 +428,7 @@ private fun ScreenGuard.checkLive(screen: ScreenSnapshot) {
 private fun ScreenElement.sameCheckState(live: AccessibilityNodeInfo): Boolean =
     live.isCheckable == node.checkable && (!node.checkable || live.isChecked == node.checked)
 
-private fun ScreenElement.matchesLiveNode(): Boolean {
+internal fun ScreenElement.matchesLiveNode(): Boolean {
     val live = node.handle as? AccessibilityNodeInfo ?: return false
     return live.refresh() && sameCheckState(live) && live.isVisibleToUser && !live.isPassword && live.window?.isActive == true &&
         live.windowId == windowId && live.packageName?.toString() == packageName && live.isEditable == editable &&
@@ -424,19 +436,33 @@ private fun ScreenElement.matchesLiveNode(): Boolean {
         live.contentDescription?.toString() == node.desc && live.isShowingHintText == node.showingHint
 }
 
-private fun RiffetAccessibilityService.canTouchField(handle: AccessibilityNodeInfo, field: ScreenElement, screen: ScreenSnapshot): Boolean {
+internal fun RiffetAccessibilityService.canTouchNode(
+    handle: AccessibilityNodeInfo, element: ScreenElement, screen: ScreenSnapshot, tap: PointNorm? = null,
+): Boolean {
     val bounds = Rect().also(handle::getBoundsInScreen)
-    val node = field.node
+    val node = element.node
     if (bounds.isEmpty || bounds != Rect(node.left, node.top, node.right, node.bottom) ||
         !Rect(0, 0, screen.width, screen.height).contains(bounds)) return false
-    // A gesture goes to whichever window covers the point, even if that window has no nodes.
+    return canTouchWindow(element.windowId, bounds, screen, tap)
+}
+
+// A gesture goes to whichever window covers the point, even if that window has no nodes.
+internal fun RiffetAccessibilityService.canTouchWindow(
+    windowId: Int, bounds: Rect, screen: ScreenSnapshot, tap: PointNorm? = null,
+): Boolean {
     for (window in windows.sortedByDescending { it.layer }) {
-        if (window.id == field.windowId) return window.isActive
+        if (window.id == windowId) {
+            val target = Rect().also(window::getBoundsInScreen)
+            return window.isActive && target.contains(bounds.centerX(), bounds.centerY()) &&
+                (tap == null || target.contains(pixel(tap.x, screen.width), pixel(tap.y, screen.height)))
+        }
         if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
             runCatching { window.root?.packageName?.toString() }.getOrNull() == packageName
         ) continue
         val cover = Rect().also(window::getBoundsInScreen)
         if (cover.contains(bounds.centerX(), bounds.centerY())) return false
+        if (tap != null && (Rect.intersects(cover, bounds) ||
+                cover.contains(pixel(tap.x, screen.width), pixel(tap.y, screen.height)))) return false
     }
     return false
 }
@@ -651,19 +677,24 @@ private suspend fun ScreenActionGate.settled(
     val deadline = SystemClock.uptimeMillis() + GATE_SETTLE_MAX_MILLIS
     val quiet = waitQuiet(GATE_SETTLE_QUIET_MILLIS, GATE_SETTLE_MAX_MILLIS)
     val ready = if (BuildConfig.BUILD_TYPE == "benchmark") SystemClock.uptimeMillis() else 0L
-    var after = read(service, refs).first
+    var revision = service.screenRevision.value
+    var (after, blocked) = read(service, refs)
     // A popup can disappear before its destination window attaches. Only re-read
     // an empty foreground, never wait through a switch or resubmit the action.
     if (step.conditional && after.foreground == null && SystemClock.uptimeMillis() + GATE_EVENT_LAG_MILLIS <= deadline) {
         delay(GATE_EVENT_LAG_MILLIS)
         if (canObserve(service, before.foreground) && SystemClock.uptimeMillis() <= deadline) {
-            after = read(service, refs).first
+            revision = service.screenRevision.value
+            val next = read(service, refs)
+            after = next.first
+            blocked = next.second
         }
     }
     if (BuildConfig.BUILD_TYPE == "benchmark") {
         android.util.Log.i("ControlStep", "waitMs=${ready - start} quiet=$quiet readMs=${SystemClock.uptimeMillis() - ready}")
     }
-    return StepOutcome(ok(action) { put("effect", ScreenEffect.of(before, after)); extra() }, true, after)
+    return StepOutcome(ok(action) { put("effect", ScreenEffect.of(before, after)); extra() }, true, after,
+        readRevision = revision.takeUnless { blocked })
 }
 
 internal suspend fun waitQuiet(quietMillis: Long, maxMillis: Long): Boolean {

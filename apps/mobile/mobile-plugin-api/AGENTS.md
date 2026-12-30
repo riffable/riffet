@@ -23,6 +23,9 @@ KMP `:mobile-plugin-api`：Riffet 移动端插件唯一可依赖的宿主接口�
 - `SignalBus.activePlace()` 提供操作前的窗口核对。Android 以当前活动根节点为准，事件里的包名和窗口都吻合时才沿用活动名称。
 - `TapPoint` 和 `DragStroke` 带 `GestureFrame` 时，宿主在安全检查结束、下发手势前复核插件仍处于同一次启用、窗口未变、帧未到期。Kotlin 构造器签名有变化，宿主与内置插件随 APK 一起编译。
 
+- `Actuator.supportsGuardedTargets` 默认关闭。宿主按 `GestureFrame` 核对目标。仅显式的 `visualRegion` 允许在没有控件的区域内验帧点按。退出仍需独立按钮，核验失败不得重放。
+- `supportsWebOrigin` 按浏览器包名声明，默认关闭。宿主在提交带 `webHost` 的动作前核对 HTTPS 来源。
+
 - 纯 KMP 接口库与算法组件，不直接触发网络或平台 IO；由 `:androidApp` 宿主实现并注入给各移动端插件。
 
 ## 排障

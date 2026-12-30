@@ -176,6 +176,7 @@ export const CLAUDE_TRAITS: NativeBackendTraits = {
   resumesByNativeId: true,
   riffetTools: true,
   mcpToolTimeoutSeconds: AGENT_CALL_BUDGET.mcpToolTimeoutSeconds,
+  mcpStructuredContentHidesImages: true,
   extensionToggles: { mcp: true, skills: true },
   relaunchesForPendingConfig: true,
   consumesProtocols: ['anthropic-messages'],

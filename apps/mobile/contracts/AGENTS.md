@@ -22,7 +22,7 @@ KMP `:contracts`：服务端协议在 Kotlin 侧的数据结构、JSON 配置与
 
 ## 外部行为
 
-- 与服务端经 JSON 交换；兼容性以 `pnpm gen:contracts:compat` 对旧版本样本的检查为准。
+- `app.open` 进入 T1，旧 `app.launch` 不承接定向链接。与服务端经 JSON 交换；兼容性以 `pnpm gen:contracts:compat` 对旧版本样本的检查为准。
 
 ## 排障
 

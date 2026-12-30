@@ -21,21 +21,24 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertFalse
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 class DeviceChannelTest {
     @Test
     fun disconnectCancelsScreenWritesBeforeRedialWhileOtherCallsCanFinish() = runBlocking {
         val frames = LinkedBlockingQueue<Pair<String, String>>()
-        val writes = listOf("act", "launch", "conditional", "act_if_unchanged", "act_gestures")
+        val visual = listOf("act_if_unchanged", "act_and_observe", "entry_if_unchanged", "round_if_unchanged", "exit_if_unchanged", "act_gestures")
+        val writes = listOf("act", "launch", "open", "url", "conditional", "virtual-tap") + visual
+        val frameReads = listOf("capture_frame", "wait_visual", "watch_frame")
         val realtime = listOf("start", "summary", "intent", "stop")
-        val bound = writes + "watch_frame" + realtime
+        val bound = writes + frameReads + realtime
         val started = bound.associateWith { CompletableDeferred<Unit>() }
         val ended = bound.associateWith { CompletableDeferred<Unit>() }
         val keys = mutableMapOf<String, String>()
         val reconnected = CompletableDeferred<String>()
         val reads = listOf("status", "list")
+        val captures = listOf("virtual-capture", "decision-watch", "ordinary-watch")
+        val captureSent = captures.associate { "/api/devices/me/calls/$it/result" to CompletableDeferred<Unit>() }
         val normalStarted = reads.associateWith { CompletableDeferred<Unit>() }
         val finishNormal = CompletableDeferred<Unit>()
         val normalAnswered = reads.associate { "/api/devices/me/calls/$it/result" to CompletableDeferred<Unit>() }
@@ -44,31 +47,54 @@ class DeviceChannelTest {
             id, "s1", when (id) {
                 "act" -> DeviceCapability.SCREEN_ACT
                 "launch", "list" -> DeviceCapability.APP_LAUNCH
+                "open" -> DeviceCapability.APP_OPEN
+                "url" -> DeviceCapability.OPEN_URL
                 "conditional" -> DeviceCapability.SCREEN_ACT_CONDITIONAL
                 else -> DeviceCapability.PLUGIN_CALL
             },
             args = buildJsonObject {
                 if (id == "list") put("list", true)
+                if (id == "url") put("url", "https://example.org/")
                 if (id in realtime) {
                     put("pluginId", "riffet.mobile.realtime-canvas")
                     put("op", id)
                 }
-                if (id in listOf("status", "watch_frame", "act_if_unchanged", "act_gestures", "cancelled", "new-write")) {
+                if (id.startsWith("virtual-")) {
+                    put("pluginId", "riffet.mobile.virtual-screen")
+                    put("op", id.removePrefix("virtual-"))
+                }
+                if (id == "decision-watch" || id == "ordinary-watch") {
+                    put("pluginId", "riffet.mobile.screen-agent")
+                    put("op", "watch_frame")
+                    put("args", buildJsonObject {
+                        put("frameId", "frame")
+                        if (id == "decision-watch") put("decisionWatch", true)
+                    })
+                }
+                if (id in visual || id in frameReads || id in listOf("status", "cancelled", "new-write")) {
                     put("pluginId", "riffet.mobile.screen-agent")
                     put("op", if (id in listOf("cancelled", "new-write")) "act_if_unchanged" else id)
                 }
             }, deadline = "2999-01-01T00:00:00Z", createdAt = "2026-11-04T00:00:00Z",
         )
         var cancelledRan = false
+        var urlLaunches = 0
         val executor = object : DeviceExecutor {
-            override fun capabilities() = DeviceCapability.T1 + DeviceCapability.PLUGIN_CALL
+            override fun capabilities() = DeviceCapability.T1 + DeviceCapability.PLUGIN_CALL + DeviceCapability.OPEN_URL
             override suspend fun execute(call: DeviceCall, api: RiffetApi): DeviceCallOutcome {
                 val key = screenObservationKey(call.sessionId)
+                if (call.callId == "virtual-capture") {
+                    return DeviceCallOutcome.success(buildJsonObject { put("jpegBase64", "inline-frame") })
+                }
+                if (call.callId.endsWith("-watch")) {
+                    return DeviceCallOutcome.success(buildJsonObject { put("changed", true) })
+                }
                 if (call.callId == "new-write") {
                     reconnected.complete(key)
                     awaitCancellation()
                 }
                 keys[call.callId] = key
+                if (call.capability == DeviceCapability.OPEN_URL) urlLaunches++
                 if (call.callId == "cancelled") cancelledRan = true
                 if (call.callId in bound) {
                     try {
@@ -87,6 +113,10 @@ class DeviceChannelTest {
             when (request.path) {
                 "/api/devices/me" -> FakeResponse.Json("""{"id":"device","name":"Riffet","createdAt":"now","online":true}""")
                 "/api/devices/me/stream" -> FakeResponse.SseStream("", frames)
+                in captureSent -> {
+                    captureSent.getValue(request.path).complete(Unit)
+                    FakeResponse.Json("{}")
+                }
                 in normalAnswered -> {
                     normalAnswered.getValue(request.path).complete(Unit)
                     FakeResponse.Json("{}")
@@ -98,8 +128,7 @@ class DeviceChannelTest {
                 else -> FakeResponse.Json("{}", status = 404)
             }
         }.use { server ->
-            val config = RiffetClientConfig(retry = RetryPolicy(initialDelay = 1.minutes, maxDelay = 1.minutes, jitter = 0.0))
-            val api = RiffetApi(server.http, server.api.baseUrl, config = config)
+            val api = server.api
             val preferences = object : AppPreferences {
                 override fun themeMode() = ThemeMode.SYSTEM
                 override fun setThemeMode(mode: ThemeMode) {}
@@ -122,6 +151,13 @@ class DeviceChannelTest {
                     gate.cancel("cancelled")
                     yield()
                     assertFalse(cancelledRan)
+                    for (id in captures) {
+                        frames.add("call" to RiffetJson.instance.encodeToString(DeviceCall.serializer(), call(id)))
+                    }
+                    captureSent.values.forEach { it.await() }
+                    assertEquals(null, journal.outcome("virtual-capture"))
+                    assertEquals(null, journal.outcome("decision-watch"))
+                    assertEquals(true, journal.outcome("ordinary-watch")?.ok)
                     for (id in bound + reads) {
                         frames.add("call" to RiffetJson.instance.encodeToString(DeviceCall.serializer(), call(id)))
                     }
@@ -133,13 +169,16 @@ class DeviceChannelTest {
                     // New call id, same conversation and executor. Neither frames nor snapshots from
                     // the old connection are available to this new write.
                     assertEquals(1, keys.values.toSet().size)
-                    val next = DeviceDial(stream)
-                    gate.handle(call("new-write"), next)
+                    frames.add("call" to RiffetJson.instance.encodeToString(DeviceCall.serializer(), call("new-write")))
                     assertNotEquals(keys.getValue("status"), reconnected.await())
-                    next.job.cancel()
                     finishNormal.complete(Unit)
                     normalAnswered.values.forEach { it.await() }
                     assertFalse(boundAnswered.isCompleted)
+                    // An old server may replay an interrupted launch. Answer from the journal only.
+                    frames.add("call" to RiffetJson.instance.encodeToString(DeviceCall.serializer(), call("url")))
+                    boundAnswered.await()
+                    assertEquals(1, urlLaunches)
+                    assertEquals("DEVICE_RESULT_UNKNOWN", journal.outcome("url")?.code)
                 } finally {
                     stream.cancelAndJoin()
                 }

@@ -9,6 +9,9 @@ import riffet.mobile.plugin.PointNorm
 import riffet.mobile.plugin.RectNorm
 import riffet.mobile.plugin.SafetyVerdict
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -162,10 +165,11 @@ class ScreenAgentVisualTest {
         host.vision.frame = lumaFrame()
         val frameId = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
             .getValue("frameId").jsonPrimitive.content
+        assertEquals(16, frameId.length)
         val action = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":{"x":100,"y":200}}]}""")
 
         val other = plugin.onRemoteCall(ctx("act_if_unchanged", action, sessionId = "sess-2"))
-        assertEquals("FRAME_EXPIRED", other.errorCode())
+        assertEquals("FRAME_UNKNOWN", other.errorCode())
         assertTrue(host.actuator.ops.isEmpty())
 
         plugin.onRemoteCall(ctx("act_if_unchanged", action)).data()
@@ -174,13 +178,221 @@ class ScreenAgentVisualTest {
         val dispatchedFrame = assertNotNull(tap.frame)
 
         val repeated = plugin.onRemoteCall(ctx("act_if_unchanged", action))
-        assertEquals("FRAME_EXPIRED", repeated.errorCode())
+        assertEquals("FRAME_CONSUMED", repeated.errorCode())
         assertEquals(1, host.actuator.ops.size)
 
         // The same check also runs at the Android input boundary after reading overlay texts.
         plugin.revoke()
         plugin.onActivate(host)
         assertEquals(ScreenAgentErrors.NOT_ALLOWED, dispatchedFrame.rejection(host.signals.activePlace())?.code)
+    }
+
+    private fun oneTap(id: String, age: Long = 30_000L, timeout: Long = 2000L) = ctx(
+        "act_and_observe",
+        args("""{"frameId":"$id","gestures":[{"type":"tap","point":[100,200]}],
+                 "roi":[0,0,300,300],"changeRoi":[600,600,999,999],"maxFrameAgeMs":$age,"timeoutMs":$timeout}"""),
+    )
+
+    @Test
+    fun `post action waits for the requested area relative to the verified frame and returns a usable image once`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 0)
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        // The observed area changed during deliberation. Only changes after dispatch count.
+        val justBefore = changedRegionFrame(x0 = 16, y0 = 9)
+        // An unavailable screenshot sample after dispatch must not erase the successful tap.
+        host.vision.captureQueue.addAll(listOf(justBefore, justBefore, null, host.vision.frame))
+        val action = oneTap(id)
+        val result = plugin.onRemoteCall(action).data()
+        assertEquals("1", result.getValue("executed").jsonPrimitive.content)
+        assertEquals("true", result.getValue("changed").jsonPrimitive.content)
+        assertEquals("false", result.getValue("timedOut").jsonPrimitive.content)
+        assertEquals(5, host.vision.captures.size)
+        assertNotNull(result["fileId"])
+        val nextId = result.getValue("frameId").jsonPrimitive.content
+        assertTrue(nextId != id)
+        assertEquals("FRAME_CONSUMED", plugin.onRemoteCall(action).errorCode())
+        assertEquals(1, host.actuator.ops.size)
+        val timeout = plugin.onRemoteCall(oneTap(nextId, timeout = 100)).data()
+        assertEquals("true", timeout.getValue("timedOut").jsonPrimitive.content)
+        assertEquals("false", timeout.getValue("changed").jsonPrimitive.content)
+        assertNotNull(timeout["frameId"])
+        assertEquals(2, host.actuator.ops.size)
+    }
+
+    @Test
+    fun `visual tap notices a small changed button only inside the requested readback area`() = runTest {
+        val (plugin, host) = activated()
+        host.actuator.supportsGuardedTargets = true
+        suspend fun tap(area: String): JsonObject {
+            host.vision.frame = lumaFrame(width = 72, height = 160, fill = 0)
+            val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+            host.actuator.onPerform = {
+                host.vision.frame = changedRegionFrame(72, 160, x0 = 35, x1 = 37, y0 = 79, y1 = 81)
+            }
+            return plugin.onRemoteCall(ctx("round_if_unchanged", args(
+                """{"frameId":"$id","visualPackage":"$TEST_PACKAGE","visualRegion":[0,100,999,850],
+                    "pageLabel":"Practice","roundLabel":"#3","changeRoi":$area,"timeoutMs":500,
+                    "gestures":[{"type":"tap","point":[500,500]}]}""",
+            ))).data()
+        }
+        val result = tap("[0,100,999,850]")
+        assertEquals("true", result.getValue("changed").jsonPrimitive.content)
+        assertEquals("false", result.getValue("timedOut").jsonPrimitive.content)
+        assertNotNull(result["frameId"])
+        assertEquals("true", tap("[0,0,200,200]").getValue("timedOut").jsonPrimitive.content)
+        assertEquals(2, host.actuator.ops.size)
+    }
+
+    @Test
+    fun `restricted actions cannot fall back to an ordinary tap or exchange target types`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        var id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        fun request(op: String, fields: String = "", extra: String = "") = ctx(
+            op, args("""{"frameId":"$id","changeRoi":[0,0,999,999],"maxFrameAgeMs":5000,"timeoutMs":100,
+                ${fields}"gestures":[{"type":"tap","point":[100,200]$extra}]}"""),
+        )
+        val exit = "exit_if_unchanged"
+        val entry = "entry_if_unchanged"
+        val round = "round_if_unchanged"
+        val entryField = """"entryLabel":"Training","""
+        val visual = """"visualPackage":"$TEST_PACKAGE","visualRegion":[0,100,999,850],"""
+        val page = """"pageLabel":"Practice","""
+        val number = """"roundLabel":"#0010","""
+        val site = """"webHost":"example.org","""
+        assertEquals("DEVICE_HANDOFF_REQUIRED", plugin.onRemoteCall(request(exit)).errorCode())
+        host.actuator.supportsGuardedTargets = true
+        assertEquals("DEVICE_HANDOFF_REQUIRED", plugin.onRemoteCall(request(entry, site + entryField)).errorCode())
+        host.actuator.browser = TEST_PACKAGE
+        for (bad in listOf(
+            request("act_and_observe", site), request("act_gestures", site), request(entry, site.replace("example.org", "bad@host") + entryField),
+            request(round, site.replace("example.org", "https://example.org") + page + number),
+            request(exit, site.replace("example.org", "example.org:443")),
+            request(exit, site.replace("example.org", "127.0.0.1")),
+            request(exit, entryField), request(exit, number), request(exit, """"pageLabel":null,"""),
+            request(exit, extra = ""","label":"Leave""""), request(exit, extra = ""","holdMs":3000"""),
+            request(entry), request(entry, """"entryLabel":" ","""), request(entry, """"entryLabel":1,"""),
+            request(round, number), request(round, page), request(round, page + number + entryField),
+        )) assertEquals("INVALID_ARGUMENT", plugin.onRemoteCall(bad).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+        suspend fun dispatch(op: String, fields: String): riffet.mobile.plugin.GestureFrame {
+            val result = plugin.onRemoteCall(request(op, fields)).data()
+            assertEquals("true", result.getValue("supportsVisualRegion").jsonPrimitive.content)
+            assertEquals("true", result.getValue("supportsWebOrigin").jsonPrimitive.content)
+            id = result.getValue("frameId").jsonPrimitive.content
+            return assertNotNull(assertIs<ActuatorOp.TapPoint>(host.actuator.ops.last()).frame)
+        }
+        assertEquals("INVALID_ARGUMENT", plugin.onRemoteCall(request(exit, visual)).errorCode())
+        assertEquals("DEVICE_HANDOFF_REQUIRED", plugin.onRemoteCall(request(entry, entryField + visual.replace(TEST_PACKAGE, "other.app"))).errorCode())
+        val start = dispatch(entry, entryField + visual + site)
+        assertEquals("example.org", start.webHost)
+        assertEquals("Training", start.entryLabel)
+        assertEquals(RectNorm(0, 100, 999, 850), start.visualRegion)
+        val checked = dispatch(round, page + number + site)
+        assertEquals("example.org", checked.webHost)
+        assertEquals("Practice", checked.pageLabel)
+        assertEquals("#0010", checked.roundLabel)
+        assertFalse(checked.exitOnly)
+        val leave = dispatch(exit, page + site)
+        assertEquals("example.org", leave.webHost)
+        assertTrue(leave.exitOnly)
+        assertEquals("Practice", leave.pageLabel)
+        assertNull(leave.entryLabel)
+        assertNull(leave.roundLabel)
+        assertEquals(3, host.actuator.ops.size)
+    }
+
+    @Test
+    fun `frame age includes acquisition and stale input cannot be replayed with a longer deadline`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        host.vision.onCapture = { _, _, _ ->
+            // Device observation time uses a monotonic clock independent of the test scheduler.
+            withContext(Dispatchers.Default) { delay(10) }
+            host.vision.frame
+        }
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        assertEquals("INVALID_ARGUMENT", plugin.onRemoteCall(oneTap(id, age = 0)).errorCode())
+        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(oneTap(id, age = 1)).errorCode())
+        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(oneTap(id)).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+        assertEquals(1, host.vision.captures.size)
+    }
+
+    @Test
+    fun `expired observed tap refreshes once in the same window before dispatch only`() = runTest {
+        val (plugin, host) = activated()
+        val uploads = mutableListOf<UploadedFile>()
+        host.vision.frame = lumaFrame()
+        suspend fun expiredTap(): PluginCallContext {
+            val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+            withContext(Dispatchers.Default) { delay(10) }
+            return ctx("act_and_observe", args(
+                """{"frameId":"$id","maxFrameAgeMs":1,"refreshOnChange":true,
+                    "gestures":[{"type":"tap","point":[100,200]}],"changeRoi":[0,0,999,999]}""",
+            ), uploads = uploads)
+        }
+        val tap = expiredTap()
+        val fresh = plugin.onRemoteCall(tap).data()
+        assertEquals("0", fresh.getValue("executed").jsonPrimitive.content)
+        assertEquals("FRAME_EXPIRED", fresh.getValue("actionError").jsonPrimitive.content)
+        assertTrue(fresh.getValue("frameId") != tap.args.getValue("frameId"))
+        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(tap).errorCode())
+        val switch = expiredTap()
+        host.signals.setPlace(TEST_PACKAGE, "other")
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(switch).errorCode())
+        val revoked = expiredTap()
+        host.vision.onCapture = { _, _, _ ->
+            plugin.revoke()
+            host.vision.frame
+        }
+        assertEquals(ScreenAgentErrors.NOT_ALLOWED, plugin.onRemoteCall(revoked).errorCode())
+        assertEquals(1, uploads.size)
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `a late action readback never replaces a newer observation from the same session`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        suspend fun capture() = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val id = capture()
+        lateinit var fresh: String
+        host.actuator.onPerform = {
+            host.vision.onCapture = { _, _, _ ->
+                host.vision.onCapture = null
+                host.actuator.onPerform = null
+                fresh = capture()
+                changedRegionFrame()
+            }
+        }
+        val result = plugin.onRemoteCall(oneTap(id)).data()
+        assertEquals("1", result.getValue("executed").jsonPrimitive.content)
+        assertEquals("FRAME_CHANGED", result.getValue("observationError").jsonPrimitive.content)
+        assertNull(result["frameId"])
+        assertEquals("1", plugin.onRemoteCall(oneTap(fresh)).data().getValue("executed").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `changing windows during readback reports the one executed input without uploading the new window`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        host.actuator.onPerform = {
+            host.vision.onCapture = { _, _, _ ->
+                host.signals.setPlace("other.app")
+                host.vision.frame
+            }
+        }
+        val action = oneTap(id)
+        val result = plugin.onRemoteCall(action).data()
+        assertEquals("1", result.getValue("executed").jsonPrimitive.content)
+        assertEquals("FRAME_CHANGED", result.getValue("observationError").jsonPrimitive.content)
+        assertNull(result["fileId"])
+        assertNull(result["frameId"])
+        assertEquals("FRAME_CONSUMED", plugin.onRemoteCall(action).errorCode())
+        assertEquals(1, host.actuator.ops.size)
     }
 
     @Test
@@ -196,7 +408,7 @@ class ScreenAgentVisualTest {
             wait
         }
         assertEquals(ScreenAgentErrors.NOT_ALLOWED, pending.await().errorCode())
-        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(action).errorCode())
+        assertEquals("FRAME_UNKNOWN", plugin.onRemoteCall(action).errorCode())
         assertEquals(1, host.vision.captures.size)
         assertTrue(host.actuator.ops.isEmpty())
     }
@@ -270,6 +482,24 @@ class ScreenAgentVisualTest {
     }
 
     @Test
+    fun `a small control change blocks a guarded tap while a distant countdown can advance`() = runTest {
+        val (plugin, host) = activated()
+        suspend fun tapWithChange(x: Int, y: Int): PluginCallResult {
+            host.vision.frame = lumaFrame(72, 160, fill = 0)
+            val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+            host.vision.frame = changedRegionFrame(72, 160, x0 = x, y0 = y, x1 = x + 2, y1 = y + 2)
+            val action = args("""{"frameId":"$id","gestures":[{"type":"tap","point":[500,875]}]}""")
+            return plugin.onRemoteCall(ctx("act_if_unchanged", action))
+        }
+
+        // Nine cells out of 11,520, below the full-screen change threshold.
+        assertEquals("FRAME_CHANGED", tapWithChange(35, 141).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+        tapWithChange(35, 117).data()
+        assertEquals(1, host.actuator.ops.size)
+    }
+
+    @Test
     fun `identical pixels in a different application cannot authorize a gesture`() = runTest {
         val (plugin, host) = activated()
         host.vision.frame = lumaFrame()
@@ -311,8 +541,246 @@ class ScreenAgentVisualTest {
         host.vision.frame = lumaFrame(fill = 10)
         val action = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":{"x":100,"y":200}}]}""")
         val stale = plugin.onRemoteCall(ctx("act_if_unchanged", action))
-        assertEquals("FRAME_EXPIRED", stale.errorCode())
+        assertEquals("FRAME_CHANGED", stale.errorCode())
         assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    private fun decisionWatch(id: String, uploads: MutableList<UploadedFile>, extra: String = "", timeout: Int = 1200) =
+        ctx("watch_frame", args("""{"frameId":"$id","decisionWatch":true,"timeoutMs":$timeout$extra}"""), uploads = uploads)
+
+    @Test
+    fun `decision watch owns the transient matching sample before a concurrent stale tap`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 0)
+        val first = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
+        assertEquals("true", first.getValue("supportsDecisionWatch").jsonPrimitive.content)
+        val id = first.getValue("frameId").jsonPrimitive.content
+        val target = changedRegionFrame(x0 = 16, y0 = 9)
+        val images = mutableListOf<UploadedFile>()
+        host.vision.onCapture = { _, jpeg, gray ->
+            host.vision.onCapture = null
+            assertTrue(jpeg && gray)
+            delay(20)
+            target // already back to the original pixels when input is checked
+        }
+        val request = decisionWatch(id, images, ""","rois":[[0,0,499,499],[500,500,999,999]]""")
+        val watching = async(start = CoroutineStart.UNDISPATCHED) { plugin.onRemoteCall(request).data() }
+        val tap = async(start = CoroutineStart.UNDISPATCHED) { plugin.onRemoteCall(oneTap(id)) }
+        val hit = watching.await()
+        assertEquals("FRAME_CHANGED", tap.await().errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+        assertEquals(2, host.vision.captures.size)
+        assertTrue(target.jpegBytes.contentEquals(images.single().bytes))
+        assertEquals("true", hit.getValue("changed").jsonPrimitive.content)
+        assertEquals("1", hit.getValue("samples").jsonPrimitive.content)
+        assertEquals("1", hit.getValue("matchedRoi").jsonPrimitive.content)
+        assertEquals(hit.getValue("firstSampleMs"), hit.getValue("lastSampleMs"))
+        val next = hit.getValue("frameId").jsonPrimitive.content
+        val recovery = plugin.onRemoteCall(decisionWatch(next, images)).data()
+        assertEquals("true", recovery.getValue("changed").jsonPrimitive.content)
+        assertFalse("matchedRoi" in recovery)
+        assertEquals(2, images.size)
+    }
+
+    @Test
+    fun `decision watch skips missing frames and releases the input path between samples`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val images = mutableListOf<UploadedFile>()
+        host.vision.captureQueue.addAll(listOf(null, host.vision.frame, host.vision.frame))
+        val request = decisionWatch(id, images)
+        val timeout = plugin.onRemoteCall(request).data()
+        assertEquals("false", timeout.getValue("changed").jsonPrimitive.content)
+        assertEquals("true", timeout.getValue("timedOut").jsonPrimitive.content)
+        assertEquals("2", timeout.getValue("samples").jsonPrimitive.content)
+        assertFalse("fileId" in timeout || "frameId" in timeout)
+        val watching = async(start = CoroutineStart.UNDISPATCHED) { plugin.onRemoteCall(request) }
+        val tap = ctx("act_if_unchanged", args("""{"frameId":"$id","gestures":[{"type":"tap","point":[100,200]}]}"""))
+        plugin.onRemoteCall(tap).data()
+        assertEquals("FRAME_CONSUMED", watching.await().errorCode())
+        assertEquals("FRAME_CONSUMED", plugin.onRemoteCall(tap).errorCode())
+        assertEquals(1, host.actuator.ops.size)
+        assertTrue(images.isEmpty())
+    }
+
+    @Test
+    fun `cancelling a watch as a change arrives discards the upload and still rejects the old tap`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val images = mutableListOf<UploadedFile>()
+        val watching = async(start = CoroutineStart.LAZY) { plugin.onRemoteCall(decisionWatch(id, images)) }
+        host.vision.onCapture = { _, _, _ ->
+            host.vision.onCapture = null
+            watching.cancel()
+            lumaFrame(fill = 200)
+        }
+        watching.join()
+        assertTrue(watching.isCancelled)
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(oneTap(id)).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+        assertTrue(images.isEmpty())
+    }
+
+    @Test
+    fun `decision watch never uploads a switched revoked resized or replaced frame`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val images = mutableListOf<UploadedFile>()
+        suspend fun capture() = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        suspend fun watchDuring(change: suspend () -> Unit): String {
+            val request = decisionWatch(capture(), images)
+            host.vision.onCapture = { _, _, _ ->
+                host.vision.onCapture = null
+                change()
+                lumaFrame(fill = 200)
+            }
+            return plugin.onRemoteCall(request).errorCode()
+        }
+        assertEquals("FRAME_CHANGED", watchDuring { capture() })
+        host.vision.captureQueue.addAll(listOf(host.vision.frame, lumaFrame(width = 40)))
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(decisionWatch(capture(), images)).errorCode())
+        assertEquals("FRAME_CHANGED", watchDuring { host.signals.setPlace(TEST_PACKAGE, "other") })
+        assertEquals(ScreenAgentErrors.NOT_ALLOWED, watchDuring {
+            plugin.revoke()
+            plugin.onActivate(host)
+        })
+        assertTrue(images.isEmpty())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `malformed decision regions cannot silently expand to watching the entire screen`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val images = mutableListOf<UploadedFile>()
+        val oversized = List(9) { "[0,0,999,999]" }.joinToString(prefix = "[", postfix = "]")
+        for (regions in listOf("[]", "[[0,0,1,1000]]", "[[100,0,99,100]]", oversized)) {
+            val input = decisionWatch(id, images, ""","rois":$regions""")
+            assertEquals(ScreenAgentErrors.INVALID_ARGUMENT, plugin.onRemoteCall(input).errorCode())
+        }
+        assertEquals(1, host.vision.captures.size)
+    }
+
+    @Test
+    fun `a changed target can return a fresh decision frame without dispatch or replay`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 0)
+        val id = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        host.vision.frame = lumaFrame(fill = 200)
+        val action = ctx("act_and_observe", args(
+            """{"frameId":"$id","refreshOnChange":true,"gestures":[{"type":"tap","point":[100,200]}],"changeRoi":[0,0,999,999]}""",
+        ))
+        val fresh = plugin.onRemoteCall(action).data()
+        assertEquals("0", fresh.getValue("executed").jsonPrimitive.content)
+        assertEquals("FRAME_CHANGED", fresh.getValue("actionError").jsonPrimitive.content)
+        assertTrue(id != fresh.getValue("frameId").jsonPrimitive.content)
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(action).errorCode())
+        assertTrue(host.actuator.ops.isEmpty())
+    }
+
+    @Test
+    fun `wait by frame keeps the first matching picture across multiple regions and retires the source`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 0)
+        val first = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data()
+        val id = first.getValue("frameId").jsonPrimitive.content
+        val target = changedRegionFrame(x0 = 16, y0 = 9)
+        val input = args("""{"frameId":"$id","rois":[[0,0,499,499],[500,500,999,999]],"timeoutMs":1000}""")
+        assertEquals("FRAME_UNKNOWN", plugin.onRemoteCall(ctx("wait_visual", input, sessionId = "other")).errorCode())
+        host.vision.captureQueue.add(target)
+        val images = mutableListOf<UploadedFile>()
+        val result = plugin.onRemoteCall(ctx("wait_visual", input, uploads = images)).data()
+        assertEquals("1", result.getValue("matchedRoi").jsonPrimitive.content)
+        assertEquals(target.timestampMs.toString(), result.getValue("timestampMs").jsonPrimitive.content)
+        assertEquals(1, images.size)
+        assertEquals(0, host.vision.stableWaits)
+        assertEquals(2, host.vision.captures.size)
+        assertEquals("FRAME_CHANGED", plugin.onRemoteCall(ctx("wait_visual", input)).errorCode())
+        val next = result.getValue("frameId").jsonPrimitive.content
+        host.vision.frame = target
+        val unchanged = plugin.onRemoteCall(ctx("wait_visual", args("""{"frameId":"$next","timeoutMs":80}"""))).data()
+        assertEquals("true", unchanged.getValue("timedOut").jsonPrimitive.content)
+        assertTrue(next != unchanged.getValue("frameId").jsonPrimitive.content)
+    }
+
+    @Test
+    fun `late frame wait cannot overwrite the next observation or publish an image after a window change`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame(fill = 0)
+        suspend fun capture() = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val first = capture()
+        val uploads = mutableListOf<UploadedFile>()
+        suspend fun wait(id: String) = plugin.onRemoteCall(ctx("wait_visual", args("""{"frameId":"$id"}"""), uploads = uploads))
+        lateinit var fresh: String
+        host.vision.onCapture = { _, _, _ ->
+            host.vision.onCapture = null
+            fresh = capture()
+            changedRegionFrame()
+        }
+        assertEquals("FRAME_CHANGED", wait(first).errorCode())
+        host.vision.onCapture = { _, _, _ ->
+            host.signals.setPlace("another.app")
+            changedRegionFrame()
+        }
+        assertEquals("FRAME_CHANGED", wait(fresh).errorCode())
+        assertTrue(uploads.isEmpty())
+    }
+
+    @Test
+    fun `expired or imageless frame wait fails without sending a stale picture`() = runTest {
+        val (plugin, host) = activated()
+        host.vision.frame = lumaFrame()
+        suspend fun capture() = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        val old = capture()
+        withContext(Dispatchers.Default) { delay(10) }
+        val expired = plugin.onRemoteCall(ctx("wait_visual", args("""{"frameId":"$old","maxFrameAgeMs":1}""")))
+        assertEquals("FRAME_EXPIRED", expired.errorCode())
+        assertEquals(1, host.vision.captures.size)
+        val fresh = capture()
+        val sample = changedRegionFrame()
+        host.vision.frame = CapturedFrame(null, sample.width, sample.height, sample.luma, sample.timestampMs)
+        val uploads = mutableListOf<UploadedFile>()
+        assertEquals("DEVICE_FAILED", plugin.onRemoteCall(ctx("wait_visual", args("""{"frameId":"$fresh"}"""), uploads = uploads)).errorCode())
+        assertTrue(uploads.isEmpty())
+    }
+
+    @Test
+    fun `wait for return observes a departure and recovery under a single deadline and never retaps`() = runTest {
+        val (plugin, host) = activated()
+        val start = lumaFrame(fill = 0)
+        val away = changedRegionFrame(x1 = 15, y1 = 8)
+        val returned = changedRegionFrame(x0 = 16, y0 = 9)
+        host.vision.frame = start
+        suspend fun capture() = plugin.onRemoteCall(ctx("capture_frame", args("{}"))).data().getValue("frameId").jsonPrimitive.content
+        fun tap(id: String, timeout: Int = 2000, point: String = "[100,200]", op: String = "act_and_observe") = ctx(
+            op, args("""{"frameId":"$id","changeRoi":[0,0,999,999],"waitForReturn":[0,0,499,499],"timeoutMs":$timeout,
+                "gestures":[{"type":"tap","point":$point}]}"""),
+        )
+        val id = capture()
+        assertEquals("INVALID_ARGUMENT", plugin.onRemoteCall(tap(id, point = "[800,800]")).errorCode())
+        for (op in listOf("act_if_unchanged", "act_gestures", "entry_if_unchanged", "exit_if_unchanged")) {
+            assertEquals("INVALID_ARGUMENT", plugin.onRemoteCall(tap(id, op = op)).errorCode())
+        }
+        assertTrue(host.actuator.ops.isEmpty())
+        host.vision.captureQueue.addAll(listOf(start, start, away, returned))
+        val success = plugin.onRemoteCall(tap(id)).data()
+        assertEquals("true", success.getValue("departed").jsonPrimitive.content)
+        assertEquals("true", success.getValue("returned").jsonPrimitive.content)
+        assertEquals("false", success.getValue("timedOut").jsonPrimitive.content)
+        assertNotNull(success["frameId"])
+        assertEquals(1, host.actuator.ops.size)
+        val second = capture()
+        host.vision.captureQueue.addAll(listOf(start, away))
+        val timeout = plugin.onRemoteCall(tap(second, timeout = 200)).data()
+        assertEquals("true", timeout.getValue("departed").jsonPrimitive.content)
+        assertEquals("false", timeout.getValue("returned").jsonPrimitive.content)
+        assertEquals("true", timeout.getValue("timedOut").jsonPrimitive.content)
+        assertEquals(away.timestampMs.toString(), timeout.getValue("timestampMs").jsonPrimitive.content)
+        assertNotNull(timeout["frameId"])
+        assertEquals(2, host.actuator.ops.size)
     }
 
     // -- wait_visual: diff -------------------------------------------------------------------
@@ -342,7 +810,7 @@ class ScreenAgentVisualTest {
         val frameId = d.getValue("frameId").jsonPrimitive.content
         val tap = args("""{"frameId":"$frameId","gestures":[{"type":"tap","point":[100,200]}]}""")
         plugin.onRemoteCall(ctx("act_if_unchanged", tap)).data()
-        assertEquals("FRAME_EXPIRED", plugin.onRemoteCall(ctx("act_if_unchanged", tap)).errorCode())
+        assertEquals("FRAME_CONSUMED", plugin.onRemoteCall(ctx("act_if_unchanged", tap)).errorCode())
         assertEquals(1, host.vision.stableWaits)
     }
 
@@ -780,8 +1248,8 @@ class ScreenAgentVisualTest {
         assertEquals(ScreenAgentPlugin.PLUGIN_ID, before["id"]!!.jsonPrimitive.content)
         assertEquals(
             listOf(
-                "act", "act_gestures", "act_if_unchanged", "capture_frame", "launch",
-                "observe", "status", "wait_visual", "watch_frame",
+                "act", "act_and_observe", "act_gestures", "act_if_unchanged", "capture_frame",
+                "entry_if_unchanged", "exit_if_unchanged", "launch", "observe", "round_if_unchanged", "status", "wait_visual", "watch_frame",
             ),
             (before.getValue("ops") as JsonArray).map { it.jsonPrimitive.content },
         )

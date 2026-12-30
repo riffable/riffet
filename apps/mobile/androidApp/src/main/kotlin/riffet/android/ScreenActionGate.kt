@@ -104,10 +104,10 @@ internal class ScreenActionGate(private val rawContext: Context) {
                     }
                     outcome
                 }
-                DeviceCapability.APP_LAUNCH -> if (call.bool("list") == true) {
-                    listApps(call.string("query"))
-                } else {
-                    val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = true) {
+                DeviceCapability.APP_LAUNCH, DeviceCapability.APP_OPEN -> {
+                    val legacy = call.capability == DeviceCapability.APP_LAUNCH
+                    if (legacy && call.bool("list") == true) return@withLock listApps(call.string("query"))
+                    val (outcome, _) = HostArbiter.instance.withExclusiveLease("screen-agent:${call.sessionId}", allowObstacleClear = legacy) {
                         controlled(context) { launch(service, refs, call) }
                     }
                     outcome

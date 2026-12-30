@@ -158,7 +158,7 @@ private struct PhoneScreenContent: View {
 
             Spacer(minLength: 0)
 
-            if live.isLive && !live.linkDown, let latency = live.latency {
+            if live.isLive && live.frameReady && !live.linkDown, let latency = live.latency {
                 Text(verbatim: "\(latency.totalMs) ms")
                     .font(RiffetFont.mono(RiffetTextSize.x2xs.size))
                     .monospacedDigit()
@@ -195,7 +195,7 @@ private struct PhoneScreenContent: View {
 
     private var statusDot: some View {
         Circle()
-            .fill(live.linkDown ? palette.warning : (live.isLive ? palette.success : palette.fg4))
+            .fill(activeNotice != nil ? palette.warning : (live.isLive && live.frameReady ? palette.success : palette.fg4))
             .frame(width: Space.xs + Space.xxs, height: Space.xs + Space.xxs)
             .accessibilityHidden(true)
     }
@@ -226,7 +226,7 @@ private struct PhoneScreenContent: View {
             if devicesLoaded && !hasBoundAndroid && !live.isLive {
                 unboundEmptyState
             } else if live.status == nil {
-                Spinner(size: .regular)
+                if activeNotice == nil { Spinner(size: .regular) }
             } else if live.isLive {
                 liveStage
             } else if live.target == .virtual {
@@ -251,8 +251,9 @@ private struct PhoneScreenContent: View {
                 onViewport: { size, scale in live.reportViewport(size: size, scale: scale) }
             )
             .padding(Space.md)
+            .allowsHitTesting(live.frameReady && !live.linkDown)
 
-            if !live.frameReady {
+            if !live.frameReady && activeNotice == nil {
                 Spinner(size: .regular)
             } else if live.frameSecure {
                 secureOverlay

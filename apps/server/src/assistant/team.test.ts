@@ -680,6 +680,14 @@ describe('team members (docs/TEAM.md)', () => {
     expect((defaultProjMemberRes.json() as AgentMember).capabilities.orchestrate).toBe(true);
 
     // Member-level toolGroups (e.g. linked servers) sync onto an active continuous main session and clear cleanly.
+    const phone = server.auth.issueDevice('Phone').device.id;
+    const screen = [`device:${phone}`, `share-screen:${phone}`];
+    const open = [...screen, `share-open:${phone}`];
+    const memberGrant = await server.call('PATCH', `/api/team/members/${personal.id}`, { toolGroups: [`share-open:${phone}`] });
+    expect(memberGrant.json().error.code).toBe('INVALID_TOOL_GROUPS');
+    const sessionGrant = await server.call('PATCH', `/api/sessions/${personalSession.id}`, { toolGroups: open });
+    expect(sessionGrant.json().error.code).toBe('INVALID_TOOL_GROUPS');
+    expect(server.store.getSession(personalSession.id).toolGroups).toBeUndefined();
     const linkedServerId = '11111111-1111-4111-8111-111111111111';
     const linkedGroup = `server:${linkedServerId}`;
     server.store.updateProject(personal.projectId, { mainSessionId: personalSession.id });

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { VIRTUAL_SCREEN_BUDGET } from '@riffet/contracts';
 import type { PluginChannelHandler, PluginHost, PluginVirtualDisplayHost, PluginVirtualDisplayStatus, PluginVstreamHandle } from '@riffet/plugin-api';
 import {
   BACKPRESSURE_BYTES,
@@ -10,6 +10,8 @@ import {
   POST_ACTION_KICK_MS,
   STATIC_INTERVAL_MS,
   STATIC_UNCHANGED_FRAMES,
+  VS2_FLAG_KEY,
+  decodeVs2Frame,
   encodeBinaryFrame,
   parseClientMessage,
   type ClientMessage,
@@ -115,8 +117,8 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       /** Negotiated codec; the panel opens with `watch` once WebCodecs support is known. */
       let preferredCodec: 'avc' | 'jpeg' = 'jpeg';
       let streamHandle: PluginVstreamHandle | undefined;
-      /** The hub reported `live`; the JPEG pump is parked while this is true. */
-      let vstreamActive = false;
+      /** The existing pump wakes at this deadline until the viewer receives its first keyframe. */
+      let firstKeyDeadline: number | undefined;
       /** Target whose VS2 source failed; do not re-attach until a mode switch or launch. */
       let vstreamFailedForTarget: ScreenTarget | undefined;
       /** Monotonic generation invalidating stale async `stream()` attachments and callbacks. */
@@ -151,7 +153,8 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         host.devices?.listForSession?.(context.sessionId).find(device =>
           device.platform === 'android'
           && device.online === true
-          && (device.mobilePlugins ?? []).some(plugin => plugin.id === SCREEN_AGENT_PLUGIN_ID && plugin.enabled === true),
+          && (device.mobilePlugins ?? []).some(plugin =>
+            plugin.id === SCREEN_AGENT_PLUGIN_ID && plugin.enabled === true && plugin.active !== false),
         );
 
       /** Decide how `main` mode is backed from the latest ADB status and the screen-agent presence. */
@@ -208,9 +211,14 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         return transport === 'none' ? 'virtual' : 'main';
       };
 
+      const cancelTimer = (): void => {
+        if (timer) clearTimeout(timer);
+        timer = undefined;
+      };
+
       const schedule = (delayMs: number): void => {
         if (stopped || context.signal.aborted) return;
-        if (timer) clearTimeout(timer);
+        cancelTimer();
         timer = setTimeout(() => { void pump(); }, Math.max(0, delayMs));
         // The socket/abort lifecycle owns this connection; a stray timer must not hold the process open.
         timer.unref?.();
@@ -240,10 +248,7 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
           return;
         }
         kickPending = false;
-        if (timer) {
-          clearTimeout(timer);
-          timer = undefined;
-        }
+        cancelTimer();
         void pump();
       };
 
@@ -266,11 +271,19 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
       /** Detach the current push stream and invalidate any in-flight attachment. */
       const detachVstream = (): void => {
         streamGeneration += 1;
-        vstreamActive = false;
+        if (firstKeyDeadline !== undefined) cancelTimer();
+        firstKeyDeadline = undefined;
         if (streamHandle) {
           try { streamHandle.detach(); } catch { /* hub already gone */ }
           streamHandle = undefined;
         }
+      };
+
+      const fallBackToJpeg = (): void => {
+        vstreamFailedForTarget = target;
+        detachVstream();
+        sendJson({ type: 'media-info', codec: 'jpeg' });
+        resetFrameTracking();
       };
 
       /**
@@ -281,10 +294,15 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         if (preferredCodec !== 'avc') return false;
         if (!virtualDisplay?.stream) return false;
         if (vstreamFailedForTarget === route.target) return false;
-        if (streamHandle) return true;
+        if (streamHandle) {
+          if (firstKeyDeadline === undefined || now() < firstKeyDeadline) return true;
+          fallBackToJpeg();
+          return false;
+        }
 
         const generation = streamGeneration + 1;
         streamGeneration = generation;
+        firstKeyDeadline = now() + VIRTUAL_SCREEN_BUDGET.firstFrameTimeoutMs;
         let handle: PluginVstreamHandle;
         try {
           handle = await virtualDisplay.stream(context.sessionId, {
@@ -298,6 +316,10 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
               try {
                 // Forward the exact VS2 bytes with no copy/re-encode.
                 socket.send(vs2Bytes);
+                if (firstKeyDeadline !== undefined && (decodeVs2Frame(vs2Bytes).flags & VS2_FLAG_KEY) !== 0) {
+                  firstKeyDeadline = undefined;
+                  cancelTimer();
+                }
               } catch {
                 return;
               }
@@ -309,7 +331,6 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
             onState: (state, meta) => {
               if (stopped || generation !== streamGeneration) return;
               if (state === 'live') {
-                vstreamActive = true;
                 // Pull-RTT smoothing does not apply to the push path; pong omits captureMs.
                 smoothedCaptureMs = undefined;
                 sendJson({
@@ -328,19 +349,13 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
               }
               // `unavailable`/`lost`: this APK/OEM cannot push for the target. Remember it until a mode
               // switch or launch so the pump does not retry forever, then re-enter JPEG immediately.
-              vstreamFailedForTarget = route.target;
-              detachVstream();
-              sendJson({ type: 'media-info', codec: 'jpeg' });
-              resetFrameTracking();
+              fallBackToJpeg();
               kickNow();
             },
             bufferedAmount: () => socket.bufferedAmount,
           });
-        } catch (error) {
-          if (generation === streamGeneration && !stopped) {
-            vstreamFailedForTarget = route.target;
-            sendJson({ type: 'media-info', codec: 'jpeg' });
-          }
+        } catch {
+          if (generation === streamGeneration && !stopped) fallBackToJpeg();
           return false;
         }
 
@@ -370,6 +385,7 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
           pluginId: SCREEN_AGENT_PLUGIN_ID,
           op,
           args,
+          ...(op === 'capture_frame' && { signal: context.signal }),
         });
         if (!result.ok) throw new Error(result.message || result.code || `screen-agent ${op} failed`);
         return result.result ?? {};
@@ -382,22 +398,9 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         invokeScreenAgent('act_gestures', { gestures, observeAfter: false, settleMode: 'none' });
 
       const captureViaAccessibility = async (): Promise<AcquiredFrame> => {
-        const devices = host.devices;
-        if (!devices?.invokePlugin) throw new Error('Device plugin calls are not available on this host');
-        const device = requireAccessibilityDevice();
-        const result = await devices.invokePlugin({
-          sessionId: context.sessionId,
-          deviceId: device.id,
-          pluginId: SCREEN_AGENT_PLUGIN_ID,
-          op: 'capture_frame',
-          args: { maxEdge: captureMaxEdge },
-        });
-        if (!result.ok) throw new Error(result.message || result.code || 'screen-agent capture_frame failed');
-        const file = result.files?.find(item => typeof item.path === 'string' && item.path) ?? result.files?.[0];
-        if (!file?.path) throw new Error('screen-agent capture_frame returned no image file');
-        // The host materializes the uploaded JPEG to a durable path; read the exact bytes for the same frame codec.
-        const jpegBytes = await readFile(file.path);
-        const payload = result.result ?? {};
+        const payload = await invokeScreenAgent('capture_frame', { preview: true, maxEdge: captureMaxEdge });
+        if (typeof payload.jpegBase64 !== 'string' || !payload.jpegBase64) throw new Error('No screen preview received');
+        const jpegBytes = Buffer.from(payload.jpegBase64, 'base64');
         return {
           unchanged: false,
           jpegBytes,
@@ -452,37 +455,39 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
             delayMs = idleIntervalMs;
           } else {
             const vstreamOwns = route.kind === 'daemon' && await ensureVstream(route);
+            if (stopped || (route.kind === 'daemon' && route.target !== target)) return;
             if (vstreamOwns) {
-              // The push stream delivers frames and FPS itself; pause the JPEG pull timer. A stream state
-              // change, mode switch or action calls kick() to re-enter the pump.
-              parkPump = true;
+              // A stream handle or a CONFIG packet alone doesn't guarantee a picture.
+              if (firstKeyDeadline === undefined) parkPump = true;
+              else delayMs = firstKeyDeadline - now();
             } else if (socket.bufferedAmount > backpressureBytes) {
               // Slow client: drop this capture rather than grow the queue; keep the active cadence.
               delayMs = route.kind === 'accessibility' ? accessibilityIntervalMs : frameIntervalMs;
             } else {
               const startedAt = now();
+              const generation = streamGeneration;
               try {
                 let acquired = await acquireFrame(route);
+                if (generation !== streamGeneration) return;
                 const elapsedMs = Math.max(0, now() - startedAt);
                 smoothedCaptureMs = smoothedCaptureMs === undefined
                   ? elapsedMs
                   : Math.round(smoothedCaptureMs * 0.65 + elapsedMs * 0.35);
 
                 // Old-APK main fallback: an APK that ignored `target: 'main'` answers with its virtual
-                // display (displayId !== 0). When the accessibility screen-agent is available, switch main
-                // transport and capture the real main screen immediately instead of showing the wrong one.
+                // display (displayId !== 0). Re-capture via accessibility or report the missing transport.
                 let deliveredRoute: 'daemon' | 'accessibility' = route.kind;
                 if (
                   acquired.unchanged === false
                   && route.kind === 'daemon'
                   && route.target === 'main'
                   && acquired.displayId !== 0
-                  && findAccessibilityDevice()
                 ) {
+                  acquired = await captureViaAccessibility();
+                  if (generation !== streamGeneration) return;
                   mainTransport = 'accessibility';
                   resetFrameTracking();
                   pushStatus(status);
-                  acquired = await captureViaAccessibility();
                   deliveredRoute = 'accessibility';
                 }
 
@@ -514,11 +519,13 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
                 // Subtract capture RTT so the sleep is the remainder, not an addition on top of latency.
                 delayMs = Math.max(0, targetInterval - elapsedMs);
               } catch (error) {
+                if (generation !== streamGeneration) return;
                 sendError('CAPTURE_FAILED', error);
                 // A failing capture often means the display/transport changed; re-probe once.
                 status = await refreshStatus();
-                if (target === 'virtual' && status?.running !== true) resetFrameTracking();
-                delayMs = frameIntervalMs;
+                if (generation !== streamGeneration) return;
+                delayMs = lastTimestampMs === undefined ? idleIntervalMs : frameIntervalMs;
+                resetFrameTracking();
               }
             }
           }
@@ -658,7 +665,9 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
         detachVstream();
         vstreamFailedForTarget = undefined;
         resetFrameTracking();
-        pushStatus(status);
+        // A reconnect can restore its screen before the first probe finishes. Avoid
+        // reporting an empty, unavailable device while that real status is in flight.
+        if (initialTargetApplied) pushStatus(status);
         kickNow();
       };
 
@@ -782,8 +791,7 @@ export function virtualScreenChannel(host: PluginHost, options: VirtualScreenCha
 
       const onAbort = (): void => {
         stopped = true;
-        if (timer) clearTimeout(timer);
-        timer = undefined;
+        cancelTimer();
         detachVstream();
       };
       context.signal.addEventListener('abort', onAbort, { once: true });

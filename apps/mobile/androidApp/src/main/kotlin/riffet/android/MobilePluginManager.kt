@@ -5,9 +5,6 @@ import android.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -36,6 +33,7 @@ import riffet.shared.AppPolicy
 import riffet.shared.DeviceControl
 import riffet.shared.LocalReflexRuleItem
 import riffet.shared.RiffetApi
+import riffet.shared.isDecisionWatch
 import riffet.shared.screenObservationKey
 import riffet.shared.uploadDeviceCallFile
 import java.time.Instant
@@ -86,10 +84,8 @@ internal object MobilePluginManager {
         virtualScreenPlugin,
     )
     private val byId: Map<String, MobilePlugin> by lazy { plugins.associateBy { it.manifest.id } }
-    private val active = mutableSetOf<String>()
-
-    private val _statuses = MutableStateFlow<List<DeviceMobilePluginInfo>>(emptyList())
-    val statusesFlow: StateFlow<List<DeviceMobilePluginInfo>> = _statuses.asStateFlow()
+    // Only syncLocked writes. Reports and calls read the last published set without taking the mutex.
+    @Volatile private var active = emptySet<MobilePlugin>()
 
     @Volatile
     private var initialized = false
@@ -103,7 +99,6 @@ internal object MobilePluginManager {
         virtualScreenPlugin.attachConnectionProvider { RiffetDevice.streamServerConnection() }
         WirelessAdbBootstrap.initialize(appContext)
         initialized = true
-        refreshStatuses()
         syncServiceState()
     }
 
@@ -160,7 +155,6 @@ internal object MobilePluginManager {
         prefs().edit().putBoolean("enabled.$pluginId", enabled).apply()
         if (!enabled && pluginId == ScreenAgentPlugin.PLUGIN_ID) screenAgentPlugin.revoke()
         if (!enabled && pluginId == RealtimeCanvasPlugin.PLUGIN_ID) realtimeCanvasPlugin.revoke()
-        refreshStatuses()
         scope.launch {
             syncLocked()
             RiffetDevice.capabilitiesChanged()
@@ -173,7 +167,6 @@ internal object MobilePluginManager {
         scope.launch {
             syncLocked()
             syncCapsule()
-            refreshStatuses()
         }
     }
 
@@ -184,7 +177,15 @@ internal object MobilePluginManager {
         realtimeCanvasPlugin.setAllowedPackages(allowed)
     }
 
+    // A rapid off/on can revoke the activation before either lifecycle job runs.
+    private fun MobilePlugin.hasActivation(): Boolean = this in active && when (this) {
+        is ScreenAgentPlugin -> isActive
+        is RealtimeCanvasPlugin -> isActive
+        else -> true
+    }
+
     private suspend fun syncLocked() = lifecycleLock.withLock {
+        val previous = active
         refreshRealtimeScope()
         val serviceConnected = RiffetAccessibilityService.instance.value != null
         val notifConnected = RiffetNotificationListenerService.instance != null
@@ -196,10 +197,7 @@ internal object MobilePluginManager {
                 else -> serviceConnected
             }
             val shouldBeActive = runtimeReady && isEnabled(id)
-            // A rapid off/on can revoke the activation before either lifecycle job runs.
-            val revokedLive = (plugin is ScreenAgentPlugin && !plugin.isActive) ||
-                (plugin is RealtimeCanvasPlugin && !plugin.isActive)
-            if (shouldBeActive && (id !in active || revokedLive)) {
+            if (shouldBeActive && !plugin.hasActivation()) {
                 runCatching {
                     val host = AndroidMobilePluginHost(
                         context = appContext,
@@ -207,21 +205,23 @@ internal object MobilePluginManager {
                         scopeProvider = { plugin.manifest.appScope },
                     )
                     plugin.onActivate(host)
-                    active += id
+                    active += plugin
                     AppLog.log(TAG, "activated $id")
                 }.onFailure { err ->
+                    active -= plugin
                     AppLog.log(TAG, "activate $id failed: ${err.message}")
                 }
-            } else if (!shouldBeActive && id in active) {
+            } else if (!shouldBeActive && plugin in active) {
                 runCatching {
                     plugin.onDeactivate()
                 }.onFailure { err ->
                     AppLog.log(TAG, "deactivate $id failed: ${err.message}")
                 }
-                active -= id
+                active -= plugin
                 AppLog.log(TAG, "deactivated $id")
             }
         }
+        if (previous != active) RiffetDevice.platform.refresh()
     }
 
     fun statuses(): List<DeviceMobilePluginInfo> {
@@ -230,11 +230,13 @@ internal object MobilePluginManager {
         return plugins.map { plugin ->
             val m = plugin.manifest
             val scope = m.appScope
+            val enabled = isEnabled(m.id)
             DeviceMobilePluginInfo(
                 id = m.id,
                 name = m.name,
                 version = m.version,
-                enabled = isEnabled(m.id),
+                enabled = enabled,
+                active = enabled && plugin.hasActivation(),
                 permissions = m.permissions.map { it.wire }.sorted(),
                 ops = m.ops.sorted(),
                 appScope = when (scope) {
@@ -244,10 +246,6 @@ internal object MobilePluginManager {
                 allowedPackages = (scope as? AppScope.Allowlist)?.packages?.sorted(),
             )
         }
-    }
-
-    private fun refreshStatuses() {
-        _statuses.value = statuses()
     }
 
     // ---- On-device owner approval seams (never exposed to remote ops) --------------------------
@@ -271,7 +269,6 @@ internal object MobilePluginManager {
         scope.launch {
             syncLocked()
             reflexPlugin.approveRule(ruleId, enabled)
-            refreshStatuses()
             RiffetDevice.platform.refresh()
             RiffetDevice.capabilitiesChanged()
         }
@@ -282,7 +279,6 @@ internal object MobilePluginManager {
         scope.launch {
             syncLocked()
             reflexPlugin.deleteRuleLocal(ruleId)
-            refreshStatuses()
             RiffetDevice.platform.refresh()
         }
     }
@@ -315,7 +311,7 @@ internal object MobilePluginManager {
             AccessibilityControl.heal(appContext)
         }
         syncLocked()
-        if (pluginId !in active) {
+        if (!plugin.hasActivation()) {
             return DeviceCallOutcome.failure(DeviceErrorCode.CAPABILITY_MISSING, "Mobile plugin '$pluginId' is not active")
         }
 
@@ -342,11 +338,9 @@ internal object MobilePluginManager {
         return when (val result = plugin.onRemoteCall(ctx)) {
             is PluginCallResult.Ok -> {
                 val highFreqOp = (pluginId == VirtualScreenPlugin.PLUGIN_ID && op in HIGH_FREQ_VIRTUAL_SCREEN_OPS) ||
-                    (pluginId == RealtimeCanvasPlugin.PLUGIN_ID && op in HIGH_FREQ_REALTIME_CANVAS_OPS)
-                if (!highFreqOp) {
-                    refreshStatuses()
-                    RiffetDevice.platform.refresh()
-                }
+                    (pluginId == RealtimeCanvasPlugin.PLUGIN_ID && op in HIGH_FREQ_REALTIME_CANVAS_OPS) ||
+                    call.isDecisionWatch()
+                if (!highFreqOp) RiffetDevice.platform.refresh()
                 DeviceCallOutcome.success(result.data)
             }
             is PluginCallResult.Error -> DeviceCallOutcome.failure(result.code, result.message)

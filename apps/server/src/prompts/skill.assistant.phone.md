@@ -27,7 +27,8 @@ Call `list_devices` to see devices available to this conversation, whether they 
 | Set an alarm in the clock app | `device_set_alarm` (uses the phone's local time) |
 | Inspect screen, tap, type, open apps | `device_observe`, `device_act`, `device_launch_app`, `device_list_apps` |
 
-Before controlling the screen, call `device_help` to get the rules for that device and follow them.
+For Android, use `device_open` to launch an app or open a public web link in the specified app. Check the destination. Prefer `device_observe` and `device_act` for navigation and dialogs. Read `device_help` for advanced steps and recovery.
+Use a game profile only after verifying the active game. Verify the turn and deadline. The same Control observations and receipts apply during play. On leaving the game, discard its hints and verify the destination. Stop immediately on handoff, denial or owner stop.
 
 ## Boundaries
 

@@ -775,53 +775,187 @@ describe('AgentCallService', () => {
       expect.objectContaining({ commandId: `call-${heldRun.id}`, text: expect.stringContaining('Delivered after release.') }),
     ])));
   });
+});
 
-  it('inherits caller toolGroups for provider work calls while enforcing consult, member, and public boundaries', async () => {
-    const members: AgentMember[] = [];
-    const h = open = harness(members);
-    const now = new Date().toISOString();
-    members.push({
-      id: 'helper',
-      name: 'Helper',
-      scope: { kind: 'personal' },
-      projectId: h.project.id,
-      capabilities: { workspace: true, orchestrate: false, delegations: false, workbenchAdmin: false },
-      memory: { consolidation: true },
-      budget: { dailyRuns: 24 },
-      createdAt: now,
-      updatedAt: now,
-    });
+it('delegates only the opted-in phone to the first provider work turn and rechecks the owner', async () => {
+  const h = open = harness();
+  const source = h.caller([{ backendId: DROID.backendId }]);
+  const args = { agent: DROID.backendId, mode: 'work', prompt: 'check a canvas', screenDevice: 'one', screenRoundLimit: 2, wait: 0 };
+  h.store.updateSession(source.id, { toolGroups: ['device:one'] });
+  await expect(h.service.agentCall(h.store.getSession(source.id), args)).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+  const grant = () => h.store.updateSession(source.id, { toolGroups: ['device:one', 'share-screen:one', 'device:two'] });
+  grant();
+  const parent = h.store.getSession(source.id);
+  await expect(h.service.agentCall(parent, { ...args, mode: 'consult' })).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+  await expect(h.service.agentCall(parent, { ...args, screenDevice: 'two' })).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+  const result = await h.service.agentCall(parent, args);
+  const child = h.store.getSession(result.call);
+  expect(child.toolGroups).toEqual(['call-screen:one']);
+  expect(h.service.delegatedScreen(child)).toBe('one');
+  const report = (currentRound: number, completedRounds: number, tap = false, settledRound?: number) =>
+    h.service.checkScreenProgress(child, { tap, currentRound, completedRounds, settledRound });
+  expect(() => h.service.checkScreenProgress(child, { tap: true })).toThrow(/currentRound/);
+  report(0, 0, true);
+  report(1, 0, true);
+  report(1, 1, false, 1);
+  report(1, 1, false, 1);
+  expect(() => report(1, 1, true)).toThrow(/settled/);
+  expect(() => report(2, 0, true)).toThrow(/completedRounds/);
+  expect(h.service.checkScreenProgress(child, { tap: true, currentRound: 2 })).toMatchObject({ completedRounds: 1, hint: expect.stringContaining('Final round') });
+  expect(() => report(3, 1, true)).toThrow(/limit reached/);
+  expect(report(3, 2, false, 2)?.exitOnly).toBe(true);
+  expect(h.service.checkScreenProgress(child, { tap: true, exitOnly: true })?.exitOnly).toBe(true);
+  expect(() => report(3, 2, true)).toThrow(/limit reached/);
+  h.store.updateSession(source.id, { toolGroups: ['device:one'] });
+  expect(h.service.delegatedScreen(child)).toBeUndefined();
+  const other = h.caller([{ backendId: DROID.backendId }]);
+  const second = h.store.updateSession(other.id, { toolGroups: ['device:one', 'share-screen:one'] });
+  await expect(h.service.agentCall(second, args)).rejects.toMatchObject({ code: 'CALL_BUSY' });
+  grant();
+  expect(h.service.delegatedScreen(child)).toBe('one');
+  h.finish(h.store.listRuns(child.id)[0]!, 'done');
+  expect(h.service.delegatedScreen(child)).toBeUndefined();
+  await expect(h.service.agentCall(second, args)).resolves.toHaveProperty('call');
+});
 
-    const source = h.caller([
-      { backendId: DROID.backendId },
-      { backendId: 'codex', memberId: 'helper', label: 'Helper' },
-    ]);
-    h.store.updateSession(source.id, { toolGroups: ['device:one', 'server:mac-1', 'riffet.browser/browser', 'riffet.agents'] });
-    const parent = h.store.getSession(source.id);
-
-    // Provider work call inherits capabilities except loop-prevention groups.
-    const workCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'work', prompt: 'operate phone', wait: 0 });
-    expect(h.store.getSession(workCall.call).toolGroups).toEqual(['device:one', 'server:mac-1', 'riffet.browser/browser']);
-
-    // Read-only consult call does not inherit caller capabilities.
-    const consultCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'consult', prompt: 'review code', wait: 0 });
-    expect(h.store.getSession(consultCall.call).toolGroups).toBeUndefined();
-
-    // Team member call does not inherit caller's ad-hoc toolGroups.
-    const memberCall = await h.service.agentCall(parent, { agent: 'member/helper', mode: 'work', prompt: 'member task', wait: 0 });
-    expect(h.store.getSession(memberCall.call).toolGroups).toBeUndefined();
-
-    // Public/shared chat caller does not pass host capabilities into sub-calls.
-    const { session: publicSession, run: publicRun } = h.store.createNativeSubmission(crypto.randomUUID(), {
-      projectId: h.project.id,
-      title: 'Shared Chat',
-      backendId: 'claude',
-      toolGroups: ['device:one', 'server:mac-1'],
-      origin: { kind: 'channel', channel: { kind: 'feishu', account: 'bot', chatId: 'group-1', audience: 'public' } },
-    }, crypto.randomUUID(), { ...text('ask droid'), agents: [{ backendId: DROID.backendId }] });
-    seedRun(h.store, publicRun.id, { state: 'completed' });
-    const publicCaller = h.store.updateSession(publicSession.id, { state: 'idle' });
-    const publicCall = await h.service.agentCall(publicCaller, { agent: DROID.backendId, mode: 'work', prompt: 'from group', wait: 0 });
-    expect(h.store.getSession(publicCall.call).toolGroups).toBeUndefined();
+it('inherits caller toolGroups for provider work calls while enforcing consult, member, public, and screenDevice boundaries', async () => {
+  const members: AgentMember[] = [];
+  const h = open = harness(members);
+  const now = new Date().toISOString();
+  members.push({
+    id: 'helper',
+    name: 'Helper',
+    scope: { kind: 'personal' },
+    projectId: h.project.id,
+    capabilities: { workspace: true, orchestrate: false, delegations: false, workbenchAdmin: false },
+    memory: { consolidation: true },
+    budget: { dailyRuns: 24 },
+    createdAt: now,
+    updatedAt: now,
   });
+
+  const source = h.caller([
+    { backendId: DROID.backendId },
+    { backendId: 'codex', memberId: 'helper', label: 'Helper' },
+  ]);
+  const callerGroups = ['device:one', 'share-screen:one', 'server:mac-1', 'riffet.browser/browser', 'riffet.agents'] as const;
+  h.store.updateSession(source.id, { toolGroups: [...callerGroups] });
+  const parent = h.store.getSession(source.id);
+
+  // Provider work call without screenDevice inherits capabilities except loop/delegation-only groups.
+  const workCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'work', prompt: 'operate phone', wait: 0 });
+  expect(h.store.getSession(workCall.call).toolGroups).toEqual(['device:one', 'server:mac-1', 'riffet.browser/browser']);
+
+  // Read-only consult call does not inherit caller capabilities.
+  const consultCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'consult', prompt: 'review code', wait: 0 });
+  expect(h.store.getSession(consultCall.call).toolGroups).toBeUndefined();
+
+  // Bounded screenDevice call stays restricted to call-screen:<id> only.
+  const screenCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'work', prompt: 'bounded tap', screenDevice: 'one', wait: 0 });
+  expect(h.store.getSession(screenCall.call).toolGroups).toEqual(['call-screen:one']);
+
+  // Team member call does not inherit caller's ad-hoc toolGroups.
+  const memberCall = await h.service.agentCall(parent, { agent: 'member/helper', mode: 'work', prompt: 'member task', wait: 0 });
+  expect(h.store.getSession(memberCall.call).toolGroups).toBeUndefined();
+
+  // Public/shared chat caller does not pass host capabilities into sub-calls.
+  const { session: publicSession, run: publicRun } = h.store.createNativeSubmission(crypto.randomUUID(), {
+    projectId: h.project.id,
+    title: 'Shared Chat',
+    backendId: 'claude',
+    toolGroups: ['device:one', 'server:mac-1'],
+    origin: { kind: 'channel', channel: { kind: 'feishu', account: 'bot', chatId: 'group-1', audience: 'public' } },
+  }, crypto.randomUUID(), { ...text('ask droid'), agents: [{ backendId: DROID.backendId }] });
+  seedRun(h.store, publicRun.id, { state: 'completed' });
+  const publicCaller = h.store.updateSession(publicSession.id, { state: 'idle' });
+  const publicCall = await h.service.agentCall(publicCaller, { agent: DROID.backendId, mode: 'work', prompt: 'from group', wait: 0 });
+  expect(h.store.getSession(publicCall.call).toolGroups).toBeUndefined();
+});
+
+
+it('resumes a bounded task exactly once with fresh authority and absolute round numbers across restart', async () => {
+  const h = open = harness();
+  const groups = ['device:one', 'share-screen:one', 'device:two', 'share-screen:two'] as const;
+  const owner = () => h.store.updateSession(h.caller([{ backendId: DROID.backendId }]).id, { toolGroups: [...groups] });
+  const caller = owner();
+  const base = { agent: DROID.backendId, mode: 'work', prompt: 'practice', screenDevice: 'one', wait: 0 };
+  const visual = { packageName: 'example.canvas', region: [0, 100, 999, 900] };
+  const scope = { entryLabels: ['Practice', 'Return'], roundPrefix: '#', pageLabel: 'Practice room', visual };
+  const task = { ...base, screenRoundStart: 81, screenRoundLimit: 10, screenScope: scope };
+  for (const fields of [
+    { open: { url: 'http://example.test/' } }, { open: { url: 'https://user@example.test/' } },
+    { open: { url: 'https://127.0.0.1/' } }, { open: { url: 'https://example.test:444/' } },
+    { open: { packageName: 'other.app' } }, { open: {}, visual: undefined }, { regions: { outside: [0, 0, 100, 150] } },
+  ]) {
+    await expect(h.service.agentCall(caller, { ...task, screenScope: { ...scope, ...fields } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  }
+  await expect(h.service.agentCall(caller, { ...task, screenScope: { ...scope, roundPrefix: '#8' } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  for (const bad of [{ ...visual, packageName: '*' }, { ...visual, region: [0, 200, 999, 100] }]) {
+    await expect(h.service.agentCall(caller, { ...task, screenScope: { ...scope, visual: bad } })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  }
+  const initial = await h.service.agentCall(caller, task);
+  const old = h.store.getSession(initial.call);
+  const resume = { ...base, screenResumeFrom: old.id };
+  await expect(h.service.agentCall(caller, resume)).rejects.toMatchObject({ code: 'CALL_BUSY' });
+  await expect(h.service.agentCall(caller, task)).rejects.toMatchObject({ code: 'CALL_BUSY' });
+  expect(h.service.checkScreenProgress(old, { currentRound: 81, completedRounds: 1, settledRound: 81 })).toMatchObject({ lastRound: 90 });
+  expect(h.service.checkScreenProgress(old, { currentRound: 84 })).toMatchObject({ currentRound: 84, completedRounds: 1 });
+  h.finish(h.store.listRuns(old.id)[0]!, 'paused');
+  h.service.close();
+  h.service = new AgentCallService(h.deps);
+  await expect(h.service.agentCall(owner(), resume)).rejects.toMatchObject({ code: 'CALL_NOT_FOUND' });
+  await expect(h.service.agentCall(caller, { ...resume, screenDevice: 'two' })).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+  await expect(h.service.agentCall(caller, { ...resume, screenRoundLimit: 11 })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  h.store.updateSession(caller.id, { toolGroups: ['device:one'] });
+  await expect(h.service.agentCall(caller, resume)).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+  h.store.updateSession(caller.id, { toolGroups: [...groups] });
+  const attempts = await Promise.allSettled([h.service.agentCall(caller, resume), h.service.agentCall(caller, resume)]);
+  const successful = attempts.filter(r => r.status === 'fulfilled');
+  expect(successful).toHaveLength(1);
+  const child = h.store.getSession(successful[0]!.value.call);
+  expect(h.service.checkScreenProgress(child, {})).toMatchObject({ scope, startRound: 81, lastRound: 90, currentRound: 84, completedRounds: 1 });
+  const { calls } = await h.service.agentList(caller);
+  expect(calls).toEqual(expect.arrayContaining([
+    expect.objectContaining({ call: child.id, screenProgress: expect.objectContaining({ currentRound: 84, completedRounds: 1, lastRound: 90 }) }),
+  ]));
+  const tap = (currentRound: number, completedRounds = 1) => h.service.checkScreenProgress(child, { tap: true, currentRound, completedRounds });
+  expect(tap(0)?.currentRound).toBe(84);
+  expect(() => tap(83)).toThrow(/backwards/);
+  expect(tap(87)?.completedRounds).toBe(1);
+  expect(() => tap(0)).toThrow(/Entry/);
+  expect(() => tap(88, 7)).toThrow(/completedRounds/);
+  expect(h.service.checkScreenProgress(child, { currentRound: 90, settledRound: 90, completedRounds: 2 }))
+    .toMatchObject({ exitOnly: true, completedRounds: 2 });
+  expect(() => tap(90, 2)).toThrow(/limit reached/);
+  expect(() => tap(91, 2)).toThrow(/limit reached/);
+  expect(h.service.checkScreenProgress(child, {})).toMatchObject({ currentRound: 91, completedRounds: 2, exitOnly: true });
+  expect(() => tap(90, 2)).toThrow(/backwards/);
+  h.finish(h.store.listRuns(child.id)[0]!, 'done');
+  await expect(h.service.agentCall(caller, resume)).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+});
+
+it('previews a fixed destination during startup but never grants launch by screen sharing alone or after revocation', async () => {
+  const h = open = harness([], {
+    beforeOpenReturns(run) {
+      const child = h.store.getSession(run.sessionId);
+      expect(h.service.delegatedScreen(child, true)).toBe('one');
+      expect(h.service.checkScreenProgress(child, {})?.scope?.regions).toEqual({ play: [50, 150, 900, 750] });
+      expect(h.service.delegatedScreen(child)).toBeUndefined();
+      expect(() => h.service.checkScreenProgress(child, { open: 'request' })).toThrow();
+    },
+  });
+  const source = h.caller([{ backendId: DROID.backendId }]);
+  const grant = (enabled: boolean) => h.store.updateSession(source.id, {
+    toolGroups: enabled ? ['device:one', 'share-screen:one', 'share-open:one'] : ['device:one', 'share-screen:one'],
+  });
+  const task = { agent: DROID.backendId, mode: 'work', prompt: 'start practice', screenDevice: 'one', wait: 0, screenRoundLimit: 2,
+    screenScope: { entryLabels: ['Practice'], roundPrefix: '#', pageLabel: 'Table', open: { url: 'https://example.test/play' },
+      visual: { packageName: 'example.browser', region: [0,100,999,900] }, regions: { play: [50,150,900,750] } } };
+  await expect(h.service.agentCall(grant(false), task)).rejects.toMatchObject({ code: 'DEVICE_NOT_ALLOWED' });
+  const { call } = await h.service.agentCall(grant(true), task);
+  const child = h.store.getSession(call);
+  expect(h.service.checkScreenProgress(child, { open: 'request' })?.opening).toBe('requested');
+  expect(() => h.service.checkScreenProgress(child, { open: 'request' })).toThrow();
+  grant(false);
+  expect(h.service.delegatedScreen(child)).toBeUndefined();
 });

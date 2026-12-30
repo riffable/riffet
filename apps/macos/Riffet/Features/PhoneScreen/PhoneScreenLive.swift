@@ -60,6 +60,8 @@ final class PhoneScreenLive {
             guard let request = Self.request(sessionId: sessionId) else { return }
             let socket = URLSession.shared.webSocketTask(with: request)
             socket.maximumMessageSize = Int(BudgetsKt.VIRTUAL_SCREEN_BUDGET_WS_MAX_MESSAGE_BYTES)
+            clearFrame()
+            latency = nil
             task = socket
             socket.resume()
             sendInitialHandshake(on: socket)
@@ -152,7 +154,6 @@ final class PhoneScreenLive {
             switch message {
             case .data(let data):
                 if let decoded = PhoneBinaryFrame.decode(data) {
-                    errorMessage = nil
                     queueFrame(jpegData: decoded.jpegData, width: decoded.width, height: decoded.height, secure: decoded.secure)
                 }
             case .string(let text):
@@ -180,7 +181,6 @@ final class PhoneScreenLive {
         case "frame":
             guard let legacy = try? JSONDecoder().decode(LegacyFrameMessage.self, from: data),
                   let bytes = Data(base64Encoded: legacy.jpegBase64) else { return }
-            errorMessage = nil
             queueFrame(jpegData: bytes, width: legacy.width, height: legacy.height, secure: legacy.secure)
         case "apps":
             guard let payload = try? JSONDecoder().decode(AppsMessage.self, from: data) else { return }
@@ -245,6 +245,7 @@ final class PhoneScreenLive {
             }.value
             guard job.epoch == frameEpoch else { continue }
             if let decoded {
+                errorMessage = nil
                 let width = job.width > 0 ? job.width : decoded.width
                 let height = job.height > 0 ? job.height : decoded.height
                 frameSize = CGSize(width: width, height: height)

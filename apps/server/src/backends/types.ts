@@ -402,6 +402,8 @@ export interface NativeBackendTraits {
   modelChat?: boolean;
   /** Configured timeout in seconds for one Riffet MCP tool request. */
   mcpToolTimeoutSeconds?: number;
+  /** The client consumes only structuredContent when present, hiding images in MCP content blocks. */
+  mcpStructuredContentHidesImages?: boolean;
   /**
    * The provider takes input into its own inbox even while it starts, so a queued message waits for it to be
    * idle then as well. Every backend's queued messages wait while it runs.

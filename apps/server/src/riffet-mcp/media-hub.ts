@@ -188,8 +188,11 @@ export class MediaHub {
       closed: false,
     };
     this.sources.set(key, source);
+    // Registration can race the RPC reply. A late failure no longer belongs to these viewers.
+    this.startFlights.delete(key);
     this.deviceSource.set(deviceId, key);
-    this.clearIdleTimer(key);
+    // A slow device can finish opening after every viewer has already fallen back to JPEG.
+    if (!this.viewers.get(key)?.size) this.armIdleTeardown(key);
     if (typeof socket.on === 'function') {
       // Identity-guard: a replaced source's late close must not tear down the new owner.
       socket.on('close', () => this.unregisterMediaSource(deviceId, target, socket));
@@ -324,7 +327,7 @@ export class MediaHub {
     startHint: MediaStartHint = {},
   ): () => void {
     const key = mediaStreamKey(deviceId, target);
-    this.cancelDeviceIdleTimers(deviceId);
+    this.clearIdleTimer(key);
 
     let set = this.viewers.get(key);
     if (!set) {
@@ -366,17 +369,18 @@ export class MediaHub {
     let result: unknown;
     try {
       result = this.onStartRequested(deviceId, target, hint);
-    } catch {
-      return; // the caller reports start failure through its own state path
+    } catch (error) {
+      result = Promise.reject(error);
     }
     const flight: Promise<void> = Promise.resolve(result)
       .then(() => undefined)
       .catch(() => {
         // The start could not be triggered; tell waiting viewers they are unavailable (the channel
         // layer can fall back to JPEG). A later source registration still reports `live`.
+        if (this.startFlights.get(key) !== flight) return;
         for (const viewer of this.viewers.get(key) ?? []) this.safe(() => viewer.onSourceState?.('unavailable'));
       })
-      .finally(() => { this.startFlights.delete(key); });
+      .finally(() => { if (this.startFlights.get(key) === flight) this.startFlights.delete(key); });
     this.startFlights.set(key, flight);
   }
 
@@ -457,6 +461,8 @@ export class MediaHub {
   /** Immediately close every media/input socket and viewer of one device; no idle grace. */
   teardownDevice(deviceId: string): void {
     this.cancelDeviceIdleTimers(deviceId);
+    this.startFlights.delete(mediaStreamKey(deviceId, 'main'));
+    this.startFlights.delete(mediaStreamKey(deviceId, 'virtual'));
 
     for (const key of [...this.sources.keys()]) {
       if (!key.startsWith(`${deviceId}:`)) continue;

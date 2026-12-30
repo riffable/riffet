@@ -21,6 +21,7 @@ KMP `:t2-wireless`：Apache-2.0 纯净实现的 ADB 线协议编解码（`CNXN`/
 
 ## 外部行为
 
+- `T2LocalClient.request` 遇到读写失败、超时或连接结束就关闭该连接。守护进程返回的业务错误保留连接。已发出的输入不会重发。
 - 供 `:androidApp` 的 `WirelessAdbBootstrap`（结合 Android `NsdManager` 发现 `_adb-tls-pairing._tcp` / `_adb-tls-connect._tcp`）消费，实现手机脱离电脑后的本地 T2 后台副屏自举。
 
 ## 排障

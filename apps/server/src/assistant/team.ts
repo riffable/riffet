@@ -9,6 +9,7 @@ import {
   TOOL_GROUP_MAX,
   defaultMemberCapabilities,
   isAssistantBackend,
+  isScreenDelegationGroup,
   isToolGroupId,
   type AgentMember,
   type AgentMemberAvatar,
@@ -185,7 +186,7 @@ function normalizeToolGroups(raw: unknown): ToolGroupId[] | undefined {
   }
   const groups: ToolGroupId[] = [];
   for (const item of raw) {
-    if (!isToolGroupId(item)) throw new AppError('INVALID_TOOL_GROUPS', 'toolGroups contains an unknown tool group');
+    if (!isToolGroupId(item) || isScreenDelegationGroup(item)) throw new AppError('INVALID_TOOL_GROUPS', 'toolGroups contains an unknown tool group');
     if (item !== 'riffet.core' && !groups.includes(item)) groups.push(item);
   }
   return groups.length ? groups : undefined;
@@ -659,6 +660,7 @@ export class AgentTeamService {
         ...currentGroups.filter(group => !removed.has(group)),
         ...added.filter(group => !currentGroups.includes(group)),
       ]
+        .filter(group => !isScreenDelegationGroup(group))
         .filter(group => !group.startsWith('device:') || !this.deps.isDevicePaired || this.deps.isDevicePaired(group.slice('device:'.length)))
         .slice(0, TOOL_GROUP_MAX);
       if (JSON.stringify(merged) === JSON.stringify(currentGroups)) continue;

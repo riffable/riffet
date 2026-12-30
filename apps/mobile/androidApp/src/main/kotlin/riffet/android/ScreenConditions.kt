@@ -161,6 +161,33 @@ internal class ScreenGuard(private val seen: ScreenElement) {
     fun changed(): Nothing = throw ConditionFailure("GUARD_CHANGED", "The decision context changed; reconsider the action using a fresh observation")
 }
 
+/** Keep the action receipt and observation on one tree unless Android reported another change. */
+internal inline fun ScreenRefs.actionReadback(
+    requested: Boolean,
+    failure: String?,
+    captured: Pair<Long, ScreenSnapshot>?,
+    revision: Long,
+    read: () -> ScreenSnapshot?,
+    allowed: (ScreenSnapshot) -> Boolean,
+): ScreenSnapshot? {
+    when (failure) {
+        DeviceErrorCode.HANDOFF_REQUIRED, DeviceErrorCode.DENIED, DeviceErrorCode.STOPPED,
+        DeviceErrorCode.LOCKED, DeviceErrorCode.NOT_ALLOWED -> {
+            withheld()
+            return null
+        }
+    }
+    if (!requested) return null
+    val saved = captured?.takeIf { (atRead, screen) ->
+        failure == null && atRead == revision && screen.foreground != null &&
+            screen.windows.any { it.type == "app" && it.active && !it.truncated }
+    }?.second
+    val current = saved ?: read()
+    if (current != null && allowed(current)) return current
+    withheld()
+    return null
+}
+
 /** During launch the window list can briefly contain nothing except inactive system bars. */
 internal suspend fun awaitLaunchWindows(
     changes: StateFlow<Long>,
@@ -423,7 +450,7 @@ internal fun ScreenSnapshot.sameLineBreaks(previous: ScreenSnapshot, ref: String
         !hasChangedChild(previous) && !previous.hasChangedChild(this)
 }
 
-private fun ScreenSnapshot.labeledButton(label: String): ScreenElement {
+internal fun ScreenSnapshot.labeledButton(label: String): ScreenElement {
     val pkg = foreground ?: throw ConditionFailure("SCREEN_CHANGED", "No foreground app")
     val window = checkedWindow(pkg)
     // The display can echo the last key. Only non-editable, directly clickable controls are keys.
