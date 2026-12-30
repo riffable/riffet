@@ -79,7 +79,7 @@ export interface TerminalStreamDeps {
   behaviourFor(kind: TerminalInfo['kind'], sessionId: string | undefined, backendId: NativeBackendId | undefined): TerminalBehaviour | undefined;
   notifySessionInputAvailable(terminal: TerminalInfo): void;
   onMuxSurfaceFrame?: (id: string, runtime: TerminalRuntime, payload: MuxSurfaceFramePayload, reason?: string) => void;
-  onMuxAttached?: (id: string, runtime: TerminalRuntime) => void;
+  onMuxAttached?: (id: string, runtime: TerminalRuntime, reattached?: boolean) => void;
   hasSurfaceWatchers?: (id: string) => boolean;
   onClearSurfaceWatchers?: (id: string) => void;
   onTerminalNotice?: (notice: TerminalNotice) => void;
@@ -637,7 +637,8 @@ export class TerminalStream {
     this.reportLinkedTerminal(updated, true);
     this.emit(info.id, { type: 'state', terminal: updated });
     if (current.state === 'detached' || current.ownerId) this.deps.notifySessionInputAvailable(updated);
-    this.deps.onMuxAttached?.(info.id, runtime);
+    const reattached = current.state === 'detached' || Boolean(current.ownerId) || current.epoch > 1;
+    this.deps.onMuxAttached?.(info.id, runtime, reattached);
     this.scheduleProcessProbe(runtime);
 
     const viewers = this.deps.listeners.get(info.id);

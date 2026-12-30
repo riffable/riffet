@@ -53,6 +53,10 @@ describe('claude code screen markers', () => {
       '※ recap: 已完成浏览器插件修复，所有测试通过。 (disable',
       '  recaps in /config)',
     ])).foreground).toBe('ready');
+    expect(claudeSurface(withSpinner([
+      '✻ Brewed for 12m 11s · done 20:04', '',
+      '※ recap: 构建、README 和第三方声明已完成。 (turn off recaps in /config)',
+    ])).foreground).toBe('ready');
     expect(claudeSurface(withSpinner(['⏺ Done.', '', '✻ Worked for 17s · done 11:25 PM', '                                            ✔ Update installed · Restart to apply'])).foreground).toBe('ready');
     expect(claudeSurface(withSpinner(['✽ Noodling… (6m 22s · ↓ 21.2k tokens)', '                                            ✔ Update installed · Restart to apply'])).foreground).toBe('busy');
     expect(claudeSurface(withSpinner(['⏺ Bash(sleep 120)', '  ⎿ \u00a0Interrupted · What should Claude do instead?'])).foreground).toBe('ready');

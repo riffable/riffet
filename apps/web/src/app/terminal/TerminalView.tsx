@@ -10,7 +10,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
-import { TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalClientMessage as ClientMessage, type TerminalInfo, type TerminalServerMessage } from '@contracts';
+import { isAgentTerminalKind, TERMINAL_ACK_CHARS, TERMINAL_BUDGET, TERMINAL_KEPT_ROWS, type TerminalClientMessage as ClientMessage, type TerminalInfo, type TerminalServerMessage } from '@contracts';
 import { Spinner } from '@/components/ui/controls';
 import { api, HttpError, openWebSocket, terminalSocketUrl } from '@/lib/api';
 import { boundedCache } from '@/lib/bounded-cache';
@@ -160,6 +160,8 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
   const fitRef = useRef<FitAddon | null>(null);
   const webglRef = useRef<WebglAddon | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const agentTerminalRef = useRef(isAgentTerminalKind(terminal.kind));
+  agentTerminalRef.current = isAgentTerminalKind(terminal.kind);
   /** True once the current socket receives a protocol 4+ binary frame; older linked servers stay on JSON. */
   const binaryProtocolRef = useRef(false);
   const pendingWriteCharsRef = useRef(0);
@@ -637,7 +639,9 @@ export function TerminalView({ terminal, active, visible = true, onChanged, onCl
       const fromUser = userInput;
       userInput = false;
       if (fromUser) sendInputRef.current(data);
-      else if (controlRef.current && isTerminalFocusReport(data)) send({ type: 'input', clientId, epoch: epochRef.current, data });
+      else if (controlRef.current && isTerminalFocusReport(data) && !(agentTerminalRef.current && data === '\x1b[O')) {
+        send({ type: 'input', clientId, epoch: epochRef.current, data });
+      }
     });
     const onPaste = (event: ClipboardEvent) => {
       const files = clipboardFiles(event.clipboardData);

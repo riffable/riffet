@@ -445,7 +445,7 @@ export const CLAUDE_SURFACE_PROFILE: TuiSurfaceProfile = {
     if (/^❯\s+\/tui fullscreen\s*$/.test(header) && /^ {2}⎿\s+Already using the fullscreen renderer\.\s*$/.test(tail)) return 'ready';
     if (/^※ recap:\s/.test(header)) {
       const notice = Array.from({ length: status.bottom - status.top }, (_, i) => row(status.top + i).trim()).join(' ');
-      if (/\(disable recaps in \/config\)$/.test(notice)) return 'ready';
+      if (/\((?:disable|turn off) recaps in \/config\)$/.test(notice)) return 'ready';
     }
     // During startup Ink paints the logo in stages. Its version, model and cwd occupy three rows,
     // and a partial logo can leave the cwd indented like a wrapped answer.

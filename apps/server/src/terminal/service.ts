@@ -42,7 +42,8 @@ import { interactionBusyError, TerminalLock } from './terminal-lock.js';
 import {
   BACKGROUND_COLS, BACKGROUND_ROWS, closeRuntimeTransport, defaultShell, HISTORY_LIMIT,
   isAgentTerminal, isWarmupTerminal, LAUNCH_MARKER, MAX_INPUT_CHARS, MAX_UNACKED_CHARS,
-  overlayRuntimeTerminalState, SCREEN_CACHE_MS, validDimension, warmupOf,
+  overlayRuntimeTerminalState, restoreAgentTerminalFocus, SCREEN_CACHE_MS, suppressesViewerFocusOut,
+  validDimension, warmupOf,
   type InteractionTransaction, type PaneProcess, type ScreenRead, type TerminalBehaviour,
   type TerminalBehaviourSource, type TerminalCreateInput, type TerminalInteractionControl,
   type TerminalEvent, type TerminalLaunchEnv, type TerminalObservation, type TerminalObserver, type TerminalRuntime,
@@ -157,7 +158,7 @@ export class TerminalService {
       notifySessionInputAvailable: terminal => this.notifySessionInputAvailable(terminal),
       onTerminalNotice: options.onTerminalNotice,
       onMuxSurfaceFrame: (id, runtime, payload, reason) => this.surfaceWatchers.handleFrame(id, runtime, payload, reason),
-      onMuxAttached: (id, runtime) => this.surfaceWatchers.syncAttached(id, runtime),
+      onMuxAttached: (id, runtime, reattached) => { this.surfaceWatchers.syncAttached(id, runtime); if (reattached) this.restoreAgentFocus(id, runtime); },
       hasSurfaceWatchers: id => this.surfaceWatchers.hasWatchers(id),
       onClearSurfaceWatchers: id => { this.surfaceWatchers.delete(id); },
     });
@@ -642,10 +643,11 @@ export class TerminalService {
   async input(id: string, clientId: string, epoch: number, data: string): Promise<void> {
     await this.ensureRestored(id);
     this.locks.assertIdle(id);
-    this.assertController(id, clientId, epoch);
+    const info = this.assertController(id, clientId, epoch);
     if (typeof data !== 'string' || data.length > MAX_INPUT_CHARS) throw new AppError('INVALID_TERMINAL_INPUT', `Terminal input must be a string up to ${MAX_INPUT_CHARS} characters`);
     const attached = this.runtime.get(id);
     if (!attached) throw new AppError('TERMINAL_DETACHED', 'Terminal is reconnecting; input was not sent', 409);
+    if (suppressesViewerFocusOut(info.kind, data)) return;
     this.host.writeInput(attached, Buffer.from(data, 'utf8'));
     this.locks.bumpSurfaceGeneration(id);
   }
@@ -675,8 +677,14 @@ export class TerminalService {
     const info = this.assertController(id, clientId, epoch);
     const updated = this.store.updateTerminal(id, { ownerId: undefined, epoch: info.epoch + 1 });
     this.streams.emit(id, { type: 'state', terminal: updated });
+    const attached = this.runtime.get(id);
+    if (attached) this.restoreAgentFocus(id, attached);
     this.notifySessionInputAvailable(updated);
     return this.withRuntime(updated);
+  }
+
+  private restoreAgentFocus(id: string, runtime: TerminalRuntime): void {
+    void restoreAgentTerminalFocus({ id, runtime, store: this.store, runtimes: this.runtime, locks: this.locks, stopping: this.stopping, isShuttingDown: () => this.shuttingDown, readFrame: () => this.surfaceFrame(id, { fresh: true }), host: this.host });
   }
 
   private notifySessionInputAvailable(terminal: TerminalInfo): void {

@@ -393,6 +393,53 @@ export function observationFor(id: string, message: TerminalServerMessage): Term
   return undefined;
 }
 
+export const TERMINAL_FOCUS_IN = '\x1b[I';
+export const TERMINAL_FOCUS_OUT = '\x1b[O';
+
+/**
+ * Agent terminals are shared headless runtimes: a viewer losing UI focus (e.g. switching back to
+ * chat) must not emit DECSET `?1004` focus-out (`ESC[O`) into the CLI, which makes TUIs such as
+ * Claude Code drop their SGR inverse software cursor and stall automated surface admission.
+ */
+export function suppressesViewerFocusOut(kind: TerminalInfo['kind'], data: string): boolean {
+  return isAgentTerminal(kind) && data === TERMINAL_FOCUS_OUT;
+}
+
+/**
+ * Ensures a headless agent terminal with DECSET `?1004` focus reporting stays focused after
+ * reattach or viewer release, self-healing panes that were blurred by an older client or an
+ * external `riffet-mux attach`. Never writes when `?1004` is inactive or an exclusive operation
+ * holds the terminal.
+ */
+export async function restoreAgentTerminalFocus(deps: {
+  id: string;
+  runtime: TerminalRuntime;
+  store: { findTerminal(id: string): TerminalInfo | undefined };
+  runtimes: Map<string, TerminalRuntime>;
+  locks: { isBusy(id: string): boolean; bumpSurfaceGeneration(id: string): void };
+  stopping: Set<string>;
+  isShuttingDown(): boolean;
+  readFrame(): Promise<{ modes?: { focusReporting?: boolean }; paneDead?: boolean; passwordInput?: boolean } | undefined>;
+  host: { writeInput(runtime: TerminalRuntime, bytes: Uint8Array): void };
+}): Promise<void> {
+  const { id, runtime } = deps;
+  const live = () => {
+    if (!isAgentTerminal(runtime.kind) || deps.isShuttingDown() || deps.stopping.has(id)
+      || deps.runtimes.get(id) !== runtime || deps.locks.isBusy(id) || runtime.passwordInput) return false;
+    const info = deps.store.findTerminal(id);
+    return Boolean(info && info.state === 'running' && isAgentTerminal(info.kind));
+  };
+  try {
+    if (!live()) return;
+    const frame = await deps.readFrame().catch(() => undefined);
+    if (!frame?.modes?.focusReporting || frame.paneDead || frame.passwordInput || !live()) return;
+    deps.host.writeInput(runtime, Buffer.from(TERMINAL_FOCUS_IN, 'utf8'));
+    deps.locks.bumpSurfaceGeneration(id);
+  } catch {
+    /* Terminal detached or closed before focus-in could be written. */
+  }
+}
+
 /**
  * The last `MAX_OUTPUT_CHARS` characters a pane printed. Chunks are kept as they arrived and the
  * excess is dropped from the front, so a chunk costs its own length: concatenating onto one string

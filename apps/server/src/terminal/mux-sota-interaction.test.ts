@@ -11,6 +11,7 @@ import type { TerminalSurfaceFrame } from '../../../../packages/plugin-api/src/k
 import {
   SurfaceSession,
   formatSurfaceTrace,
+  readSurface,
   replaySurfaceFrames,
   stageAndSubmitComposer,
   type TuiSurfaceProfile,
@@ -542,6 +543,99 @@ describe.skipIf(!hasMuxBinary)('riffet-mux SOTA end-to-end regressions', () => {
         .rejects.toMatchObject({ code: 'SURFACE_EPOCH_MISMATCH' });
       await expect(service.paste(terminal.id, 'nope', false, { requireBracketedPaste: true, expectSurfaceEpoch: initialEpoch + 999 }))
         .rejects.toMatchObject({ code: 'SURFACE_EPOCH_MISMATCH' });
+    } finally {
+      await cleanup();
+    }
+  }, 15_000);
+
+  it('keeps DECSET ?1004 focus on agent terminals across viewer blur/release while preserving shell focus-out', async () => {
+    const profile: TuiSurfaceProfile = {
+      supportedBuffers: ['normal'],
+      allowSoftwareCursor: true,
+      locateComposer(grid) {
+        for (let y = 1; y < grid.rows - 1; y++) {
+          if (/^❯/.test(grid.rowText(y) ?? '') && /^─{10,}/.test(grid.rowText(y - 1) ?? '') && /^─{10,}/.test(grid.rowText(y + 1) ?? '')) {
+            return { left: 0, right: 40, top: y - 1, bottom: y + 2, input: { left: 2, right: 40, top: y, bottom: y + 1 } };
+          }
+        }
+        return undefined;
+      },
+      foreground: () => 'ready',
+      background: () => 'none',
+    };
+    const script = [
+      'process.stdin.setRawMode(true);',
+      'let focused = true, blurs = 0, focuses = 0;',
+      'const rule = "─".repeat(40);',
+      'const draw = () => {',
+      '  const cursor = focused ? "\\x1b[7m \\x1b[0m" : " ";',
+      '  process.stdout.write(`\\x1b[2J\\x1b[Hstate=${focused ? "focused" : "blurred"} blurs=${blurs} focuses=${focuses}\\r\\n${rule}\\r\\n❯\\u00a0${cursor}\\r\\n${rule}\\r\\n  auto mode on`);',
+      '};',
+      'process.stdout.write("\\x1b[?25l\\x1b[?1004h");',
+      'draw();',
+      'process.stdin.on("data", chunk => {',
+      '  const s = chunk.toString("utf8");',
+      '  if (s.includes("\\x1b[O")) { focused = false; blurs += 1; draw(); }',
+      '  if (s.includes("\\x1b[I")) { focused = true; focuses += 1; draw(); }',
+      '});',
+    ].join(' ');
+
+    const { dir, store, service, terminal, cleanup } = await createMuxFixture(script, 60, 10);
+    try {
+      const lease = await service.claim(terminal.id, 'viewer-1');
+      await vi.waitFor(async () => {
+        const frame = await service.surfaceFrame(terminal.id, { fresh: true });
+        expect(frame?.modes?.focusReporting).toBe(true);
+        expect(frame?.cursorVisible).toBe(false);
+        expect(readSurface(frame!, profile).keyboard).toBe('main_composer');
+      }, { timeout: 5_000 });
+
+      // Viewer blur on an agent terminal must be dropped so software-cursor TUIs stay readable.
+      await service.input(terminal.id, 'viewer-1', lease.epoch, '\x1b[O');
+      await delay(150);
+      const afterDrop = await service.surfaceFrame(terminal.id, { fresh: true });
+      expect(afterDrop?.grid.plainText()).toContain('state=focused blurs=0');
+      expect(readSurface(afterDrop!, profile).keyboard).toBe('main_composer');
+
+      // Simulate a pane blurred outside TerminalService.input (e.g. legacy client or external mux attach).
+      const runtime = (service as unknown as { runtime: Map<string, { mux?: { writeInput(b: Uint8Array): void } }> }).runtime.get(terminal.id);
+      runtime?.mux?.writeInput(Buffer.from('\x1b[O', 'utf8'));
+      await vi.waitFor(async () => {
+        const blurred = await service.surfaceFrame(terminal.id, { fresh: true });
+        expect(blurred?.grid.plainText()).toContain('state=blurred blurs=1');
+        expect(readSurface(blurred!, profile)).toMatchObject({ keyboard: 'unknown', reason: 'focus_unknown' });
+      }, { timeout: 5_000 });
+
+      // Releasing viewer control restores focus-in when ?1004 is active, healing the software cursor.
+      await service.release(terminal.id, 'viewer-1', lease.epoch);
+      await vi.waitFor(async () => {
+        const healed = await service.surfaceFrame(terminal.id, { fresh: true });
+        expect(healed?.grid.plainText()).toContain('state=focused blurs=1 focuses=1');
+        expect(readSurface(healed!, profile).keyboard).toBe('main_composer');
+      }, { timeout: 5_000 });
+
+      // Ordinary shell terminals continue forwarding ?1004 focus-out unchanged.
+      const scriptPath = join(dir, 'focus-tui.cjs');
+      writeFileSync(scriptPath, script, 'utf8');
+      const project = store.listProjects()[0]!;
+      const shell = await service.create(project, {
+        kind: 'shell',
+        cols: 60,
+        rows: 10,
+        args: ['-c', `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)}`],
+        cwd: dir,
+      });
+      const shellLease = await service.claim(shell.id, 'viewer-shell');
+      await vi.waitFor(async () => {
+        const frame = await service.surfaceFrame(shell.id, { fresh: true });
+        expect(frame?.modes?.focusReporting).toBe(true);
+        expect(frame?.grid.plainText()).toContain('state=focused blurs=0');
+      }, { timeout: 5_000 });
+      await service.input(shell.id, 'viewer-shell', shellLease.epoch, '\x1b[O');
+      await vi.waitFor(async () => {
+        const frame = await service.surfaceFrame(shell.id, { fresh: true });
+        expect(frame?.grid.plainText()).toContain('state=blurred blurs=1');
+      }, { timeout: 5_000 });
     } finally {
       await cleanup();
     }

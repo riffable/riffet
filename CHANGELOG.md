@@ -4,6 +4,10 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ## Unreleased
 
+### Fixes
+
+- Switching away from an Agent terminal no longer leaves follow-up messages queued and waiting for terminal input.
+
 ## 0.18.0 - 2026-12-29
 
 ### Workbench
