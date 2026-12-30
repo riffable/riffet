@@ -2,10 +2,10 @@ import { workflowTarget } from './workflow.js';
 import { randomUUID } from 'node:crypto';
 import { isLinkedMemberSession, isPublicSession } from '../session-audience.js';
 import {
-  AGENT_CALL_BUDGET, isStandingMemberBackend,
+  AGENT_CALL_BUDGET, AGENT_CALL_TOOL_GROUP, isStandingMemberBackend,
   type WorkflowStep, type WorkflowAttempt, type AgentCall, type AgentCallMode, type AgentCallState, type AgentMember,
   type NativeBackendCapabilities, type NativeBackendCatalogEntry, type NativeBackendId, type NativeBackendUsage,
-  type NativeRunInput, type Project, type RiffetNotice, type Run, type Session, type SessionTitleSource,
+  type NativeRunInput, type Project, type RiffetNotice, type Run, type Session, type SessionTitleSource, type ToolGroupId,
 } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import type { NativeSessionRequest } from '../native/session-input.js';
@@ -413,6 +413,18 @@ export class AgentCallService {
     return title || undefined;
   }
 
+  /**
+   * Capabilities a provider `work` call inherits from its caller: keeps the caller's selected
+   * tool groups (devices, remote servers, plugins, etc.) except loop/delegation-only groups.
+   * Read-only consultations, shared chats, and archived callers do not inherit.
+   */
+  private inheritedToolGroups(caller: Session, mode: AgentCallMode): ToolGroupId[] | undefined {
+    if (mode !== 'work' || caller.archivedAt || isPublicSession(caller)) return undefined;
+    const inherited = (caller.toolGroups ?? []).filter(group =>
+      group !== AGENT_CALL_TOOL_GROUP && !group.startsWith('share-screen:') && !group.startsWith('call-screen:'));
+    return inherited.length ? inherited : undefined;
+  }
+
   private async open(caller: Session, args: Record<string, unknown>, prompt: string, callerRunId: string | undefined, signal?: AbortSignal): Promise<CallTurnRow & { notes?: string[] }> {
     const value = stringArg(args, 'agent', 300, true)!;
     const modeArg = args.mode ?? 'consult';
@@ -444,10 +456,11 @@ export class AgentCallService {
     const title = titleFromMessage(prompt) || entry.label;
     const sessionId = randomUUID(), commandId = `call-open-${randomUUID()}`;
     const text = this.brief(caller, mode, project, prompt, undefined, worktree);
+    const toolGroups = this.inheritedToolGroups(caller, mode);
     const session = await this.deps.orchestration.start({
       projectId: project.id, title, backendId: entry.backendId, backendProfileId: profileId,
       agentMemberId: null,
-      ...(model ? { model } : {}), ...(approval ? { approval } : {}),
+      ...(model ? { model } : {}), ...(approval ? { approval } : {}), ...(toolGroups ? { toolGroups } : {}),
     }, text, { kind: 'call', sessionId: caller.id, ...(callerRunId ? { runId: callerRunId } : {}) }, { sessionId, commandId }, { titleSource: TITLE_FROM_PROMPT });
     const run = this.deps.store.listRuns(session.id)[0];
     if (!run) throw new AppError('CALL_FAILED', 'The called conversation did not take its first message', 500);

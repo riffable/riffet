@@ -39,6 +39,8 @@
 
 调用方要能用 Riffet 工具（[设备](DEVICES.md) §2）：Claude、Codex、Cursor、Droid、Pi、Antigravity。Cursor 在「Ask each time」下每次调用先请读者确认，确认框里选 Allowlist 后不再问。
 
+新建的普通供应商 `work` 调用（非共享聊天且调用方未归档）默认继承调用方已选的 `toolGroups`（设备、远程主机、插件等），自动剔除 `riffet.agents`。`consult` 只读咨询不继承，团队成员调用继续沿用成员自身的 `toolGroups`。
+
 ### 3.1 读者指定，其余由调用方选
 
 `@` 一个 Agent 时可以在它的标记上用输入框的模型菜单选供应商和模型（含 effort、Fast 等参数）。选了的对调用有约束：

@@ -775,4 +775,53 @@ describe('AgentCallService', () => {
       expect.objectContaining({ commandId: `call-${heldRun.id}`, text: expect.stringContaining('Delivered after release.') }),
     ])));
   });
+
+  it('inherits caller toolGroups for provider work calls while enforcing consult, member, and public boundaries', async () => {
+    const members: AgentMember[] = [];
+    const h = open = harness(members);
+    const now = new Date().toISOString();
+    members.push({
+      id: 'helper',
+      name: 'Helper',
+      scope: { kind: 'personal' },
+      projectId: h.project.id,
+      capabilities: { workspace: true, orchestrate: false, delegations: false, workbenchAdmin: false },
+      memory: { consolidation: true },
+      budget: { dailyRuns: 24 },
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const source = h.caller([
+      { backendId: DROID.backendId },
+      { backendId: 'codex', memberId: 'helper', label: 'Helper' },
+    ]);
+    h.store.updateSession(source.id, { toolGroups: ['device:one', 'server:mac-1', 'riffet.browser/browser', 'riffet.agents'] });
+    const parent = h.store.getSession(source.id);
+
+    // Provider work call inherits capabilities except loop-prevention groups.
+    const workCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'work', prompt: 'operate phone', wait: 0 });
+    expect(h.store.getSession(workCall.call).toolGroups).toEqual(['device:one', 'server:mac-1', 'riffet.browser/browser']);
+
+    // Read-only consult call does not inherit caller capabilities.
+    const consultCall = await h.service.agentCall(parent, { agent: DROID.backendId, mode: 'consult', prompt: 'review code', wait: 0 });
+    expect(h.store.getSession(consultCall.call).toolGroups).toBeUndefined();
+
+    // Team member call does not inherit caller's ad-hoc toolGroups.
+    const memberCall = await h.service.agentCall(parent, { agent: 'member/helper', mode: 'work', prompt: 'member task', wait: 0 });
+    expect(h.store.getSession(memberCall.call).toolGroups).toBeUndefined();
+
+    // Public/shared chat caller does not pass host capabilities into sub-calls.
+    const { session: publicSession, run: publicRun } = h.store.createNativeSubmission(crypto.randomUUID(), {
+      projectId: h.project.id,
+      title: 'Shared Chat',
+      backendId: 'claude',
+      toolGroups: ['device:one', 'server:mac-1'],
+      origin: { kind: 'channel', channel: { kind: 'feishu', account: 'bot', chatId: 'group-1', audience: 'public' } },
+    }, crypto.randomUUID(), { ...text('ask droid'), agents: [{ backendId: DROID.backendId }] });
+    seedRun(h.store, publicRun.id, { state: 'completed' });
+    const publicCaller = h.store.updateSession(publicSession.id, { state: 'idle' });
+    const publicCall = await h.service.agentCall(publicCaller, { agent: DROID.backendId, mode: 'work', prompt: 'from group', wait: 0 });
+    expect(h.store.getSession(publicCall.call).toolGroups).toBeUndefined();
+  });
 });

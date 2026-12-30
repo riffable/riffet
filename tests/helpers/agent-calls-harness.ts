@@ -15,6 +15,7 @@ import type {
   Run,
   Session,
   TimelineRow,
+  ToolGroupId,
 } from '../../packages/contracts/src/index.js';
 import { AppError } from '../../apps/server/src/errors.js';
 import { NoticeLog } from '../../apps/server/src/riffet-mcp/notices.js';
@@ -98,6 +99,7 @@ export function harness(members: AgentMember[] = [], options: {
       async start(body, first, origin, ids, startOptions) {
         const { session, run } = store.createNativeSubmission(ids.sessionId, {
           projectId: body.projectId!, title: body.title, backendId: body.backendId as 'codex', origin,
+          ...(Array.isArray(body.toolGroups) && body.toolGroups.length ? { toolGroups: body.toolGroups as ToolGroupId[] } : {}),
           ...(body.agentMemberId ? { agentMemberId: body.agentMemberId } : {}),
           ...(body.backendProfileId ? { backendProfileId: body.backendProfileId } : {}), ...(body.model ? { model: body.model } : {}), ...(body.approval ? { approval: body.approval } : {}),
         }, ids.commandId, text(first), undefined, startOptions);
