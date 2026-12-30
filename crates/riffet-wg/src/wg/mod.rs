@@ -14,6 +14,15 @@ pub struct DecapOutput {
     pub net_packets: Vec<Vec<u8>>,
 }
 
+/// Handshake health of the one peer this engine talks to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HandshakeState {
+    /// The peer has never completed a handshake since the engine was created.
+    Never,
+    /// Last handshake completed `secs` ago.
+    Established { secs: u64 },
+}
+
 pub trait WgEngine: Send {
     fn initiate(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
@@ -21,6 +30,17 @@ pub trait WgEngine: Send {
     fn encapsulate(&mut self, ip_packet: &[u8]) -> Vec<Vec<u8>>;
     fn decapsulate(&mut self, wg_packet: &[u8]) -> DecapOutput;
     fn update_timers(&mut self) -> Vec<Vec<u8>>;
+
+    /// Peer handshake health, or `None` when the engine cannot observe it.
+    fn handshake_state(&mut self) -> Option<HandshakeState> {
+        None
+    }
+
+    /// Whether the engine has given up on this peer. Once true the engine clears its sessions
+    /// and never recovers, so the tunnel must be rebuilt from scratch.
+    fn is_expired(&mut self) -> bool {
+        false
+    }
 
     fn encapsulate_visit(&mut self, ip_packet: &[u8], emit: &mut dyn FnMut(&[u8])) {
         for packet in self.encapsulate(ip_packet) {

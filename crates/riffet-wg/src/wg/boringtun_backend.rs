@@ -5,7 +5,7 @@ use boringtun::noise::{Tunn, TunnResult};
 use boringtun::x25519::{PublicKey, StaticSecret};
 
 use crate::config::ParsedConfig;
-use crate::wg::{DecapOutput, WgEngine, STOCK_WG_IDENTIFIER};
+use crate::wg::{DecapOutput, HandshakeState, WgEngine, STOCK_WG_IDENTIFIER};
 
 const SCRATCH_LEN: usize = 65535;
 
@@ -130,6 +130,19 @@ impl WgEngine for BoringtunEngine {
         while let TunnResult::WriteToNetwork(packet) = self.tunn.update_timers(&mut self.scratch) {
             emit(packet);
         }
+    }
+
+    fn handshake_state(&mut self) -> Option<HandshakeState> {
+        Some(match self.tunn.time_since_last_handshake() {
+            None => HandshakeState::Never,
+            Some(elapsed) => HandshakeState::Established {
+                secs: elapsed.as_secs(),
+            },
+        })
+    }
+
+    fn is_expired(&mut self) -> bool {
+        self.tunn.is_expired()
     }
 }
 

@@ -36,6 +36,13 @@ typedef void (*riffet_wg_down_callback)(uint64_t handle,
 /* Registers the process-wide down callback. Pass NULL to clear. */
 void riffet_wg_set_down_callback(riffet_wg_down_callback callback, void *userdata);
 
+/* Invoked once when a session completes its first handshake, i.e. when the
+ * tunnel can first carry traffic. The loopback port answers before this. */
+typedef void (*riffet_wg_up_callback)(uint64_t handle, void *userdata);
+
+/* Registers the process-wide up callback. Pass NULL to clear. */
+void riffet_wg_set_up_callback(riffet_wg_up_callback callback, void *userdata);
+
 #ifdef __cplusplus
 }
 #endif

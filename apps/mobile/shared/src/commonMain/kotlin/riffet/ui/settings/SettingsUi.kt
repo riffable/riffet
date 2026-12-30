@@ -195,9 +195,12 @@ internal fun SettingsSwitchRow(
 /**
  * A row that is one value out of a few (mobile.md §2.4): the current value at the end, a tap opens
  * a menu with the choices, the current one checked. [options] are (id, label) pairs.
+ *
+ * Public so extension modules that host a page inside Settings (network channels) can offer a
+ * choice with the same control the rest of Settings uses.
  */
 @Composable
-internal fun SettingsChoiceRow(
+fun SettingsChoiceRow(
     title: String,
     options: List<Pair<String, String>>,
     value: String,

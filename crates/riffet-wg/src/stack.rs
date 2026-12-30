@@ -15,8 +15,12 @@ use smoltcp::wire::{DnsQueryType, HardwareAddress, IpAddress, IpCidr, Ipv4Addres
 use crate::config::ParsedConfig;
 use crate::error::{Result, WgError};
 
-const TCP_RX_BUF: usize = 64 * 1024;
-const TCP_TX_BUF: usize = 64 * 1024;
+/// Per-socket TCP buffer. smoltcp advertises a receive window as large as this buffer (RFC 1323
+/// scaling), which bounds one stream's throughput at `buffer / round-trip time`: the previous
+/// 64 KiB topped out near 7 Mbit/s over a 75 ms link, while 512 KiB leaves the link itself as the
+/// limit. Memory is bounded by this times the proxy's client limit (128), so 64 MiB at the very
+/// worst and a few MiB in practice.
+const TCP_BUF: usize = 512 * 1024;
 const EPHEMERAL_START: u16 = 40_000;
 const EPHEMERAL_END: u16 = 64_999;
 
@@ -207,8 +211,8 @@ impl UserspaceStack {
     }
 
     pub fn connect_tcp(&mut self, remote_ip: IpAddr, remote_port: u16) -> Result<SocketHandle> {
-        let rx = tcp::SocketBuffer::new(vec![0u8; TCP_RX_BUF]);
-        let tx = tcp::SocketBuffer::new(vec![0u8; TCP_TX_BUF]);
+        let rx = tcp::SocketBuffer::new(vec![0u8; TCP_BUF]);
+        let tx = tcp::SocketBuffer::new(vec![0u8; TCP_BUF]);
         let mut sock = tcp::Socket::new(rx, tx);
         sock.set_keep_alive(Some(SmolDuration::from_secs(25)));
         sock.set_timeout(Some(SmolDuration::from_secs(120)));
@@ -226,10 +230,11 @@ impl UserspaceStack {
         self.sockets.get_mut::<tcp::Socket>(handle)
     }
 
-    pub fn remove_tcp(&mut self, handle: SocketHandle) {
+    /// Aborts a TCP socket and removes it, freeing its buffers.
+    pub fn close_tcp(&mut self, handle: SocketHandle) {
+        self.sockets.get_mut::<tcp::Socket>(handle).abort();
         self.sockets.remove(handle);
     }
-
     fn alloc_port(&mut self) -> u16 {
         let port = self.next_ephemeral_port;
         self.next_ephemeral_port = if port >= EPHEMERAL_END {

@@ -23,6 +23,36 @@ pub type DownCallback = extern "C" fn(handle: u64, reason: *const c_char, userda
 static DOWN_FN: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static DOWN_CTX: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
+/// `void (*)(uint64_t handle, void* userdata)`: the session completed its first handshake.
+pub type UpCallback = extern "C" fn(handle: u64, userdata: *mut c_void);
+
+static UP_FN: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+static UP_CTX: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+/// Registers the process-wide first-handshake callback. Pass `None` to clear.
+///
+/// The local proxy accepts connections as soon as the session starts, before the peer has
+/// answered, so "started" does not mean the tunnel works. This callback is that signal.
+#[no_mangle]
+pub unsafe extern "C" fn riffet_wg_set_up_callback(callback: Option<UpCallback>, userdata: *mut c_void) {
+    let fn_ptr = callback
+        .map(|cb| cb as *const () as *mut ())
+        .unwrap_or(ptr::null_mut());
+    UP_FN.store(fn_ptr, Ordering::Release);
+    UP_CTX.store(userdata, Ordering::Release);
+}
+
+/// Tells the host that the tunnel completed its first handshake. No-op when no callback is set.
+pub fn notify_c_up(handle: i64) {
+    let fn_ptr = UP_FN.load(Ordering::Acquire);
+    if fn_ptr.is_null() {
+        return;
+    }
+    let callback: UpCallback = unsafe { std::mem::transmute::<*const (), UpCallback>(fn_ptr as *const ()) };
+    let ctx = UP_CTX.load(Ordering::Acquire);
+    callback(handle as u64, ctx);
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn riffet_wg_set_down_callback(
     callback: Option<DownCallback>,

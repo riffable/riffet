@@ -25,16 +25,23 @@ use crate::net::{
     set_nonblocking, wait_connect, write_all_fd,
 };
 use crate::stack::UserspaceStack;
-use crate::wg::{self, WgEngine};
+use crate::wg::{self, HandshakeState, WgEngine};
 
 const MAX_POLL_TIMEOUT_MS: i32 = 200;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CLIENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DNS_TIMEOUT: Duration = Duration::from_secs(8);
 const WG_TIMER_INTERVAL: Duration = Duration::from_millis(250);
+const HANDSHAKE_CHECK_INTERVAL: Duration = Duration::from_millis(500);
 const BUF_SIZE: usize = 65535;
-const CLIENT_BUF_LIMIT: usize = 64 * 1024;
+/// Pending bytes per direction between the app socket and the TCP stack. Large enough to drain
+/// one full kernel receive buffer without stalling the stack's window.
+const CLIENT_BUF_LIMIT: usize = 256 * 1024;
 const MAX_CLIENTS: usize = 128;
+
+/// Time without a completed handshake after which the tunnel is reported down. WireGuard retries
+/// the handshake every 5s, so two missed retries mean the peer is unreachable.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const HTTP_200_ESTABLISHED: &[u8] = b"HTTP/1.1 200 Connection Established\r\n\r\n";
 const HTTP_502_BAD_GATEWAY: &[u8] =
@@ -179,7 +186,154 @@ enum Exit {
     Down(String),
 }
 
+/// Reports a tunnel whose transport socket is still open but whose peer is no longer reachable.
+///
+/// A UDP socket that outlives its network never returns an error: the OS silently drops the
+/// packets, so socket-level failure detection cannot see a dead tunnel. The handshake clock can.
+/// Engines that cannot observe handshakes report `None` and are never flagged here.
+#[derive(Debug)]
+struct HandshakeMonitor {
+    /// Time without a handshake after which the tunnel is reported down. WireGuard retries the
+    /// handshake every 5s, so this allows two missed retries.
+    timeout: Duration,
+    /// When the current wait for a handshake began.
+    waiting: Option<Instant>,
+    /// A handshake has completed at least once, so a later gap means the session was lost.
+    established_once: bool,
+    reported: bool,
+}
+
+/// Outcome of one handshake check.
+#[derive(Debug, PartialEq, Eq)]
+enum HandshakeEvent {
+    /// Nothing changed.
+    None,
+    /// The first handshake completed: the tunnel can now carry traffic.
+    Established,
+    /// The peer is unreachable; the tunnel must be rebuilt.
+    Down(&'static str),
+}
+
+impl HandshakeMonitor {
+    fn new(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            waiting: None,
+            established_once: false,
+            reported: false,
+        }
+    }
+
+    /// Feed the current handshake state. Reports the first handshake once and a dead peer at
+    /// most once.
+    fn observe(&mut self, now: Instant, state: Option<HandshakeState>) -> HandshakeEvent {
+        if self.reported {
+            return HandshakeEvent::None;
+        }
+        let Some(state) = state else {
+            return HandshakeEvent::None;
+        };
+        match state {
+            HandshakeState::Never => {
+                let since = *self.waiting.get_or_insert(now);
+                if now.duration_since(since) < self.timeout {
+                    return HandshakeEvent::None;
+                }
+                self.reported = true;
+                HandshakeEvent::Down(if self.established_once {
+                    "handshake_expired"
+                } else {
+                    "handshake_timeout"
+                })
+            }
+            // The engine clears its sessions when it gives up on the peer, so a live tunnel going
+            // stale shows up as `Never` on a later check. Keep the wait window open until then.
+            HandshakeState::Established { .. } => {
+                self.waiting = None;
+                if self.established_once {
+                    HandshakeEvent::None
+                } else {
+                    self.established_once = true;
+                    HandshakeEvent::Established
+                }
+            }
+        }
+    }
+
+    /// The engine itself has given up on the peer.
+    fn expired(&mut self) -> HandshakeEvent {
+        if self.reported {
+            HandshakeEvent::None
+        } else {
+            self.reported = true;
+            HandshakeEvent::Down("handshake_expired")
+        }
+    }
+}
+
+#[cfg(test)]
+mod handshake_monitor_tests {
+    use super::{Duration, HandshakeEvent, HandshakeMonitor, HandshakeState, Instant};
+
+    const T: Duration = Duration::from_secs(10);
+    const NEVER: Option<HandshakeState> = Some(HandshakeState::Never);
+    const UP: Option<HandshakeState> = Some(HandshakeState::Established { secs: 0 });
+
+    #[test]
+    fn a_peer_that_never_answers_times_out_after_the_grace_period() {
+        let t0 = Instant::now();
+        let mut m = HandshakeMonitor::new(T);
+        assert_eq!(m.observe(t0, NEVER), HandshakeEvent::None);
+        assert_eq!(m.observe(t0 + Duration::from_secs(9), NEVER), HandshakeEvent::None);
+        assert_eq!(m.observe(t0 + T, NEVER), HandshakeEvent::Down("handshake_timeout"));
+        // Reported once per session.
+        assert_eq!(m.observe(t0 + T + T, NEVER), HandshakeEvent::None);
+    }
+
+    #[test]
+    fn the_first_handshake_is_reported_exactly_once() {
+        let t0 = Instant::now();
+        let mut m = HandshakeMonitor::new(T);
+        assert_eq!(m.observe(t0, UP), HandshakeEvent::Established);
+        assert_eq!(m.observe(t0 + Duration::from_secs(1), UP), HandshakeEvent::None);
+        assert_eq!(
+            m.observe(t0 + Duration::from_secs(3600), Some(HandshakeState::Established { secs: 3599 })),
+            HandshakeEvent::None
+        );
+    }
+
+    #[test]
+    fn a_session_that_drops_and_stays_down_is_reported_as_expired() {
+        let t0 = Instant::now();
+        let mut m = HandshakeMonitor::new(T);
+        assert_eq!(m.observe(t0, UP), HandshakeEvent::Established);
+        let dropped_at = t0 + Duration::from_secs(60);
+        assert_eq!(m.observe(dropped_at, NEVER), HandshakeEvent::None);
+        assert_eq!(m.observe(dropped_at + Duration::from_secs(9), NEVER), HandshakeEvent::None);
+        assert_eq!(m.observe(dropped_at + T, NEVER), HandshakeEvent::Down("handshake_expired"));
+    }
+
+    #[test]
+    fn an_engine_expiry_is_surfaced_once() {
+        let mut m = HandshakeMonitor::new(T);
+        assert_eq!(m.expired(), HandshakeEvent::Down("handshake_expired"));
+        assert_eq!(m.expired(), HandshakeEvent::None);
+        let t0 = Instant::now();
+        assert_eq!(m.observe(t0, NEVER), HandshakeEvent::None);
+    }
+
+    #[test]
+    fn an_engine_without_handshake_visibility_never_reports() {
+        let t0 = Instant::now();
+        let mut m = HandshakeMonitor::new(T);
+        assert_eq!(m.observe(t0, None), HandshakeEvent::None);
+        assert_eq!(m.observe(t0 + Duration::from_secs(3600), None), HandshakeEvent::None);
+    }
+}
+
 struct ProxyRunner {
+    /// Session id quoted in callbacks so the host can tell which tunnel an event belongs to.
+    handle: i64,
     cfg: ParsedConfig,
     engine: Box<dyn WgEngine>,
     stack: UserspaceStack,
@@ -261,6 +415,7 @@ pub fn spawn(handle: i64, cfg: ParsedConfig) -> Result<Arc<Session>> {
 
     let engine = wg::build_engine(&cfg);
     let runner = ProxyRunner {
+        handle,
         cfg,
         engine,
         stack,
@@ -318,12 +473,36 @@ impl ProxyRunner {
 
         let mut wg_buf = vec![0u8; BUF_SIZE];
         let mut last_wg_timer = Instant::now();
+        let mut last_handshake_check = Instant::now();
+        let mut handshake = HandshakeMonitor::new(HANDSHAKE_TIMEOUT);
         let mut pfds: Vec<libc::pollfd> = Vec::with_capacity(16);
         let mut client_fds: Vec<RawFd> = Vec::with_capacity(16);
 
         loop {
             if self.stop.load(Ordering::Acquire) {
                 return Exit::Stopped;
+            }
+
+            let now = Instant::now();
+            if now.duration_since(last_handshake_check) >= HANDSHAKE_CHECK_INTERVAL {
+                last_handshake_check = now;
+                let event = if self.engine.is_expired() {
+                    handshake.expired()
+                } else {
+                    handshake.observe(now, self.engine.handshake_state())
+                };
+                match event {
+                    HandshakeEvent::None => {}
+                    HandshakeEvent::Established => {
+                        crate::log::info(&format!("handshake completed handle={}", self.handle));
+                        crate::jni::notify_native_up(self.handle);
+                        crate::capi::notify_c_up(self.handle);
+                    }
+                    HandshakeEvent::Down(reason) => {
+                        crate::log::warn(&format!("tunnel unreachable: {reason}"));
+                        return Exit::Down(reason.to_string());
+                    }
+                }
             }
 
             let next_delay = self.stack.poll();
@@ -840,7 +1019,7 @@ impl ProxyRunner {
                         };
                         any_progress = true;
                     } else if state == tcp::State::Closed || now >= *deadline {
-                        self.stack.remove_tcp(handle);
+                        self.stack.close_tcp(handle);
                         client.state = ClientState::DrainingError {
                             pending_to_client: VecDeque::from(HTTP_502_BAD_GATEWAY.to_vec()),
                         };
@@ -876,9 +1055,9 @@ impl ProxyRunner {
                         any_progress = true;
                     }
 
-                    let mut tmp = [0u8; 16384];
+                    let mut tmp = [0u8; CLIENT_BUF_LIMIT];
                     while pending_to_client.len() < CLIENT_BUF_LIMIT && sock.can_recv() {
-                        let space = (CLIENT_BUF_LIMIT - pending_to_client.len()).min(tmp.len());
+                        let space = CLIENT_BUF_LIMIT - pending_to_client.len();
                         match sock.recv_slice(&mut tmp[..space]) {
                             Ok(n) if n > 0 => {
                                 pending_to_client.extend(&tmp[..n]);
@@ -930,8 +1109,7 @@ impl ProxyRunner {
             match client.state {
                 ClientState::ResolvingDns { query, .. } => self.stack.cancel_dns(query),
                 ClientState::Connecting { tcp, .. } | ClientState::Tunneling { tcp, .. } => {
-                    self.stack.tcp_mut(tcp).abort();
-                    self.stack.remove_tcp(tcp);
+                    self.stack.close_tcp(tcp);
                 }
                 _ => {}
             }

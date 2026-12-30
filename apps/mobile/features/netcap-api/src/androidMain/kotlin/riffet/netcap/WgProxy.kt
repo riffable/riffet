@@ -35,6 +35,23 @@ object WgNative {
         downListeners.remove(handle)
     }
 
+    private val upListeners = ConcurrentHashMap<Long, () -> Unit>()
+
+    internal fun registerUpListener(handle: Long, listener: () -> Unit) {
+        upListeners[handle] = listener
+    }
+
+    internal fun unregisterUpListener(handle: Long) {
+        upListeners.remove(handle)
+    }
+
+    /** Invoked from Rust when the tunnel completes its first handshake. */
+    @JvmStatic
+    fun onNativeUp(handle: Long) {
+        val listener = upListeners.remove(handle) ?: return
+        runCatching(listener).onFailure { Log.e(TAG, "onNativeUp listener failed", it) }
+    }
+
     /** Invoked from Rust on abnormal transport termination. */
     @JvmStatic
     fun onNativeDown(handle: Long, reason: String?) {
@@ -54,6 +71,11 @@ object WgNative {
 /** Lifecycle manager for one userspace WireGuard loopback proxy instance. */
 class WgProxyDataPlane(
     private val onDown: (handle: Long, reason: String) -> Unit = { _, _ -> },
+    /**
+     * The tunnel completed its first handshake, so it can carry traffic. [start] returning
+     * `Started` only means the loopback port is listening; it answers before the peer does.
+     */
+    private val onUp: (handle: Long) -> Unit = {},
 ) {
     @Volatile
     private var handle: Long = 0L
@@ -75,6 +97,7 @@ class WgProxyDataPlane(
                 } else {
                     handle = nativeHandle
                     WgNative.registerDownListener(nativeHandle, onDown)
+                    WgNative.registerUpListener(nativeHandle) { onUp(nativeHandle) }
                     WgProxyResult.Started(nativeHandle, port)
                 }
             }
@@ -89,6 +112,7 @@ class WgProxyDataPlane(
         handle = 0L
         if (current != 0L) {
             WgNative.unregisterDownListener(current)
+            WgNative.unregisterUpListener(current)
             if (WgNative.available) {
                 runCatching { WgNative.nativeStop(current) }
                     .onFailure { Log.w(TAG, "nativeStop failed handle=$current", it) }
