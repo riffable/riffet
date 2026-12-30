@@ -66,7 +66,7 @@ export function TerminalSelectionBar({
       aria-label={t`选区操作`}
       style={{ top: anchor.top, left: anchor.left }}
       onMouseDown={(event) => event.preventDefault()}
-      className="absolute z-20 inline-flex items-center gap-0.5 rounded-lg border border-line bg-elevated/95 p-0.5 shadow-pop backdrop-blur-md"
+      className="absolute z-20 inline-flex items-center gap-0.5 rounded-menu bg-elevated/95 p-0.5 shadow-pop backdrop-blur-md"
     >
       <Button size="xs" variant="quiet" className="no-hover:min-h-10" onClick={onCopy}>
         <IconCopy />

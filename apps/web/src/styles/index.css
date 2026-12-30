@@ -888,7 +888,7 @@ html:root {
   --bg-card: var(--bg);
   --shadow-composer: 0 0 0 0.5px rgb(24 24 26 / 0.08), 0 2px 4px rgb(24 24 26 / 0.03), 0 10px 28px -12px rgb(24 24 26 / 0.14);
   --shadow-composer-focus: 0 0 0 0.5px rgb(24 24 26 / 0.12), 0 2px 4px rgb(24 24 26 / 0.04), 0 12px 32px -12px rgb(24 24 26 / 0.18);
-  --shadow-peek: 0 0 0 1px var(--line), 0 18px 48px -16px rgb(24 24 26 / 0.28);
+  --shadow-peek: 0 0 0 0.5px rgb(15 23 42 / 0.1), 0 18px 48px -16px rgb(24 24 26 / 0.28);
 }
 [data-theme] {
   --bg-canvas-gradient: none;
@@ -999,7 +999,7 @@ html.dark[data-appearance-underlay] .ui-dialog-content .bg-grouped {
   background-color: color-mix(in srgb, var(--bg-grouped) 50%, transparent);
 }
 html[data-appearance-underlay] .ui-dialog-content .mobile-sidebar,
-html[data-appearance-underlay] .shadow-peek {
+html[data-appearance-underlay] .shadow-peek:not(.ui-floating-content) {
   background-color: color-mix(in srgb, var(--canvas) 74%, transparent);
   -webkit-backdrop-filter: blur(16px) saturate(1.6);
   backdrop-filter: blur(16px) saturate(1.6);
@@ -1015,7 +1015,7 @@ html[data-appearance-underlay] aside input:focus {
 html.dark {
   --shadow-composer: 0 0 0 0.5px rgb(255 255 255 / 0.08), 0 10px 28px -12px rgb(0 0 0 / 0.7);
   --shadow-composer-focus: 0 0 0 0.5px rgb(255 255 255 / 0.13), 0 12px 32px -12px rgb(0 0 0 / 0.75);
-  --shadow-peek: 0 0 0 1px var(--line), 0 18px 48px -12px rgb(0 0 0 / 0.7);
+  --shadow-peek: 0 0 0 0.5px rgb(255 255 255 / 0.09), 0 18px 48px -12px rgb(0 0 0 / 0.7);
 }
 
 /* Inline the shared default so selecting a browser font keeps the platform's fallback stack. */

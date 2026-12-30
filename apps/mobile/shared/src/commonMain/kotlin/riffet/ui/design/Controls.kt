@@ -253,7 +253,7 @@ internal fun SegmentedControl(
                 )
                 // A raised neutral thumb, not the accent tint: over the gray track a tint reads as pressed (inputs.md「Segmented」).
                 .riffetMaterial(MaterialRole.CONTROL, segmentShape, thumbColor)
-                .border(metrics.hairlineWidth / 2, colors.lineSoft, segmentShape),
+                .then(if (!materialIsRefractive) Modifier.border(metrics.hairlineWidth / 2, colors.lineSoft, segmentShape) else Modifier),
         )
         val type = LocalRiffetTypography.current.segmented
         val restType = remember(type) { type.copy(fontWeight = FontWeight.Normal) }

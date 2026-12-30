@@ -218,6 +218,11 @@ struct WorkbenchView: View {
                             .onTapGesture { importRequest = nil }
                         ExternalImportDialog(workbench: workbench, projectId: request.projectId, listHeight: min(680, geometry.size.height * 0.72), dismiss: { importRequest = nil })
                             .clipShape(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
+                                    .strokeBorder(palette.lineStrong, lineWidth: 0.5)
+                                    .allowsHitTesting(false)
+                            )
                             .elevation(.peek)
                             .padding(.horizontal, Space.xl)
                             .padding(.top, geometry.size.height * 0.06)

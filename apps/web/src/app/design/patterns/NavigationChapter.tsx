@@ -13,8 +13,8 @@ function Levels() {
   const { t } = useLingui();
   const layers: Array<{ name: string; part: string; offset: string; tone: string }> = [
     { name: t`浮层`, part: t`搜索 · 命令面板`, offset: 'left-[18%] top-0', tone: 'bg-elevated shadow-pop' },
-    { name: t`页面`, part: 'PageScaffold', offset: 'left-[9%] top-[22%]', tone: 'bg-bg shadow-[0_0_0_1px_var(--line-strong),var(--shadow-peek)]' },
-    { name: t`会话`, part: t`侧栏 + 标签页 + 对话`, offset: 'left-0 top-[44%]', tone: 'bg-bg shadow-[0_0_0_1px_var(--line)]' },
+    { name: t`页面`, part: 'PageScaffold', offset: 'left-[9%] top-[22%]', tone: 'bg-bg shadow-peek' },
+    { name: t`会话`, part: t`侧栏 + 标签页 + 对话`, offset: 'left-0 top-[44%]', tone: 'bg-bg hairline' },
   ];
   return (
     <Frame className="p-8 max-md:p-4">

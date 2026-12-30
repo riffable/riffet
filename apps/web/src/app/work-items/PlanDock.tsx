@@ -138,7 +138,7 @@ export function PlanDock({ sessionId }: { sessionId: string }) {
         <ul
           data-composer-overlay
           className={cn(
-            'absolute inset-x-0 z-20 flex max-h-60 flex-col overflow-y-auto overscroll-contain rounded-floating border border-line-strong bg-elevated px-2 py-1 shadow-pop',
+            'absolute inset-x-0 z-20 flex max-h-60 flex-col overflow-y-auto overscroll-contain rounded-floating bg-elevated px-2 py-1 shadow-pop',
             fullscreen ? 'top-full mt-1.5' : 'bottom-full mb-1.5',
           )}
         >

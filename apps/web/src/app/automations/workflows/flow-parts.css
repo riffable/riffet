@@ -16,37 +16,36 @@
 
 .collaboration-flow .flow-card {
   box-shadow: var(--shadow-composer);
-  transition: border-color var(--duration-fast) var(--ease-standard), box-shadow var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
+  transition: box-shadow var(--duration-fast) var(--ease-standard), opacity var(--duration-fast) var(--ease-standard);
 }
 
 .collaboration-flow .flow-card[data-step-state='running'] {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent), var(--shadow-composer-focus);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent), var(--shadow-soft);
 }
 
 /* motion-loop: subtle breathing cue for a step paused awaiting user approval or decision */
 @keyframes flow-waiting-breath {
-  0%, 100% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 28%, transparent), var(--shadow-composer); }
-  50% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 18%, transparent), var(--shadow-composer-focus); }
+  0%, 100% { box-shadow: 0 0 0 1px var(--warning), 0 0 0 2px color-mix(in srgb, var(--warning) 24%, transparent), var(--shadow-soft); }
+  50% { box-shadow: 0 0 0 1px var(--warning), 0 0 0 4px color-mix(in srgb, var(--warning) 16%, transparent), var(--shadow-soft); }
 }
 
 .collaboration-flow .flow-card[data-step-state='waiting'] {
-  border-color: var(--warning);
   /* motion-loop: subtle breathing cue for a step paused awaiting user approval or decision */
   animation: flow-waiting-breath 2.2s var(--ease-standard) infinite;
 }
 
 .collaboration-flow .flow-card[data-step-state='failed'] {
-  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger), var(--shadow-soft);
 }
 
 .collaboration-flow .flow-card[data-step-state='skipped'] {
   opacity: 0.45;
-  border-style: dashed;
+  border: 1px dashed var(--line-strong);
+  box-shadow: none;
 }
 
 .collaboration-flow .flow-card[data-step-state='completed'] {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--line));
+  box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--success) 55%, var(--line-strong)), var(--shadow-soft);
 }
 
 .collaboration-flow .react-flow__node-step.flow-lineage-dim .flow-card,
@@ -59,14 +58,12 @@
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
-.collaboration-flow .react-flow__node-step:hover .flow-card {
-  border-color: var(--line-strong);
+.collaboration-flow .react-flow__node-step:hover .flow-card:not([data-step-state='running'], [data-step-state='waiting'], [data-step-state='failed'], [data-step-state='skipped']) {
   box-shadow: var(--shadow-composer-focus);
 }
 
 .collaboration-flow .react-flow__node-step:is(.selected, :focus-visible) .flow-card {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--focus-ring), 0 0 0 var(--spacing) var(--accent-soft), var(--shadow-composer-focus);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 var(--spacing) var(--accent-soft), var(--shadow-soft);
 }
 
 .collaboration-flow .react-flow__node-step.dragging .flow-card {
@@ -180,7 +177,7 @@
 @media (prefers-reduced-motion: reduce) {
   .collaboration-flow .flow-card[data-step-state='waiting'] {
     animation: none;
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--warning) 45%, transparent), var(--shadow-composer);
+    box-shadow: 0 0 0 1px var(--warning), 0 0 0 2px color-mix(in srgb, var(--warning) 24%, transparent), var(--shadow-soft);
   }
   .collaboration-flow .react-flow__edge .flow-edge-active {
     animation: none;

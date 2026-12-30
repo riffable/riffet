@@ -232,7 +232,7 @@ struct TimelineImageView: View {
                     .frame(maxWidth: fittedWidth(image.size))
                     .fixedSize(horizontal: false, vertical: true)
                     .clipShape(RoundedRectangle(cornerRadius: Radius.control))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.control).stroke(palette.line, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(palette.line, lineWidth: 0.5))
                     .background(ImageViewerAnchorView(anchor: imageAnchor).id(source).allowsHitTesting(false))
                     .opacity(previewHidden ? 0 : 1)
                     .contentShape(Rectangle())

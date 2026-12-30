@@ -214,7 +214,7 @@ struct ConversationMarkdownTable: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(palette.line, lineWidth: 0.5))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(palette.line, lineWidth: 0.5))
         .accessibilityIdentifier("markdownTable")
     }
     private func columnAlignment(_ column: Int) -> Alignment {

@@ -48,6 +48,7 @@ import riffet.ui.design.LocalRiffetSurfaces
 import riffet.ui.design.MaterialRole
 import riffet.ui.design.cardEdge
 import riffet.ui.design.floatingShadow
+import riffet.ui.design.materialIsRefractive
 import riffet.ui.design.riffetMaterial
 import riffet.ui.icons.Icon
 import riffet.ui.icons.RiffetIcons
@@ -94,6 +95,7 @@ internal fun PendingConfirmationPill(
                 .semantics { contentDescription = label },
             contentAlignment = Alignment.Center,
         ) {
+            val refractive = materialIsRefractive
             Row(
                 modifier = Modifier
                     .heightIn(min = metrics.buttonHeight)
@@ -101,7 +103,7 @@ internal fun PendingConfirmationPill(
                     .clip(CircleShape)
                     .riffetMaterial(MaterialRole.CONTROL, CircleShape, LocalRiffetSurfaces.current.floating, interactionSource)
                     .background(colors.warning.copy(alpha = 0.12f), CircleShape)
-                    .border(metrics.hairlineWidth, colors.warning.copy(alpha = 0.45f), CircleShape)
+                    .then(if (!refractive) Modifier.border(metrics.hairlineWidth / 2, colors.warning.copy(alpha = 0.45f), CircleShape) else Modifier)
                     .indication(interactionSource, LocalIndication.current)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,

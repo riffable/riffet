@@ -164,8 +164,7 @@ struct BrowserAddressBar: View {
             .frame(height: min(CGFloat(items.count) * 44, 220))
         }
         .padding(Space.xs)
-        .background(palette.bgPopover, in: RoundedRectangle(cornerRadius: Radius.menu, style: .continuous))
-        .elevation(.pop)
+        .floatingSurface(cornerRadius: Radius.menu)
     }
 
     private func move(_ step: Int, in items: [BrowserSuggestion]) -> KeyPress.Result {

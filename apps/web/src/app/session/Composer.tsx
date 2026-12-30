@@ -767,7 +767,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             compact ? 'flex-row items-center' : 'flex-col',
             fullscreen && 'min-h-0 flex-1 rounded-none! border-0! bg-transparent shadow-none!',
             props.dockAttached && 'rounded-t-none! border-t-0!',
-            dragging && 'border-accent! ring-3 ring-accent/15',
+            dragging && 'ring-2 ring-inset ring-accent',
             disabled && 'opacity-70',
           )}
           onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) { event.preventDefault(); if (!serverActionDisabled) setDragging(true); } }}

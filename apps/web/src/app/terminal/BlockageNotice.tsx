@@ -17,7 +17,7 @@ function NoticeLayout({ label, actions, danger, progress }: { label: string; act
     <Notice
       tone={danger ? 'danger' : 'neutral'}
       icon={null}
-      className={cn('pointer-events-auto border border-line bg-elevated! shadow-soft md:mx-auto md:w-fit md:max-w-full', actions ? 'py-1.5 pl-3 pr-2 md:min-w-md' : 'px-3 py-1.5')}
+      className={cn('pointer-events-auto bg-elevated! shadow-soft ring-[0.5px] ring-line-strong md:mx-auto md:w-fit md:max-w-full', actions ? 'py-1.5 pl-3 pr-2 md:min-w-md' : 'px-3 py-1.5')}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
         {/* The glyph travels with the label: beside taller buttons the label is centred in the row, and the glyph with it. */}

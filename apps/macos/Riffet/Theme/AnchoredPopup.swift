@@ -129,6 +129,7 @@ struct PopoverSurface<Content: View>: View {
 private struct FloatingSurface: ViewModifier {
     let cornerRadius: CGFloat
     let frosted: Bool
+    let borderColor: Color?
     @Environment(\.palette) private var palette
     @Environment(\.colorScheme) private var scheme
 
@@ -139,7 +140,7 @@ private struct FloatingSurface: ViewModifier {
             .clipShape(shape)
             // One edge, the same in both appearances (DECISIONS 2026-12-12): a top highlight on top of
             // it read as a second, brighter rim in dark mode.
-            .overlay(shape.strokeBorder(palette.lineStrong, lineWidth: 0.5))
+            .overlay(shape.strokeBorder(borderColor ?? palette.lineStrong, lineWidth: 0.5))
             .modifier(ElevationShadow(tier: .pop, dark: scheme == .dark))
             .background {
                 if frosted { MenuBackdrop(radius: cornerRadius).allowsHitTesting(false) }
@@ -199,8 +200,8 @@ private struct EnvironmentElevation: ViewModifier {
 }
 
 extension View {
-    func floatingSurface(cornerRadius: CGFloat, frosted: Bool = false) -> some View {
-        modifier(FloatingSurface(cornerRadius: cornerRadius, frosted: frosted))
+    func floatingSurface(cornerRadius: CGFloat, frosted: Bool = false, borderColor: Color? = nil) -> some View {
+        modifier(FloatingSurface(cornerRadius: cornerRadius, frosted: frosted, borderColor: borderColor))
     }
 }
 

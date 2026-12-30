@@ -2444,6 +2444,13 @@ Mac 保留窗口按钮的位置，右侧依次放服务器范围、全局搜索�
 
 共同操作期间保留原来的输入行为。填写私密信息时用户可以在网页标签菜单里主动接管，沿用顶部请求条结束接管。执行位置在浏览器工具栏中选择，只有会话具备可选机器时才显示。切换后保留各机器原有的标签页。
 
+## 2026-12-30 · 浮层与容器单线原则（禁止双层叠边）
+
+- **决定**：全端所有浮层与容器表面外沿最多只保留一条清晰细线（Web、Mac、iOS 为 `0.5px` / `0.5pt`，Android 为 `0.5dp`，Windows 为 `1 DIP`），严禁在同一表面叠加第二条描边、系统窗影细边或折射玻璃高光边。Web 端 `--shadow-peek` 收紧为 `0 0 0 0.5px` 与 `--shadow-pop` / `--shadow-composer` 对齐，且 `pnpm check:design` 拦截所有把 `shadow-(pop|peek|composer|composer-focus)` 与同断点 `border*` / 非焦点 `ring*` 叠加的写法；仅有 `shadow-soft` 的轻浮条（悬浮提示条、阻塞条、分段滑块）统一用 `ring-[0.5px] ring-line-strong`。Mac 端 `.floatingSurface` 与各浮层统一画单条 `0.5pt` `lineStrong` `strokeBorder`（`SessionHoverCard` 实底态沿用 `NSPanel.hasShadow = true` 自带细边，不再叠画）；iOS 与 Android 折射玻璃/液态材质下不叠自定义描边；Windows 11 沿用 DWM 原生 1px 窗框，根容器不再叠画第二条外框。
+- **原因**：Web 的 `--shadow-pop` / `--shadow-composer` / `--shadow-peek` 已内置外沿细描边，但部分组件按旧规范（「1px `line` + `shadow-pop`」）又叠了 `border border-line` 或 `ring-1`，在 2x 屏上合成 3–4 物理像素、内外两色的粗双边，观感发糊；原生四端在系统窗影、玻璃材质与卡片状态描边上也存在同类叠边或漏边。
+- **否决**：在 `shadow-pop` / `shadow-peek` / `shadow-composer` 上再叠加 `border` 或 `ring`；在浮层上使用 1px 双物理像素粗框；在已有原生高光边或 DWM 窗框的表面再画内框。
+- **规则**：`docs/design/system/foundations.md` §6、`docs/design/riffet-style.md` §3 / §6、`docs/design/system/components/overlays.md`、`docs/design/system/android.md`、`docs/design/system/windows.md`、`scripts/check-design-rules.mjs`。
+
 ## 2026-12-31 · Agent 调用是通往另一个会话的入口
 
 - **决定**：Web 调用行保留被调用方的标志或头像，运行中不用 Spinner 替换身份。默认展示本次请求的首行和一行可读进展；「等你确认」「已回复」等只在相应状态出现。点击行直接进入被调用会话，独立的展开箭头查看完整请求或回复，停止操作留在展开内。

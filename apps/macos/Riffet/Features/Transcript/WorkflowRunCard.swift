@@ -251,12 +251,7 @@ struct WorkflowRunDetailOverlay: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .padding(Space.md)
-        .floatingSurface(cornerRadius: Radius.menu)
-        .overlay(
-            RoundedRectangle(cornerRadius: Radius.menu, style: .continuous)
-                .strokeBorder(hasWaitingDecision ? palette.warning.opacity(0.45) : Color.clear, lineWidth: 1)
-                .allowsHitTesting(false)
-        )
+        .floatingSurface(cornerRadius: Radius.menu, borderColor: hasWaitingDecision ? palette.warning.opacity(0.45) : nil)
     }
 
     @ViewBuilder

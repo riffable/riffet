@@ -12,6 +12,7 @@ extension Notification.Name {
 struct QuickOpenOverlay: ViewModifier {
     let workbench: Workbench
     @State private var project: Project?
+    @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
@@ -29,6 +30,11 @@ struct QuickOpenOverlay: ViewModifier {
                             .transition(.opacity)
                         QuickOpenDialog(workbench: workbench, project: project, dismiss: { self.project = nil })
                             .clipShape(RoundedRectangle(cornerRadius: Radius.floating, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
+                                    .strokeBorder(palette.lineStrong, lineWidth: 0.5)
+                                    .allowsHitTesting(false)
+                            )
                             .elevation(.pop)
                             .padding(Space.xl)
                             .transition(.opacity.combined(with: .offset(y: -8)))

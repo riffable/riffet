@@ -189,7 +189,7 @@ private struct StatsBody: View {
                         .padding(Space.lg)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(palette.bgSubtle, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).stroke(palette.line))
+                        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(palette.line, lineWidth: 0.5))
                 }
                 StatsKpiSection(model: model, width: width)
                 StatsChartsColumn(model: model, width: width)

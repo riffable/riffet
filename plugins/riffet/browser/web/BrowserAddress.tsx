@@ -117,7 +117,7 @@ export function BrowserAddress({ active, tabs, library, icons, installed, send }
       </div>
       {options.length > 0 && (
         <div role="listbox" id={list} aria-label={m.address}
-          className="absolute inset-x-1.5 top-full z-(--z-menu) max-h-60 overflow-y-auto rounded-menu border border-line bg-popover p-1 text-fg shadow-pop @min-[501px]/browser:inset-x-3">
+          className="absolute inset-x-1.5 top-full z-(--z-menu) max-h-60 overflow-y-auto rounded-menu bg-popover p-1 text-fg shadow-pop @min-[501px]/browser:inset-x-3">
           {options.map((item, index) => (
             <ui.Button variant="ghost" role="option" type="button" tabIndex={-1} key={item.url} id={`${list}-${index}`}
               aria-selected={selected === index}

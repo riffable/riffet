@@ -316,8 +316,9 @@ struct ComposerView<Controls: View, Trailing: View>: View {
                 .elevation(isFocused ? .floatFocus : .float)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: Radius.floating, style: .continuous)
-                .stroke(palette.accent.opacity(isFocused ? 0.12 : 0), lineWidth: 3)
+            RoundedRectangle(cornerRadius: Radius.floating + 2, style: .continuous)
+                .strokeBorder(palette.accent.opacity(isFocused ? 0.12 : 0), lineWidth: 2)
+                .padding(-2)
                 .allowsHitTesting(false)
         )
         .overlay(

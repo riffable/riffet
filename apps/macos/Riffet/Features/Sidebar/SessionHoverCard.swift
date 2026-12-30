@@ -65,9 +65,15 @@ struct SessionHoverCardView: View {
     private var surface: some View {
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         let prefs = DisplayPreferences.shared
+        // In `.solid` mode `panel.hasShadow = true` already paints the borderless window's own hairline rim;
+        // drawing another stroke on top produces a doubled edge.
         return shape.fill(palette.bgPopover.opacity(prefs.material == .solid ? 1 : prefs.sidebarTint))
-            // One device pixel on any screen: half a point blurs into a faint half-pixel on a 1x display.
-            .overlay(shape.strokeBorder(palette.line, lineWidth: 1 / max(1, displayScale)))
+            .overlay {
+                if prefs.material != .solid {
+                    // One device pixel on any screen: half a point blurs into a faint half-pixel on a 1x display.
+                    shape.strokeBorder(palette.line, lineWidth: 1 / max(1, displayScale))
+                }
+            }
     }
 
     private func symbol(_ name: String, tint: Color? = nil) -> some View {

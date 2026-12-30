@@ -181,7 +181,7 @@ export function TerminalSearchBar({
     <div
       role="search"
       aria-label={t`在终端中查找`}
-      className="absolute top-2 right-3 left-3 z-20 ml-auto flex max-h-full w-fit max-w-full flex-col gap-1 rounded-lg border border-line bg-elevated/92 p-1 shadow-pop backdrop-blur-md"
+      className="absolute top-2 right-3 left-3 z-20 ml-auto flex max-h-full w-fit max-w-full flex-col gap-1 rounded-menu bg-elevated/92 p-1 shadow-pop backdrop-blur-md"
     >
       <div className="flex shrink-0 flex-wrap items-center gap-1">
         <Input

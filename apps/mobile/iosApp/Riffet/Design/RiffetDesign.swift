@@ -422,14 +422,17 @@ struct SettledSize: ViewModifier {
 
 extension View {
     /// The floating material: Liquid Glass on iOS 26, a thin material with a soft lift before it.
-    @ViewBuilder func riffetGlass<S: Shape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
+    @ViewBuilder func riffetGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
         if #available(iOS 26.0, *) {
             let glass = Glass.regular.tint(tint)
             glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
-            background(.regularMaterial, in: shape)
-                .overlay(shape.stroke(Color.primary.opacity(0.06), lineWidth: 0.5))
-                .riffetFloatingShadow()
+            background {
+                shape.fill(.regularMaterial)
+                if let tint { shape.fill(tint) }
+            }
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5))
+            .riffetFloatingShadow()
         }
     }
 

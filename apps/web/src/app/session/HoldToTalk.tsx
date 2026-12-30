@@ -145,7 +145,7 @@ export function HoldToTalkOverlay({ session, view, onRetry, onDiscard }: {
           hold.docked && active && !failed ? 'opacity-100' : cn(fade, failed && 'opacity-0'))}
           style={{ height: domeHeight, paddingTop: DOME_BOW + 16 }} aria-hidden>
           {/* A shallow dome of the floating surface, its edge the line a finger crosses to slide away. */}
-          <span className="absolute inset-0 border-t border-line bg-popover shadow-pop" style={{ borderTopLeftRadius: `50% ${DOME_BOW}px`, borderTopRightRadius: `50% ${DOME_BOW}px` }} />
+          <span className="absolute inset-0 bg-popover shadow-pop" style={{ borderTopLeftRadius: `50% ${DOME_BOW}px`, borderTopRightRadius: `50% ${DOME_BOW}px` }} />
           <p className={cn('relative text-center text-sm', cancelling ? 'text-danger' : 'text-fg-2')}>
             {cancelling ? t`松开取消` : t`松开转文字，上滑取消`}
           </p>

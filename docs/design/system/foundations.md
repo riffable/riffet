@@ -201,7 +201,9 @@
 | 弹出 | 菜单、弹出层、提示气泡、弹窗 | `shadow-pop` |
 | 悬浮 | 悬浮面板、全屏预览 | `shadow-peek` |
 
-- 桌面的阴影随明暗模式变（不随配色变），以 `apps/web/src/styles/index.css` 为源；`pnpm gen:styles` 把它们换算成 Mac 的 `Elevation`，SwiftUI 用 `.elevation(_:)`，AppKit 的图层用 `Elevation.apply(to:dark:)`。SwiftUI 的阴影没有扩散值，生成器按高斯分布折算负扩散：半径取 CSS 模糊的一半，透明度乘以 2Φ(扩散 / 半径)。表面自己描 1px 的线，阴影里的细描边（`0 0 0 0.5px`）不再生成。
+- **单线原则**：每个浮层或容器外沿最多一条清晰的细线（Web、Mac、iOS 为 `0.5px` / `0.5pt`，Android 为 `0.5dp`，Windows 为 `1 DIP`），不得叠加第二条边框、内高光或材质自带边缘形成粗双边。
+  - **Web**：`shadow-pop`、`shadow-peek`、`shadow-composer`、`shadow-composer-focus` 四档阴影 token 均已内置一条 `0 0 0 0.5px` 外沿细描边，使用时禁止再叠加 `border*` 或非焦点 `ring*`（由 `pnpm check:design` 拦截）；仅用 `shadow-soft` 的轻浮条（如悬浮提示、分段滑块）需要细边时用 `ring-[0.5px] ring-line-strong`，不用 `1px border`。
+  - **Mac / 移动端 / Windows**：桌面的阴影随明暗模式变（不随配色变），以 `apps/web/src/styles/index.css` 为源；`pnpm gen:styles` 把它们换算成 Mac 的 `Elevation`，SwiftUI 用 `.elevation(_:)`，AppKit 的图层用 `Elevation.apply(to:dark:)`。SwiftUI 的阴影没有扩散值，生成器按高斯分布折算负扩散：半径取 CSS 模糊的一半，透明度乘以 2Φ(扩散 / 半径)。阴影里的细描边（`0 0 0 0.5px`）不再生成，由 Mac 浮层表面自己描一条 `0.5pt` `lineStrong` 的 `strokeBorder`（优先复用 `.floatingSurface`）。系统窗影已带细边（如 Mac `NSPanel.hasShadow = true`、Windows 11 DWM 窗框）或折射玻璃材质自带高光边（iOS Liquid Glass、Android Haze 折射玻璃）时，不再叠画第二条自定义描边。
 - 移动端的阴影属于界面风格：material3 和 ios 各有一套（`floatingShadow*`），主题可以覆盖，不照搬 Web 的值，随 §11 第 3 步迁到 contracts。
 - 叠放顺序从下到上：内容 → 侧栏和面板 → 底部停靠 → 全屏 → 拖放提示 → 遮罩 → 弹窗 → 菜单 → 提示气泡 → 通知（Web 的 `--z-*`）。原生端按同样的顺序决定谁盖住谁。
 - 已收掉（2026-11-14）：没有调用点的 `shadow-lift`；`shadow-xs` 并入 `shadow-soft`。

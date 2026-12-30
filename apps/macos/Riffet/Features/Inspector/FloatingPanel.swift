@@ -214,7 +214,6 @@ struct FloatingPanel<Content: View>: View {
                             })
                     }
                     .frame(width: rect.width, height: rect.height)
-                    .background(palette.bg)
                     .floatingSurface(cornerRadius: Radius.floating)
                     .overlay { resizeZones(box, base: rect) }
                     .modifier(FloatMoveOffset(base: rect.origin, gesture: gesture))

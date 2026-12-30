@@ -228,9 +228,7 @@ struct PendingInteractionPill: View {
             }
             .padding(.horizontal, RiffetMetrics.chipInset)
             .frame(minHeight: RiffetMetrics.chipHeight)
-            .background(palette.warningSoft, in: Capsule())
-            .riffetGlass(in: Capsule(), interactive: true)
-            .overlay(Capsule().strokeBorder(palette.warning.opacity(0.45), lineWidth: 1))
+            .riffetGlass(in: Capsule(), interactive: true, tint: palette.warningSoft)
             .frame(minHeight: RiffetMetrics.hitTarget)
             .contentShape(Capsule())
         }

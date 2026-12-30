@@ -149,7 +149,7 @@ function ColorPanel({ label, value, onChange, onCommit }: Props) {
         onLostPointerCapture={() => onCommit?.()}
         onKeyDown={move}
       >
-        <span aria-hidden className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-pop ring-1 ring-black/25"
+        <span aria-hidden className="pointer-events-none absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-soft ring-1 ring-black/25"
           style={{ left: hsv.s * 100 + '%', top: (1 - hsv.v) * 100 + '%', backgroundColor: value }} />
       </div>
       <Slider.Root className="relative flex h-6 touch-none select-none items-center no-hover:h-11" min={0} max={360} value={[Math.round(hsv.h)]}

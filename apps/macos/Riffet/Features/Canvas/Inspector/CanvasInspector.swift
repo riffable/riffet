@@ -28,7 +28,7 @@ struct CanvasInspector: View {
             }
             .frame(width: 400)
             .background(palette.bgElevated, in: RoundedRectangle(cornerRadius: Radius.container, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: Radius.container, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.5))
             .elevation(.pop)
             .padding(Space.md)
             .environment(\.conversationProjectId, controller.projectId)

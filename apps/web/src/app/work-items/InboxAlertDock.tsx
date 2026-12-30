@@ -239,7 +239,7 @@ function InboxAlertCard({
         <div
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-x-4 h-6 rounded-floating bg-elevated opacity-55 shadow-soft ring-1 ring-line',
+            'pointer-events-none absolute inset-x-4 h-6 rounded-floating bg-elevated opacity-55 shadow-soft ring-[0.5px] ring-line-strong',
             desktop ? '-top-2.5' : '-bottom-2.5',
           )}
         />
@@ -248,7 +248,7 @@ function InboxAlertCard({
         <div
           aria-hidden="true"
           className={cn(
-            'pointer-events-none absolute inset-x-2 h-6 rounded-floating bg-elevated opacity-80 shadow-soft ring-1 ring-line',
+            'pointer-events-none absolute inset-x-2 h-6 rounded-floating bg-elevated opacity-80 shadow-soft ring-[0.5px] ring-line-strong',
             desktop ? '-top-1.5' : '-bottom-1.5',
           )}
         />
@@ -263,7 +263,7 @@ function InboxAlertCard({
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) resume('focus');
         }}
         className={cn(
-          'pointer-events-auto relative rounded-floating bg-elevated px-3.5 pt-3 pb-3 text-fg shadow-peek ring-1 ring-line-strong',
+          'pointer-events-auto relative rounded-floating bg-elevated px-3.5 pt-3 pb-3 text-fg shadow-peek',
           desktop ? 'origin-bottom-left' : 'origin-top',
           leaving
             ? cn(
@@ -279,7 +279,7 @@ function InboxAlertCard({
         {anchoredToAvatar && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute -bottom-1.5 left-2.5 size-2.5 rotate-45 rounded-xs border-r border-b border-line-strong bg-elevated"
+            className="pointer-events-none absolute -bottom-1.5 left-2.5 size-2.5 rotate-45 rounded-xs bg-elevated shadow-[0.5px_0.5px_0_0_var(--line-strong)]"
           />
         )}
         <div className="flex min-w-0 items-center gap-2">

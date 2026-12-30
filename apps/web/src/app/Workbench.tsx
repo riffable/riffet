@@ -1429,7 +1429,7 @@ function WorkbenchShell({ onLogout }: { onLogout?: (() => void) | undefined }) {
         // Settings as a page fills the panel with the grouped floor, which several palettes share with
         // the canvas; a hairline keeps the panel's edge readable there. The ring sits outside the
         // clipped box, so the rounded corners keep it.
-        className={cn('relative flex min-w-0 flex-1 flex-col', desktop && 'mb-2 mr-2 overflow-hidden rounded-card bg-card', desktop && !stripTabs && 'mt-2', desktop && sidebarCollapsed && 'ml-2', desktop && settingsAsPage && 'ring-1 ring-line')}
+        className={cn('relative flex min-w-0 flex-1 flex-col', desktop && 'mb-2 mr-2 overflow-hidden rounded-card bg-card', desktop && !stripTabs && 'mt-2', desktop && sidebarCollapsed && 'ml-2', desktop && settingsAsPage && 'ring-[0.5px] ring-line-strong')}
         aria-hidden={panelMaximized || undefined}
         inert={panelMaximized}
       >

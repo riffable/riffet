@@ -280,7 +280,7 @@ Android 的默认风格，与 Web、Mac 的 [Riffet 风格](../riffet-style.md)�
   - **浮层**（会话输入框、新会话页的输入框、底栏、菜单、底部面板、弹窗）是 `bgElevated` 的白色加阴影。
   - 卡片和它所在的底永远差一步，不描边、不加阴影。卡片和胶囊没有外框；浮层只有 `floatingShadow` 画的那一圈细边。深色主题不变：页面是 `bg`，卡片和浮层是抬起的 `bgElevated`。
 - 行与行之间不画线，分组卡片里也不画（`lists.dividers` 关），靠行高分开（2026-12-06）。会话页的顶栏下面不画线（`navigation.pageBarLine`）。线只剩项目范围面板里「全部项目」下面那一条这种别无他法的分隔，取 `lineSoft`。
-- 只有浮在内容上的东西有阴影：输入框、底栏、菜单、底部面板、弹窗，一律用 `floatingShadow`：一层宽而淡、只向下的阴影（模糊 24，下移 8，不扩散；浅色不透明度 0.10，深色 0.40，`floatingShadowOpacity` / `floatingShadowDarkOpacity`），加一圈 1px 细边（浅色墨色 6%、深色白色 8%，`surfaces.floatingEdge`），两者缺一不可：只有阴影时白浮层在白页上没有边，只有细边时像印在页上。不叠 Material 的 elevation，它在边缘画出一圈灰。
+- 只有浮在内容上的东西有阴影：输入框、底栏、菜单、底部面板、弹窗，一律用 `floatingShadow`：一层宽而淡、只向下的阴影（模糊 24，下移 8，不扩散；浅色不透明度 0.10，深色 0.40，`floatingShadowOpacity` / `floatingShadowDarkOpacity`），在实底与磨砂材质下加一圈 `0.5dp`（`hairlineWidth / 2`）细边（浅色墨色 6%、深色白色 8%，`surfaces.floatingEdge`），两者缺一不可：只有阴影时白浮层在白页上没有边，只有细边时像印在页上；折射玻璃 / 液态材质由 Haze 材质自身高光边承载，不再叠加第二条描边。不叠 Material 的 elevation，它在边缘画出一圈灰。
 - 界面材质为实底时，底栏是实底的浮层（`surfaces.floating`），四周的内容清楚地挨着它，不加渐隐的遮罩；只有毛玻璃底栏才让下方的内容渐隐进它。
 - 圆角：选中与控件 8（按钮、胶囊、分段、搜索框和输入框，与 Web、Mac 的控件档相同），行 10，菜单 14，卡片 16，输入框 24（收起时就是胶囊）。
 - 颜色按 [Riffet 风格](../riffet-style.md) §4 的三档：主操作、开关、勾选、确定进度、底栏当前图标和视图页签的指示条取 `primary`（`surfaces.primaryAction`）；选中的控件（筛选胶囊、分段、底栏当前项、自己的消息气泡）取主题色的淡底（`surfaces.selected`）；链接、焦点、文本选区取 `accent`。列表行的选中与高亮是中性的 `surfaces.rowSelected`（白色向墨色混 8%，暗色 16%）。

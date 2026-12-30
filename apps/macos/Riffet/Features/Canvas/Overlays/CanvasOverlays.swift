@@ -11,7 +11,7 @@ struct CanvasPanelStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(palette.bgElevated.opacity(0.95), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(palette.line, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(palette.lineStrong, lineWidth: 0.5))
             .elevation(.pop)
     }
 }

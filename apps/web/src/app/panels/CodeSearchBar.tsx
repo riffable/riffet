@@ -254,7 +254,7 @@ export function CodeSearchBar({
       role="search"
       aria-label={t`在文件中查找`}
       onKeyDown={onBarKeyDown}
-      className="absolute top-2 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-lg border border-line bg-elevated/92 p-1 shadow-pop backdrop-blur-md max-md:left-3"
+      className="absolute top-2 right-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col gap-1 rounded-menu bg-elevated/92 p-1 shadow-pop backdrop-blur-md max-md:left-3"
     >
       <div className="flex items-center gap-1">
         {editable && (

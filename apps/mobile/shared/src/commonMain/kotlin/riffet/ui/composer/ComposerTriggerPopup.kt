@@ -5,7 +5,6 @@ import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -204,10 +203,9 @@ internal fun ComposerTriggerPopup(
                 ) {
                     Box(
                         widthModifier
-                            .floatingShadow(shape, outlined = false)
+                            .floatingShadow(shape)
                             .clip(shape)
-                            .riffetMaterial(MaterialRole.MENU, shape, surfaces.floating)
-                            .border(metrics.hairlineWidth, colors.line, shape),
+                            .riffetMaterial(MaterialRole.MENU, shape, surfaces.floating),
                     ) {
                         RiffetMaterialContent {
                             when (shown) {

@@ -10,6 +10,9 @@
 //   repaint     Web keyframes do not animate `background-position`, and no looping `animate-*` sits on an
 //               element inside an <svg>: both repaint the page every frame (docs/guide/web-performance.md §2.12).
 //   web         no `text-[Npx]`, `rounded-[Npx]`, `z-[N]` or `-[#hex]` in apps/web/src tsx; use the tokens.
+//               Also bans double-stroked floating surfaces: combining `shadow-pop` / `shadow-peek` /
+//               `shadow-composer` / `shadow-composer-focus` (which already draw a 0.5px outer hairline)
+//               with a same-breakpoint `border*` or non-focus `ring*` in the same class list.
 //   ratchets    per file, these counts may not grow past scripts/design-rules-baseline.json (a file new
 //               to it starts at 0); the values come from docs/design/system/foundations.md:
 //                 padding   Mac and iPhone `.padding(N)` / `.padding(.edge, N)` — use `Space.*` (Mac) / `RiffetMetrics`
@@ -186,6 +189,47 @@ const webLiterals = [
   [/\bz-\[\d+\]/, 'z-index literal — use the --z-* layers'],
   [/-\[#[0-9a-fA-F]{3,8}\]/, 'raw colour — use a theme role, or a named variable for a fixed non-app palette'],
 ];
+const FLOATING_RING_SHADOW = /^shadow-(?:pop|peek|composer|composer-focus)$/;
+const BORDER_STROKE = /^border(?:-(?:[trblxy]|line(?:-soft|-strong)?|[1-9]\d*(?:\.\d+)?|0\.\d+|\[(?:[1-9]\d*(?:\.\d+)?|0\.\d+)px\]))?$/;
+const RING_STROKE = /^ring(?:-(?:[1-9]\d*(?:\.\d+)?|0\.\d+|\[(?:[1-9]\d*(?:\.\d+)?|0\.\d+)px\]|line(?:-soft|-strong)?))?$/;
+const BREAKPOINT_PREFIX = /^(?:max-)?(?:sm|md|lg|xl|2xl)$/;
+const INTERACTION_PREFIX = /^(?:hover|focus|focus-visible|focus-within|active|data-\[|aria-|group-|peer-)/;
+
+function splitVariants(token) {
+  const parts = token.split(':');
+  const base = (parts.pop() ?? '').replace(/!$/, '');
+  return { variants: parts, base };
+}
+
+function breakpointOf(variants) {
+  return variants.find((v) => BREAKPOINT_PREFIX.test(v)) ?? '';
+}
+
+function hasDoubleFloatingStroke(line) {
+  // Inspect each string literal independently so ternary branches (`embedded ? 'border' : 'shadow-composer'`) do not collide.
+  for (const match of line.matchAll(/(['"`])((?:\\.|(?!\1)[^\\])*)\1/g)) {
+    const tokens = match[2].trim().split(/\s+/).filter(Boolean);
+    const shadows = [];
+    const strokes = [];
+    for (const token of tokens) {
+      const { variants, base } = splitVariants(token);
+      if (FLOATING_RING_SHADOW.test(base)) {
+        shadows.push({ bp: breakpointOf(variants) });
+      } else if (BORDER_STROKE.test(base) && !variants.some((v) => INTERACTION_PREFIX.test(v))) {
+        strokes.push({ bp: breakpointOf(variants) });
+      } else if (RING_STROKE.test(base) && !variants.some((v) => INTERACTION_PREFIX.test(v))) {
+        strokes.push({ bp: breakpointOf(variants) });
+      }
+    }
+    for (const shadow of shadows) {
+      for (const stroke of strokes) {
+        if (!shadow.bp || !stroke.bp || shadow.bp === stroke.bp) return true;
+      }
+    }
+  }
+  return false;
+}
+
 for (const file of walk(join(root, 'apps/web/src'), ['.tsx'])) {
   const lines = read(file);
   lines.forEach((line, index) => {
@@ -195,6 +239,19 @@ for (const file of walk(join(root, 'apps/web/src'), ['.tsx'])) {
     }
     for (const [pattern, hint] of webLiterals) {
       if (pattern.test(line)) problems.push(`${rel(file)}:${index + 1}: ${hint}`);
+    }
+    if (hasDoubleFloatingStroke(line)) {
+      problems.push(`${rel(file)}:${index + 1}: double-stroked floating surface — shadow-(pop|peek|composer) already draws a 0.5px outer hairline; remove the extra border/ring (foundations.md §6)`);
+    }
+  });
+}
+for (const file of walk(join(root, 'plugins'), ['.tsx'])) {
+  if (!rel(file).includes('/web/')) continue;
+  const lines = read(file);
+  lines.forEach((line, index) => {
+    if (allowed(lines, index)) return;
+    if (hasDoubleFloatingStroke(line)) {
+      problems.push(`${rel(file)}:${index + 1}: double-stroked floating surface — shadow-(pop|peek|composer) already draws a 0.5px outer hairline; remove the extra border/ring (foundations.md §6)`);
     }
   });
 }

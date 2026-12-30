@@ -75,7 +75,7 @@ function StepCard({ id, data, isConnectable }: NodeProps<StepNode>) {
         style={{ left: port.x + port.width! / 2, width: port.width, height: port.height }}
         className={cn('flow-port', port.connected && 'flow-port-linked')} />;
     })}
-    <div data-step-state={data.stepState} className="flow-card flex size-full items-center gap-3 rounded-floating border border-line bg-elevated px-4 text-left text-fg">
+    <div data-step-state={data.stepState} className="flow-card flex size-full items-center gap-3 rounded-floating bg-elevated px-4 text-left text-fg">
       <span className="flex shrink-0 items-center text-fg-2">
         {step.agent === undefined ? <IconUser className="size-6" /> : !agent || agent === '@current' ? <IconBot className="size-6" />
           : agent === '@mention' ? <IconAtSign className="size-6" /> : agent === 'member' ? <MemberAvatar member={member} size={28} />

@@ -128,7 +128,9 @@ internal sealed class WindowFrame
         if (_maximized == maximized) return;
         _maximized = maximized;
         _buttons.Visibility = Visibility.Visible;
-        _root.BorderThickness = new Thickness(maximized ? 0 : 1);
+        // Windows 11 DWM already draws a 1px hardware border around overlapped windows; only draw
+        // an inner border on Windows 10 (where `_corners` clips the window frame).
+        _root.BorderThickness = new Thickness(maximized || _corners is null ? 0 : 1);
         _root.CornerRadius = new CornerRadius(maximized ? 0 :
             _corners is not null ? InterfaceStyles.Riffet.CardRadius : InterfaceStyles.Riffet.ControlRadius);
         _stateIcon.NameKey = maximized ? "Copy" : "Square";

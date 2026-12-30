@@ -82,7 +82,7 @@ export function QuickCreate({ projects, defaultProjectId, backends, enterBehavio
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col rounded-floating bg-elevated shadow-composer transition-shadow focus-within:shadow-composer-focus max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55">
+      <div className="flex flex-col rounded-floating bg-elevated transition-shadow md:shadow-composer md:focus-within:shadow-composer-focus max-md:border max-md:border-line-strong max-md:shadow-soft max-md:focus-within:border-fg-4/55">
         <textarea
           rows={1}
           value={text}

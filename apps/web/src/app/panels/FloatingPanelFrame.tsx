@@ -286,7 +286,7 @@ export function FloatingPanelFrame({ floating = true, frame, defaultWidth, shown
       onPointerCancel={finish}
       onLostPointerCapture={finish}
     >
-      <div data-dragging={floating && dragging ? '' : undefined} className={floating ? 'group/grip relative flex size-full flex-col overflow-hidden rounded-floating border border-line bg-bg shadow-pop' : dockedInnerClassName}>
+      <div data-dragging={floating && dragging ? '' : undefined} className={floating ? 'group/grip relative flex size-full flex-col overflow-hidden rounded-floating bg-bg shadow-pop' : dockedInnerClassName}>
         <div className={cn('flex', floating ? 'min-h-0 flex-1' : 'size-full bg-card')}>{children}</div>
       </div>
       {floating && zones.map(({ edge, className }) => <div key={edge} data-edge={edge} aria-hidden className={cn('absolute z-10 touch-none', className)} />)}

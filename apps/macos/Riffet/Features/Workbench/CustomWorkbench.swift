@@ -205,6 +205,11 @@ struct CustomWorkbench<Content: View>: View {
                     reset: { storedSidebarWidth = 0 }
                 )
             }
+            .overlay(alignment: .trailing) {
+                if peeking && !sidebarShown {
+                    Rectangle().fill(palette.lineStrong).frame(width: 0.5).allowsHitTesting(false)
+                }
+            }
             .elevation(peeking && !sidebarShown ? .peek : nil)
             .onHover { if peeking { peek.panel($0) { peeking = false } } }
             .offset(x: visible ? 0 : -(width + Space.sm))

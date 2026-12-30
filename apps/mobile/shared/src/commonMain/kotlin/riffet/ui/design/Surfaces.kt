@@ -155,21 +155,23 @@ internal fun GroupedSurfaces(
 internal fun Modifier.cardEdge(shape: Shape): Modifier = this
 
 /**
- * Floating chrome uses one wide soft shadow cast downward. [outlined] adds a hairline edge to the
- * surfaces that use one. Put it before the surface's clip and fill. No
- * Material elevation under it: that drew a grey rim round the edge. [lifted] deepens the shadow, e.g.
- * while the composer has focus.
+ * Floating chrome uses one wide soft shadow cast downward. [outlined] adds a single crisp hairline
+ * edge under solid/frosted surfaces; refractive glass/liquid surfaces already render an optical
+ * rim via Haze (`materialIsRefractive`), so adding another border would double-stroke the edge.
+ * Put it before the surface's clip and fill. No Material elevation under it: that drew a grey rim
+ * round the edge. [lifted] deepens the shadow, e.g. while the composer has focus.
  */
 @Composable
 internal fun Modifier.floatingShadow(shape: Shape, lifted: Boolean = false, outlined: Boolean = true): Modifier {
     val s = surfaces
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
+    val drawEdge = outlined && !materialIsRefractive
     return dropShadow(shape, Shadow(
         radius = if (lifted) metrics.floatingShadowLiftedRadius else metrics.floatingShadowRadius,
         color = s.shadow,
         spread = metrics.floatingShadowSpread,
         offset = DpOffset(0.dp, metrics.floatingShadowOffset),
         alpha = if (s.dark) motion.floatingShadowDarkOpacity else motion.floatingShadowOpacity,
-    )).then(if (outlined) Modifier.border(metrics.hairlineWidth, s.floatingEdge, shape) else Modifier)
+    )).then(if (drawEdge) Modifier.border(metrics.hairlineWidth / 2, s.floatingEdge, shape) else Modifier)
 }

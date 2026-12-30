@@ -101,7 +101,7 @@ function Scene() {
   const [mode, setMode] = useState('system');
   return (
     <Frame className="p-10 max-md:p-4">
-      <div className="overflow-hidden rounded-xl bg-bg shadow-[0_0_0_1px_var(--line),var(--shadow-peek)]">
+      <div className="overflow-hidden rounded-xl bg-bg shadow-peek">
         <div className="flex h-12 items-center gap-4 px-4 edge-b">
           <span className="text-sm font-medium text-fg">riffet</span>
           <div className="h-full max-md:hidden"><UnderlineTabs value={tab} onChange={setTab} ariaLabel={t`页签`} options={[{ value: 'general', label: t`通用` }, { value: 'agents', label: 'Agent' }, { value: 'files', label: t`文件` }]} /></div>

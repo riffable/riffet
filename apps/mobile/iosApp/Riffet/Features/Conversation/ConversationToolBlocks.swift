@@ -175,7 +175,7 @@ struct ConversationToolDiff: View {
             }
         }
         .clipShape(shape)
-        .overlay(shape.stroke(palette.line, lineWidth: 0.5))
+        .overlay(shape.strokeBorder(palette.line, lineWidth: 0.5))
         .accessibilityElement(children: .contain)
     }
 

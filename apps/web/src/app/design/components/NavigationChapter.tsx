@@ -23,7 +23,7 @@ function Measured({ name, source, children }: { name: string; source: string; ch
     return `${Math.round(row.getBoundingClientRect().height)} · ${Math.round(parseFloat(style.paddingLeft))} · ${Math.round(parseFloat(style.borderTopLeftRadius))}`;
   });
   return (
-    <div className="grid grid-cols-[9rem_minmax(0,1fr)_8rem] items-center gap-x-6 gap-y-2 px-6 py-4 edge-t first:border-t-0 max-md:grid-cols-1 max-md:px-4">
+    <div className="grid grid-cols-[9rem_minmax(0,1fr)_8rem] items-center gap-x-6 gap-y-2 px-6 py-4 edge-t first:shadow-none max-md:grid-cols-1 max-md:px-4">
       <span className="flex flex-col gap-0.5"><span className="font-mono text-xs text-fg">{name}</span><span className="font-mono text-2xs text-fg-4">{source}</span></span>
       <div ref={ref} className="min-w-0 max-w-xs">{children}</div>
       <Value className="max-md:order-first">{metrics}</Value>
