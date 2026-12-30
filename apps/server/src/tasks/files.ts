@@ -19,7 +19,7 @@ const MISSING = new Set(['ENOENT', 'ENOTDIR']);
 const missing = (error: unknown): boolean => MISSING.has((error as NodeJS.ErrnoException).code ?? '');
 
 /** The project as a provider sees it: every path is relative and is resolved against the real root with the workbench's own scope checks. */
-export function projectContext(project: { id: string; name: string }, root: string, stateDir: string): ProjectContext {
+export function projectContext(project: { id: string; name: string }, root: string, _stateDir?: string): ProjectContext {
   return {
     id: project.id,
     name: project.name,
@@ -28,7 +28,7 @@ export function projectContext(project: { id: string; name: string }, root: stri
       return stat(target).then(() => true, () => false);
     },
     async readText(relPath, maxBytes) {
-      const target = await resolveReadablePath(root, relPath, [stateDir]);
+      const target = await resolveReadablePath(root, relPath);
       let handle;
       try { handle = await open(target, 'r'); } catch (error) { if (missing(error) || (error as NodeJS.ErrnoException).code === 'EISDIR') return undefined; throw error; }
       try {

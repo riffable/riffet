@@ -654,11 +654,11 @@ export interface NativeDriverStored {
    */
   touch?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig): Promise<void>;
   /**
-   * Directories outside a project where the provider keeps images a preview may read: `attachments` holds the images
-   * it stored for a conversation, `generated` those its tools made (`workspace/scope.ts` holds each layout).
+   * Directories outside a project where the provider keeps tool-generated images a preview may read
+   * even when general outside reads are off (`workspace/scope.ts` holds each layout).
    * `profiles` are the backend's saved profile settings.
    */
-  imageHomes?(profiles: readonly { configDir?: string }[]): { attachments?: string[]; generated?: string[] };
+  imageHomes?(profiles: readonly { configDir?: string }[]): { generated?: string[] };
   /** Bytes returned by one tool call in this session's stored transcript. The driver owns and validates the reference. */
   image?(host: NativeBackendHost, session: Session, profile: NativeBackendProfileConfig, snapshot: string, maxBytes: number): Promise<Buffer | undefined>;
   /** A complete read of the stored transcript; must never launch a process or change live emission state. */

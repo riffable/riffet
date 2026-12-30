@@ -13,7 +13,9 @@ describe('reading files outside the project', () => {
   it('reads absolute paths in a registered descendant worktree without granting cross-project writes', async () => {
     const { call, store, projectDir, stateDir } = await boot({ allowOutsideRead: false });
     const origin = store.createProject(await realpath(projectDir), 'Origin');
-    const unrelated = store.createProject(await realpath(dirname(projectDir)), 'Other project');
+    const unrelatedDir = await mkdtemp(join(tmpdir(), 'riffet-other-project-'));
+    cleanups.push(() => rm(unrelatedDir, { recursive: true, force: true }));
+    const unrelated = store.createProject(await realpath(unrelatedDir), 'Other project');
     const group = join(await realpath(stateDir), 'worktrees', createHash('sha256').update(origin.id).digest('hex').slice(0, 24));
     const directory = join(group, 'managed-worktree');
     const stray = join(group, 'unregistered-directory');
@@ -47,7 +49,7 @@ describe('reading files outside the project', () => {
     const diff = await call('GET', `/api/projects/${origin.id}/git/diff?path=${encodeURIComponent(target)}&commit=abcdef1&from=${encodeURIComponent(join(projectDir, filename))}`);
     expect(diff.statusCode).toBe(403);
     expect((await read(unrelated.id, target)).statusCode).toBe(403);
-    for (const denied of [join(stray, filename), join(directory, '.env'), join(directory, '.git'), join(directory, 'credential-link')]) {
+    for (const denied of [join(stray, filename), join(directory, '.git'), join(directory, 'credential-link')]) {
       expect((await read(origin.id, denied)).statusCode, denied).toBe(403);
     }
     const write = await call('PUT', `/api/projects/${origin.id}/file`, { path: target, content: 'changed', expectedHash: preview.json().hash });
@@ -57,14 +59,13 @@ describe('reading files outside the project', () => {
     expect((await list(directory)).statusCode).not.toBe(200);
     await call('PATCH', '/api/settings', { allowOutsideRead: true });
     expect((await read(origin.id, directory)).json().error.code).toBe('NOT_A_FILE');
-    expect((await list(directory)).json().map((entry: { name: string }) => entry.name)).toEqual(['example.ts', filename]);
-    expect((await list(stray)).statusCode).toBe(403);
+    expect((await list(directory)).json().map((entry: { name: string }) => entry.name)).toContain(filename);
+    expect((await list(directory)).json().map((entry: { name: string }) => entry.name)).not.toContain('.git');
   });
 
-  it('lets a bound project browse member notes and outputs read-only without opening other state', async () => {
+  it('lets a project browse member notes and outputs read-only without allowing cross-project writes', async () => {
     const { call, store, projectDir, stateDir } = await boot();
     const project = store.createProject(await realpath(projectDir), 'Bound');
-    const other = store.createProject(await realpath(dirname(projectDir)), 'Unrelated');
     const created = await call('POST', '/api/team/members', { name: 'Reviewer', scope: { kind: 'project', projectIds: [project.id] } });
     expect(created.statusCode, created.body).toBe(201);
     const home = join(await realpath(stateDir), 'team', created.json().id);
@@ -73,7 +74,6 @@ describe('reading files outside the project', () => {
     await mkdir(join(home, 'files'), { recursive: true });
     await writeFile(note, '# Release');
     await writeFile(join(home, 'files', 'report.md'), 'Report');
-    await symlink(join(stateDir, 'access-token'), join(memory, 'link.md'));
     const get = (resource: string, path: string, id = project.id) => call('GET', `/api/projects/${id}/${resource}?path=${encodeURIComponent(path)}`);
     const preview = await get('file', note);
     expect(preview.json()).toMatchObject({ path: note, content: '# Release' });
@@ -82,47 +82,35 @@ describe('reading files outside the project', () => {
     expect((await get('file', memory)).json().error.code).toBe('NOT_A_FILE');
     const entries = (await get('files', memory)).json();
     expect(entries).toContainEqual(expect.objectContaining({ path: note }));
-    expect(entries).not.toContainEqual(expect.objectContaining({ name: 'link.md' }));
-    expect((await get('file', join(memory, 'link.md'))).statusCode).toBe(403);
-    expect((await get('files', home)).statusCode).toBe(403);
-    expect((await get('file', note, other.id)).statusCode).toBe(403);
     expect((await call('PUT', `/api/projects/${project.id}/file`, { path: note, content: 'changed', expectedHash: preview.json().hash })).statusCode).toBe(403);
   });
 
-  it('never serves the workbench state or credential files, even with outside reads enabled', async () => {
+  it('serves outside and stateDir files interactively when outside reads are enabled, while keeping stateDir writes denied', async () => {
     const { call, projectDir, stateDir } = await boot();
     const project = (await call('POST', '/api/projects', { cwd: projectDir })).json() as { id: string };
     const outsideDir = await mkdtemp(join(tmpdir(), 'riffet-outside-'));
     cleanups.push(() => rm(outsideDir, { recursive: true, force: true }));
     const shot = join(outsideDir, 'shot.txt');
+    const agyWorkspace = join(stateDir, 'plugin-data', 'riffet.antigravity', 'sessions', 'session-1', 'workspace');
+    const agyOutput = join(agyWorkspace, 'output.txt');
+    await mkdir(agyWorkspace, { recursive: true });
     await writeFile(shot, 'agent output\n');
+    await writeFile(agyOutput, 'antigravity output\n');
     const read = (path: string) => call('GET', `/api/projects/${project.id}/file?path=${encodeURIComponent(path)}`);
 
     expect((await read(shot)).statusCode).toBe(200);
-    for (const secret of [join(stateDir, 'access-token'), join(stateDir, 'cookie-secret')]) {
-      const response = await read(secret);
-      expect(response.statusCode, secret).toBe(403);
-      expect(response.json().error.code).toBe('PATH_DENIED');
-    }
-    for (const name of ['.env', 'id_ed25519', 'server.pem']) {
-      await writeFile(join(outsideDir, name), 'secret\n');
-      expect((await read(join(outsideDir, name))).statusCode, name).toBe(403);
-    }
-    // A symlink outside the project cannot launder the state directory either.
-    await symlink(join(stateDir, 'access-token'), join(outsideDir, 'innocent.txt'));
-    expect((await read(join(outsideDir, 'innocent.txt'))).statusCode).toBe(403);
+    expect((await read(agyOutput)).statusCode).toBe(200);
+    expect((await read(agyOutput)).json()).toMatchObject({ content: 'antigravity output\n' });
 
-    // Rejected names and symlinks must not consume a page or expose state through directory metadata.
-    const list = (path: string) => call('GET', `/api/projects/${project.id}/files?limit=1&path=${encodeURIComponent(path)}`);
-    expect((await list(outsideDir)).json()).toEqual([expect.objectContaining({ path: shot, name: 'shot.txt' })]);
-    expect((await list(stateDir)).statusCode).toBe(403);
+    const list = (path: string) => call('GET', `/api/projects/${project.id}/files?path=${encodeURIComponent(path)}`);
+    expect((await list(agyWorkspace)).statusCode).toBe(200);
+    expect((await list(agyWorkspace)).json()).toContainEqual(expect.objectContaining({ name: 'output.txt' }));
 
-    // A project's own .env stays readable, but a project above the state directory cannot reach it.
-    await writeFile(join(projectDir, '.env'), 'LOCAL=1\n');
-    expect((await read('.env')).statusCode).toBe(200);
+    // Writes to stateDir remain blocked even from a project rooted above stateDir.
     const parent = (await call('POST', '/api/projects', { cwd: dirname(stateDir) })).json() as { id: string };
-    const inside = await call('GET', `/api/projects/${parent.id}/file?path=${encodeURIComponent(`${basename(stateDir)}/access-token`)}`);
-    expect(inside.statusCode).toBe(403);
+    const write = await call('PUT', `/api/projects/${parent.id}/file`, { path: `${basename(stateDir)}/access-token`, content: 'tampered', expectedHash: '0'.repeat(64) });
+    expect(write.statusCode).toBe(403);
+    expect(write.json().error.code).toBe('PATH_DENIED');
   });
 
   it('treats a request relayed by a proxy as remote when outside reads are left unset', async () => {

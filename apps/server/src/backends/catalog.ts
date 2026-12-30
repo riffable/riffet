@@ -275,13 +275,12 @@ export class BackendCatalog {
     return { label: driver?.label ?? backendId, ...driver?.traits?.profileSettings };
   }
 
-  /** The directories where installed backends keep images a preview may read, from each driver's own layout and saved profiles. */
-  imageHomes(): { attachments: string[]; generated: string[] } {
-    const homes: { attachments: string[]; generated: string[] } = { attachments: [], generated: [] };
+  /** The directories where installed backends keep generated images a preview may read even when outside reads are off. */
+  imageHomes(): { generated: string[] } {
+    const homes: { generated: string[] } = { generated: [] };
     for (const driver of this.registry.list()) {
       if (!driver.stored?.imageHomes) continue;
       const own = driver.stored.imageHomes(this.profileSettings(driver.id).profiles);
-      if (own?.attachments) homes.attachments.push(...own.attachments);
       if (own?.generated) homes.generated.push(...own.generated);
     }
     return homes;

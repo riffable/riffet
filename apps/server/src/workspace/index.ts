@@ -11,7 +11,7 @@ import type { Attachment, CodeDefinitions, CodeIndexStatus, CodeModules, CodeOut
 import { AppError } from '../errors.js';
 import { resolveServerResourcePolicy, type ServerResourcePolicy } from '../memory/resource-policy.js';
 import { collectArchiveEntries, gitArchiveEntries, rawFileType, readSample, siteFileType, zipStream, type RawFileType } from './download.js';
-import { canonicalPath, canonicalPathSync, directoryReadError, expandHomePath, externalEntryFilter, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef, type ReadOptions } from './scope.js';
+import { canonicalPath, canonicalPathSync, directoryReadError, expandHomePath, projectRoot, isGitMetadataPath, isSecretPath, isWithin, managedWorktreeFile, resolveReadablePath, resolveScopedPath, samePath, stateProjectRoot, toProjectRelative, worktreeProjectRoot, type ProjectRef, type ReadOptions } from './scope.js';
 import { AttachmentUploads, attachmentInfo } from './attachment-uploads.js';
 import { FileIndex, rankPaths, ripgrepSearch, SEARCH_TIMEOUT_MS } from './file-index.js';
 import { lineMatcher, maskMatcher, parseMasks, type SearchOptions } from './search-options.js';
@@ -405,11 +405,10 @@ export class WorkspaceService {
     const managed = access.allowOutside && typeof requested === 'string' && typeof project !== 'string' && this.projects
       ? await managedWorktreeFile(project, requested, this.stateDir, this.projects, true) : undefined;
     const dirPath = managed
-      ? await resolveReadablePath(await projectRoot(managed.project), managed.path, [this.stateDir], { directory: true })
-      : await resolveReadablePath(root, requested, [this.stateDir], { ...access, artifactStateDir: this.stateDir, directory: true });
+      ? await resolveReadablePath(await projectRoot(managed.project), managed.path, { directory: true })
+      : await resolveReadablePath(root, requested, { ...access, directory: true });
     const external = (managed && managed.project !== project) || !isWithin(root, dirPath);
-    const allowed = external ? await externalEntryFilter(await canonicalPath(dirPath), this.stateDir) : undefined;
-    const visible = allowed && managed ? (name: string) => !isGitMetadataPath(name) && allowed(name) : allowed;
+    const visible = managed && managed.project !== project ? (name: string) => !isGitMetadataPath(name) : undefined;
     const info = await stat(dirPath).catch(error => { throw directoryReadError(error); });
     if (!info.isDirectory()) throw new AppError('NOT_A_DIRECTORY', 'Path is not a directory');
     const { limit, offset } = pageArgs(options);
@@ -421,14 +420,15 @@ export class WorkspaceService {
       const entryPath = external ? path.join(expandHomePath(requested), name) : toProjectRelative(root, target);
       try {
         if (!external) await resolveScopedPath(root, entryPath);
-        const item = await lstat(target);
+        const item = external ? await stat(target) : await lstat(target);
         if (external && !(item.isFile() || item.isDirectory())) continue;
         const modifiedAt = item.mtime.toISOString();
         if (item.isDirectory()) entries.push({ path: entryPath, name, kind: 'directory', modifiedAt });
         else entries.push({ path: entryPath, name, kind: 'file', size: item.size, modifiedAt });
       } catch (error) {
         if (error instanceof AppError && error.code === 'PATH_OUTSIDE_PROJECT') continue;
-        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === 'ENOENT' || (external && (code === 'ELOOP' || code === 'EACCES' || code === 'EPERM' || code === 'ENOTDIR'))) continue;
         throw error;
       }
     }
@@ -599,7 +599,7 @@ export class WorkspaceService {
   /** The declarations of one file, parsed directly: no index needed. */
   async outline(project: ProjectRef, filePath: string): Promise<CodeOutline> {
     const root = await projectRoot(project);
-    const target = await resolveReadablePath(root, filePath, [this.stateDir]);
+    const target = await resolveReadablePath(root, filePath);
     const relative = toProjectRelative(root, target);
     const native = await this.nativeIndex.outline(root, relative);
     return native ?? this.symbols.outline(target, relative);
@@ -639,14 +639,13 @@ export class WorkspaceService {
    * with it. None or several such files leave it missing.
    */
   private async readablePath(root: string, filePath: string, options: ReadOptions): Promise<string> {
-    const scope = { ...options, artifactStateDir: this.stateDir };
-    const target = await resolveReadablePath(root, filePath, [this.stateDir], scope);
+    const target = await resolveReadablePath(root, filePath, options);
     if (await stat(target).then(() => true, () => false)) return target;
     const mention = filePath.replace(/^\.\//, '');
     if (!mention || path.isAbsolute(mention) || mention.startsWith('~') || mention.split('/').includes('..')) return target;
     const nativeMatch = await this.nativeIndex.resolveSuffix(root, mention);
     if (nativeMatch !== null) {
-      return nativeMatch === undefined ? target : resolveReadablePath(root, nativeMatch, [this.stateDir], { ...scope, allowOutside: false });
+      return nativeMatch === undefined ? target : resolveReadablePath(root, nativeMatch, { ...options, allowOutside: false });
     }
     const listing = await this.fileIndex.paths(root);
     if (!listing) return target;
@@ -657,7 +656,7 @@ export class WorkspaceService {
       if (named !== undefined) return target;
       named = file;
     }
-    return named === undefined ? target : resolveReadablePath(root, named, [this.stateDir], { ...scope, allowOutside: false });
+    return named === undefined ? target : resolveReadablePath(root, named, { ...options, allowOutside: false });
   }
 
   /**
@@ -716,7 +715,7 @@ export class WorkspaceService {
     const inside = isWithin(root, target);
     // What `write.ts#FileWrites.save` accepts: the whole file, UTF-8, inside the project, outside `.git` and writable under state/secret policy.
     const editable = inside && !binary && data.byteLength <= MAX_PREVIEW_BYTES && !path.split('/').includes('.git') && editableText(data) !== undefined
-      && !(await isSecretPath(await canonicalPath(target), [this.stateDir], false, {}, await worktreeProjectRoot(root, [this.stateDir])));
+      && !(await isSecretPath(await canonicalPath(target), [this.stateDir], false, await worktreeProjectRoot(root, [this.stateDir])));
     return {
       // Outside files keep their absolute path: there is no project-relative form for them,
       // and the UI echoes this value back when referencing a line or opening the editor.
@@ -795,7 +794,7 @@ export class WorkspaceService {
     if (!isWithin(await realpath(root), real)) throw missing();
     const projectDirectory = await projectRoot(project);
     if ([target, real].some(file => isGitMetadataPath(path.relative(projectDirectory, file)))) throw missing();
-    if (await isSecretPath(real, [this.stateDir], true, { ...options, artifactStateDir: this.stateDir }, await stateProjectRoot(projectDirectory, [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
+    if (options.only === undefined && await isSecretPath(real, [this.stateDir], true, await stateProjectRoot(projectDirectory, [this.stateDir]))) throw new AppError('PATH_DENIED', 'This file holds credentials and cannot be read through the workbench', 403);
     const file = await this.rawFile(project, target, options);
     return { ...file, ...siteFileType(file.name, file) };
   }

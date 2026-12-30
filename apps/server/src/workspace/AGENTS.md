@@ -20,8 +20,8 @@ verify:
 
 - 所有读写必经 `scope.ts#resolveReadablePath` 与 `write.ts#resolveWritablePath`（禁直调 `readFile`/`writeFile`/`rename`/`rm`）；写边界拒项目根、`.git`（不分大小写、去 Windows 尾点/空格，对写名与真实路径各判一次）、状态目录与凭证目录。
 - 保存必比对 `expectedHash`（sha256），写/移/删/撤共用项目锁 `write.ts#FileWrites.locked`；`FilePreview.editable` 须与 `save` 一致；删除先落槽位记录再移文件（防 `write.ts#FileWrites.prune` 并发误删）；写后调 `noteWrite`（接 `apps/server/src/backends/shared/workspace-observer.ts#noteEdit`）。
-- `allowOutsideRead` 放行项目外常规文件和单层目录（`scope.ts#resolveExternalPath`）。凭证按真实路径拦截，目录分页前排除软链、特殊文件和敏感项。产物例外见 `scope.ts#readableArtifactRoot`，生成图片走 `generatedImageHomes`。
-- 成员项目根（`scope.ts#memberProjectRoot`）根内按普通项目可读（禁写与外链）；托管 worktree 根（`scope.ts#worktreeProjectRoot` / `stateProjectRoot`）根内可读写，`.git`/软链逃逸/同级 worktree 仍拒。
+- `allowOutsideRead` 放行项目外常规文件和单层目录（`scope.ts#resolveExternalPath`），交互式读取与列目录不做敏感路径黑名单拦截；未开 `allowOutsideRead` 时生成图片仍走 `generatedImageHomes`。多文件 HTML 站点预览（`index.ts#siteFile` 无 `only`）、工作台写边界（`write.ts#resolveWritablePath`）、交付清单与任务根校验继续经 `scope.ts#isSecretPath`。
+- 成员项目根（`scope.ts#memberProjectRoot`）与托管 worktree 根（`scope.ts#worktreeProjectRoot` / `stateProjectRoot`）在多文件 `siteFile` 沙箱内按项目判定；托管 worktree 根内可读写，`.git` 与软链逃逸仍拒。
 - `~/` 先经 `scope.ts#expandHomePath` 展开；图片 MIME 看字节（`index.ts#previewImageMimeType`），读文件带上限并复核（`index.ts#readFileBounded`）；附件 base64 校验必须线性防 V8 正则栈溢出。
 - 打包在 git 区只含 git 可见文件，非 git 跳软链与 `node_modules`，超限报错（`download.ts#gitArchiveEntries`）；取消选择器靠退出码/哨兵不解 stderr（`index.ts#pickerCancelled`）；插件 `host.code` 只经 `WorkspaceService` 符号接口。
 - 原生工作区索引落盘于 `<stateDir>/workspace-index/`（按 `WORKSPACE_INDEX_BUDGET` 治理，共享 `git-<common>/` 与独立 `wt-<root>/`），优先承接路径、全文 Trigram 与 8 语言符号/大纲；设为 `RIFFET_INDEX_BACKEND=legacy` 或无可用二进制时回退至 `FileIndex` + `SymbolIndexes`。
@@ -51,6 +51,6 @@ verify:
 ## 排障
 
 - 409 `FILE_CHANGED`：确认 `hash` 来自整份预览，排查外部格式化或监听编译持续改写。
-- 403 `PATH_DENIED` / `FILE_NOT_FOUND`：依次查 `allowOutsideRead`、`scope.ts#isSecretPath`、成员根（`scope.ts#memberProjectRoot`）与托管 worktree 两层结构（`scope.ts#worktreeProjectRoot`）；父会话跨项目预览 worktree 走 `WorkspaceService.worktreeFile`（只读，编辑需子项目 ID）。
+- 403 `PATH_DENIED` / `FILE_NOT_FOUND`：写操作与多文件 `siteFile` 查 `scope.ts#isSecretPath` 与 `.git` 判定；交互式读操作查 `allowOutsideRead`、`generatedImageHomes` 与托管 worktree（`WorkspaceService.worktreeFile`，只读，编辑需子项目 ID）。
 - 搜索缺文件：看 `file-index.ts#FileIndex` git index 或未跟踪刷新窗口；任务工作区不可用查 `scope.ts#projectRoot` → `apps/server/src/task-workspace-identity.ts#assertTaskWorkspaceAvailable`；ZIP 缺文件对照 `git ls-files` 与 `.gitignore`。
 - 符号搜索常空：查 `GET /api/projects/:id/code/index`（`building` 仅返进度；`failed` 常见无 git/ripgrep 或 dist 缺 worker/wasm）。

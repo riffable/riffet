@@ -126,7 +126,7 @@ export async function visibleDeliveryPath(host: GitHost, checkout: DeliveryCheck
   for (const repo of [checkout.source, checkout.target]) {
     const absolute = path.resolve(repo.root, file);
     if (!isWithin(repo.projectRoot, absolute) || absolute === repo.projectRoot
-      || await isSecretPath(absolute, [host.stateDir], true, {}, repo.root)) return false;
+      || await isSecretPath(absolute, [host.stateDir], true, repo.root)) return false;
   }
   return true;
 }

@@ -16,7 +16,7 @@ import { contentPreviewPage } from '../previews/content.js';
 import { escapeHtml } from '../previews/document.js';
 import { renderFilePreview } from '../previews/index.js';
 import { previewKind } from '../preview-formats.js';
-import { canonicalPath, isWithin, samePath } from '../workspace/scope.js';
+import { canonicalPath, expandHomePath, isSecretPath, isWithin, samePath, stateProjectRoot } from '../workspace/scope.js';
 import { previewImageData, previewImageMimeType, readFileBounded } from '../workspace/index.js';
 import { MAX_VISUALIZATION_BYTES } from '../visualization.js';
 import { optimizeShareImage } from './images.js';
@@ -102,7 +102,7 @@ export interface SharePackageOptions {
   snapshot: ShareSnapshot;
   sessionId: string;
   store: Pick<Store, 'getSession' | 'getProject' | 'journal'>;
-  workspace: Pick<WorkspaceService, 'readAttachment' | 'readPreviewImage' | 'rawFile' | 'worktreeFile'>;
+  workspace: Pick<WorkspaceService, 'stateDir' | 'readAttachment' | 'readPreviewImage' | 'rawFile' | 'worktreeFile'>;
   outputDir: string;
   webAssetsDir: string;
   /** Plugin font and background files the snapshot's appearance refers to, and the sharer's avatar, by package-relative name. */
@@ -265,6 +265,9 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
       }
       const target = await workspace.worktreeFile(project, local);
       const file = await workspace.rawFile(target.project, target.path, { allowOutside: options.allowOutsideRead === true });
+      if (await isSecretPath(file.path, [workspace.stateDir], true, await stateProjectRoot(target.project.cwd, [workspace.stateDir]))) {
+        throw new AppError('PATH_DENIED', 'Protected file cannot be shared', 403);
+      }
       if (!file.contentType.startsWith('text/html')) throw new Error('Invalid visualization');
       const data = await readFileBounded(file.path, MAX_VISUALIZATION_BYTES);
       const resource = await freeze(data, { name: file.name, mimeType: 'text/html' });
@@ -329,6 +332,10 @@ export async function buildSharePackage(options: SharePackageOptions): Promise<{
                 if (isWithin(canonicalCwd, canonicalLocal)) local = path.relative(canonicalCwd, canonicalLocal);
               }
               const target = await workspace.worktreeFile(project, local);
+              const candidate = path.resolve(target.project.cwd, expandHomePath(target.path));
+              if (await isSecretPath(candidate, [workspace.stateDir], true, await stateProjectRoot(target.project.cwd, [workspace.stateDir]))) {
+                throw new AppError('PATH_DENIED', 'Protected file cannot be shared', 403);
+              }
               const { data, mimeType } = await workspace.readPreviewImage(target.project, target.path, { allowOutside: options.allowOutsideRead === true, ...(options.generatedImageHomes ? { generatedImageHomes: options.generatedImageHomes } : {}) });
               resource = await freeze(data, { name: path.basename(local), mimeType });
             }

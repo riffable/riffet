@@ -1,7 +1,5 @@
 import { FILE_BUDGET, SERVER_BUDGET } from '../../../../../packages/contracts/src/budgets.js';
 import { inputAttachment, materializeAttachment } from '../attachments.js';
-import { resolve } from 'node:path';
-import { defaultDshConfigDir } from '../../compat.js';
 import { queryDirectory } from '../shared/query-directory.js';
 import type {
   ModelInfo, NativeActivity, NativeBackendCapabilities,
@@ -107,7 +105,6 @@ export class DshBackendAdapter implements NativeBackendDriver {
   };
   readonly stored: NativeDriverStored = {
     share: (host, session, profile, options) => this.readShareTranscript(host, session, profile, options),
-    imageHomes: profiles => ({ attachments: profiles.map(profile => profile.configDir?.trim() ? resolve(profile.configDir.trim()) : defaultDshConfigDir()) }),
   };
   readonly id = BACKEND_ID;
   readonly label = 'DeepSeek Harness';
