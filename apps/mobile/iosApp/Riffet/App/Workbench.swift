@@ -28,6 +28,7 @@ final class Workbench {
     }
     private let subscriptions = FlowSubscriptions()
     var error: String?
+    func speechFailed(_ message: String) { RiffetToastCenter.shared.show(message, kind: .error) }
     /// The deletion waiting for confirmation, the conversation whose preview is loading, and the last removal
     /// (here or on another device) for pages that show it to drop it.
     var deletion: SessionDeletion?

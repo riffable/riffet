@@ -22,8 +22,7 @@ import { registerDiscussionRoutes } from '../chat/discussions.js';
 import { guardWebSocket } from '../safe-boundary.js';
 
 /** `toolGroups` overrides the conversation's snapshot; a running CLI keeps the tools it was launched with until its next launch. */
-type SessionRouteDeps = RouteDeps & { timeline?: Pick<import('../timeline/service.js').TimelineService, 'hasMainTurn'> };
-export interface SessionPatch { readingTurn?: string; title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
+export interface SessionPatch { title?: string; tags?: string[]; archived?: boolean; pinned?: boolean; listed?: boolean; toolGroups?: unknown; extensionsOff?: unknown }
 
 /** The inbound grant authorizes follow-ups. Origin describes how the session was created, not who can continue it. */
 export function guardLinkedMemberTurn(deps: RouteDeps, request: FastifyRequest, target: Session | string): boolean {
@@ -53,7 +52,7 @@ function requestedWorkItemId(value: unknown): string|undefined {
   return value;
 }
 
-export function registerSessionRoutes(app: FastifyInstance, deps: SessionRouteDeps): void {
+export function registerSessionRoutes(app: FastifyInstance, deps: RouteDeps): void {
   registerDiscussionRoutes(app, deps);
   const {store,workItems,auth,settings,terminal,sessionLock,nativeBackends,dispatch,streams,sessionCommands,renameNative,readNativeInput,nativeRuns,contextReferences}=deps;
   // Only the first submission from a composer uses these preferences. Background jobs and calls create their own sessions.
@@ -435,17 +434,12 @@ export function setPinOrder(deps: RouteDeps, sessionIds: unknown): { sessions: R
 }
 
 /** `PATCH /api/sessions/:id`; also how the workbench archives a quick chat nobody kept. */
-export async function patchSession(deps: SessionRouteDeps, id: string, body: SessionPatch, linkedFrom?: string) {
+export async function patchSession(deps: RouteDeps, id: string, body: SessionPatch, linkedFrom?: string) {
   const {store,terminal,sessionLock,nativeBackends,dispatch,sessionCommands,renameNative}=deps;
   const patch:Record<string,unknown>={};
   const session=store.getSession(id);
   if(linkedFrom&&(session.agentMemberId||store.getProject(session.projectId).system==='assistant')&&(body.toolGroups!==undefined||body.extensionsOff!==undefined))
     throw new AppError('LINK_FORBIDDEN','Linked member conversations use the server’s launch settings',403);
-  if(body.readingTurn!==undefined){
-    const turn=body.readingTurn;
-    if(typeof turn!=='string'||turn.length>300||(turn&&!deps.timeline?.hasMainTurn(id,turn)))throw new AppError('INVALID_TURN','Unknown conversation turn');
-    patch.readingTurn=turn||undefined;
-  }
   if(body.archived!==undefined&&typeof body.archived!=='boolean')throw new AppError('INVALID_ARCHIVED','archived must be a boolean');
   if(body.pinned!==undefined&&typeof body.pinned!=='boolean')throw new AppError('INVALID_PINNED','pinned must be a boolean');
   if(body.listed!==undefined&&typeof body.listed!=='boolean')throw new AppError('INVALID_LISTED','listed must be a boolean');

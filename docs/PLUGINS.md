@@ -8,6 +8,24 @@ The SDK package name is unified as `@riffet/plugin-api`. For legacy package impo
 
 ## Quick start
 
+Create a speech provider that plays a short local test tone. Omit `--template speech` to use the default `basic` template.
+
+```sh
+riffet plugin init my-voice --template speech
+cd my-voice
+riffet plugin check
+riffet plugin pack
+riffet plugin dev
+```
+
+`check` builds from source and validates the package without executing plugin code. `dev` links trusted code to the local Riffet host and reloads it after successful builds. `pack` creates an installable archive. Use `dev` only with code you trust.
+
+`init` copies the Riffet installation’s `@riffet/plugin-api` and `@riffet/contracts` tarballs into `vendor/` and adds relative `file:` development dependencies. The quick start works offline without `npm install`. Run `npm install` for SDK runtime imports, editor types or standalone TypeScript checks and packaging. Third-party dependencies may require network access. Commit `vendor/` and the lockfile for CI.
+
+Use `riffet plugin sdk <directory>` to export the bundled server SDK, contracts, and Web SDK tarballs into an empty directory. `riffet-plugin init` delegates to the Riffet CLI.
+
+To build against SDK changes in a local Riffet checkout, first run `pnpm build:plugin-sdk` there. Then pass `--sdk <path-to-riffet-checkout>` to `riffet plugin check`, `dev`, or `pack`. The flag uses that checkout's built SDK for bundling for the current command only. It leaves the lockfile untouched. Run `tsc` separately against the SDK installed in your plugin.
+
 Create a local plugin with `riffet plugin init ./my-plugin`. Add `--template speech` for a speech provider. Then build, link, and pack it from its directory:
 
 ```sh
@@ -30,7 +48,7 @@ Each extension point and static declaration has a row below. Built-in plugins li
 | `accountSummary` | `plugins/riffet/codex-account` | Built-in account plugin generates a quota summary from host-bound read-only snapshots, reusing `page` for details. See [codex-account-plugin.md](design/codex-account-plugin.md) |
 | `modelSources` | [riffet.litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) | Gateway adapter (`role: 'adapter'`), asynchronous model discovery, and quota (`usage`) |
 | `views` | `plugins/riffet/canvas`, `plugins/riffet/trace`, `plugins/riffet/code-studio`, `plugins/riffet/browser` | Session view, trace, top-level page, and sidebar implementations |
-| `queries` | [riffet.github](https://github.com/riffable/riffet-plugins/tree/main/plugins/github) | Structured query handlers for repository data |
+| `queries` | `plugins/riffet/speech-output`, [riffet.github](https://github.com/riffable/riffet-plugins/tree/main/plugins/github) | Structured query handlers for synthesis and repository data |
 | `assistantEvents` | None yet (no plugin in the core repository emits events; an external finance plugin is the first consumer) | Manifest declares topics; in-process runtime calls `host.assistant?.emit` |
 | `approvals` (runtime, no manifest declaration) | None yet (no plugin in the core repository requests approvals) | In-process runtime uses `host.approvals?.request` to place pending write operations into Inbox, and implements `Contributions.approvals.decide(id, actionId, context)` outside `contributes` to execute the user's choice. See [PLUGIN_ARCHITECTURE.md](PLUGIN_ARCHITECTURE.md) |
 | `assistantPack` | None yet (same as above) | Place a Claude Code plugin folder under `assets/` in the package. See [ASSISTANT.md](ASSISTANT.md) §8.2 |
@@ -49,6 +67,7 @@ Each extension point and static declaration has a row below. Built-in plugins li
 | `mailProviders` | None yet (the first implementation is `feishu-mail` in a separate internal plugin repository; a public reference will be added once a second provider lands) | `packages/plugin-api/src/mail-provider.ts`; core manages state, HTML sanitization, inbox approvals, and the `riffet.mail` tool group in `apps/server/src/mail/`, with the Web UI in `apps/web/src/app/mail/` |
 | `codeHostingProviders` | None yet (the default GitHub adapter is built into core; the first external plugin implementation is `codebase` in a separate internal plugin repository) | `packages/plugin-api/src/code-hosting-provider.ts`; core manages remote repository matching, MR/CI, inbox approvals, and the `riffet.code_hosting` tool group in `apps/server/src/code-hosting/`, with the Web UI in `apps/web/src/app/code/` |
 | `speechRecognizer` | [riffet.speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local) | Local `sherpa-onnx` recognizer with model installation and lifecycle handling ([VOICE.md](VOICE.md) §5) |
+| `speechOutput` | `plugins/riffet/speech-output` | The answer menu reads aloud using a device voice by default. The built-in plugin also supports opt-in synthesis on this server or an authorized peer. |
 | `sharePublisher` | [riffet.share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3) | S3-compatible publisher with deploy, find, remove, verify, and public URL handling; requires explicit trust |
 | `runtimeHooks` | None yet ([riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) is written but not yet listed: core currently only invokes runtime hooks in Codex-family runtimes, the Claude driver is not wired up yet, and hooks do not receive the resolved model source address) | — |
 
@@ -76,6 +95,44 @@ Pausing or resuming all external plugins is a server-level action in the list to
 Saving settings uses `configRevision` to avoid overwriting changes from another client; on conflict, re-read before editing. Recovery mode pauses external plugins while preserving their original enablement policies and persists across restarts. When the server cannot start normally, run `riffet plugin recovery on`, investigate, and run `riffet plugin recovery off` to restore prior policies. `riffet plugin diagnostics <id>` and `riffet plugin reload <id>` operate on the running server.
 
 Besides local packages, plugins can be installed by ID from plugin marketplaces (the public source and user-added sources); see [Plugin marketplace](#plugin-marketplace). Signed publisher verification and remote auto-updates are not enabled yet.
+
+## Speech synthesis providers
+
+Start with the [minimal example](../packages/plugin-api/templates/speech/README.md). Enable Speech output, install and enable the provider, then select the voice under Voices and models. The example produces a short test tone without credentials or downloads. For an existing service, configure [OpenAI-compatible speech](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-openai) with an HTTPS URL, API key, model and voice. The service receives the text and may charge for synthesis.
+
+Declare `"requires": [{"id":"riffet.speech-output"}]` and `"activation":["startup"]` in the server plugin manifest. Keep `apiVersion: 1`. Use SDK 1.1.0 and contracts 0.7.0 from the same host release. Providers register voices without adding a message menu or declaring `speechOutput`.
+
+```ts
+import type { Plugin, SpeechProvider, SpeechProviderService } from '@riffet/plugin-api';
+
+export function activateWith(provider: SpeechProvider): Plugin['activate'] {
+  return async (host, scope) => {
+    const service = host.services?.get<SpeechProviderService>('riffet.speech-output', 'providers', '^1');
+    if (!service) throw Error('Speech output service unavailable');
+    scope.onDispose(await service.register(provider));
+    return {};
+  };
+}
+```
+
+Use stable [provider and voice IDs](../packages/plugin-api/src/speech.ts). Assign a new voice ID when changing destinations requires renewed consent. Store credentials in secret fields. An isolated plugin uses `processing: 'external'` and `input: 'segment'`, with the `network` capability if needed. Local inference, incremental input and model installation require a trusted in-process provider. External voices cannot be shared with linked servers.
+
+`createSession` handles a segment. In-process providers can also implement `createReplySession` (service 1.1) for a single session across the reply. Writes may split words and total at most `SPEECH_OUTPUT_BUDGET.maxSpokenChars` UTF-16 units. The provider chooses inference boundaries and may retain acoustic context until close. Older hosts continue using `createSession`.
+
+In reply mode, two newlines separate paragraphs or headings. A single newline marks a hard line break or the next item in a compact list. A write can split a separator. Choose pauses after joining the text, accounting for silence already in the audio.
+
+The host drains `audio` concurrently with writes and calls `flush()` once. Return raw 24 kHz mono PCM16LE without a WAV header, in positive even-sized blocks up to `SPEECH_OUTPUT_BUDGET.maxChunkBytes`. Abort upstream work on cancellation and support `close()` after cancellation. Disabling the plugin or changing its settings revokes its registrations and active playback.
+
+The SDK check runs one real sample, which may incur charges. It neither saves nor plays audio. It reports first packet latency in milliseconds, synthesis time divided by audio duration, and the extra startup buffer in milliseconds needed to avoid underruns. Compare a cold start with a run after `warm`. A ratio below 1 means generation outpaces playback.
+
+```ts
+import { checkSpeechProvider } from '@riffet/plugin-api/tooling';
+
+const metrics = await checkSpeechProvider(provider, {
+  voice: provider.voices[0].id, text: 'Hello, world.',
+});
+console.log(metrics.firstAudioMs, metrics.rtf, metrics.bufferMs);
+```
 
 ## Manifest
 
@@ -338,7 +395,7 @@ Installation entry points:
 
 Other plugins live in external plugin repositories, each directory holding its own manifest, source, and assets. They preserve their original plugin, model source, and declaration IDs so existing settings, profiles, shares, and appearance references remain valid; the app no longer bundles these packages and they must be installed separately. Built artifacts bundle runtime dependencies (including any helper processes shipped by the plugin) with no dependency on Riffet's `dist` directory.
 
-Riffet ships its own build and pack tooling without requiring plugins to install a CLI or keep a sibling source checkout. For code plugins, the SDK is a devDependency currently provided as pinned archives in each plugin's `vendor/` directory; runtime packages omit `vendor` and Node project files. Asset-only plugins do not need the SDK. The SDK is not yet published on the npm registry; once registry coordinates and publishing identity are finalized, pinned registry dependencies can replace the vendored tarballs.
+Riffet bundles the build and pack tools and versioned SDK tarballs. Code plugins can pin those tarballs as local development dependencies. Installable plugin archives omit SDK archives and Node project metadata. Asset-only plugins need no SDK.
 
 ## Plugin marketplace
 
@@ -474,9 +531,9 @@ After the first successful build, `dev` registers the build directory via an aut
 
 Failed source builds retain the previous build output and running module. On a successful reload, the host imports the new code and dependencies via a content snapshot to bypass Node's module cache. Initial build or link failures exit immediately; errors during watching are reported while continuing to watch for edits.
 
-The pinned `@riffet/plugin-api` package ships compiled ESM, TypeScript types, the manifest JSON Schema, and a compatible `riffet-plugin` CLI. Its `pack` uses the same implementation and `dev` delegates to Riffet by default; standalone `build`, `check`, and `dev --build-only` are reserved for advanced debugging. `scripts/pack-plugin.ts` is only a source-repository compatibility wrapper and not a prerequisite for standalone plugins.
+The pinned `@riffet/plugin-api` package ships compiled ESM, TypeScript types, the manifest JSON Schema, and a compatible `riffet-plugin` CLI. Its `pack` uses the same implementation and `dev` delegates to Riffet by default; standalone `riffet-plugin check [directory]` validates an already built directory (default `dist/package`). Use `riffet-plugin check --source` to rebuild first. Standalone `build` and `dev --build-only` are available for debugging. `scripts/pack-plugin.ts` is only a source-repository compatibility wrapper and not a prerequisite for standalone plugins.
 
-In the host repository, `pnpm build:plugin-sdk -- --out <dir>` generates publishable tarballs for contracts, server SDK, and Web SDK without publishing to any registry. Stable APIs use the package root; the Agent protocol lives at `@riffet/plugin-api/experimental/agent`, and shared core utilities live at `@riffet/plugin-api/kit` (for official packages, with no stability guarantee). The editor JSON Schema is `@riffet/plugin-api/riffet-plugin.schema.json`; asset-only packages without the SDK may omit `$schema`. Runtime validation, pack validation, and the JSON Schema share common definitions, with cross-field rules such as namespaces checked in the shared validator.
+In the host repository, `pnpm build:plugin-sdk -- --out <dir>` generates tarballs for contracts, the server SDK, and the Web SDK. Stable APIs use the package root; the Agent protocol lives at `@riffet/plugin-api/experimental/agent`, and shared core utilities live at `@riffet/plugin-api/kit` (for internal use, with no stability guarantee). The editor JSON Schema is `@riffet/plugin-api/riffet-plugin.schema.json`; asset-only packages without the SDK may omit `$schema`. Runtime validation, pack validation, and the JSON Schema share common definitions, with cross-field rules such as namespaces checked in the shared validator.
 
 ## On-demand activation, diagnostics, and execution placement
 

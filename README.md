@@ -155,7 +155,7 @@ From visual styling and model routing to workbench capabilities, Riffet can be c
 
 - **Appearance and interaction customization**: Choose from multiple interface styles and 6 light/dark-independent built-in themes, or build custom themes with the built-in editor (53 semantic color roles and 16 terminal ANSI slots, synced across devices). Fonts, wallpapers, icon packs, logos, avatars, pinned sidebar items, session UI controls, keyboard shortcuts, and mid-turn Enter behavior (queue or steer) are all customizable.
 - **Custom LLM providers, auxiliary models, and rules**: Configure multiple custom LLM providers/gateways and dynamic model sources (such as LiteLLM) per agent; route side tasks like **session title generation**, **cross-agent handoff summaries**, and translation to cheaper or faster **auxiliary models** reusing existing gateway credentials; define custom title rules, cross-agent **conversation rules** (injected by condition and re-injected after compaction), terminal profiles, and idle-process memory budgets.
-- **Full-stack sandboxed plugin system**: One SDK (`@riffet/plugin-api` and `@riffet/plugin-web`) exposes extension points for agent backends, model sources, session views, side panels, full pages, message/selection commands, project tasks, MCP tools, IM channels, share publishers, speech recognizers, and appearance packs. Built-in capabilities and third-party plugins use the same interfaces; installed third-party packages run in OS-sandboxed isolated processes and isolated web views by default. Plugins show on the web, macOS, iPhone, and Android according to what each client can draw. See the [plugin guide](docs/PLUGINS.md), browse optional official plugins in [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins), or explore the [plugin marketplace](https://riffable.github.io/riffet/plugins/).
+- **Full-stack sandboxed plugin system**: One SDK (`@riffet/plugin-api` and `@riffet/plugin-web`) exposes extension points for agent backends, model sources, session views, side panels, full pages, message/selection commands, project tasks, MCP tools, IM channels, share publishers, speech recognition and synthesis, and appearance packs. Built-in capabilities and third-party plugins use the same interfaces; installed third-party packages run in OS-sandboxed isolated processes and isolated web views by default. Plugins show on the web, macOS, iPhone, and Android according to what each client can draw. See the [plugin guide](docs/PLUGINS.md), browse optional official plugins in [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins), or explore the [plugin marketplace](https://riffable.github.io/riffet/plugins/).
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -173,7 +173,7 @@ riffet plugin install my-plugin.tgz
 | Command | `translate` | — |
 | Appearance | `avatars` | `riffet.appearance-paper`, `riffet.avatars-dicebear`, `riffet.icon-packs` |
 | Diagrams | — | `riffet.diagrams` (D2, PlantUML, Graphviz, Vega) |
-| IM channel, sharing, speech | `channel-feishu` | `riffet.channel-telegram`, `riffet.share-s3`, `riffet.speech-local` |
+| IM channel, sharing, speech | `channel-feishu`, `speech-output`¹ | `riffet.channel-telegram`, `riffet.share-s3`, `riffet.speech-local` |
 
 ¹ Off by default; turn it on under Plugins.
 

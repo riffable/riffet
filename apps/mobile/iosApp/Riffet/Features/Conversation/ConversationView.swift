@@ -1,3 +1,4 @@
+import AVFAudio
 import SwiftUI
 import RiffetKit
 
@@ -74,9 +75,10 @@ struct ConversationView: View {
     @State var outline = false
     @State var turnQuery = ""
     @State var jumpTarget: String?
-    @State var pendingJump: (request: TurnJump, turn: TurnOutlineV3)?
+    @State var pendingJumpPos: Int64?
     @State private var lastNewerPageKey: String?
     @State var information = false
+    @State var speech = AppleReplySpeech()
     /// What the details panel asked for, run once the panel has been dismissed.
     @State var afterDetails: (() -> Void)?
     @State var processExpansion: [String: Bool] = [:]
@@ -115,7 +117,7 @@ struct ConversationView: View {
         guard let state = workbench.outline, state.sessionId == sessionID else { return [] }
         return state.turns
     }
-    var hasAnyTurns: Bool { session?.readingTurn != nil || !fullOutlineTurns.isEmpty || workbench.presentation?.turns.isEmpty == false }
+    var hasAnyTurns: Bool { !fullOutlineTurns.isEmpty || workbench.presentation?.turns.isEmpty == false }
     var blockage: SessionBlockage? {
         guard workbench.selected?.id == sessionID, session?.archivedAt == nil else { return nil }
         return workbench.control?.blockage
@@ -150,6 +152,14 @@ struct ConversationView: View {
         scenePhase == .active && ready && workbench.visibleSessionID == sessionID && !terminal && !information && !outline && selection == nil && feedbackDetail == nil && !renaming && restartBinding == nil
     }
 
+    private var speechSession: String? {
+        guard scenePhase == .active, workbench.visibleSessionID == sessionID, ready, workbench.plugins.speechPlugin != nil,
+              !terminal, inlineSubagent == nil,
+              workbench.connection is RiffetConnectionStateLive, workbench.selected?.id == sessionID,
+              workbench.cachedAt == nil, workbench.serverBadge(for: sessionID)?.offline != true else { return nil }
+        return sessionID
+    }
+
     var body: some View {
         Group {
             if let session { conversation(session) }
@@ -167,7 +177,18 @@ struct ConversationView: View {
             // in the same update; only a page still shown after that update is the one in front.
             DispatchQueue.main.async { if presence.shown { workbench.visibleSessionID = sessionID } }
         }
-        .onDisappear { cancelPendingJump(); presence.shown = false; feedback.pause(); if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil } }.modifier(ConversationCollaborationHost(workbench: workbench, sessionID: sessionID, collaboration: collaboration, openSession: sessionNavigator.open))
+        .onDisappear {
+            speech.displayedSession = nil
+            cancelPendingJump(); presence.shown = false; feedback.pause()
+            if workbench.visibleSessionID == sessionID { workbench.visibleSessionID = nil }
+        }
+        .modifier(ConversationCollaborationHost(workbench: workbench, sessionID: sessionID, collaboration: collaboration, openSession: sessionNavigator.open))
+        .onChange(of: speechSession, initial: true) { _, session in speech.displayedSession = session }
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+            if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue {
+                speech.close()
+            }
+        }
         .onChange(of: feedbackSource, initial: true) { _, _ in updateFeedback() }
         .onChange(of: feedbackVisible) { _, _ in updateFeedback() }
         .onChange(of: seenActivity, initial: true) { _, activity in
@@ -178,6 +199,7 @@ struct ConversationView: View {
             await ConnectionIndicator.settle(shown: $shownConnection, next: workbench.connectionView, spinnerSince: $spinnerSince)
         }
         .onChange(of: ledgerKey, initial: true) { _, _ in
+            speech.close()
             feedbackDetail = nil
             feedbackRowVisible = false
             updateFeedback()
@@ -298,6 +320,7 @@ struct ConversationView: View {
             }
         }
         .onChange(of: rows.first?.key) { _, _ in
+            resolvePendingJump()
             if focusSequence != nil && !didFocusMessage { focusMessage() }
         }
         .onChange(of: rows.last?.key) { _, _ in lastNewerPageKey = nil }
@@ -617,6 +640,18 @@ struct ConversationView: View {
         actions.configure(workbench: workbench, projectID: projectID, linkTarget: $linkTarget, selection: $selection)
         actions.quote = { quote($0, into: draft) }
         actions.toggleMark = { key in toggleReplyMark(key: key) }
+        let id = session.id
+        actions.speechItem = { [weak speech, weak workbench] key, turn, text in
+            guard let speech, let workbench, let plugin = workbench.plugins.speechPlugin,
+                  speech.canRead(workbench, session: id, key: key, turn: turn, text: text) else { return nil }
+            let reading = speech.readingKey == key
+            let title = reading ? String(localized: "停止朗读", bundle: .riffet) : String(localized: "朗读本轮回答", bundle: .riffet)
+            return UIAction(title: title, image: UIImage(systemName: reading ? "speaker.slash" : "speaker.wave.2")) { _ in
+                guard let current = workbench.plugins.speechPlugin, current.id == plugin.id, let output = current.replyOutput,
+                      (speech.readingKey == key) == reading else { return }
+                speech.toggle(workbench, session: id, key: key, turn: turn, text: text, output: output)
+            }
+        }
         return actions
     }
 

@@ -245,6 +245,7 @@ internal fun MessageMenuButton(
     /** Null when this row cannot be marked (no host, or a provisional message id). */
     onToggleMark: (() -> Unit)? = null,
     selectText: Boolean = false,
+    answer: TimelineItem.Assistant? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     val quote = LocalQuote.current
@@ -294,6 +295,7 @@ internal fun MessageMenuButton(
                     selection = text
                 })
             }
+            if (answer != null) ReplySpeechMenuItem(answer) { open = false }
             if (quote != null) {
                 RiffetMenuItem(text = stringResource(Res.string.timeline_quote), icon = RiffetIcons.Reply, onClick = {
                     open = false

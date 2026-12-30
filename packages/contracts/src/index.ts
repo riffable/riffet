@@ -77,7 +77,7 @@ export type * from './marks.js';
 export type * from './trace.js';
 export * from './work-items.js';
 
-export { samePromptText } from './prompt-match';
+export { samePromptText } from './prompt-match.js';
 export * from './chat.js';
 
 export * from './icon-pack.js';

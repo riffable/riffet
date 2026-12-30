@@ -2,13 +2,13 @@ package riffet.ui.state
 
 import riffet.shared.SessionDeletionPreview
 import riffet.shared.sessionDeletion
+import riffet.shared.queryPlugin
 import riffet.shared.ClientPerf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -110,23 +110,6 @@ import riffet.shared.agentSlashCatalog
 import riffet.shared.stopNativeActivity
 import riffet.shared.SessionLane
 import riffet.shared.sessionLanes
-
-/** A single outline jump. Cancelling a waiter never cancels a subsequent jump. */
-class TurnJump internal constructor(private val job: Job, private val applied: () -> Boolean) {
-    fun cancel() = job.cancel()
-    val finished: Boolean get() = job.isCompleted
-    val succeeded: Boolean get() = finished && !job.isCancelled && applied()
-
-    @Throws(Exception::class)
-    suspend fun result(): Boolean {
-        try {
-            job.join()
-        } finally {
-            if (!job.isCompleted) job.cancel()
-        }
-        return succeeded
-    }
-}
 
 /** What [SessionSync] needs of the store around it. */
 internal class SyncHooks(
@@ -491,6 +474,14 @@ class SessionStore(
     /** Sync v3: the open conversation's turns, for the outline and jumps past the window; null for v2. */
     val outline: StateFlow<SyncOutlineState?> = sync.outline
 
+    internal val replyVisit: StateFlow<ReplyVisit?> = Projection(core.state) { state ->
+        val id = state.sessionId
+        val generation = state.history?.generation
+        if (id == null || generation == null || state.connection != RiffetConnectionState.Live ||
+            state.cachedAt != null) null
+        else ReplyVisit(id, state.epoch, state.dial, generation, state.timelineReset)
+    }
+
     /** Sync v3: server-aggregated net file outputs for the whole conversation; null on older servers. */
     val outputs: StateFlow<riffet.contracts.SessionOutputsSummary?> = sync.outputs
 
@@ -515,13 +506,6 @@ class SessionStore(
 
     /** Sync v3: shows the rows around [pos] (a row's `pos`, e.g. an outline turn's `startPos` or a search hit). */
     fun jumpTo(pos: Long) = sync.jumpTo(pos)
-
-    /** Swift keeps this handle to cancel the actual request when the reader drags or leaves. */
-    fun startTurnJump(sessionId: String, turn: String, pos: Long): TurnJump? = sync.startTurnJump(sessionId, turn, pos)
-
-    @Throws(Exception::class)
-    suspend fun jumpToTurn(sessionId: String, turn: String, pos: Long): Boolean =
-        startTurnJump(sessionId, turn, pos)?.result() == true
 
     /** Sync v3: the rows after the newest one held, after paging or jumping away from the newest. */
     fun loadNewer() {
@@ -611,6 +595,10 @@ class SessionStore(
     /* --------------------------------------------------------------------------------------- */
 
     fun applySavedSettings(settings: AppSettings) = lists.applySavedSettings(settings)
+
+    /** Speech belongs to the entry connection, including when reading a linked conversation. */
+    internal suspend fun speechQuery(params: kotlinx.serialization.json.JsonObject) =
+        api.forServer(null).queryPlugin("riffet.speech-output/synthesize", params)
 
     /** Voice input for a composer on this server (docs/VOICE.md §7); [scope] runs on the main thread. */
     fun dictation(scope: CoroutineScope, microphone: riffet.ui.composer.DictationMicrophone): riffet.ui.composer.DictationController =

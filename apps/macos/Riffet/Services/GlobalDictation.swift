@@ -27,6 +27,7 @@ final class GlobalDictation {
     static let shared = GlobalDictation()
 
     private weak var activeSession: MacDictationSession?
+    private let microphones = NSHashTable<MacDictationSession>.weakObjects()
     private var pendingTarget: (workbench: Workbench, expiresAt: Date)?
     private var pressedAt: Date?
     private var startedOnPress = false
@@ -44,10 +45,19 @@ final class GlobalDictation {
 
     func register(_ session: MacDictationSession) {
         activeSession = session
+        microphones.add(session)
+        AppleReplySpeech.setListening(true)
     }
 
     func unregister(_ session: MacDictationSession) {
         if activeSession === session { activeSession = nil }
+        releaseMicrophone(session)
+    }
+
+    func releaseMicrophone(_ session: MacDictationSession) {
+        guard microphones.contains(session) else { return }
+        microphones.remove(session)
+        if microphones.allObjects.isEmpty { AppleReplySpeech.setListening(false) }
     }
 
     /// Claims a queued global dictation start for [workbench] once its composer is mounted and uncovered.

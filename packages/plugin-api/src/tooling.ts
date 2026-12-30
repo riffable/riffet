@@ -1,3 +1,4 @@
+export { checkSpeechProvider } from './check-speech.js';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { extname, posix, resolve, sep } from 'node:path';
 import { gzipSync } from 'node:zlib';

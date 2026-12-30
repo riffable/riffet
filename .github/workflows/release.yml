@@ -110,8 +110,6 @@ jobs:
           RIFFET_REQUIRE_INDEX_BINS: '1'
           RIFFET_REQUIRE_CHANGES_BINS: '1'
           RIFFET_PROCESS_PREBUILT: ${{ github.workspace }}/crates/riffet-mux/dist
-      - name: Build distributable plugin SDK archives
-        run: pnpm build:plugin-sdk --out build/plugin-sdk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: npm
@@ -120,7 +118,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: plugin-sdk
-          path: build/plugin-sdk/*.tgz
+          path: dist/plugin-sdk/*.tgz
           if-no-files-found: error
 
   android:

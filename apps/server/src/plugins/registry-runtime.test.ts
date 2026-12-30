@@ -121,6 +121,136 @@ describe('plugin manifests', () => {
 });
 
 describe('plugin dependencies and services', () => {
+  it('limits isolated speech to the configured external provider and revokes its streams on replacement', async () => {
+    const id = 'riffet.speech-output';
+    const owner = 'acme.isolated-audio';
+    const pkg = await stateDir();
+    await writeFile(join(pkg, 'riffet-plugin.json'), JSON.stringify({
+      id: owner, name: 'Audio', vendor: 'Acme', version: '1.0.0', apiVersion: 1, defaultEnabled: true,
+      requires: [{ id }], entries: { server: 'server.mjs' },
+      settings: [{ key: 'voice', kind: 'text', label: 'Voice' }, { key: 'token', kind: 'secret', label: 'Token' }],
+    }));
+    await writeFile(join(pkg, 'server.mjs'), `
+      export default { async activate(host) {
+        const voice = host.settings().voice;
+        if (!voice || !host.secrets.get('token')) return {};
+        const speech = host.services.get('riffet.speech-output', 'providers', '^1');
+        if (host.services.get('riffet.speech-output', 'other', '^1')) throw Error('unexpected service');
+        let cancelled = 0;
+        const provider = {
+          id: 'remote', title: 'Remote', voices: [{ id: voice, title: voice, languages: ['en'] }],
+          capabilities: { input: 'segment', output: 'stream', maxSegmentChars: 60,
+            concurrency: 1, processing: 'external', cancellation: 'cooperative' },
+          async ready() { return true; },
+          createSession({ signal }) {
+            let text = '';
+            return {
+              write(part) { text += part; }, flush() {},
+              audio: { async *[Symbol.asyncIterator]() {
+                if (text === 'odd') { yield Uint8Array.of(1); return; }
+                yield Uint8Array.of(cancelled, text.length);
+                if (text !== 'end') await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+              } },
+              cancel() { cancelled++; }, close() {},
+            };
+          }
+        };
+        await speech.register({ ...provider, id: 'local', capabilities: { ...provider.capabilities, processing: 'local' } }).then(
+          () => { throw Error('claimed local'); }, () => {});
+        await speech.register(provider);
+        return {};
+      } };`);
+    const registry = new PluginRegistry({ stateDir: await stateDir() });
+    try {
+      await registry.refresh();
+      await registry.update(id, { enablement: 'on' });
+      const signal = new AbortController().signal;
+      const query = <T = { id: string; pcm: string }>(params: Record<string, string>) =>
+        registry.query(id, id + '/synthesize').handler.run({ params, signal }) as Promise<T>;
+      const list = async () => (await query<Array<{ id: string }>>({ op: 'list' })).filter(v => v.id.startsWith(owner + '/')).map(v => v.id);
+      const installed = await registry.install({ input: { path: pkg }, source: 'test', grant: [] });
+      expect(installed.enabled).toBe(true);
+      await registry.update(owner, { settings: { voice: 'one' } });
+      expect(await list()).toEqual([]);
+      await registry.update(owner, { settings: { token: 'example' } });
+      expect(await list()).toEqual([owner + '/remote/one']);
+      await registry.changePage(id, { run: { action: 'select', item: '|' + owner + '/remote/one|external' } }, undefined, true, signal);
+      const first = await query({ op: 'open' });
+      expect((await query({ op: 'read', id: first.id, text: 'first' })).pcm).toBe('AAU=');
+      const pending = expect(query({ op: 'read', id: first.id })).rejects.toThrow();
+      await query({ op: 'stop', id: first.id });
+      await pending;
+      const second = await query({ op: 'open' });
+      expect((await query({ op: 'read', id: second.id, text: 'end' })).pcm).toBe('AQM=');
+      await registry.update(owner, { settings: { voice: 'one' } });
+      expect(await query({ op: 'read', id: second.id })).toMatchObject({ done: true });
+      const malformed = await query({ op: 'open' });
+      await expect(query({ op: 'read', id: malformed.id, text: 'odd' })).rejects.toThrow();
+      await registry.update(owner, { settings: { voice: 'two' } });
+      expect(await list()).toEqual([owner + '/remote/two']);
+      await expect(query({ op: 'read', id: second.id })).rejects.toThrow();
+      await registry.update(owner, { enablement: 'off' });
+      expect(await list()).toEqual([]);
+    } finally { await registry.close(); }
+  });
+
+  it('binds a third-party incremental speech provider to its activation and revokes active reads on unload', async () => {
+    const id = 'riffet.speech-output';
+    const pkg = await stateDir();
+    await writeFile(join(pkg, 'riffet-plugin.json'), JSON.stringify({
+      vendor: 'Acme', apiVersion: 1, defaultEnabled: true, id: 'acme.audio', name: 'Audio',
+      requires: [{ id }], entries: { server: 'server.mjs' },
+    }));
+    // The package owns no model or subprocess. Its first frame must arrive before flush.
+    await writeFile(join(pkg, 'server.mjs'), `
+      import { PassThrough } from 'node:stream';
+      export default { async activate(host) {
+        const registry = host.services.get('riffet.speech-output', 'providers', '^1');
+        await registry.register({
+          id: 'custom', title: 'Independent',
+          voices: [{ id: 'Yuewen', title: 'Sample', languages: ['zh'] }],
+          capabilities: { input: 'incremental', output: 'stream', maxSegmentChars: 30,
+            concurrency: 1, processing: 'local', cancellation: 'cooperative' },
+          async ready() { return true; },
+          createSession() {
+            const audio = new PassThrough({ objectMode: true });
+            return {
+              audio, write(text) { audio.write(Uint8Array.of(0, text.length)); },
+              flush() { audio.end(); }, cancel() { audio.destroy(); }, close() { audio.destroy(); },
+            };
+          }
+        });
+        return {};
+      } };`);
+    const registry = new PluginRegistry({ stateDir: await stateDir(), developmentPackages: [pkg] });
+    try {
+      await registry.refresh();
+      await registry.update(id, { enablement: 'on' });
+      expect(await byId(registry, 'acme.audio')).toMatchObject({ enabled: true });
+      const signal = new AbortController().signal;
+      const query = async (params: Record<string, unknown>) =>
+        await registry.query(id, id + '/synthesize').handler.run({ params, signal }) as { id: string; pcm: string };
+      const key = 'acme.audio/custom/Yuewen';
+      expect(await query({ op: 'list' })).toContainEqual(expect.objectContaining({ id: key }));
+      await registry.changePage(id, { run: { action: 'select', item: '|' + key + '|local' } }, undefined, true, signal);
+      const open = await query({ op: 'open' });
+      expect(open).toMatchObject({ capabilities: { input: 'incremental', maxSegmentChars: 30 } });
+      const call = (op: string, text?: string) => query({ op, id: open.id, text });
+      await call('write', 'one');
+      expect(await call('read')).toMatchObject({ pcm: 'AAM=', done: false });
+      const pending = call('read');
+      await call('write', 'two!');
+      expect(await pending).toMatchObject({ pcm: 'AAQ=' });
+      await call('flush');
+      expect(await call('read')).toMatchObject({ done: true });
+      await call('write', 'again');
+      await call('read');
+      await registry.update('acme.audio', { enablement: 'off' });
+      await expect(call('read')).rejects.toThrow();
+      await expect(query({ op: 'open' })).rejects.toThrow();
+    } finally { await registry.close(); }
+  });
+
   it('turns a dependent off and on again when an optional dependency comes or goes', async () => {
     const used: boolean[] = [];
     const disposed = vi.fn();

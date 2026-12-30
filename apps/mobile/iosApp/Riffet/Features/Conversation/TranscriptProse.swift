@@ -89,8 +89,10 @@ struct TranscriptProseStyle: @unchecked Sendable {
 struct TranscriptProseFooter: Hashable, Sendable {
     let text: String
     var time: String? = nil
-    /// Timeline item key when this reply can be bookmarked (`SessionMarks`).
-    var markKey: String? = nil
+    /// Only a reply has an item key. A process footer may also carry copyable text.
+    var answerKey: String? = nil
+    var turn: String? = nil
+    var canMark: Bool = false
     var marked: Bool = false
 }
 

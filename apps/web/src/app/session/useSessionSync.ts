@@ -106,7 +106,7 @@ function turnList(outline: readonly TurnOutlineV3[], rows: readonly TimelineRow[
     const key = promptOf.get(turn.turn);
     const preview = turn.preview?.trim() || (turn.hasAttachments ? t`附件` : '');
     const refs = [...new Set([turn.turnId, ...(turn.runId ? [turn.runId] : []), ...(key ? byKey.get(key)?.refs ?? [] : [])])];
-    return { turn: turn.turn, key: key ?? `${OUTLINE_TURN}${turn.turn}`, text: (key && byKey.get(key)?.text) || preview, at: (key && byKey.get(key)?.at) || turn.at, refs };
+    return { key: key ?? `${OUTLINE_TURN}${turn.turn}`, text: (key && byKey.get(key)?.text) || preview, at: (key && byKey.get(key)?.at) || turn.at, refs };
   });
   const seen = new Set(listed.map((turn) => turn.key));
   return [...listed, ...loaded.filter((turn) => !seen.has(turn.key))];
@@ -643,7 +643,7 @@ export function useSessionSync(session: Session, { onSessionChanged, onError, no
   useMemo(() => {
     const held = derived.current;
     const turns = turnList(synced.outline.turns, promptRows, turnsOf(prompts));
-    if (turns.length !== held.turns.length || turns.some((turn, index) => { const prior = held.turns[index]!; return turn.turn !== prior.turn || turn.key !== prior.key || turn.text !== prior.text || turn.at !== prior.at || turn.refs?.join() !== prior.refs?.join(); })) {
+    if (turns.length !== held.turns.length || turns.some((turn, index) => { const prior = held.turns[index]!; return turn.key !== prior.key || turn.text !== prior.text || turn.at !== prior.at || turn.refs?.join() !== prior.refs?.join(); })) {
       held.turns = turns;
       held.turnsVersion += 1;
     }

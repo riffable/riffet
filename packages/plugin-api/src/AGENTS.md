@@ -40,6 +40,8 @@ co-change:
 
 ## 外部行为
 
+- `speech.ts#SpeechProvider` 的整轮接口可选。写入边界只用于传输，提供方在本次播放内选择推理边界。
+
 - `kit/context-transcript.ts#projectTranscript` 接受递归字段投影，无法编码成 JSON 时按行读取。
 
 - `kit/surface.ts#surfaceNeedsTerminalAction` 判断当前画面是否要求用户操作。`escalationReady` 只说明画面持续无法识别，可用于报告诊断和提示受阻的操作。
@@ -61,6 +63,9 @@ co-change:
 - 发布态类型与面向插件仓库 Agent 的说明由 `scripts/gen-plugin-api-released.ts` 同源生成。
 
 ## 排障
+
+- 宿主构建时打包 SDK，`riffet plugin init` 使用本机归档。检查独立安装时运行 `pnpm check:plugin-sdk`，确认项目移走后依然能解析本地开发依赖。
+- 跨仓联调先在主仓运行 `pnpm build:plugin-sdk`。构建选项 `--sdk` 只解析构建产物的公开入口，不改插件项目依赖或类型检查配置。
 
 - `kit/surface-trace.ts#replaySurfaceTrace` 的 `matched` 为假且差异为空时，检查目标帧和读屏断言。动作与结果标签只作说明。
 

@@ -3,7 +3,7 @@ import { realpath } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
-  ActionHandler, ActionOutcome, AvatarStyleProvider, CommandHandler, Contributions, DoctorCheck, Plugin, PluginHost, GatewayProtocol, PluginManifest, PluginStatus,
+  ActionHandler, ActionOutcome, AvatarStyleProvider, CommandHandler, Contributions, DoctorCheck, Plugin, PluginHost, GatewayProtocol, PluginManifest, PluginStatus, SpeechProviderService,
   ModelSourceBackend, ModelSourceProvider, PluginCommandResult, ResolvedSource, SourceEndpoint, SourceOverrides, TaskDiagnostic, TaskProvider,
 } from '@riffet/plugin-api';
 import type { ChildContributions, ChildDeviceFlow, HostToChild } from '../../../../packages/plugin-api/src/runtime/protocol.js';
@@ -18,6 +18,7 @@ import { PluginProcess } from './process.js';
 import { requireIsolation } from './sandbox.js';
 import { installedModelSourceProblem } from './compat.js';
 import { SourceAddresses } from './addresses.js';
+import { speechBridge, requiresSpeech, speechId } from './speech.js';
 
 // An installed package as an `Plugin`: its server entry runs in a separate process
 // (`process.ts`), and what it contributes reaches the registry as proxies that call into it. Only
@@ -456,6 +457,9 @@ export function remotePlugin(options: RemoteOptions): Plugin {
       const sandbox = isolation.kind === 'os' ? isolation : undefined;
       let egress: PluginEgress | undefined;
       let child: PluginProcess;
+      const providers = requiresSpeech(manifest) && host.services?.get<SpeechProviderService>(speechId, 'providers', '^1');
+      const speech = providers ? speechBridge(providers, (method, params, ms, signal) =>
+        child.call(method, params, ms, signal), scope.signal) : undefined;
       let failure: string | undefined;
       const stop = async (graceMs?: number) => {
         egress?.stopForwarding();
@@ -476,7 +480,8 @@ export function remotePlugin(options: RemoteOptions): Plugin {
       if (failure) throw new Error(failure);
       child = new PluginProcess({
         runtime: runtimeFile(), packageRoot, stateDir, network, sandbox, egress,
-        serve: (method, params) => service.serve(method, params),
+        serve: (method, params) => speech && (method === 'speech.register' || method === 'speech.remove')
+          ? speech.serve(method, params) : service.serve(method, params),
         onFailure: fail,
         onLog: message => host.logger?.info(message),
         redact: options.redact,
@@ -498,7 +503,7 @@ export function remotePlugin(options: RemoteOptions): Plugin {
       const facts = service.facts();
       sent = JSON.stringify([options.settings(), options.secrets(), facts]);
       await child.call('load', { entry, pluginId: manifest.id, stateDir, settings: { ...options.settings() }, secrets: { ...options.secrets() }, ...facts, granted: [...options.granted] }, TIMEOUTS.load);
-      const description = describedByChild(await child.call('activate', { generation: scope.generation }, TIMEOUTS.activate));
+      const description = describedByChild(await child.call('activate', { generation: scope.generation, speech: speech?.options }, TIMEOUTS.activate));
 
       // A profile names a model source by id alone, and these hold a profile's API key: an installed package may only provide ids in its own namespace (`<pluginId>.<name>`), never one a built-in source has or could have (those have no dot), whether or not that built-in is on.
       for (const { id } of description.modelSources) {

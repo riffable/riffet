@@ -146,6 +146,7 @@ final class MacDictationSession {
     private func apply(_ next: DictationState) {
         state = next
         if next.phase == .failed {
+            GlobalDictation.shared.releaseMicrophone(self)
             if MacDictationMicrophone.permissionDenied { permissionDenied = true }
         } else if next.phase == .idle {
             permissionDenied = false

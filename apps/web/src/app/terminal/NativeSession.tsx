@@ -58,6 +58,7 @@ import { HandoffDialog, SaveAutomationDialog } from '../session/SessionHandoff';
 import { AttemptStrip } from '../session/Attempts';
 import { promptBefore, shareMessages, shareModelName, ShareSessionContext, type ShareSession } from '../marks/ShareImage';
 import { MessageCommandsContext } from '../session/messageCommands';
+import { useReplySpeech } from '../session/useReplySpeech';
 import { useLists, useStores, useUi } from '../state/stores';
 import { paintPaneWidth, SUBAGENT_DEFAULT, SUBAGENT_MAX, SUBAGENT_MIN } from '../state/uiStore';
 import { useServerAvailability } from '../state/serverAvailability';
@@ -434,6 +435,9 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
     },
   }), [session.title, session.model, backendId, projectName, catalog, t]);
   const messageCommands = useMemo(() => ({ sessionId: session.id, ...(projectSystem ? { projectSystem } : {}), openModelSettings: (section: 'auxiliary' | 'quickchat') => { void stores.nav.navigate(() => { stores.nav.openSettings(section); stores.ui.setMobileSidebar(false); }, { keepUnderlying: true, history: 'push' }); } }), [session.id, projectSystem, stores.nav, stores.ui]);
+  const speech = useReplySpeech(paneActive && view === 'chat' && !subagentPage && !serverOffline && native.connected && native.loaded,
+    JSON.stringify([session.id, native.history?.generation, native.resetVersion]));
+  const mainCommands = useMemo(() => speech ? { ...messageCommands, speech } : messageCommands, [messageCommands, speech]);
   const liveActivities = useMemo(() => native.activities ?? liveBackgroundActivities(visibleTimeline), [native.activities, visibleTimeline, native.timelineVersion]);
   const { liveOutputItems, editingPaths } = useNativeLiveOutputs({
     sessionId: session.id, projectId: session.projectId, root, assistant, outputs: native.outputs, timeline: visibleTimeline, timelineVersion: native.timelineVersion,
@@ -661,7 +665,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const viewsKey = viewIds.join();
   useViewShortcuts(viewIds, changeView, switcher && paneActive);
   const { header, terminalActions } = useNativeSessionHeader({
-    renderHeader, session, transcriptScrollRef, onSessionChanged, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
+    renderHeader, session, native, backendCapabilities, serverAvailability, serverOffline, mobileViewport, layout, assistant, archived, held, live, starting, sendingInitial, phase, busy, working,
     silentConfigBoot, connectionNotice, providerFailureOwnedByAction, knownRequiredAction: Boolean(knownRequiredAction), recognizedInteraction, unknownAttention, supportsTerminal, terminalLive, drawer, openTerminal,
     approval, pickerBlocked, reopen, reopenDisabled, repairingNativeModel, restartingBackend, restartBackend, runtimeActionPending: Boolean(pendingRuntimeAction), runRuntimeAction, switchView, setDialog,
     view, changeView, switcher, placement: prefs.placement, viewsKey, offered, subagentOpen: subagentPage, subagentSplit, composerFullscreen, returnAction, liveOutputItems, editingPaths, infoNotice,
@@ -873,7 +877,7 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
         >
         <SessionMarksContext.Provider value={marks}>
         <ShareSessionContext.Provider value={shareSession}>
-        <MessageCommandsContext.Provider value={messageCommands}>
+        <MessageCommandsContext.Provider value={mainCommands}>
         <CollaborationRowsContext.Provider value={collaborationRows}>
         <RoomActionsContext.Provider value={roomActions}>
         <TranscriptView

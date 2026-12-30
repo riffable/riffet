@@ -1,6 +1,6 @@
 import { build, type Metafile, type Plugin } from 'esbuild';
 import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { BuildInfo } from '@contracts';
 import { buildPreviewAssets } from '../apps/server/src/previews/browser-assets.js';
@@ -78,6 +78,14 @@ try {
   await writeFile(snapshot, captured, { flag: 'wx', mode: 0o444 });
   execFileSync(process.execPath, ['scripts/build-info.mjs', '--verify', snapshot], { stdio: 'inherit' });
   await mkdir('dist',{recursive:true});
+  // Stage a fresh SDK so old archives cannot leak into an incremental host build.
+  const sdk = resolve(directory, 'plugin-sdk');
+  execFileSync(process.execPath, ['scripts/build-plugin-sdk.mjs', '--out', sdk], { stdio: 'inherit' });
+  for (const path of ['riffet-plugin.json', 'server/index.mjs']) {
+    await cp(resolve('packages/plugin-api/templates/speech', path), resolve(sdk, 'speech-provider', path));
+  }
+  await rm('dist/plugin-sdk', { recursive: true, force: true });
+  await rename(sdk, 'dist/plugin-sdk');
   const { metafile } = await build({entryPoints,outdir:'dist',bundle:true,platform:'node',format:'esm',target:'node22',packages:'external',sourcemap:true,metafile:true,plugins:pluginsModule ? [pluginsModule.plugin] : [],define:{__RIFFET_BUILD_RECORD__:JSON.stringify(record)}});
   // Lingui macros are compile-time only. A web module the server bundles cannot use one: with
   // node_modules left external the import survives, and the server dies at startup on the macro's

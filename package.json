@@ -1,7 +1,7 @@
 {
   "name": "riffet",
-  "version": "0.18.0",
-  "buildNumber": 26123001,
+  "version": "0.19.0",
+  "buildNumber": 26123002,
   "private": true,
   "type": "module",
   "description": "A self-hosted workbench and personal assistant for Cursor, Codex, Claude Code, Antigravity, TRAE CLI, Factory Droid, DeepSeek Harness and pi, reachable from a browser, Mac, phone or Feishu",
@@ -108,6 +108,7 @@
     "gen:marks": "tsx scripts/gen-agent-marks.ts",
     "gen:marks:check": "tsx scripts/gen-agent-marks.ts --check",
     "build:plugin-sdk": "node scripts/build-plugin-sdk.mjs",
+    "check:plugin-sdk": "pnpm build:plugin-sdk && node scripts/check-plugin-sdk.mjs",
     "build:site": "tsx scripts/build-site.ts"
   },
   "dependencies": {

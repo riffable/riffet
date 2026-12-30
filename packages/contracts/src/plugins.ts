@@ -359,6 +359,8 @@ export interface PluginDeclarations {
   sharePublisher?: { title: LocalizedText };
   /** A dictation recognizer (docs/VOICE.md §3), offered in 语音输入 settings whether or not the plugin is on. */
   speechRecognizer?: { title: LocalizedText };
+  /** An answer menu action. Only the built-in adaptive provider can receive selected prose, after explicit configuration. */
+  speechOutput?: { engine: 'device' | 'adaptive'; voice?: string };
   actions?: Array<{ id: string; label: string; kind: 'run' | 'device-flow' }>;
   views?: ViewDeclaration[];
   commands?: CommandDeclaration[];
@@ -403,6 +405,7 @@ export const DECLARATION_SCOPES: Readonly<Record<keyof PluginDeclarations, LinkS
   modelSources: 'object',
   sharePublisher: 'object',
   speechRecognizer: 'global',
+  speechOutput: 'global',
   actions: 'global',
   // Each view by its location: VIEW_LOCATION_SCOPES.
   views: 'object',
@@ -451,6 +454,7 @@ const DECLARATION_GROUPS: Readonly<Record<keyof PluginDeclarations, PluginGroup 
   tasks: 'panels',
   // Dictation and the Agent's tools are both offered in a conversation's composer.
   speechRecognizer: 'sessions',
+  speechOutput: 'sessions',
   agentTools: 'sessions',
   sharePublisher: 'share',
   imChannels: 'bots',

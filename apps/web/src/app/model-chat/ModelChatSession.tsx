@@ -20,6 +20,7 @@ import { useComposerQuotes } from '@/app/session/composerQuotes';
 import { SessionMarksContext, SessionMarksSection, useSessionMarks } from '@/app/session/marks';
 import { useSessionReturn } from '@/app/session/useSessionReturn';
 import { MessageCommandsContext } from '@/app/session/messageCommands';
+import { useReplySpeech } from '@/app/session/useReplySpeech';
 import type { Choice, ContextUsage } from '@/app/session/model';
 import { ContentColumn } from '@/app/session/sessionLayout';
 import {
@@ -514,10 +515,12 @@ export function ModelChatSession({
     },
   }), [session.title, turns, primaryModel, catalog?.models]);
 
+  const speech = useReplySpeech(paneActive && connected && !server.offline && snapshot?.sessionId === session.id,
+    JSON.stringify([session.id, snapshot?.activeLeafId]));
   const messageCommands = useMemo(() => ({
-    sessionId: session.id,
+    sessionId: session.id, speech,
     openModelSettings: () => openInspector('params'),
-  }), [session.id, openInspector]);
+  }), [session.id, openInspector, speech]);
 
   const headerSlots = useMemo<HeaderSlots>(() => ({
     usage,

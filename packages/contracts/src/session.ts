@@ -128,8 +128,6 @@ export interface Session {
    * device. Only moves forward. Missing on a server that predates read state, which reads as seen.
    */
   seenActivityAt?: string;
-  /** Explicitly saved main-lane outline key, shared by this conversation's readers. */
-  readingTurn?: string;
   /**
    * When the conversation last entered an active state (starting, running, waiting, cancelling).
    * Active conversations sort by it, so a streaming turn does not reshuffle them; only meaningful

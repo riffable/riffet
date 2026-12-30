@@ -87,6 +87,9 @@
       Package visibility hides them otherwise, and each is opened only if it resolves and is exported.
     -->
     <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
         <package android:name="com.oplus.battery" />
         <package android:name="com.coloros.safecenter" />
         <package android:name="com.oppo.safe" />

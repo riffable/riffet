@@ -251,7 +251,6 @@ data class Session(
     val lastActivityAt: String? = null,
     /** How far the owner has read, on any device; only moves forward. Missing on a server without read state, which reads as seen. */
     val seenActivityAt: String? = null,
-    val readingTurn: String? = null,
     /**
      * When the conversation last entered an active state (starting, running, waiting, cancelling).
      * Active conversations sort by it, so a streaming turn does not reshuffle them; only meaningful

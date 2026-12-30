@@ -67,6 +67,7 @@ final class Workbench {
     enum Role { case main, window }
 
     let role: Role
+    let replySpeech = AppleReplySpeech()
     /// The conversation a `window` workbench is pinned to; set when it first opens it and kept, so
     /// opening anything else from the window goes to another window.
     @ObservationIgnored private(set) var windowSessionId: String?
@@ -340,6 +341,9 @@ final class Workbench {
     private(set) var backends: [NativeBackendCatalogEntry] = []
     /// The server's plugins, shared with every window: which plugin views the inspector can offer.
     var plugins: [PluginDescriptor] { PluginsStore.shared.items }
+    var speechOutput: SpeechOutputDeclaration? {
+        plugins.first { $0.replyOutput != nil }?.replyOutput
+    }
     /// What the task providers say each project is (`android`, ...): what a view's `projectType`
     /// condition is judged against. A project is read when a view list first needs it, again after a
     /// minute and when the plugins change; until the answer arrives it has no type.
@@ -500,7 +504,6 @@ final class Workbench {
         let switched = session?.id != previous?.id
         if switched {
             actionToast = nil
-            if focus?.readingTurn != nil { focus = nil }
             if showsCanvasPage { showsCanvasPage = false }
         }
         if let session, let current = selected {
@@ -656,7 +659,7 @@ final class Workbench {
             && a.nativeSessionId == b.nativeSessionId && a.terminalId == b.terminalId
             && a.model == b.model && a.mode == b.mode && a.approval == b.approval && a.error == b.error
             && a.configRevision == b.configRevision && a.resumePicker == b.resumePicker && a.projectId == b.projectId
-            && a.titleSource == b.titleSource && a.kind == b.kind && a.readingTurn == b.readingTurn
+            && a.titleSource == b.titleSource && a.kind == b.kind
     }
 
     // MARK: Derived

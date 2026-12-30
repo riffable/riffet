@@ -20,7 +20,12 @@ final class ComposerVoice {
             DispatchQueue.main.async { [weak self] in if let self, self.selection == picked { self.selectionText = draft.text } }
         })
     }
-    private(set) var dictation: DictationState?
+    private(set) var dictation: DictationState? {
+        didSet {
+            let recording = dictation?.phase == .recording
+            if recording != (oldValue?.phase == .recording) { AppleReplySpeech.setListening(recording) }
+        }
+    }
     let hold = RiffetVoiceHold()
     /// What the layout looked like when the press began; it stays so while the overlay is up, or the bar under the finger would move.
     private var frozenEmpty = true

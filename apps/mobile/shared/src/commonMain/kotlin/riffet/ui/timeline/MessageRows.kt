@@ -407,6 +407,7 @@ internal fun AssistantRow(
                 MessageMenuButton(
                     text = item.text,
                     selectText = page != null,
+                    answer = item.takeIf { settled && !stopped && !streaming },
                     marked = marked,
                     onToggleMark = markActions?.takeIf { markable(item) }?.let { { it.toggle(item, item.text) } },
                 )

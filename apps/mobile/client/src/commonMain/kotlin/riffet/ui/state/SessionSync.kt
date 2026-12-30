@@ -539,7 +539,7 @@ internal class SessionSync(
                 outlineJob = null
                 outlineUpdates = null
                 core.reduceDial(token) { state ->
-                    state.copy(interactionObservation = state.interactionObservation + 1)
+                    state.copy(interactionObservation = state.interactionObservation + 1, timelineReset = state.timelineReset + 1)
                 }
                 // The rows on screen stay until the snapshot replaces them; nothing stored of the old generation can be resumed.
                 lock.withLock {
@@ -803,17 +803,6 @@ internal class SessionSync(
     /** Replaces the window with the rows around [pos]; cancels any in-flight older/newer page so a jump is never dropped. */
     fun jumpTo(pos: Long) { replaceWindow(pos) }
 
-    fun startTurnJump(sessionId: String, turn: String, pos: Long): TurnJump? {
-        if (main?.sessionId != sessionId) return null
-        var applied = false
-        val job = replaceWindow(pos, turn) { applied = true } ?: return null
-        return TurnJump(job) {
-            val state = core.value
-            applied && jumpJob === job && state.sessionId == sessionId &&
-                state.timeline.any { it.event.turn == turn && it.event.sequence == pos }
-        }
-    }
-
     /**
      * Back to the newest rows after paging or jumping away: cancels in-flight older/newer pages and
      * fetches the latest window over HTTP while keeping the live SSE stream open (falling back to a
@@ -1000,15 +989,15 @@ internal class SessionSync(
         if (before) beforeJob = job else afterJob = job
     }
 
-    private fun replaceWindow(at: Long, turn: String? = null, published: () -> Unit = {}): Job? {
-        if (hooks.unauthenticated.value || hooks.paused()) return null
-        val lane = main ?: return null
+    private fun replaceWindow(at: Long) {
+        if (hooks.unauthenticated.value || hooks.paused()) return
+        val lane = main ?: return
         val held = core.value
-        if (held.sessionId != lane.sessionId) return null
+        if (held.sessionId != lane.sessionId) return
         cancelPagingJobs(clearErrors = true)
         val epoch = held.epoch
         val myJump = jumpRequest
-        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        jumpJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var began = false
             var markedLoading = false
             try {
@@ -1031,8 +1020,6 @@ internal class SessionSync(
                     }
                     return@launch
                 }
-                // An outline can age out. Never replace the reader's window with a neighbour.
-                if (turn != null && page.rows.none { it.turn == turn && it.pos == at }) return@launch
                 var shouldSave = false
                 lock.withLock {
                     if (core.value.epoch != epoch || jumpRequest != myJump || main !== lane) return@launch
@@ -1042,7 +1029,6 @@ internal class SessionSync(
                     if (began) { rows.endPage(); began = false }
                     if (!merged.applied) return@launch
                     publishLocked(core.value.dial, lane, requested = true)
-                    published()
                     shouldSave = !rows.hasAfter
                 }
                 if (shouldSave) scheduleSave(lane)
@@ -1061,7 +1047,7 @@ internal class SessionSync(
                     core.reduce(epoch) { if (jumpRequest == myJump) it.copy(loadingHistory = false) else it }
                 }
             }
-        }.also { jumpJob = it }
+        }
     }
 
     /**

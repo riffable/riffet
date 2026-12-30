@@ -24,10 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
-import riffet.ui.page.LocalRiffetSnackbar
 import androidx.compose.foundation.shape.RoundedCornerShape
 import riffet.ui.icons.Icon
 import androidx.compose.material3.Text
@@ -58,13 +54,6 @@ import riffet.ui.timeline.StatusDot
 import riffet.ui.timeline.TimelineRow
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_jump_messages
-import riffet_mobile.shared.generated.resources.reading_save
-import riffet_mobile.shared.generated.resources.reading_saved
-import riffet_mobile.shared.generated.resources.reading_resume
-import riffet_mobile.shared.generated.resources.reading_clear
-import riffet_mobile.shared.generated.resources.reading_cleared
-import riffet_mobile.shared.generated.resources.reading_missing
-import riffet_mobile.shared.generated.resources.reading_failed
 import riffet_mobile.shared.generated.resources.session_older_failed
 import riffet_mobile.shared.generated.resources.session_retry
 import riffet_mobile.shared.generated.resources.session_turn_locator
@@ -250,8 +239,6 @@ private fun firstLine(text: String): String =
 internal fun TurnNavigator(
     ticks: List<TurnTick>,
     activeIndex: Int,
-    savedTurn: String?,
-    saveTurn: suspend (String) -> String?,
     onJump: (Int) -> Unit,
     modifier: Modifier = Modifier,
     /** The transcript is moving. The pill shows where you are while it does and leaves the text alone at rest. */
@@ -261,31 +248,8 @@ internal fun TurnNavigator(
     val colors = LocalRiffetColors.current
     val typography = LocalRiffetTypography.current
     var open by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val snackbar = LocalRiffetSnackbar.current
-    var saving by remember { mutableStateOf(false) }
-    val failed = stringResource(Res.string.reading_failed)
-    val saved = stringResource(Res.string.reading_saved)
-    val cleared = stringResource(Res.string.reading_cleared)
-    fun save(turn: String) {
-        open = false
-        if (saving) return
-        saving = true
-        scope.launch {
-            try {
-                val confirmed = saveTurn(turn).orEmpty() == turn
-                snackbar?.show(if (!confirmed) failed else if (turn.isEmpty()) cleared else saved)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                snackbar?.show(failed)
-            } finally {
-                saving = false
-            }
-        }
-    }
     // Like a scroll indicator: there while the transcript moves or its list is open, gone a moment after.
-    var shown by remember { mutableStateOf(scrolling || savedTurn != null) }
+    var shown by remember { mutableStateOf(scrolling) }
     LaunchedEffect(scrolling, open) {
         if (scrolling || open) shown = true else {
             delay(PILL_LINGER_MS)
@@ -331,26 +295,6 @@ internal fun TurnNavigator(
             panelWidth = 280.dp,
             scrollContent = false,
         ) {
-            // Only outline ticks carry the server's stable turn key, including unloaded turns.
-            val active = ticks.getOrNull(activeIndex)?.takeIf { it.pos != null }
-            if (savedTurn != null) {
-                val target = ticks.indexOfFirst { it.key == savedTurn && it.pos != null }
-                val missing = stringResource(Res.string.reading_missing)
-                RiffetMenuItem(
-                    text = stringResource(Res.string.reading_resume),
-                    value = if (target >= 0) (target + 1).toString() else null,
-                    onClick = {
-                        open = false
-                        if (target >= 0) onJump(target) else snackbar?.show(missing)
-                    },
-                )
-            }
-            if (active != null && active.key != savedTurn) {
-                RiffetMenuItem(stringResource(Res.string.reading_save), { save(active.key) }, enabled = !saving)
-            }
-            if (savedTurn != null) {
-                RiffetMenuItem(stringResource(Res.string.reading_clear), { save("") }, enabled = !saving)
-            }
             RiffetMenuLabel(stringResource(Res.string.session_jump_messages))
             val menuState = rememberLazyListState((activeIndex - 2).coerceAtLeast(0))
             LazyColumn(state = menuState, modifier = Modifier.weight(1f, fill = false)) {

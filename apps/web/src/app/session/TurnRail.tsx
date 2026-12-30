@@ -9,8 +9,6 @@ import { TRANSCRIPT_ATTR } from './readingAnchor';
 import { useViewPrefs } from './viewPrefs';
 
 export interface Turn {
-  /** Stable main-lane outline identifier. Local prompts do not have one yet. */
-  turn?: string;
   key: string;
   text: string;
   /** When the prompt was sent. */
@@ -109,7 +107,7 @@ const PIN_TTL_MS = 500;
 const JUMP_OFFSET = 24;
 
 /** Offset within the viewport. Only the actual tail uses the last visible row. */
-export function readingLine(scroller: HTMLElement, hasMoreLater?: boolean): number {
+function readingLine(scroller: HTMLElement, hasMoreLater?: boolean): number {
   return !hasMoreLater && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= TAIL_SLACK
     ? Infinity : Math.min(96, scroller.clientHeight * 0.2);
 }
@@ -187,7 +185,7 @@ function turnTop(scroller: HTMLElement, column: HTMLElement | null, key: string)
 }
 
 export interface TurnNavigation {
-  jump(key: string, unavailable?: () => void): void;
+  jump(key: string): void;
 }
 
 interface TurnTracking {
@@ -290,7 +288,7 @@ function useActiveTurn({ reading, hasMoreLater, turns, turnsVersion = 0, scrollR
     };
   }, [turns, turnsVersion, scrollRef, columnRef, rows, hasMoreLater]);
 
-  const jump = (key: string, unavailable?: () => void) => {
+  const jump = (key: string) => {
     awaitedRef.current = undefined;
     const scroller = scrollRef.current;
     const mounted = scroller ? turnTop(scroller, columnRef.current, key) : undefined;
@@ -306,7 +304,6 @@ function useActiveTurn({ reading, hasMoreLater, turns, turnsVersion = 0, scrollR
         if (awaitedRef.current !== request) return;
         if (!loaded || request.version !== navigationVersion.current) {
           awaitedRef.current = undefined;
-          if (request.version === navigationVersion.current) unavailable?.();
           return;
         }
         request.key = loaded;
@@ -314,7 +311,7 @@ function useActiveTurn({ reading, hasMoreLater, turns, turnsVersion = 0, scrollR
       });
       return;
     }
-    if (!scroller || top === undefined) return unavailable?.();
+    if (!scroller || top === undefined) return;
     const target = Math.max(0, top - JUMP_OFFSET);
     const index = turns.findIndex((turn) => turn.key === key);
     if (index >= 0) {

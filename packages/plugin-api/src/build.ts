@@ -1,12 +1,17 @@
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import type { Plugin as EsbuildPlugin } from 'esbuild';
 import { watch } from 'node:fs';
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { canonicalPath, isWithinPath } from './kit/paths.js';
 import { manifestSchema } from './manifest.js';
-import { packPlugin, validatePackage, type ArchiveFormat, type Packed, type PluginPackageManifest } from './tooling.js';
+import { packPlugin, validatePackage, type ArchiveFormat, type CheckedPackage, type Packed, type PluginPackageManifest } from './tooling.js';
 
-export interface PluginBuildOptions { entries?: string[] }
-export interface PluginBuildResult { manifest: PluginPackageManifest; directory: string; sourceDirectory: string }
+export interface PluginBuildOptions {
+  entries?: string[];
+  /** Resolve public SDK imports against a checkout after pnpm build:plugin-sdk. */
+  sdk?: string;
+}
+export interface PluginBuildResult { checked: CheckedPackage; manifest: PluginPackageManifest; directory: string; sourceDirectory: string }
 export interface PluginPackOptions extends PluginBuildOptions { format?: ArchiveFormat; out?: string }
 export interface PluginPackResult extends Packed, PluginBuildResult { file: string }
 export interface PluginWatchOptions extends PluginBuildOptions {
@@ -18,6 +23,40 @@ export interface PluginWatcher { initial: PluginBuildResult; close: () => void }
 const has = async (file: string) => (await stat(file).catch(() => undefined))?.isFile() === true;
 const ignored = /(?:^|[\\/])(?:dist|node_modules|vendor|tests?|__tests__|\.git|\.DS_Store)(?:[\\/]|$)/;
 const inside = (root: string, path: string) => path.startsWith(root + sep);
+
+// Resolve exactly the published exports, even for imports from shared code outside the
+// plugin. Whole-directory aliases would also expose private files and tsconfig paths.
+async function localSdk(checkout: string): Promise<EsbuildPlugin> {
+  const entries = new Map<string, string>();
+  for (const name of ['plugin-api', 'plugin-web', 'contracts']) {
+    const dir = resolve(checkout, 'packages', name);
+    const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8').catch(() => {
+      throw new Error(`--sdk requires a Riffet checkout (missing packages/${name}/package.json in ${checkout})`);
+    })) as { name: string; exports: Record<string, string | { import: string }> };
+    if (pkg.name !== `@riffet/${name}`) throw new Error(`Unexpected SDK package in ${dir}`);
+    for (const [key, value] of Object.entries(pkg.exports)) {
+      const file = resolve(dir, typeof value === 'string' ? value : value.import);
+      if (!inside(dir, file) || !(await has(file))) throw new Error(`Missing SDK export ${file}. Run pnpm build:plugin-sdk in ${checkout}`);
+      entries.set(pkg.name + key.slice(1), file);
+    }
+  }
+  return {
+    name: 'riffet-local-sdk',
+    setup(builder) {
+      builder.onResolve({ filter: /^@riffet\/(plugin-api|plugin-web|contracts)(\/|$)/ }, ({ path }) => {
+        const file = entries.get(path);
+        if (!file) throw new Error(`${path} is not exported by the local SDK`);
+        // Use package names in source maps. A path relative to the checkout can
+        // otherwise include the author's home directory in a distributed archive.
+        return { path, namespace: 'riffet-sdk' };
+      });
+      builder.onLoad({ filter: /.*/, namespace: 'riffet-sdk' }, async ({ path }) => {
+        const file = entries.get(path)!;
+        return { contents: await readFile(file), resolveDir: dirname(file), loader: file.endsWith('.json') ? 'json' : 'js' };
+      });
+    },
+  };
+}
 
 async function sourceFile(root: string, name: string): Promise<string> {
   const file = resolve(root, name);
@@ -49,8 +88,8 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
   const root = await realpath(resolve(sourceDir));
   // A previously built package remains a valid input to pack/check without source scaffolding.
   if (basename(root) === 'package' && basename(dirname(root)) === 'dist') {
-    const { manifest } = await validatePackage(root);
-    return { manifest, directory: root, sourceDirectory: root };
+    const checked = await validatePackage(root);
+    return { checked, manifest: checked.manifest, directory: root, sourceDirectory: root };
   }
   const manifest = manifestSchema.parse(JSON.parse(await readFile(join(root, 'riffet-plugin.json'), 'utf8'))) as PluginPackageManifest;
   const metadata = JSON.parse(await readFile(join(root, 'package.json'), 'utf8').catch((error: NodeJS.ErrnoException) => {
@@ -68,6 +107,7 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
     if (!/^[a-z0-9][a-z0-9.-]*$/.test(name) || name === '.' || name === '..') throw new Error('entry name must use lowercase letters, digits, dots or hyphens');
     if (typeof source !== 'string' || !source) throw new Error(`Invalid source for entry ${name}`);
   }
+  const plugins = options.sdk === undefined ? [] : [await localSdk(options.sdk)];
   const target = join(root, 'dist', 'package');
   await mkdir(dirname(target), { recursive: true });
   const output = await mkdtemp(join(root, 'dist', '.package-'));
@@ -94,12 +134,12 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
         if (outputName === entryName) throw new Error(`Additional entry ${name} replaces entries.server`);
         entryPoints[outputName] = await sourceFile(root, file);
       }
-      await build({ absWorkingDir: root, entryPoints, outdir: output, outExtension: { '.js': extname(manifest.entries.server) }, bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'bundle', sourcemap: true, legalComments: 'linked' });
+      await build({ plugins, absWorkingDir: root, entryPoints, outdir: output, outExtension: { '.js': extname(manifest.entries.server) }, bundle: true, platform: 'node', format: 'esm', target: 'node22', packages: 'bundle', sourcemap: true, legalComments: 'linked' });
     }
     if (manifest.entries?.web) {
       const { build } = await import('esbuild');
       const source = await firstSource(root, ['web/index.ts', 'web/index.tsx', 'web/index.mjs', 'web/index.js', manifest.entries.web]);
-      await build({ absWorkingDir: root, entryPoints: [source], outfile: join(output, manifest.entries.web), bundle: true, platform: 'browser', format: 'iife', target: 'es2023', legalComments: 'linked' });
+      await build({ plugins, absWorkingDir: root, entryPoints: [source], outfile: join(output, manifest.entries.web), bundle: true, platform: 'browser', format: 'iife', target: 'es2023', legalComments: 'linked' });
     }
     // Bundled runtime dependency licenses travel with the artifact; development dependencies do not.
     for (const name of Object.keys(metadata.dependencies ?? {})) {
@@ -110,7 +150,7 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
         if (await has(source)) { await mkdir(join(output, 'licenses'), { recursive: true }); await cp(source, join(output, 'licenses', `${name.replaceAll('/', '-')}-${filename}`)); }
       }
     }
-    await validatePackage(output);
+    const checked = await validatePackage(output);
     const previous = `${output}.previous`;
     let hadPrevious = false;
     try { await rename(target, previous); hadPrevious = true; }
@@ -118,7 +158,7 @@ export async function buildPlugin(sourceDir = '.', options: PluginBuildOptions =
     try { await rename(output, target); }
     catch (error) { if (hadPrevious) await rename(previous, target); throw error; }
     if (hadPrevious) await rm(previous, { recursive: true, force: true });
-    return { manifest, directory: target, sourceDirectory: root };
+    return { checked, manifest, directory: target, sourceDirectory: root };
   } finally { await rm(output, { recursive: true, force: true }); }
 }
 

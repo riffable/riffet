@@ -15,7 +15,7 @@
 // A failing line is a break: make the change additive, or bump `PLUGIN_API_VERSION` (and the SDK version with a new baseline).
 
 import type * as Current from './index.js';
-import type * as Released from '../released/1.0.0/index.js';
+import type * as Released from '../released/1.1.0/index.js';
 
 /**
  * Proposed members are outside the stability promise. Generic capabilities whose state, UI, permission boundary or
@@ -91,6 +91,10 @@ export type PluginProvided = [
   Assert<Accepts<Current.CommandHandler, Released.CommandHandler>>,
   Assert<Accepts<Current.PluginPageProvider, Released.PluginPageProvider>>,
   Assert<Accepts<Current.AvatarStyleProvider, Released.AvatarStyleProvider>>,
+  Assert<Provides<typeof Current.SPEECH_OUTPUT_BUDGET, Record<keyof typeof Released.SPEECH_OUTPUT_BUDGET, number>>>,
+  Assert<Accepts<Current.SpeechProvider, Released.SpeechProvider>>,
+  Assert<Accepts<Current.SpeechSynthesisSession, Released.SpeechSynthesisSession>>,
+  Assert<MethodKept<Current.SpeechProviderService['register'], Released.SpeechProviderService['register']>>,
   Assert<Accepts<Current.AgentToolGroup, Released.AgentToolGroup>>,
   Assert<Accepts<Current.AgentToolDefinition, Released.AgentToolDefinition>>,
   Assert<Accepts<Current.AgentToolResult, Released.AgentToolResult>>,

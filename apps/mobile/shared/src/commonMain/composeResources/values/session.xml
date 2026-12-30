@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="session_speech_read">朗读本轮回答</string>
+    <string name="session_speech_stop">停止朗读</string>
+    <string name="session_speech_failed">无法朗读本轮回答</string>
     <!-- Shared session controls -->
     <string name="session_retry">重试</string>
     <string name="session_cancel">取消</string>
@@ -49,14 +52,6 @@
     <string name="session_turn_plan">计划</string>
     <string name="session_turn_image">图片</string>
     <string name="session_turn_locator">消息定位</string>
-    <string name="reading_save">记住当前轮次</string>
-    <string name="reading_saved">已保存，可在其他设备继续阅读</string>
-    <string name="reading_resume">继续阅读</string>
-    <string name="reading_clear">清除阅读位置</string>
-    <string name="reading_cleared">已清除阅读位置</string>
-    <string name="reading_unavailable">无法加载该轮次</string>
-    <string name="reading_missing">找不到保存的轮次</string>
-    <string name="reading_failed">无法更新阅读位置</string>
     <string name="session_jump_messages">跳到消息</string>
     <string name="session_jump_latest_unread">有新内容，回到最新</string>
     <string name="session_jump_latest">回到最新</string>

@@ -33,12 +33,18 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
   const { t, i18n } = useLingui();
   const locale = i18n.locale;
   const { lists, handlers, nav } = useStores();
-  const [trail, setTrail] = useState<string[]>(() => initialPath ? [initialPath] : []);
+  // The trail belongs to the visible content. A pending destination must not change its
+  // heading, section keys or the path used by actions until the new page arrives.
+  const [{ trail, page }, setView] = useState<{ trail: string[]; page?: PluginPage }>(() => ({
+    trail: initialPath ? [initialPath] : [],
+  }));
   const path = trail.at(-1) ?? root;
   const atRoot = trail.length === 0;
-  const [page, setPage] = useState<PluginPage>();
   const [error, setError] = useState('');
-  const [readError, setReadError] = useState('');
+  const [load, setLoad] = useState<{ trail: string[]; error?: string }>();
+  const readError = load?.error;
+  const hasDestination = !!load && load.trail !== trail;
+  const navigating = hasDestination && !readError;
   const reading = useRef<AbortController | undefined>(undefined);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,50 +59,54 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
   useLayoutEffect(() => {
     buttonScope.current = disabled ? undefined : Symbol();
     return () => { buttonScope.current = undefined; };
-  }, [pluginId, path, disabled]);
+  }, [pluginId, path, disabled, navigating]);
 
-  const read = useCallback(() => {
+  const read = useCallback((next: string[]) => {
     reading.current?.abort();
     const controller = new AbortController();
     reading.current = controller;
     const seq = ++requestSeqRef.current;
     const current = () => !controller.signal.aborted && seq === requestSeqRef.current;
-    setReadError('');
-    void api.pluginPage(pluginId, locale, controller.signal, path, as)
-      .then(answer => { if (current()) setPage(answer.page); })
-      .catch(e => { if (current()) setReadError(errorMessage(e, t`无法读取`)); });
-  }, [pluginId, locale, path, as, t]);
+    void api.pluginPage(pluginId, locale, controller.signal, next.at(-1) ?? root, as)
+      .then(answer => {
+        if (!current()) return;
+        setView({ trail: next, page: answer.page });
+        setLoad(undefined);
+      })
+      .catch(e => { if (current()) setLoad({ trail: next, error: errorMessage(e, t`无法读取`) }); });
+  }, [pluginId, locale, root, as, t]);
 
   useEffect(() => {
     lastRefreshKeyRef.current = refreshKey;
-    setPage(undefined); setError(''); setMessage('');
-    read();
+    setError(''); setMessage('');
+    read(trail);
     return () => reading.current?.abort();
-  // Refreshing the same page keeps the last reading in place.
+  // A new trail already arrived with its page. Only a change of source needs an initial read.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [read]);
 
   useEffect(() => {
-    // Leave the key pending until the write settles. The current visit owns the next read.
-    if (busy || refreshKey === lastRefreshKeyRef.current) return;
+    // A refresh must not supersede a write, navigation or its retry.
+    if (busy || hasDestination || refreshKey === lastRefreshKeyRef.current) return;
     lastRefreshKeyRef.current = refreshKey;
-    read();
-  }, [refreshKey, read, busy]);
+    read(trail);
+  }, [refreshKey, read, busy, hasDestination, trail]);
 
   // State that changes on its own (a download): read again while the page asks for it.
   useEffect(() => {
-    if (!page?.refreshMs) return;
+    if (!page?.refreshMs || load) return;
     const timer = window.setTimeout(() => {
       if (busyRef.current) return;
-      read();
+      read(trail);
     }, page.refreshMs);
     return () => window.clearTimeout(timer);
-  }, [page, read]);
+  }, [page, read, trail, load]);
 
   const change = async (body: Omit<PluginPageChange, 'locale'>, destructive = false) => {
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setError(''); setMessage('');
     reading.current?.abort();
+    setLoad(undefined);
     if (destructive) onBusyChange?.(true);
     // Invalidate any in-flight background GET so stale reads never overwrite this write.
     const seq = ++requestSeqRef.current;
@@ -108,7 +118,7 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
       if (answer.usageInvalidation) invalidateModelUsage({ ...answer.usageInvalidation, serverId: '' }, { retainBase: true });
       onChanged?.();
       if (destructive && answer.message && leftPage()) toast.info(answer.message);
-      if (isCurrent()) { setPage(answer.page); setReadError(''); setMessage(answer.message ?? ''); }
+      if (isCurrent()) { setView({ trail, page: answer.page }); setMessage(answer.message ?? ''); }
     } catch (e) {
       const message = errorMessage(e, t({ message: '操作失败' }));
       if (destructive && leftPage()) toast.error(message);
@@ -130,9 +140,15 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
   };
   const locked = disabled || busy;
   const reveal = async (key: string) => (await api.revealSecret({ kind: 'plugin', pluginId, key })).value;
+  const navigate = (next: string[]) => {
+    if (busyRef.current) return;
+    setError(''); setMessage('');
+    setLoad({ trail: next });
+    read(next);
+  };
   const open = (next: string) => {
     if (elsewhere?.pages.includes(next)) elsewhere.open(next);
-    else if (trail.length < PLUGIN_PAGE_BUDGET.subpageDepth) setTrail([...trail, next]);
+    else if (trail.length < PLUGIN_PAGE_BUDGET.subpageDepth) navigate([...trail, next]);
   };
   const openSession = (id: string) => {
     const target = lists.get().sessions.find(session => session.id === id);
@@ -141,25 +157,25 @@ export function PluginPageView({ pluginId, root, initialPath, onBack, elsewhere,
   const navigation: PageNavigation = { open, openSession, canOpen: trail.length < PLUGIN_PAGE_BUDGET.subpageDepth, ...(elsewhere ? { elsewhere: elsewhere.pages } : {}) };
 
   const back = !atRoot && <div className="-mb-2 flex min-w-0 items-center gap-2">
-    <Button type="button" size="icon-xs" variant="quiet" disabled={busy && disabled} aria-label={t`返回`} onClick={() => {
+    <Button type="button" size="icon-xs" variant="quiet" disabled={busy} aria-label={t`返回`} onClick={() => {
       if (trail.length === 1 && initialPath && onBack) onBack();
-      else setTrail(trail.slice(0, -1));
+      else navigate(trail.slice(0, -1));
     }}><IconArrowLeft /></Button>
     {page?.title && <h3 className={cn('min-w-0 truncate text-fg', surface === 'page' ? 'text-xl font-semibold' : 'text-sm font-semibold')}>{page.title}</h3>}
   </div>;
   const sections = page?.sections.filter(section => section.items.some(item => item.kind !== 'buttons' || item.buttons.length));
   const entry = atRoot && elsewhere?.entry && !sections?.some(section => section.items.some(item => item.kind === 'link' && item.page !== undefined && elsewhere.pages.includes(item.page))) && elsewhere.entry;
-  return <div className="flex min-w-0 flex-col gap-6">
+  return <div className="flex min-w-0 flex-col gap-6" aria-busy={navigating || undefined}>
     {atRoot ? header : back}
     {readError && <div role="alert" className="flex items-center gap-3">
       <span className="min-w-0 break-words text-sm text-danger">{readError}</span>
-      <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={read}><Trans>重试</Trans></Button>
+      <Button type="button" size="xs" variant="secondary" disabled={busy} onClick={() => navigate(load.trail)}><Trans>重试</Trans></Button>
     </div>}
     {(error || message) && <p role={error ? 'alert' : 'status'} className={cn('text-sm', error ? 'text-danger' : 'text-fg-3')}>{error || message}</p>}
     {!page && !readError && <div className="flex justify-center p-6"><Spinner /></div>}
     {page && entry}
     {page && !sections?.length && !entry && !readError && !error && !message &&
-      <EmptyState title={t`暂无内容`}><Button size="sm" variant="secondary" disabled={busy} onClick={read}><Trans>刷新</Trans></Button></EmptyState>}
+      <EmptyState title={t`暂无内容`}><Button size="sm" variant="secondary" disabled={busy} onClick={() => read(trail)}><Trans>刷新</Trans></Button></EmptyState>}
     {sections?.map(section => <PageSection key={`${path ?? ''}:${section.id}`} section={section} locked={locked} set={set} press={press} reveal={reveal} navigation={navigation} />)}
     {page && atRoot && footer}
   </div>;

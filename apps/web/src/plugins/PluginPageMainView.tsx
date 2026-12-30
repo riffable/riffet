@@ -35,7 +35,7 @@ export function PluginPageMainView({ declaration }: DeclarativeViewProps) {
   return (
     <div className="h-full min-h-0 overflow-y-auto bg-grouped">
       <div className="mx-auto box-content max-w-3xl px-4 pb-16 pt-6 md:px-8 md:pt-10">
-        <PluginPageView key={pluginId} pluginId={pluginId} surface="page" {...(root ? { root } : {})} header={header}
+        <PluginPageView key={JSON.stringify([pluginId, root])} pluginId={pluginId} surface="page" {...(root ? { root } : {})} header={header}
           onChanged={() => { if (hasModelSources) invalidateModelUsage({ serverId: '' }); }} />
       </div>
     </div>

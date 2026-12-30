@@ -33,6 +33,7 @@ import { serverIncompatibility } from '../plugins-host/compat.js';
 import { PackageStore } from '../plugins-host/packages.js';
 import { installedPackages, type InstalledPackages } from '../plugins-host/market.js';
 import { satisfies } from '../plugins-host/semver.js';
+import { requiresSpeech, speechId } from '../plugins-host/speech.js';
 
 export type { InstallRequest } from './packages.js';
 
@@ -780,11 +781,17 @@ export class PluginRegistry {
     const consumer = this.entries.get(consumerId);
     if (!consumer?.plugin.manifest.requires?.some(item => item.id === pluginId)) throw new AppError('PLUGIN_SERVICE_NOT_REQUIRED', `${consumerId} must list ${pluginId} in requires to use its services`, 403);
     const provider = this.entries.get(pluginId);
-    // Isolated package processes cannot share service objects with the server, on either side.
-    if ((consumer.source === 'installed' && !consumer.trusted) || !provider?.active || (provider.source === 'installed' && !provider.trusted)) return undefined;
+    if (!provider?.active || (provider.source === 'installed' && !provider.trusted)) return undefined;
+    // Only the host-side speech proxy gets this object. No service object crosses the IPC boundary.
+    if (consumer.source === 'installed' && !consumer.trusted &&
+        (pluginId !== speechId || name !== 'providers' || provider.source !== 'builtin')) return undefined;
     const services = provider.active.contributions?.services;
     const service = services && Object.hasOwn(services, name) ? services[name] : undefined;
-    return service && satisfies(service.version, range) ? service : undefined;
+    if (!service || !satisfies(service.version, range)) return undefined;
+    if (!service.forConsumer) return service;
+    const activation = consumer.starting ?? consumer.active;
+    if (!activation || activation.controller.signal.aborted) return undefined;
+    return service.forConsumer(consumerId, activation.controller.signal);
   }
 
   /** Recovery retains each plugin's requested enablement; turning it off restores those choices. */
@@ -828,10 +835,25 @@ export class PluginRegistry {
   async update(id: string, input: unknown, multilineKey?: string): Promise<PluginDescriptor> {
     const entry = this.require(id);
     const { patch, force } = descriptorsApi.patchInput(this.ctx, entry, input, multilineKey);
+    // Provider metadata and readiness are registered at activation, including the absence of a voice
+    // before its endpoint or secret is configured. Do not interrupt playback for an unchanged form.
+    const reconfigure = requiresSpeech(entry.plugin.manifest) && (['settings', 'secrets'] as const).some(kind => {
+      if (!patch[kind]) return false;
+      const saved = this.store.item(id)[kind];
+      return Object.entries(patch[kind]).some(([key, value]) => (saved[key] ?? null) !== value);
+    });
+    if (reconfigure && [id, ...lifecycle.dependents(this.ctx, id)].some(key => this.ctx.runningTasks(key))) {
+      throw new AppError('PLUGIN_TASKS_RUNNING', 'Wait for running tasks before reloading this plugin', 409);
+    }
     if (patch.enablement || patch.settings || patch.secrets) this.store.update(id, patch);
     await this.loading;
     // An activation still starting was begun on the old choice.
-    if (patch.enablement) entry.starting?.controller.abort();
+    if (patch.enablement || reconfigure) entry.starting?.controller.abort();
+    if (reconfigure) await lifecycle.serial(entry, async () => {
+      if (!entry.active) return;
+      await lifecycle.deactivateDependents(this.ctx, entry, true, true);
+      await lifecycle.deactivate(this.ctx, entry);
+    });
     // `force` does not wait for running tasks: the turn-off goes ahead now (the tasks carry on), and so does a waiting switch.
     if (force) entry.force = true;
     try { await lifecycle.evaluateAll(this.ctx, [id, ...lifecycle.dependents(this.ctx, id)]); }
@@ -879,7 +901,9 @@ export class PluginRegistry {
 
   private createHost(manifest: PluginManifest, source: Source, trusted = false): PluginHost {
     const invalidateViews = (topic?: string) => this.emitViewData(manifest.id, topic);
-    const host = createPluginHost(manifest.id, source === 'installed' && !trusted ? { ...this.hostOptions, agentProfiles: undefined, completeModel: undefined, streamModel: undefined, git: undefined, ownTaskProviders: (manifest.contributes?.tasks ?? []).map(declared => declared.id), invalidateViews } : {
+    const service = (pluginId: string, name: string, range: string) => this.serviceOf(manifest.id, pluginId, name, range);
+    const host = createPluginHost(manifest.id, source === 'installed' && !trusted ? { ...this.hostOptions,
+      ...(requiresSpeech(manifest) ? { service } : {}), agentProfiles: undefined, completeModel: undefined, streamModel: undefined, git: undefined, ownTaskProviders: (manifest.contributes?.tasks ?? []).map(declared => declared.id), invalidateViews } : {
       ...this.hostOptions, ownAgentBackends: (manifest.contributes?.agentBackends ?? []).map(declared => declared.id),
       ownTaskProviders: (manifest.contributes?.tasks ?? []).map(declared => declared.id),
       ownsSessionSurfaces: Boolean(manifest.contributes?.agentTools?.length || manifest.contributes?.channels?.length),
@@ -892,7 +916,7 @@ export class PluginRegistry {
       ...(this.devices ? { devices: this.devices } : {}),
       ...(this.modelTargets ? { modelTargets: this.modelTargets } : {}),
       ...(this.emitAssistantEvent ? { emitAssistantEvent: this.emitAssistantEvent, ownAssistantEvents: (manifest.contributes?.assistantEvents ?? []).map(declared => declared.id) } : {}),
-      service: (pluginId, name, range) => this.serviceOf(manifest.id, pluginId, name, range),
+      service,
     });
     host.logger = Object.fromEntries((['debug', 'info', 'warn', 'error'] as const).map(level => [level, (message: string) => {
       const entry = this.entries.get(manifest.id);

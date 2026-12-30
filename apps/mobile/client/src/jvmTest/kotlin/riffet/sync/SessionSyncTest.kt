@@ -1675,69 +1675,6 @@ class SessionSyncTest {
     }
 
     @Test
-    fun outlineJumpRequiresTheExactTurnAndCancellationKeepsTheOldWindow(): Unit = runBlocking {
-        val entered = CompletableDeferred<Unit>()
-        val superseded = CompletableDeferred<Unit>()
-        val attempts = java.util.concurrent.atomic.AtomicInteger()
-        val release = java.util.concurrent.CountDownLatch(1)
-        val server = serve { request ->
-            when {
-                request.path.endsWith("/sync") -> sseOpen(
-                    hello("g1"), snapshot("g1", 5, row("e", 50, 5), hasBefore = true), ping,
-                )
-                request.query["around"] == "20" -> {
-                    entered.complete(Unit)
-                    release.await()
-                    json("""{"generation":"g1","rows":[${row("b", 20, 2)}],"hasBefore":true,"hasAfter":true}""")
-                }
-                request.query["around"] == "21" -> {
-                    superseded.complete(Unit)
-                    release.await()
-                    json("""{"generation":"g1","rows":[${row("c", 21, 3)}],"hasBefore":true,"hasAfter":true}""")
-                }
-                request.query["around"] == "12" -> if (attempts.incrementAndGet() == 1) json("{}", 503)
-                    else json("""{"generation":"g1","rows":[${row("retry", 12, 2)}],"hasBefore":true,"hasAfter":true}""")
-                request.query["around"] == "30" ->
-                    json("""{"error":{"code":"SYNC_GENERATION_CHANGED","message":"rotated"}}""", 409)
-                else -> json("""{"generation":"g1","rows":[${row("a", 10, 1)}],"hasBefore":false,"hasAfter":true}""")
-            }
-        }
-        val store = store(server)
-        try {
-            store.select(session)
-            withTimeout(5_000) { store.timeline.first { it.singleOrNull()?.key == "e" } }
-            assertFalse(store.jumpToTurn("another", "run:r1", 10))
-            assertFalse(store.jumpToTurn("s1", "different", 10))
-            assertFalse(store.jumpToTurn("s1", "run:r1", 9))
-            assertEquals("e", store.timeline.value.single().key)
-
-            val cancelled = async { store.jumpToTurn("s1", "run:r1", 20) }
-            withTimeout(5_000) { entered.await() }
-            cancelled.cancelAndJoin()
-            withTimeout(5_000) { store.loadingHistory.first { !it } }
-            assertEquals("e", store.timeline.value.single().key)
-
-            val old = assertNotNull(store.startTurnJump("s1", "run:r1", 21))
-            withTimeout(5_000) { superseded.await() }
-            val retry = assertNotNull(store.startTurnJump("s1", "run:r1", 12))
-            release.countDown()
-            assertFalse(old.result())
-            old.cancel()
-            assertTrue(retry.result())
-            assertEquals(2, attempts.get())
-            assertEquals("retry", store.timeline.value.single().key)
-
-            assertTrue(store.jumpToTurn("s1", "run:r1", 10))
-            assertFalse(retry.succeeded)
-            assertFalse(store.jumpToTurn("s1", "run:r1", 30))
-            assertEquals("a", store.timeline.value.single().key)
-        } finally {
-            release.countDown()
-            store.clear()
-        }
-    }
-
-    @Test
     fun jumpToPreemptsInFlightLoadOlderAnd409DoesNotRetryOrSetHistoryError(): Unit = runBlocking {
         val olderEntered = CompletableDeferred<Unit>()
         val releaseOlder = java.util.concurrent.CountDownLatch(1)

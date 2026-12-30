@@ -524,17 +524,9 @@ msgstr "已回退 {0} 个文件"
 msgid "已复制命令输出"
 msgstr "已复制命令输出"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "已清除阅读位置"
-msgstr "已清除阅读位置"
-
 #: src/app/terminal/NativeSession.tsx
 msgid "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
 msgstr "已由 {fallbackOriginalLabel} 降级为 {fallbackActualLabel}"
-
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "已记住当前轮次"
-msgstr "已记住当前轮次"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "已进入计划模式"
@@ -616,10 +608,6 @@ msgstr "当前模型的阈值最低为 {minTokens} tokens，输入 auto 恢复�
 #: src/app/terminal/TerminalPane.tsx
 msgid "当前没有可用的上一条命令输出"
 msgstr "当前没有可用的上一条命令输出"
-
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "当前轮次暂时无法保存"
-msgstr "当前轮次暂时无法保存"
 
 #: src/app/terminal/nativeSessionHeader.tsx
 msgid "待恢复"
@@ -743,17 +731,9 @@ msgstr "无法另开会话"
 msgid "无法回退代码"
 msgstr "无法回退代码"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "无法定位已保存的轮次"
-msgstr "无法定位已保存的轮次"
-
 #: src/app/terminal/nativeComposerControls.tsx
 msgid "无法更新技能与工具"
 msgstr "无法更新技能与工具"
-
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "无法更新阅读位置"
-msgstr "无法更新阅读位置"
 
 #: src/app/terminal/BlockageNotice.tsx
 msgid "无法确认上条消息已停止"
@@ -921,10 +901,6 @@ msgstr "没有可用模型"
 msgid "消息暂时无法发送"
 msgstr "消息暂时无法发送"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "清除阅读位置"
-msgstr "清除阅读位置"
-
 #: src/app/terminal/ConversationQueries.tsx
 msgid "状态未知"
 msgstr "状态未知"
@@ -1065,10 +1041,6 @@ msgstr "继续发送 {count} 条消息"
 msgid "继续对话"
 msgstr "继续对话"
 
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "继续阅读"
-msgstr "继续阅读"
-
 #: src/app/terminal/useConversationCommands.ts
 msgid "编辑目标"
 msgstr "编辑目标"
@@ -1089,10 +1061,6 @@ msgstr "获取控制权"
 #: src/app/terminal/NativeSession.tsx
 msgid "补充当前任务…"
 msgstr "补充当前任务…"
-
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "记住当前轮次"
-msgstr "记住当前轮次"
 
 #: src/app/terminal/terminal-external-intents.ts
 msgid "设备授权码"
@@ -1125,10 +1093,6 @@ msgstr "请在运行 Agent 的电脑上继续。"
 #: src/app/terminal/NativeSession.tsx
 msgid "请打开终端继续。"
 msgstr "请打开终端继续。"
-
-#: src/app/terminal/nativeSessionHeader.tsx
-msgid "请更新服务器后再保存阅读位置"
-msgstr "请更新服务器后再保存阅读位置"
 
 #: src/app/terminal/useConversationCommands.ts
 msgid "请输入 auto 或至少 {minTokens} tokens"

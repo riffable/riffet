@@ -264,6 +264,8 @@ describe('Git release protocol', () => {
     await writeFile(join(clone, 'apps/server/src/workspace/symbols/parse-worker.mjs'), '// fixture');
     await writeFile(join(clone, 'apps/server/src/workspace/symbols/grammars/NOTICE'), 'fixture');
     await mkdir(join(clone, 'packages/plugin-api/src/runtime'), { recursive: true });
+    await writeFile(join(clone, 'scripts/build-plugin-sdk.mjs'), '');
+    await cp(resolve('packages/plugin-api/templates/speech'), join(clone, 'packages/plugin-api/templates/speech'), { recursive: true, filter: path => !path.endsWith('/dist') });
     await writeFile(join(clone, 'packages/plugin-api/src/runtime/child.mjs'), '// fixture');
     // build.ts imports the preview and diagram asset builders; the fixture only needs them to exist.
     await mkdir(join(clone, 'apps/server/src/previews'), { recursive: true });

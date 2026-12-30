@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { abbreviateHomeInText, canonicalPathSync } from '@riffet/plugin-api/kit';
-import { validatePackage, watchPlugin, type PluginBuildResult } from '../../../../packages/plugin-api/src/tooling.js';
+import { validatePackage, watchPlugin, type PluginBuildOptions, type PluginBuildResult } from '../../../../packages/plugin-api/src/tooling.js';
 import { claimStateDirectory } from '../compat.js';
 import { PluginStore } from '../plugins/store.js';
 import type { PluginDescriptor } from '../../../../packages/contracts/src/index.js';
@@ -68,10 +68,10 @@ export async function unlinkDevelopmentPlugin(context: PluginCliContext, id: str
 }
 
 /** Re-probe the daemon after each build so stopping/starting Riffet needs no watcher restart. */
-export async function developPlugin(context: () => Promise<PluginCliContext>, directory: string, report: (message: string) => void, options: { entries?: string[] } = {}) {
+export async function developPlugin(context: () => Promise<PluginCliContext>, directory: string, report: (message: string) => void, options: PluginBuildOptions = {}) {
   let first = true;
   return watchPlugin(directory, {
-    entries: options.entries,
+    ...options,
     onBuild: async (built: PluginBuildResult) => {
       const current = await context();
       if (!first && new PluginStore(current.stateDir).developmentPackages()[built.manifest.id] !== built.directory) throw new Error('The development link was removed; stop this watcher before linking again.');

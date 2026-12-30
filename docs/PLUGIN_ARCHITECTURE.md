@@ -59,7 +59,7 @@ apps/server/src/plugins/           注册与生命周期、声明校验、本地
 | `agentBackends` | 实验性。Agent 后端（`AgentBackend`，见 `packages/plugin-api/src/agent.ts`）：探测、档案、会话打开与恢复、发送、停止、交互响应、历史与事件观察。插件只拿到受限的异步 `AgentHost`，没有 store、Fastify 和终端服务；commandId、排队、投递记录、journal 与会话归属留在核心。`id` 须在 `contributes.agentBackends` 声明：官方 `riffet` 插件可用内置 ID（Cursor 仍是 `cursor`），其余只能是 `<插件 ID>` 或 `<插件 ID>.<名称>`（小写、至多 64 字符，见下「Agent 身份」）。启用时注册、停用时撤销：新会话与新投递返回 503 `NATIVE_BACKEND_UNAVAILABLE` 并带原因，历史与 journal 照常可读，运行中的原生进程只断开观察、不被终止 |
 | `commands` | 命令实现：`Record<string, CommandHandler>`，键须在 `contributes.commands` 声明；经 `POST /api/integrations/:id/commands/:name` 在核对权限、作用域、`when` 与参数后执行（含命令面板、视图命令与消息/选区菜单，见下「消息菜单」）。隔离包同样支持 |
 | `queries` | 供本包视图读取结构化数据的只读查询：`Record<string, PluginQueryHandler>`，键须在 `contributes.queries` 声明；经 `POST /api/integrations/:id/queries/:name` 与消息桥 `plugin.query` 调用，响应上限 1 MB、超时 30 秒，数据变化时由 `host.views.invalidate` 通知视图重读。隔离包同样支持。进程内插件可从 `context.linkedServerId` 读取转发查询的直连服务器 ID，取自认证连接。直接请求和隔离插件均无此字段 |
-| `services` | 供其他插件复用的进程内服务对象：`Record<string, PluginService>`（含 semver `version` 与方法），依赖方在 `requires` 列出本插件后经 `host.services.get` 取得。只给进程内的包 |
+| `services` | 供其他插件复用的进程内服务对象：`Record<string, PluginService>`（含 semver `version` 与方法），依赖方须在 `requires` 声明服务提供插件，再调用 `host.services.get(pluginId, name, range)`。服务有自己的 semver，宿主按 range 匹配已激活服务，找不到或版本不匹配时返回 `undefined`。进程内插件可取得服务对象；隔离插件仅有下文的专用语音桥 |
 | `avatarStyles` | 个人资料的随机头像风格（[OWNER.md](OWNER.md)「随机头像」）：`generate({ seed, size, ink, paper, name? })` 返回 SVG，同样的参数必须得到同样的图；`id` 须在 `contributes.avatarStyles` 声明，`needsName` 的风格才会收到昵称。核心校验 SVG 后栅格化并存储，插件的输出不会原样交给客户端 |
 | `agentTools` | 经 Riffet MCP 交给 Agent 的工具组（[BROWSER.md](BROWSER.md) §2）：`{ tools, call(context, name, args) }`，键是 `contributes.agentTools` 声明的组 ID，工具名须以声明的 `toolPrefix` 开头。会话在「技能与工具」里选了这个组（`toolGroups`）才注入；插件关闭时调用得 `TOOL_NOT_AVAILABLE`。只给进程内的包 |
 | `channels` | 每个会话一条 WebSocket，`PLUGIN_CHANNEL_ROUTE(pluginId, name)?sessionId=`，键是 `contributes.channels` 声明的 ID。宿主核对登录、会话和插件开启后调用 `open(context, socket)`；插件关闭或登录被撤销时断开。只给进程内的包 |
@@ -171,7 +171,7 @@ Mac：提供商和插件管理属 M 类，使用 Web 入口。已有会话的模
 
 - `version`：包版本（semver），不参与声明 ID。
 - `title`、`description`：`LocalizedText`（BCP-47 标签到文本）。客户端依次取完全匹配、语言前缀、`zh-Hans`、`en`、第一项，都没有则用 `name`。
-- `contributes`：`PluginDeclarations`，目前有 `views`、`commands`、`queries`、`tasks`、`agentBackends`、`avatarStyles`、`agentTools`、`channels`、`imChannels`、`page`、`modelSources`、`sharePublisher`、`speechRecognizer`、`actions`、`assistantEvents`、`assistantPack`、`diagrams`、`modelUses` 和 `appearance`（类型在 `packages/contracts/src/plugins.ts`；外观见 [THEMES.md](THEMES.md) §7）。声明 ID 是 `<插件 id>/<名称>`；视图声明 `locations`（`session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`；`file` 另须声明 `files.extensions`）、`clients`（`web`、`macos`）、`instances`；`when` 是结构化条件（`hasProject`、`hasSession`、`projectType`、`projectSystem`、`capability`），不是表达式。不认识的键被忽略。
+- `contributes`：`PluginDeclarations`，目前有 `views`、`commands`、`queries`、`tasks`、`agentBackends`、`avatarStyles`、`agentTools`、`channels`、`imChannels`、`page`、`modelSources`、`sharePublisher`、`speechRecognizer`、`speechOutput`、`actions`、`assistantEvents`、`assistantPack`、`diagrams`、`modelUses` 和 `appearance`（类型在 `packages/contracts/src/plugins.ts`；外观见 [THEMES.md](THEMES.md) §7）。声明 ID 是 `<插件 id>/<名称>`；视图声明 `locations`（`session-view`、`sidebar`、`panel`、`main`、`navigation`、`settings`、`file`；`file` 另须声明 `files.extensions`）、`clients`（`web`、`macos`）、`instances`；`when` 是结构化条件（`hasProject`、`hasSession`、`projectType`、`projectSystem`、`capability`），不是表达式。不认识的键被忽略。
 - `requires`：`[{ id, optional? }]`。
 
 校验分两侧，使用同一个函数 `checkManifest`，以模式区分。加载时（`load`），宿主不认识的值只跳过那一项并写一条说明：视图 `locations`、`clients` 中的未知值被去掉，去空的视图被跳过；`renderer.kind` 未知的视图被跳过；视图或命令的 `when` 含未知条件键时该视图或命令被跳过（宿主无法判断何时可见，所以保持隐藏）；`activation` 中的未知事件被去掉，都未知时插件不按启动激活，也不退回 `startup`。被跳过的项不出现在 `declared`，不占用声明 ID，不能被命令路由执行，也不触发按需激活；说明在插件的诊断和 `riffet doctor` 中以警告显示。打包与检查（`check`、`pack`）使用严格模式，未知值一律报错，因为作者时工具与 SDK 同版本，未知值只会是笔误。`capabilities` 中的未知名称在两侧都拒绝整个包：宿主无法约束的权限不能授予。已知成员的格式错误（类型、ID 格式、命名空间、重复、semver 等）也仍然拒绝。不合格的插件进入 `rejected`，在插件管理页和 doctor 中显示原因，不会激活。`PluginDescriptor` 相应增加 `version`、`title`、`description`、`source`（`builtin`、`development` 或 `installed`）、`declared`（静态声明，只含本版本认识的种类和成员）、`requires`、`rejected`（未加载的条目，没有启用控件）、`compatibility`、`installed`（独立包的版本、授权与数据）。
@@ -319,6 +319,10 @@ Mac：W 类工作路径。Mac、iOS 和 Android 的原生会话围栏使用现�
 - 核心用途（`AUXILIARY_MODEL_PURPOSES`）不随插件增加：核心不认识任何插件的用途，宿主只按声明画行、按声明 ID 取值。隔离安装的包暂时没有 `models.complete`；开放时会配一项授权能力，安装时列出「会把内容发给你选择的模型」。
 
 ## 消息菜单
+
+[语音输出](design/realtime-voice.md)使用静态声明 `contributes.speechOutput`。四端在回答菜单中使用第一个已启用且支持的声明。`device` 只在本机朗读，`voice` 指定偏好音色。仅内置 `riffet.speech-output` 可用 `adaptive`，先向入口查询播放方式。管理员选用服务器模型后，客户端按段提交所选回答的可读文字，按播放进度拉取音频。模型部署、选用和授权只在本机插件页处理，宿主通过 `PluginPageContext.canManageServer` 标识内置页的管理员请求。
+
+语音合成插件可从 `riffet.speech-output` 取得 `providers` 服务并注册 [SpeechProvider](../packages/plugin-api/src/speech.ts)。插件声明依赖，宿主通过 `PluginService.forConsumer` 绑定当前激活的标识和取消信号。受信任提供方在进程内注册。隔离插件只通过语音专用桥注册 `processing: external`、`input: segment` 的提供方。桥传递注册、语音会话和数据消息，服务对象留在宿主。模型安装、本地推理和增量输入仅进程内提供方可用。注册流程和互联边界见[语音服务接入](design/realtime-voice.md#接入一个新的合成实现)。
 
 命令可以列在宿主的菜单里：`CommandDeclaration.menus` 取自 `COMMAND_MENUS`，目前有 `message`（回答的更多菜单）和 `selection`（在回答里选中文字时出现的工具条）。列在菜单里的命令只在菜单里出现，命令面板与快捷键不列它，因为那里没有它要处理的消息。界面规则见 [插件界面](design/system/plugins.md) §2.1，参考实现是内置插件 `riffet.translate`（`plugins/riffet/translate/`）。
 
@@ -488,7 +492,7 @@ Web 和 macOS 在工作台侧栏提供独立插件入口（Web 名为「插件�
 
 ## 官方可选插件仓库
 
-公开的官方可选插件集中维护在 GitHub 仓库 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins)。每个插件单独定版本、发 Release。新增插件的作者只在插件仓提交功能 PR，用户仍从现有 Riffet 市场安装和更新。
+公开的官方可选插件集中维护在 GitHub 仓库 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins)。每个插件单独定版本、发 Release，用户从 Riffet 市场安装和更新。产品默认提供的能力随应用发布，例如语音输出入口与设备朗读。可选合成实现 CosyVoice、MOSS-TTS、Qwen3-TTS 和 OpenAI 兼容语音留在插件仓，主仓只提供 `riffet plugin init --template speech` 的开发模板。官方可选插件与第三方插件共用公开接口、安装授权和执行信任规则。组织专用逻辑放在外部插件，主仓提供通用扩展点。
 
 | 维护位置 | 内容 |
 | --- | --- |
@@ -503,7 +507,9 @@ Web 和 macOS 在工作台侧栏提供独立插件入口（Web 名为「插件�
 3. 合并后，维护者为单个插件打标签，例如 `appearance-paper/v1.0.2`。共用的发布工作流从标签定位目录，核对版本与 manifest 一致，再将归档上传到该标签的 GitHub Release。重试时核对已发布版本的完整性摘要，内容有变动就升版本。
 4. 发布工作流把 `pack` 输出的完整性摘要写进 Release 说明，再触发主仓的 Pages 工作流（插件仓 secret `RIFFET_PAGES_TOKEN`，只需 `riffable/riffet` 的 Actions 写权限）。站点构建按主仓 `site/plugins/registry/<id>.json` 的 `releases` 记录读取该插件的全部正式 Release，核对归档后更新市场；Pages 每天另有一次定时构建，触发失败时最晚次日上架。新版本不改主仓；新增插件时在主仓加一条 `releases` 记录。
 
-代码插件面向当前发布版 Riffet 开发和验证。主仓用 `pnpm build:plugin-sdk` 生成 SDK 归档并随宿主 Release 发布，插件仓按需引入，并在共享锁文件中固定依赖。插件需要新的宿主能力时，先在主仓补通用接口，发布对应的 SDK 和宿主版本。
+SDK 源码与宿主在主仓一起演进，SDK 包使用独立的 semver。主仓用 `pnpm build:plugin-sdk` 生成离线归档，内置到 Riffet 主程序并保存在 GitHub Release。插件锁定所需 SDK 版本，并用支持所用接口的宿主验证。插件需要新的宿主能力时，先在主仓补通用接口，再随宿主版本交付更新后的 SDK。详见[插件 SDK 发布](RELEASE.md#插件-sdk)。
+
+合并前在主仓运行 `pnpm check:plugin-sdk`，验证脱离主仓后的安装和构建。在官方插件仓运行 `pnpm check --sdk ../riffet`，用主仓刚构建的归档检查所有插件的类型、测试、打包和安装。依赖尚未发布接口的插件列入插件仓的 `riffet.candidatePlugins`，等锁定的 SDK 和宿主都支持时再移出并发布。
 
 ## 独立分发与后续改进（2026-11-09）
 
@@ -524,7 +530,9 @@ P0、P1 项已按上述范围实现；P2 中，多源市场与显式更新已实
 
 ### 开发与打包的统一入口
 
-`riffet plugin pack [源码目录]` 自动构建、校验并原子写入插件自己的 `dist/package/` 和归档。`riffet plugin dev [源码目录]` 使用同一构建器；纯资源包不需要 Node 工程。多入口仅在插件自己的 `package.json.riffetPlugin.build.entries` 声明一次。高级 SDK build/check 与旧源码脚本均复用公共工具，不再维护第二套打包逻辑；低层 `packPlugin` 仍只归档调用方准备好的目录。
+`riffet plugin init` 从内置 SDK 归档中取出服务端 SDK 和 contracts 写入项目的 `vendor/`，并用相对 `file:` 路径声明开发依赖。`riffet plugin sdk <目录>` 可向空目录导出全部三个归档，含 Web SDK。新模板可直接用宿主 CLI 离线构建。
+
+`riffet plugin pack [源码目录]` 自动构建、校验并原子写入插件自己的 `dist/package/` 和归档。`riffet plugin dev [源码目录]` 使用同一构建器。`riffet plugin check [源码目录]` 构建并校验包，不执行插件代码。开发 CLI 的 `--sdk <Riffet 主仓目录>` 让当次 `check`、`dev` 或 `pack` 使用该 checkout 已构建的 SDK。纯资源包不需要 Node 工程。多入口仅在插件自己的 `package.json.riffetPlugin.build.entries` 声明一次。高级 SDK build/check 与旧源码脚本均复用公共工具，不再维护第二套打包逻辑；低层 `packPlugin` 仍只归档调用方准备好的目录。
 
 CLI 的编译器由宿主运行依赖提供，不查找插件私有编译器；生产 runtime manifest 包含 esbuild 及其本机 optional binary。macOS payload 沿用忽略安装脚本的策略，给 binary 加入应用签名，许可随第三方 notices 收集。详细命令、失败保留与开发关联生命周期见 [插件开发指南](PLUGINS.md#开发配置与-sdk)。
 

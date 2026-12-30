@@ -99,7 +99,6 @@ export const SessionSchema = z.object({
   creationFingerprint: z.string().optional(),
   lastActivityAt: z.string().optional(),
   seenActivityAt: z.string().optional(),
-  readingTurn: z.string().optional(),
   activeSince: z.string().optional(),
   pinnedAt: z.string().optional(),
   /** Pin order, smaller first. */

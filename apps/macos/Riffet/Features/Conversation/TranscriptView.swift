@@ -110,6 +110,16 @@ struct TranscriptView: View {
             },
             openSession: { [workbench] id in workbench.open(sessionId: id) },
             openSessionInfo: { [workbench] in workbench.sessionInfoRequests += 1 },
+            speechAction: { [workbench, sessionId = session.id] item in
+                let speech = workbench.replySpeech
+                guard workbench.speechOutput != nil, let turn = item.event.turn,
+                      speech.canRead(workbench, session: sessionId, key: item.key, turn: turn, text: item.text) else { return nil }
+                let playing = speech.readingKey == item.key
+                return (playing, {
+                    guard let output = workbench.speechOutput, playing == (speech.readingKey == item.key) else { return }
+                    speech.toggle(workbench, session: sessionId, key: item.key, turn: turn, text: item.text, output: output)
+                })
+            },
             messageCommands: workbench.messageCommandList.map { (title: $0.title, symbol: $0.symbol, id: $0.id) },
             runMessageCommand: { [workbench, session] id, text, runId in
                 guard let command = workbench.messageCommandList.first(where: { $0.id == id }) else { return }
@@ -173,11 +183,7 @@ struct TranscriptHost: NSViewControllerRepresentable {
         controller.focusRowKey = { [weak workbench] focus in
             guard let workbench, workbench.selected?.id == sessionId, let grouping = workbench.grouping else { return nil }
             let match = Self.match(focus, in: grouping)
-            // A saved turn is a one-shot command. Only this controller owns its pending pages.
-            if workbench.focus?.token == focus.token {
-                if focus.readingTurn != nil { workbench.focus = nil }
-                else if case .row = match { workbench.focus = nil }
-            }
+            if workbench.focus?.token == focus.token, case .row = match { workbench.focus = nil }
             return match
         }
         return controller
@@ -194,14 +200,6 @@ struct TranscriptHost: NSViewControllerRepresentable {
             let key = nativeString(grouping.rows[row].key)
             let item = items[index].key
             return .row(key, item: item == key ? nil : item)
-        }
-        if let turn = focus.readingTurn {
-            guard let start = focus.sequence else { return .missing }
-            if let index = items.firstIndex(where: { $0.event.turn == turn && $0.event.base.sequence == start }) {
-                return row(index)
-            }
-            if let first = items.first, first.event.base.sequence <= start { return .missing }
-            return .older
         }
         if let run = focus.runId, let index = items.firstIndex(where: { $0.key == "user:\(run)" }) {
             return row(index)

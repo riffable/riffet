@@ -155,7 +155,7 @@ riffet                         # 在浏览器打开 http://127.0.0.1:4337/
 
 - **外观与交互自定义**：支持多种界面风格与 6 套明暗独立的内置主题，并提供自定义主题编辑器（53 个语义颜色槽与 16 个终端 ANSI 色槽，保存后自动同步至所有设备）；字体、壁纸、图标包、Logo、头像、侧栏常驻项、会话界面组件显示、快捷键以及运行中回车行为（排队或引导）均可自定义。
 - **自定义 Provider、辅助模型与规则**：支持为 Agent 配置多套自定义 LLM Provider / 网关与动态模型源（如 LiteLLM）；可将**会话标题生成**、**跨 Agent 交接摘要**、翻译等旁路任务单独指定给低成本或低延迟的**辅助模型**（复用已有网关凭据）；支持自定义标题规则、跨 Agent 按条件注入并在上下文压缩后重注的**对话规则**、终端 Profile 以及空闲进程内存预算。
-- **全栈沙箱插件体系**：统一 SDK（`@riffet/plugin-api` 与 `@riffet/plugin-web`）开放 Agent 后端、模型源、会话视图、侧边面板、独立页面、右键与选区命令、项目任务、MCP 工具、IM 通道、分享目标、语音识别与外观资源包等扩展点；官方内置能力与第三方插件共用同一套接口，第三方安装包默认运行于 OS 沙箱隔离进程与隔离视图中；插件在 Web、macOS、iPhone 和 Android 上按各端能显示的内容呈现。开发指南见[插件开发指南](docs/PLUGINS.zh-CN.md)，官方可选插件维护于 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发。
+- **全栈沙箱插件体系**：统一 SDK（`@riffet/plugin-api` 与 `@riffet/plugin-web`）开放 Agent 后端、模型源、会话视图、侧边面板、独立页面、右键与选区命令、项目任务、MCP 工具、IM 通道、分享目标、语音识别、语音合成与外观资源包等扩展点；官方内置能力与第三方插件共用同一套接口，第三方安装包默认运行于 OS 沙箱隔离进程与隔离视图中；插件在 Web、macOS、iPhone 和 Android 上按各端能显示的内容呈现。开发指南见[插件开发指南](docs/PLUGINS.zh-CN.md)，官方可选插件维护于 [riffable/riffet-plugins](https://github.com/riffable/riffet-plugins) 并通过[插件市场](https://riffable.github.io/riffet/plugins/)分发。
 
 ```bash
 riffet plugin dev ./my-plugin
@@ -173,7 +173,7 @@ riffet plugin install my-plugin.tgz
 | 命令 | `translate` | — |
 | 外观 | `avatars` | `riffet.appearance-paper`、`riffet.avatars-dicebear`、`riffet.icon-packs` |
 | 图表 | — | `riffet.diagrams`（D2、PlantUML、Graphviz、Vega） |
-| IM 通道、分享、语音 | `channel-feishu` | `riffet.channel-telegram`、`riffet.share-s3`、`riffet.speech-local` |
+| IM 通道、分享、语音 | `channel-feishu`、`speech-output`¹ | `riffet.channel-telegram`、`riffet.share-s3`、`riffet.speech-local` |
 
 ¹ 默认关闭，可在插件中心开启。
 

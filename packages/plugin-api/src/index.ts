@@ -22,6 +22,9 @@ export type { ModelSourceStatus, ActionStep, PluginField, PluginPage, PluginPage
 export type { TaskActionIcon, TaskLogRecords, TaskLogRule, TaskLogTone } from '@riffet/contracts';
 export type { PluginApprovalAction, PluginApprovalRequest, PluginApprovalTone } from '@riffet/contracts';
 export type { CommandMessage, CommandSelection, LinkInfo, LinkJoinRequest, LinkUpdateRequest, PluginCommandResult, ServerInfo };
+export type * from './speech.js';
+export { SPEECH_OUTPUT_BUDGET } from '@riffet/contracts';
+export { SpeechMeter } from './speech-meter.js';
 export type * from './im-channel.js';
 export type * from './mail-provider.js';
 export type * from './code-hosting-provider.js';
@@ -234,6 +237,8 @@ export interface PluginQueryHandler {
 export type AccountActionResult = 'applied' | 'nothingToReset' | 'unavailable' | 'changed' | 'unknown' | 'failed';
 
 export interface PluginPageContext {
+  /** A direct administrator request on the owning server. Only provided to built-in pages. */
+  readonly canManageServer?: boolean;
   /** The host grants this per request only to a bound account page on the owning server. */
   readonly canManageAccount?: boolean;
   /** Only on a button submission, scoped to that button's item and the current activation. */
@@ -359,8 +364,28 @@ export interface AvatarStyleProvider {
   generate(request: AvatarStyleRequest): string | Promise<string>;
 }
 
+/** Bytes received across all model files in this installation, excluding runtime dependencies. */
+export interface ModelInstallProgress {
+  phase: 'preparing' | 'dependencies' | 'downloading' | 'verifying';
+  receivedBytes: number;
+}
+
+/** Optional management surface. A hosted service needs no local installer. */
+export interface ModelRuntime {
+  readonly downloadBytes: number;
+  /** Read on demand while install is running. */
+  readonly installProgress?: Readonly<ModelInstallProgress>;
+  install(signal: AbortSignal): Promise<void>;
+  remove(): Promise<void>;
+}
+
 /** A service a plugin offers other plugins in the server process: the host hands the object over as it is, with no permission of its own. */
-export interface PluginService { version: string; [member: string]: unknown }
+export interface PluginService {
+  version: string;
+  /** Bind an extension point to the dependent plugin's identity and activation lifetime. */
+  forConsumer?(id: string, signal: AbortSignal): PluginService;
+  [member: string]: unknown;
+}
 
 // ── Host ─────────────────────────────────────────────────────────────────────
 
@@ -615,7 +640,8 @@ export interface PluginHost {
   /**
    * A service of a plugin this one lists in `requires` (`Contributions.services`), when that plugin is on and its `version`
    * satisfies the semver `range`. `undefined` when it is off, the version does not match, the service does not exist or the
-   * dependency is optional and absent; asking for a plugin not in `requires` throws. Absent for isolated installed packages.
+   * dependency is optional and absent; asking for a plugin not in `requires` throws. Isolated packages have only the
+   * scoped speech provider bridge described in SpeechProviderService. Other service objects stay in process.
    */
   services?: { get<T extends PluginService = PluginService>(pluginId: string, name: string, range: string): T | undefined };
   /**

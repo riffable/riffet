@@ -1,0 +1,17 @@
+{
+  "id": "example.speech-provider",
+  "vendor": "Example",
+  "name": "Speech provider example",
+  "apiVersion": 1,
+  "version": "1.0.0",
+  "defaultEnabled": false,
+  "title": { "en": "Speech provider example", "zh-Hans": "语音提供方示例" },
+  "description": {
+    "en": "Plays a short test tone for each text segment.",
+    "zh-Hans": "为每段文本播放一声短测试音。"
+  },
+  "requires": [{ "id": "riffet.speech-output" }],
+  "hostApi": { "server": "^1" },
+  "activation": ["startup"],
+  "entries": { "server": "server/index.mjs" }
+}

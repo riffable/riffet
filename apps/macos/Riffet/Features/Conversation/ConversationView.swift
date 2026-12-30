@@ -7,6 +7,7 @@ struct ConversationView: View {
     let session: Session
     @Environment(\.palette) private var palette
     @Environment(\.covered) private var covered
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var subagents: [SubagentTarget] = []
     @State private var subagentPages = SubagentPages()
@@ -110,6 +111,13 @@ struct ConversationView: View {
     private var subagentCoversChat: Bool { !subagents.isEmpty && !(subagentSplitPreferred && subagentSplitFits) }
     private var feedbackActive: Bool { workbench.assembledSession == session.id && visualization == nil && !subagentCoversChat && nativeNoticeDetail == nil }
 
+    private var speechSession: String? {
+        guard workbench.speechOutput != nil, !covered, !subagentCoversChat, scenePhase == .active, serverAvailable,
+              workbench.connection is RiffetConnectionStateLive, workbench.cachedAt == nil,
+              !workbench.showsTerminalPage, !workbench.showsCanvas, isCurrentSession else { return nil }
+        return session.id
+    }
+
     var body: some View {
         let state = state
         @Bindable var workbench = workbench
@@ -149,7 +157,9 @@ struct ConversationView: View {
         .sheet(item: $threshold) { target in
             CompactThresholdSheet(workbench: workbench, target: target)
         }
+        .onChange(of: speechSession, initial: true) { _, id in workbench.replySpeech.displayedSession = id }
         .onDisappear {
+            workbench.replySpeech.displayedSession = nil
             composer.flushDraft()
             roomSession.stop()
             workflowSession.stop()

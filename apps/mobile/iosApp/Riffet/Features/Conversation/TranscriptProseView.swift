@@ -10,6 +10,7 @@ final class TranscriptProseActions {
     var quote: ((String) -> Void)?
     var selectText: ((String) -> Void)?
     var toggleMark: ((String) -> Void)?
+    var speechItem: ((String, String, String) -> UIAction?)?
     var block: (TranscriptProseBlock) -> AnyView = { _ in AnyView(EmptyView()) }
 }
 
@@ -887,12 +888,12 @@ final class TranscriptProseFooterView: UIView {
         self.value = value
         let buttonColor = palette.map { UIColor($0.fg3) } ?? .secondaryLabel
         let metaColor = palette.map { UIColor($0.fg3) } ?? .secondaryLabel
-        let markAction: (() -> Void)? = value.markKey.flatMap { key in
+        let markAction: (() -> Void)? = (value.canMark ? value.answerKey : nil).flatMap { key in
             actions?.toggleMark.map { fn in { fn(key) } }
         }
         button.isHidden = value.text.isEmpty
         button.items = { [weak self, weak actions] in
-            ConversationCopyActions.menu(
+            var items = ConversationCopyActions.menu(
                 text: value.text,
                 copied: { self?.copied() },
                 selectText: actions?.selectText,
@@ -900,6 +901,9 @@ final class TranscriptProseFooterView: UIView {
                 marked: value.marked,
                 onToggleMark: markAction
             )
+            if let key = value.answerKey, let turn = value.turn,
+               let action = actions?.speechItem?(key, turn, value.text) { items.append(action) }
+            return items
         }
         bookmarkView.isHidden = !value.marked
         bookmarkView.isAccessibilityElement = value.marked

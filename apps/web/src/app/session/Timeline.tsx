@@ -75,11 +75,11 @@ export const AnswerBringBackContext = createContext<((text: string) => void) | u
  * another backend, or an archived conversation — has no Run to fork or rewind, but keeps the same
  * menu for the actions it does have: one transcript must not show two footer styles.
  */
-export function AnswerActions({ text, runId, onTurnAction, mark, at, pluginItems: offerPlugins = false }: { text?: string; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget; at?: string; /** Plugin commands of the message menu: only where their result is drawn under the answer (`MessageCommandResults`). */ pluginItems?: boolean }) {
+export function AnswerActions({ text, runId, onTurnAction, mark, at, readable = false, pluginItems: offerPlugins = false }: { text?: string; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget; at?: string; readable?: boolean; /** Plugin commands of the message menu: only where their result is drawn under the answer (`MessageCommandResults`). */ pluginItems?: boolean }) {
   const { t } = useLingui();
   const bringBack = useContext(AnswerBringBackContext);
   const share = useAnswerShare(text, at ?? mark?.at);
-  const pluginItems = useMessageCommandItems(offerPlugins ? text : undefined, runId);
+  const pluginItems = useMessageCommandItems(offerPlugins ? text : undefined, runId, readable);
   const resources = useTranscriptResources();
   if (resources) return text ? <CopyButton text={text} label={t`复制回答`} className="no-hover:h-11 no-hover:px-3" /> : null;
   const turn = runId && onTurnAction ? { runId, onTurnAction } : undefined;
@@ -367,8 +367,8 @@ export const UserMessage = memo(function UserMessage({ stopShown = true, hasTurn
  * [mark] makes an answer markable: its body carries the ids a highlight is resolved against
  * (see `MarkLayer`), and its actions offer 收藏回复.
  */
-export const AssistantMessage = memo(function AssistantMessage({ text, showActions, streaming, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, chapters = false, stopped = false, leadingSlot, extraActions, metricsExtra }: {
-  text: string; showActions: boolean; stopped?: boolean; streaming?: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; metrics?: RunMetrics; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget;
+export const AssistantMessage = memo(function AssistantMessage({ text, showActions, streaming, readable = false, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, chapters = false, stopped = false, leadingSlot, extraActions, metricsExtra }: {
+  text: string; showActions: boolean; stopped?: boolean; streaming?: boolean; readable?: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; metrics?: RunMetrics; runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget;
   footerPinned?: boolean;
   chapters?: boolean;
   /**
@@ -389,15 +389,15 @@ export const AssistantMessage = memo(function AssistantMessage({ text, showActio
     <div className="group/message flex flex-col gap-2.5">
       {/* Always wrapped, so the body does not remount (and lose its open blocks) when the turn settles. */}
       <div ref={markBody} data-mark-ids={mark?.ids.join(' ')} data-chapter-body={chapters ? '' : undefined} className="min-w-0"><Markdown text={text} streaming={streaming} chapters={chapters} /></div>
-      <MessageFooter text={text} showActions={showActions} time={time} modelLabel={modelLabel} modelWarning={modelWarning} modelWarningTip={modelWarningTip} stopped={stopped} footerPinned={footerPinned} metrics={metrics} runId={runId} onTurnAction={onTurnAction} mark={mark} progress={progress} leadingSlot={leadingSlot} extraActions={extraActions} metricsExtra={metricsExtra} pluginItems={!resources} />
+      <MessageFooter text={text} showActions={showActions} time={time} modelLabel={modelLabel} modelWarning={modelWarning} modelWarningTip={modelWarningTip} stopped={stopped} footerPinned={footerPinned} metrics={metrics} runId={runId} onTurnAction={onTurnAction} mark={mark} progress={progress} leadingSlot={leadingSlot} extraActions={extraActions} metricsExtra={metricsExtra} pluginItems={!resources} readable={readable && !streaming && !stopped} />
       {showActions && !resources && <MessageCommandResults text={text} {...(runId ? { runId } : {})} />}
     </div>
   );
 });
 
 /** The same turn actions and timestamp belong under an answer or the result that ended it. */
-export function MessageFooter({ text, showActions, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, stopped = false, pluginItems = false, leadingSlot, extraActions, metricsExtra }: {
-  text?: string; showActions: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; footerPinned?: boolean; pluginItems?: boolean;
+export function MessageFooter({ text, showActions, time, modelLabel, modelWarning, modelWarningTip, footerPinned, metrics, runId, onTurnAction, mark, progress, stopped = false, pluginItems = false, readable = false, leadingSlot, extraActions, metricsExtra }: {
+  text?: string; showActions: boolean; time?: string; modelLabel?: string; modelWarning?: boolean; modelWarningTip?: string; footerPinned?: boolean; pluginItems?: boolean; readable?: boolean;
   /** The answer ends a stopped turn: 已停止 leads the time and keeps the line on screen. */
   stopped?: boolean; metrics?: RunMetrics;
   runId?: string; onTurnAction?: (action: TurnAction, runId: string) => void; mark?: MarkTarget; progress?: ReactNode;
@@ -415,7 +415,7 @@ export function MessageFooter({ text, showActions, time, modelLabel, modelWarnin
   return <div data-slot="message-meta" {...rest} className={cn('turn-footer -ml-1.5 flex min-h-7 cursor-default select-none flex-wrap items-center gap-1 transition-opacity can-hover:-ml-5.5 no-hover:min-h-11', hasSettledFooter && !footerPinned && !stopped && !resources && revealOnOwnHover)}>
     {!showActions && !time && progress && <div className="ml-1.5 min-w-0">{progress}</div>}
     {leadingSlot}
-    {showActions && <AnswerActions text={text} runId={runId} onTurnAction={onTurnAction} mark={mark} pluginItems={pluginItems} {...(time ? { at: time } : {})} />}
+    {showActions && <AnswerActions text={text} runId={runId} onTurnAction={onTurnAction} mark={mark} pluginItems={pluginItems} readable={readable} {...(time ? { at: time } : {})} />}
     {extraActions}
     <MarkedIndicator target={mark} />
     {stopped && <span role="status" className="shrink-0 px-1 text-2xs text-fg-3">{t`已停止`}</span>}

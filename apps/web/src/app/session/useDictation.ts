@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DICTATION_BUDGET } from '@contracts';
+import { holdReplySpeech } from './replySpeech';
 import { CaptureError, startCapture, type Capture, type CaptureProblem } from '@/lib/dictation/capture';
 import { DictationStream, joinTranscript, needsSpace, type DictationProblem } from '@/lib/dictation/stream';
 
@@ -49,6 +50,7 @@ export function useDictation(target: DictationTarget) {
   targetRef.current = target;
   const anchor = useRef<{ before: string; after: string } | null>(null);
   const capture = useRef<Capture | null>(null);
+  const releaseSpeech = useRef<(() => void) | undefined>(undefined);
   const stream = useRef<DictationStream | null>(null);
   const frames = useRef<ArrayBuffer[]>([]);
   const phase = useRef<DictationPhase>('idle');
@@ -72,7 +74,12 @@ export function useDictation(target: DictationTarget) {
     setView((current) => current.written === inserted ? current : { ...current, written: inserted });
   }, []);
 
-  const stopCapture = useCallback(() => { capture.current?.stop(); capture.current = null; }, []);
+  const stopCapture = useCallback(() => {
+    capture.current?.stop();
+    capture.current = null;
+    releaseSpeech.current?.();
+    releaseSpeech.current = undefined;
+  }, []);
 
   const release = useCallback(() => {
     stopCapture();
@@ -128,6 +135,7 @@ export function useDictation(target: DictationTarget) {
     // A selection is replaced by what is said, as typing would.
     if (from !== to) write('');
     const live = connect();
+    releaseSpeech.current = holdReplySpeech();
     try {
       const opened = await startCapture((pcm, level) => {
         if (generation.current !== mine || phase.current !== 'recording') return;
@@ -142,11 +150,12 @@ export function useDictation(target: DictationTarget) {
     } catch (error) {
       live.cancel();
       if (generation.current !== mine) return;
+      stopCapture();
       stream.current = null;
       write('');
       setPhase('failed', { failure: { kind: 'capture', problem: error instanceof CaptureError ? error.problem : 'failed' } });
     }
-  }, [connect, finish, setPhase, write]);
+  }, [connect, finish, setPhase, stopCapture, write]);
 
   /** Back to the draft as it was before this dictation. */
   const cancel = useCallback(() => {

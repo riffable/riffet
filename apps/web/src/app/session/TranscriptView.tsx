@@ -18,7 +18,7 @@ import { showsRunningCompaction, TaskLaunchContext, type TaskLaunch, type TaskLa
 import { TranscriptCatchUp } from './TurnProcess';
 import { CONTENT_COLUMN_PADDING, useLingering, WAIT_GRACE_MS } from './sessionLayout';
 import { SWITCH_HOLD_MS, useSwitchedIn } from './sessionFrame';
-import { readingLine, scopeTopicTurns, TurnOutline, TurnRail, type RowIndex, type Turn, type TurnNavigation } from './TurnRail';
+import { scopeTopicTurns, TurnOutline, TurnRail, type RowIndex, type Turn, type TurnNavigation } from './TurnRail';
 import type { MessageFocus } from './focus-message';
 import { useOptionalStores } from '../state/stores';
 import { captureReadingAnchor, findRow, type ReadingAnchor } from './readingAnchor';
@@ -661,33 +661,13 @@ export function TranscriptView({ embedded = false, scrollHandleRef, sessionId, o
   latestTurn.current = rowTurns.at(-1)?.rows[0]?.key;
   const reading = useRef<TurnNavigation>(null);
   useImperativeHandle(scrollHandleRef, () => ({
-    currentTurn: () => {
-      // A pinned highlight can be ahead of the viewport. An answer can also start this
-      // page without its prompt. Only a mounted row and the visible topic's outline agree.
-      const scroller = scrollRef.current;
-      if (!scroller) return undefined;
-      const line = readingLine(scroller, hasMoreLater);
-      const visible = captureReadingAnchor(scroller).rows.findLast(entry => entry.top <= line);
-      const row = visible && rowsAll.find(item => item.key === visible.key);
-      if (!row) return undefined;
-      const items = row.type === 'item' ? [row.item] : row.type === 'process' ? row.items : row.notices;
-      const turn = items[0] && laneTurnOf(items[0]);
-      if (!turn || !items.every(item => laneTurnOf(item) === turn)) return undefined;
-      return turns.some(item => item.turn === turn) ? turn : undefined;
-    },
-    resumeTurn: (turn, unavailable) => {
-      // Previous topics can be hidden in the rail. The existing jump expands them before landing.
-      const target = rawTurns.find(item => item.turn === turn);
-      if (target && reading.current) reading.current.jump(target.key, unavailable);
-      else unavailable();
-    },
     scrollByReader: scroll.scrollByReader,
     followSent: () => scroll.followSent(latestTurn.current === undefined ? undefined : rowTop(latestTurn.current)),
     revealRun: (runId) => {
       const item = timeline.find((entry) => entry.kind === 'user' && entry.run?.id === runId);
       if (item) navigateToRow(item.key, 24);
     },
-  }), [scroll, rowTop, timeline, navigateToRow, rawTurns, rowsAll, turns, hasMoreLater]);
+  }), [scroll, rowTop, timeline, navigateToRow]);
   const loadTurn = useCallback(async (key: string) => {
     if (earlierTopicsCollapsed && latestTopicKey) {
       setExpandedTopicKey(latestTopicKey);

@@ -29,6 +29,7 @@ try {
     const dist = join(directory, 'dist');
     await mkdir(dist, { recursive: true });
     const metadata = JSON.parse(await readFile(join(root, 'packages', folder, 'package.json'), 'utf8'));
+    metadata.repository = { type: 'git', url: 'git+https://github.com/riffable/riffet.git', directory: `packages/${folder}` };
     await writeFile(join(directory, 'package.json'), `${JSON.stringify(metadata, null, 2)}\n`);
     await cp(join(root, 'LICENSE'), join(directory, 'LICENSE'));
     await cp(join(root, 'NOTICE'), join(directory, 'NOTICE'));
@@ -44,7 +45,12 @@ try {
       const file = join(dist, name);
       await writeFile(file, (await readFile(file, 'utf8')).replaceAll("'@contracts'", "'@riffet/contracts'"));
     }
-    await build({ absWorkingDir: root, entryPoints: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, join(source, file)])), outdir: dist, bundle: true, format: 'esm', platform: folder === 'plugin-web' ? 'browser' : 'node', target: folder === 'plugin-web' ? 'es2023' : 'node22', packages: 'external', alias: { '@contracts': join(root, 'packages/contracts/src/index.ts'), '@riffet/contracts': join(root, 'packages/contracts/src/index.ts') }, external: ['@riffet/contracts'], legalComments: 'linked' });
+    await build({
+      absWorkingDir: root,
+      entryPoints: Object.fromEntries(Object.entries(entries).map(([name, file]) => [name, join(source, file)])),
+      outdir: dist, bundle: true, format: 'esm', platform: folder === 'plugin-web' ? 'browser' : 'node', target: folder === 'plugin-web' ? 'es2023' : 'node22', packages: 'external',
+      alias: { '@contracts': join(root, 'packages/contracts/src/index.ts'), '@riffet/contracts': join(root, 'packages/contracts/src/index.ts') }, external: ['@riffet/contracts'], legalComments: 'linked',
+    });
     if (folder === 'plugin-api') {
       await chmod(join(dist, 'cli.js'), 0o755);
       const manifest = await import(pathToFileURL(join(dist, 'manifest.js')).href);

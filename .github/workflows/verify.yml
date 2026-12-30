@@ -191,6 +191,9 @@ jobs:
         run: pnpm test
       - name: Production build
         run: pnpm build
+      - name: Check the bundled plugin SDK outside the repository
+        if: runner.os == 'Linux' && hashFiles('scripts/check-plugin-sdk.mjs') != ''
+        run: node scripts/check-plugin-sdk.mjs --built
       - name: Web UI health and isolated-frame invariants
         if: runner.os == 'Linux'
         run: |

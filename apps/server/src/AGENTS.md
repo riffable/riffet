@@ -28,6 +28,7 @@ verify:
 - `terminal_act` 带 `expected` 时，首笔写入前核对终端、控制权和画面版本。
 - 链接协议不兼容时，两端拒绝 API 转发，保留握手和对端网页供升级。WebSocket 打开失败时用错误码关闭，避免名称或路径超过关闭帧字节上限。
 - 看板核验漏读版本时记为无法判断。
+- 模型管理核对 `canManageServer`。隔离语音仅限外部，配置变更重载。
 - 插件按原声明分组，webMainViews 只供跳转。插件通道要求 `chat`。互联会话还须验证链接并声明 `openPeer`。
 - `assistant/member-memory.ts` 核对版本与来源时间，旧索引按主题重建。仅有效的 `run_report` 推进整理进度。
 - 群话题默认逐条 @，私聊免 @。先判断触发，再登记和处理命令。
@@ -41,7 +42,7 @@ verify:
 - 各来源独立读登录状态，未激活只给静态信息。
 - 旧插件接口 `assistantMainSessionId` 只认迁移来的个人助理；删除或归档后返回 `undefined`，避免把设备请求转给其他成员。
 - 插件错误参数经 `packages/plugin-api/src/kit/error-diagnostics.ts#safeErrorParams` 保留标量和长度上限；隔离子进程可沿用已有业务错码，宿主目录的插值参数、登录和恢复入口由宿主决定（`plugins-host/process.ts#childError`）。
-- 插件更新由 Web 打开工作台时请求 `GET /api/integrations/updates`，`apps/server/src/plugins/update-check.ts` 按安装来源存 24h 检查结果；清单定期读取，勿把检查挂到 `GET /api/integrations`。
+- Web 打开时查 `GET /api/integrations/updates`，按来源缓存 24h，不随清单轮询。
 - 改提供商连接时，`settings/index.ts#saveNativeBackendProfile` 用合并后的地址和 Key 校验适配器，等候期间同一档案变更返回 409，其他档案变更保留；读标准目录时仍由宿主直接访问显式配置的网关。
 - 账号页由 `app.ts` 显式绑定内置插件与驱动：只有对应插件在本次激活期间持只读入口，写操作仅注入管理员请求的按钮回调，关闭插件撤销未提交操作；插件摘要不决定跳转目的地，宿主按提供商读数生成路径。
 - 权限通知只在同时有明确单次允许和拒绝动作时给快捷按钮；带授权详情或只有中性选项时打开会话看原文（`push/service.ts#interactionCategory`）。

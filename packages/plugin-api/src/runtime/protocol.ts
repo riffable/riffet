@@ -4,7 +4,7 @@
 // the package), so the shapes below are the contract both sides are written against.
 
 import type { ActionOutcome, AvatarStyleRequest, GatewayProtocol, GatewayTextRequest, GatewayTextResponse, ModelSourceBackend, ResolvedSource, SourceOverrides, TaskActionSpec, TaskDiagnostic, TaskPlan } from '../index.js';
-import type { DoctorCheck, GatewayModelsRequest, PluginStatus } from '../index.js';
+import type { DoctorCheck, GatewayModelsRequest, PluginStatus, SpeechProvider } from '../index.js';
 import type { CommandMessage, CommandSelection, ModelInfo, ModelSourceStatus, NativeBackendUsage, PluginCommandResult, Task, TaskParams, TextParams } from '@riffet/contracts';
 
 export const RUNTIME_PROTOCOL_VERSION = 1;
@@ -17,6 +17,8 @@ export type RpcMessage = RpcRequest | RpcResponse;
 
 /** What the child may do on the server's behalf, by method; every one is checked against the package's grants and the call it belongs to. */
 export type ChildToHost = {
+  'speech.register': { params: Pick<SpeechProvider, 'id' | 'title' | 'voices' | 'capabilities'> & { key: number; warm: boolean }; result: null };
+  'speech.remove': { params: { key: number }; result: null };
   'host.secrets.set': { params: { name: string; value: string | null }; result: null };
   'host.invalidateModelCatalogs': { params: Record<string, never>; result: null };
   'host.gateway.fetchModels': { params: { request: Omit<GatewayModelsRequest, 'signal' | 'select'>; gatewayCall?: string }; result: ModelInfo[] };
@@ -69,7 +71,7 @@ export interface ProjectCall { handle: string; id: string; name: string }
 export type HostToChild = {
   load: { params: { entry: string; pluginId: string; stateDir: string; settings: Record<string, string>; secrets: Record<string, string> } & ChildFacts & { /** The capabilities granted for this version: `host.tasks` exists only with `tasks.run`. */ granted?: string[] }; result: { protocol: number } };
   state: { params: { settings: Record<string, string>; secrets: Record<string, string> } & ChildFacts; result: null };
-  activate: { params: { generation: number }; result: ChildContributions };
+  activate: { params: { generation: number; speech?: { version: string; maxChunkBytes: number } }; result: ChildContributions };
   dispose: { params: Record<string, never>; result: { failures: string[] } };
   'action.run': { params: { id: string }; result: ActionOutcome | ChildDeviceFlow };
   'flow.poll': { params: { flow: string }; result: ActionOutcome };
@@ -97,5 +99,10 @@ export type HostToChild = {
   'command.run': { params: { id: string; projectId?: string; sessionId?: string; args: Record<string, string | number | boolean>; message?: CommandMessage; selection?: CommandSelection; locale?: string; timeoutMs: number }; result: PluginCommandResult };
   /** Read-only structured data query for this plugin's views. */
   'query.run': { params: { id: string; projectId?: string; sessionId?: string; params: Record<string, unknown>; locale?: string; resultBytes: number }; result: string };
+  'speech.ready': { params: { key: number }; result: boolean };
+  'speech.warm': { params: { key: number }; result: null };
+  /** The first read carries one segment. Later reads pull one PCM16 block. Null marks EOF. */
+  'speech.read': { params: { handle: number; start?: { key: number; voice: string; text: string } }; result: string | null };
+  'speech.cancel': { params: { handle: number }; result: null };
   'query.cancel': { params: { requestId: number }; result: null };
 };

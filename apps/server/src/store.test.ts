@@ -88,6 +88,21 @@ describe('Store schema v2 migration', () => {
     } finally { store.close(); }
   });
 
+  it('discards obsolete turn bookmarks on open without changing the read state or conversation', () => {
+    const path = scratch();
+    const store = new Store(path);
+    const project = store.createProject('/tmp/retired-bookmarks', 'legacy');
+    const session = store.createSession({ projectId: project.id, kind: 'native' });
+    store.db.prepare("UPDATE sessions SET json=json_set(json,'$.readingTurn','run:legacy') WHERE id=?").run(session.id);
+    store.close();
+
+    const reopened = new Store(path);
+    try {
+      expect(reopened.getSession(session.id)).toEqual(session);
+      expect(reopened.db.prepare("SELECT 1 FROM sessions WHERE json_type(json,'$.readingTurn') IS NOT NULL").get()).toBeUndefined();
+    } finally { reopened.close(); }
+  });
+
   it('drops spaces, their tables and stored memberships when upgrading a v3 database', () => {
     const path = scratch();
     const store = new Store(path);

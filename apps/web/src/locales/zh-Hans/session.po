@@ -762,6 +762,10 @@ msgstr "停止失败：{0}"
 msgid "停止并发送"
 msgstr "停止并发送"
 
+#: src/app/session/messageCommands.tsx
+msgid "停止朗读"
+msgstr "停止朗读"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "停止此路输出"
 msgstr "停止此路输出"
@@ -1206,6 +1210,10 @@ msgstr "回复输出"
 #: src/app/session/Timeline.tsx
 msgid "回答操作"
 msgstr "回答操作"
+
+#: src/app/session/useReplySpeech.tsx
+msgid "回答过长，已停止朗读"
+msgstr "回答过长，已停止朗读"
 
 #: src/app/session/Timeline.tsx
 msgid "回退代码到本轮开始前"
@@ -2426,6 +2434,14 @@ msgstr "服务器离线，重连后可发送"
 msgid "服务端未收到该消息，可重试发送"
 msgstr "服务端未收到该消息，可重试发送"
 
+#: src/app/session/useReplySpeech.tsx
+msgid "朗读已中断"
+msgstr "朗读已中断"
+
+#: src/app/session/messageCommands.tsx
+msgid "朗读本轮回答"
+msgstr "朗读本轮回答"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "未允许"
 msgstr "未允许"
@@ -2716,6 +2732,10 @@ msgstr "没有匹配的成员或模型"
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的文件"
 msgstr "没有匹配的文件"
+
+#: src/app/session/useReplySpeech.tsx
+msgid "没有匹配的本机语音"
+msgstr "没有匹配的本机语音"
 
 #: src/app/session/Composer.tsx
 #: src/app/session/ModelPicker.tsx

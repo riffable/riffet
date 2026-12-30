@@ -289,6 +289,7 @@ const CompareCard = memo(function CompareCard({
           <AssistantMessage
             text={answer.text}
             streaming={answer.streaming}
+            readable={answer.status === 'completed' && !answer.error}
             stopped={isStopped}
             showActions={!answer.streaming}
             time={answer.streaming ? undefined : answer.at}
@@ -771,6 +772,7 @@ const TurnRow = memo(function TurnRow({
             <AssistantMessage
               text={activeAnswer.text}
               streaming={activeAnswer.streaming}
+              readable={activeAnswer.status === 'completed' && !activeAnswer.error}
               stopped={activeIsStopped}
               showActions={!activeAnswer.streaming}
               time={activeAnswer.streaming ? undefined : activeAnswer.at}

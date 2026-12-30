@@ -8,6 +8,24 @@ SDK 的源码命名已统一为 `@riffet/plugin-api`；旧开发包的导入迁�
 
 ## 快速开始
 
+创建一个播放本机测试音的语音合成插件。省略 `--template speech` 时使用默认的 `basic` 模板。
+
+```sh
+riffet plugin init my-voice --template speech
+cd my-voice
+riffet plugin check
+riffet plugin pack
+riffet plugin dev
+```
+
+`check` 从源码构建并校验包，不执行插件代码。`dev` 把受信任的开发代码关联到本机宿主，构建成功后重载。`pack` 生成可安装的归档。仅对自己信任的代码运行 `dev`。
+
+`init` 将当前 Riffet 随附的 `@riffet/plugin-api` 和 `@riffet/contracts` 归档复制到 `vendor/`，并在开发依赖中写入相对 `file:` 路径。这两个模板可直接离线检查、打包和调试。要导入 SDK 的运行时代码、获取编辑器类型提示，或脱离宿主独立打包时，运行 `npm install`。第三方依赖可能需要联网。把 `vendor/` 和锁文件一起提交，供 CI 使用。
+
+`riffet plugin sdk <目录>` 可把内置的服务端 SDK、contracts 和 Web SDK 归档导出到空目录。`riffet-plugin init` 由 Riffet CLI 执行。
+
+要用本地 Riffet 主仓测试 SDK 改动，先在主仓运行 `pnpm build:plugin-sdk`，再在插件目录给 `riffet plugin check`、`dev` 或 `pack` 加上 `--sdk <Riffet 主仓目录>`。该参数让当次命令用主仓已构建的 SDK 打包，不改锁文件。`tsc` 单独运行，使用插件自己安装的 SDK。
+
 运行 `riffet plugin init ./my-plugin` 创建本地插件；语音提供方可加 `--template speech`。然后在插件目录构建、关联和打包：
 
 ```sh
@@ -30,7 +48,7 @@ riffet plugin install /tmp/my-plugin.tgz
 | `accountSummary` | `plugins/riffet/codex-account` | 内置账号插件从宿主绑定的只读快照生成额度摘要，详情复用 `page`。见[账号插件](design/codex-account-plugin.md) |
 | `modelSources` | [riffet.litellm](https://github.com/riffable/riffet-plugins/tree/main/plugins/litellm) | 网关适配器（`role: 'adapter'`）、异步模型目录与额度（`usage`） |
 | `views` | `plugins/riffet/canvas`、`plugins/riffet/trace`、`plugins/riffet/code-studio`、`plugins/riffet/browser` | 会话视图、调用链、顶层页面与侧栏实现 |
-| `queries` | [riffet.github](https://github.com/riffable/riffet-plugins/tree/main/plugins/github) | 仓库数据的结构化查询处理 |
+| `queries` | `plugins/riffet/speech-output`、[riffet.github](https://github.com/riffable/riffet-plugins/tree/main/plugins/github) | 语音合成与仓库数据的结构化查询处理 |
 | `assistantEvents` | 暂无（核心仓库没有发事件的插件；外部的理财插件是第一个使用者） | 清单声明主题，进程内的运行时调用 `host.assistant?.emit` |
 | `approvals`（运行时，无清单声明） | 暂无（核心仓库没有请求审批的插件） | 进程内的运行时用 `host.approvals?.request` 把待执行的写操作放进收件箱，`contributes` 之外在 `Contributions.approvals.decide(id, actionId, context)` 里执行用户的选择，见 [插件架构](PLUGIN_ARCHITECTURE.md)「收件箱审批」 |
 | `assistantPack` | 暂无（同上） | 包内 `assets/` 下放一个 Claude Code 插件文件夹，见 [助理](ASSISTANT.md) §8.2 |
@@ -49,6 +67,7 @@ riffet plugin install /tmp/my-plugin.tgz
 | `mailProviders` | 暂无（首个实现位于独立内部插件仓库的 `feishu-mail`，公开参考待第二个提供商接入时补齐） | `packages/plugin-api/src/mail-provider.ts`；核心在 `apps/server/src/mail/` 托管状态、HTML 消毒、收件箱审批与 `riffet.mail` 工具组，Web 页面在 `apps/web/src/app/mail/` |
 | `codeHostingProviders` | 暂无（默认 GitHub 适配内置于核心，首个外部插件实现位于独立内部插件仓库的 `codebase`） | `packages/plugin-api/src/code-hosting-provider.ts`；核心在 `apps/server/src/code-hosting/` 托管远端仓库匹配、MR/CI、收件箱审批与 `riffet.code_hosting` 工具组，Web 页面在 `apps/web/src/app/code/` |
 | `speechRecognizer` | [riffet.speech-local](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-local) | 本机 `sherpa-onnx` 识别器，包含模型安装与生命周期处理（[VOICE.md](VOICE.md) §5） |
+| `speechOutput` | `plugins/riffet/speech-output` | 启用后可从回答的「更多」菜单朗读。默认使用设备音色，内置插件也可选用当前服务器或授权互联机器上的模型。 |
 | `sharePublisher` | [riffet.share-s3](https://github.com/riffable/riffet-plugins/tree/main/plugins/share-s3) | S3 兼容存储发布器，覆盖部署、查找、删除、校验与公开 URL；需要显式信任 |
 | `runtimeHooks` | 暂无（[riffet-plugins / request-recorder](https://github.com/riffable/riffet-plugins/tree/main/plugins/request-recorder) 已写好但未上架：核心目前只在 Codex 系运行时调用运行时钩子，Claude 驱动尚未接入，钩子也拿不到模型源解析后的地址） | — |
 
@@ -76,6 +95,44 @@ my-plugin/
 保存配置使用 configRevision 防止覆盖其他客户端的修改；冲突后重新读取再编辑。恢复模式暂停外部插件并保留原启用策略，重启后仍生效。服务无法正常启动时先运行 riffet plugin recovery on，再启动排查；recovery off 恢复原策略。riffet plugin diagnostics <id> 与 reload <id> 操作正在运行的服务。
 
 除本地包外，可以从插件市场（公共源和自己添加的源）按 ID 安装，见「插件市场」；签名来源验证和远程更新未开放。
+
+## 语音合成提供方
+
+从[最小示例](../packages/plugin-api/templates/speech/README.zh-CN.md)开始。启用「语音输出」，安装并启用提供方，在「音色与模型」中选择音色。示例只合成一个短测试音，无需密钥或下载。要连接兼容服务，安装 [OpenAI 兼容语音合成](https://github.com/riffable/riffet-plugins/tree/main/plugins/speech-openai)，填写 HTTPS 地址、API 密钥、模型和音色。外部服务会收到朗读文字，可能计费。
+
+服务端插件在清单中声明 `"requires": [{"id":"riffet.speech-output"}]` 和 `"activation":["startup"]`。保持 `apiVersion: 1`。使用 SDK 1.1.0 和同一宿主发布的 contracts 0.7.0。只注册音色，无需额外的回答菜单或 `speechOutput` 声明。
+
+```ts
+import type { Plugin, SpeechProvider, SpeechProviderService } from '@riffet/plugin-api';
+
+export function activateWith(provider: SpeechProvider): Plugin['activate'] {
+  return async (host, scope) => {
+    const service = host.services?.get<SpeechProviderService>('riffet.speech-output', 'providers', '^1');
+    if (!service) throw Error('Speech output service unavailable');
+    scope.onDispose(await service.register(provider));
+    return {};
+  };
+}
+```
+
+[提供方接口](../packages/plugin-api/src/speech.ts)要求 ID 在插件内稳定。地址或模型改变且需要重新确认数据去向时，给音色新的 ID。密钥只放在 `secret` 字段。普通隔离包声明 `processing: 'external'`、`input: 'segment'`，需要发请求时再声明 `network`。本机模型、增量输入和安装管理仅供受信任的进程内提供方。隔离插件不能经互联转发。
+
+`createSession` 处理一段。进程内提供方可另实现 `createReplySession`（服务 1.1），让同一轮回答共用一个会话。多次 `write` 合计不超过 `SPEECH_OUTPUT_BUDGET.maxSpokenChars`。提供方决定何时推理、如何沿用声学上下文，关闭时释放本轮状态。旧宿主仍使用 `createSession`。
+
+整轮模式下，段落和标题之间用双换行，硬换行和紧凑列表项之间用单换行。两次写入可能把双换行拆开。提供方按拼接后的文字安排停顿，并计入音频里已有的静音。
+
+宿主并行消费 `audio` 和写入文本，写完调用一次 `flush()`。音频为 24 kHz 单声道有符号 16 位小端 PCM，不含 WAV 头。块长须为正偶数且不超过 `SPEECH_OUTPUT_BUDGET.maxChunkBytes`。取消时停止上游请求，`close()` 可在取消后调用。停用或设置变更会撤销注册和旧播放。
+
+用下面的 SDK 工具在开发环境检查一条真实输入。它会调用提供方，可能计费。它不保存或播放音频。返回首包毫秒数、实时率和避免断流所需的额外缓冲毫秒数。分别测试冷启动与调用 `warm` 后的状态。小于 1 的实时率表示生成快于播放。
+
+```ts
+import { checkSpeechProvider } from '@riffet/plugin-api/tooling';
+
+const metrics = await checkSpeechProvider(provider, {
+  voice: provider.voices[0].id, text: 'Hello, world.',
+});
+console.log(metrics.firstAudioMs, metrics.rtf, metrics.bufferMs);
+```
 
 ## Manifest
 
@@ -338,7 +395,7 @@ riffet plugin install "$PWD/dist/android.tgz" --trusted --yes
 
 其余插件位于独立的外部插件仓库，每个目录单独持有 manifest、源码和资源。它们保留原插件/模型源/声明 ID，因此已有配置、档案、分享和外观引用保持有效；应用不再内置这些包，需要单独安装。构建产物包含运行依赖（含插件自带的附属进程），不依赖 Riffet 的 dist 目录。
 
-Riffet 自带构建与打包工具，不依赖插件安装 CLI 或相邻源码 checkout。代码插件的 SDK 作为开发依赖，暂以各自 `vendor/` 中的固定版本归档提供；运行包不包含 vendor 和 Node 工程。纯资源插件不需要 SDK。当前 SDK 在 npm registry 不可获取，尚未发布，registry 与发布身份确定后可改用固定版本依赖。
+Riffet 自带构建与打包工具和带版本的 SDK 归档。代码插件可将这些归档作为本地开发依赖。插件安装包省略 SDK 归档和 Node 工程文件。纯资源插件无需 SDK。
 
 ## 插件市场
 
@@ -475,9 +532,9 @@ Web 工作台首次加载插件列表后异步检查，侧栏插件中心显示�
 
 源码编译失败保留上次构建和正在使用的模块。重载成功时宿主以内容快照导入新代码及依赖，避免 Node 缓存复用旧实现。首次构建或关联失败退出，监听过程中的错误会报告并继续等待修改。
 
-固定版本 `@riffet/plugin-api` 提供编译后的 ESM、类型、manifest Schema 和兼容的 `riffet-plugin` CLI。后者的 pack 使用同一实现，dev 默认委托 Riffet；独立 `build`、`check`、`dev --build-only` 留作高级调试。`scripts/pack-plugin.ts` 只是源码仓库兼容包装，不是独立插件的前置依赖。
+固定版本 `@riffet/plugin-api` 提供编译后的 ESM、类型、manifest Schema 和兼容的 `riffet-plugin` CLI。后者的 pack 使用同一实现，dev 默认委托 Riffet；独立 `riffet-plugin check [目录]` 校验已有构建目录，默认是 `dist/package`。加 `--source` 时先构建源码。独立 `build` 和 `dev --build-only` 可用于调试。`scripts/pack-plugin.ts` 只是源码仓库兼容包装，不是独立插件的前置依赖。
 
-宿主仓库的 `pnpm build:plugin-sdk -- --out <目录>` 生成 contracts、服务端 SDK、Web SDK 的可发布归档，命令不会发布到 registry。稳定接口使用包根；Agent 协议在 `@riffet/plugin-api/experimental/agent`，与核心共用的工具包在 `@riffet/plugin-api/kit`（供官方包使用，不承诺兼容）。编辑器 Schema 为 `@riffet/plugin-api/riffet-plugin.schema.json`；未安装 SDK 的纯资源包可省略 `$schema`。运行时校验、打包校验和 Schema 共用公共定义，命名空间等关联规则在同一校验器中补充。
+宿主仓库的 `pnpm build:plugin-sdk -- --out <目录>` 生成 contracts、服务端 SDK 和 Web SDK 的归档。稳定接口使用包根；Agent 协议在 `@riffet/plugin-api/experimental/agent`，与核心共用的工具包在 `@riffet/plugin-api/kit`（供内部使用，不承诺兼容）。编辑器 Schema 为 `@riffet/plugin-api/riffet-plugin.schema.json`；未安装 SDK 的纯资源包可省略 `$schema`。运行时校验、打包校验和 Schema 共用公共定义，命名空间等关联规则在同一校验器中补充。
 
 ## 按需激活、诊断与执行位置
 

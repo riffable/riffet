@@ -10,8 +10,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: minimal
     ARCHS: arm64
     ONLY_ACTIVE_ARCH: YES
-    MARKETING_VERSION: 0.18.0
-    CURRENT_PROJECT_VERSION: 26123001
+    MARKETING_VERSION: 0.19.0
+    CURRENT_PROJECT_VERSION: 26123002
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     SUPPORTS_MACCATALYST: NO
   configs:
@@ -41,6 +41,7 @@ targets:
       - ../../macos/Riffet/Bridge/AuthenticatedMediaLoader.swift
       - ../../macos/Riffet/Bridge/Flows.swift
       - ../../macos/Riffet/Bridge/TerminalOutputInbox.swift
+      - ../../macos/Riffet/Features/Conversation/AppleReplySpeech.swift
       - ../../macos/Riffet/Features/Transcript/MarkdownModel.swift
       - ../../macos/Riffet/Features/Transcript/MathText.swift
       - ../../macos/Riffet/Features/Transcript/Footnotes.swift

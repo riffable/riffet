@@ -111,6 +111,8 @@ struct TranscriptActions {
     var openSession: (String) -> Void = { _ in }
     /// Opens the conversation's session info (the background line).
     var openSessionInfo: () -> Void = {}
+    /// Resolved when opening the answer footer so the speaker and plugin state are current.
+    var speechAction: ((TimelineItemAssistant) -> (playing: Bool, toggle: () -> Void)?)?
     /// The plugin commands an answer's menu offers, with the glyph of each; empty where answers take none.
     var messageCommands: [(title: String, symbol: String, id: String)] = []
     /// Runs a message command on an answer (command id, answer text, run id).
@@ -137,8 +139,6 @@ struct TranscriptFocus: Equatable {
     /// lands) leaves it alone. Nil for whichever is open.
     var sessionId: String?
     var sequence: Int64?
-    /// When set, both this Sync V3 turn and the start position must match.
-    var readingTurn: String?
     /// Native ids of the message, matched before the sequence.
     var messageIds: [String] = []
     var runId: String?
@@ -157,7 +157,6 @@ enum TranscriptFocusMatch {
     case row(String, item: String?)
     /// Older than the loaded part: read another page.
     case older
-    case missing
 }
 
 /// The transcript's scroll state for the SwiftUI around it (turn rail, back-to-bottom button).

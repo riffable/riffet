@@ -6,6 +6,13 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 
 ### Workbench
 
+- Plugin authors can create a basic or speech provider project, then check, pack, and test it offline with the SDK bundled in Riffet. The CLI can also export the SDK archives or build against a local Riffet checkout.
+- Web keeps the current plugin page visible until the next page is ready, including when going back.
+- Read-aloud keeps technical symbols such as C# and words after formatted links. In Chinese answers it reads byte transfer rates such as 125 MB/s as an amount per second.
+- Read-aloud preserves paragraphs, headings and list breaks so compatible speech providers can pace them differently.
+- Read-aloud keeps consecutive sentences together on streaming voices. Compatible providers can keep the same voice context throughout a reply.
+- Enable Speech output to read an answer aloud from its More menu. Use a device voice, install a separate model plugin, connect a compatible speech service, or choose a voice from an authorized linked server.
+- Removed cross-device reading bookmarks. The server clears old bookmarks on startup. Local scroll positions and saved messages are unchanged.
 - The side panel now keeps its open state, tabs, and active tab separately for each conversation on Web, Mac, and Windows instead of sharing them across conversations in the same project.
 
 ### Fixes

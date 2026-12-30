@@ -88,21 +88,22 @@ export function runStartupMigrations(port: StorePort, schemaVersion: number): vo
   const dropSpaceTables = `DROP TABLE IF EXISTS space_entry_revisions; DROP TABLE IF EXISTS space_entries; DROP TABLE IF EXISTS space_messages;
     DROP TABLE IF EXISTS space_injections; DROP TABLE IF EXISTS space_credentials; DROP TABLE IF EXISTS space_mutations;
     DROP INDEX IF EXISTS session_space; DROP TABLE IF EXISTS spaces;`;
-  const scrubSpaceReferences = `UPDATE sessions SET json=json_remove(json,'$.spaceId') WHERE json_extract(json,'$.spaceId') IS NOT NULL;
+  const scrubRetiredReferences = `UPDATE sessions SET json=json_remove(json,'$.spaceId','$.readingTurn')
+    WHERE json_type(json,'$.spaceId') IS NOT NULL OR json_type(json,'$.readingTurn') IS NOT NULL;
     UPDATE runs SET json=json_remove(json,'$.native.spaceContext') WHERE json_extract(json,'$.native.spaceContext') IS NOT NULL;`;
   let spacesRemoved = false;
   if (userVersion() === 3) {
     try {
       port.transaction(() => {
         port.db.exec(dropSpaceTables);
-        port.db.exec(scrubSpaceReferences);
+        port.db.exec(scrubRetiredReferences);
         port.db.exec('PRAGMA user_version=4;');
       });
       spacesRemoved = true;
     } catch (error) { console.error('[riffet] store migration drop-spaces (schema v4) failed; retrying on next start:', error); }
   }
   if (!spacesRemoved) {
-    try { port.db.exec(dropSpaceTables); port.db.exec(scrubSpaceReferences); } catch (error) { console.error('[riffet] store cleanup spaces failed; retrying on next start:', error); }
+    try { port.db.exec(dropSpaceTables); port.db.exec(scrubRetiredReferences); } catch (error) { console.error('[riffet] store cleanup spaces failed; retrying on next start:', error); }
   }
   if (userVersion() === 4) port.db.exec('PRAGMA user_version=5;');
   // Not retried on a later start like the cleanups above: with unfilled buckets the dispatcher would see no work.

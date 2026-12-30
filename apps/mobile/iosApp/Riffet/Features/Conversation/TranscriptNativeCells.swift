@@ -274,7 +274,7 @@ enum TranscriptNativeRow {
                 footer = TranscriptProseFooter(
                     text: assistant.text,
                     time: parts.isEmpty ? nil : parts.joined(separator: " · "),
-                    markKey: canMark ? assistant.key : nil,
+                    answerKey: assistant.key, turn: assistant.event.turn, canMark: canMark,
                     marked: marked
                 )
             } else {

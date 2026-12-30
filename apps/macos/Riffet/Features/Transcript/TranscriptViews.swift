@@ -11,6 +11,7 @@ protocol FragmentHost: AnyObject {
     var rowMessage: String? { get }
     /// The row's menu; [view] is the text block right-clicked, whose selection and highlights it may act on.
     func messageMenu(selection: String?, in view: TextLayoutView?) -> NSMenu?
+    func footerMenu() -> NSMenu?
     /// Whether finished answers offer fork / rewind (the main conversation does, a subagent's does not).
     var turnActionsEnabled: Bool { get }
     /// The menu of fragment view [view]: the row's, plus saving the picture or file it shows.
@@ -19,6 +20,7 @@ protocol FragmentHost: AnyObject {
 
 extension FragmentHost {
     var turnActionsEnabled: Bool { false }
+    func footerMenu() -> NSMenu? { messageMenu(selection: nil, in: nil) }
     func fragmentMenu(_ view: NSView) -> NSMenu? { messageMenu(selection: nil, in: nil) }
 }
 
@@ -738,7 +740,7 @@ final class FooterView: FragmentView {
         cancel?.setAccessibilityEnabled(!spec.cancelPending)
     }
 
-    /// The row's menu (the same as its right-click menu), next to copy.
+    /// The footer menu next to copy.
     private let more = IconButton(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
     /// The answer can be saved (收藏回复) or exported (导出为图片): the "more" button shows the row's menu.
     var hasActions = false {
@@ -767,7 +769,7 @@ final class FooterView: FragmentView {
         more.setAccessibilityRole(.button)
         more.setAccessibilityLabel(String(localized: "回答操作"))
         more.onClick = { [weak self] in
-            guard let self, self.showsMore, let menu = self.host?.messageMenu(selection: nil, in: nil) else { return }
+            guard let self, self.showsMore, let menu = self.host?.footerMenu() else { return }
             // Copy is the menu's first item, as on the web, also on a row whose menu has no message of its own.
             if let text = self.spec?.copy, !text.isEmpty, !menu.items.contains(where: { $0.title == String(localized: "复制") }) {
                 menu.insertItem(MenuAction.item(String(localized: "复制"), symbol: "doc.on.doc") { copyToPasteboard(text) }, at: 0)

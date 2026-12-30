@@ -16,7 +16,7 @@ Android 的 Compose Material 3 界面与平台适配。
 
 ## 入口
 
-- 页面路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。同级切换不重播入场。续读须匹配原轮次。
+- 路由 → `src/commonMain/kotlin/riffet/ui/app/RiffetNavigation.kt#RiffetNavigation`，进出栈走 `src/commonMain/kotlin/riffet/ui/page/PageStack.kt#PageStack`。同级切换不重播入场。
 - 返回手势 → `src/commonMain/kotlin/riffet/ui/page/PageBackDispatcher.kt#PageBackDispatcher`，页面不单独拦截。
 - 新增控件、间距、圆角或动效取值 → `src/commonMain/kotlin/riffet/ui/design/DesignTokens.kt#DesignMetrics` 与 `src/commonMain/kotlin/riffet/ui/design/Controls.kt`，`src/commonMain/kotlin/riffet/ui/design/MobileStyles.generated.kt` 由脚本生成。
 - 新增主题配色 → `src/commonMain/kotlin/riffet/theme/RiffetTheme.kt#riffetTheme`，数据由 `pnpm gen:theme` 生成。
@@ -39,6 +39,7 @@ Android 的 Compose Material 3 界面与平台适配。
 - 主会话和子 Agent 共用 `TimelineLoadCoordinator`，按工具和正文加载，查找先展开父项。入场只延后消息行，首屏转圈仅在消息区，顶栏保留离线和重试。
 - 图片原框加载。仅同装载同址的不可变预览可跨尺寸保留。仅预览加 `maxEdge`，原图保留对端和快照参数。行回收不关窗，分块定位前保留预览，手势层不重复缩放。`AndroidImageFiles` 按配对和地址隔离，核对 `transportUrl`，切服、撤权或删会话时清理。
 - 听写失败撤掉浮层，录音栏报错，返回保留文字。
+- AudioTrack 按实播回执。
 
 - 插件邮箱按提供商过滤缓存和账号。
 - 侧栏额度用本次返回的 summary.details 跳转。

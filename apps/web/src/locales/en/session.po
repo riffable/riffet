@@ -762,6 +762,10 @@ msgstr "Couldn't stop: {0}"
 msgid "停止并发送"
 msgstr "Stop and send"
 
+#: src/app/session/messageCommands.tsx
+msgid "停止朗读"
+msgstr "Stop reading aloud"
+
 #: src/app/model-chat/ModelChatTranscript.tsx
 msgid "停止此路输出"
 msgstr "Stop this stream"
@@ -1206,6 +1210,10 @@ msgstr "Response output"
 #: src/app/session/Timeline.tsx
 msgid "回答操作"
 msgstr "Answer actions"
+
+#: src/app/session/useReplySpeech.tsx
+msgid "回答过长，已停止朗读"
+msgstr "Reading stopped because the reply is too long"
 
 #: src/app/session/Timeline.tsx
 msgid "回退代码到本轮开始前"
@@ -2426,6 +2434,14 @@ msgstr "Server is offline. Reconnect to send."
 msgid "服务端未收到该消息，可重试发送"
 msgstr "The server has not received this message yet; you can retry sending"
 
+#: src/app/session/useReplySpeech.tsx
+msgid "朗读已中断"
+msgstr "Reading was interrupted"
+
+#: src/app/session/messageCommands.tsx
+msgid "朗读本轮回答"
+msgstr "Read this reply aloud"
+
 #: src/app/session/ToolsPicker.tsx
 msgid "未允许"
 msgstr "Not allowed"
@@ -2716,6 +2732,10 @@ msgstr "No matching members or models"
 #: src/app/session/ComposerMenus.tsx
 msgid "没有匹配的文件"
 msgstr "No matching files"
+
+#: src/app/session/useReplySpeech.tsx
+msgid "没有匹配的本机语音"
+msgstr "No matching voice is installed on this device"
 
 #: src/app/session/Composer.tsx
 #: src/app/session/ModelPicker.tsx

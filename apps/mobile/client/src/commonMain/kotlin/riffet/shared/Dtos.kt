@@ -142,7 +142,6 @@ data class SessionUpdate(
     /** `mcp:<name>` / `skill:<name>` entries; the full list replaces the conversation's and applies the next time the CLI launches. */
     val extensionsOff: List<String>? = null,
     val listed: Boolean? = null,
-    val readingTurn: String? = null,
 ) {
     constructor(
         title: String?,
@@ -387,6 +386,12 @@ data class PluginDescriptor(
     /** With `process.exec`: the commands the package runs on this machine, outside the sandbox. */
     val executables: List<String>? = null,
 ) {
+    /** Only the built-in speaker may ask the entry server to synthesize answer text. */
+    val replyOutput: SpeechOutputDeclaration?
+        get() = declared?.speechOutput?.takeIf {
+            enabled && !rejected && stopping == null && (it.engine == "device" ||
+                it.engine == "adaptive" && source == "builtin" && id == "riffet.speech-output")
+        }
     val phoneWebView: ViewDeclaration?
         get() = if (webEntry == null || compatibility?.web?.ok == false) null else declared?.views?.firstOrNull {
             it.renderer == null && it.layout == "responsive" && "main" in it.locations && "web" in it.clients
@@ -417,6 +422,7 @@ data class PluginEntryCompatibility(val range: String = "", val ok: Boolean = tr
 data class PluginDeclarations(
     val modelSources: List<PluginModelSourceDeclaration>? = null,
     val sharePublisher: PluginPublisherDeclaration? = null,
+    val speechOutput: SpeechOutputDeclaration? = null,
     val actions: List<PluginAction>? = null,
     val appearance: PluginAppearanceDeclaration? = null,
     val views: List<ViewDeclaration>? = null,
@@ -442,6 +448,9 @@ data class PluginDeclarations(
     val assistantPack: JsonElement? = null,
     val channels: JsonElement? = null,
 )
+
+@Serializable
+data class SpeechOutputDeclaration(val engine: String = "", val voice: String? = null)
 
 @Serializable
 data class MailProviderDeclaration(val id: String, val title: Map<String, String>? = null)

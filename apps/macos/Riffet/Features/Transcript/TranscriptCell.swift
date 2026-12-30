@@ -392,8 +392,15 @@ final class TranscriptCell: NSView, FragmentHost {
         }
     }
 
-    /// The row's menu: the right-click menu and the footer's ⋯ button show the same one.
     func messageMenu(selection: String?, in view: TextLayoutView?) -> NSMenu? {
+        makeMenu(selection: selection, in: view, footer: false)
+    }
+
+    func footerMenu() -> NSMenu? {
+        makeMenu(selection: nil, in: nil, footer: true)
+    }
+
+    private func makeMenu(selection: String?, in view: TextLayoutView?, footer: Bool) -> NSMenu? {
         let menu = NSMenu()
         let marking = controller?.markContext(row: key)
         if let marking, let highlight = view?.highlightAtMenu, let mark = marking.mark(highlight.markId) {
@@ -439,6 +446,13 @@ final class TranscriptCell: NSView, FragmentHost {
                 let item = MenuAction.item(String(localized: "导出为图片")) { controller.exportImage(source) }
                 item.image = NSImage.icon("square.and.arrow.up", accessibilityDescription: nil)
                 menu.addItem(item)
+            }
+            if footer, let controller, let speech = controller.actions.speechAction,
+               let entry = controller.entries.first(where: { $0.key == key }),
+               case let .timeline(row, _, _) = entry.source, let single = row as? TimelineRowSingle,
+               single.settled, let answer = single.item as? TimelineItemAssistant, let action = speech(answer) {
+                let label = action.playing ? String(localized: "停止朗读") : String(localized: "朗读本轮回答")
+                menu.addItem(MenuAction.item(label, symbol: action.playing ? "stop.fill" : "speaker.wave.2", afterMenu(action.toggle)))
             }
             if let controller, controller.takesMessageCommands(row: key) {
                 let rowKey = key

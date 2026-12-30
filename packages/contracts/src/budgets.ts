@@ -1766,3 +1766,34 @@ export const SERVER_RESOURCE_BUDGET = {
     agentIdleMinutes: 60,
   },
 } as const;
+
+/** Answer speech. Keep synchronous Markdown projection bounded on mobile browsers. */
+export const SPEECH_OUTPUT_BUDGET = {
+  maxReplyChars: 12_000,
+  voiceDiscoveryMs: 1_000,
+  /** Leave headroom for a cold, non-streaming Qwen request within workerTimeoutMs. */
+  batchSegmentChars: 60,
+  maxSegmentChars: 120,
+  firstSegmentChars: 18,
+  playbackLeadMs: 300,
+  maxSpokenChars: 36_000,
+  workerCancelMs: 1_000,
+  maxProviders: 64,
+  maxVoices: 128,
+  statsWindow: 12,
+  sampleRate: 24_000,
+  maxChunkBytes: 48_000,
+  playbackBufferMs: 3_000,
+  workerIdleMs: 600_000,
+  workerTimeoutMs: 120_000,
+  /** A fresh PyTorch installation may need to build import caches before the first test utterance. */
+  installProbeMs: 300_000,
+  installTimeoutMs: 3_600_000,
+  workerThreads: 4,
+  maxFrameBytes: 65_536,
+  streamIdleMs: 45_000,
+  deploymentRefreshMs: 1_000,
+  readTimeoutMs: 10_000,
+  maxSegmentSeconds: 60,
+  maxStreams: 8,
+} as const;

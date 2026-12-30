@@ -32,8 +32,9 @@ export class Pages {
   }
 
   private context(entry: Entry, locale: string | undefined, path: string | undefined, admin: boolean): PluginPageContext {
-    const canManage = admin && entry.source === 'builtin' && this.port.accountUsage(entry.plugin.manifest.id)?.run;
-    return { locale: locale ?? '', ...(path ? { path } : {}), ...(canManage ? { canManageAccount: true } : {}) };
+    const canManageServer = admin && entry.source === 'builtin';
+    const canManage = canManageServer && this.port.accountUsage(entry.plugin.manifest.id)?.run;
+    return { locale: locale ?? '', ...(path ? { path } : {}), ...(canManageServer ? { canManageServer: true } : {}), ...(canManage ? { canManageAccount: true } : {}) };
   }
 
   /** One change from the page: a setting saved as `update` saves it, or a button. Answers with the page read again. */

@@ -685,7 +685,7 @@ export const TranscriptRowView = memo(function TranscriptRowView({ row, slot, hi
     const modelWarningTip = liveFallbackModel
       ? (liveFallbackFrom ? t`已由 ${liveFallbackFrom} 降级为 ${liveFallbackModel}` : t`当前由降级模型 ${liveFallbackModel} 回答`)
       : undefined;
-    content = <AssistantMessage chapters stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} modelWarning={Boolean(liveFallbackModel)} modelWarningTip={modelWarningTip} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
+    content = <AssistantMessage chapters readable={item.phase !== 'commentary' && !truncationOf(item)} stopped={row.stopped && settled} text={item.text} showActions={settled} streaming={row.footer === 'held'} time={settled ? timelineItemTime(item) || undefined : undefined} modelLabel={modelLabel} modelWarning={Boolean(liveFallbackModel)} modelWarningTip={modelWarningTip} footerPinned={footerPinned} metrics={row.metrics} runId={row.runId} onTurnAction={context.onTurnAction} mark={markTarget} {...footerProgress} />;
     }
   }
   else if (item.kind === 'tool') {

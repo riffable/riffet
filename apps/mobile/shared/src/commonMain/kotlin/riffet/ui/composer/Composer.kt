@@ -398,6 +398,7 @@ fun Composer(
 
     val dictation = rememberComposerDictation(store)
     val dictating = dictationActive(dictation)
+    riffet.ui.timeline.ReplyDictationEffect(dictating)
 
     val canSteerNow = canSteerTurn(control, status, capabilities, configSwitching, uncertain.isNotEmpty())
     val draftSteerable = canSteerDraft(

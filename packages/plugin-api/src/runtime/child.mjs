@@ -52,7 +52,7 @@ let activation;
 const flows = new Map();
 /** The `signal` of each command running now. */
 const running = new Set();
-/** Query cancellation addresses the request on this pipe, not the manifest's query id. */
+/** Cancellation addresses the request on this pipe, including speech preheating. */
 const runningQueries = new Map();
 const gatewayCalls = new AsyncLocalStorage();
 
@@ -201,6 +201,99 @@ async function bounded(run, ms) {
   } finally { clearTimeout(timer); }
 }
 
+// Only the speech registration service is exposed. Each child owns one activation.
+// The parent revalidates metadata, binds the package ID and pulls a single block per read.
+function speechServices({ version, maxChunkBytes }, scope) {
+  const providers = new Map();
+  const streams = new Map();
+  async function remove(key) {
+    const provider = providers.get(key);
+    if (!providers.delete(key)) return;
+    try {
+      if (!scope.signal.aborted) await call('speech.remove', { key });
+    } finally { await provider.dispose?.(); }
+  }
+  const registry = {
+    version,
+    async register(provider) {
+      scope.signal.throwIfAborted();
+      const { id, title, capabilities, voices } = provider;
+      if (provider.runtime || typeof provider.createSession !== 'function' || typeof provider.ready !== 'function') {
+        throw unsupported('this speech provider');
+      }
+      const key = nextId++;
+      providers.set(key, provider);
+      try {
+        await call('speech.register', { key, id, title, capabilities, voices, warm: typeof provider.warm === 'function' });
+      } catch (error) { providers.delete(key); throw error; }
+      return () => { void remove(key).catch(() => {}); };
+    },
+  };
+  host.services = {
+    get(plugin, name, range) {
+      if (plugin === 'riffet.speech-output' && name === 'providers' && ['^1', '^1.0.0', version].includes(range)) return registry;
+    },
+  };
+  async function* frames({ key, voice, text }, controller) {
+    const { signal } = controller;
+    const session = await providers.get(key).createSession({ voice, signal });
+    const cancel = () => { void Promise.resolve().then(() => session.cancel()).catch(() => {}); };
+    signal.addEventListener('abort', cancel, { once: true });
+    try {
+      if (signal.aborted) { cancel(); signal.throwIfAborted(); }
+      // A provider may need its reader running before write or flush settles.
+      const input = (async () => { await session.write(text); signal.throwIfAborted(); await session.flush(); })();
+      void input.catch(() => controller.abort());
+      for await (const block of session.audio) {
+        signal.throwIfAborted();
+        if (!(block instanceof Uint8Array) || !block.length || block.length % 2 || block.length > maxChunkBytes) throw Error('Invalid speech block');
+        yield Buffer.from(block).toString('base64');
+      }
+      await input;
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      await session.close();
+    }
+  }
+  async function stop({ handle }) {
+    const job = streams.get(handle);
+    if (!job) return;
+    streams.delete(handle);
+    job.controller.abort();
+    await job.iterator.return();
+  }
+  scope.onDispose(async () => {
+    await Promise.allSettled([...streams.keys()].map(handle => stop({ handle })));
+    await Promise.all([...providers.keys()].map(remove));
+  });
+  return {
+    'speech.ready': ({ key }) => providers.get(key).ready(),
+    async 'speech.warm'({ key }, requestId) {
+      const controller = new AbortController();
+      runningQueries.set(requestId, controller);
+      try { await providers.get(key).warm(controller.signal); }
+      finally { runningQueries.delete(requestId); }
+    },
+    async 'speech.read'({ start, handle }) {
+      if (start) {
+        const controller = new AbortController();
+        streams.set(handle, { controller, iterator: frames(start, controller) });
+      }
+      try {
+        const part = await streams.get(handle).iterator.next();
+        if (!part.done) return part.value;
+        streams.delete(handle);
+        return null;
+      } catch (error) {
+        streams.delete(handle);
+        throw error;
+      }
+    },
+    'speech.cancel': stop,
+  };
+}
+
 const handlers = {
   async load({ entry, pluginId, stateDir, settings, secrets, executables, modelSourcesInUse, granted }) {
     Object.assign(state, { pluginId, stateDir, settings, secrets, executables: executables ?? {}, modelSourcesInUse: modelSourcesInUse ?? [], granted: granted ?? [] });
@@ -211,7 +304,7 @@ const handlers = {
   },
   state({ settings, secrets, executables, modelSourcesInUse }) { Object.assign(state, { settings, secrets, executables: executables ?? {}, modelSourcesInUse: modelSourcesInUse ?? [] }); return null; },
 
-  async activate({ generation }) {
+  async activate({ generation, speech }) {
     const controller = new AbortController();
     const disposers = [];
     const current = { controller, disposers, ended: false, contributions: {} };
@@ -223,6 +316,7 @@ const handlers = {
       },
     };
     activation = current;
+    if (speech) Object.assign(handlers, speechServices(speech, scope));
     const contributions = (await plugin.activate(host, scope)) ?? {};
     current.contributions = contributions;
     const unsupportedKinds = ['sharePublisher', 'runtimeHooks', 'agentBackends'].filter(key => contributions[key] !== undefined && !(Array.isArray(contributions[key]) && contributions[key].length === 0));

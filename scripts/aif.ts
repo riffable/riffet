@@ -157,6 +157,7 @@ const COVERED = [
   'packages/plugin-api/src/',
   'packages/plugin-web/src/',
   'packages/timeline/src/',
+  'packages/voice/src/',
   'plugins/',
   'apps/macos/Riffet/',
   'apps/mobile/',

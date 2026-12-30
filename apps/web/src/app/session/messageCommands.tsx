@@ -12,13 +12,14 @@ import { toast } from '@/lib/toast';
 import { cn, errorMessage, newId } from '@/lib/utils';
 import { enabledCommands, type PluginCommand } from '@/plugins/commands';
 import { Markdown } from './Markdown';
+import type { useReplySpeech } from './useReplySpeech';
 
 // Plugin commands in an answer's more menu (docs/PLUGIN_ARCHITECTURE.md「消息菜单」): which are offered, running one on
 // the answer, and the `text` it answers shown under that answer. Results live in memory only, for every conversation of
 // this tab together, within `PLUGIN_COMMAND_BUDGET.keptResults`; a row scrolled away and back finds its result again.
 
 /** The conversation a transcript shows, for commands run on its messages. Absent where its messages take no commands (a shared page, an image export). */
-export const MessageCommandsContext = createContext<{ sessionId: string; projectSystem?: string; openModelSettings(section: 'auxiliary' | 'quickchat'): void } | undefined>(undefined);
+export const MessageCommandsContext = createContext<{ sessionId: string; speech?: ReturnType<typeof useReplySpeech>; projectSystem?: string; openModelSettings(section: 'auxiliary' | 'quickchat'): void } | undefined>(undefined);
 
 const matchesProjectSystem = (command: PluginCommand, projectSystem: string | undefined) =>
   command.when?.projectSystem === undefined || command.when.projectSystem === projectSystem;
@@ -143,9 +144,11 @@ function executeMessageCommand(
   })();
 }
 
-/** The menu items for one answer: the enabled plugins' `message` commands, each running on [text]. Empty when the answer cannot be sent. */
-export function useMessageCommandItems(text: string | undefined, runId: string | undefined): Array<{ command: PluginCommand; run(): void }> {
-  const { i18n } = useLingui();
+/** Remote commands and the optional device action share the existing answer menu. */
+type MessageItem = { command: Pick<PluginCommand, 'id' | 'title' | 'icon'>; run(): void };
+
+export function useMessageCommandItems(text: string | undefined, runId: string | undefined, readable: boolean): MessageItem[] {
+  const { i18n, t } = useLingui();
   const scope = useContext(MessageCommandsContext);
   const descriptors = usePlugins();
   const projectSystem = scope?.projectSystem;
@@ -155,8 +158,19 @@ export function useMessageCommandItems(text: string | undefined, runId: string |
     if (!sessionId || !text) return;
     executeMessageCommand(command, sessionId, text, runId, i18n.locale, pluginSettingsKey(descriptors, command.id, i18n.locale));
   }, [descriptors, i18n.locale, runId, sessionId, text]);
-  if (!sessionId || !text?.trim() || text.length > PLUGIN_COMMAND_BUDGET.messageChars) return [];
-  return commands.map((command) => ({ command, run: () => run(command) }));
+  if (!sessionId || !text?.trim()) return [];
+  const items: MessageItem[] = text.length <= PLUGIN_COMMAND_BUDGET.messageChars
+    ? commands.map((command) => ({ command, run: () => run(command) })) : [];
+  // A device action uses the selected answer directly. Never post it to a plugin command route.
+  const speech = scope?.speech;
+  if (readable && speech) {
+    const key = messageKey(sessionId, text, runId);
+    items.push({
+      command: { id: speech.id, icon: 'volume-2', title: speech.playing === key ? t`停止朗读` : t`朗读本轮回答` },
+      run: () => speech.toggle(key, text),
+    });
+  }
+  return items;
 }
 
 export type SelectionCommandOutcome =

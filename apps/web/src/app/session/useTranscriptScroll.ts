@@ -8,8 +8,6 @@ export interface TranscriptScrollHandle {
   followSent(): void;
   /** Bring the prompt of [runId] into view, when it is among the loaded rows. */
   revealRun(runId: string): void;
-  currentTurn(): string | undefined;
-  resumeTurn(turn: string, unavailable: () => void): void;
 }
 
 interface Options {

@@ -4,7 +4,8 @@ import { applyProcessEnvironment } from '../environment.js';
 import { unsupportedNodeMessage } from '../doctor.js';
 import { restoreBackup } from '../system.js';
 import { SERVER_VERSION } from '../version.js';
-import { packSource, type ArchiveFormat } from '../../../../packages/plugin-api/src/tooling.js';
+import { exportPluginSdk, initPlugin } from './plugin-sdk.js';
+import { buildPlugin, packSource, type ArchiveFormat } from '../../../../packages/plugin-api/src/tooling.js';
 import { DEFAULT_STATE_DIR, accessToken, active, readDaemon, serverUrl, stateDir } from './context.js';
 import { complete, completion } from './completion.js';
 import { doctor } from './doctor.js';
@@ -284,23 +285,37 @@ function plugins(program: Command): void {
     return answer === true;
   };
   plugin.commandsGroup('Develop:');
-  plugin.command('dev [directory]').description('build, link and rebuild a local plugin on every change')
-    .option('--entry <name=source>', 'an additional server entry; repeatable', collect, [])
-    .action(async (directory = '.', opts: { entry: string[] }, command: Command) => {
-      const watcher = await developPlugin(() => context(command), directory, message => process.stdout.write(`${out.dim('·')} ${message}\n`), { entries: opts.entry });
+  plugin.command('init <directory>').description('create a plugin in a new or empty directory')
+    .addOption(new Option('--template <name>', 'plugin template').choices(['basic', 'speech']))
+    .action(async (directory: string, opts: { template?: string }) => {
+      printLines([await initPlugin(directory, opts.template)]);
+    });
+  plugin.command('sdk <directory>').description('export the bundled SDK archives to a new or empty directory')
+    .action(async (directory: string) => printLines(await exportPluginSdk(directory)));
+  const buildOptions = (command: Command) => command
+    .option('--sdk <checkout>', 'use the SDK from a local Riffet checkout')
+    .option('--entry <name=source>', 'an additional server entry; repeatable', collect, []);
+  buildOptions(plugin.command('check [directory]').description('build and validate a plugin without linking or running it'))
+    .action(async (directory = '.', opts: { entry: string[]; sdk?: string }) => {
+      const { checked } = await buildPlugin(directory, { entries: opts.entry, sdk: opts.sdk });
+      for (const message of checked.warnings) warning(message);
+      printLines([`${checked.manifest.id} ${checked.manifest.version}: valid`]);
+    });
+  buildOptions(plugin.command('dev [directory]').description('build, link and rebuild a local plugin on every change'))
+    .action(async (directory = '.', opts: { entry: string[]; sdk?: string }, command: Command) => {
+      const watcher = await developPlugin(() => context(command), directory, message => process.stdout.write(`${out.dim('·')} ${message}\n`), { entries: opts.entry, sdk: opts.sdk });
       process.stderr.write(`${err.dim('Watching for changes · Ctrl+C stops')}\n`);
       await new Promise<void>(done => {
         const close = () => { process.off('SIGINT', close); process.off('SIGTERM', close); watcher.close(); done(); };
         process.once('SIGINT', close); process.once('SIGTERM', close);
       });
     });
-  plugin.command('pack [directory]').description('build, validate and archive a plugin')
+  buildOptions(plugin.command('pack [directory]').description('build, validate and archive a plugin'))
     .option('--format <format>', 'tgz, tar.gz, zip or tar')
     .option('--out <path>', 'archive path')
-    .option('--entry <name=source>', 'an additional server entry; repeatable', collect, [])
-    .action(async (directory = '.', opts: { format?: string; out?: string; entry: string[] }) => {
+    .action(async (directory = '.', opts: { format?: string; out?: string; entry: string[]; sdk?: string }) => {
       if (opts.format && !['tgz', 'tar.gz', 'zip', 'tar'].includes(opts.format)) throw new UsageError('--format takes tgz, tar.gz, zip or tar');
-      const packed = await packSource(directory, { format: (opts.format === 'tar.gz' ? 'tgz' : opts.format) as ArchiveFormat | undefined, out: opts.out, entries: opts.entry });
+      const packed = await packSource(directory, { format: (opts.format === 'tar.gz' ? 'tgz' : opts.format) as ArchiveFormat | undefined, out: opts.out, entries: opts.entry, sdk: opts.sdk });
       for (const message of packed.warnings) warning(message);
       // The path and integrity on stdout, for scripts.
       printLines([packed.file, packed.integrity]);

@@ -40,6 +40,7 @@ final class PluginState {
     @ObservationIgnored private var hub: PluginHub?
     @ObservationIgnored private var watched: Set<String> = []
     private(set) var directory = PluginDirectoryState(plugins: [], loaded: false, loading: false, error: nil)
+    private(set) var speechPlugin: PluginDescriptor?
     /// Every open approval on every server whose approvals are read, oldest first; expired ones already left out.
     private(set) var allApprovals: [ServerApproval] = []
     private var approvalStates: [String: PluginApprovalsState] = [:]
@@ -67,6 +68,7 @@ final class PluginState {
         agentIcons = [:]; viewIcons = [:]; pluginIcons = [:]; requested = []; rosters = [:]; watched = []
         allApprovals = []; approvalStates = [:]; approvalServers = []
         self.hub = hub
+        speechPlugin = nil
         guard let hub else { server = nil; return }
         let server = hub.server(serverId: "")
         self.server = server
@@ -79,6 +81,7 @@ final class PluginState {
                 PluginIconImages.clearCache()
             }
             self.directory = state
+            self.speechPlugin = state.plugins.first { $0.replyOutput != nil }
         }
         serverSubscriptions.observe(hub.allApprovals) { [weak self] in self?.allApprovals = $0 }
         watchApprovals("")

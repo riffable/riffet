@@ -99,6 +99,8 @@ internal data class StoreState(
     val hasNewerHistory: Boolean = false,
     /** Advances when a page or a full row requested by the reader is published. */
     val transcriptRevision: Long = 0,
+    /** An SSE reset invalidates readers immediately, before the new snapshot replaces the old rows. */
+    val timelineReset: Long = 0,
     val loadingHistory: Boolean = false,
     val loadingNewerHistory: Boolean = false,
     val historyError: String? = null,
