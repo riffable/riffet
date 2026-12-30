@@ -1,5 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type { LinkGateMode } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
+
+export interface LinkGateInviteInfo {
+  mode: LinkGateMode;
+  endpoint: string;
+  staticPub: string;
+  relaySlot?: number;
+}
 
 /**
  * A link string (docs/SERVER-LINKS.md §7): `riffet-link:v1:<base64url JSON>`. It carries the inviter's address and
@@ -7,7 +15,7 @@ import { AppError } from '../errors.js';
  * crosses the network: the joiner proves it holds the key with an HMAC over both fingerprints.
  */
 export interface LinkInvite {
-  /** Where the joiner dials, for the `direct` transport. Empty when only SSH can reach the inviter. */
+  /** Where the joiner dials, for the `direct` transport. Empty when only SSH or gate can reach the inviter. */
   url: string;
   serverId: string;
   name: string;
@@ -16,9 +24,29 @@ export interface LinkInvite {
   /** base64url of 32 random bytes. */
   key: string;
   expiresAt: number;
+  /** Optional `riffet-gate` Noise_IKpsk2 endpoint advertised by the inviter (ignored by older peers). */
+  gate?: LinkGateInviteInfo;
 }
 
 const PREFIX = 'riffet-link:v1:';
+const GATE_MODES = new Set<LinkGateMode>(['udp', 'stealth', 'relay']);
+
+function parseGateInvite(raw: unknown): LinkGateInviteInfo | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const candidate = raw as Partial<LinkGateInviteInfo>;
+  if (typeof candidate.mode !== 'string' || !GATE_MODES.has(candidate.mode as LinkGateMode)) return undefined;
+  if (typeof candidate.endpoint !== 'string' || !candidate.endpoint.trim()) return undefined;
+  if (typeof candidate.staticPub !== 'string' || !candidate.staticPub.trim()) return undefined;
+  const relaySlot = typeof candidate.relaySlot === 'number' && Number.isSafeInteger(candidate.relaySlot) && candidate.relaySlot >= 0
+    ? candidate.relaySlot
+    : undefined;
+  return {
+    mode: candidate.mode as LinkGateMode,
+    endpoint: candidate.endpoint.trim(),
+    staticPub: candidate.staticPub.trim(),
+    ...(relaySlot !== undefined ? { relaySlot } : {}),
+  };
+}
 
 export function encodeInvite(invite: LinkInvite): string {
   return PREFIX + Buffer.from(JSON.stringify(invite)).toString('base64url');
@@ -36,7 +64,8 @@ export function decodeInvite(text: string): LinkInvite {
     throw new AppError('INVALID_LINK', 'The link string is damaged; copy it again', 400);
   }
   if (expiresAt <= Date.now()) throw new AppError('LINK_EXPIRED', 'The link string has expired; make a new one', 400);
-  return { url, serverId, name, fingerprint, inviteId, key, expiresAt };
+  const gate = parseGateInvite(parsed.gate);
+  return { url, serverId, name, fingerprint, inviteId, key, expiresAt, ...(gate ? { gate } : {}) };
 }
 
 export function newInviteSecret(): { inviteId: string; key: string } {

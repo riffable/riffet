@@ -27,7 +27,7 @@ let cachedProbe: { at: number; bin: string | undefined; info: MachineMuxInfo } |
 function isExecutableFile(candidate: string | undefined): candidate is string {
   if (!candidate || !existsSync(candidate)) return false;
   try {
-    accessSync(candidate, constants.X_OK);
+    accessSync(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
     return true;
   } catch {
     return false;
@@ -139,18 +139,20 @@ function isBinaryStale(binPath: string, origin: MuxBinaryOrigin): boolean {
 }
 
 function packagedMuxBinaries(): string[] {
-  const platformName = `riffet-mux-${process.platform}-${process.arch}`;
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  const platformName = `riffet-mux-${process.platform}-${process.arch}${ext}`;
   const out: string[] = [];
   for (const root of packageRoots()) {
     out.push(join(root, 'bin', 'mux', platformName));
     out.push(join(root, 'bin', platformName));
-    out.push(join(root, 'bin', 'riffet-mux'));
+    out.push(join(root, 'bin', `riffet-mux${ext}`));
   }
   return out;
 }
 
 function localReleaseCandidates(): string[] {
-  return packageRoots().map(root => join(root, 'crates', 'riffet-mux', 'target', 'release', 'riffet-mux'));
+  const ext = process.platform === 'win32' ? '.exe' : '';
+  return packageRoots().map(root => join(root, 'crates', 'riffet-mux', 'target', 'release', `riffet-mux${ext}`));
 }
 
 function resolveMuxBinary(env: NodeJS.ProcessEnv = process.env): { path: string; origin: MuxBinaryOrigin; bundled: boolean } | undefined {

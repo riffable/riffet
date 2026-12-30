@@ -5,10 +5,11 @@ import type { Socket } from 'node:net';
 import type { Duplex, Readable } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
 import WebSocket, { createWebSocketStream } from 'ws';
-import type { ProtocolInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
+import type { LinkInboundLevel, ProtocolInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { guardCallback } from '../safe-boundary.js';
+import { isLinkInboundLevel } from './store.js';
 import { boundedWrites, plain } from './tunnel.js';
 
 /**
@@ -16,7 +17,7 @@ import { boundedWrites, plain } from './tunnel.js';
  * the `direct` transport, and one JSON request to the peer's HTTP server (`LinkService#requestJson`).
  */
 
-export interface Hello { serverId: string; name: string; inbound: boolean; version: string; protocol: ProtocolInfo; platform?: ServerPlatform }
+export interface Hello { serverId: string; name: string; inbound: boolean; inboundLevel?: LinkInboundLevel; version: string; protocol: ProtocolInfo; platform?: ServerPlatform }
 
 /** The CONNECT authority of a browser's relayed connection. A peer without `link-web-v1` would treat it as the link's own. */
 export const WEB_AUTHORITY = 'riffet.web:80';
@@ -118,16 +119,19 @@ export function readBody(stream: http2.ServerHttp2Stream): Promise<Record<string
 }
 
 export function parseHello(body: Record<string, unknown>): Hello {
-  const { serverId, name, inbound, version, protocol, platform } = body as Partial<Hello>;
+  const { serverId, name, inbound, inboundLevel, version, protocol, platform } = body as Partial<Hello>;
   if (typeof serverId !== 'string' || !/^[0-9a-f-]{36}$/.test(serverId) || typeof name !== 'string' || typeof inbound !== 'boolean'
     || typeof version !== 'string' || typeof protocol?.version !== 'number' || !Array.isArray(protocol.features)) {
     throw new AppError('LINK_CONTROL_INVALID', 'The other server sent an invalid hello', 400);
   }
+  const parsedInboundLevel = isLinkInboundLevel(inboundLevel) ? inboundLevel : undefined;
   const parsedPlatform = platform && typeof platform === 'object' && typeof platform.os === 'string' && typeof platform.arch === 'string'
     ? { os: platform.os.slice(0, 32), arch: platform.arch.slice(0, 32) }
     : undefined;
   return {
-    serverId, name: name.slice(0, LINK_BUDGET.nameChars), inbound, version: version.slice(0, 64),
+    serverId, name: name.slice(0, LINK_BUDGET.nameChars), inbound,
+    ...(parsedInboundLevel ? { inboundLevel: parsedInboundLevel } : {}),
+    version: version.slice(0, 64),
     protocol: { version: protocol.version, features: protocol.features.filter(item => typeof item === 'string').slice(0, 64) },
     ...(parsedPlatform ? { platform: parsedPlatform } : {}),
   };

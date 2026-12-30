@@ -186,13 +186,16 @@ import { registerPushRoutes } from './push/routes.js';
 import { readServerId } from './server-id.js';
 import { LinkService } from './links/service.js';
 import { RemoteJobManager } from './links/remote-jobs.js';
+import { RemoteShellSessionManager } from './links/remote-shell-sessions.js';
 import { RemoteInfoService } from './links/remote-info.js';
 import { linkPolicy, withoutSecretHints } from './links/policy.js';
-import { RoutePatterns } from './access/capabilities.js';
+import { RoutePatterns, routeAccess } from './access/capabilities.js';
+import { grantsForLink } from './access/grants.js';
 import { SecurityAudit } from './access/audit.js';
 import { acceptTlsOnSamePort, loadServerTlsIdentity } from './access/tls.js';
 import { linkOfRequest, linkWebOfRequest } from './links/socket.js';
 import { LINK_TUNNEL_ROUTE, registerLinkRoutes } from './routes/links.js';
+import { registerRemoteSshRoutes } from './routes/remote-ssh.js';
 import { ChannelService, channelProvider } from './channels/service.js';
 import type { ChannelProvider } from './channels/types.js';
 import type { StartupPhase } from './server-log.js';
@@ -333,6 +336,7 @@ export async function createApp(options: AppOptions = {}) {
   // SSE completion delivery. `linksRef`/`orchestrationRef`/`nativeBackendsRef`/`dispatchRef` are assigned further
   // down; the closures read them lazily.
   const remoteJobs=new RemoteJobManager({stateDir, muxBin: muxExecutable()});
+  const remoteShells=new RemoteShellSessionManager({stateDir, muxBin: muxExecutable()});
   const remoteInfo=new RemoteInfoService({
     capabilities: [
       'exec-jobs-v1',
@@ -722,9 +726,17 @@ export async function createApp(options: AppOptions = {}) {
     if (linkedFrom) {
       request.headers['x-riffet-link']=linkedFrom;
       reply.header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer').header('Cache-Control','no-store');
-      if (!linksRef?.admits(linkedFrom)) throw new AppError('LINK_INBOUND_DISABLED','This server does not allow yours to operate it',403);
-      if (linkPolicy(request.method,request.routeOptions?.url)==='deny') throw new AppError('LINK_FORBIDDEN','This is not available through a server link',403);
-      if (request.headers.upgrade) linksRef.record(linkedFrom,{at:new Date().toISOString(),method:request.method,path:(request.raw.url??'').split('?')[0]!.slice(0,300),status:101,...linkOrigin(request.headers)});
+      const level=linksRef?.inboundLevel(linkedFrom)??'off';
+      if (level==='off') throw new AppError('LINK_INBOUND_DISABLED','This server does not allow yours to operate it',403);
+      const route=request.routeOptions?.url;
+      if (linkPolicy(request.method,route)==='deny') throw new AppError('LINK_FORBIDDEN','This is not available through a server link',403);
+      if (isApiRequest(request) && request.method!=='OPTIONS' && route!==LINKED_PUSH_ROUTE) {
+        const required=routeAccess(request.method,route);
+        if (required!=='public' && !grantsForLink(level).has(required)) {
+          throw new AppError('CAPABILITY_REQUIRED','This link does not have permission for this operation',403,undefined,{capability:required});
+        }
+      }
+      if (request.headers.upgrade) linksRef?.record(linkedFrom,{at:new Date().toISOString(),method:request.method,path:(request.raw.url??'').split('?')[0]!.slice(0,300),status:101,...linkOrigin(request.headers)});
       return;
     }
     delete request.headers['x-riffet-link'];
@@ -984,7 +996,16 @@ export async function createApp(options: AppOptions = {}) {
   registerMailRoutes(app,{mail});
   registerCodeHostingRoutes(app,{codeHosting,getProject:id=>store.getProject(id)});
   // Links to other servers (docs/SERVER-LINKS.md). Dialing starts once the server can take forwarded connections.
-  const links=new LinkService({stateDir,serverId,name:()=>hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet',version:SERVER_VERSION,protocol:PROTOCOL_INFO,httpServer:()=>app.server,log:message=>console.warn(message),
+  const links=new LinkService({stateDir,serverId,name:()=>hostname().replace(/\.local$/i,'').slice(0,64)||'Riffet',version:SERVER_VERSION,protocol:PROTOCOL_INFO,httpServer:()=>app.server,
+    selfPorts:()=>{
+      const address=app.server.address();
+      const ports=new Set<number>();
+      if(address&&typeof address!=='string'&&address.port>0)ports.add(address.port);
+      if(options.port&&options.port>0)ports.add(options.port);
+      for(const p of linksRef?.gateListenPorts()??[])ports.add(p);
+      return ports;
+    },
+    log:message=>console.warn(message),
     onWebLoginRevoked:id=>auth.revokeWebLogin(id),
     onSecurityEvent:event=>{
       const actor:SecurityActor={kind:'link',id:event.serverId,name:event.name};
@@ -995,8 +1016,9 @@ export async function createApp(options: AppOptions = {}) {
   linksRef=links;
   for(const entry of pendingLinkChangeListeners){if(!entry.cancelled)entry.unsubscribe=links.onChange(entry.listener);}
   pendingLinkChangeListeners.clear();
-  links.onRevoke(id=>{ auth.revokeLink(id); remoteJobs.revokeLink(id); remoteDelivery.cancelForServer(id); });
+  links.onRevoke(id=>{ auth.revokeLink(id); remoteJobs.revokeLink(id); void remoteShells.revokeLink(id); remoteDelivery.cancelForServer(id); });
   registerLinkRoutes(app,{links,auth,deviceName:id=>auth.device(id)?.name,secure:request=>accessOf(request).secure,recordSecurity,remoteJobs,remoteInfo});
+  registerRemoteSshRoutes(app,{links,auth,remoteShells,recordSecurity});
   app.addHook('onReady',async()=>{links.start();});
   // Background pushes to iOS devices, straight to APNs with the owner's key (docs/DEVICES.md §3「后台推送」).
   const apns=new ApnsClient({stateDir,...(options.push?.transport?{transport:options.push.transport}:{}),...(options.push?.retryDelaysMs?{retryDelaysMs:options.push.retryDelaysMs}:{})});
@@ -1249,7 +1271,7 @@ export async function createApp(options: AppOptions = {}) {
   const stopMaintenance=startAppMaintenance({store,workspace,deletion,contextReferences,log:app.log});
   app.addHook('onClose',async()=>{
     // Each step runs even when an earlier one throws: a failed backend shutdown must not leave the database open.
-    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['pressure-monitor',()=>stopPressureMonitor()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['model-sources',releaseSources],['file-snapshots',releaseSnapshots],['store',()=>store.close()]];
+    const steps:Array<[string,()=>unknown]>=[['workflows',()=>workflows.close()],['pressure-monitor',()=>stopPressureMonitor()],['cache-trim',()=>stopCacheTrim()],['image-ocr',()=>closeImageOcr()],['remote-jobs',()=>{stopWatchingRemoteDeliveryRuns();stopWatchingRemoteDeliveryState();remoteDelivery.close();remoteJobs.close();return remoteShells.close();}],['links',()=>links.close()],['assistant',()=>{stopWatchingAppearance();stopAssistantWatch();stopNoticePush();for(const stop of stopAssistantWork)stop();}],['council',()=>council.close()],['titles',()=>titles.close()],['turn-summaries',()=>turnSummaries.close()],['stats-backfill',()=>statsBackfill.close()],['orchestration',()=>orchestration.close()],['channels',()=>channels.close()],['mail',()=>mail.stop()],['code-hosting',()=>codeHosting.stop()],['approvals',()=>{stopApprovalSweep();pluginApprovals.close();}],['push',()=>{push.close();apns.close();}],['t2',async()=>{await t2.stopAll();t2.dispose();}],['devices',()=>devices.close()],['dispatch',()=>{const workers=dispatch.close();nativeBackends.quiesce();return workers;}],['reclaim',()=>reclaimer.stop()],['terminal-holds',()=>terminalHolds.stop()],['quick-chat',()=>quickChats.stop()],['sync-ingest',()=>{stopJournalingInputs();ingest.close();}],['plugin-backends',()=>pluginBackends.close()],['native-backends',()=>nativeBackends.closeAll()],['tasks',()=>tasks.close()],['integrations',()=>{stopDiagramUpdates();diagrams.update([]);return plugins.close();}],['terminal',()=>terminal.closeAll()],['stats',()=>stats.close()],['work-items',()=>workItems.close()],['search-index',()=>{offIndexFeed();offServiceFeed();liveIndex.close();}],['loop-health',()=>loopHealthMonitor.stop()],['monitor',()=>monitor.stop()],['maintenance',()=>stopMaintenance()],['timeline',()=>timeline.close()],['journal-feed',()=>journalFeed.close()],['git',()=>git.close()],['changes',()=>changes?.close()],['code-index',()=>workspace.close()],['integrity-check',()=>cancelIntegrityCheck()],['wal-checkpoints',()=>stopWalCheckpoints()],['compat-signals',()=>closeCompatSignals(stateDir)],['model-sources',releaseSources],['file-snapshots',releaseSnapshots],['store',()=>store.close()]];
     for(const [name,step] of steps){
       try{await step();}catch(error){console.error(`[riffet] shutdown step ${name} failed:`,error);}
     }

@@ -95,6 +95,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/browse', policy: 'serve' },
   { path: '/api/remote/exec', methods: ['POST'], policy: 'serve' },
   { path: '/api/remote/shell', methods: READ, policy: 'serve' },
+  { path: '/api/remote/shells', prefix: true, policy: 'serve' },
   { path: '/api/remote/info', methods: READ, policy: 'serve' },
   { path: '/api/remote/jobs', prefix: true, policy: 'serve' },
   { path: '/api/remote/files', policy: 'serve' },

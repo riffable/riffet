@@ -1,5 +1,5 @@
 import { registerChangesCommands } from './changes.js';
-import { Command, CommanderError, Option } from 'commander';
+import { Command, CommanderError, Option, type ParseOptions } from 'commander';
 import { applyProcessEnvironment } from '../environment.js';
 import { unsupportedNodeMessage } from '../doctor.js';
 import { restoreBackup } from '../system.js';
@@ -12,8 +12,9 @@ import { doctor } from './doctor.js';
 import { configure, open, resolveLaunchOptions, restart, savedLaunchArgs, serve, start, stop, type LaunchOptions } from './launch.js';
 import { logs } from './logs.js';
 import { pair } from './pair.js';
-import { linkInvite, linkJoin, linkList, linkRemove, linkRename, linkSelfName, linkSsh, linkStdio } from './link.js';
-import { sshList, sshRun } from './ssh.js';
+import { linkGateRelay, linkGateStart, linkGateStatus, linkGateStop, linkInvite, linkJoin, linkList, linkRemove, linkRename, linkSelfName, linkSsh, linkStdio } from './link.js';
+import { remoteCp, remoteSync } from './remote-transfer.js';
+import { normalizeSshArgv, sshList, sshRun } from './ssh.js';
 import { buildPluginIndex, deletePluginData, developPlugin, inspectPlugin, installPlugin, listPlugins, manageSources, readPluginLogs, recoverPlugins, selectPlugin, uninstallPlugin, unlinkDevelopmentPlugin, updatePlugins, type PluginCliContext } from './plugins.js';
 import { installService, serviceStatus, uninstallService } from './service.js';
 import { runSupervisor } from './supervise.js';
@@ -143,10 +144,13 @@ export function buildProgram(relaunchArgs?: string[]): Command {
   const link = program.command('link').description('link with another Riffet server, so either one\'s workbench shows both');
   link.command('invite').description('make a one-time link string for another server to join')
     .option('--url <url>', 'the address the other server reaches this one by')
+    .option('--gate <host:port>', 'advertise a riffet-gate endpoint (UDP, stealth, or relay)')
+    .option('--gate-mode <mode>', 'riffet-gate transport mode: udp, stealth, or relay')
     .option('--allow-in', 'let the other server operate this one')
     .option('--json', 'machine-readable output')
     .action(async (_opts, command: Command) => { await linkInvite(options(command)); });
   link.command('join <link>').description('join the server that made a link string')
+    .option('--transport <transport>', 'link transport: direct or gate')
     .option('--allow-in', 'let the other server operate this one')
     .option('--json', 'machine-readable output')
     .action(async (value: string, _opts, command: Command) => { await linkJoin({ ...options(command), link: value }); });
@@ -169,17 +173,110 @@ export function buildProgram(relaunchArgs?: string[]): Command {
   link.command('self-name <name>').description('set this server\'s own name as shown to linked servers')
     .option('--json', 'machine-readable output')
     .action(async (name: string, _opts, command: Command) => { await linkSelfName({ ...options(command), name }); });
+  const linkGate = link.command('gate').description('manage the optional riffet-gate Noise_IKpsk2 gateway and blind relay');
+  linkGate.command('status', { isDefault: true }).description('show riffet-gate status, public key, and peer count')
+    .option('--json', 'machine-readable output')
+    .action(async (_opts, command: Command) => { await linkGateStatus(options(command)); });
+  linkGate.command('start').description('start the local riffet-gate listener')
+    .option('--mode <mode>', 'listener mode: udp or stealth', 'udp')
+    .requiredOption('--listen <addr>', 'address to bind (host:port)')
+    .option('--fallback <addr>', 'upstream HTTP/HTTPS fallback address for stealth mode (host:port)')
+    .option('--json', 'machine-readable output')
+    .action(async (_opts, command: Command) => { await linkGateStart(options(command)); });
+  linkGate.command('stop').description('stop the local riffet-gate listener')
+    .option('--json', 'machine-readable output')
+    .action(async (_opts, command: Command) => { await linkGateStop(options(command)); });
+  linkGate.command('relay').description('run a foreground blind ciphertext relay (riffet-gate relay)')
+    .requiredOption('--listen <addr>', 'address to bind (host:port)')
+    .action(async (_opts, command: Command) => { await linkGateRelay(options(command)); });
   link.command('stdio', { hidden: true }).option('--role <role>').option('--join <invite>')
     .action(async (_opts, command: Command) => { await linkStdio(options(command)); });
-  program.command('ssh <target> [command...]').description('open a shell or run a command on a linked server through its tunnel (use `riffet ssh ls` to list servers)')
+  const collect = (value: string, previous: string[]) => [...previous, value];
+  program.command('ssh <target> [command...]').description('open a persistent shell, forward ports, or run a command on a linked server (use `riffet ssh ls` to list servers)')
     .option('--cwd <path>', 'working directory on the target server')
     .option('--timeout <seconds>', 'command timeout in seconds (non-interactive only)')
+    .option('-L, --local-forward <spec>', 'forward local port to remote loopback ([bindHost:]localPort:remotePort); repeatable', collect, [])
+    .option('-D, --dynamic-forward <spec>', 'start a local SOCKS5 proxy to remote loopback ([bindHost:]socksPort); repeatable', collect, [])
+    .option('-N, --no-command', 'forward ports only; do not open a remote shell')
+    .option('--attach [id]', 'attach to an existing persistent shell (or latest running one)')
+    .option('--shells', 'list persistent shells on the target server')
+    .option('--ephemeral', 'use a legacy ephemeral shell instead of a persistent mux session')
+    .option('--detach', 'start the command in the background as a remote job and print its jobId')
     .option('--json', 'machine-readable output')
-    .addHelpText('after', EXAMPLES([['riffet ssh ls', 'list linked servers and their aliases'], ['riffet ssh mac', 'open an interactive shell on mac'], ['riffet ssh mac -- uname -a', 'run one command on mac']]))
+    .addHelpText('after', EXAMPLES([
+      ['riffet ssh ls', 'list linked servers and their aliases'],
+      ['riffet ssh mac', 'open a persistent interactive shell on mac (Ctrl-] detaches)'],
+      ['riffet ssh mac --attach', 'reattach to the latest persistent shell on mac'],
+      ['riffet ssh mac --shells', 'list persistent shells on mac'],
+      ['riffet ssh mac uname -a', 'run one command on mac without needing --'],
+      ['riffet ssh -L 8080:3000 -N mac', 'forward localhost:8080 to mac 127.0.0.1:3000'],
+    ]))
     .action(async (target: string, commandArgs: string[], _opts, command: Command) => {
-      const opts = options<{ cwd?: string; timeout?: string; json?: boolean }>(command);
-      if ((target === 'ls' || target === 'list') && commandArgs.length === 0) { await sshList(opts); return; }
-      process.exitCode = await sshRun({ ...opts, target, command: commandArgs });
+      const opts = options<{
+        cwd?: string;
+        timeout?: string;
+        localForward: string[];
+        dynamicForward: string[];
+        command: boolean;
+        attach?: boolean | string;
+        shells?: boolean;
+        ephemeral?: boolean;
+        detach?: boolean;
+        json?: boolean;
+      }>(command);
+      if ((target === 'ls' || target === 'list') && commandArgs.length === 0 && !opts.shells && !opts.attach && opts.command !== false && !opts.localForward.length && !opts.dynamicForward.length) {
+        await sshList(opts);
+        return;
+      }
+      process.exitCode = await sshRun({
+        stateDir: opts.stateDir,
+        json: opts.json,
+        target,
+        command: commandArgs,
+        cwd: opts.cwd,
+        timeout: opts.timeout,
+        localForward: opts.localForward,
+        dynamicForward: opts.dynamicForward,
+        noCommand: opts.command === false,
+        attach: opts.attach,
+        shells: opts.shells,
+        ephemeral: opts.ephemeral,
+        detach: opts.detach,
+      });
+    });
+  program.command('cp <src> <dst>').description('copy a file between this computer and a linked server (<server>:<path>)')
+    .option('--no-overwrite', 'fail if the destination file already exists')
+    .option('--json', 'machine-readable output')
+    .addHelpText('after', EXAMPLES([
+      ['riffet cp ./build.apk mac:/tmp/build.apk', 'push a local file to mac'],
+      ['riffet cp mac:~/logs/app.log ./app.log', 'pull a remote file from mac'],
+    ]))
+    .action(async (src: string, dst: string, _opts, command: Command) => {
+      const opts = options<{ overwrite?: boolean; json?: boolean }>(command);
+      await remoteCp({ stateDir: opts.stateDir, json: opts.json, src, dst, overwrite: opts.overwrite });
+    });
+  program.command('sync <src> <dst>').description('incrementally sync a directory with a linked server (<server>:<path>)')
+    .option('--delete', 'delete destination files absent from the source')
+    .option('--exclude <pattern>', 'additional glob pattern to exclude; repeatable', collect, [])
+    .option('--no-gitignore', 'do not apply .gitignore rules')
+    .option('--dry-run', 'compute the diff without transferring or deleting files')
+    .option('--json', 'machine-readable output')
+    .addHelpText('after', EXAMPLES([
+      ['riffet sync ./src mac:~/app/src', 'push changed files to mac'],
+      ['riffet sync mac:~/app/dist ./dist --delete --dry-run', 'preview a pull sync with deletions'],
+    ]))
+    .action(async (src: string, dst: string, _opts, command: Command) => {
+      const opts = options<{ delete?: boolean; exclude: string[]; gitignore?: boolean; dryRun?: boolean; json?: boolean }>(command);
+      await remoteSync({
+        stateDir: opts.stateDir,
+        json: opts.json,
+        src,
+        dst,
+        delete: opts.delete,
+        exclude: opts.exclude,
+        gitignore: opts.gitignore,
+        dryRun: opts.dryRun,
+      });
     });
   program.command('url').description('print the address of the workbench')
     .option('--login', 'include the access token, for signing in once')
@@ -265,6 +362,14 @@ export function buildProgram(relaunchArgs?: string[]): Command {
     ['riffet resume', 'continue a conversation in this terminal'],
     ['riffet logs -f', 'follow the server log'],
   ]));
+
+  const rawParse = program.parse.bind(program);
+  program.parse = ((argv?: readonly string[], parseOptions?: ParseOptions) =>
+    rawParse(argv ? normalizeSshArgv(argv, parseOptions?.from === 'user' ? 'user' : 'node') : argv, parseOptions)) as typeof program.parse;
+  const rawParseAsync = program.parseAsync.bind(program);
+  program.parseAsync = ((argv?: readonly string[], parseOptions?: ParseOptions) =>
+    rawParseAsync(argv ? normalizeSshArgv(argv, parseOptions?.from === 'user' ? 'user' : 'node') : argv, parseOptions)) as typeof program.parseAsync;
+
   return program;
 }
 

@@ -13,8 +13,13 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.js';
 import { muxExecutable } from '../terminal/mux-bin.js';
 import { createLinkIdentity } from './identity.js';
+import { decodeInvite } from './invite.js';
 import { classifyLinkRoute } from './policy.js';
+import { gateExecutable } from './transport-gate.js';
 import { plain, secure } from './tunnel.js';
+import { routeAccess } from '../access/capabilities.js';
+import { grantsForLink } from '../access/grants.js';
+import { LINKED_PUSH_ROUTE } from '../push/linked.js';
 
 /**
  * Server links end to end (docs/SERVER-LINKS.md): two real servers on loopback, joined with a link string over the
@@ -70,6 +75,17 @@ describe('server links', () => {
       .filter(route => !classifyLinkRoute(route.method, route.url))
       .map(route => `${route.method} ${route.url}`);
     expect([...new Set(missing)]).toEqual([]);
+
+    // Every API route served through a link (except the server-to-server push relay) must be granted by `full`.
+    const full = grantsForLink('full');
+    const blockedByAdmin = [a.registeredRoutes, b.registeredRoutes].flat()
+      .filter(route => route.url.startsWith('/api/') && route.url !== LINKED_PUSH_ROUTE && classifyLinkRoute(route.method, route.url) !== 'deny')
+      .filter(route => {
+        const req = routeAccess(route.method, route.url);
+        return req !== 'public' && !full.has(req);
+      })
+      .map(route => `${route.method} ${route.url}`);
+    expect([...new Set(blockedByAdmin)]).toEqual([]);
   });
 
   it('serves plugin approvals through a link and denies the rest of their routes', () => {
@@ -1053,6 +1069,15 @@ describe('server links', () => {
       expect((await b.call('PATCH', `/api/links/${a.serverId}`, { inbound: true })).status).toBe(200);
       await until(async () => (await a.call<{ links: Array<{ outbound: boolean }> }>('GET', '/api/links')).body.links[0]?.outbound === true);
 
+      // Connecting to B's own listening port via loopback is blocked (403) to prevent policy bypass.
+      const selfAttempt = a.links.openLoopback(b.serverId, b.port);
+      await expect(new Promise<void>((resolve, reject) => {
+        selfAttempt.once('error', reject);
+        selfAttempt.once('close', () => resolve());
+      })).rejects.toThrow(/refused loopback tunnel/i);
+      const selfAudit = await b.call<{ entries: Array<{ method: string; path: string; status: number }> }>('GET', `/api/links/${a.serverId}/audit`);
+      expect(selfAudit.body.entries.some(entry => entry.method === 'CONNECT' && entry.path === `loopback:${b.port}` && entry.status === 403)).toBe(true);
+
       // Connecting to an unused loopback port returns an error on the tunnel rather than hanging.
       const deadServer = net.createServer();
       await new Promise<void>(resolve => deadServer.listen({ host: '127.0.0.1', port: 0 }, () => resolve()));
@@ -1063,10 +1088,102 @@ describe('server links', () => {
         refused.once('error', reject);
         refused.once('close', () => resolve());
       })).rejects.toThrow(/did not accept connection/i);
+
+      // openLoopbackReady waits for :status 200 and rejects cleanly on 403 / 502 before WS upgrade.
+      const readyTunnel = await a.links.openLoopbackReady(b.serverId, echoPort);
+      const readyReply = await new Promise<string>((resolve, reject) => {
+        readyTunnel.once('data', chunk => resolve(chunk.toString('utf8')));
+        readyTunnel.once('error', reject);
+        readyTunnel.write('ready-ping');
+      });
+      expect(readyReply).toBe('ready-ping');
+      readyTunnel.destroy();
+      await expect(a.links.openLoopbackReady(b.serverId, b.port)).rejects.toMatchObject({ statusCode: 403, code: 'LINK_NOT_ALLOWED' });
+      await expect(a.links.openLoopbackReady(b.serverId, closedPort)).rejects.toMatchObject({ statusCode: 502, code: 'LINK_LOOPBACK_FAILED' });
+
+      // Legacy v3 peers without `link-loopback-v1` must be rejected with 501 before opening CONNECT.
+      const peerRecord = a.links['records'].get(b.serverId)!;
+      const savedFeatures = peerRecord.protocol!.features;
+      peerRecord.protocol = { ...peerRecord.protocol!, features: savedFeatures.filter(f => f !== 'link-loopback-v1') };
+      try {
+        expect(() => a.links.openLoopback(b.serverId, echoPort)).toThrow(/does not support loopback/i);
+        await expect(a.links.openLoopbackReady(b.serverId, echoPort)).rejects.toMatchObject({ statusCode: 501, code: 'LINK_LOOPBACK_UNSUPPORTED' });
+      } finally {
+        peerRecord.protocol = { ...peerRecord.protocol!, features: savedFeatures };
+      }
     } finally {
       await new Promise<void>(resolve => echo.close(() => resolve()));
     }
   });
+
+  it('enforces granular inbound tiers (read, chat, full) across HTTP routes and loopback tunnels', async () => {
+    const echo = net.createServer(socket => { socket.pipe(socket); });
+    await new Promise<void>(resolve => echo.listen({ host: '127.0.0.1', port: 0 }, () => resolve()));
+    const echoPort = (echo.address() as AddressInfo).port;
+    const peer = `/api/servers/${b.serverId}`;
+    try {
+      // Open an active loopback tunnel under full tier, then downgrade to read — the tunnel must close at once.
+      const liveTunnel = a.links.openLoopback(b.serverId, echoPort);
+      await new Promise<void>((resolve, reject) => {
+        liveTunnel.once('data', () => resolve());
+        liveTunnel.once('error', reject);
+        liveTunnel.write('hi');
+      });
+      const downgradedClose = new Promise<void>(resolve => liveTunnel.once('close', () => resolve()));
+
+      // Tier: read — reads work, chat/exec/loopback fail with 403.
+      b.links.update(a.serverId, { inboundLevel: 'read' });
+      await downgradedClose;
+      await until(async () => (await a.call<{ servers: Array<{ id: string; outbound: boolean; outboundLevel?: string }> }>('GET', '/api/servers')).body.servers.find(s => s.id === b.serverId)?.outboundLevel === 'read');
+
+      expect((await a.call('GET', `${peer}/projects`)).status).toBe(200);
+      expect((await a.call('GET', `${peer}/remote/info`)).status).toBe(200);
+
+      const chatDenied = await a.call('POST', `${peer}/projects`, { cwd: tmpdir() });
+      expect([chatDenied.status, chatDenied.body.error?.code]).toEqual([403, 'CAPABILITY_REQUIRED']);
+
+      const execDenied = await a.call('POST', `${peer}/remote/exec`, { command: 'true' });
+      expect([execDenied.status, execDenied.body.error?.code]).toEqual([403, 'CAPABILITY_REQUIRED']);
+
+      const loopbackReadDenied = a.links.openLoopback(b.serverId, echoPort);
+      await expect(new Promise<void>((resolve, reject) => {
+        loopbackReadDenied.once('error', reject);
+        loopbackReadDenied.once('close', () => resolve());
+      })).rejects.toThrow(/refused loopback tunnel/i);
+
+      // Tier: chat — reads and chat work, exec and loopback still fail with 403.
+      b.links.update(a.serverId, { inboundLevel: 'chat' });
+      await until(async () => (await a.call<{ servers: Array<{ id: string; outboundLevel?: string }> }>('GET', '/api/servers')).body.servers.find(s => s.id === b.serverId)?.outboundLevel === 'chat');
+
+      expect((await a.call('GET', `${peer}/projects`)).status).toBe(200);
+      expect((await a.call('POST', `${peer}/projects`, { cwd: tmpdir() })).status).toBeLessThan(300);
+
+      const execDeniedChat = await a.call('POST', `${peer}/remote/exec`, { command: 'true' });
+      expect([execDeniedChat.status, execDeniedChat.body.error?.code]).toEqual([403, 'CAPABILITY_REQUIRED']);
+
+      const loopbackChatDenied = a.links.openLoopback(b.serverId, echoPort);
+      await expect(new Promise<void>((resolve, reject) => {
+        loopbackChatDenied.once('error', reject);
+        loopbackChatDenied.once('close', () => resolve());
+      })).rejects.toThrow(/refused loopback tunnel/i);
+
+      // Tier: full — exec and loopback succeed again.
+      b.links.update(a.serverId, { inboundLevel: 'full' });
+      await until(async () => (await a.call<{ servers: Array<{ id: string; outboundLevel?: string }> }>('GET', '/api/servers')).body.servers.find(s => s.id === b.serverId)?.outboundLevel === 'full');
+      expect((await a.call('POST', `${peer}/remote/exec`, { command: 'true' })).status).toBe(200);
+      const restored = a.links.openLoopback(b.serverId, echoPort);
+      const echoed = await new Promise<string>((resolve, reject) => {
+        restored.once('data', chunk => resolve(chunk.toString('utf8')));
+        restored.once('error', reject);
+        restored.write('ok');
+      });
+      expect(echoed).toBe('ok');
+      restored.destroy();
+    } finally {
+      b.links.update(a.serverId, { inboundLevel: 'full' });
+      await new Promise<void>(resolve => echo.close(() => resolve()));
+    }
+  }, 20_000);
 
   it('ends the link on both sides when one removes it', async () => {
     const removed = await b.call('DELETE', `/api/links/${a.serverId}`);
@@ -1135,5 +1252,102 @@ describe('browser link pairing', () => {
     expect(joined.body.link).toMatchObject({ serverId: peer.serverId, inbound: false, outbound: true });
     expect((await source.call('POST', path + '/finish', finish, browser(source))).body.error?.code).toBe('LINK_EXPIRED');
     expect((await source.call('POST', `/api/servers/${peer.serverId}/links/browser/approve`, {}, browser(source))).body.error?.code).toBe('LINK_FORBIDDEN');
+  }, 30_000);
+});
+
+describe('gate link transport', () => {
+  afterAll(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); });
+
+  it('exposes gate status/control routes, joins over gate with WS fallback, syncs allowlist, and never leaks gatePsk', async () => {
+    const a = await boot(), b = await boot();
+    const { createSocket } = await import('node:dgram');
+    const udpPort = await new Promise<number>((resolve, reject) => {
+      const s = createSocket('udp4');
+      s.once('error', reject);
+      s.bind(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    });
+
+    const initialGate = await b.call<{ available: boolean; staticPub?: string; peers: number; runningMode?: string }>('GET', '/api/links/gate');
+    expect(initialGate.status).toBe(200);
+    expect(initialGate.body.staticPub).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(initialGate.body.peers).toBe(0);
+
+    const selfRes = await b.call<{ self: { gate?: { staticPub?: string } } }>('GET', '/api/links');
+    expect(selfRes.body.self.gate?.staticPub).toBe(initialGate.body.staticPub);
+
+    expect((await b.call('POST', '/api/links/gate', { action: 'bogus' })).status).toBe(400);
+    expect((await b.call('POST', '/api/links/gate', { action: 'start', mode: 'udp', listenAddr: 'bad-addr' })).status).toBe(400);
+
+    if (gateExecutable()) {
+      const started = await b.call<{ runningMode?: string; listenAddr?: string }>('POST', '/api/links/gate', {
+        action: 'start',
+        mode: 'udp',
+        listenAddr: `127.0.0.1:${udpPort}`,
+      });
+      expect(started.status, JSON.stringify(started.body)).toBe(200);
+      expect(started.body.runningMode).toBe('udp');
+      expect(started.body.listenAddr).toBe(`127.0.0.1:${udpPort}`);
+      expect(b.links.gateListenPort()).toBe(udpPort);
+      expect(b.links.gateListenPorts()).toContain(udpPort);
+      expect(b.links.gateListenPorts().length).toBeGreaterThanOrEqual(2);
+    }
+
+    // --gate without --url is rejected with an actionable error to prevent initial-pairing deadlock.
+    const gateOnly = await b.call('POST', '/api/links/invites', {
+      inbound: true,
+      gateEndpoint: `127.0.0.1:${udpPort}`,
+      gateMode: 'udp',
+    });
+    expect([gateOnly.status, gateOnly.body.error?.code]).toEqual([400, 'LINK_ADDRESS_REQUIRED']);
+
+    const invite = await b.call<{ link: string }>('POST', '/api/links/invites', {
+      url: b.base,
+      inbound: true,
+      gateEndpoint: `127.0.0.1:${udpPort}`,
+      gateMode: 'udp',
+    });
+    expect(invite.status).toBe(200);
+    const decoded = decodeInvite(invite.body.link);
+    expect(decoded.gate).toEqual({
+      mode: 'udp',
+      endpoint: `127.0.0.1:${udpPort}`,
+      staticPub: initialGate.body.staticPub,
+    });
+
+    const joined = await a.call<{ link: Record<string, unknown> & { serverId: string; transport: string; gate?: { mode: string; endpoint: string; peerStaticPub: string; fallbackUrl?: string } } }>(
+      'POST',
+      '/api/links/join',
+      { link: invite.body.link, inbound: false, transport: 'gate' },
+    );
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    expect(joined.body.link.transport).toBe('gate');
+    expect(joined.body.link.gate).toEqual({
+      mode: 'udp',
+      endpoint: `127.0.0.1:${udpPort}`,
+      peerStaticPub: initialGate.body.staticPub,
+      fallbackUrl: b.base,
+    });
+    expect(joined.body.link.gatePsk).toBeUndefined();
+
+    await until(async () => (await a.call<{ links: Array<{ state: string }> }>('GET', '/api/links')).body.links[0]?.state === 'online');
+
+    // Verify PSK is never exposed in GET /api/links on either server, while peer allowlist is synced on acceptor B.
+    const aLinks = await a.call<{ links: Array<Record<string, unknown>> }>('GET', '/api/links');
+    const bLinks = await b.call<{ links: Array<Record<string, unknown>> }>('GET', '/api/links');
+    expect(aLinks.body.links[0]?.gatePsk).toBeUndefined();
+    expect(bLinks.body.links[0]?.gatePsk).toBeUndefined();
+    const bGateAfter = await b.call<{ peers: number }>('GET', '/api/links/gate');
+    expect(bGateAfter.body.peers).toBe(1);
+
+    // Forwarded API calls work over the gate link, and /api/links/gate is denied over links.
+    expect((await a.call('GET', `/api/servers/${b.serverId}/projects`)).status).toBe(200);
+    expect((await a.call('GET', `/api/servers/${b.serverId}/links/gate`)).body.error?.code).toBe('LINK_FORBIDDEN');
+    expect((await a.call('POST', `/api/servers/${b.serverId}/links/gate`, { action: 'stop' })).body.error?.code).toBe('LINK_FORBIDDEN');
+
+    if (gateExecutable()) {
+      const stopped = await b.call<{ runningMode?: string }>('POST', '/api/links/gate', { action: 'stop' });
+      expect(stopped.status).toBe(200);
+      expect(stopped.body.runningMode).toBeUndefined();
+    }
   }, 30_000);
 });

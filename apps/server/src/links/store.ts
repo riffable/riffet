@@ -1,9 +1,56 @@
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { LinkAuditEntry, LinkTransportId, ProtocolInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
+import type { LinkAuditEntry, LinkGateConfig, LinkInboundLevel, LinkTransportId, ProtocolInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { sameFingerprint } from './identity.js';
+
+export const LINK_INBOUND_LEVELS = ['off', 'read', 'chat', 'full'] as const satisfies readonly LinkInboundLevel[];
+
+export function isLinkInboundLevel(value: unknown): value is LinkInboundLevel {
+  return value === 'off' || value === 'read' || value === 'chat' || value === 'full';
+}
+
+/** Resolves the effective inbound tier, falling back to `inbound ? 'full' : 'off'` for legacy records. */
+export function resolveInboundLevel(record: { inbound: boolean; inboundLevel?: LinkInboundLevel }): LinkInboundLevel {
+  return isLinkInboundLevel(record.inboundLevel) ? record.inboundLevel : (record.inbound ? 'full' : 'off');
+}
+
+/** Resolves the peer's effective inbound tier for our outbound calls. */
+export function resolveOutboundLevel(record: { outbound: boolean; outboundLevel?: LinkInboundLevel }): LinkInboundLevel {
+  if (!record.outbound) return 'off';
+  return isLinkInboundLevel(record.outboundLevel) ? record.outboundLevel : 'full';
+}
+
+const LEVEL_RANK: Record<LinkInboundLevel, number> = { off: 0, read: 1, chat: 2, full: 3 };
+export function inboundLevelRank(level: LinkInboundLevel): number { return LEVEL_RANK[level]; }
+
+/** Resolves the peer's inbound tier from a `/_link/hello` or `/_link/join` payload. */
+export function peerHelloInboundLevel(hello: { inbound: boolean; inboundLevel?: LinkInboundLevel }): LinkInboundLevel {
+  if (!hello.inbound) return 'off';
+  return isLinkInboundLevel(hello.inboundLevel) ? hello.inboundLevel : 'full';
+}
+
+/** Parses an optional inbound tier update from a `/_link/state` control message. */
+export function parseStateInboundLevel(body: Record<string, unknown>): LinkInboundLevel | undefined {
+  const level = isLinkInboundLevel(body.inboundLevel) ? body.inboundLevel : undefined;
+  const hasBool = typeof body.inbound === 'boolean';
+  if (!level && !hasBool) return undefined;
+  if (hasBool && body.inbound === false) return 'off';
+  return level ?? (body.inbound ? 'full' : 'off');
+}
+
+/** Computes the next inbound tier for `LinkService#update`, validating explicit `inboundLevel`. */
+export function nextInboundLevel(prev: LinkInboundLevel, change: { inbound?: boolean; inboundLevel?: unknown }): LinkInboundLevel {
+  if (change.inboundLevel !== undefined) {
+    if (!isLinkInboundLevel(change.inboundLevel)) {
+      throw new AppError('INVALID_INPUT', 'inboundLevel must be off, read, chat, or full', 400);
+    }
+    return change.inboundLevel;
+  }
+  if (change.inbound !== undefined) return change.inbound ? (prev === 'off' ? 'full' : prev) : 'off';
+  return prev;
+}
 
 export interface StoredLink {
   serverId: string;
@@ -17,15 +64,23 @@ export interface StoredLink {
   note?: string;
   platform?: ServerPlatform;
   transport: LinkTransportId;
-  /** `direct`: the acceptor's address. `ssh`: the destination. Empty on the accepting side. */
+  /** `direct`: the acceptor's address. `ssh`: the destination. `gate`: the gate endpoint. Empty on the accepting side. */
   address: string;
   remoteCommand?: string;
+  /** Optional `riffet-gate` Noise_IKpsk2 configuration (public metadata only). */
+  gate?: LinkGateConfig;
+  /** Base64url 32-byte Noise_IKpsk2 PSK derived from the pairing invite key (`0600` in `links.json`, never sent in `LinkInfo`). */
+  gatePsk?: string;
   dialer: boolean;
   peerFingerprint: string;
   inbound: boolean;
+  /** Granular inbound capability tier (`off` | `read` | `chat` | `full`). Absent on legacy records (`inbound ? 'full' : 'off'`). */
+  inboundLevel?: LinkInboundLevel;
   /** Fresh on every grant. Only the granting server sees this value. */
   webLoginGrant?: string;
   outbound: boolean;
+  /** Peer-reported granular inbound level for our outbound calls. */
+  outboundLevel?: LinkInboundLevel;
   createdAt: string;
   lastConnectedAt?: string;
   removedByPeer?: true;

@@ -8,6 +8,8 @@ import type WebSocket from 'ws';
 import { LINK_BUDGET, type RemoteExecRequest, type RemoteExecResult } from '../../../../packages/contracts/src/index.js';
 import { signalOwnedGroup } from '../../../../packages/plugin-api/src/kit/child-process.js';
 import { AppError } from '../errors.js';
+import { sanitizeRemoteEnv } from './exec-sandbox.js';
+import { spawnPtyStdio } from './pty-ctrl.js';
 
 /**
  * Controlled remote command execution and interactive PTY shell for server links
@@ -91,7 +93,7 @@ export async function runRemoteExec(input: Partial<RemoteExecRequest>, signal?: 
     try {
       child = spawn(shell, args, {
         cwd,
-        env: { ...process.env, TERM: process.env.TERM || 'xterm-256color' },
+        env: sanitizeRemoteEnv(process.env),
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
       });
@@ -185,24 +187,22 @@ export function attachRemoteShell(
   const rows = Math.max(5, Math.min(200, Math.trunc(query.rows || 36)));
   const shell = userShell();
 
-  if (process.platform === 'win32' || !mux) {
+  if (!mux) {
     release();
-    const message = process.platform === 'win32'
-      ? 'Interactive remote shell is not yet supported on Windows; pass a command instead'
-      : 'Interactive riffet ssh requires riffet-mux on the target server';
+    const message = 'Interactive riffet ssh requires riffet-mux on the target server';
     if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'error', message }));
     socket.close(1008, message);
     return;
   }
 
-  const child = spawn(mux, ['pty-stdio', shell, String(cols), String(rows)], {
+  const { child, ctrl, closeControl } = spawnPtyStdio({
+    muxBin: mux,
+    command: shell,
+    cols,
+    rows,
     cwd,
-    env: { ...process.env, TERM: process.env.TERM || 'xterm-256color' },
-    stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
-    detached: true,
+    env: sanitizeRemoteEnv(process.env),
   });
-
-  const ctrl = child.stdio[3] as Writable;
   child.stdin?.on('error', () => undefined);
   ctrl.on('error', () => undefined);
   const stdoutDecoder = new StringDecoder('utf8');
@@ -213,8 +213,8 @@ export function attachRemoteShell(
     if (cleaned) return;
     cleaned = true;
     unwatch();
-    // The relay owns the PTY session. Closing fd 3 ends it even if Node exits.
-    ctrl.destroy();
+    // The relay owns the PTY session. Closing the control channel ends it even if Node exits.
+    closeControl();
     child.stdin?.destroy();
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
   };

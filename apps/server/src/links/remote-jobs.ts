@@ -25,6 +25,8 @@ import {
 } from '../../../../packages/contracts/src/index.js';
 import { signalOwnedGroup } from '../../../../packages/plugin-api/src/kit/child-process.js';
 import { AppError } from '../errors.js';
+import { sanitizeRemoteEnv } from './exec-sandbox.js';
+import { spawnPtyStdio } from './pty-ctrl.js';
 import { probe } from '../process/index.js';
 import { exec } from '../exec.js';
 
@@ -65,6 +67,7 @@ interface JobRecord {
   tty: boolean;
   /** fd 3 of the mux relay: 4-byte little-endian `(u16 cols, u16 rows)` resize frames; closing reaps the PTY leader. */
   controlPipe?: Writable;
+  closeControlPipe?: () => void;
   pid?: number;
   startedAt: number;
   endedAt?: number;
@@ -295,9 +298,9 @@ export class RemoteJobManager {
     this.sweepTimer.unref();
   }
 
-  /** Interactive PTY jobs need the Unix `riffet-mux` relay binary. */
+  /** Interactive PTY jobs need the `riffet-mux` relay binary (Unix PTY or Windows ConPTY). */
   supportsPty(): boolean {
-    return process.platform !== 'win32' && Boolean(this.muxBin);
+    return Boolean(this.muxBin);
   }
 
   /** Number of currently running jobs across all links (for `GET /api/remote/info`). */
@@ -312,7 +315,7 @@ export class RemoteJobManager {
     const stdin = this.validateStdin(input.stdin);
     const tty = this.parseTty(input.tty);
     if (tty && !this.supportsPty()) {
-      throw new AppError('REMOTE_PTY_UNAVAILABLE', 'PTY jobs require riffet-mux on Unix', 501);
+      throw new AppError('REMOTE_PTY_UNAVAILABLE', 'PTY jobs require riffet-mux on the target server', 501);
     }
     const waitMs = clampInt(input.waitMs, 0, LINK_BUDGET.execWaitMaxMs, LINK_BUDGET.execWaitDefaultMs);
     const timeoutMs = clampInt(input.timeoutMs, 1_000, LINK_BUDGET.execTimeoutMaxMs, LINK_BUDGET.execJobTimeoutDefaultMs);
@@ -381,19 +384,24 @@ export class RemoteJobManager {
     this.evict();
 
     let child: ChildProcess;
+    let ptyCtrl: Writable | undefined;
+    let closePtyCtrl: (() => void) | undefined;
     try {
-      const childEnv = { ...process.env, ...env, TERM: env.TERM ?? process.env.TERM ?? 'xterm-256color' };
+      const childEnv = sanitizeRemoteEnv(process.env, env);
       if (tty) {
-        // `riffet-mux pty-stdio` owns the PTY; fd 3 carries resize frames and its closure reaps the leader.
-        child = spawn(this.muxBin as string, [
-          'pty-stdio', spawnFile, String(tty.cols), String(tty.rows), '--', ...spawnArgs,
-        ], {
+        // `riffet-mux pty-stdio` owns the PTY; fd 3 (Unix) or named pipe (Windows) carries resize frames and EOF reaps the leader.
+        const spawned = spawnPtyStdio({
+          muxBin: this.muxBin as string,
+          command: spawnFile,
+          args: spawnArgs,
+          cols: tty.cols,
+          rows: tty.rows,
           cwd,
           env: childEnv,
-          stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
-          detached: process.platform !== 'win32',
-          windowsHide: true,
         });
+        child = spawned.child;
+        ptyCtrl = spawned.ctrl;
+        closePtyCtrl = spawned.closeControl;
       } else {
         child = spawn(spawnFile, spawnArgs, {
           cwd,
@@ -404,6 +412,7 @@ export class RemoteJobManager {
         });
       }
     } catch (error) {
+      closePtyCtrl?.();
       job.spawnError = error instanceof Error ? error.message : String(error);
       this.releaseSlot(job);
       this.removeRecord(job);
@@ -411,13 +420,11 @@ export class RemoteJobManager {
       throw new AppError('REMOTE_SPAWN_FAILED', job.spawnError, 500);
     }
     job.child = child;
-    if (tty) {
-      const controlPipe = child.stdio[3];
-      if (controlPipe) {
-        job.controlPipe = controlPipe as Writable;
-        // The relay exits on a closed control fd; swallow EPIPE from a resize raced with exit.
-        job.controlPipe.on('error', () => undefined);
-      }
+    if (tty && ptyCtrl) {
+      job.controlPipe = ptyCtrl;
+      job.closeControlPipe = closePtyCtrl;
+      // The relay exits on a closed control channel; swallow EPIPE from a resize raced with exit.
+      job.controlPipe.on('error', () => undefined);
     }
     if (child.pid) {
       job.pid = child.pid;
@@ -875,11 +882,17 @@ export class RemoteJobManager {
     }
   }
 
-  /** Closes the mux fd-3 control pipe exactly once; its EOF reaps the PTY leader. */
+  /** Closes the mux control pipe exactly once; its EOF reaps the PTY leader. */
   private destroyControlPipe(job: JobRecord): void {
+    const closeFn = job.closeControlPipe;
     const pipe = job.controlPipe;
-    if (!pipe) return;
+    job.closeControlPipe = undefined;
     job.controlPipe = undefined;
+    if (closeFn) {
+      try { closeFn(); } catch { /* already closed */ }
+      return;
+    }
+    if (!pipe) return;
     try { pipe.destroy(); } catch { /* already closed */ }
   }
 

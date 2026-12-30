@@ -1,7 +1,49 @@
 import type { ProtocolInfo } from './protocol.js';
 
 /** Server links (docs/SERVER-LINKS.md). How a tunnel reaches the other server. */
-export type LinkTransportId = 'direct' | 'ssh';
+export type LinkTransportId = 'direct' | 'ssh' | 'gate';
+
+/** How a `gate` transport connects through `riffet-gate`. */
+export type LinkGateMode = 'udp' | 'stealth' | 'relay';
+
+export interface LinkGateConfig {
+  mode: LinkGateMode;
+  /** Remote UDP/stealth/relay endpoint (`host:port`). */
+  endpoint: string;
+  /** Peer's base64url X25519 static public key. */
+  peerStaticPub: string;
+  /** Optional fallback HTTP/WS URL when UDP/gate cannot connect within timeout (zero UX regression). */
+  fallbackUrl?: string;
+  /** Optional 32-byte rendezvous slot for blind relay mode. */
+  relaySlot?: number;
+}
+
+export interface LinkGateStatus {
+  available: boolean;
+  binaryPath?: string;
+  staticPub?: string;
+  runningMode?: LinkGateMode;
+  listenAddr?: string;
+  fallbackAddr?: string;
+  peers: number;
+}
+
+/** `POST /api/links/gate`. */
+export interface LinkGateControlRequest {
+  action: 'start' | 'stop';
+  mode?: 'udp' | 'stealth';
+  listenAddr?: string;
+  fallbackAddr?: string;
+}
+
+/**
+ * Granular inbound authorization level for a server link (docs/TRANSPORT-SECURITY.md §6):
+ * - `off`: peer cannot operate this server (`inbound: false`).
+ * - `read`: read-only sessions, lists, and files.
+ * - `chat`: `read` plus messaging, starting sessions, and answering approvals.
+ * - `full`: `read` + `chat` + `exec` (terminals, remote exec/shell, file writes, loopback); never `admin`.
+ */
+export type LinkInboundLevel = 'off' | 'read' | 'chat' | 'full';
 
 /**
  * - `online`: both directions of the tunnel are up.
@@ -24,6 +66,8 @@ export interface LinkSelfInfo {
   /** The host-derived fallback name used when no custom name is set. */
   defaultName: string;
   platform: ServerPlatform;
+  /** Status of this server's optional `riffet-gate` Noise_IKpsk2 gateway. */
+  gate?: LinkGateStatus;
 }
 
 /** `PATCH /api/links/self`. */
@@ -44,16 +88,22 @@ export interface LinkInfo {
   note?: string;
   platform?: ServerPlatform;
   transport: LinkTransportId;
-  /** `direct`: the other server's address. `ssh`: the SSH destination. Empty on the side that does not dial. */
+  /** `direct`: the other server's address. `ssh`: the SSH destination. `gate`: the gate endpoint. Empty on the side that does not dial. */
   address: string;
+  /** `gate`: Noise_IKpsk2 transport metadata (never includes the derived PSK). */
+  gate?: LinkGateConfig;
   /** This server dials the tunnel. */
   dialer: boolean;
   /** The other server may operate this one. This server decides it. */
   inbound: boolean;
+  /** Granular inbound capability tier (`off` | `read` | `chat` | `full`). Absent on legacy peers (`inbound ? 'full' : 'off'`). */
+  inboundLevel?: LinkInboundLevel;
   /** Explicit permission for this peer to open a browser session here. */
   webLogin?: boolean;
   /** This server may operate the other one, as the other one last reported. */
   outbound: boolean;
+  /** Peer-reported granular inbound level for our outbound calls. */
+  outboundLevel?: LinkInboundLevel;
   state: LinkState;
   version?: string;
   protocol?: ProtocolInfo;
@@ -78,6 +128,12 @@ export interface LinkInviteRequest {
   url?: string;
   /** Whether the joining server may operate this one. */
   inbound: boolean;
+  /** Optional granular inbound level; overrides boolean `inbound` when set. */
+  inboundLevel?: LinkInboundLevel;
+  /** Optional `riffet-gate` endpoint (`host:port`) to advertise in the invite string. */
+  gateEndpoint?: string;
+  /** Optional `riffet-gate` transport mode (`udp` | `stealth` | `relay`, default `udp`). */
+  gateMode?: LinkGateMode;
 }
 export interface LinkInviteResult { link: string; expiresAt: number }
 
@@ -86,15 +142,21 @@ export interface LinkJoinRequest {
   link: string;
   /** Whether the inviting server may operate this one. */
   inbound: boolean;
+  /** Optional granular inbound level; overrides boolean `inbound` when set. */
+  inboundLevel?: LinkInboundLevel;
   transport?: LinkTransportId;
   /** `ssh`: the destination passed to `ssh`, and the remote command that runs Riffet there. */
   sshHost?: string;
   remoteCommand?: string;
+  /** `gate`: optional gate configuration overriding or supplying invite gate metadata. */
+  gate?: LinkGateConfig;
 }
 
 /** `PATCH /api/links/:serverId`. */
 export interface LinkUpdateRequest {
   inbound?: boolean;
+  /** Optional granular inbound level (`off` | `read` | `chat` | `full`). */
+  inboundLevel?: LinkInboundLevel;
   webLogin?: boolean;
   /** Local display name; empty string restores the peer's reported name. */
   name?: string;
@@ -130,8 +192,38 @@ export interface ServerInfo {
   /** Its protocol version is one this server reads. */
   compatible: boolean;
   inbound: boolean;
+  inboundLevel?: LinkInboundLevel;
   outbound: boolean;
+  outboundLevel?: LinkInboundLevel;
   lastConnectedAt?: string;
+}
+
+/** Persistent host-scoped remote interactive shell session (`POST/GET /api/remote/shells`). */
+export interface RemoteShellSessionInfo {
+  id: string;
+  cwd: string;
+  shell: string;
+  cols: number;
+  rows: number;
+  pid?: number;
+  status: 'running' | 'exited';
+  exitCode?: number | null;
+  attachedClients: number;
+  createdAt: string;
+  lastActivityAt: string;
+  label?: string;
+}
+
+export interface RemoteShellCreateRequest {
+  cwd?: string;
+  cols?: number;
+  rows?: number;
+  shell?: string;
+  label?: string;
+}
+
+export interface RemoteShellListResult {
+  shells: RemoteShellSessionInfo[];
 }
 
 /** `POST /api/remote/exec` (normally called through `/api/servers/:serverId/remote/exec`). */

@@ -1,9 +1,11 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import WebSocket, { createWebSocketStream } from 'ws';
-import type { LinkInfo, LinkInviteResult, LinkSelfInfo, LinkUpdateRequest } from '../../../../packages/contracts/src/index.js';
+import type { LinkGateMode, LinkGateStatus, LinkInfo, LinkInviteResult, LinkSelfInfo, LinkTransportId, LinkUpdateRequest } from '../../../../packages/contracts/src/index.js';
+import { decodeInvite } from '../links/invite.js';
+import { gateExecutable } from '../links/transport-gate.js';
 import { Api } from './api.js';
 import { accessToken, requireActive, serverUrl, stateDir } from './context.js';
-import { CliError, ago, columns, note, out, printJson, printLines, spinning, success } from './ui.js';
+import { CliError, UsageError, ago, columns, note, out, printJson, printLines, spinning, success } from './ui.js';
 
 /**
  * `riffet link` (docs/SERVER-LINKS.md §7). `--allow-in` always means the same thing: the other server may operate
@@ -17,20 +19,51 @@ async function api(dir: string): Promise<Api> {
   return Api.login(await requireActive(resolved), accessToken(resolved));
 }
 
-export async function linkInvite(options: Common & { url?: string; allowIn?: boolean }) {
+export async function linkInvite(options: Common & { url?: string; allowIn?: boolean; gate?: string; gateMode?: string }) {
+  if (options.gateMode && !['udp', 'stealth', 'relay'].includes(options.gateMode)) {
+    throw new UsageError('--gate-mode must be udp, stealth, or relay');
+  }
+  if (options.gate && !options.url?.trim()) {
+    throw new UsageError('Pass --url alongside --gate for initial pairing; once paired, the link upgrades to gate automatically');
+  }
   const client = await api(options.stateDir);
-  const invite = await client.call<LinkInviteResult>('POST', '/api/links/invites', { inbound: Boolean(options.allowIn), ...(options.url ? { url: options.url } : {}) });
+  const invite = await client.call<LinkInviteResult>('POST', '/api/links/invites', {
+    inbound: Boolean(options.allowIn),
+    ...(options.url ? { url: options.url } : {}),
+    ...(options.gate ? { gateEndpoint: options.gate } : {}),
+    ...(options.gateMode ? { gateMode: options.gateMode as LinkGateMode } : {}),
+  });
   if (options.json) { printJson(invite); return; }
   printLines([invite.link, '']);
   note(`On the other server: riffet link join '<this string>'. It works once, for ${Math.round((invite.expiresAt - Date.now()) / 60_000)} minutes.`);
-  if (!options.url) note('It has no address, so only `riffet link ssh` can use it; pass --url to join directly');
+  if (!options.url) note('It has no address, so only `riffet link ssh` can use it; pass --url (optionally with --gate) to join directly');
   note(options.allowIn ? 'The other server will be able to operate this one' : 'The other server will not be able to operate this one; pass --allow-in to let it');
   note('After it joins, `riffet link list` shows a code on each server; the two must match');
 }
 
-export async function linkJoin(options: Common & { link: string; allowIn?: boolean }) {
+export async function linkJoin(options: Common & { link: string; allowIn?: boolean; transport?: string }) {
+  if (options.transport && options.transport !== 'direct' && options.transport !== 'gate') {
+    throw new UsageError('--transport must be direct or gate');
+  }
   const client = await api(options.stateDir);
-  const { link } = await spinning('Connecting to the other server', () => client.call<{ link: LinkInfo }>('POST', '/api/links/join', { link: options.link, inbound: Boolean(options.allowIn) }, 30_000));
+  let transport = options.transport as LinkTransportId | undefined;
+  if (!transport) {
+    try {
+      const parsed = decodeInvite(options.link);
+      if (parsed.gate) {
+        const status = await client.call<LinkGateStatus>('GET', '/api/links/gate').catch(() => undefined);
+        const canGate = parsed.gate.mode === 'udp' ? Boolean(status?.available) : true;
+        transport = canGate || !parsed.url ? 'gate' : 'direct';
+      }
+    } catch {
+      /* let the server validate and surface its error */
+    }
+  }
+  const { link } = await spinning('Connecting to the other server', () => client.call<{ link: LinkInfo }>('POST', '/api/links/join', {
+    link: options.link,
+    inbound: Boolean(options.allowIn),
+    ...(transport ? { transport } : {}),
+  }, 30_000));
   if (options.json) { printJson(link); return; }
   success(`Linked with ${link.name}`);
   printLines(describe([link]));
@@ -121,16 +154,92 @@ export async function linkStdio(options: { stateDir: string; role?: string; join
   });
 }
 
+export async function linkGateStatus(options: Common) {
+  const client = await api(options.stateDir);
+  const status = await client.call<LinkGateStatus>('GET', '/api/links/gate');
+  if (options.json) { printJson(status); return; }
+  printLines(describeGate(status));
+}
+
+export async function linkGateStart(options: Common & { mode?: string; listen: string; fallback?: string }) {
+  const mode = options.mode ?? 'udp';
+  if (mode !== 'udp' && mode !== 'stealth') throw new UsageError('--mode must be udp or stealth');
+  if (!options.listen?.trim()) throw new UsageError('--listen <host:port> is required');
+  if (mode === 'stealth' && !options.fallback?.trim()) throw new UsageError('--fallback <host:port> is required for stealth mode');
+  const client = await api(options.stateDir);
+  const status = await client.call<LinkGateStatus>('POST', '/api/links/gate', {
+    action: 'start',
+    mode,
+    listenAddr: options.listen.trim(),
+    ...(options.fallback?.trim() ? { fallbackAddr: options.fallback.trim() } : {}),
+  });
+  if (options.json) { printJson(status); return; }
+  success(`Started riffet-gate ${status.runningMode ?? mode} listener on ${status.listenAddr ?? options.listen}`);
+  printLines(describeGate(status));
+}
+
+export async function linkGateStop(options: Common) {
+  const client = await api(options.stateDir);
+  const status = await client.call<LinkGateStatus>('POST', '/api/links/gate', { action: 'stop' });
+  if (options.json) { printJson(status); return; }
+  success('Stopped riffet-gate listener');
+  printLines(describeGate(status));
+}
+
+/** Runs a foreground blind ciphertext relay (`riffet-gate relay --listen <addr>`). */
+export async function linkGateRelay(options: { listen: string }) {
+  if (!options.listen?.trim()) throw new UsageError('--listen <host:port> is required');
+  const bin = gateExecutable();
+  if (!bin) throw new CliError('riffet-gate binary not found', ['Build crates/riffet-gate or set RIFFET_GATE_BIN']);
+  const child = spawn(bin, ['relay', '--listen', options.listen.trim()], { stdio: 'inherit' });
+  await new Promise<void>((resolve, reject) => {
+    const forward = (signal: NodeJS.Signals) => {
+      if (child.exitCode === null && child.signalCode === null) child.kill(signal);
+    };
+    const onSigint = () => forward('SIGINT');
+    const onSigterm = () => forward('SIGTERM');
+    process.once('SIGINT', onSigint);
+    process.once('SIGTERM', onSigterm);
+    const cleanup = () => {
+      process.off('SIGINT', onSigint);
+      process.off('SIGTERM', onSigterm);
+    };
+    child.once('error', err => { cleanup(); reject(new CliError(`Could not run riffet-gate: ${err.message}`)); });
+    child.once('exit', code => {
+      cleanup();
+      if (code && code !== 0 && code !== 130 && code !== 143) {
+        reject(new CliError(`riffet-gate relay exited with ${code}`));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
+function describeGate(status: LinkGateStatus): string[] {
+  return columns([
+    [out.dim('binary'), status.available ? out.ok(status.binaryPath ?? 'available') : out.warn('not installed')],
+    [out.dim('static pub'), status.staticPub ?? out.dim('none')],
+    [out.dim('listener'), status.runningMode && status.listenAddr
+      ? `${out.ok(status.runningMode)} ${status.listenAddr}${status.fallbackAddr ? out.dim(` (fallback ${status.fallbackAddr})`) : ''}`
+      : out.dim('stopped')],
+    [out.dim('peers'), String(status.peers)],
+  ], { gap: 3 });
+}
+
 function describe(links: LinkInfo[]): string[] {
   const state = (link: LinkInfo) => link.state === 'online' ? out.ok('online') : link.state === 'removed' ? out.warn('ended by the other server') : out.dim(link.state);
   const direction = (link: LinkInfo) => [link.outbound ? 'you operate it' : '', link.inbound ? 'it operates you' : ''].filter(Boolean).join(', ') || out.dim('neither direction allowed');
+  const transportLabel = (link: LinkInfo) => link.transport === 'gate' && link.gate
+    ? `gate ${link.gate.mode}${link.gate.endpoint ? ` ${link.gate.endpoint}` : ''}`
+    : (link.address ? `${link.transport} ${link.address}` : link.transport);
   return columns(links.map(link => [
     out.bold(link.name),
     out.dim(link.alias),
     link.verificationCode,
     state(link),
     direction(link),
-    out.dim(link.address ? `${link.transport} ${link.address}` : link.transport),
+    out.dim(transportLabel(link)),
     out.dim(link.lastConnectedAt ? ago(link.lastConnectedAt) : ''),
   ]), { gap: 3 });
 }

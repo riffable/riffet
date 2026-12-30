@@ -1,22 +1,24 @@
 import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import http2 from 'node:http2';
-import net from 'node:net';
 import type { Duplex } from 'node:stream';
 import type WebSocket from 'ws';
 import { createWebSocketStream } from 'ws';
-import type { LinkAuditEntry, LinkInfo, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkState, LinkTransportId, LinkUpdateRequest, ProtocolInfo, ServerInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
+import type { LinkAuditEntry, LinkGateMode, LinkGateStatus, LinkInboundLevel, LinkInfo, LinkInviteResult, LinkJoinRequest, LinkSelfInfo, LinkState, LinkTransportId, LinkUpdateRequest, ProtocolInfo, ServerInfo, ServerPlatform } from '../../../../packages/contracts/src/index.js';
 import { LINK_BUDGET } from '../../../../packages/contracts/src/index.js';
 import { AppError } from '../errors.js';
 import { emitSafe, guardCallback } from '../safe-boundary.js';
+import { GateRuntime, isValidBase64UrlKey32, isValidGateMode, resolveGateJoin, type GateStartOptions } from './gate-runtime.js';
 import { linkVerificationCode, loadLinkIdentity, sameFingerprint, type LinkIdentity } from './identity.js';
 import { decodeInvite, encodeInvite, inviteProof, newInviteSecret, proofMatches, type LinkInvite } from './invite.js';
+import { jitteredPingIntervalMs, serveLoopbackConnect } from './loopback-guard.js';
 import { LINK_SOCKET, LINK_WEB_SOCKET } from './socket.js';
-import { ALIAS_PATTERN, LinkStore, relaysWeb, slugifyAlias, type StoredLink } from './store.js';
+import { ALIAS_PATTERN, LinkStore, inboundLevelRank, nextInboundLevel, parseStateInboundLevel, peerHelloInboundLevel, relaysWeb, resolveInboundLevel, resolveOutboundLevel, slugifyAlias, type StoredLink } from './store.js';
+import { deriveLinkPsk } from './transport-gate.js';
 import { PinMismatchError, boundedWrites, plain, secure } from './tunnel.js';
 import { sshTransport } from './ssh.js';
 import { LinkWebPorts, webHost } from './web-ports.js';
-import { LOOPBACK_AUTHORITY_PREFIX, STALE, WEB_AUTHORITY, answerControl, control, loopbackAuthority, parseHello, parseLoopbackAuthority, readBody, requestJsonOver, requestStreamOver, respond, serveUnknown, websocketTransport, type Hello, type LinkStream } from './wire.js';
+import { LOOPBACK_AUTHORITY_PREFIX, STALE, WEB_AUTHORITY, answerControl, control, loopbackAuthority, parseHello, readBody, requestJsonOver, requestStreamOver, respond, serveUnknown, websocketTransport, type Hello, type LinkStream } from './wire.js';
 
 /**
  * Links between this server and others (docs/SERVER-LINKS.md). Each link is a pinned pair of certificates and two
@@ -32,7 +34,7 @@ import { LOOPBACK_AUTHORITY_PREFIX, STALE, WEB_AUTHORITY, answerControl, control
 
 export { slugifyAlias, type StoredLink };
 
-interface PendingInvite { peerFingerprint?: string; inviteId: string; key: string; inbound: boolean; expiresAt: number }
+interface PendingInvite { peerFingerprint?: string; inviteId: string; key: string; inbound: boolean; inboundLevel: LinkInboundLevel; expiresAt: number; gateMode?: LinkGateMode }
 
 interface Live {
   /** Where this side sends its requests. */
@@ -61,6 +63,8 @@ export interface LinkServiceOptions {
   protocol: ProtocolInfo;
   /** The server forwarded connections are handed to. */
   httpServer: () => http.Server;
+  /** Listening port(s) of this Riffet server itself, blocked from loopback CONNECT tunnels. */
+  selfPorts?: () => ReadonlySet<number>;
   /** The `riffet` command the SSH transport runs on the other machine when none was given. */
   remoteCommand?: string;
   onWebLoginRevoked?: (serverId: string) => void;
@@ -73,6 +77,7 @@ type Listener = () => void;
 
 export class LinkService {
   readonly identity: LinkIdentity;
+  private readonly gate: GateRuntime;
   private readonly webPorts: LinkWebPorts;
   private readonly store: LinkStore;
   private readonly records: Map<string, StoredLink>;
@@ -89,6 +94,12 @@ export class LinkService {
     this.store = new LinkStore(options.stateDir);
     this.records = this.store.records;
     this.identity = loadLinkIdentity(options.stateDir, this.selfName());
+    this.gate = new GateRuntime({
+      stateDir: options.stateDir,
+      backendPort: () => { const addr = this.options.httpServer().address(); return addr && typeof addr !== 'string' ? addr.port : undefined; },
+      ...(options.log ? { log: options.log } : {}),
+    });
+    this.gate.syncPeers(this.records.values());
     this.webPorts = new LinkWebPorts({
       open: serverId => this.openWeb(serverId),
       onListening: (serverId, port) => {
@@ -113,8 +124,14 @@ export class LinkService {
   }
 
   selfInfo(): LinkSelfInfo {
-    return { serverId: this.options.serverId, name: this.selfName(), defaultName: this.defaultName(), platform: this.selfPlatform() };
+    return { serverId: this.options.serverId, name: this.selfName(), defaultName: this.defaultName(), platform: this.selfPlatform(), gate: this.gate.status() };
   }
+
+  gateStatus(): LinkGateStatus { return this.gate.status(); }
+  gateListenPort(): number | undefined { return this.gate.gateListenPort(); }
+  gateListenPorts(): number[] { return this.gate.gateListenPorts(); }
+  startGate(opts: GateStartOptions): Promise<LinkGateStatus> { return this.gate.startListener(opts); }
+  stopGate(): Promise<LinkGateStatus> { return this.gate.stopListener(); }
 
   setSelfName(raw: string): LinkSelfInfo {
     const trimmed = raw.trim().slice(0, LINK_BUDGET.nameChars);
@@ -149,7 +166,8 @@ export class LinkService {
     const selfName = this.selfName();
     const self: ServerInfo = {
       id: this.options.serverId, name: selfName, alias: slugifyAlias(selfName), platform: this.selfPlatform(),
-      self: true, online: true, version: this.options.version, protocol: this.options.protocol, compatible: true, inbound: true, outbound: true,
+      self: true, online: true, version: this.options.version, protocol: this.options.protocol, compatible: true,
+      inbound: true, inboundLevel: 'full', outbound: true, outboundLevel: 'full',
     };
     if (selfOnly) return [self];
     return [self, ...[...this.records.values()].filter(record => !record.removedByPeer).map(record => {
@@ -160,7 +178,8 @@ export class LinkService {
         online: info.state === 'online',
         ...(record.version ? { version: record.version } : {}), ...(record.protocol ? { protocol: record.protocol } : {}),
         compatible: this.compatible(record),
-        inbound: record.inbound, outbound: record.outbound,
+        inbound: record.inbound, ...(info.inboundLevel ? { inboundLevel: info.inboundLevel } : {}),
+        outbound: record.outbound, ...(info.outboundLevel ? { outboundLevel: info.outboundLevel } : {}),
         ...(record.lastConnectedAt ? { lastConnectedAt: record.lastConnectedAt } : {}),
       } satisfies ServerInfo;
     })];
@@ -176,10 +195,16 @@ export class LinkService {
     if (this.records.has(serverId)) this.store.appendAudit(serverId, entry);
   }
 
+  /** Granular inbound capability tier granted to `serverId` (`off` when disabled, removed, or unknown). */
+  inboundLevel(serverId: string): LinkInboundLevel {
+    const record = this.records.get(serverId);
+    if (!record || record.removedByPeer || !record.inbound) return 'off';
+    return resolveInboundLevel(record);
+  }
+
   /** Whether a request that came through `serverId`'s link may be answered at all. */
   admits(serverId: string): boolean {
-    const record = this.records.get(serverId);
-    return !!record && !record.removedByPeer && record.inbound;
+    return this.inboundLevel(serverId) !== 'off';
   }
 
   private compatible(record: StoredLink | undefined): boolean {
@@ -222,14 +247,20 @@ export class LinkService {
     return until > Date.now();
   }
 
-  createInvite(input: { url?: string; inbound: boolean; peerFingerprint?: string }): LinkInviteResult {
+  createInvite(input: { url?: string; inbound: boolean; inboundLevel?: LinkInboundLevel; peerFingerprint?: string; gateEndpoint?: string; gateMode?: LinkGateMode }): LinkInviteResult {
+    const inboundLevel = resolveInboundLevel(input);
+    const inbound = inboundLevel !== 'off';
+    const gate = this.gate.buildInvite(input.gateEndpoint, input.gateMode);
+    if (gate && !input.url?.trim()) {
+      throw new AppError('LINK_ADDRESS_REQUIRED', 'Pass --url alongside --gate for initial pairing; once paired, the link upgrades to gate automatically', 400);
+    }
     const { inviteId, key } = newInviteSecret();
     const expiresAt = Date.now() + LINK_BUDGET.inviteTtlMs;
     this.pruneInvites();
     while (this.invites.size >= LINK_BUDGET.pendingInvites) this.invites.delete(this.invites.keys().next().value!);
-    this.invites.set(inviteId, { inviteId, key, inbound: input.inbound, expiresAt, ...(input.peerFingerprint ? { peerFingerprint: input.peerFingerprint } : {}) });
+    this.invites.set(inviteId, { inviteId, key, inbound, inboundLevel, expiresAt, ...(input.peerFingerprint ? { peerFingerprint: input.peerFingerprint } : {}), ...(gate ? { gateMode: gate.mode } : {}) });
     const url = input.url ? normalUrl(input.url) : '';
-    const invite: LinkInvite = { url, serverId: this.options.serverId, name: this.selfName(), fingerprint: this.identity.fingerprint, inviteId, key, expiresAt };
+    const invite: LinkInvite = { url, serverId: this.options.serverId, name: this.selfName(), fingerprint: this.identity.fingerprint, inviteId, key, expiresAt, ...(gate ? { gate } : {}) };
     return { link: encodeInvite(invite), expiresAt };
   }
 
@@ -239,16 +270,20 @@ export class LinkService {
     if (invite.serverId === this.options.serverId) throw new AppError('LINK_SELF', 'This link string was made on this server', 400);
     const existing = this.records.get(invite.serverId);
     if (existing && !existing.removedByPeer) throw new AppError('LINK_EXISTS', `Already linked with ${this.displayName(existing)}`, 409, undefined, { name: this.displayName(existing) });
-    const transport: LinkTransportId = request.transport ?? 'direct';
+    const transport: LinkTransportId = request.transport ?? (!invite.url && invite.gate ? 'gate' : 'direct');
     if (transport === 'direct' && !invite.url) throw new AppError('LINK_ADDRESS_REQUIRED', 'The link string has no address to dial; join over SSH instead', 400);
     if (transport === 'ssh' && !request.sshHost?.trim()) throw new AppError('LINK_ADDRESS_REQUIRED', 'Give the SSH destination of the other server', 400);
+    const gateJoin = transport === 'gate' ? resolveGateJoin(invite, request) : undefined;
+    const inboundLevel = resolveInboundLevel(request);
     const draft: StoredLink = {
       serverId: invite.serverId, name: invite.name.slice(0, LINK_BUDGET.nameChars),
       alias: this.uniqueAlias(invite.name, invite.serverId),
       transport,
-      address: transport === 'ssh' ? request.sshHost!.trim() : invite.url,
+      address: transport === 'ssh' ? request.sshHost!.trim() : gateJoin ? gateJoin.gate.endpoint : invite.url,
       ...(transport === 'ssh' && request.remoteCommand?.trim() ? { remoteCommand: request.remoteCommand.trim() } : {}),
-      dialer: true, peerFingerprint: invite.fingerprint, inbound: request.inbound, outbound: false, createdAt: new Date().toISOString(),
+      ...(gateJoin ? { gate: gateJoin.gate, gatePsk: gateJoin.gatePsk } : {}),
+      dialer: true, peerFingerprint: invite.fingerprint,
+      inbound: inboundLevel !== 'off', inboundLevel, outbound: false, outboundLevel: 'off', createdAt: new Date().toISOString(),
     };
     const { stream, socket } = await this.openTunnel(draft, 'primary', invite.inviteId);
     const session = this.clientSession(socket);
@@ -258,12 +293,16 @@ export class LinkService {
         inviteId: invite.inviteId,
         proof: inviteProof(invite.key, invite.inviteId, invite.fingerprint, this.identity.fingerprint),
         ...this.hello(draft),
+        gateStaticPub: this.gate.staticPub(),
+        ...(gateJoin ? { gateMode: gateJoin.gate.mode } : {}),
       });
       accepted = true;
       if (reply.serverId !== invite.serverId) throw new AppError('LINK_MISMATCH', 'The other server answered with a different identity', 502);
       const peerName = reply.name.slice(0, LINK_BUDGET.nameChars);
+      const outboundLevel = peerHelloInboundLevel(reply);
       Object.assign(draft, {
-        name: peerName, alias: this.uniqueAlias(peerName, draft.serverId), outbound: reply.inbound, version: reply.version, protocol: reply.protocol,
+        name: peerName, alias: this.uniqueAlias(peerName, draft.serverId),
+        outbound: outboundLevel !== 'off', outboundLevel, version: reply.version, protocol: reply.protocol,
         ...(reply.platform ? { platform: reply.platform } : {}), lastConnectedAt: new Date().toISOString(),
       });
       // Saved only once both tunnels are up, so a join that fails leaves no link behind on this side.
@@ -289,7 +328,10 @@ export class LinkService {
   update(serverId: string, change: LinkUpdateRequest): LinkInfo {
     const record = this.require(serverId);
     let dirty = false;
-    if (change.webLogin && (!(change.inbound ?? record.inbound) || record.removedByPeer)) {
+    const prevLevel = resolveInboundLevel(record);
+    const nextLevel = nextInboundLevel(prevLevel, change);
+    const nextInbound = nextLevel !== 'off';
+    if (change.webLogin && (!nextInbound || record.removedByPeer)) {
       throw new AppError('LINK_INBOUND_DISABLED', 'Allow this server to operate here before granting web access', 403);
     }
     const alias = change.alias?.trim().toLowerCase();
@@ -298,12 +340,14 @@ export class LinkService {
       if (this.aliasTaken(alias, serverId)) throw new AppError('LINK_ALIAS_TAKEN', `Alias ${alias} is already used by another linked server`, 409, undefined, { alias });
       if (alias !== record.alias) { record.alias = alias; dirty = true; }
     }
-    if (change.inbound !== undefined && change.inbound !== record.inbound) {
-      record.inbound = change.inbound;
+    if ((change.inbound !== undefined || change.inboundLevel !== undefined)
+      && (nextLevel !== prevLevel || record.inbound !== nextInbound || record.inboundLevel !== nextLevel)) {
+      record.inbound = nextInbound;
+      record.inboundLevel = nextLevel;
       dirty = true;
-      if (!record.inbound) this.closeInbound(serverId);
+      if (inboundLevelRank(nextLevel) < inboundLevelRank(prevLevel)) this.closeInbound(serverId);
       const client = this.live.get(serverId)?.client;
-      if (client && !client.destroyed) void control(client, '/_link/state', { inbound: record.inbound }).catch(() => undefined);
+      if (client && !client.destroyed) void control(client, '/_link/state', { inbound: record.inbound, inboundLevel: nextLevel }).catch(() => undefined);
     }
     if (change.name !== undefined) {
       const trimmed = change.name.trim().slice(0, LINK_BUDGET.nameChars);
@@ -354,64 +398,12 @@ export class LinkService {
     let opened: { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream };
     try { opened = this.openConnect(serverId); }
     catch (error) { return Promise.reject(error); }
-    const { client, label, stream } = opened;
-    // Keep a sink for late RST_STREAM / ERR_HTTP2_STREAM_CANCEL emissions after cleanup or destroy.
-    stream.on('error', () => undefined);
-    return new Promise<Duplex>((resolve, reject) => {
-      let settled = false;
-      const cleanup = () => {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onAbort);
-        stream.off('response', onResponse);
-        stream.off('error', onError);
-        stream.off('close', onClose);
-      };
-      const fail = (error: AppError) => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        if (!stream.destroyed) stream.destroy();
-        reject(error);
-      };
-      const onAbort = () => fail(new AppError('LINK_ABORTED', 'The request was cancelled before reaching the linked server', 499));
-      const onError = () => fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
-      const onClose = () => fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
-      const onResponse = (headers: http2.IncomingHttpHeaders) => {
-        if (settled) return;
-        const status = Number(headers[':status'] ?? 0);
-        if (status === 200) {
-          settled = true;
-          cleanup();
-          resolve(plain(stream as unknown as Duplex));
-          return;
-        }
-        if (status === 403) {
-          fail(new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label }));
-          return;
-        }
-        if (status === 409) {
-          fail(incompatibleProtocol(label));
-          return;
-        }
-        fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
-      };
-      const timer = setTimeout(() => {
-        if (settled) return;
-        // A CONNECT that never answered within the handshake deadline means the HTTP/2 session is half-open;
-        // tearing down the client session immediately accelerates reconnect instead of waiting for ping misses.
-        if (!client.destroyed) client.destroy();
-        fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
-      }, LINK_BUDGET.handshakeMs);
-      timer.unref();
-      if (signal?.aborted) { onAbort(); return; }
-      signal?.addEventListener('abort', onAbort, { once: true });
-      stream.once('response', onResponse);
-      stream.once('error', onError);
-      stream.once('close', onClose);
-    });
+    return waitConnectReady(opened, (status, label) => status === 403
+      ? new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label })
+      : status === 409 ? incompatibleProtocol(label) : new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }), signal);
   }
 
-  private openConnect(serverId: string): { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream } {
+  private requireOutboundClient(serverId: string): { record: StoredLink; client: http2.ClientHttp2Session; label: string } {
     const record = this.records.get(serverId);
     if (!record || record.removedByPeer) throw new AppError('LINK_NOT_FOUND', 'No such linked server', 404);
     const label = this.displayName(record);
@@ -419,7 +411,23 @@ export class LinkService {
     const client = this.live.get(serverId)?.client;
     if (!client || client.destroyed || client.closed) throw new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label });
     if (!this.compatible(record)) throw incompatibleProtocol(label);
+    return { record, client, label };
+  }
+
+  private openConnect(serverId: string): { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream } {
+    const { client, label } = this.requireOutboundClient(serverId);
     return { client, label, stream: client.request({ ':method': 'CONNECT', ':authority': 'riffet.link:80' }) };
+  }
+
+  private openLoopbackConnect(serverId: string, port: number): { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream } {
+    const authority = loopbackAuthority(port);
+    const { record, client, label } = this.requireOutboundClient(serverId);
+    if (!record.protocol?.features?.includes('link-loopback-v1')) {
+      throw new AppError('LINK_LOOPBACK_UNSUPPORTED', `${label} does not support loopback port forwarding`, 501);
+    }
+    const stream = client.request({ ':method': 'CONNECT', ':authority': authority });
+    stream.on('error', () => undefined);
+    return { client, label, stream };
   }
 
   /** A browser's connection to the peer's own web app through the tunnel (`web-ports.ts`). */
@@ -443,25 +451,21 @@ export class LinkService {
 
   /** Opens a raw TCP tunnel to `127.0.0.1:<port>` on a linked server through its encrypted HTTP/2 session. */
   openLoopback(serverId: string, port: number): Duplex {
-    const authority = loopbackAuthority(port);
-    const record = this.records.get(serverId);
-    if (!record || record.removedByPeer) throw new AppError('LINK_NOT_FOUND', 'No such linked server', 404);
-    const label = this.displayName(record);
-    if (!record.outbound) throw new AppError('LINK_NOT_ALLOWED', `${label} does not allow this server to operate it`, 403, undefined, { name: label });
-    const client = this.live.get(serverId)?.client;
-    if (!client || client.destroyed || client.closed) throw new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label });
-    const stream = client.request({ ':method': 'CONNECT', ':authority': authority });
+    const { label, stream } = this.openLoopbackConnect(serverId, port);
     const wrapped = plain(stream as unknown as Duplex);
     stream.once('response', headers => {
       const status = Number(headers[':status'] ?? 0);
-      if (status !== 200) {
-        const error = status === 403
-          ? new AppError('LINK_NOT_ALLOWED', `${label} refused loopback tunnel to port ${port}`, 403)
-          : new AppError('LINK_LOOPBACK_FAILED', `${label} loopback port ${port} did not accept connection (${status})`, 502);
-        wrapped.destroy(error);
-      }
+      if (status !== 200) wrapped.destroy(loopbackStatusError(status, label, port));
     });
     return wrapped;
+  }
+
+  /** Like `openLoopback`, waiting for `:status 200` before resolving so callers can reject before WS upgrade. */
+  openLoopbackReady(serverId: string, port: number, signal?: AbortSignal): Promise<Duplex> {
+    let opened: { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream };
+    try { opened = this.openLoopbackConnect(serverId, port); }
+    catch (error) { return Promise.reject(error); }
+    return waitConnectReady(opened, (status, label) => loopbackStatusError(status, label, port), signal);
   }
 
   /** `GET /api/links/tunnel`: a tunnel the other side dialed. The TLS certificate says which link it belongs to. */
@@ -501,6 +505,7 @@ export class LinkService {
 
   close() {
     this.closed = true;
+    this.gate.close();
     this.webCodes.clear();
     this.webPorts.closeAll();
     this.store.flushAudit();
@@ -523,14 +528,16 @@ export class LinkService {
     const name = this.displayName(record);
     const alias = record.alias || this.uniqueAlias(name, record.serverId);
     const webPort = relaysWeb(record) ? this.webPorts.port(record.serverId) : undefined;
+    const inboundLevel = resolveInboundLevel(record);
+    const outboundLevel = resolveOutboundLevel(record);
     return {
       serverId: record.serverId, name,
       ...(record.customName && record.customName !== record.name ? { peerName: record.name } : {}),
       alias,
       ...(record.note ? { note: record.note } : {}),
       ...(record.platform ? { platform: record.platform } : {}),
-      transport: record.transport, address: record.address, dialer: record.dialer,
-      inbound: record.inbound, outbound: record.outbound, webLogin: !!record.webLoginGrant, state,
+      transport: record.transport, address: record.address, ...(record.gate ? { gate: record.gate } : {}), dialer: record.dialer,
+      inbound: record.inbound, inboundLevel, outbound: record.outbound, outboundLevel, webLogin: !!record.webLoginGrant, state,
       ...(record.version ? { version: record.version } : {}), ...(record.protocol ? { protocol: record.protocol } : {}),
       ...(record.transport === 'direct' && record.dialer && record.address ? { webUrl: record.address } : {}),
       ...(webPort ? { localWebUrl: `http://${webHost(alias, record.serverId)}:${webPort}/` } : {}),
@@ -540,8 +547,9 @@ export class LinkService {
     };
   }
 
-  private hello(record: Pick<StoredLink, 'inbound'>): Hello {
-    return { serverId: this.options.serverId, name: this.selfName(), inbound: record.inbound, version: this.options.version, protocol: this.options.protocol, platform: this.selfPlatform() };
+  private hello(record: Pick<StoredLink, 'inbound' | 'inboundLevel'>): Hello {
+    const inboundLevel = resolveInboundLevel(record);
+    return { serverId: this.options.serverId, name: this.selfName(), inbound: inboundLevel !== 'off', inboundLevel, version: this.options.version, protocol: this.options.protocol, platform: this.selfPlatform() };
   }
 
   private async dial(serverId: string) {
@@ -577,8 +585,9 @@ export class LinkService {
       }
       if (!current()) { session.destroy(); throw new Error(STALE); }
       if (reply.serverId !== record.serverId) { session.destroy(); throw new Error('The other server answered with a different identity'); }
+      const outboundLevel = peerHelloInboundLevel(reply);
       Object.assign(record, {
-        name: reply.name.slice(0, LINK_BUDGET.nameChars), outbound: reply.inbound, version: reply.version, protocol: reply.protocol,
+        name: reply.name.slice(0, LINK_BUDGET.nameChars), outbound: outboundLevel !== 'off', outboundLevel, version: reply.version, protocol: reply.protocol,
         ...(reply.platform ? { platform: reply.platform } : {}), lastConnectedAt: new Date().toISOString(),
       });
       this.save();
@@ -626,7 +635,9 @@ export class LinkService {
   private async openTunnel(record: StoredLink, role: 'primary' | 'reverse', join?: string): Promise<{ stream: Duplex; socket: import('node:tls').TLSSocket }> {
     const stream = record.transport === 'ssh'
       ? sshTransport({ host: record.address, remoteCommand: record.remoteCommand ?? this.options.remoteCommand ?? 'riffet', role, ...(join ? { join } : {}) })
-      : await websocketTransport(record.address, role, join);
+      : record.transport === 'gate'
+        ? await this.gate.openTransport(record, role, join, url => websocketTransport(url, role, join))
+        : await websocketTransport(record.address, role, join);
     try {
       const { socket } = await secure(stream, this.identity, 'client', record.peerFingerprint);
       return { stream, socket };
@@ -651,23 +662,30 @@ export class LinkService {
     const lost = () => {
       if (live.client !== session) return;
       delete live.client;
-      clearInterval(live.pinger);
+      clearTimeout(live.pinger);
       this.dropTunnels(serverId);
     };
     session.once('close', lost);
     session.once('error', lost);
     session.once('goaway', lost);
-    clearInterval(live.pinger);
-    // Node calls back an unanswered ping only once ten are outstanding, so each interval checks for the answer itself.
+    clearTimeout(live.pinger);
+    // Node calls back an unanswered ping only once ten are outstanding, so each tick checks for the answer itself.
     let awaiting = false;
-    live.pinger = setInterval(() => {
-      if (session.destroyed) return;
-      if (awaiting) { if (++live.missedPings >= LINK_BUDGET.missedPings) session.destroy(); return; }
-      awaiting = true;
-      try { session.ping(error => { awaiting = false; if (!error) live.missedPings = 0; }); }
-      catch { session.destroy(); }
-    }, LINK_BUDGET.pingMs);
-    live.pinger.unref();
+    const schedulePing = () => {
+      live.pinger = setTimeout(() => {
+        if (session.destroyed || live.client !== session) return;
+        if (awaiting) {
+          if (++live.missedPings >= LINK_BUDGET.missedPings) { session.destroy(); return; }
+        } else {
+          awaiting = true;
+          try { session.ping(error => { awaiting = false; if (!error) live.missedPings = 0; }); }
+          catch { session.destroy(); return; }
+        }
+        schedulePing();
+      }, jitteredPingIntervalMs(LINK_BUDGET.pingMs));
+      live.pinger.unref();
+    };
+    schedulePing();
   }
 
   /** Serves the peer's requests on a tunnel where this side is the HTTP/2 server. */
@@ -696,54 +714,13 @@ export class LinkService {
         if (!linkId || !this.admits(linkId)) { if (respond(stream, { ':status': 403 })) stream.end(); return; }
         const authority = String(headers[':authority'] ?? '');
         if (authority.startsWith(LOOPBACK_AUTHORITY_PREFIX)) {
-          const loopbackPort = parseLoopbackAuthority(authority);
-          if (loopbackPort === undefined) { if (respond(stream, { ':status': 400 })) stream.end(); return; }
           const peerId = linkId;
-          const live = this.liveOf(peerId);
-          const target = net.createConnection({ host: '127.0.0.1', port: loopbackPort });
-          live.streams.add(target);
-          let connected = false;
-          let responded = false;
-          let ended = false;
-          let connection: Duplex | undefined;
-          const cleanup = () => {
-            if (ended) return;
-            ended = true;
-            if (connection) live.streams.delete(connection);
-            live.streams.delete(target);
-            target.destroy();
-            if (connection) connection.destroy();
-            else if (!responded && !stream.destroyed && !stream.closed) stream.close();
-          };
-          target.once('error', () => {
-            if (!connected && !responded) {
-              responded = true;
-              this.record(peerId, { at: new Date().toISOString(), method: 'CONNECT', path: `loopback:${loopbackPort}`, status: 502 });
-              if (respond(stream, { ':status': 502 })) stream.end();
-            }
-            cleanup();
+          serveLoopbackConnect({
+            stream, authority, peerId, streams: this.liveOf(peerId).streams,
+            inboundLevel: () => this.inboundLevel(peerId), compatible: this.compatible(this.records.get(peerId)),
+            ...(this.options.selfPorts ? { selfPorts: this.options.selfPorts } : {}),
+            record: (id, entry) => this.record(id, entry),
           });
-          target.once('connect', () => {
-            if (ended || stream.destroyed || stream.closed || !this.admits(peerId)) {
-              if (!responded && !stream.destroyed && !stream.closed) {
-                responded = true;
-                if (respond(stream, { ':status': 403 })) stream.end();
-              }
-              cleanup();
-              return;
-            }
-            connected = true;
-            responded = true;
-            if (!respond(stream, { ':status': 200 })) { cleanup(); return; }
-            this.record(peerId, { at: new Date().toISOString(), method: 'CONNECT', path: `loopback:${loopbackPort}`, status: 200 });
-            connection = plain(stream as unknown as Duplex);
-            live.streams.add(connection);
-            connection.once('close', cleanup);
-            connection.once('error', cleanup);
-            target.once('close', cleanup);
-            connection.pipe(target).pipe(connection);
-          });
-          stream.once('close', cleanup);
           return;
         }
         // Older senders can still request the API. Keep the peer's own web UI reachable for upgrades.
@@ -804,12 +781,17 @@ export class LinkService {
     if (previous && !previous.removedByPeer) throw new AppError('LINK_EXISTS', `Already linked with ${this.displayName(previous)}`, 409, undefined, { name: this.displayName(previous) });
     if (this.byFingerprint(fingerprint)) throw new AppError('LINK_MISMATCH', 'This certificate is already linked under another server', 403);
     this.invites.delete(invite.inviteId);
+    const outboundLevel = peerHelloInboundLevel(hello);
+    const peerGateMode = isValidGateMode(body.gateMode) ? body.gateMode : invite.gateMode;
+    const peerGatePub = isValidBase64UrlKey32(body.gateStaticPub) ? body.gateStaticPub : undefined;
     const record: StoredLink = {
       serverId: hello.serverId, name: hello.name,
       alias: this.uniqueAlias(hello.name, hello.serverId),
       ...(hello.platform ? { platform: hello.platform } : {}),
-      transport: 'direct', address: '', dialer: false, peerFingerprint: fingerprint,
-      inbound: invite.inbound, outbound: hello.inbound, createdAt: new Date().toISOString(), lastConnectedAt: new Date().toISOString(),
+      transport: isValidGateMode(body.gateMode) ? 'gate' : 'direct', address: '', dialer: false, peerFingerprint: fingerprint,
+      ...(peerGateMode && peerGatePub ? { gate: { mode: peerGateMode, endpoint: '', peerStaticPub: peerGatePub }, gatePsk: deriveLinkPsk(invite.key) } : {}),
+      inbound: invite.inbound, inboundLevel: invite.inboundLevel, outbound: outboundLevel !== 'off', outboundLevel,
+      createdAt: new Date().toISOString(), lastConnectedAt: new Date().toISOString(),
       version: hello.version, protocol: hello.protocol,
     };
     if (previous) { this.teardown(hello.serverId); this.store.audits.delete(hello.serverId); }
@@ -827,8 +809,9 @@ export class LinkService {
     if (path === '/_link/hello') {
       const hello = parseHello(body);
       if (hello.serverId !== serverId) throw new AppError('LINK_MISMATCH', 'Identity does not match the paired certificate', 403);
+      const outboundLevel = peerHelloInboundLevel(hello);
       Object.assign(record, {
-        name: hello.name, outbound: hello.inbound, version: hello.version, protocol: hello.protocol,
+        name: hello.name, outbound: outboundLevel !== 'off', outboundLevel, version: hello.version, protocol: hello.protocol,
         ...(hello.platform ? { platform: hello.platform } : {}), lastConnectedAt: new Date().toISOString(),
       });
       this.save();
@@ -837,7 +820,13 @@ export class LinkService {
     }
     if (path === '/_link/state') {
       let dirty = false;
-      if (typeof body.inbound === 'boolean' && body.inbound !== record.outbound) { record.outbound = body.inbound; dirty = true; }
+      const nextLevel = parseStateInboundLevel(body);
+      if (nextLevel !== undefined) {
+        const nextOutbound = nextLevel !== 'off';
+        if (nextOutbound !== record.outbound || nextLevel !== record.outboundLevel) {
+          record.outbound = nextOutbound; record.outboundLevel = nextLevel; dirty = true;
+        }
+      }
       if (typeof body.name === 'string' && body.name.trim()) {
         const nextName = body.name.trim().slice(0, LINK_BUDGET.nameChars);
         if (nextName !== record.name) { record.name = nextName; dirty = true; }
@@ -848,6 +837,7 @@ export class LinkService {
     if (path === '/_link/remove') {
       record.removedByPeer = true;
       record.outbound = false;
+      record.outboundLevel = 'off';
       this.save();
       this.options.onSecurityEvent?.({ kind: 'link-removed', serverId, name: this.displayName(record) });
       setImmediate(() => { this.teardown(serverId); this.changed(); });
@@ -874,7 +864,7 @@ export class LinkService {
     const live = this.live.get(serverId);
     if (!live) return;
     live.epoch++;
-    clearInterval(live.pinger);
+    clearTimeout(live.pinger);
     live.client?.destroy();
     delete live.client;
     for (const session of live.served) session.destroy();
@@ -921,11 +911,58 @@ export class LinkService {
     this.webPorts.sync(wanted);
   }
 
-  private save() { this.store.save(); }
+  private save() { this.store.save(); this.gate.syncPeers(this.records.values()); }
 }
 
 function incompatibleProtocol(label: string) {
   return new AppError('LINK_INCOMPATIBLE', `${label} runs an incompatible Riffet protocol version`, 409);
+}
+
+function loopbackStatusError(status: number, label: string, port: number): AppError {
+  if (status === 403) return new AppError('LINK_NOT_ALLOWED', `${label} refused loopback tunnel to port ${port}`, 403);
+  if (status === 409) return incompatibleProtocol(label);
+  if (status === 503) return new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label });
+  return new AppError('LINK_LOOPBACK_FAILED', `${label} loopback port ${port} did not accept connection (${status})`, 502);
+}
+
+function waitConnectReady(
+  opened: { client: http2.ClientHttp2Session; label: string; stream: http2.ClientHttp2Stream },
+  onStatus: (status: number, label: string) => AppError,
+  signal?: AbortSignal,
+): Promise<Duplex> {
+  const { client, label, stream } = opened;
+  stream.on('error', () => undefined);
+  return new Promise<Duplex>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      clearTimeout(timer); signal?.removeEventListener('abort', onAbort);
+      stream.off('response', onResponse); stream.off('error', onError); stream.off('close', onClose);
+    };
+    const fail = (error: AppError) => {
+      if (settled) return;
+      settled = true; cleanup();
+      if (!stream.destroyed) stream.destroy();
+      reject(error);
+    };
+    const onAbort = () => fail(new AppError('LINK_ABORTED', 'The request was cancelled before reaching the linked server', 499));
+    const onError = () => fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+    const onClose = () => fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+    const onResponse = (headers: http2.IncomingHttpHeaders) => {
+      if (settled) return;
+      const status = Number(headers[':status'] ?? 0);
+      if (status === 200) { settled = true; cleanup(); resolve(plain(stream as unknown as Duplex)); return; }
+      fail(onStatus(status, label));
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      if (!client.destroyed) client.destroy();
+      fail(new AppError('LINK_OFFLINE', `${label} is offline`, 503, undefined, { name: label }));
+    }, LINK_BUDGET.handshakeMs);
+    timer.unref();
+    if (signal?.aborted) { onAbort(); return; }
+    signal?.addEventListener('abort', onAbort, { once: true });
+    stream.once('response', onResponse); stream.once('error', onError); stream.once('close', onClose);
+  });
 }
 
 function normalUrl(value: string): string {

@@ -33,10 +33,14 @@
  *   declare this feature. It also enables opening a new conversation with a member through the link.
  * - `transport-tls-v1`: the server also speaks TLS on its port, with the certificate whose fingerprint the pairing code
  *   carries as `fp`; a device paired over TLS with a client certificate is bound to it (docs/TRANSPORT-SECURITY.md §2–§5).
+ * - `link-inbound-tiers-v1`: server links support granular inbound capability tiers (`off` | `read` | `chat` | `full`).
+ * - `link-loopback-v1`: hardened loopback port forwarding over server links (self-port guard, exec capability check).
+ * - `remote-shell-mux-v1`: persistent, reconnectable `riffet-mux` remote shell sessions (`/api/remote/shells/*`).
+ * - `link-noise-v1`: Noise_IKpsk2 pre-auth gateway (`riffet-gate`) transport capability.
  */
-export type ProtocolFeature = 'list-etag' | 'sync-v3' | 'integrations-v1' | 'quick-chat' | 'pi-agent' | 'antigravity-agent' | 'projectless-tasks' | 'plugin-agents' | 'session-references-v1' | 'session-delete-v1' | 'list-delta' | 'list-stream-ws' | 'sync-v3-ws' | 'git-status-ws' | 'file-write-v1' | 'server-links-v1' | 'team-members' | 'linked-team-v1' | 'transport-tls-v1' | 'link-web-v1' | 'link-web-login-v1' | 'link-push-v1';
+export type ProtocolFeature = 'list-etag' | 'sync-v3' | 'integrations-v1' | 'quick-chat' | 'pi-agent' | 'antigravity-agent' | 'projectless-tasks' | 'plugin-agents' | 'session-references-v1' | 'session-delete-v1' | 'list-delta' | 'list-stream-ws' | 'sync-v3-ws' | 'git-status-ws' | 'file-write-v1' | 'server-links-v1' | 'team-members' | 'linked-team-v1' | 'transport-tls-v1' | 'link-web-v1' | 'link-web-login-v1' | 'link-push-v1' | 'link-inbound-tiers-v1' | 'link-loopback-v1' | 'remote-shell-mux-v1' | 'link-noise-v1';
 export interface ProtocolInfo { version: number; features: ProtocolFeature[]; }
-export const PROTOCOL_INFO: ProtocolInfo = { version: 3, features: ['list-etag', 'sync-v3', 'integrations-v1', 'quick-chat', 'pi-agent', 'antigravity-agent', 'projectless-tasks', 'plugin-agents', 'session-references-v1', 'session-delete-v1', 'list-delta', 'list-stream-ws', 'sync-v3-ws', 'git-status-ws', 'file-write-v1', 'server-links-v1', 'team-members', 'linked-team-v1', 'transport-tls-v1', 'link-web-v1', 'link-web-login-v1', 'link-push-v1'] };
+export const PROTOCOL_INFO: ProtocolInfo = { version: 3, features: ['list-etag', 'sync-v3', 'integrations-v1', 'quick-chat', 'pi-agent', 'antigravity-agent', 'projectless-tasks', 'plugin-agents', 'session-references-v1', 'session-delete-v1', 'list-delta', 'list-stream-ws', 'sync-v3-ws', 'git-status-ws', 'file-write-v1', 'server-links-v1', 'team-members', 'linked-team-v1', 'transport-tls-v1', 'link-web-v1', 'link-web-login-v1', 'link-push-v1', 'link-inbound-tiers-v1', 'link-loopback-v1', 'remote-shell-mux-v1', 'link-noise-v1'] };
 /** Request header naming the features a client understands, comma-separated. */
 export const CLIENT_FEATURES_HEADER = 'x-riffet-features';
 /** Request header naming the client's active UI locale (`'zh-Hans'` or `'en'`). */

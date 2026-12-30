@@ -2,6 +2,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Readable } from 'node:stream';
 import {
   LINK_BUDGET,
+  type LinkGateControlRequest,
+  type LinkGateMode,
+  type LinkInboundLevel,
   type LinkInviteRequest,
   type LinkJoinRequest,
   type LinkSelfUpdateRequest,
@@ -20,6 +23,7 @@ import { localRequest, type Auth } from '../auth.js';
 import { registerBrowserLinkRoutes } from './link-browser-pair.js';
 import { AppError } from '../errors.js';
 import { forwardHttp, forwardWebSocket, peerPath } from '../links/forward.js';
+import { isValidGateMode, validateGateConfig } from '../links/gate-runtime.js';
 import { attachRemoteShell, runRemoteExec } from '../links/remote-exec.js';
 import { openRemoteFileDownload, receiveRemoteFileUpload, type TransferEncoding } from '../links/remote-files.js';
 import type { RemoteInfoService } from '../links/remote-info.js';
@@ -117,6 +121,21 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
 
   app.get('/api/servers', async request => ({ servers: links.servers(!!auth.authenticate(request).webPeer) }));
   app.get('/api/links', async () => ({ links: links.list(), self: links.selfInfo() }));
+  app.get('/api/links/gate', async () => links.gateStatus());
+  app.post<{ Body: Partial<LinkGateControlRequest> }>('/api/links/gate', async request => {
+    const body = request.body ?? {};
+    if (body.action === 'stop') return links.stopGate();
+    if (body.action !== 'start') throw new AppError('INVALID_INPUT', 'action must be start or stop', 400);
+    const mode = body.mode ?? 'udp';
+    if (mode !== 'udp' && mode !== 'stealth') throw new AppError('INVALID_INPUT', 'mode must be udp or stealth', 400);
+    if (typeof body.listenAddr !== 'string' || !body.listenAddr.trim()) throw new AppError('INVALID_INPUT', 'listenAddr must be host:port', 400);
+    if (body.fallbackAddr !== undefined && typeof body.fallbackAddr !== 'string') throw new AppError('INVALID_INPUT', 'fallbackAddr must be host:port', 400);
+    return links.startGate({
+      mode,
+      listenAddr: body.listenAddr.trim(),
+      ...(body.fallbackAddr?.trim() ? { fallbackAddr: body.fallbackAddr.trim() } : {}),
+    });
+  });
 
   app.patch<{ Body: Partial<LinkSelfUpdateRequest> }>('/api/links/self', async request => {
     const name = request.body?.name;
@@ -130,21 +149,44 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
     if (!deps.secure(request)) throw new AppError('LINK_INSECURE_TRANSPORT', 'Link strings are only made and used over an encrypted connection', 403);
   };
 
+  const INBOUND_LEVELS = ['off', 'read', 'chat', 'full'] as const satisfies readonly LinkInboundLevel[];
+  const parseInboundLevel = (value: unknown): LinkInboundLevel | undefined => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !(INBOUND_LEVELS as readonly string[]).includes(value)) {
+      throw new AppError('INVALID_INPUT', 'inboundLevel must be one of off, read, chat, full', 400);
+    }
+    return value as LinkInboundLevel;
+  };
+
   app.post<{ Body: Partial<LinkInviteRequest> }>('/api/links/invites', async request => {
     requireSecure(request);
     const body = request.body ?? {};
-    if (typeof body.inbound !== 'boolean') throw new AppError('INVALID_INPUT', 'inbound must be true or false', 400);
+    const inboundLevel = parseInboundLevel(body.inboundLevel);
+    if (typeof body.inbound !== 'boolean' && inboundLevel === undefined) throw new AppError('INVALID_INPUT', 'inbound must be true or false', 400);
     if (body.url !== undefined && typeof body.url !== 'string') throw new AppError('INVALID_INPUT', 'url must be a string', 400);
-    return links.createInvite({ inbound: body.inbound, ...(body.url ? { url: body.url } : {}) });
+    if (body.gateEndpoint !== undefined && typeof body.gateEndpoint !== 'string') throw new AppError('INVALID_INPUT', 'gateEndpoint must be a string', 400);
+    if (body.gateMode !== undefined && !isValidGateMode(body.gateMode)) throw new AppError('INVALID_INPUT', 'gateMode must be udp, stealth, or relay', 400);
+    const inbound = inboundLevel !== undefined ? inboundLevel !== 'off' : Boolean(body.inbound);
+    return links.createInvite({
+      inbound,
+      ...(inboundLevel ? { inboundLevel } : {}),
+      ...(body.url ? { url: body.url } : {}),
+      ...(body.gateEndpoint ? { gateEndpoint: body.gateEndpoint } : {}),
+      ...(body.gateMode ? { gateMode: body.gateMode as LinkGateMode } : {}),
+    });
   });
 
   app.post<{ Body: Partial<LinkJoinRequest> }>('/api/links/join', async request => {
     requireSecure(request);
     const body = request.body ?? {};
     if (typeof body.link !== 'string' || !body.link.trim()) throw new AppError('INVALID_INPUT', 'link must be a link string', 400);
-    if (typeof body.inbound !== 'boolean') throw new AppError('INVALID_INPUT', 'inbound must be true or false', 400);
-    const transport = body.transport ?? 'direct';
-    if (!(['direct', 'ssh'] as LinkTransportId[]).includes(transport)) throw new AppError('INVALID_INPUT', 'transport must be direct or ssh', 400);
+    const inboundLevel = parseInboundLevel(body.inboundLevel);
+    if (typeof body.inbound !== 'boolean' && inboundLevel === undefined) throw new AppError('INVALID_INPUT', 'inbound must be true or false', 400);
+    const transport = body.transport;
+    if (transport !== undefined && !(['direct', 'ssh', 'gate'] as LinkTransportId[]).includes(transport)) {
+      throw new AppError('INVALID_INPUT', 'transport must be direct, ssh, or gate', 400);
+    }
+    const gate = body.gate !== undefined ? validateGateConfig(body.gate) : undefined;
     const optional = (value: unknown, name: string) => {
       if (value === undefined) return undefined;
       if (typeof value !== 'string' || value.length > 500) throw new AppError('INVALID_INPUT', `${name} must be a string`, 400);
@@ -152,8 +194,14 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
     };
     const sshHost = optional(body.sshHost, 'sshHost'), remoteCommand = optional(body.remoteCommand, 'remoteCommand');
     if (sshHost !== undefined && (sshHost.startsWith('-') || /\s/.test(sshHost.trim()))) throw new AppError('INVALID_INPUT', 'sshHost must be one SSH destination', 400);
-    const link = await links.join({ link: body.link, inbound: body.inbound, transport, ...(sshHost ? { sshHost } : {}), ...(remoteCommand ? { remoteCommand } : {}) });
-    deps.recordSecurity(request, 'link-added', { subject: link.name, subjectId: link.serverId, detail: link.inbound ? 'inbound' : 'no-inbound' });
+    const inbound = inboundLevel !== undefined ? inboundLevel !== 'off' : Boolean(body.inbound);
+    const link = await links.join({
+      link: body.link, inbound, ...(inboundLevel ? { inboundLevel } : {}),
+      ...(transport !== undefined ? { transport } : {}),
+      ...(gate ? { gate } : {}),
+      ...(sshHost ? { sshHost } : {}), ...(remoteCommand ? { remoteCommand } : {}),
+    });
+    deps.recordSecurity(request, 'link-added', { subject: link.name, subjectId: link.serverId, detail: link.inboundLevel ?? (link.inbound ? 'inbound' : 'no-inbound') });
     return { link };
   });
 
@@ -161,12 +209,14 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
     const body = request.body ?? {};
     if (body.webLogin !== undefined && typeof body.webLogin !== 'boolean') throw new AppError('INVALID_INPUT', 'webLogin must be true or false', 400);
     if (body.inbound !== undefined && typeof body.inbound !== 'boolean') throw new AppError('INVALID_INPUT', 'inbound must be true or false', 400);
+    const inboundLevel = parseInboundLevel(body.inboundLevel);
     if (body.name !== undefined && typeof body.name !== 'string') throw new AppError('INVALID_INPUT', 'name must be a string', 400);
     if (body.alias !== undefined && typeof body.alias !== 'string') throw new AppError('INVALID_INPUT', 'alias must be a string', 400);
     if (body.note !== undefined && typeof body.note !== 'string') throw new AppError('INVALID_INPUT', 'note must be a string', 400);
     const change: LinkUpdateRequest = {
       ...(body.webLogin !== undefined ? { webLogin: body.webLogin } : {}),
       ...(body.inbound !== undefined ? { inbound: body.inbound } : {}),
+      ...(inboundLevel !== undefined ? { inboundLevel } : {}),
       ...(body.name !== undefined ? { name: body.name } : {}),
       ...(body.alias !== undefined ? { alias: body.alias } : {}),
       ...(body.note !== undefined ? { note: body.note } : {}),
@@ -174,7 +224,9 @@ export function registerLinkRoutes(app: FastifyInstance, deps: { links: LinkServ
     const before = links.list().find(link => link.serverId === request.params.serverId);
     const link = links.update(request.params.serverId, change);
     if (before && before.webLogin !== link.webLogin) deps.recordSecurity(request, 'link-web-login-changed', { subject: link.name, subjectId: link.serverId, detail: link.webLogin ? 'enabled' : 'disabled' });
-    if (before && before.inbound !== link.inbound) deps.recordSecurity(request, 'link-inbound-changed', { subject: link.name, subjectId: link.serverId, detail: link.inbound ? 'inbound' : 'no-inbound' });
+    if (before && (before.inbound !== link.inbound || before.inboundLevel !== link.inboundLevel)) {
+      deps.recordSecurity(request, 'link-inbound-changed', { subject: link.name, subjectId: link.serverId, detail: link.inboundLevel ?? (link.inbound ? 'inbound' : 'no-inbound') });
+    }
     return { link };
   });
 

@@ -245,6 +245,11 @@ fn main() {
     let build_hash = compute_source_hash(&manifest_dir);
     println!("cargo:rustc-env=RIFFET_MUX_BUILD_HASH={}", build_hash);
 
+    // Windows builds use native Win32 ConPTY + kernel32 FFI and do not link libghostty-vt.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        return;
+    }
+
     let rust_target = env::var("TARGET").unwrap_or_default();
     let host = env::var("HOST").unwrap_or_default();
     let (target_dir_name, zig_target) = map_target(&rust_target);

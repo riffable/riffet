@@ -69,6 +69,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/devices/me', prefix: true, access: 'read' },
   { path: '/api/devices', methods: READ, access: 'read' },
   { path: '/api/devices', prefix: true, access: 'admin' },
+  { path: '/api/links/:serverId/loopback', methods: READ, access: 'exec' },
   { path: '/api/links', prefix: true, methods: READ, access: 'read' },
   { path: '/api/links', prefix: true, access: 'admin' },
   { path: '/api/push/linked', methods: ['GET', 'POST'], access: 'admin' },
@@ -81,6 +82,7 @@ const RULES: readonly Rule[] = [
   // Direct execution on this machine.
   { path: '/api/remote/exec', methods: ['POST'], access: 'exec' },
   { path: '/api/remote/shell', methods: READ, access: 'exec' },
+  { path: '/api/remote/shells', prefix: true, access: 'exec' },
   { path: '/api/remote/info', methods: READ, access: 'read' },
   { path: '/api/remote/jobs', prefix: true, access: 'exec' },
   { path: '/api/remote/files', access: 'exec' },

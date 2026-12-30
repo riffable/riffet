@@ -101,6 +101,11 @@ apps/mobile/features/netcap-api/src/androidMain/jniLibs/
 /crates/riffet-changes/dist/
 /bin/changes/
 
+# Riffet Gate pre-auth Noise_IKpsk2 gateway build artifacts
+/crates/riffet-gate/target/
+/crates/riffet-gate/dist/
+/bin/gate/
+
 # Windows WinUI 3 app build artifacts and staged native DLLs
 apps/windows/*/bin/
 apps/windows/*/obj/
