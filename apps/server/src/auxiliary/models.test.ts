@@ -11,7 +11,7 @@ import { DshBackendAdapter } from '../backends/dsh/index.js';
 import { provideModelSources } from '../backends/shared/model-source.js';
 import type { CodexAppServerClient, CodexAppServerOptions } from '../backends/shared/codex-app-server.js';
 import { complete, GatewayHttpError, streamChat } from './gateway.js';
-import { clearAuxiliaryAuthCache, completeForPlugin, listAuxiliaryModels, pluginModelTargets, profileModelEndpoint, resolveAuxiliaryModel } from './models.js';
+import { clearAuxiliaryAuthCache, completeForPlugin, listAuxiliaryModels, pluginModelTargets, profileChatModels, profileModelEndpoint, resolveAuxiliaryModel } from './models.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -281,7 +281,12 @@ describe('CLI default provider auxiliary models', () => {
       { backendId: 'codex', profileId: 'local', profileName: 'Codex CLI', model: 'gpt-6-astra', transport: 'cli-process' },
     ]);
 
-    const endpoint = await profileModelEndpoint({ backendId: 'codex', profileId: 'local', model: 'gpt-6.1-sol' }, profiles('codex')[0]!);
+    const discussionProfile = catalog.discussionGatewayProfile('codex', 'local');
+    const discussionModels = await profileChatModels({ backendId: 'codex', profileId: 'local', model: 'gpt-6.1-sol' }, discussionProfile, { effort: 'high' });
+    expect(discussionModels.map(item => item.value)).toEqual(['codex:local:gpt-6.1-sol', 'codex:local:gpt-6-astra']);
+    expect(discussionModels[0]!.configOptions[0]!.currentValue).toBe('high');
+
+    const endpoint = await profileModelEndpoint({ backendId: 'codex', profileId: 'local', model: 'gpt-6.1-sol' }, discussionProfile);
     expect(await complete({ ...endpoint, system: 'Sys', content: 'Hi', maxOutputTokens: 100, timeoutMs: 5_000 })).toBe('Hello world');
 
     const deltas: string[] = [];

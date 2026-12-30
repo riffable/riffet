@@ -41,7 +41,9 @@ async function inheritedModel(deps: RouteDeps, parent: IdentifiedSession, reques
     selection = parseNativeModelSelection(value);
   } else {
     if (!gatewayProtocol(backendId) && !deps.nativeBackends.registry.get(backendId)?.streamDiscussion) throw unavailable();
-    const profile = deps.nativeBackends.catalog.validateProfile(backendId, parent.backendProfileId);
+    const profile = gatewayProtocol(backendId)
+      ? deps.nativeBackends.catalog.discussionGatewayProfile(backendId, parent.backendProfileId)
+      : deps.nativeBackends.catalog.validateProfile(backendId, parent.backendProfileId);
     const defaults = deps.settings.getSettings().nativeBackendDefaults?.[backendId];
     const defaultModel = typeof profile.config.defaultModel === 'string' ? profile.config.defaultModel : undefined;
     const appliesDefaults = defaults?.profileId ? defaults.profileId === profile.id : profile.isDefault;
@@ -54,7 +56,9 @@ async function inheritedModel(deps: RouteDeps, parent: IdentifiedSession, reques
   }
   if (!ref) throw unavailable();
   const inheritedProfileId = ref.profileId;
-  const profile = deps.nativeBackends.catalog.validateProfile(ref.backendId, inheritedProfileId);
+  const profile = gatewayProtocol(ref.backendId)
+    ? deps.nativeBackends.catalog.discussionGatewayProfile(ref.backendId, inheritedProfileId)
+    : deps.nativeBackends.catalog.validateProfile(ref.backendId, inheritedProfileId);
   if (requested !== undefined) {
     const requestedRef = chatModelRef(requested, true);
     if (!requestedRef || requestedRef.backendId !== ref.backendId || requestedRef.profileId !== ref.profileId) throw unavailable();
@@ -213,7 +217,9 @@ export function registerDiscussionRoutes(app: FastifyInstance, deps: RouteDeps):
     requireSessionVisibleToClient(request.headers, session, id => deps.store.getProject(id));
     const model = await inheritedModel(deps, session, undefined, false);
     const ref = chatModelRef(model, true)!;
-    const profile = deps.nativeBackends.catalog.validateProfile(ref.backendId, ref.profileId);
+    const profile = gatewayProtocol(ref.backendId)
+      ? deps.nativeBackends.catalog.discussionGatewayProfile(ref.backendId, ref.profileId)
+      : deps.nativeBackends.catalog.validateProfile(ref.backendId, ref.profileId);
     try {
       const models = gatewayProtocol(ref.backendId) ? await profileChatModels(ref, profile, { effort: ref.effort })
         : (await deps.nativeBackends.catalog.discussionModels(profile, ref.model)).map(item => {

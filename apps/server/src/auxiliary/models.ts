@@ -135,10 +135,13 @@ export async function profileChatModels(ref: AuxiliaryModelRef, profile: NativeB
   const source = modelSourceOf(profile.config);
   const endpoint = source ? undefined : await profileModelEndpoint(ref, profile);
   const protocol = gatewayProtocol(ref.backendId);
+  const driverGateway = driverGatewayOf(profile);
+  const isCliProcess = Boolean(driverGateway?.auxiliaryModels && !source && typeof profile.config.apiEndpoint !== 'string');
   const listed = source && protocol
     ? await sourceCatalog(source, [SOURCE_PROTOCOL[protocol]], profile)
     : Array.isArray(profile.config.enabledModels) ? profile.config.enabledModels.filter((id): id is string => typeof id === 'string').map(value => ({ value, name: value, configOptions: [] } as ModelInfo))
-      : await fetchGatewayModels({ ...endpoint!, reasoningLevels: true, timeoutMs: 10_000 });
+      : isCliProcess ? await driverGateway!.auxiliaryModels!(profile)
+        : await fetchGatewayModels({ ...endpoint!, reasoningLevels: true, timeoutMs: 10_000 });
   const currentId = gatewayModelId(ref.backendId, ref.model);
   // Only the picker includes an unlisted selection. Provider membership checks must use the
   // unmodified directory, otherwise an inherited native alias would validate itself.

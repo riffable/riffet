@@ -98,7 +98,7 @@ const DRAFT_INTERVAL_MS = 150;
 export interface ChatBackendOptions {
   stateDir: string;
   gatewayProfiles: GatewayProfiles;
-  catalog: Pick<BackendCatalog, 'validateProfile' | 'discussionRunner' | 'validateDiscussionModel'>;
+  catalog: Pick<BackendCatalog, 'validateProfile' | 'discussionGatewayProfile' | 'discussionRunner' | 'validateDiscussionModel'>;
   /** `auxiliaryModels.chat`, read on every use. */
   defaultModel(): AuxiliaryModelRef | undefined;
   /** Without a default, the model and switches of the latest chat other than `exceptSessionId`. */
@@ -160,7 +160,9 @@ export class ChatBackendAdapter implements NativeBackendDriver {
 
   private async endpoint(model: AuxiliaryModelRef, discussion: boolean, signal?: AbortSignal): Promise<ChatEndpoint> {
     if (!discussion) return auxiliaryEndpoint(model, this.options.gatewayProfiles, signal);
-    const profile = this.options.catalog.validateProfile(model.backendId, model.profileId);
+    const profile = gatewayProtocol(model.backendId)
+      ? this.options.catalog.discussionGatewayProfile(model.backendId, model.profileId)
+      : this.options.catalog.validateProfile(model.backendId, model.profileId);
     const run = !gatewayProtocol(model.backendId) && this.options.catalog.discussionRunner(profile);
     if (run) {
       await this.options.catalog.validateDiscussionModel(profile, model.model, model.model);

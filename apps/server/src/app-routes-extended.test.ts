@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -637,6 +638,44 @@ describe('app route surface after ACP removal', () => {
         expect(String(codexCall[0])).toBe('https://codex-discussion.example/v1/responses');
         const codexWire = JSON.parse(String(codexCall[1]?.body));
         expect(codexWire).toMatchObject({ model: 'gpt-x', reasoning: { effort: 'xhigh' }, service_tier: 'priority' });
+        // Default local Codex CLI profile without an explicit Riffet apiEndpoint still resolves its owner gateway for side chats.
+        const codexHome = await mkdtemp(join(tmpdir(), 'riffet-codex-owner-side-'));
+        const previousCodexHome = process.env.CODEX_HOME;
+        process.env.CODEX_HOME = codexHome;
+        try {
+          await writeFile(join(codexHome, 'config.toml'), [
+            'model_provider = "owner"',
+            'model = "gpt-owner-default"',
+            '[model_providers.owner]',
+            'base_url = "https://codex-owner.example/v1"',
+            'wire_api = "responses"',
+            'experimental_bearer_token = "owner-codex-token"',
+          ].join('\n'));
+          const localCodexParent = store.createSession({ projectId: project.id, kind: 'native', backendId: 'codex', backendProfileId: 'local', model: 'gpt-owner[effort=high,fast=true]', title: 'Local Codex CLI' });
+          fetch.mockImplementationOnce(async url => {
+            expect(String(url)).toBe('https://codex-owner.example/v1/models');
+            return Response.json({ data: [{ id: 'gpt-owner' }, { id: 'gpt-owner-mini' }] });
+          });
+          const localCodexModels = await asks('GET', `/api/sessions/${localCodexParent.id}/discussions/models`);
+          expect(localCodexModels.statusCode).toBe(200);
+          expect(localCodexModels.json().model).toBe('codex:local:gpt-owner[effort=high,fast=true]');
+          expect(localCodexModels.json().models.map((item: { value: string }) => item.value)).toEqual(['codex:local:gpt-owner', 'codex:local:gpt-owner-mini']);
+          fetch.mockImplementation(async url => String(url).includes('codex-owner.example')
+            ? new Response(responsesAnswer, { headers: { 'content-type': 'text/event-stream' } })
+            : String(url).includes('codex-discussion.example')
+              ? new Response(responsesAnswer, { headers: { 'content-type': 'text/event-stream' } }) : sse('Saved side answer'));
+          const localCodexSide = await asks('POST', `/api/sessions/${localCodexParent.id}/discussions`, { ...body, clientSessionId: 'side-codex-local', commandId: 'side-codex-local-first' });
+          expect(localCodexSide.statusCode).toBe(202);
+          expect(localCodexSide.json().session.model).toBe('codex:local:gpt-owner[effort=high,fast=true]');
+          await vi.waitFor(() => expect(store.findRunByCommand(localCodexSide.json().session.id, 'side-codex-local-first')?.state).toBe('completed'), { timeout: 5000 });
+          const ownerCall = fetch.mock.calls.find(([url]) => String(url) === 'https://codex-owner.example/v1/responses')!;
+          expect(ownerCall).toBeDefined();
+          expect(JSON.parse(String(ownerCall[1]?.body))).toMatchObject({ model: 'gpt-owner', reasoning: { effort: 'high' }, service_tier: 'priority' });
+        } finally {
+          if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+          else process.env.CODEX_HOME = previousCodexHome;
+          await rm(codexHome, { recursive: true, force: true });
+        }
         kick = vi.spyOn(dispatch, 'kick').mockImplementation(() => undefined);
         const live = { nativeTurnId: 'live-turn', runId: 'live-run' };
         parentLog.assign({ ...event('live-question:user', 'user_message_chunk', 'Explain the streaming tradeoff', 5), ...live });

@@ -328,6 +328,21 @@ export class BackendCatalog {
     return selected;
   }
 
+  /**
+   * Resolves a validated profile for gateway-backed side chats: explicit endpoints and model sources
+   * (including non-adapter sources confined to the agent picker) stay untouched, while bare local CLI
+   * profiles fall back to the driver's owner gateway or CLI-process streaming executor.
+   */
+  discussionGatewayProfile(backendId: NativeBackendId, profileId?: string): NativeBackendProfileConfig {
+    const profile = this.validateProfile(backendId, profileId);
+    if (modelSourceOf(profile.config) || str(profile.config.apiEndpoint)) return profile;
+    const driver = this.registry.require(backendId);
+    const resolved = driver.gatewayProfile?.(profile);
+    if (!resolved) return profile;
+    if (str(resolved.config.apiEndpoint)) return resolved;
+    return driver.auxiliaryComplete && driver.auxiliaryStreamChat ? withDriverGateway(resolved, driver) : profile;
+  }
+
   /** Bind the current driver and this exact profile; disabling a plugin withdraws its executor. */
   discussionRunner(profile: NativeBackendProfileConfig) {
     const driver = this.registry.get(profile.backendId);
