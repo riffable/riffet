@@ -52,9 +52,12 @@ export class Playbacks {
   async open(context: PluginQueryContext, valid: () => boolean, timings: Timings,
     resolve: (signal: AbortSignal) => Source | Promise<Source>) {
     context.signal.throwIfAborted();
-    if (this.active.size >= limit.maxStreams || !valid()) throw Error('Speech unavailable');
+    const origin = context.linkedServerId;
+    const peerCap = Math.max(1, Math.floor(limit.maxStreams / 2));
+    const peerCount = origin ? [...this.active.values()].filter(it => it.origin === origin).length : 0;
+    if (this.active.size >= limit.maxStreams || (origin && peerCount >= peerCap) || !valid()) throw Error('Speech unavailable');
     const id = randomUUID();
-    const entry: Playback = { origin: context.linkedServerId, valid, controller: new AbortController(), chars: 0, segmentChars: 0, timings };
+    const entry: Playback = { origin, valid, controller: new AbortController(), chars: 0, segmentChars: 0, timings };
     this.active.set(id, entry);
     try {
       const signal = AbortSignal.any([context.signal, entry.controller.signal]);

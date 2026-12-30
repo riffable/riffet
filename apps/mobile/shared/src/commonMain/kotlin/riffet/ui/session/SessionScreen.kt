@@ -20,6 +20,8 @@ import riffet_mobile.shared.generated.resources.slash_fast
 import riffet_mobile.shared.generated.resources.slash_question
 import riffet.ui.composer.fastSelection
 import riffet_mobile.shared.generated.resources.session_details
+import riffet.ui.voice.LocalFullDuplexVoice
+import riffet.ui.voice.rememberFullDuplexVoice
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -889,6 +891,7 @@ fun SessionScreen(
     val remoteOffline by remember(store, current.id) {
         store.list.map { riffet.ui.home.serverBadgeFor(current.id, it)?.offline == true }.distinctUntilChanged()
     }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value)?.offline == true)
+    val fullDuplexVoice = rememberFullDuplexVoice(store, current.id)
     CompositionLocalProvider(
         LocalFileAccess provides fileAccess,
         LocalSubagentOpen provides openSubagentPage,
@@ -899,6 +902,7 @@ fun SessionScreen(
             store.list.value.sessions.firstOrNull { it.id == id }?.let(open)
         } },
         LocalQuote provides quoteMessage,
+        LocalFullDuplexVoice provides fullDuplexVoice,
         riffet.ui.timeline.LocalReplySpeech provides riffet.ui.timeline.rememberReplySpeech(store, current.id),
         LocalSessionReferenceStore provides store,
         LocalSessionReferenceOpen provides onOpenSession?.let { open -> { id: String ->

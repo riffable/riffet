@@ -258,10 +258,15 @@ function speechServices({ version, maxChunkBytes }, scope) {
   }
   async function stop({ handle }) {
     const job = streams.get(handle);
-    if (!job) return;
+    if (!job) return null;
     streams.delete(handle);
     job.controller.abort();
-    await job.iterator.return();
+    // Never block speech.cancel behind a slow/discard iterator.next(): a timeout kills the plugin process.
+    const cleanup = Promise.resolve().then(() => job.iterator.return()).catch(() => {});
+    let timer;
+    await Promise.race([cleanup, new Promise(resolve => { timer = setTimeout(resolve, 1500); timer.unref?.(); })]);
+    clearTimeout(timer);
+    return null;
   }
   scope.onDispose(async () => {
     await Promise.allSettled([...streams.keys()].map(handle => stop({ handle })));
@@ -280,8 +285,10 @@ function speechServices({ version, maxChunkBytes }, scope) {
         const controller = new AbortController();
         streams.set(handle, { controller, iterator: frames(start, controller) });
       }
+      const job = streams.get(handle);
+      if (!job) return null;
       try {
-        const part = await streams.get(handle).iterator.next();
+        const part = await job.iterator.next();
         if (!part.done) return part.value;
         streams.delete(handle);
         return null;

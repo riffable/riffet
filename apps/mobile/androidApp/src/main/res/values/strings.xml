@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Riffet</string>
+    <string name="voice_call_channel">语音通话</string>
+    <string name="voice_call_active">语音通话进行中</string>
 </resources>

@@ -40,6 +40,7 @@ export * from './team.js';
 export * from './protocol.js';
 export * from './devices.js';
 export * from './dictation.js';
+export * from './voice.js';
 export * from './council.js';
 export * from './room.js';
 export type * from './agent-calls.js';

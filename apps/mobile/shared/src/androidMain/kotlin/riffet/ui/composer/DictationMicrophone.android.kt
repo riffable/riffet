@@ -96,6 +96,8 @@ private class AndroidMicrophone(private val context: Context) : DictationMicroph
 
     private class Recording(private val record: AudioRecord, val sink: DictationSink) {
         @Volatile private var running = true
+        private val stopLock = Any()
+        private var stopped = false
         private val reader = thread(name = "dictation-mic") {
             val samples = ShortArray(FRAME_SAMPLES)
             try {
@@ -119,12 +121,26 @@ private class AndroidMicrophone(private val context: Context) : DictationMicroph
                     sink.frame(bytes, sqrt(squares / FRAME_SAMPLES).toFloat())
                 }
             } finally {
-                runCatching { record.stop() }
+                synchronized(stopLock) {
+                    if (!stopped) {
+                        stopped = true
+                        runCatching { record.stop() }
+                    }
+                }
                 record.release()
             }
         }
 
-        /** Also stops the platform recorder, so a read waiting for audio returns at once. */
-        fun stop() { running = false; runCatching { record.stop() } }
+        /** Stops the platform recorder once under lock so a blocked read returns without racing release(). */
+        fun stop() {
+            running = false
+            synchronized(stopLock) {
+                if (!stopped) {
+                    stopped = true
+                    runCatching { record.stop() }
+                }
+            }
+            runCatching { reader.join(300) }
+        }
     }
 }

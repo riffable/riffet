@@ -18,13 +18,14 @@ export function speechBridge(service: SpeechProviderService, call: Call, lifetim
     let text = '';
     let flushed = false;
     let reading = false;
+    let finished = false;
     let closed = false;
     function close() {
       if (closed) return;
       closed = true;
       release();
       signal.removeEventListener('abort', close);
-      if (reading) void call('speech.cancel', { handle }, limits.readTimeoutMs).catch(() => {});
+      if (reading && !finished) void call('speech.cancel', { handle }, limits.readTimeoutMs).catch(() => {});
     }
     signal.throwIfAborted();
     signal.addEventListener('abort', close, { once: true });
@@ -37,7 +38,7 @@ export function speechBridge(service: SpeechProviderService, call: Call, lifetim
           reading = true;
           const chunk = await call('speech.read', { handle, start }, limits.workerTimeoutMs);
           signal.throwIfAborted();
-          if (chunk === null) { reading = false; return; }
+          if (chunk === null) { finished = true; reading = false; return; }
           if (typeof chunk !== 'string' || chunk.length > Math.ceil(limits.maxChunkBytes / 3) * 4) throw Error('Invalid speech block');
           const pcm = Buffer.from(chunk, 'base64');
           bytes += pcm.length;

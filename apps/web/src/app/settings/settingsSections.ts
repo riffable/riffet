@@ -61,7 +61,7 @@ const definitions: readonly SettingsSectionDefinition[] = [
   { id: 'session-view', label: msg({ message: '会话', context: 'settings-page' }), group: 'appearance', icon: IconMessageSquareText, keywords: 'session composer input toolbar footer tokens speed tok/s voice send later permission context fullscreen 输入框 工具栏 脚注 速度 语音 稍后发送 定时发送 权限 上下文 全屏 计时' }, // i18n-ignore
   { id: 'terminal', label: msg`终端`, group: 'appearance', icon: IconTerminal, keywords: 'terminal shell font padding 字体 字号 边距' }, // i18n-ignore
   { id: 'appicon', label: msg`图标`, group: 'appearance', icon: IconImage, keywords: 'icon app permission shield 应用图标 权限图标' }, // i18n-ignore
-  { id: 'interaction', label: msg`输入`, group: 'behavior', icon: IconCornerDownLeft, keywords: 'input enter send voice dictation microphone 回车 发送 语音输入 麦克风' }, // i18n-ignore
+  { id: 'interaction', label: msg`输入`, group: 'behavior', icon: IconCornerDownLeft, keywords: 'input enter send voice dictation microphone speech tts output 回车 发送 语音 语音输入 语音输出 朗读 音色 麦克风' }, // i18n-ignore
   { id: 'shortcuts', label: msg`快捷键`, group: 'behavior', icon: IconKeyboard, keywords: 'shortcuts keybinding hotkey 改键 组合键' }, // i18n-ignore
   { id: 'notifications', label: msg`通知`, group: 'behavior', icon: IconActivity, keywords: 'notifications alert push desktop 桌面通知 推送 提醒' }, // i18n-ignore
   { id: 'titles', label: msg`会话标题`, group: 'behavior', icon: IconPencilLine, keywords: 'title rules naming auto 自动命名 标题规则' }, // i18n-ignore

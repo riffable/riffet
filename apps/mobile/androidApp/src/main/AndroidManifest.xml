@@ -72,6 +72,8 @@
       the button only shows once voice input is turned on in settings.
     -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
 
     <!--
       Paired, not required: a device with no camera can still pair by typing, so the camera must not
@@ -503,6 +505,10 @@
           after six hours on Android 15+); `dataSync` before it. The app is sideloaded, so the
           subtype is for the record, not a store review.
         -->
+        <service
+            android:name=".VoiceCallService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
         <service
             android:name=".RiffetSyncService"
             android:exported="false"

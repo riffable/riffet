@@ -137,7 +137,7 @@ const LAYERS = [
   ['drivers', ['backends/*']],
   ['features', ['git', 'workspace', 'task-workspaces', 'orchestration', 'shares', 'stats', 'search', 'tasks', 'extensions',
     'titles', 'conversation-rules', 'turn-summary', 'context-references', 'chat', 'council', 'room', 'workflows', 'agent-calls', 'session-messages', 'marks.ts', 'work-items', 'assistant', 'owner', 'appearance', 'themes', 'previews', 'push',
-    'plugins', 'riffet-mcp', 'dictation', 'monitor.ts', 'system.ts', 'storage', 'session-deletion.ts', 'update',
+    'plugins', 'riffet-mcp', 'dictation', 'voice', 'monitor.ts', 'system.ts', 'storage', 'session-deletion.ts', 'update',
     'visualization.ts', 'static-assets.ts', 'math-assets.ts', 'diagram-assets.ts']],
   ['surfaces', ['routes', 'channels', 'mail', 'code-hosting']],
   ['root', ['app.ts', 'app-wiring.ts', 'index.ts', 'cli.ts', 'cli', 'doctor.ts']],

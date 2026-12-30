@@ -604,6 +604,14 @@ class SessionStore(
     fun dictation(scope: CoroutineScope, microphone: riffet.ui.composer.DictationMicrophone): riffet.ui.composer.DictationController =
         riffet.ui.composer.DictationController(api, scope, microphone)
 
+    /** Full-duplex voice session on the entry server (`docs/design/full-duplex-voice.md`). */
+    fun voice(
+        scope: CoroutineScope,
+        engine: riffet.ui.voice.VoiceAudioEngine,
+        onDictationFinal: ((String) -> Unit)? = null,
+    ): riffet.ui.voice.VoiceSessionController =
+        riffet.ui.voice.VoiceSessionController(api.forServer(null), engine, scope, onDictationFinal)
+
     fun invalidateBackendCatalog() = lists.invalidateBackendCatalog()
 
     /** Loads the project and session lists: the stored copy at once, then the bootstrap endpoint. */

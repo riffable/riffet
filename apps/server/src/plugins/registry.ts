@@ -453,6 +453,26 @@ export class PluginRegistry {
   }
   /** Whether plugin `pluginId` is in this build and declares a recognizer, on or off. */
   declaresSpeechRecognizer(pluginId: string): boolean { return Boolean(this.entries.get(pluginId)?.plugin.manifest.contributes?.speechRecognizer); }
+  /** In-process direct PCM stream service exposed by built-in `riffet.speech-output` for `/api/voice/ws`. */
+  speechOutputDirect(): {
+    openStream(options: { voice?: string; reply?: boolean; signal: AbortSignal }): Promise<
+      | { engine: 'device' }
+      | { engine: 'server'; reply: boolean; capabilities: import('@riffet/plugin-api').SpeechCapabilities; stream(text: string | AsyncIterable<string>, signal: AbortSignal): AsyncIterable<Uint8Array>; close(): void }
+    >;
+    signal: AbortSignal;
+  } | undefined {
+    const entry = this.entries.get(speechId);
+    if (!entry || entry.source !== 'builtin' || entry.waiting || !entry.active) return undefined;
+    const svc = entry.active.contributions?.services?.direct as { openStream?: unknown } | undefined;
+    if (!svc || typeof svc.openStream !== 'function') return undefined;
+    return {
+      openStream: svc.openStream as (options: { voice?: string; reply?: boolean; signal: AbortSignal }) => Promise<
+        | { engine: 'device' }
+        | { engine: 'server'; reply: boolean; capabilities: import('@riffet/plugin-api').SpeechCapabilities; stream(text: string | AsyncIterable<string>, signal: AbortSignal): AsyncIterable<Uint8Array>; close(): void }
+      >,
+      signal: entry.active.controller.signal,
+    };
+  }
   /** The enabled publisher of plugin `owner`: what an existing share must use, whatever the default is. */
   sharePublisher(owner: string): OwnedSharePublisher | undefined { return this.sharePublishers().find(item => item.owner === owner); }
   /** For a new share: the user's choice while it is enabled, else the first enabled publisher. */

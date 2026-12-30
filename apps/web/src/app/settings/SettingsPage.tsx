@@ -207,7 +207,13 @@ function SettingsSectionBody({
       {section === 'workitems' && <Suspense fallback={sectionFallback}><WorkItemSettingsSection /></Suspense>}
       {section === 'interaction' && <div className="flex flex-col gap-6">
         <InteractionSection settings={settings} onSaved={onSettingsChanged} onError={onError} />
-        <VoiceInputSection settings={settings} onSaved={onSettingsChanged} onError={onError} onOpenPlugin={(id) => void onOpenPluginDetails(id)} />
+        <VoiceInputSection
+          settings={settings}
+          onSaved={onSettingsChanged}
+          onError={onError}
+          onOpenPlugin={(id) => void onOpenPluginDetails(id)}
+          onOpenPluginPage={(id) => void onOpenPluginPage(id)}
+        />
       </div>}
       {section === 'titles' && <Suspense fallback={sectionFallback}><TitleRulesSection settings={settings} onSaved={onSettingsChanged} onError={onError} /></Suspense>}
       {section === 'rules' && <Suspense fallback={sectionFallback}><ConversationRulesSection settings={settings} onSaved={onSettingsChanged} onError={onError} /></Suspense>}

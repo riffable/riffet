@@ -52,6 +52,7 @@ class RiffetApplication : Application() {
         traced("riffet.start.platform") { RiffetAndroid.initialize(this, AppLanguages::localize) }
         traced("riffet.start.language") { AppLanguages.initialize(this) }
         CrashLog.install()
+        VoiceCallService.install()
         traced("riffet.start.host") { RiffetHost.initialize(this) }
         // A channel needed earlier is created by its notifier. The normal process
         // refresh can yield to the initial window traversal.

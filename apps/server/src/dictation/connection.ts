@@ -35,14 +35,16 @@ export class DictationConnection {
   private idleTimer?: NodeJS.Timeout;
   private releaseSignal?: () => void;
 
-  constructor(private readonly socket: DictationSocket, private readonly options: DictationConnectionOptions) {}
+  constructor(private readonly socket: DictationSocket, private readonly options: DictationConnectionOptions) {
+    this.touch();
+  }
 
   message(data: Buffer, binary: boolean): void {
     if (this.state === 'done') return;
     if (binary) { this.audio(data); return; }
     let message: DictationClientMessage;
     try { message = JSON.parse(data.toString('utf8')) as DictationClientMessage; } catch { this.fail(new DictationError('DICTATION_PROTOCOL', 'Messages must be JSON', false)); return; }
-    if (message?.type === 'start' && this.state === 'waiting') void this.start();
+    if (message?.type === 'start' && this.state === 'waiting') void this.start(typeof message.language === 'string' && message.language.trim() ? message.language.trim() : undefined);
     else if (message?.type === 'finish' && (this.state === 'opening' || this.state === 'open')) {
       if (this.state === 'open') void this.finish(); else this.finishRequested = true;
     // The client reaching the duration cap finishes too, after the server already has.
@@ -57,20 +59,20 @@ export class DictationConnection {
     this.dispose();
   }
 
-  private async start(): Promise<void> {
+  private async start(requestedLanguage?: string): Promise<void> {
     this.state = 'opening';
     this.touch();
     try {
       const resolved = await this.options.resolve();
       if (this.state !== 'opening') return;
       if (resolved.signal) {
-        const off = () => this.fail(new DictationError('RECOGNIZER_UNAVAILABLE', 'The recognizer was turned off', false));
+        const off = () => this.fail(new DictationError('RECOGNIZER_UNAVAILABLE', 'The recognizer was turned off', this.state === 'open' || this.state === 'finishing'));
         resolved.signal.addEventListener('abort', off, { once: true });
         this.releaseSignal = () => resolved.signal?.removeEventListener('abort', off);
       }
       const signal = resolved.signal ? AbortSignal.any([this.controller.signal, resolved.signal]) : this.controller.signal;
       const session = await resolved.recognizer.open({
-        language: this.options.language(), signal,
+        language: requestedLanguage ?? this.options.language(), signal,
         onPartial: segments => {
           if (this.state !== 'open' && this.state !== 'finishing') return;
           if (this.socket.bufferedAmount > PARTIAL_SOCKET_LIMIT) return;
@@ -129,7 +131,8 @@ export class DictationConnection {
   private touch(): void {
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      if (this.state === 'open') void this.finish();
+      if (this.state === 'waiting') this.end(1000, 'Idle');
+      else if (this.state === 'open') void this.finish();
       else if (this.state === 'opening') this.finishRequested = true;
     }, DICTATION_BUDGET.idleTimeoutMs);
     this.idleTimer.unref();

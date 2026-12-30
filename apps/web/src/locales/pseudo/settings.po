@@ -6563,6 +6563,10 @@ msgstr ""
 msgid "无法保存默认提供商"
 msgstr ""
 
+#: src/app/settings/VoiceInputSection.tsx
+msgid "无法关闭插件"
+msgstr ""
+
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法删除"
@@ -7159,6 +7163,10 @@ msgstr ""
 
 #: src/app/settings/settingsSections.ts
 msgid "服务管理"
+msgstr ""
+
+#: src/app/settings/VoiceInputSection.tsx
+msgid "朗读与播报"
 msgstr ""
 
 #: src/app/settings/ThemeCanvas.tsx
@@ -10087,6 +10095,10 @@ msgstr ""
 msgid "语音输入"
 msgstr ""
 
+#: src/app/settings/VoiceInputSection.tsx
+msgid "语音输出"
+msgstr ""
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "说明"
 msgstr ""
@@ -11426,6 +11438,10 @@ msgstr ""
 
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "面板页签"
+msgstr ""
+
+#: src/app/settings/VoiceInputSection.tsx
+msgid "音色与模型"
 msgstr ""
 
 #: src/app/settings/ViewsSection.tsx

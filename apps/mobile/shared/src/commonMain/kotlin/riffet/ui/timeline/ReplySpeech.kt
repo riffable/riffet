@@ -8,11 +8,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.jetbrains.compose.resources.stringResource
 import riffet.core.TimelineItem
+import riffet.contracts.VoiceMode
 import riffet.ui.agents.rememberPluginServer
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.pickers.RiffetMenuItem
 import riffet.ui.state.ReplySpeech
 import riffet.ui.state.SessionStore
+import riffet.ui.theme.collectAsStateWhileShown
+import riffet.ui.voice.LocalFullDuplexVoice
 import riffet_mobile.shared.generated.resources.Res
 import riffet_mobile.shared.generated.resources.session_speech_read
 import riffet_mobile.shared.generated.resources.session_speech_stop
@@ -29,10 +32,16 @@ internal expect fun rememberReplySpeech(store: SessionStore, sessionId: String):
 
 @Composable
 internal fun ReplyDictationEffect(active: Boolean) {
-    val speech = LocalReplySpeech.current ?: return
-    LaunchedEffect(speech, active) {
-        speech.dictating = active
-        if (active) speech.reader.stop()
+    val speech = LocalReplySpeech.current
+    val fullDuplex = LocalFullDuplexVoice.current
+    LaunchedEffect(speech, fullDuplex, active) {
+        if (speech != null) {
+            speech.dictating = active
+            if (active) speech.reader.stop()
+        }
+        if (active && fullDuplex != null && fullDuplex.state.value.active) {
+            fullDuplex.stopSession()
+        }
     }
 }
 
@@ -42,17 +51,42 @@ internal fun ReplySpeechMenuItem(item: TimelineItem.Assistant, dismiss: () -> Un
     val directory = rememberPluginServer()?.plugins ?: return
     LaunchedEffect(directory) { directory.ensureLoaded() }
     val speech = LocalReplySpeech.current ?: return
+    val fullDuplex = LocalFullDuplexVoice.current
+    val fullDuplexState = fullDuplex?.state?.collectAsStateWhileShown()?.value
     if (speech.dictating || !speech.reader.canRead(item.key, turn, item.text)) return
-    val playing = speech.playing == item.key
+    val fullDuplexPlaying = fullDuplexState?.active == true &&
+        fullDuplexState.mode == VoiceMode.ReadAloud &&
+        fullDuplexState.playingRowKey == item.key
+    val playing = fullDuplexPlaying || speech.playing == item.key
     RiffetMenuItem(
         text = stringResource(if (playing) Res.string.session_speech_stop else Res.string.session_speech_read),
         icon = if (playing) RiffetIcons.Stop else RiffetIcons.MessageCircle,
         onClick = {
             dismiss()
-            speech.reader.stop()
-            if (!playing && !speech.dictating) {
-                speech.playing = item.key
-                speech.reader.read(item.key, turn, item.text, speech.adaptive)
+            if (fullDuplex != null) {
+                speech.reader.stop()
+                if (playing) {
+                    fullDuplex.stopSession()
+                } else if (!speech.dictating) {
+                    fullDuplex.readReply(
+                        sessionId = item.event.sessionId,
+                        rowKey = item.key,
+                        turnId = turn,
+                        text = item.text,
+                        onUnsupportedFallback = {
+                            if (!speech.dictating) {
+                                speech.playing = item.key
+                                speech.reader.read(item.key, turn, item.text, speech.adaptive)
+                            }
+                        },
+                    )
+                }
+            } else {
+                speech.reader.stop()
+                if (!playing && !speech.dictating) {
+                    speech.playing = item.key
+                    speech.reader.read(item.key, turn, item.text, speech.adaptive)
+                }
             }
         },
     )

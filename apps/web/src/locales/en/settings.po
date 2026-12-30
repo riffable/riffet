@@ -6565,6 +6565,10 @@ msgstr "Couldn't save the notification setting"
 msgid "无法保存默认提供商"
 msgstr "Couldn't save the default provider"
 
+#: src/app/settings/VoiceInputSection.tsx
+msgid "无法关闭插件"
+msgstr "Couldn't turn off the plugin"
+
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法删除"
@@ -7162,6 +7166,10 @@ msgstr "Server arbitration. Most conflicts overwrite the same field, so last wri
 #: src/app/settings/settingsSections.ts
 msgid "服务管理"
 msgstr "Service"
+
+#: src/app/settings/VoiceInputSection.tsx
+msgid "朗读与播报"
+msgstr "Read-aloud and playback"
 
 #: src/app/settings/ThemeCanvas.tsx
 msgid "朝霞"
@@ -10091,6 +10099,10 @@ msgstr "Speech-to-text service"
 msgid "语音输入"
 msgstr "Voice input"
 
+#: src/app/settings/VoiceInputSection.tsx
+msgid "语音输出"
+msgstr "Speech output"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "说明"
 msgstr "Description"
@@ -11431,6 +11443,10 @@ msgstr "Copy inside the panel is entirely in English, regardless of the interfac
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "面板页签"
 msgstr "Panel tabs"
+
+#: src/app/settings/VoiceInputSection.tsx
+msgid "音色与模型"
+msgstr "Voices and models"
 
 #: src/app/settings/ViewsSection.tsx
 msgid "章节导航"

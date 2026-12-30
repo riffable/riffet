@@ -150,7 +150,12 @@ export async function providers(root: string, scope: ActivationScope, links?: Pl
       const done = runtime.install(signal).then(async () => {
         if (!await entry.provider.ready()) throw unavailable();
         if (!entry.lifetime.signal.aborted) entry.available = true;
-      }).catch(() => { if (!controller.signal.aborted && !entry.lifetime.signal.aborted) failed = item; })
+      }).catch(error => {
+        if (!controller.signal.aborted && !entry.lifetime.signal.aborted) {
+          failed = item;
+          console.error('[speech-output] model install failed:', item, error instanceof Error ? error.message : String(error));
+        }
+      })
         .finally(() => { task = undefined; });
       task = { model: item, startedAt: Date.now(), controller, done };
     } else if (name === 'remove' && entry.available) {
@@ -170,8 +175,58 @@ export async function providers(root: string, scope: ActivationScope, links?: Pl
     await task?.done;
   });
 
+  async function openDirect(options: { voice?: string; reply?: boolean; signal: AbortSignal }) {
+    scope.signal.throwIfAborted();
+    options.signal.throwIfAborted();
+    const signal = AbortSignal.any([scope.signal, options.signal]);
+    const requestReply = Boolean(options.reply);
+    const requestedVoice = typeof options.voice === 'string' && options.voice.trim() ? options.voice.trim() : undefined;
+    const selected = settings.selected;
+    if (!requestedVoice && !selected) return { engine: 'device' as const };
+    if (!requestedVoice && selected?.peer) {
+      const key = selected.peer;
+      const link = outbound(key);
+      if (!links || !link) throw Error('Speech server unavailable');
+      const source = await peerSource(links, link.serverId, selected, signal, requestReply);
+      const onDispose = () => source.close?.();
+      scope.signal.addEventListener('abort', onDispose, { once: true });
+      return {
+        engine: 'server' as const,
+        reply: source.reply,
+        capabilities: source.capabilities,
+        stream: (text: string | AsyncIterable<string>, streamSignal: AbortSignal) =>
+          source.stream(text, AbortSignal.any([streamSignal, scope.signal])),
+        close: () => {
+          scope.signal.removeEventListener('abort', onDispose);
+          source.close?.();
+        },
+      };
+    }
+    const voice = requestedVoice ?? selected?.voice;
+    const entry = typeof voice === 'string' ? catalog.get(voice) : undefined;
+    const preset = entry?.voices.find(it => it.id === voice);
+    if (!entry || !preset || (!requestedVoice && preset.capabilities.processing !== selected?.processing)) {
+      throw Error('Speech provider unavailable');
+    }
+    if (!await entry.provider.ready()) throw Error('Speech provider unavailable');
+    signal.throwIfAborted();
+    const target: Target = { voice: preset.id, title: preset.title, processing: preset.capabilities.processing };
+    const source = localSource(entry, target, requestReply);
+    return {
+      engine: 'server' as const,
+      reply: source.reply,
+      capabilities: source.capabilities,
+      stream: (text: string | AsyncIterable<string>, streamSignal: AbortSignal) =>
+        source.stream(text, AbortSignal.any([streamSignal, scope.signal, entry.lifetime.signal])),
+      close: () => source.close?.(),
+    };
+  }
+
   return {
-    services: { providers: catalog.service() },
+    services: {
+      providers: catalog.service(),
+      direct: { version: '1.0.0', openStream: openDirect },
+    },
     queries: { 'riffet.speech-output/synthesize': { run: query } },
     page: {
       read({ locale, canManageServer, path }) {

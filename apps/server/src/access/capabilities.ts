@@ -234,8 +234,9 @@ const RULES: readonly Rule[] = [
   { path: '/api/backends', prefix: true, methods: READ, access: 'read' },
   { path: '/api/backends', methods: READ, access: 'read' },
   { path: '/api/backends/:id/model-probe', methods: ['POST'], access: 'chat' },
-  // Speech becomes text in the composer.
+  // Speech becomes text in the composer; `/api/voice/ws` carries full-duplex voice sessions.
   { path: '/api/dictation/ws', methods: READ, access: 'chat' },
+  { path: '/api/voice/ws', methods: READ, access: 'chat' },
 
   // Everything else that only reads.
   { path: '/api/bootstrap', methods: READ, access: 'read' },

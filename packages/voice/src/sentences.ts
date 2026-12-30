@@ -58,7 +58,7 @@ export function speechText(source: string, breaks?: { offset: number; pause: str
 /** Masking can hide punctuation but never adds it. Check the raw tail before parsing Markdown. */
 const abbreviation = /(?:\b(?:dr|ms|mr|mrs|prof|vs|etc|fig|no|approx)|[a-z]\.[a-z])\.$/i;
 export function nextSentenceEnd(text: string, offset: number): number | undefined {
-  const stop = /(?:[。！？!?]+|\.(?=\s))[”’」』）"]*/g;
+  const stop = /(?:[。！？．｡!?]+|\.(?=\s))[”’」』）】〕》〉"')]*/g;
   stop.lastIndex = offset;
   for (let match; (match = stop.exec(text));) {
     // A trailing dot can still become a decimal or identifier. An ellipsis is a pause.

@@ -63,12 +63,6 @@ export function localSource(entry: Registered, target: Target, requestReply: boo
     async *stream(text, signal) {
       if (entry.busy >= entry.capabilities.concurrency) throw Error('Speech provider busy');
       entry.busy++;
-      let released = false;
-      const release = () => {
-        if (!released) entry.busy--;
-        released = true;
-      };
-      signal.addEventListener('abort', release, { once: true });
       try {
         if (!warmed) {
           await entry.preheat;
@@ -81,8 +75,8 @@ export function localSource(entry: Registered, target: Target, requestReply: boo
         const session = await create.call(provider, { voice, signal });
         yield* synthesize(session, text, signal);
       } finally {
-        signal.removeEventListener('abort', release);
-        release();
+        // Release the concurrency slot only after session.cancel() and session.close() settle.
+        entry.busy--;
       }
     },
   };
@@ -114,6 +108,18 @@ export async function peerSource(links: PluginLinksHost, server: string, target:
           await send('write', first.value);
           pumping = (async () => {
             for (let item = await input.next(); !item.done; item = await input.next()) await send('write', item.value);
+            await send('flush');
+          })();
+          void pumping.catch(error => controller.abort(error));
+        } else if (requestReply && result.mode === 'reply') {
+          next = undefined;
+          const step = Math.max(1, Math.floor(limit.maxReplyChars / 2));
+          const chunks: string[] = [];
+          for (let i = 0; i < text.length; i += step) chunks.push(text.slice(i, i + step));
+          if (!chunks.length) throw Error('Missing speech input');
+          await send('write', chunks[0]);
+          pumping = (async () => {
+            for (let i = 1; i < chunks.length; i++) await send('write', chunks[i]);
             await send('flush');
           })();
           void pumping.catch(error => controller.abort(error));

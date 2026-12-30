@@ -6565,6 +6565,10 @@ msgstr "无法保存通知设置"
 msgid "无法保存默认提供商"
 msgstr "无法保存默认提供商"
 
+#: src/app/settings/VoiceInputSection.tsx
+msgid "无法关闭插件"
+msgstr "无法关闭插件"
+
 #: src/app/settings/channels/BotDetail.tsx
 #: src/app/settings/WebhooksSection.tsx
 msgid "无法删除"
@@ -7162,6 +7166,10 @@ msgstr "服务端裁决。多数冲突是同一字段的覆盖，最后写入胜
 #: src/app/settings/settingsSections.ts
 msgid "服务管理"
 msgstr "服务管理"
+
+#: src/app/settings/VoiceInputSection.tsx
+msgid "朗读与播报"
+msgstr "朗读与播报"
 
 #: src/app/settings/ThemeCanvas.tsx
 msgid "朝霞"
@@ -10091,6 +10099,10 @@ msgstr "语音识别服务"
 msgid "语音输入"
 msgstr "语音输入"
 
+#: src/app/settings/VoiceInputSection.tsx
+msgid "语音输出"
+msgstr "语音输出"
+
 #: src/app/design/foundations/ContentChapter.tsx
 msgid "说明"
 msgstr "说明"
@@ -11431,6 +11443,10 @@ msgstr "面板内的文案整块用英文，与界面语言无关。"
 #: src/app/design/surfaces/PanelsChapter.tsx
 msgid "面板页签"
 msgstr "面板页签"
+
+#: src/app/settings/VoiceInputSection.tsx
+msgid "音色与模型"
+msgstr "音色与模型"
 
 #: src/app/settings/ViewsSection.tsx
 msgid "章节导航"

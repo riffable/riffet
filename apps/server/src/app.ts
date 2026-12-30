@@ -115,6 +115,7 @@ import { registerSessionDeletionRoutes } from './routes/session-deletion.js';
 import { registerNativeRoutes } from './routes/native.js';
 import { registerTerminalRoutes } from './routes/terminals.js';
 import { registerDictationRoutes } from './routes/dictation.js';
+import { registerVoiceRoutes } from './routes/voice.js';
 import { registerChangesRoutes } from './routes/changes.js';
 import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerOcrRoutes } from './routes/ocr.js';
@@ -984,6 +985,7 @@ export async function createApp(options: AppOptions = {}) {
   registerExtensionRoutes(app,deps);
   registerPluginRoutes(app,deps,cacheRegistry);
   registerDictationRoutes(app,deps);
+  registerVoiceRoutes(app,{...deps,timeline});
   registerTaskRoutes(app,deps);
   registerCommandRoutes(app,deps);
   registerQueryRoutes(app,deps);
