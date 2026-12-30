@@ -299,6 +299,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     const attachment=await workspace.readAttachmentMetadata(request.params.id);
     if(request.query.render!=='preview' && !/^image\//i.test(attachment.mimeType)){
       reply.header('Content-Type',attachment.mimeType).header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(attachment.name)}`)
+        .header('Cache-Control','private, max-age=31536000, immutable')
         .header('X-Content-Type-Options','nosniff').header('ETag',`"${attachment.id}"`);
       return sendFile(request,reply,attachment);
     }
@@ -315,6 +316,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     const maxEdge=inlineImage?parseImageMaxEdge(request.query.maxEdge):undefined;
     const output=await resizeImageForDisplay(data,attachment.mimeType,maxEdge);
     reply.header('Content-Type',attachment.mimeType).header('Content-Length',String(output.length)).header('X-Content-Type-Options','nosniff')
+      .header('Cache-Control','private, max-age=31536000, immutable')
       .header('Content-Disposition',`${inlineImage?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(attachment.name)}`);
     return reply.send(output);
   });

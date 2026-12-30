@@ -238,23 +238,52 @@ struct ConversationUserAttachments: View {
     private static let singleLongEdge: CGFloat = 240
     private static let multiTileSize: CGFloat = 76
 
+    private func knownMetadata(for id: String) -> Attachment? {
+        let key = workbench.resources.transcriptImages.attachmentKey(workbench.resources.attachmentURL(id)?.absoluteString ?? id)
+        return ConversationLayoutMemo.shared.metadata(attachment: key)
+    }
+
     private func isImageOrUnresolved(_ attachment: UserAttachment) -> Bool {
-        conversationAttachmentIsImage(attachment) || (attachment.id != nil && (attachment.name == attachment.id || (attachment.mimeType == nil && attachment.type == nil)))
+        if let id = attachment.id, let known = knownMetadata(for: id) {
+            let mime = known.mimeType.lowercased()
+            return mime.hasPrefix("image/") && mime != "image/svg+xml"
+        }
+        return conversationAttachmentIsImage(attachment) || (attachment.id != nil && (attachment.name == attachment.id || (attachment.mimeType == nil && attachment.type == nil)))
+    }
+
+    private func attachmentIdentity(_ attachment: UserAttachment, index: Int) -> String {
+        if let id = attachment.id { return "id:" + id }
+        if let path = attachment.path { return "path:" + path }
+        return "idx:\(index):\(attachment.name)"
     }
 
     var body: some View {
         let tileSize: CGFloat? = attachments.filter(isImageOrUnresolved).count > 1 ? Self.multiTileSize : nil
         TrailingWrapLayout(spacing: 6) {
-            ForEach(Array(attachments.enumerated()), id: \.offset) { _, attachment in
-                if let id = attachment.id {
-                    if !conversationAttachmentIsImage(attachment), attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
-                        ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name, tileSize: tileSize, singleLongEdge: Self.singleLongEdge)
-                    } else if conversationAttachmentIsImage(attachment) {
-                        ConversationImage(workbench: workbench, projectID: projectID, source: "", label: attachment.name, attachmentID: id, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
-                    } else { ConversationAttachmentLink(workbench: workbench, id: id, name: attachment.name, mimeType: attachment.mimeType) }
-                } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
-                    ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
-                } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }
+            ForEach(Array(attachments.enumerated()), id: \.offset) { index, attachment in
+                Group {
+                    if let id = attachment.id {
+                        let known = knownMetadata(for: id)
+                        let knownIsImage = known.map {
+                            let mime = $0.mimeType.lowercased()
+                            return mime.hasPrefix("image/") && mime != "image/svg+xml"
+                        } ?? false
+                        if !conversationAttachmentIsImage(attachment), known == nil, attachment.name == id || (attachment.mimeType == nil && attachment.type == nil) {
+                            ConversationUnresolvedAttachment(workbench: workbench, projectID: projectID, id: id, name: attachment.name, tileSize: tileSize, singleLongEdge: Self.singleLongEdge)
+                        } else if conversationAttachmentIsImage(attachment) || knownIsImage {
+                            let label = (attachment.name == id ? known?.name : nil) ?? attachment.name
+                            let size = conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue)
+                                ?? conversationPixelSize(known?.width?.doubleValue, known?.height?.doubleValue)
+                            ConversationImage(workbench: workbench, projectID: projectID, source: "", label: label, attachmentID: id, pixelSize: size, trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+                        } else {
+                            let label = (attachment.name == id ? known?.name : nil) ?? attachment.name
+                            ConversationAttachmentLink(workbench: workbench, id: id, name: label, mimeType: attachment.mimeType ?? known?.mimeType)
+                        }
+                    } else if let path = attachment.path, conversationAttachmentIsImage(attachment) {
+                        ConversationImage(workbench: workbench, projectID: projectID, source: path, label: attachment.name, pixelSize: conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue), trailing: true, maxHeight: Self.singleLongEdge, maxWidth: Self.singleLongEdge, tileSize: tileSize)
+                    } else { Label(attachment.name, systemImage: "paperclip").riffetFont(.caption).foregroundStyle(palette.fg3) }
+                }
+                .id(attachmentIdentity(attachment, index: index))
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

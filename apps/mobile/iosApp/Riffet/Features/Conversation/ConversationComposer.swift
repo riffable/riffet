@@ -155,7 +155,7 @@ struct ConversationComposer: View {
                 RiffetHomeDock(tabs: homeTabs, writing: focused || handsFree) { editor }
                     .riffetHomeDockInsets()
             } else {
-                editor.padding(.horizontal, RiffetMetrics.groupGap).padding(.bottom, RiffetMetrics.terminalInset)
+                editor.padding(.horizontal, reading ? RiffetMetrics.pageInset : RiffetMetrics.groupGap).padding(.bottom, RiffetMetrics.terminalInset)
             }
         }
         .padding(.top, RiffetMetrics.floatingGap / 2)

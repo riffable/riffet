@@ -101,8 +101,14 @@ final class ResourceClient {
         try validateSize(body)
         guard request.value(forHTTPHeaderField: "Authorization") != nil,
               let http = response as? HTTPURLResponse, http.url == request.url,
-              http.statusCode == 200, http.value(forHTTPHeaderField: "Content-Range") == nil,
-              let control = http.value(forHTTPHeaderField: "Cache-Control") else { return (body, nil) }
+              http.statusCode == 200, http.value(forHTTPHeaderField: "Content-Range") == nil else { return (body, nil) }
+        guard let control = http.value(forHTTPHeaderField: "Cache-Control") else {
+            // Older servers omit Cache-Control on immutable UUID-addressed attachments.
+            // Keep explicit no-store/no-cache authoritative and bound fallback reuse to this loader.
+            return Self.imageRoute(url, baseURL: baseURL)?.immutable == true
+                ? (body, Date().addingTimeInterval(3_600))
+                : (body, nil)
+        }
         // Only explicit freshness can grant reuse, for encoded and decoded bytes alike.
         var lifetime: Int?
         for field in control.lowercased().split(separator: ",") {

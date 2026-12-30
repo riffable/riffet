@@ -714,7 +714,7 @@ struct RiffetReadingBar: View {
                     .contentShape(Circle())
             }
             .buttonStyle(RiffetDimPressStyle())
-            .background { Circle().riffetDockSurface(palette) }
+            .riffetGlass(in: Circle(), interactive: true)
             .accessibilityLabel(String(localized: "会话目录", bundle: .riffet))
             .disabled(!hasTurns)
             Spacer(minLength: 0)
@@ -756,13 +756,13 @@ struct RiffetReadingBar: View {
                 }
                 .padding(.horizontal, showText ? RiffetMetrics.chipInset : 0)
                 .frame(minWidth: RiffetMetrics.hitTarget, minHeight: RiffetMetrics.hitTarget)
-                .contentShape(Rectangle())
+                .contentShape(Capsule())
             }
             .accessibilityLabel(label)
             .accessibilityIdentifier("replyToSession")
         }
         .buttonStyle(RiffetDimPressStyle())
-        .background { Capsule().riffetDockSurface(palette) }
+        .riffetGlass(in: Capsule(), interactive: true)
         .riffetAnimation(RiffetMotion.release, value: expanded)
         .riffetAnimation(RiffetMotion.release, value: showText)
     }

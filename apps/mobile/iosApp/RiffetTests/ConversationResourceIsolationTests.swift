@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 import RiffetKit
 @testable import Riffet
@@ -44,6 +45,38 @@ final class ConversationResourceIsolationTests: XCTestCase {
         }
         XCTAssertNil(route("https://other.example/api/sessions/s/media?snapshot=\(snapshot)"))
         XCTAssertNil(route("/api/sessions/s/media?snapshot=\(snapshot)&path=b.png"))
+    }
+
+    @MainActor func testSeededUploadPopulatesTranscriptMetadataShapeAndImage() {
+        let host = IOSHost()
+        let base = URL(string: "https://entry.example")!
+        let resources = ResourceClient(baseURL: base, host: host)
+        let id = UUID().uuidString.lowercased()
+        let attachment = Attachment(
+            id: id,
+            name: "photo.jpg",
+            mimeType: "image/jpeg",
+            size: 12_345,
+            path: "/tmp/photo.jpg",
+            width: KotlinLong(value: 1_200),
+            height: KotlinLong(value: 1_600)
+        )
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 16))
+        let image = renderer.image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 12, height: 16))
+        }
+        resources.transcriptImages.seedUploadedAttachment(attachment, image: image, resources: resources)
+
+        let metadataKey = resources.transcriptImages.attachmentKey(resources.attachmentURL(id)?.absoluteString ?? id)
+        XCTAssertEqual(ConversationLayoutMemo.shared.metadata(attachment: metadataKey)?.name, "photo.jpg")
+        let request = ConversationImageLoader.Request(resources, source: "", attachment: id, project: "proj-1")
+        XCTAssertNotNil(ConversationLayoutMemo.shared.image(request.key))
+        XCTAssertEqual(ConversationLayoutMemo.shared.imageShape(request.shapeKey, pixelSize: nil), .aspect(0.75))
+
+        resources.invalidateTranscriptImages()
+        XCTAssertNil(ConversationLayoutMemo.shared.metadata(attachment: metadataKey))
+        XCTAssertNil(ConversationLayoutMemo.shared.image(request.key))
     }
 
     func testMathNavigationCannotEscapeTheCredentialFreeEndpoint() {

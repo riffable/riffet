@@ -67,6 +67,25 @@ final class ConversationImageLoader {
 
     func attachmentKey(_ address: String) -> String { scope + "|" + address }
 
+    /// Seeds metadata, aspect shape, and decoded display bitmap right after a local upload succeeds so
+    /// the optimistic transcript row renders the real image on frame 1 without a 44pt→240pt jump or reload.
+    func seedUploadedAttachment(_ attachment: Attachment, image: UIImage?, resources: ResourceClient) {
+        guard !retired else { return }
+        let metadataKey = attachmentKey(resources.attachmentURL(attachment.id)?.absoluteString ?? attachment.id)
+        ConversationLayoutMemo.shared.setMetadata(attachment, attachment: metadataKey)
+        let request = Request(resources, source: "", attachment: attachment.id, project: "")
+        let pixelSize = conversationPixelSize(attachment.width?.doubleValue, attachment.height?.doubleValue)
+        if let pixelSize {
+            _ = ConversationLayoutMemo.shared.imageShape(request.shapeKey, pixelSize: pixelSize)
+        }
+        if let image {
+            ConversationLayoutMemo.shared.store(image, for: request.key, expires: .distantFuture, aspectKey: request.shapeKey)
+            if pixelSize == nil {
+                _ = ConversationLayoutMemo.shared.imageShape(request.shapeKey, pixelSize: image.size)
+            }
+        }
+    }
+
     func invalidate(removed: [String]?) {
         if retired || removed?.isEmpty == true { return }
         retired = removed == nil

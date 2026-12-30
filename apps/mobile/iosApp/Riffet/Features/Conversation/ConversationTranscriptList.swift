@@ -375,8 +375,13 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let width = TranscriptLayout.columnWidth(collection.bounds.width)
             let revision = environmentRevision
             let fingerprint = "\(row.revision)|\(environmentRevision)"
+            let scale = max(1, collection.traitCollection.displayScale)
             cell.knownHeight = { [weak self] in
-                guard let self, let known = self.layout.knownHeight(row.id), known.width == width, self.measuredFingerprints[row.id] == fingerprint else { return nil }
+                guard let self else { return nil }
+                if let reported = self.reportedHeights[row.id] {
+                    return (reported * scale).rounded(.up) / scale
+                }
+                guard let known = self.layout.knownHeight(row.id), known.width == width, self.measuredFingerprints[row.id] == fingerprint else { return nil }
                 return known.height
             }
             cell.didFit = { [weak self] in self?.measuredFingerprints[row.id] = fingerprint }
@@ -506,8 +511,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         }
 
         private func updateViewportHeight() {
-            let insets = collection.adjustedContentInset
-            let available = collection.bounds.height - insets.top - insets.bottom
+            // Code viewports cap their height to 65% of the reading container, not the transient
+            // space above the software keyboard or an animating composer attachment rail. Subtracting
+            // `adjustedContentInset.bottom` here reconfigured every tall row (images, replies) across
+            // the entire page whenever the keyboard dismissed or attachments cleared on send.
+            let available = collection.bounds.height - collection.safeAreaInsets.top
             let scale = max(1, collection.traitCollection.displayScale)
             let height = available > 0 ? (available * scale).rounded() / scale : nil
             guard viewportHeight != height else { return }
@@ -518,7 +526,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             let previous = viewportHeight ?? collection.window?.bounds.height ?? collection.bounds.height
             viewportHeight = height
             let threshold = 0.65 * min(previous, height ?? previous)
-            for id in orderedIDs where (layout.knownHeight(id)?.height ?? 0) >= threshold {
+            for id in orderedIDs where rowsByID[id]?.native == nil && rowsByID[id]?.prose == nil
+                && (layout.knownHeight(id)?.height ?? 0) >= threshold {
                 measuredFingerprints[id] = nil
                 viewportChanged.insert(id)
             }
@@ -673,6 +682,11 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
             collection.contentInset.bottom = inset
             collection.verticalScrollIndicatorInsets.bottom = inset
             // Following the tail, the newest row stays just above the composer as it grows or shrinks.
+            if pinsTail && revealed && !applyingSnapshot && !positioning {
+                positioning = true
+                defer { positioning = false }
+                setOffset(maximumOffset)
+            }
             collection.setNeedsLayout()
         }
 
@@ -695,7 +709,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private var followsTail: Bool { configuration.followsTail && !detachedByUser }
         var shouldFollow: Bool { followsTail && !isInteracting }
         private var pinsTail: Bool {
-            active && shouldFollow && pendingRequest == nil && pendingAlignment == nil && !collection.isScrollAnimating
+            let bottomJump = pendingRequest.map { $0.target == nil && $0.anchor == .bottom && !$0.animated } ?? false
+            return active && shouldFollow && (pendingRequest == nil || bottomJump) && pendingAlignment == nil && !collection.isScrollAnimating
         }
 
         private static func kindTag(of row: Row?) -> UInt8 {
@@ -753,13 +768,23 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
                     }
                 }
                 if isPureTailAppend {
+                    let added = Array(orderedIDs.dropFirst(previousIDs.count))
+                    if readerChanging || shouldFollow {
+                        measureEntering(shouldFollow && !readerChanging ? Array(added.reversed()) : added)
+                    }
                     // Streaming fast path: append only new tail IDs onto the existing snapshot instead of rebuilding all N items.
-                    snapshot.appendItems(Array(orderedIDs.dropFirst(previousIDs.count)), toSection: 0)
+                    snapshot.appendItems(added, toSection: 0)
                 } else {
                     snapshot = NSDiffableDataSourceSnapshot<Int, String>()
                     snapshot.appendSections([0]); snapshot.appendItems(orderedIDs, toSection: 0)
+                    if readerChanging || shouldFollow {
+                        let previousSet = Set(previousIDs)
+                        let entering = orderedIDs.filter { !previousSet.contains($0) }
+                        if !entering.isEmpty {
+                            measureEntering(shouldFollow && !readerChanging ? Array(entering.reversed()) : entering)
+                        }
+                    }
                 }
-                if readerChanging { let previousSet = Set(previousIDs); measureEntering(orderedIDs.filter { !previousSet.contains($0) }) }
             }
             // Discard measurements queued by outgoing cells before installing the replacements.
             for id in changedExisting { reportedHeights[id] = nil }
@@ -1112,6 +1137,8 @@ struct ConversationTranscriptList: UIViewControllerRepresentable {
         private func queuePosition() {
             // The page can start paging from either edge. Only publish a real viewport.
             guard active, revealed, !applyingSnapshot, viewport.height > 0 else { return }
+            // While tail-pinned layout is still settling, avoid transiently flipping `nearBottom` false.
+            if pinsTail && (layoutPending || layout.hasPendingLayout) { return }
             pendingPosition = position()
             scheduleCallbacks()
         }

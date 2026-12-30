@@ -1,6 +1,7 @@
 import Foundation
 import Observation
 import RiffetKit
+import UIKit
 
 /// Values the app rewrites while it is being used: drafts on every edit, reading positions, learned
 /// image shapes. They live outside `UserDefaults.standard` because every write there makes each
@@ -384,15 +385,23 @@ final class MessageDraft {
                 try Task.checkCancellation()
                 let uploaded = try await workbench.store.uploadAttachment(picked: picked, projectId: projectID)
                 try Task.checkCancellation()
-                if let thumbnail = await Task.detached(priority: .utility, operation: {
-                    (try? file.data()).flatMap { ConversationImageDecoder.decode($0, maximumPixelSize: 160) }
-                }).value {
+                let isVector = uploaded.mimeType.lowercased() == "image/svg+xml"
+                let decoded = await Task.detached(priority: .utility, operation: { () -> (thumbnail: UIImage?, display: UIImage?) in
+                    guard let data = try? file.data() else { return (nil, nil) }
+                    let display = isVector ? nil : ConversationImageDecoder.decode(data, maximumPixelSize: ConversationImageDecoder.displayEdge)
+                    let thumbnail = ConversationImageDecoder.decode(data, maximumPixelSize: 192)
+                    return (thumbnail, display)
+                }).value
+                if let thumbnail = decoded.thumbnail {
                     ConversationLayoutMemo.shared.store(thumbnail, for: "thumbnail:" + uploaded.id)
                 }
+                workbench.resources.transcriptImages.seedUploadedAttachment(uploaded, image: decoded.display, resources: workbench.resources)
                 return uploaded
             }
             let source = AttachmentFile(url: file.url, size: Int64(file.byteCount), modified: nil)
-            return try await source.upload(to: workbench.store, projectID: projectID, name: file.name, mimeType: file.mimeType, progress: attempt)
+            let uploaded = try await source.upload(to: workbench.store, projectID: projectID, name: file.name, mimeType: file.mimeType, progress: attempt)
+            workbench.resources.transcriptImages.seedUploadedAttachment(uploaded, image: nil, resources: workbench.resources)
+            return uploaded
         }
         activeTask = task
         let result = await task.result

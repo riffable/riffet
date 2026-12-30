@@ -237,6 +237,7 @@ describe('app route surface after ACP removal', () => {
       expect(downloaded.headers['content-type']).toBe(mimeType);
       expect(downloaded.headers['content-length']).toBe(String(data.length));
       expect(downloaded.headers['content-disposition']).toBe(`attachment; filename*=UTF-8''${encodeURIComponent(name!)}`);
+      expect(downloaded.headers['cache-control']).toBe('private, max-age=31536000, immutable');
       expect(downloaded.headers['x-content-type-options']).toBe('nosniff');
     }
     // Multi-megabyte media used to overflow the base64 validation and fail with a 500.
@@ -488,7 +489,9 @@ describe('app route surface after ACP removal', () => {
       }
       const mislabeled = await call('POST', '/api/attachments', { name: 'vector.png', mimeType: 'image/png', dataBase64: vector.toString('base64') });
       expect(mislabeled.statusCode).toBe(200);
-      expect((await call('GET', `/api/attachments/${mislabeled.json().id}?maxEdge=32`)).rawPayload).toEqual(vector);
+      const mislabeledResponse = await call('GET', `/api/attachments/${mislabeled.json().id}?maxEdge=32`);
+      expect(mislabeledResponse.rawPayload).toEqual(vector);
+      expect(mislabeledResponse.headers['cache-control']).toBe('private, max-age=31536000, immutable');
     } finally {
       recognize.mockRestore();
       snapshot.mockRestore();
