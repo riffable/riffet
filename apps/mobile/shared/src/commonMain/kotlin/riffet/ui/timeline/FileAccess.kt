@@ -29,6 +29,8 @@ internal data class FileAccess(
     val resolve: (path: String) -> String = { it },
     /** Qualifies a path whose source is an Agent call's worktree. */
     val filePath: (path: String) -> String? = { it },
+    /** Batch-checks whether candidate paths can be previewed on the server (`POST /file/resolve`). */
+    val resolvePreviewable: (suspend (paths: List<String>) -> Map<String, String?>)? = null,
 )
 
 internal val LocalFileAccess = staticCompositionLocalOf<FileAccess?> { null }

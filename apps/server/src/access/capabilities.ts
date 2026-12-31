@@ -60,6 +60,7 @@ const RULES: readonly Rule[] = [
   { path: '/api/url-title', methods: READ, access: 'read' },
   { path: '/api/url-title/batch', methods: ['POST'], access: 'read' },
   { path: '/api/projects/:id/file/ocr', methods: ['POST'], access: 'read' },
+  { path: '/api/projects/:id/file/resolve', methods: ['POST'], access: 'read' },
   { path: '/api/sessions/:id/media/ocr', methods: ['POST'], access: 'read' },
   { path: '/api/attachments/:id/ocr', methods: ['POST'], access: 'read' },
 

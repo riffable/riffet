@@ -141,6 +141,7 @@ import riffet.ui.timeline.TimelinePresentation
 import riffet.ui.timeline.rememberPreparedTimeline
 import riffet.shared.DownloadCenter
 import riffet.shared.downloadsSupported
+import riffet.shared.resolveFiles
 import androidx.compose.runtime.CompositionLocalProvider
 
 import riffet.ui.timeline.PENDING_INTERACTION_KEY
@@ -571,6 +572,7 @@ fun SessionScreen(
                 download = { path -> DownloadCenter.shared.start(api, current.projectId, path) },
                 downloadAttachment = { id, name -> DownloadCenter.shared.startAttachment(api, id, name) },
                 resolve = { path -> resolveFileMention(path, conversationFiles(latestRows.value, latestRoot.value)) },
+                resolvePreviewable = { paths -> api.resolveFiles(current.projectId, paths) },
             )
         }
     }

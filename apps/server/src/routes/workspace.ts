@@ -148,6 +148,13 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: RouteDeps): 
     // The parent project still owns the preview tab. Preserve the absolute address for later reads.
     return {...preview,path:file.path,editable:false};
   });
+  // perf-rules: allow small fixed JSON cap matching `/file/ocr` for a bounded batch of path strings
+  app.post<{Params:{id:string};Body:{paths?:unknown}}>('/api/projects/:id/file/resolve',{bodyLimit:64*1024},async(request)=>{
+    const paths=request.body?.paths;
+    if(!Array.isArray(paths))throw new AppError('INVALID_INPUT','paths must be an array');
+    const resolved=await workspace.resolvePreviewable(store.getProject(request.params.id),paths,readOptions(request));
+    return {resolved};
+  });
   const readProjectImage = async (request: FastifyRequest<{Params:{id:string}}>, filePath: unknown) => {
     const {generated:generatedImageHomes}=nativeBackends.catalog.imageHomes();
     const file=await projectFile(request,filePath);

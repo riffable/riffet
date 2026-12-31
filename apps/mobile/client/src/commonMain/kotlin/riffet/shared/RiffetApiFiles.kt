@@ -14,8 +14,11 @@ import io.ktor.http.contentLength
 import io.ktor.http.contentType
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.readAvailable
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import riffet.contracts.ArchiveInfo
 import riffet.contracts.Attachment
 import riffet.contracts.FileEntry
@@ -53,6 +56,22 @@ suspend fun RiffetApi.search(projectId: String, query: String): List<SearchHit> 
 @Throws(Exception::class)
 suspend fun RiffetApi.preview(projectId: String, path: String): FilePreview =
     get("/api/projects/${projectId.enc()}/file", listOf("path" to path)).decode()
+
+@Serializable
+private data class ResolvedFilesResponse(val resolved: Map<String, String?> = emptyMap())
+
+/**
+ * Batch-checks which candidate file mentions resolve to existing readable regular files in
+ * [projectId], returning each path mapped to its canonical preview path or `null` when unavailable.
+ */
+@Throws(Exception::class)
+suspend fun RiffetApi.resolveFiles(projectId: String, paths: List<String>): Map<String, String?> {
+    if (paths.isEmpty()) return emptyMap()
+    return post(
+        "/api/projects/${projectId.enc()}/file/resolve",
+        buildJsonObject { putJsonArray("paths") { paths.forEach { add(it) } } },
+    ).decode<ResolvedFilesResponse>().resolved
+}
 
 /**
  * Writes [content] over a text file, only if it is still the version [expectedHash] names (the

@@ -26,6 +26,7 @@ import type { MathModules } from './mathRenderer';
 import { PrintRenderingContext } from './printRendering';
 import { useRemembered } from './rememberedState';
 import { useTranscriptResources } from './transcriptResources';
+import { usePreviewableFilePath } from './usePreviewableFile';
 import { VisualizationPreview } from './VisualizationPreview';
 
 const MermaidDiagram = lazy(() => import('./MermaidDiagram'));
@@ -490,11 +491,12 @@ export function DiffBlockView({ block }: { block: Extract<DisplayBlock, { kind: 
   const files = useFileAccess();
   const rawDiff = useMemo(() => diffToUnifiedText(block.lines), [block.lines]);
   const openFn = files?.open ?? ctx.onOpenFile;
-  const path = block.path
+  const candidate = block.path
     ? files
       ? resolveTranscriptPath(files, block.path)
       : ctx.conversationFiles ? resolveFileMention(block.path, ctx.conversationFiles) : undefined
     : undefined;
+  const path = usePreviewableFilePath(files?.projectId, candidate);
   const showLineNumbers = useMemo(() => block.lines.some((l) => l.oldNo > 0 || l.newNo > 0), [block.lines]);
 
   return (

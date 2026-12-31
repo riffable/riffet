@@ -303,6 +303,8 @@ internal fun MarkdownImage(alt: String, src: String) {
     )
 }
 
+private val inlineCodeMentionPattern = Regex("`([^`\\n]{1,300})`")
+
 @Composable
 private fun MarkdownDocument(
     document: String,
@@ -317,10 +319,23 @@ private fun MarkdownDocument(
 ) {
     val colors = TimelineTheme.colors
     val prose = TimelineTheme.prose
-    val linkifyCode = LocalFileAccess.current != null
+    val files = LocalFileAccess.current
     if (state == null) {
         PlainBlocks(text = document, style = style, color = color, codeStyle = codeStyle, modifier = modifier)
         return
+    }
+    val candidateByRaw = remember(document, files) {
+        if (files == null) emptyMap()
+        else buildMap {
+            for (match in inlineCodeMentionPattern.findAll(document)) {
+                val raw = codeFileMention(match.groupValues[1])?.path ?: continue
+                if (raw !in this) files.filePath(files.resolve(raw))?.let { put(raw, it) }
+            }
+        }
+    }
+    val previewable = rememberPreviewableFiles(files, remember(candidateByRaw) { candidateByRaw.values.distinct() })
+    val resolvedFiles = remember(candidateByRaw, previewable) {
+        buildMap { for ((raw, candidate) in candidateByRaw) previewable[candidate]?.let { put(raw, it) } }
     }
     val typography = remember(colors, prose, style) { markdownTypography(colors, prose, style) }
     // A step of ink rather than the palette's `bgSubtle`: markdown also sits on grouped pages and cards,
@@ -335,7 +350,7 @@ private fun MarkdownDocument(
     val settings = remember { arrayOfNulls<AnnotatorSettings>(1) }
     val findMark = colors.warningSoft
     val citedCode = remember(prose) { prose.code.toSpanStyle().copy(color = Color.Unspecified) }
-    val annotator = remember(marks, findMark, linkifyCode, citedCode, colors.accent) {
+    val annotator = remember(marks, findMark, resolvedFiles, citedCode, colors.accent) {
         markdownAnnotator { content, child ->
             if (appendMemberMention(content, child, colors.accent)) return@markdownAnnotator true
             if (child.type == MarkdownTokenTypes.HTML_TAG) {
@@ -354,13 +369,14 @@ private fun MarkdownDocument(
                 return@markdownAnnotator true
             }
             val current = settings[0]
-            if (child.type == MarkdownElementTypes.CODE_SPAN && linkifyCode && current != null) {
+            if (child.type == MarkdownElementTypes.CODE_SPAN && resolvedFiles.isNotEmpty() && current != null) {
                 val code = child.children.filter { it.type != MarkdownTokenTypes.BACKTICK }
                     .joinToString("") { it.getTextInNode(content) }
                 val target = codeFileMention(code)
-                if (target != null) {
+                val resolvedPath = target?.let { resolvedFiles[it.path] }
+                if (target != null && resolvedPath != null) {
                     // A cited file is a link: the accent marks it, in the code face.
-                    val url = encodeFileLinkUrl(target.path, target.line)
+                    val url = encodeFileLinkUrl(resolvedPath, target.line)
                     withLink(LinkAnnotation.Url(url, current.linkTextSpanStyle, current.linkInteractionListener)) {
                         withStyle(citedCode) { append(code) }
                     }

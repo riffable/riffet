@@ -489,6 +489,8 @@ export const api = {
   definition: (projectId: string, at: { path: string; line: number; column: number; word: string }, signal?: AbortSignal) => request<CodeDefinitions>(`/api/projects/${encodeURIComponent(projectId)}/code/definition?${new URLSearchParams({ path: at.path, line: String(at.line), column: String(at.column), word: at.word }).toString()}`, signal ? { signal } : {}),
   references: (projectId: string, at: { path: string; word: string; scope: 'module' | 'project' }, signal?: AbortSignal) => request<CodeReferences>(`/api/projects/${encodeURIComponent(projectId)}/code/references?${new URLSearchParams(at).toString()}`, signal ? { signal } : {}),
   preview: (projectId: string, path: string) => request<FilePreview>(`/api/projects/${encodeURIComponent(projectId)}/file?path=${encodeURIComponent(path)}`),
+  resolveFiles: (projectId: string, paths: readonly string[], signal?: AbortSignal) =>
+    request<{ resolved: Record<string, string | null> }>(`/api/projects/${encodeURIComponent(projectId)}/file/resolve`, { ...json('POST', { paths }), signal }),
   saveFile: (projectId: string, path: string, content: string, expectedHash: string) => request<FileVersion>(`/api/projects/${encodeURIComponent(projectId)}/file`, { method: 'PUT', body: JSON.stringify({ path, content, expectedHash }) }),
   createFile: (projectId: string, path: string, kind: 'file' | 'directory') => request<FileVersion>(`/api/projects/${encodeURIComponent(projectId)}/file/create`, { method: 'POST', body: JSON.stringify({ path, kind }) }),
   moveFile: (projectId: string, from: string, to: string) => request<{ path: string }>(`/api/projects/${encodeURIComponent(projectId)}/file/move`, { method: 'POST', body: JSON.stringify({ from, to }) }),

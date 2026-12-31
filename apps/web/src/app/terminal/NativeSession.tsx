@@ -45,6 +45,7 @@ import { BackgroundWorkIndicator, WorkingIndicator } from '../session/Timeline';
 import { ActivityContext, liveBackgroundActivities, useActivityControls } from '../session/Activities';
 import { ImageSourceContext, sessionImageSource } from '../session/imageSource';
 import { conversationFiles, FileAccessContext, resolveFileMention } from '../session/fileAccess';
+import { invalidateMissingPreviewableFiles } from '../session/usePreviewableFile';
 import { TranscriptView } from '../session/TranscriptView';
 import type { TranscriptScrollHandle } from '../session/useTranscriptScroll';
 import { connectionNoticeState } from '../session/transcriptLoad';
@@ -486,6 +487,11 @@ export function NativeSession({ session, initialRun, catalog, continuations, cat
   const touchedCache = useRef(new WeakMap<object, readonly string[]>());
   const resolveMention = useCallback((path: string) => resolveFileMention(path, conversationFiles(latestTimeline.current, root, touchedCache.current)), [root]);
   const fileAccess = useMemo(() => ({ projectId: session.projectId, open: onOpenPath, resolve: resolveMention }), [session.projectId, onOpenPath, resolveMention]);
+  const wasWorking = useRef(working);
+  useEffect(() => {
+    if (wasWorking.current && !working) invalidateMissingPreviewableFiles(session.projectId);
+    wasWorking.current = working;
+  }, [session.projectId, working]);
 
   const confirmContinueNativeRun = useCallback(async (run: Run) => {
     const recovery = native.recoveries[run.id];

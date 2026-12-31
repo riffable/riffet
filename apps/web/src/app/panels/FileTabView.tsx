@@ -33,6 +33,7 @@ import { useServerDiagrams } from '@/lib/diagram-catalog';
 import { cn, errorMessage, formatBytes } from '@/lib/utils';
 import { shortcutLabel } from '@/lib/platform';
 import { ImageViewer, loadedImageSize, rememberImageSize } from '../session/ImageViewer';
+import { markFileNotPreviewable } from '../session/usePreviewableFile';
 import { ZoomPanImage } from '../session/ZoomPanImage';
 import { useLists } from '../state/stores';
 import { useServerAvailability } from '../state/serverAvailability';
@@ -180,6 +181,9 @@ export function FileTabView({
           setPreview({ path, content: '', hash: '', size: Number(error.params.size), binary: false, truncated: true });
           setViewAs('tail');
           return;
+        }
+        if (error instanceof HttpError && (error.code === 'FILE_NOT_FOUND' || error.code === 'PATH_OUTSIDE_PROJECT' || error.code === 'PATH_DENIED')) {
+          markFileNotPreviewable(project.id, path);
         }
         setPreviewFailure(fileReadFailure(error, 'file', path));
       }

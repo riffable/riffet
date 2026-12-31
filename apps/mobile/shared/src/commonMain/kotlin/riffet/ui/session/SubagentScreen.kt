@@ -37,6 +37,7 @@ import riffet.contracts.TurnOutlineV3
 import riffet.shared.DownloadCenter
 import riffet.shared.RiffetApi
 import riffet.shared.downloadsSupported
+import riffet.shared.resolveFiles
 import riffet.ui.icons.RiffetIcons
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
@@ -170,6 +171,7 @@ internal fun SubagentScreen(
             download = { path -> DownloadCenter.shared.start(api, project.id, path) },
             downloadAttachment = { id, name -> DownloadCenter.shared.startAttachment(api, id, name) },
             resolve = { path -> resolveFileMention(path, conversationFiles(latestRows.value, latestRoot.value)) },
+            resolvePreviewable = { paths -> api.resolveFiles(project.id, paths) },
         ) else null
     }
 

@@ -29,6 +29,7 @@ import { cn, errorMessage, formatBytes, writeStored } from '@/lib/utils';
 import { OverlayScopeContext, useOverlayState } from '@/lib/overlay-navigation';
 import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/lib/use-media-query';
 import { ImageViewer, loadedImageSize, rememberImageSize } from '../session/ImageViewer';
+import { markFileNotPreviewable } from '../session/usePreviewableFile';
 import { ZoomPanImage } from '../session/ZoomPanImage';
 import { FavoriteMenu, FavoriteStar, favoriteName, useFolderFavorites } from '../FolderFavorites';
 import type { SidebarBodyProps } from './sidebarViews';
@@ -528,6 +529,9 @@ export function FilesPanel({ project, sessionId, previewTarget, shown, wide = fa
         setPreview({ path: filePath, content: '', hash: '', size: Number(error.params.size), binary: false, truncated: true });
         setViewAs('tail');
         return;
+      }
+      if (error instanceof HttpError && (error.code === 'FILE_NOT_FOUND' || error.code === 'PATH_OUTSIDE_PROJECT' || error.code === 'PATH_DENIED')) {
+        markFileNotPreviewable(project.id, filePath);
       }
       setPreview(undefined);
       setPreviewFailure(fileReadFailure(error, 'file', filePath));

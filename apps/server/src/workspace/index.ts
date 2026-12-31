@@ -22,6 +22,7 @@ import { editableText, FileWrites } from './write.js';
 import { modulesOf } from './modules.js';
 import { SymbolIndexes } from './symbols/indexes.js';
 import { WorkspaceIndexEngine } from './index-engine.js';
+import { resolvePreviewablePaths, resolveReadableFilePath } from './preview-resolve.js';
 
 const MAX_LIST_PAGE = 200;
 const MAX_WALK_ENTRIES = 20_000;
@@ -632,31 +633,12 @@ export class WorkspaceService {
     return list ? modulesOf(list, path.basename(root)) : { modules: [] };
   }
 
-  /**
-   * The file a read names. Agents name a file they handled by its name or the end of its path
-   * (`TranscriptCell.swift`), often after reaching it through a shell the conversation records no
-   * path for; a project path that does not exist then means the project's only listed file ending
-   * with it. None or several such files leave it missing.
-   */
-  private async readablePath(root: string, filePath: string, options: ReadOptions): Promise<string> {
-    const target = await resolveReadablePath(root, filePath, options);
-    if (await stat(target).then(() => true, () => false)) return target;
-    const mention = filePath.replace(/^\.\//, '');
-    if (!mention || path.isAbsolute(mention) || mention.startsWith('~') || mention.split('/').includes('..')) return target;
-    const nativeMatch = await this.nativeIndex.resolveSuffix(root, mention);
-    if (nativeMatch !== null) {
-      return nativeMatch === undefined ? target : resolveReadablePath(root, nativeMatch, { ...options, allowOutside: false });
-    }
-    const listing = await this.fileIndex.paths(root);
-    if (!listing) return target;
-    let named: string | undefined;
-    for (let index = 0; index < listing.dirStart; index++) {
-      const file = listing.paths[index]!;
-      if (file !== mention && !file.endsWith(`/${mention}`)) continue;
-      if (named !== undefined) return target;
-      named = file;
-    }
-    return named === undefined ? target : resolveReadablePath(root, named, { ...options, allowOutside: false });
+  private readablePath(root: string, filePath: string, options: ReadOptions): Promise<string> {
+    return resolveReadableFilePath({ nativeIndex: this.nativeIndex, fileIndex: this.fileIndex }, root, filePath, options);
+  }
+
+  resolvePreviewable(project: Project, paths: readonly unknown[], options: ReadOptions = {}): Promise<Record<string, string | null>> {
+    return resolvePreviewablePaths({ nativeIndex: this.nativeIndex, fileIndex: this.fileIndex }, project, paths, options, (origin, candidate, allowRoot) => this.worktreeFile(origin, candidate, allowRoot));
   }
 
   /**

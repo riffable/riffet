@@ -364,7 +364,13 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv, page:
     val designMetrics = LocalInterfaceStyle.current.metrics
     val anchor = LocalFindAnchor.current
 
+    val files = LocalFileAccess.current
     val citePath = block.citePath?.takeIf { it.isNotBlank() }
+    val citeCandidate = remember(citePath, files) {
+        if (citePath == null || files == null) null else files.filePath(files.resolve(citePath))
+    }
+    val citePreviewable = rememberPreviewableFiles(files, remember(citeCandidate) { listOfNotNull(citeCandidate) })
+    val resolvedCitePath = citeCandidate?.let { citePreviewable[it] }
     val label = if (citePath != null) "$citePath · L${block.citeStart}–${block.citeEnd}" else block.lang.ifBlank { "text" }.uppercase()
     val htmlPreviewable = htmlPreviewSupported &&
         ((block.codeFlags and CodeFlags.HTML_SVG_PREVIEWABLE) != 0 || block.lang.lowercase() in contentPreviewLanguages)
@@ -397,11 +403,11 @@ internal fun ProseCodeBlock(block: DisplayBlock.Code, env: ProseRenderEnv, page:
             Text(
                 text = label,
                 style = TimelineTheme.type.caption.copy(fontFamily = TimelineTheme.type.monoFamily, letterSpacing = if (citePath != null) 0.sp else 0.5.sp),
-                color = if (citePath != null) colors.accent else colors.fg3,
+                color = if (resolvedCitePath != null) colors.accent else colors.fg3,
                 maxLines = 1,
                 overflow = if (citePath != null) TextOverflow.StartEllipsis else TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f).then(
-                    if (citePath != null) Modifier.clickable(role = Role.Button) { env.onOpenFile(citePath, block.citeStart.takeIf { it > 0 }) } else Modifier,
+                    if (resolvedCitePath != null) Modifier.clickable(role = Role.Button) { env.onOpenFile(resolvedCitePath, block.citeStart.takeIf { it > 0 }) } else Modifier,
                 ),
             )
             if (htmlPreviewable) {
@@ -494,6 +500,13 @@ internal fun ProseDiffBlock(block: DisplayBlock.Diff, env: ProseRenderEnv) {
         buildLineVisStarts(block.visUtf16Start, block.lines.size) { block.lines[it].text.length }
     }
 
+    val files = LocalFileAccess.current
+    val diffCandidate = remember(block.path, files) {
+        if (block.path.isBlank() || files == null) null else files.filePath(files.resolve(block.path))
+    }
+    val diffPreviewable = rememberPreviewableFiles(files, remember(diffCandidate) { listOfNotNull(diffCandidate) })
+    val resolvedDiffPath = diffCandidate?.let { diffPreviewable[it] }
+
     Column(Modifier.fillMaxWidth().clip(shape).border(designMetrics.hairlineWidth, colors.line, shape)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -503,7 +516,9 @@ internal fun ProseDiffBlock(block: DisplayBlock.Diff, env: ProseRenderEnv) {
                 Text(
                     block.path, style = TimelineTheme.type.codeSmall, color = colors.fg2, maxLines = 1,
                     overflow = TextOverflow.StartEllipsis,
-                    modifier = Modifier.weight(1f).clickable(role = Role.Button) { env.onOpenFile(block.path, null) },
+                    modifier = Modifier.weight(1f).then(
+                        if (resolvedDiffPath != null) Modifier.clickable(role = Role.Button) { env.onOpenFile(resolvedDiffPath, null) } else Modifier,
+                    ),
                 )
             } else {
                 Text("DIFF", style = TimelineTheme.type.caption.copy(fontFamily = TimelineTheme.type.monoFamily), color = colors.fg3, modifier = Modifier.weight(1f))

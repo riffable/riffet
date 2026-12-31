@@ -765,7 +765,7 @@ export async function createApp(options: AppOptions = {}) {
     }
   });
   // What a linked server changed here, for this server's record of it (reads and streams it opened are not kept).
-  const READ_ONLY_POSTS = new Set(['/api/projects/:id/file/ocr', '/api/sessions/:id/media/ocr', '/api/attachments/:id/ocr', LINKED_PUSH_ROUTE]);
+  const READ_ONLY_POSTS = new Set(['/api/projects/:id/file/ocr', '/api/projects/:id/file/resolve', '/api/sessions/:id/media/ocr', '/api/attachments/:id/ocr', LINKED_PUSH_ROUTE]);
   app.addHook('onResponse',async(request,reply)=>{
     const from=linkOfRequest(request.raw);
     if(!from||['GET','HEAD','OPTIONS'].includes(request.method)||READ_ONLY_POSTS.has(request.routeOptions.url??''))return;

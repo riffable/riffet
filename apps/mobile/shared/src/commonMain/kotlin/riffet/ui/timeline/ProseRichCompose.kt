@@ -539,10 +539,33 @@ internal fun ProseInlineText(
     val prose = TimelineTheme.prose
     val surfaces = LocalRiffetSurfaces.current
     val anchor = LocalFindAnchor.current
-    val filesAvailable = LocalFileAccess.current != null
+    val files = LocalFileAccess.current
+    val candidateByRaw = remember(runs, files) {
+        if (files == null) emptyMap()
+        else buildMap {
+            for (run in runs) {
+                val raw = when (run) {
+                    is InlineRun.Code -> run.filePath?.takeIf { it.isNotEmpty() } ?: codeFileMention(run.text)?.path
+                    is InlineRun.Link -> if (run.linkKind == LinkKind.File) run.filePath?.takeIf { it.isNotEmpty() } ?: run.href else null
+                    else -> null
+                } ?: continue
+                if (raw !in this) {
+                    files.filePath(files.resolve(raw))?.let { put(raw, it) }
+                }
+            }
+        }
+    }
+    val previewable = rememberPreviewableFiles(files, remember(candidateByRaw) { candidateByRaw.values.distinct() })
+    val resolvedFiles = remember(candidateByRaw, previewable) {
+        buildMap {
+            for ((raw, candidate) in candidateByRaw) {
+                previewable[candidate]?.let { put(raw, it) }
+            }
+        }
+    }
 
-    val built = remember(runs, color, style, colors, prose, surfaces, env, filesAvailable) {
-        buildInlineText(runs, color, style, colors, prose, env, filesAvailable)
+    val built = remember(runs, color, style, colors, prose, surfaces, env, resolvedFiles) {
+        buildInlineText(runs, color, style, colors, prose, env, resolvedFiles)
     }
     var layoutResult by remember(built.annotated) { mutableStateOf<TextLayoutResult?>(null) }
     val hasFind = built.findLocalOffset >= 0
@@ -674,7 +697,7 @@ private fun buildInlineText(
     colors: RiffetColors,
     prose: ProseScale,
     env: ProseRenderEnv,
-    filesAvailable: Boolean,
+    resolvedFiles: Map<String, String>,
 ): BuiltInlineText {
     val inlineContent = LinkedHashMap<String, InlineTextContent>()
     val solidUnderlines = ArrayList<LocalDecorRange>()
@@ -736,8 +759,9 @@ private fun buildInlineText(
                     recordOverlays(run, start, length)
                 }
                 is InlineRun.Code -> {
-                    val mention = if (filesAvailable) codeFileMention(run.text) else null
-                    val resolvedFile = run.filePath?.takeIf { it.isNotEmpty() } ?: mention?.path
+                    val mention = if (resolvedFiles.isNotEmpty()) codeFileMention(run.text) else null
+                    val rawFile = run.filePath?.takeIf { it.isNotEmpty() } ?: mention?.path
+                    val resolvedFile = rawFile?.let { resolvedFiles[it] }
                     val resolvedLine = run.fileLine.takeIf { it > 0 } ?: mention?.line
                     val start = length
                     if (resolvedFile != null) {
@@ -754,12 +778,17 @@ private fun buildInlineText(
                     val start = length
                     when (run.linkKind) {
                         LinkKind.File -> {
-                            val targetPath = run.filePath?.takeIf { it.isNotEmpty() } ?: run.href
+                            val rawPath = run.filePath?.takeIf { it.isNotEmpty() } ?: run.href
+                            val targetPath = resolvedFiles[rawPath]
                             val targetLine = run.fileLine.takeIf { it > 0 }
-                            withLink(LinkAnnotation.Clickable("file:$targetPath") { env.onOpenFile(targetPath, targetLine) }) {
-                                withStyle(styleSpan.copy(color = colors.accent)) { append(run.text.ifEmpty { targetPath }) }
+                            if (targetPath != null) {
+                                withLink(LinkAnnotation.Clickable("file:$targetPath") { env.onOpenFile(targetPath, targetLine) }) {
+                                    withStyle(styleSpan.copy(color = colors.accent)) { append(run.text.ifEmpty { targetPath }) }
+                                }
+                                dashedUnderlines.add(LocalDecorRange(start, length))
+                            } else {
+                                withStyle(styleSpan) { append(run.text.ifEmpty { rawPath }) }
                             }
-                            dashedUnderlines.add(LocalDecorRange(start, length))
                         }
                         LinkKind.Web -> {
                             withLink(LinkAnnotation.Clickable("web:${run.href}") { env.onOpenUrl(run.href) }) {

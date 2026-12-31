@@ -704,4 +704,42 @@ describe('app route surface after ACP removal', () => {
     expect(rejected.statusCode).toBe(409);
     expect(rejected.json().error.code).toBe('SYSTEM_PROJECT');
   });
+
+  it('batch-resolves previewable file mentions and rejects missing, ambiguous, directory, and out-of-scope paths', async () => {
+    const { call, store, projectDir, stateDir } = await boot({ allowOutsideRead: false });
+    const project = store.createProject(projectDir, 'Resolve');
+    await mkdir(join(projectDir, 'src', 'a'), { recursive: true });
+    await mkdir(join(projectDir, 'src', 'b'), { recursive: true });
+    await mkdir(join(projectDir, 'dir.d'), { recursive: true });
+    await writeFile(join(projectDir, 'src', 'a', 'UniqueFile.kt'), 'class UniqueFile');
+    await writeFile(join(projectDir, 'src', 'a', 'index.ts'), 'export const a = 1;');
+    await writeFile(join(projectDir, 'src', 'b', 'index.ts'), 'export const b = 2;');
+    const outside = join(stateDir, 'outside-resolve.txt');
+    await writeFile(outside, 'secret');
+
+    const response = await call('POST', `/api/projects/${project.id}/file/resolve`, {
+      paths: [
+        'src/a/UniqueFile.kt',
+        'UniqueFile.kt',
+        'audit-02-chat.jpg',
+        'index.ts',
+        'dir.d',
+        outside,
+      ],
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      resolved: {
+        'src/a/UniqueFile.kt': 'src/a/UniqueFile.kt',
+        'UniqueFile.kt': 'src/a/UniqueFile.kt',
+        'audit-02-chat.jpg': null,
+        'index.ts': null,
+        'dir.d': null,
+        [outside]: null,
+      },
+    });
+
+    const bad = await call('POST', `/api/projects/${project.id}/file/resolve`, { paths: 'not-an-array' });
+    expect(bad.statusCode).toBe(400);
+  });
 });

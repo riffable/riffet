@@ -25,6 +25,7 @@ import { codeFileMention, markdownLinkTarget, previewOnPlainClick, resolveTransc
 import { ZoomableImage } from './ImageViewer';
 import { localImagePath, useImageSource } from './imageSource';
 import { useTranscriptResources } from './transcriptResources';
+import { usePreviewableFilePath } from './usePreviewableFile';
 import { PrintRenderingContext } from './printRendering';
 import { markdownBlocks } from './markdownBlocks';
 import { MarkdownTable, MarkdownTableCell } from './MarkdownTable';
@@ -372,6 +373,11 @@ function MarkdownLink({ href, node, children }: { href: string | undefined; node
   const resources = useTranscriptResources();
   const block = useContext(FenceBlock);
   const visualization = visualizationReferenceFromHref(href);
+  const target = visualization ? undefined : markdownLinkTarget(href, textOf(children));
+  const fileCandidate = !visualization && !resources && target?.kind === 'file' && files
+    ? resolveTranscriptPath(files, target.path)
+    : undefined;
+  const resolvedFilePath = usePreviewableFilePath(files?.projectId, fileCandidate);
   if (visualization) {
     if (resources) {
       const resource = resources.resources[visualization.path];
@@ -380,7 +386,7 @@ function MarkdownLink({ href, node, children }: { href: string | undefined; node
     }
     return <VisualizationPreview reference={visualization} />;
   }
-  const target = markdownLinkTarget(href, textOf(children));
+  if (!target) return <span>{children}</span>;
   if (resources && href) {
     const resource = resources.resources[href] ?? (target.kind === 'file' ? resources.resources[target.path] : undefined);
     if (resource) return <a href={resource.url} target="_blank" rel="noopener noreferrer">{children}</a>;
@@ -398,10 +404,9 @@ function MarkdownLink({ href, node, children }: { href: string | undefined; node
     }
     return <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>;
   }
-  // Only file links are left here; without a file service they are plain text (and `files` narrows below).
-  if (!files) return <Tip label={href}><span>{children}</span></Tip>;
-  const path = resolveTranscriptPath(files, target.path);
-  if (!path) return <Tip label={href}><span>{children}</span></Tip>;
+  // Only file links are left here; without a file service or verified previewable file they stay plain text.
+  if (!files || !resolvedFilePath) return <span>{children}</span>;
+  const path = resolvedFilePath;
   if (!files.open) {
     return (
       <a
@@ -435,10 +440,10 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
   const files = useFileAccess();
   const text = textOf(children).trim();
   const target = files?.open && !className ? codeFileMention(text) : undefined;
-  if (!target || !files?.open) return <code className={className}>{children}</code>;
+  const candidate = target && files?.open ? resolveTranscriptPath(files, target.path) : undefined;
+  const path = usePreviewableFilePath(files?.projectId, candidate);
+  if (!target || !files?.open || !path) return <code className={className}>{children}</code>;
   const open = files.open;
-  const path = resolveTranscriptPath(files, target.path);
-  if (!path) return <code className={className}>{children}</code>;
   return (
     <Tip label={t`在右侧预览 ${path}${target.line ? `:${target.line}` : ''}`}>
       <a

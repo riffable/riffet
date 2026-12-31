@@ -23,6 +23,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Removed cross-device reading bookmarks. The server clears old bookmarks on startup. Local scroll positions and saved messages are unchanged.
 - The side panel now keeps its open state, tabs, and active tab separately for each conversation on Web, Mac, and Windows instead of sharing them across conversations in the same project.
 - iPhone opens conversations that are not cached yet, and keeps the current conversation open after a network channel reconnects.
+- File paths in messages only appear clickable on Web and mobile when the file can actually be previewed. Missing or unresolvable names stay plain text instead of opening an empty error panel.
 
 ### Fixes
 

@@ -67,6 +67,7 @@ import {
 import { RememberedScope } from './rememberedState';
 import { InlineWebLink } from './InlineWebLink';
 import { useTranscriptResources } from './transcriptResources';
+import { usePreviewableFilePath } from './usePreviewableFile';
 import { isBareWebAutolink } from './userLinkPresentation';
 import { VisualizationPreview } from './VisualizationPreview';
 
@@ -317,43 +318,28 @@ function ProseCodeRun({ run }: { run: Extract<InlineRun, { kind: 'code' }> }) {
   const ctx = useContext(ProseRenderContext);
   const files = useFileAccess();
   const openFn = files?.open ?? ctx.onOpenFile;
+  const candidate = run.filePath && openFn
+    ? (files ? resolveTranscriptPath(files, run.filePath) : ctx.conversationFiles ? resolveFileMention(run.filePath, ctx.conversationFiles) : run.filePath)
+    : undefined;
+  const path = usePreviewableFilePath(files?.projectId, candidate);
 
-  if (run.filePath && openFn) {
-    const path = files
-      ? resolveTranscriptPath(files, run.filePath)
-      : ctx.conversationFiles
-        ? resolveFileMention(run.filePath, ctx.conversationFiles)
-        : run.filePath;
-    if (path) {
-      const line = run.fileLine > 0 ? run.fileLine : undefined;
-      const tipLabel = t`在右侧预览 ${path}${line ? `:${line}` : ''}`;
-      if (files?.projectId) {
-        return (
-          <Tip label={tipLabel}>
-            <a
-              href={projectFileUrl(files.projectId, path)}
-              target="_blank"
-              rel="noopener"
-              className="md-file-mention"
-              onClick={previewOnPlainClick(openFn, path, line)}
-            >
-              <code>{run.text}</code>
-            </a>
-          </Tip>
-        );
-      }
+  if (path && openFn) {
+    const line = run.fileLine > 0 ? run.fileLine : undefined;
+    const tipLabel = t`在右侧预览 ${path}${line ? `:${line}` : ''}`;
+    if (files?.projectId) {
       return (
         <Tip label={tipLabel}>
-          <button
-            type="button"
-            className="md-file-mention"
-            onClick={() => openFn(path, line)}
-          >
+          <a href={projectFileUrl(files.projectId, path)} target="_blank" rel="noopener" className="md-file-mention" onClick={previewOnPlainClick(openFn, path, line)}>
             <code>{run.text}</code>
-          </button>
+          </a>
         </Tip>
       );
     }
+    return (
+      <Tip label={tipLabel}>
+        <button type="button" className="md-file-mention" onClick={() => openFn(path, line)}><code>{run.text}</code></button>
+      </Tip>
+    );
   }
   return <>{wrapInlineStyle(run.style, <code>{run.text}</code>)}</>;
 }
@@ -364,6 +350,11 @@ function ProseLinkRun({ run }: { run: Extract<InlineRun, { kind: 'link' }> }) {
   const files = useFileAccess();
   const resources = useTranscriptResources();
   const content = wrapInlineStyle(run.style, run.text || run.href);
+  const rawFilePath = run.linkKind === 'file' ? (run.filePath || run.href) : undefined;
+  const fileCandidate = !ctx.resourceComponents?.a && !resources && rawFilePath
+    ? (files ? resolveTranscriptPath(files, rawFilePath) : ctx.conversationFiles ? resolveFileMention(rawFilePath, ctx.conversationFiles) : ctx.onOpenFile ? rawFilePath : undefined)
+    : undefined;
+  const resolvedFilePath = usePreviewableFilePath(files?.projectId, fileCandidate);
 
   if (ctx.resourceComponents?.a) {
     const CustomLink = ctx.resourceComponents.a;
@@ -424,18 +415,11 @@ function ProseLinkRun({ run }: { run: Extract<InlineRun, { kind: 'link' }> }) {
   }
 
   // Local file link
-  const rawPath = run.filePath || run.href;
   const line = run.fileLine > 0 ? run.fileLine : undefined;
   const openFn = files?.open ?? ctx.onOpenFile;
-  const path = files
-    ? resolveTranscriptPath(files, rawPath)
-    : ctx.conversationFiles
-      ? resolveFileMention(rawPath, ctx.conversationFiles)
-      : ctx.onOpenFile
-        ? rawPath
-        : undefined;
+  const path = resolvedFilePath;
 
-  if (!path) return <Tip label={run.href}><span>{content}</span></Tip>;
+  if (!path) return <span>{content}</span>;
 
   if (files?.projectId) {
     if (!openFn) {
