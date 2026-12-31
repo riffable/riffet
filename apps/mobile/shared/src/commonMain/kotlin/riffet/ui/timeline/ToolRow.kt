@@ -29,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -334,6 +335,39 @@ internal class TruncatedRows(val keys: State<Map<String, Long>>, val hold: suspe
 
 internal val LocalTruncatedRows = staticCompositionLocalOf<TruncatedRows?> { null }
 
+/**
+ * Per-timeline bounded LRU cache of `toolView(event.base, root)` and its `toolDiffStats`, so
+ * scrolling back and forth across recycled `LazyColumn` tool rows hits O(1) memory instead of
+ * re-parsing tool JSON on the main thread.
+ */
+internal class ToolViewCache(private val maxEntries: Int = 256) {
+    private data class Key(val event: riffet.core.ProjectedEvent, val root: String?)
+    private var cachedEnvironment: Any? = null
+    private val map = LinkedHashMap<Key, Pair<ToolView, riffet.core.ToolDiffStats?>>()
+
+    fun getOrPut(event: riffet.core.ProjectedEvent, root: String?, environment: Any?): Pair<ToolView, riffet.core.ToolDiffStats?> {
+        if (cachedEnvironment != environment) {
+            map.clear()
+            cachedEnvironment = environment
+        }
+        val key = Key(event, root)
+        map.remove(key)?.let { hit ->
+            map[key] = hit
+            return hit
+        }
+        val view = toolView(event.base, root)
+        val entry = view to toolDiffStats(view)
+        map[key] = entry
+        while (map.size > maxEntries) {
+            val oldest = map.keys.firstOrNull() ?: break
+            map.remove(oldest)
+        }
+        return entry
+    }
+}
+
+internal val LocalToolViewCache = compositionLocalOf<ToolViewCache?> { null }
+
 /** Wait for idle only on entry. Scrolling must not evict a full result still on screen. */
 @Composable
 private fun HoldToolDetail(key: String, rows: TruncatedRows) {
@@ -362,9 +396,11 @@ private fun RegularToolRow(
     val colors = TimelineTheme.colors
     val type = TimelineTheme.type
     val environment = rememberResourceEnvironment()
+    val cache = LocalToolViewCache.current
     // `toolView` reads the raw event, and `TimelineItem.event` is the projected wrapper around it.
-    val view = remember(item.event, root, environment) { toolView(item.event.base, root) }
-    val stats = remember(view) { toolDiffStats(view) }
+    val (view, stats) = remember(item.event, root, environment, cache) {
+        cache?.getOrPut(item.event, root, environment) ?: toolView(item.event.base, root).let { it to toolDiffStats(it) }
+    }
 
     val activity = currentToolActivity(item)
     val actions = LocalActivityActions.current

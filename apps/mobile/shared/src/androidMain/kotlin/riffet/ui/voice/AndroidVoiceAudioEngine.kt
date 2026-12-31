@@ -95,12 +95,19 @@ class AndroidVoiceAudioEngine(
     private val lastEnqueuedSeq = AtomicInteger(0)
 
     // Session-reused device TextToSpeech on a single serial worker so QUEUE_ADD preserves exact segment order.
+    // Lazy so sessions that never use device TTS spawn zero threads.
     private val ttsLock = Any()
-    private val ttsExecutor = Executors.newSingleThreadExecutor { r ->
-        Thread(r, "riffet-device-tts").apply { isDaemon = true }
-    }
+    private var ttsExecutor: java.util.concurrent.ExecutorService? = null
+    private var ttsReleased = false
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+
+    private fun ensureTtsExecutor(): java.util.concurrent.ExecutorService? = synchronized(ttsLock) {
+        if (ttsReleased) return null
+        ttsExecutor ?: Executors.newSingleThreadExecutor { r ->
+            Thread(r, "riffet-device-tts").apply { isDaemon = true }
+        }.also { ttsExecutor = it }
+    }
 
     private sealed class PlaybackCommand {
         data class Pcm(val seq: Int, val bytes: ByteArray) : PlaybackCommand()
@@ -169,7 +176,8 @@ class AndroidVoiceAudioEngine(
             callbacks?.onDeviceUtteranceDone(gen, seq, true)
             return
         }
-        ttsExecutor.execute {
+        val exec = ensureTtsExecutor() ?: return
+        exec.execute {
             if (!running.get()) return@execute
             val engine = ensureTts()
             if (engine == null || !running.get()) {
@@ -310,7 +318,11 @@ class AndroidVoiceAudioEngine(
 
     fun release() {
         close()
-        ttsExecutor.shutdownNow()
+        synchronized(ttsLock) {
+            ttsReleased = true
+            ttsExecutor?.shutdownNow()
+            ttsExecutor = null
+        }
         router.release()
     }
 

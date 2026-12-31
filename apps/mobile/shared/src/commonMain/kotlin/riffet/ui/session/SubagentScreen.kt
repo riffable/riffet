@@ -45,10 +45,9 @@ import riffet.ui.theme.LocalRiffetTypography
 import riffet.ui.timeline.prepareTranscriptMarkdown
 import riffet.ui.timeline.ProcessFolds
 import riffet.ui.timeline.rememberPreparedTimeline
+import riffet.ui.timeline.ConversationFilesResolver
 import riffet.ui.timeline.FileAccess
 import riffet.ui.timeline.LocalFileAccess
-import riffet.ui.timeline.resolveFileMention
-import riffet.ui.timeline.conversationFiles
 import riffet.ui.focus.blurOnTap
 import riffet.ui.timeline.Timeline
 import riffet.ui.timeline.TimelineFollow
@@ -157,9 +156,11 @@ internal fun SubagentScreen(
         }
     }
 
-    // The instance stays put while the lane streams (`LocalFileAccess` is static); a tap reads the latest rows.
+    // The instance stays put while the lane streams (`LocalFileAccess` is static); a tap or
+    // inline mention check reads the cached per-snapshot file list without rescanning tool rows.
     val latestRows = rememberUpdatedState(items)
     val latestRoot = rememberUpdatedState(project?.cwd)
+    val mentionResolver = remember { ConversationFilesResolver() }
     val fileAccess = remember(api, project?.id, onOpenFile, onOpenVisualization) {
         if (api != null && project != null) FileAccess(
             projectId = project.id,
@@ -170,7 +171,7 @@ internal fun SubagentScreen(
             canDownload = downloadsSupported,
             download = { path -> DownloadCenter.shared.start(api, project.id, path) },
             downloadAttachment = { id, name -> DownloadCenter.shared.startAttachment(api, id, name) },
-            resolve = { path -> resolveFileMention(path, conversationFiles(latestRows.value, latestRoot.value)) },
+            resolve = { path -> mentionResolver.resolve(path, latestRows.value, latestRoot.value) },
             resolvePreviewable = { paths -> api.resolveFiles(project.id, paths) },
         ) else null
     }

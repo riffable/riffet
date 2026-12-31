@@ -19,16 +19,20 @@ class ObjectServerLocator {
 
     /** A late task response must not restore routes removed when a project was unlinked. */
     internal fun locate(ids: Iterable<String>, serverId: String?, projectId: String?) {
-        val idList = ids.toList()
+        val idList = if (ids is Collection<String>) ids else ids.toList()
         if (idList.isEmpty()) return
+        val normalized = serverId?.takeIf { it.isNotEmpty() }
         located.update { current ->
             if (projectId != null && current[projectId] != serverId) return@update current
-            val next = current.toMutableMap()
-            val normalized = serverId?.takeIf { it.isNotEmpty() }
+            // Fast path: avoid copying the map and hashing thousands of unchanged routes on every poll tick.
+            var next: MutableMap<String, String>? = null
             for (id in idList) {
-                if (normalized != null) next[id] = normalized else next.remove(id)
+                val unchanged = if (normalized != null) current[id] == normalized else id !in current
+                if (unchanged) continue
+                val map = next ?: current.toMutableMap().also { next = it }
+                if (normalized != null) map[id] = normalized else map.remove(id)
             }
-            next
+            next ?: current
         }
     }
 

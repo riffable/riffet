@@ -61,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,7 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -360,26 +361,34 @@ internal fun ChipRow(
         }
     }
     val scroll = rememberScrollState()
+    val needsEdgeFade by remember(scroll) { derivedStateOf { scroll.canScrollBackward || scroll.canScrollForward } }
     Box(
         modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
+            .graphicsLayer {
+                // Only allocate an offscreen compositing FBO when an edge actually overflows and needs DstIn fade.
+                compositingStrategy = if (needsEdgeFade) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+            }
+            .drawWithCache {
                 val fadeWidth = 24.dp.toPx()
-                if (scroll.canScrollBackward && size.width > fadeWidth) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = fadeWidth),
-                        size = Size(fadeWidth, size.height),
-                        blendMode = BlendMode.DstIn,
-                    )
-                }
-                if (scroll.canScrollForward && size.width > fadeWidth) {
-                    drawRect(
-                        brush = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fadeWidth, endX = size.width),
-                        topLeft = Offset(size.width - fadeWidth, 0f),
-                        size = Size(fadeWidth, size.height),
-                        blendMode = BlendMode.DstIn,
-                    )
+                val leftFade = Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = 0f, endX = fadeWidth)
+                val rightFade = Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = size.width - fadeWidth, endX = size.width)
+                onDrawWithContent {
+                    drawContent()
+                    if (scroll.canScrollBackward && size.width > fadeWidth) {
+                        drawRect(
+                            brush = leftFade,
+                            size = Size(fadeWidth, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
+                    if (scroll.canScrollForward && size.width > fadeWidth) {
+                        drawRect(
+                            brush = rightFade,
+                            topLeft = Offset(size.width - fadeWidth, 0f),
+                            size = Size(fadeWidth, size.height),
+                            blendMode = BlendMode.DstIn,
+                        )
+                    }
                 }
             },
     ) {

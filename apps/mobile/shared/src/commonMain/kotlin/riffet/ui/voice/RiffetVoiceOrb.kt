@@ -92,6 +92,7 @@ internal fun RiffetVoiceOrb(
     val latestSynthetic by rememberUpdatedState(syntheticSpeechCadence)
 
     val uniforms = remember { VoiceAuraUniforms() }
+    uniforms.compact = compact
     val frameTick = remember { mutableLongStateOf(0L) }
 
     // Synchronize resting uniforms immediately when state is static (0 Hz).

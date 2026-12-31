@@ -7,11 +7,52 @@ import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
+
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private object AgslJarvisShaderCache {
+    @Volatile
+    private var compactShader: RuntimeShader? = null
+    @Volatile
+    private var fullShader: RuntimeShader? = null
+    private val compactFailed = AtomicBoolean(false)
+    private val fullFailed = AtomicBoolean(false)
+    private val compactLock = Any()
+    private val fullLock = Any()
+
+    fun peek(compact: Boolean): RuntimeShader? = if (compact) compactShader else fullShader
+
+    fun hasFailed(compact: Boolean): Boolean = if (compact) compactFailed.get() else fullFailed.get()
+
+    suspend fun getOrCompile(compact: Boolean): RuntimeShader? {
+        peek(compact)?.let { return it }
+        if (hasFailed(compact)) return null
+        return withContext(Dispatchers.Default) {
+            val lock = if (compact) compactLock else fullLock
+            synchronized(lock) {
+                peek(compact)?.let { return@synchronized it }
+                if (hasFailed(compact)) return@synchronized null
+                val source = if (compact) JARVIS_COMPACT_AGSL else JARVIS_HOLOGRAM_AGSL
+                val compiled = runCatching { RuntimeShader(source) }.getOrNull()
+                if (compiled != null) {
+                    if (compact) compactShader = compiled else fullShader = compiled
+                } else {
+                    if (compact) compactFailed.set(true) else fullFailed.set(true)
+                }
+                compiled
+            }
+        }
+    }
+}
 
 @Composable
 internal actual fun PlatformVoiceAura(
@@ -21,13 +62,26 @@ internal actual fun PlatformVoiceAura(
     frameTick: () -> Long,
     modifier: Modifier,
 ) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        val shader = remember { runCatching { RuntimeShader(JARVIS_HOLOGRAM_AGSL) }.getOrNull() }
-        if (shader != null) {
+    val compact = uniforms.compact
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !AgslJarvisShaderCache.hasFailed(compact)) {
+        val initial = remember(compact) { AgslJarvisShaderCache.peek(compact) }
+        val shader by produceState(initialValue = initial, key1 = compact) {
+            if (value == null) {
+                value = AgslJarvisShaderCache.getOrCompile(compact)
+            }
+            // Quietly pre-compile the full-screen shader on a background thread while in TEXT_VOICE
+            // so expanding to VOICE_ONLY never pays SkSL parse latency.
+            if (compact && AgslJarvisShaderCache.peek(compact = false) == null && !AgslJarvisShaderCache.hasFailed(compact = false)) {
+                AgslJarvisShaderCache.getOrCompile(compact = false)
+            }
+        }
+        val ready = shader
+        if (ready != null) {
             AgslJarvisVoiceAura(
-                shader = shader,
+                shader = ready,
                 color = color,
                 dark = dark,
+                compact = compact,
                 uniforms = uniforms,
                 frameTick = frameTick,
                 modifier = modifier,
@@ -50,6 +104,7 @@ private fun AgslJarvisVoiceAura(
     shader: RuntimeShader,
     color: Color,
     dark: Boolean,
+    compact: Boolean,
     uniforms: VoiceAuraUniforms,
     frameTick: () -> Long,
     modifier: Modifier,
@@ -61,11 +116,12 @@ private fun AgslJarvisVoiceAura(
         val h = size.height
         if (w <= 1f || h <= 1f) return@Canvas
 
-        val compact = size.minDimension < 140f
         shader.setFloatUniform("uResolution", w, h)
         shader.setFloatUniform("uColor", color.red, color.green, color.blue)
         shader.setFloatUniform("uDark", if (dark) 1f else 0f)
-        shader.setFloatUniform("uCompact", if (compact) 1f else 0f)
+        if (!compact) {
+            shader.setFloatUniform("uCompact", if (size.minDimension < 140f) 1f else 0f)
+        }
         shader.setFloatUniform("uCorePhase", uniforms.corePhase)
         shader.setFloatUniform("uOrbitPhase", uniforms.orbitPhase)
         shader.setFloatUniform("uBreath", uniforms.breathPhase)
@@ -81,6 +137,185 @@ private fun AgslJarvisVoiceAura(
         }
     }
 }
+
+/**
+ * Lean compact AGSL shader dedicated to the 34dp inline voice dock (`TEXT_VOICE`):
+ * omits full-stage twin-rails, micro-ticks, and secondary shells so Vulkan PSO compilation on
+ * first entry finishes in a fraction of the full-stage time while keeping identical 34dp optics.
+ */
+private const val JARVIS_COMPACT_AGSL = """
+uniform float2 uResolution;
+uniform float3 uColor;
+uniform float uDark;
+uniform float uCorePhase;
+uniform float uOrbitPhase;
+uniform float uBreath;
+uniform float uEnergy;
+uniform float uActive;
+uniform float uThink;
+uniform float uSpeak;
+
+const float PI = 3.14159265;
+const float TWO_PI = 6.28318530;
+const float CAM_Z = 3.25;
+const float FOCAL = 2.55;
+
+float3x3 rotX(float a) { float c = cos(a), s = sin(a); return float3x3(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
+float3x3 rotY(float a) { float c = cos(a), s = sin(a); return float3x3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
+float3x3 rotZ(float a) { float c = cos(a), s = sin(a); return float3x3(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
+
+float3 hash33(float3 p) {
+    float3 p3 = fract(p * float3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xxy + p3.yzz) * p3.zyx);
+}
+
+float3 voronoi3d(float3 p) {
+    float3 base = floor(p - 0.5);
+    float3 f = p - base;
+    float d1 = 8.0, d2 = 8.0, bestId = 0.0;
+    for (int k = 0; k < 2; k++) {
+        for (int j = 0; j < 2; j++) {
+            for (int i = 0; i < 2; i++) {
+                float3 g = float3(float(i), float(j), float(k));
+                float3 o = 0.22 + 0.56 * hash33(base + g);
+                float3 r = g + o - f;
+                float d = dot(r, r);
+                if (d < d1) { d2 = d1; d1 = d; bestId = o.x * TWO_PI; }
+                else if (d < d2) { d2 = d; }
+            }
+        }
+    }
+    return float3(sqrt(max(d2, 1e-6)) - sqrt(max(d1, 1e-6)), sqrt(max(d1, 1e-6)), bestId);
+}
+
+half4 main(float2 fragCoord) {
+    float minDim = min(uResolution.x, uResolution.y);
+    float2 uv = (fragCoord - 0.5 * uResolution) / (0.5 * max(minDim, 1.0));
+    uv.y = -uv.y;
+    float rScreen = length(uv);
+    if (rScreen >= 1.0) return half4(0.0);
+
+    float3 rd = normalize(float3(uv.x, uv.y, -FOCAL));
+    float breathScale = 1.0 + 0.014 * sin(uBreath * 1.5) * uActive + 0.045 * uEnergy;
+    float b = CAM_Z * rd.z;
+    float tCenter = -b;
+    float3 pClosest = float3(rd.x * tCenter, rd.y * tCenter, CAM_Z + rd.z * tCenter);
+    float dOrigin = length(pClosest) / breathScale;
+
+    float coreR = 0.115 * (1.0 + 0.24 * uEnergy);
+    float coreR2 = coreR * coreR;
+    float singularity = coreR2 / (dOrigin * dOrigin + coreR2);
+    float corePin = exp(-dOrigin * dOrigin * 36.0) * (1.35 + 0.65 * uEnergy);
+    float chGlow = singularity * (0.68 + 0.35 * uEnergy);
+    float chSharp = 0.0;
+    float chHot = corePin * 1.55 + singularity * singularity * (0.80 + 0.42 * uEnergy);
+    float coreOcclude = clamp(singularity * 0.92 + corePin * 0.78, 0.0, 1.0);
+
+    // Inner Voronoi neural shell (front + occluded back hemisphere)
+    float r1 = 0.44 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 2.64));
+    float disc1 = b * b - (CAM_Z * CAM_Z - r1 * r1);
+    if (disc1 > 0.0) {
+        float sq = sqrt(disc1);
+        float3x3 mS1 = rotY(uCorePhase * 0.42) * rotX(0.28 + 0.10 * sin(uCorePhase * 0.35)) * rotZ(uCorePhase * 0.14);
+        float pulseSpeed = 2.0 + 3.0 * uThink + 3.5 * uSpeak;
+        float actDrive = 0.35 + 0.65 * (uEnergy + uThink * 0.7 + uSpeak * 0.6);
+        for (int side = 0; side < 2; side++) {
+            float ts = (side == 1) ? (-b - sq) : (-b + sq);
+            float3 nUnit = float3(rd.x * ts, rd.y * ts, CAM_Z + rd.z * ts) / r1;
+            float ndotv = clamp(abs(dot(nUnit, -rd)), 0.0, 1.0);
+            float sil = smoothstep(0.02, 0.24, ndotv);
+            float rimLift = 0.66 + 0.54 * pow(max(1.0 - ndotv, 0.0001), 1.35) * sil;
+            float hemiW = ((side == 1) ? 1.0 : 0.34 * (1.0 - coreOcclude * 0.68)) * sil * rimLift * 1.15;
+            float3 vor = voronoi3d((mS1 * nUnit) * 3.0);
+            float syn = 0.5 + 0.5 * sin(uBreath * pulseSpeed + vor.z + nUnit.y * 4.5);
+            float cellA = 0.50 + 0.50 * (syn * syn) * actDrive;
+            float eR = vor.x / 0.085, eSharp = exp(-eR * eR);
+            float sR = vor.y / 0.145, sSharp = exp(-sR * sR);
+            float openMask = 0.34 + 0.66 * smoothstep(-0.32, 0.62, sin(vor.z * 1.7 + nUnit.x * 3.0));
+            chSharp += hemiW * eSharp * openMask * (0.72 + 0.48 * cellA);
+            chGlow += hemiW * (exp(-(vor.x / 0.272) * (vor.x / 0.272)) * 0.20 * openMask + exp(-(vor.y / 0.333) * (vor.y / 0.333)) * 0.24 * cellA) * 0.72;
+            chHot += hemiW * (sSharp * cellA * (1.30 + 0.55 * uEnergy) + eSharp * eSharp * cellA * 0.38);
+        }
+    }
+
+    // Two crisp 3D Z-occluded gimbal rings
+    float rfSharp = 0.0, rfGlow = 0.0, rfHot = 0.0;
+    float rbSharp = 0.0, rbGlow = 0.0, rbHot = 0.0;
+    float ringBreath = 1.0 + 0.012 * sin(uBreath * 1.5) * uActive + 0.030 * uEnergy;
+    for (int ri = 0; ri < 2; ri++) {
+        float rEff = (ri == 0 ? 0.83 : 0.95) * ringBreath;
+        float3x3 mR = (ri == 0)
+            ? (rotZ(0.26) * rotY(0.22) * rotX(1.02))
+            : (rotZ(-0.44) * rotY(0.56) * rotX(-0.84));
+        float denom = dot(rd, mR[2]);
+        if (abs(denom) <= 0.035) continue;
+        float tHit = -(CAM_Z * mR[2].z) / denom;
+        if (tHit <= 0.1) continue;
+        float3 hit = float3(rd.x * tHit, rd.y * tHit, CAM_Z + rd.z * tHit);
+        float uC = dot(hit, mR[0]), vC = dot(hit, mR[1]);
+        float rr = sqrt(uC * uC + vC * vC) + 1e-6;
+        float dr = abs(rr - rEff);
+        if (dr > 0.14) continue;
+
+        float spin = (ri == 0) ? (uOrbitPhase * 0.52) : (-uOrbitPhase * 0.38);
+        float aNorm = fract((atan(vC, uC) + spin) / TWO_PI);
+        float pxW = (tHit / FOCAL) * (2.0 / max(minDim, 1.0)) / max(abs(denom), 0.34);
+        float wHair = max(0.009, pxW * 1.15);
+        float wGlow = max(0.020, pxW * 3.00);
+        float arcMask = (ri == 0)
+            ? clamp(smoothstep(0.04, 0.07, aNorm) * (1.0 - smoothstep(0.35, 0.39, aNorm)) + smoothstep(0.55, 0.58, aNorm) * (1.0 - smoothstep(0.83, 0.87, aNorm)), 0.0, 1.0)
+            : clamp(smoothstep(0.10, 0.13, aNorm) * (1.0 - smoothstep(0.46, 0.50, aNorm)) + smoothstep(0.68, 0.71, aNorm) * (1.0 - smoothstep(0.90, 0.94, aNorm)), 0.0, 1.0);
+        float rB = dr / (wHair * 0.78), rM = dr / (wHair * 1.10), rG = dr / wGlow;
+        float baseTrack = exp(-rB * rB) * (ri == 0 ? 0.30 : 0.24);
+        float mainArc = exp(-rM * rM) * arcMask * (ri == 0 ? 1.05 : 0.96);
+        float glow = exp(-rG * rG) * (0.05 + 0.20 * arcMask);
+        float aB = (ri == 0 ? 0.37 : 0.48) * TWO_PI - spin;
+        float dx = uC - rEff * cos(aB), dy = vC - rEff * sin(aB);
+        float beacon = exp(-(dx * dx + dy * dy) / (0.032 * 0.032));
+        float inten = (ri == 0) ? 1.05 : 0.82;
+        float sE = (baseTrack + mainArc) * inten;
+        float gE = (glow + beacon * 0.34) * inten;
+        float hE = (mainArc * 0.42 + beacon * 1.65) * inten;
+        float zCue = clamp((hit.z + 1.05) / 2.1, 0.25, 1.0);
+        float depthMod = 0.32 + 0.68 * zCue * zCue;
+        if (tHit < tCenter) { rfSharp += sE * depthMod; rfGlow += gE * depthMod; rfHot += hE * depthMod; }
+        else { rbSharp += sE * depthMod * 0.50; rbGlow += gE * depthMod * 0.42; rbHot += hE * depthMod * 0.40; }
+    }
+
+    float edgeFade = 1.0 - smoothstep(0.87, 0.995, rScreen);
+    float backAtt = 1.0 - coreOcclude * 0.70;
+    float ambient = exp(-rScreen * rScreen * 5.0) * (0.26 + 0.18 * uEnergy);
+    float totGlow = (ambient + chGlow + rbGlow * backAtt + rfGlow) * uActive * edgeFade;
+    float totSharp = (chSharp + rbSharp * backAtt + rfSharp) * uActive * edgeFade;
+    float totHot = (chHot + rbHot * backAtt + rfHot) * uActive * edgeFade;
+
+    float3 rawBase = clamp(uColor, float3(0.02), float3(1.0));
+    float lum = dot(rawBase, float3(0.2126, 0.7152, 0.0722));
+    float3 base = clamp(float3(lum) + (rawBase - float3(lum)) * 1.28, float3(0.02), float3(1.0));
+
+    if (uDark > 0.5) {
+        float3 deepCol = pow(base, float3(1.72));
+        float3 vividCol = clamp(pow(base, float3(0.85)) * 1.15, float3(0.0), float3(1.0));
+        float3 hotCol = clamp(vividCol * 0.30 + float3(0.74, 0.76, 0.78), float3(0.0), float3(1.0));
+        float3 hdr = totGlow * deepCol * 1.05 + totSharp * vividCol * 1.42 + totHot * hotCol * 1.80;
+        float3 rgb = float3(1.0) - exp(-hdr * 1.25);
+        return half4(rgb, clamp(max(rgb.r, max(rgb.g, rgb.b)), 0.0, 1.0));
+    } else {
+        float3 inkDeep = pow(base, float3(1.60)) * 0.86;
+        float3 inkVivid = clamp(pow(base, float3(0.96)) * 1.08, float3(0.0), float3(1.0));
+        float3 jewelGlint = clamp(inkVivid * 0.45 + float3(0.55, 0.58, 0.62), float3(0.0), float3(1.0));
+        float a1 = clamp(1.0 - exp(-totGlow * 0.30), 0.0, 0.48);
+        float a2 = clamp(1.0 - exp(-totSharp * 1.45), 0.0, 0.94);
+        float a3 = clamp(1.0 - exp(-totHot * 1.35), 0.0, 0.92) * 0.82;
+        float3 c3 = mix(inkVivid, jewelGlint, smoothstep(0.95, 2.50, totHot) * 0.68);
+        float3 P = inkVivid * a1; float A = a1;
+        P = inkDeep * a2 + P * (1.0 - a2); A = a2 + A * (1.0 - a2);
+        P = c3 * a3 + P * (1.0 - a3); A = a3 + A * (1.0 - a3);
+        return half4(clamp(P, float3(0.0), float3(A)), clamp(A, 0.0, 1.0));
+    }
+}
+"""
 
 /**
  * Cinema-grade 3D J.A.R.V.I.S. holographic neural matrix in Android AGSL (SkSL):
@@ -485,47 +720,71 @@ half4 main(float2 fragCoord) {
     chHot += corePin * 1.55 + singularity * singularity * (0.80 + 0.42 * uEnergy);
     float coreOcclude = clamp(singularity * 0.92 + corePin * 0.78, 0.0, 1.0);
 
-    // 2. Concentric open 3D holographic neural shells
+    // 2. Concentric open 3D holographic neural shells (single call site per shell type to keep SkSL/SPIR-V compact)
     float3x3 mS1 = rotY(uCorePhase * 0.42) * rotX(0.28 + 0.10 * sin(uCorePhase * 0.35)) * rotZ(uCorePhase * 0.14);
     float3x3 mS2 = rotY(-uOrbitPhase * 0.30 + 0.9) * rotX(-0.46) * rotZ(-uOrbitPhase * 0.12);
 
-    if (isCompact) {
-        float r1 = 0.44 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 2.64));
-        float r2 = 0.64 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 3.84));
-        addVoronoiShell(rd, b, r1, 3.0, mS1, 1.15, coreOcclude, true, chGlow, chSharp, chHot);
-        addGeodesicShell(rd, b, r2, 2.2, mS2, 0.72, coreOcclude, chGlow, chSharp, chHot);
-    } else {
-        float3x3 mS3 = rotY(uOrbitPhase * 0.18 + 2.1) * rotX(0.62);
-        float r1 = 0.34 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 2.04));
-        float r2 = 0.54 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 3.24));
-        float r3 = 0.70 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 4.20));
-        addVoronoiShell(rd, b, r1, 4.8, mS1, 1.18, coreOcclude, false, chGlow, chSharp, chHot);
-        addVoronoiShell(rd, b, r2, 4.2, mS2, 0.96, coreOcclude, false, chGlow, chSharp, chHot);
-        addGeodesicShell(rd, b, r3, 2.5, mS3, 0.74, coreOcclude, chGlow, chSharp, chHot);
+    for (int s = 0; s < 2; s++) {
+        if (isCompact && s == 1) break;
+        float rV = (s == 0)
+            ? ((isCompact ? 0.44 : 0.34) * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - (isCompact ? 2.64 : 2.04))))
+            : (0.54 * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - 3.24)));
+        float fV = (s == 0) ? (isCompact ? 3.0 : 4.8) : 4.2;
+        float wV = (s == 0) ? (isCompact ? 1.15 : 1.18) : 0.96;
+        float3x3 mV = (s == 0) ? mS1 : mS2;
+        addVoronoiShell(rd, b, rV, fV, mV, wV, coreOcclude, isCompact, chGlow, chSharp, chHot);
     }
 
-    // 3. Analytical 3D ray-plane Stark-Industries gimbal astrolabe rings
+    float3x3 mGeo = isCompact ? mS2 : (rotY(uOrbitPhase * 0.18 + 2.1) * rotX(0.62));
+    float rGeo = (isCompact ? 0.64 : 0.70) * breathScale * (1.0 + 0.028 * uSpeak * sin(uBreath * 4.5 - (isCompact ? 3.84 : 4.20)));
+    float fGeo = isCompact ? 2.2 : 2.5;
+    float wGeo = isCompact ? 0.72 : 0.74;
+    addGeodesicShell(rd, b, rGeo, fGeo, mGeo, wGeo, coreOcclude, chGlow, chSharp, chHot);
+
+    // 3. Analytical 3D ray-plane Stark-Industries gimbal astrolabe rings (single loop call site)
     float rfSharp = 0.0, rfGlow = 0.0, rfHot = 0.0;
     float rbSharp = 0.0, rbGlow = 0.0, rbHot = 0.0;
     float ringBreath = 1.0 + 0.012 * sin(uBreath * 1.5) * uActive + 0.030 * uEnergy;
 
-    if (isCompact) {
-        addGimbalRing(rd, tCenter, minDim, true, 0.83 * ringBreath, 1.02, 0.22, 0.26, uOrbitPhase * 0.52, 0, 1.05,
-            rfSharp, rfGlow, rfHot, rbSharp, rbGlow, rbHot);
-        addGimbalRing(rd, tCenter, minDim, true, 0.95 * ringBreath, -0.84, 0.56, -0.44, -uOrbitPhase * 0.38, 1, 0.82,
-            rfSharp, rfGlow, rfHot, rbSharp, rbGlow, rbHot);
-    } else {
-        addGimbalRing(rd, tCenter, minDim, false, 0.58 * ringBreath,
-            -0.68 + 0.06 * sin(uCorePhase * 0.4), -0.42 + uCorePhase * 0.16, 0.35, -uCorePhase * 0.65, 3, 0.76,
-            rfSharp, rfGlow, rfHot, rbSharp, rbGlow, rbHot);
-        addGimbalRing(rd, tCenter, minDim, false, 0.81 * ringBreath,
-            1.14 + 0.05 * sin(uCorePhase * 0.32), 0.18 + uOrbitPhase * 0.10, 0.22, uOrbitPhase * 0.42, 0, 1.18,
-            rfSharp, rfGlow, rfHot, rbSharp, rbGlow, rbHot);
-        addGimbalRing(rd, tCenter, minDim, false, 0.90 * ringBreath,
-            -0.94 + 0.05 * cos(uCorePhase * 0.28), 0.56 - uOrbitPhase * 0.08, -0.52, -uOrbitPhase * 0.30, 1, 0.95,
-            rfSharp, rfGlow, rfHot, rbSharp, rbGlow, rbHot);
-        addGimbalRing(rd, tCenter, minDim, false, (0.97 + 0.025 * uEnergy) * ringBreath,
-            0.46, -0.58 + uOrbitPhase * 0.06, 0.84, uOrbitPhase * 0.18, 2, 0.72,
+    for (int ri = 0; ri < 4; ri++) {
+        if (isCompact && ri >= 2) break;
+        float rEff = 0.81 * ringBreath;
+        float tx = 0.0, ty = 0.0, tz = 0.0, spin = 0.0, inten = 1.0;
+        int style = 0;
+        if (ri == 0) {
+            rEff = (isCompact ? 0.83 : 0.81) * ringBreath;
+            tx = isCompact ? 1.02 : (1.14 + 0.05 * sin(uCorePhase * 0.32));
+            ty = isCompact ? 0.22 : (0.18 + uOrbitPhase * 0.10);
+            tz = isCompact ? 0.26 : 0.22;
+            spin = uOrbitPhase * (isCompact ? 0.52 : 0.42);
+            style = 0;
+            inten = isCompact ? 1.05 : 1.18;
+        } else if (ri == 1) {
+            rEff = (isCompact ? 0.95 : 0.90) * ringBreath;
+            tx = isCompact ? -0.84 : (-0.94 + 0.05 * cos(uCorePhase * 0.28));
+            ty = isCompact ? 0.56 : (0.56 - uOrbitPhase * 0.08);
+            tz = isCompact ? -0.44 : -0.52;
+            spin = -uOrbitPhase * (isCompact ? 0.38 : 0.30);
+            style = 1;
+            inten = isCompact ? 0.82 : 0.95;
+        } else if (ri == 2) {
+            rEff = (0.97 + 0.025 * uEnergy) * ringBreath;
+            tx = 0.46;
+            ty = -0.58 + uOrbitPhase * 0.06;
+            tz = 0.84;
+            spin = uOrbitPhase * 0.18;
+            style = 2;
+            inten = 0.72;
+        } else {
+            rEff = 0.58 * ringBreath;
+            tx = -0.68 + 0.06 * sin(uCorePhase * 0.4);
+            ty = -0.42 + uCorePhase * 0.16;
+            tz = 0.35;
+            spin = -uCorePhase * 0.65;
+            style = 3;
+            inten = 0.76;
+        }
+        addGimbalRing(rd, tCenter, minDim, isCompact, rEff, tx, ty, tz, spin, style, inten,
             rfSharp, rfGlow, rfHot, rbSharp, rbGlow, rbHot);
     }
 

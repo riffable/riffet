@@ -6,6 +6,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -13,12 +14,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import riffet.contracts.VoiceMode
 import riffet.ui.agents.rememberPluginServer
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageVisibility
-import riffet.ui.theme.collectAsStateWhileShown
 
 internal actual val fullDuplexVoiceSupported: Boolean = true
 
@@ -28,12 +31,19 @@ internal actual fun rememberFullDuplexVoice(
     sessionId: String,
     alwaysAvailable: Boolean,
 ): VoiceSessionController? {
-    val list by store.list.collectAsStateWhileShown()
-    val directory = rememberPluginServer()?.plugins
-    val inventory = directory?.state?.collectAsStateWhileShown()?.value
-    val hasStt = !list.settings?.voiceInput?.recognizer.isNullOrBlank()
-    val hasTts = inventory?.plugins?.any { it.replyOutput != null } == true
-    if (!alwaysAvailable && !hasStt && !hasTts) return null
+    // Project only narrow booleans (never collect raw `store.list` here), otherwise every background
+    // session list tick recomposes the entire enclosing SessionScreen.
+    if (!alwaysAvailable) {
+        val hasStt by remember(store) {
+            store.list.map { !it.settings?.voiceInput?.recognizer.isNullOrBlank() }.distinctUntilChanged()
+        }.collectAsState(initial = !store.list.value.settings?.voiceInput?.recognizer.isNullOrBlank())
+        val directory = rememberPluginServer()?.plugins
+        val hasTts by remember(directory) {
+            directory?.state?.map { it.plugins.any { p -> p.replyOutput != null } }?.distinctUntilChanged()
+                ?: flowOf(false)
+        }.collectAsState(initial = directory?.state?.value?.plugins?.any { it.replyOutput != null } == true)
+        if (!hasStt && !hasTts) return null
+    }
 
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()

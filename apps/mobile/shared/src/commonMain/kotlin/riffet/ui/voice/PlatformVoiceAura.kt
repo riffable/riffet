@@ -44,6 +44,8 @@ internal class VoiceAuraUniforms {
     var thinkWeight: Float = 0f
     /** Smooth blend [0..1] for acoustic harmonic ripple mode (Speaking). */
     var speakWeight: Float = 0f
+    /** True for the 34dp inline dock orb, which selects the lean compact AGSL shader. */
+    var compact: Boolean = false
 }
 
 /**

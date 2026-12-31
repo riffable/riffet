@@ -211,8 +211,10 @@ private fun shortTail(value: String, keep: Int = 8): String {
 private fun safeDecodeUrlPart(value: String): String =
     runCatching { value.decodeURLPart() }.getOrDefault(value)
 
+private val WWW_PREFIX_RE = Regex("^www\\.", RegexOption.IGNORE_CASE)
+
 private fun compactWebUrl(parsed: Url): String {
-    val host = parsed.host.replaceFirst(Regex("^www\\.", RegexOption.IGNORE_CASE), "")
+    val host = parsed.host.replaceFirst(WWW_PREFIX_RE, "")
     val search = if (parsed.encodedQuery.isNotEmpty()) "?${parsed.encodedQuery}" else ""
     val hash = if (parsed.fragment.isNotEmpty()) "#${parsed.fragment}" else ""
     val rawPath = parsed.encodedPath.ifEmpty { "/" }

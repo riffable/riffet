@@ -26,7 +26,7 @@ import riffet.ui.voice.MemberVoiceMode
 import riffet.ui.voice.MemberVoiceModeStore
 import riffet.ui.voice.MemberVoiceOutputButton
 import riffet.ui.voice.MemberVoiceStage
-import riffet.ui.voice.VoiceSessionState
+import riffet.ui.voice.VoiceSessionController
 import riffet.ui.voice.rememberFullDuplexVoice
 import riffet.ui.team.rememberMemberHue
 import androidx.compose.foundation.clickable
@@ -122,11 +122,10 @@ import riffet.ui.state.SessionStore
 import riffet.ui.state.SessionMarks
 import riffet.ui.state.RiffetConnectionState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import riffet.ui.timeline.ConversationFilesResolver
 import riffet.ui.timeline.FileAccess
 import riffet.ui.timeline.TimelineFocusTarget
 import riffet.ui.timeline.LocalFileAccess
-import riffet.ui.timeline.resolveFileMention
-import riffet.ui.timeline.conversationFiles
 import riffet.ui.timeline.LocalMarkActions
 import riffet.ui.timeline.MarkActions
 import riffet.ui.timeline.LocalQuote
@@ -562,9 +561,11 @@ fun SessionScreen(
     val currentModelLabel = detailModelLabel(detail, intended)
     val currentApprovalLabel = detailApprovalLabel(detail, intended, stringResource(Res.string.pickers_approval_title))
 
-    // The instance stays put while the timeline streams (`LocalFileAccess` is static); a tap reads the latest rows.
+    // The instance stays put while the timeline streams (`LocalFileAccess` is static); a tap or
+    // inline mention check reads the cached per-snapshot file list without rescanning tool rows.
     val latestRows = rememberUpdatedState(visible)
     val latestRoot = rememberUpdatedState(project?.cwd)
+    val mentionResolver = remember { ConversationFilesResolver() }
     // Downloads land on the downloads page (`DownloadCenter`): they outlive this screen, and the app
     // shows a short notice when one starts or ends.
     val fileAccess = remember(api, current.projectId, onOpenFile, onOpenVisualization) {
@@ -578,7 +579,7 @@ fun SessionScreen(
                 canDownload = downloadsSupported,
                 download = { path -> DownloadCenter.shared.start(api, current.projectId, path) },
                 downloadAttachment = { id, name -> DownloadCenter.shared.startAttachment(api, id, name) },
-                resolve = { path -> resolveFileMention(path, conversationFiles(latestRows.value, latestRoot.value)) },
+                resolve = { path -> mentionResolver.resolve(path, latestRows.value, latestRoot.value) },
                 resolvePreviewable = { paths -> api.resolveFiles(current.projectId, paths) },
             )
         }
@@ -914,8 +915,14 @@ fun SessionScreen(
     val setVoiceMode: (MemberVoiceMode) -> Unit = { next ->
         if (member != null) MemberVoiceModeStore.setMode(ownerId, member.id, next)
     }
-    val emptyVoiceState = remember { kotlinx.coroutines.flow.MutableStateFlow(VoiceSessionState()) }
-    val voiceSessionState by (fullDuplexVoice?.state ?: emptyVoiceState).collectAsState()
+    // Narrow boolean projection so 30–60 Hz audio-level updates in `fullDuplexVoice.state` never
+    // recompose SessionScreen, Timeline, or Composer; only leaf voice views collect full state.
+    val hasLiveVoiceMic by remember(fullDuplexVoice) {
+        fullDuplexVoice?.state
+            ?.map { (it.active || it.requestingPermission) && !it.listenOnly }
+            ?.distinctUntilChanged()
+            ?: kotlinx.coroutines.flow.flowOf(false)
+    }.collectAsState(initial = fullDuplexVoice?.state?.value?.let { (it.active || it.requestingPermission) && !it.listenOnly } == true)
     val memberHue = if (member != null) rememberMemberHue(member) else null
     LaunchedEffect(voiceMode, fullDuplexVoice, current.id, hasStt) {
         val controller = fullDuplexVoice ?: return@LaunchedEffect
@@ -1099,22 +1106,14 @@ fun SessionScreen(
                             .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current),
                     ) {
                         if (voiceMode == MemberVoiceMode.TEXT_VOICE && fullDuplexVoice != null) {
-                            MemberVoiceDock(
-                                voice = voiceSessionState,
+                            MemberVoiceDockHost(
+                                controller = fullDuplexVoice,
+                                sessionId = current.id,
+                                hasStt = hasStt,
                                 turnRunning = running != null,
                                 memberHue = memberHue,
                                 onExpandVoiceOnly = { setVoiceMode(MemberVoiceMode.VOICE_ONLY) },
                                 onCloseVoice = { setVoiceMode(MemberVoiceMode.TEXT) },
-                                onToggleMute = fullDuplexVoice::toggleMute,
-                                onInterrupt = { fullDuplexVoice.stopPlayback("user") },
-                                onFinishTurn = { fullDuplexVoice.finishSpeaking(submit = true) },
-                                onReconnect = {
-                                    fullDuplexVoice.startCall(
-                                        current.id,
-                                        listenOnly = voiceSessionState.listenOnly || !hasStt,
-                                        initialSttAvailable = hasStt,
-                                    )
-                                },
                             )
                         }
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
@@ -1231,15 +1230,11 @@ fun SessionScreen(
                             restoreRun = restoreRun,
                             onRestoreHandled = { run -> if (restoreRun?.id == run.id) restoreRun = null },
                             background = presentation?.backgroundSubagents ?: 0,
-                            suppressDictation = voiceMode == MemberVoiceMode.TEXT_VOICE &&
-                                (voiceSessionState.active || voiceSessionState.requestingPermission) &&
-                                !voiceSessionState.listenOnly,
-                            onEditorFocus = if (
-                                voiceMode == MemberVoiceMode.TEXT_VOICE &&
-                                fullDuplexVoice != null &&
-                                !voiceSessionState.listenOnly &&
-                                !voiceSessionState.muted
-                            ) ({ fullDuplexVoice.setMuted(true) }) else null,
+                            suppressDictation = voiceMode == MemberVoiceMode.TEXT_VOICE && hasLiveVoiceMic,
+                            onEditorFocus = if (voiceMode == MemberVoiceMode.TEXT_VOICE && fullDuplexVoice != null) ({
+                                val currentVoice = fullDuplexVoice.state.value
+                                if (!currentVoice.listenOnly && !currentVoice.muted) fullDuplexVoice.setMuted(true)
+                            }) else null,
                             trailingAccessory = if (member != null && fullDuplexVoice != null && voiceMode == MemberVoiceMode.TEXT) ({
                                 MemberVoiceOutputButton(onClick = { setVoiceMode(MemberVoiceMode.TEXT_VOICE) })
                             }) else null,
@@ -1391,24 +1386,16 @@ fun SessionScreen(
                     lastRows.tail = visible.lastOrNull()
                 }
                 if (voiceMode == MemberVoiceMode.VOICE_ONLY && fullDuplexVoice != null) {
-                    MemberVoiceStage(
-                        voice = voiceSessionState,
+                    MemberVoiceStageHost(
+                        controller = fullDuplexVoice,
+                        sessionId = current.id,
+                        hasStt = hasStt,
                         turnRunning = running != null,
                         memberHue = memberHue,
                         hasPendingInteraction = interactionCard != null,
                         contentPadding = chromePadding,
                         onShowTextVoice = { setVoiceMode(MemberVoiceMode.TEXT_VOICE) },
                         onCloseVoice = { setVoiceMode(MemberVoiceMode.TEXT) },
-                        onToggleMute = fullDuplexVoice::toggleMute,
-                        onInterrupt = { fullDuplexVoice.stopPlayback("user") },
-                        onFinishTurn = { fullDuplexVoice.finishSpeaking(submit = true) },
-                        onReconnect = {
-                            fullDuplexVoice.startCall(
-                                current.id,
-                                listenOnly = !hasStt,
-                                initialSttAvailable = hasStt,
-                            )
-                        },
                     )
                 } else AnimatedContent(
                     targetState = body,
@@ -1611,6 +1598,75 @@ fun SessionScreen(
         workflowState = workflowState,
         onOpenSession = onOpenSession,
         onDismissWorkflowSheet = { workflowSheetOpen = false },
+    )
+}
+
+/**
+ * Non-inline leaf isolating 30–60 Hz `controller.state` audio-level updates so live voice never
+ * recomposes [SessionScreen], [Composer], or [Timeline].
+ */
+@Composable
+private fun MemberVoiceDockHost(
+    controller: VoiceSessionController,
+    sessionId: String,
+    hasStt: Boolean,
+    turnRunning: Boolean,
+    memberHue: androidx.compose.ui.graphics.Color?,
+    onExpandVoiceOnly: () -> Unit,
+    onCloseVoice: () -> Unit,
+) {
+    val voice by controller.state.collectAsState()
+    MemberVoiceDock(
+        voice = voice,
+        turnRunning = turnRunning,
+        memberHue = memberHue,
+        onExpandVoiceOnly = onExpandVoiceOnly,
+        onCloseVoice = onCloseVoice,
+        onToggleMute = controller::toggleMute,
+        onInterrupt = { controller.stopPlayback("user") },
+        onFinishTurn = { controller.finishSpeaking(submit = true) },
+        onReconnect = {
+            controller.startCall(
+                sessionId,
+                listenOnly = controller.state.value.listenOnly || !hasStt,
+                initialSttAvailable = hasStt,
+            )
+        },
+    )
+}
+
+/** Non-inline leaf isolating 30–60 Hz `controller.state` updates for [MemberVoiceStage]. */
+@Composable
+private fun MemberVoiceStageHost(
+    controller: VoiceSessionController,
+    sessionId: String,
+    hasStt: Boolean,
+    turnRunning: Boolean,
+    memberHue: androidx.compose.ui.graphics.Color?,
+    hasPendingInteraction: Boolean,
+    contentPadding: androidx.compose.foundation.layout.PaddingValues,
+    onShowTextVoice: () -> Unit,
+    onCloseVoice: () -> Unit,
+) {
+    val voice by controller.state.collectAsState()
+    MemberVoiceStage(
+        voice = voice,
+        turnRunning = turnRunning,
+        memberHue = memberHue,
+        hasPendingInteraction = hasPendingInteraction,
+        contentPadding = contentPadding,
+        onShowTextVoice = onShowTextVoice,
+        onCloseVoice = onCloseVoice,
+        onToggleMute = controller::toggleMute,
+        onInterrupt = { controller.stopPlayback("user") },
+        onFinishTurn = { controller.finishSpeaking(submit = true) },
+        onReconnect = {
+            controller.startCall(
+                sessionId,
+                listenOnly = !hasStt,
+                initialSttAvailable = hasStt,
+            )
+        },
     )
 }
 

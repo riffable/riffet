@@ -56,8 +56,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -299,12 +304,15 @@ internal fun Workbench(
         installed.inbox.ensureLoaded()
     }
     val waiting = prepared.badges
-    val allApprovals by remember(approvalHub) { approvalHub?.allApprovals ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }.collectAsState()
-    val inboxState by installed.inbox.state.collectAsState()
-    val inboxSnapshot = remember(list, inboxState, allApprovals) {
-        riffet.ui.state.buildInboxSnapshot(list, inboxState, allApprovals, riffet.ui.state.InboxFilter.PENDING)
+    val approvalsFlow = remember(approvalHub) { approvalHub?.allApprovals ?: kotlinx.coroutines.flow.MutableStateFlow(emptyList()) }
+    val approvalCount by remember(approvalsFlow) { approvalsFlow.map { it.size }.distinctUntilChanged() }.collectAsState(approvalsFlow.value.size)
+    // Compute inbox snapshot off the main thread so background session-list ticks never scan and sort
+    // hundreds of sessions synchronously during Workbench composition.
+    val inboxSnapshotFlow = remember(store, installed.inbox, approvalsFlow) {
+        combine(store.listPresentation, installed.inbox.state, approvalsFlow) { pres, inbox, approvals ->
+            riffet.ui.state.buildInboxSnapshot(pres.list, inbox, approvals, riffet.ui.state.InboxFilter.PENDING)
+        }.distinctUntilChanged().flowOn(Dispatchers.Default)
     }
-    val inboxCount = inboxSnapshot.pendingCount
     // 新建任务's project, as the web's `lastTaskProject`.
     val homeProject = rememberHomeProject(list, navigation, preferences)
     val homeConfigs = rememberHomeConfigs(api, preferences)
@@ -610,6 +618,7 @@ internal fun Workbench(
                     connectionOperation = navigation.connectionOperation,
                     onAddServer = { navigation.drawerOpen = false; navigation.requestPairing() },
                     inboxContent = {
+                        val inboxSnapshot by inboxSnapshotFlow.collectAsState(riffet.ui.state.InboxSnapshot())
                         riffet.ui.inbox.InboxDrawerPreview(
                             snapshot = inboxSnapshot,
                             active = navigation.drawerOpen,
@@ -636,11 +645,14 @@ internal fun Workbench(
                         tabletSettings = true
                     }) else null,
                     tabletContent = if (layout.tablet) ({
+                        val tabletInboxCount by remember(inboxSnapshotFlow) {
+                            inboxSnapshotFlow.map { it.pendingCount }.distinctUntilChanged()
+                        }.collectAsState(0)
                         TabletSidebarEntries(
                             teamRunning = remember(prepared.teamMemberRowStates) {
                                 prepared.teamMemberRowStates.values.count { it.mark == MemberRowMark.RUNNING }
                             },
-                            inboxCount = inboxCount,
+                            inboxCount = tabletInboxCount,
                             onNewSession = { navigation.openStart(null) },
                             onSearch = { tabletSearch = true },
                             onTeam = {
@@ -785,7 +797,7 @@ internal fun Workbench(
                         WorkbenchTabChrome(
                             navigation = navigation,
                             onTab = onSelectTab,
-                            waiting = waiting.tasks + allApprovals.size,
+                            waiting = waiting.tasks + approvalCount,
                             teamWaiting = waiting.team,
                             rail = false,
                             dockTab = null,

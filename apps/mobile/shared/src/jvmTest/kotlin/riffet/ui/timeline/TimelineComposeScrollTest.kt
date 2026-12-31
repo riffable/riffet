@@ -71,7 +71,7 @@ class TimelineComposeScrollTest {
     ) {
         val viewport = remember(listState) { TimelineViewportController(listState) }
         val tailIndex = layout.entries.size
-        val readerDragging = TimelineViewportEffects(
+        TimelineViewportEffects(
             controller = viewport,
             follow = follow,
             entries = layout.entries,
@@ -103,7 +103,7 @@ class TimelineComposeScrollTest {
                         focusActive = false,
                         findActive = false,
                         folding = false,
-                        readerDragging = readerDragging,
+                        readerDragging = viewport.readerDragging,
                         visible = true,
                         hasFooter = true,
                         hasTrailing = false,

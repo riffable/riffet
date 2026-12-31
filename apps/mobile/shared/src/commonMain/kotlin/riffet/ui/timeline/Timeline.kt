@@ -226,7 +226,7 @@ internal fun Timeline(
     val pageActive = if (visibility == null) LocalPageActive.current else true
     val heldNow = viewportHeld || focusSelecting || !pageActive
 
-    val readerDragging = TimelineViewportEffects(
+    TimelineViewportEffects(
         controller = viewport,
         follow = follow,
         entries = layout.entries,
@@ -312,7 +312,7 @@ internal fun Timeline(
         var unfolded = false
         val located = withTimeoutOrNull(FIND_WAIT_MILLIS) {
             // The flow only reads: unfolding writes state, which a snapshot flow's read-only snapshot refuses.
-            snapshotFlow { if (readerDragging) null else entries }.map { current ->
+            snapshotFlow { if (viewport.readerDragging) null else entries }.map { current ->
                 if (current == null) return@map ABANDONED
                 if (current.revealGroup(folds) { it.key == landing.key }) return@map NOT_YET
                 val exact = current.indexOfFirst { it.holds(landing.key) }
@@ -321,7 +321,7 @@ internal fun Timeline(
                     val part = withContext(Dispatchers.Default) { // compose-pitfalls: allow explicit find resolves a target before scrolling
                         page.findPage(landing.highlight)
                     }
-                    if (readerDragging) return@map ABANDONED
+                    if (viewport.readerDragging) return@map ABANDONED
                     if (entries.getOrNull(exact) !== current[exact]) return@map NOT_YET
                     return@map exact + part
                 }
@@ -363,7 +363,7 @@ internal fun Timeline(
             snapshotFlow { findAnchor.place }.first { it != null && it.coordinates.isAttached }
         } ?: return@LaunchedEffect
         val list = listPlace[0]?.takeIf { it.isAttached } ?: return@LaunchedEffect
-        if (readerDragging) return@LaunchedEffect
+        if (viewport.readerDragging) return@LaunchedEffect
         val info = state.layoutInfo
         val origin = list.localPositionOf(place.coordinates, Offset.Zero).y
         val (start, end) = place.span() ?: (0f to place.coordinates.size.height.toFloat())
@@ -406,32 +406,50 @@ internal fun Timeline(
     val fadeMillis = motionDuration(reduced, motion.SHORT)
     val fadeIn = LocalNativeFeatures.current.isOn(NativeFeature.FADE_IN)
     val settled = rememberListSettled(state)
+    val toolViewCache = remember(state) { ToolViewCache() }
     val hasFooter = footer != null
     val hasTrailing = trailingContent != null
+    val preMeasureInputs = remember(viewport) { PreMeasureInputs() }
+    preMeasureInputs.entries = layout.entries
+    preMeasureInputs.tailIndex = tailIndex
+    preMeasureInputs.following = follow.following
+    preMeasureInputs.held = heldNow
+    preMeasureInputs.hasNewerHistory = hasNewerHistory
+    preMeasureInputs.focusActive = focus != null
+    preMeasureInputs.findActive = find != null
+    preMeasureInputs.folding = foldingNow
+    preMeasureInputs.visible = visibility?.active != false
+    preMeasureInputs.hasFooter = hasFooter
+    preMeasureInputs.hasTrailing = hasTrailing
+    preMeasureInputs.contentPadding = contentPadding
+    // Keep one stable Modifier.layout instance so LazyColumn can skip recomposition when inputs are unchanged.
+    val preMeasureModifier = remember(viewport, preMeasureInputs) {
+        Modifier.layout { measurable, constraints ->
+            viewport.onPreMeasure(
+                entries = preMeasureInputs.entries,
+                tailIndex = preMeasureInputs.tailIndex,
+                following = preMeasureInputs.following,
+                held = preMeasureInputs.held,
+                hasNewerHistory = preMeasureInputs.hasNewerHistory,
+                focusActive = preMeasureInputs.focusActive,
+                findActive = preMeasureInputs.findActive,
+                folding = preMeasureInputs.folding,
+                readerDragging = viewport.readerDragging,
+                visible = preMeasureInputs.visible,
+                hasFooter = preMeasureInputs.hasFooter,
+                hasTrailing = preMeasureInputs.hasTrailing,
+                bottomInsetPx = preMeasureInputs.contentPadding.calculateBottomPadding().roundToPx(),
+            )
+            val placeable = measurable.measure(constraints)
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }
+    }
     RiffetMaterialSourceContent {
-    CompositionLocalProvider(LocalListSettled provides settled, LocalTimelineList provides state) {
+    CompositionLocalProvider(LocalListSettled provides settled, LocalTimelineList provides state, LocalToolViewCache provides toolViewCache) {
     LazyColumn(
         state = state,
         modifier = modifier
-            .layout { measurable, constraints ->
-                viewport.onPreMeasure(
-                    entries = layout.entries,
-                    tailIndex = tailIndex,
-                    following = follow.following,
-                    held = heldNow,
-                    hasNewerHistory = hasNewerHistory,
-                    focusActive = focus != null,
-                    findActive = find != null,
-                    folding = foldingNow,
-                    readerDragging = readerDragging,
-                    visible = visibility?.active != false,
-                    hasFooter = hasFooter,
-                    hasTrailing = hasTrailing,
-                    bottomInsetPx = contentPadding.calculateBottomPadding().roundToPx(),
-                )
-                val placeable = measurable.measure(constraints)
-                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-            }
+            .then(preMeasureModifier)
             .riffetMaterialSource(key = follow, enabled = riffet.ui.page.pageShowsGlass).nestedScroll(viewport.nestedDrag)
             .pointerInput(viewport.nestedDrag) { with(viewport.nestedDrag) { clearOnRelease() } }
             .onPlaced { listPlace[0] = it },
@@ -744,4 +762,19 @@ private fun ProcessItem(
         // A prompt or a lone notification never reaches the process block.
         is TimelineItem.User, is TimelineItem.TaskNotification -> Unit
     }
+}
+
+private class PreMeasureInputs {
+    var entries: List<TimelineEntry> = emptyList()
+    var tailIndex: Int = 0
+    var following: Boolean = true
+    var held: Boolean = false
+    var hasNewerHistory: Boolean = false
+    var focusActive: Boolean = false
+    var findActive: Boolean = false
+    var folding: Boolean = false
+    var visible: Boolean = true
+    var hasFooter: Boolean = false
+    var hasTrailing: Boolean = false
+    var contentPadding: PaddingValues = PaddingValues()
 }

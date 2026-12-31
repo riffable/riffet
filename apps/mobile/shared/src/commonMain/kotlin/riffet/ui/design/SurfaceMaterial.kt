@@ -328,7 +328,7 @@ private fun materialSpec(material: SurfaceMaterial, role: MaterialRole, cover: F
         return MaterialSpec(
             blurRadius = spec.first, tintAlpha = tint(spec.second),
             refraction = 0f, displacement = 0f, edgeWidth = 0f, specular = 0f, dispersion = 0f,
-            noise = if (material == SurfaceMaterial.FROSTED) 0.018f else 0f,
+            noise = 0f,
             interactive = false, saturation = spec.third,
         )
     }
@@ -345,7 +345,7 @@ private fun materialSpec(material: SurfaceMaterial, role: MaterialRole, cover: F
             blurRadius = 21f,
             tintAlpha = tint(tintBase + 0.22f),
             refraction = 0f, displacement = 0f, edgeWidth = 0f, specular = 0f, dispersion = 0f,
-            noise = 0.018f, interactive = false,
+            noise = 0f, interactive = false,
         )
         SurfaceMaterial.GLASS -> MaterialSpec(
             // A flat pane diffuses its backdrop without changing the backdrop geometry.
@@ -451,12 +451,13 @@ internal fun Modifier.riffetMaterial(
         HazeInput.Sources(sourceOwner.state, selection = selection,
             retention = HazeSourceRetention.ClearWhenUnavailable)
     }
-    // Stable, deterministic quality. No experimental source-sharing buffers or frame-time heuristics.
-    // Fixed chrome samples at full resolution: a scaled-down input lands thin strokes scrolling under the bar
-    // on different pixels each frame, and the blur shimmers. The bars are small, so the cost is too.
+    // Downsample blur inputs cleanly so 1440p+ Android devices stay inside the 8.33 ms (120 Hz)
+    // GPU frame budget: continuous chrome uses Balanced (0.5x) while pure frosted diffusion uses
+    // Performance (0.25x); optical GLASS/LIQUID refraction keeps Balanced for sharp edge bends.
     val performance = when {
-        continuous -> HazePerformanceMode.Quality
         role == MaterialRole.SIDEBAR || role == MaterialRole.SHEET -> HazePerformanceMode.Performance
+        continuous -> HazePerformanceMode.Balanced
+        environment.material == SurfaceMaterial.FROSTED -> HazePerformanceMode.Performance
         else -> HazePerformanceMode.Balanced
     }
     // Fixed chrome samples the scrolling content without a second fill underneath.

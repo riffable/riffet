@@ -218,6 +218,10 @@ internal class TimelineViewportController(val state: LazyListState) {
     /** True while returning from browsing history back to the live tail (needs animated arrival). */
     var resuming by mutableStateOf(false)
 
+    /** True while the user is actively dragging the list (direct or nested vertical scroll). */
+    var readerDragging by mutableStateOf(false)
+        internal set
+
     /** True while the controller's own resume animation is scrolling the list. */
     var animating by mutableStateOf(false)
 
@@ -384,7 +388,7 @@ internal fun TimelineViewportEffects(
     reachBottom: (() -> Unit)?,
     reachBottomKey: Any?,
     onReaderAtEndChanged: ((Boolean) -> Unit)?,
-): Boolean {
+) {
     val state = controller.state
     val latestEntries by rememberUpdatedState(entries)
     val latestTailIndex by rememberUpdatedState(tailIndex)
@@ -403,6 +407,9 @@ internal fun TimelineViewportEffects(
     val dragged = state.interactionSource.collectIsDraggedAsState()
     val readerDragging by remember(controller) {
         derivedStateOf { dragged.value || controller.nestedDrag.active }
+    }
+    LaunchedEffect(controller) {
+        snapshotFlow { readerDragging }.collect { controller.readerDragging = it }
     }
 
     // 1. Anchor delta correction: keyed on monotonic nonce (NOT `layout.entries`) so streaming
@@ -537,8 +544,6 @@ internal fun TimelineViewportEffects(
             Triple(near, latestEntries.size, latestReachBottomKey)
         }.collect { (near, _, _) -> if (near) latestReachBottom?.invoke() }
     }
-
-    return readerDragging
 }
 
 private data class DragIntentSnapshot(

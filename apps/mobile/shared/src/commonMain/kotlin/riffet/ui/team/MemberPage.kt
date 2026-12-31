@@ -9,9 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import riffet.ui.theme.collectAsStateWhileShown
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -70,7 +70,7 @@ internal fun MemberPage(
     onStarted: (String, String?, String) -> Unit,
     head: (@Composable () -> Unit)? = null,
 ) {
-    val list by store.list.collectAsState() // compose-pitfalls: allow pushed member page
+    val list by store.list.collectAsStateWhileShown()
     val config = rememberMemberConfig(api, member.id)
     val settings = remember(list.settings, config.backends, member.target) { memberSettings(list.settings, member, null, config.backends) }
     if (project != null) LaunchedEffect(config, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }

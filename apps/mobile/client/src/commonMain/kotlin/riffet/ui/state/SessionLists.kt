@@ -218,15 +218,11 @@ internal class SessionLists(
         for (peer in peers.values) {
             linkedStatus[peer.serverId] = peer.status
             if (!peer.loaded) continue
-            val hiddenProjectIds = peer.hiddenProjectIds()
-            val keptProjects = if (hiddenProjectIds.isEmpty()) peer.projects else peer.projects.filterNot { it.id in hiddenProjectIds }
-            val keptSessions = if (hiddenProjectIds.isEmpty()) peer.sessions else peer.sessions.filterNot { it.projectId in hiddenProjectIds }
+            peer.syncProjection(api.locator)
+            val keptProjects = peer.cachedKeptProjects
+            val keptSessions = peer.cachedKeptSessions
             peer.teamMembers?.let { linkedTeam[peer.serverId] = LinkedTeamList(it, keptProjects, keptSessions) }
-            api.locator.locate(keptProjects.map { it.id }, peer.serverId)
-            api.locator.locate(keptSessions.map { it.id }, peer.serverId)
-            api.locator.locate(keptSessions.mapNotNull { it.origin?.groupId }, peer.serverId)
             peer.workItems.items?.let { items ->
-                api.locator.locate(items.map { it.id }, peer.serverId)
                 val current = mergedWorkItems
                 mergedWorkItems = if (current.isNullOrEmpty()) items else if (items.isEmpty()) current else current + items
             }
@@ -237,7 +233,7 @@ internal class SessionLists(
         val mergedSessions = if (peerSessions.isEmpty()) {
             entrySessions
         } else {
-            (entrySessions + peerSessions).sortedByDescending { it.lastActivityAt ?: it.createdAt }
+            mergeSessionsDescending(entrySessions, peerSessions)
         }
         _list.value = SessionListState(
             projects = mergedProjects,
@@ -1370,3 +1366,36 @@ private const val SESSION_DELETED = "SESSION_DELETED"
 
 /** Activity streams in many small steps; one report per second keeps up with a reader without a request per step. */
 private const val SEEN_REPORT_DELAY_MS = 1_000L
+
+private fun sessionSortKey(session: Session): String = session.lastActivityAt ?: session.createdAt
+
+private fun isDescendingByActivity(sessions: List<Session>): Boolean {
+    for (i in 1 until sessions.size) {
+        if (sessionSortKey(sessions[i - 1]) < sessionSortKey(sessions[i])) return false
+    }
+    return true
+}
+
+/**
+ * Merges [entry] and [peers] descending by `lastActivityAt ?: createdAt` using an O(N) linear
+ * two-way merge whenever inputs are already sorted (the common poll case), falling back to a full
+ * sort only when an input is out of order.
+ */
+private fun mergeSessionsDescending(entry: List<Session>, peers: List<Session>): List<Session> {
+    if (entry.isEmpty()) return if (isDescendingByActivity(peers)) peers else peers.sortedByDescending(::sessionSortKey)
+    val left = if (isDescendingByActivity(entry)) entry else entry.sortedByDescending(::sessionSortKey)
+    val right = if (isDescendingByActivity(peers)) peers else peers.sortedByDescending(::sessionSortKey)
+    val out = ArrayList<Session>(left.size + right.size)
+    var i = 0
+    var j = 0
+    while (i < left.size && j < right.size) {
+        if (sessionSortKey(left[i]) >= sessionSortKey(right[j])) {
+            out.add(left[i++])
+        } else {
+            out.add(right[j++])
+        }
+    }
+    while (i < left.size) out.add(left[i++])
+    while (j < right.size) out.add(right[j++])
+    return out
+}

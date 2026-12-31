@@ -35,6 +35,30 @@ internal data class FileAccess(
 
 internal val LocalFileAccess = staticCompositionLocalOf<FileAccess?> { null }
 
+/**
+ * Caches `conversationFiles(rows, root)` per `(rows reference, root)` so resolving multiple file
+ * mentions across visible paragraphs during composition scans tool rows once per transcript frame
+ * instead of O(mentions * rows) on the main thread.
+ */
+internal class ConversationFilesResolver {
+    private var rowsRef: List<riffet.core.TimelineItem>? = null
+    private var rootRef: String? = null
+    private var files: List<String> = emptyList()
+
+    fun resolve(path: String, rows: List<riffet.core.TimelineItem>, root: String?): String {
+        val current = if (rowsRef === rows && rootRef == root) {
+            files
+        } else {
+            conversationFiles(rows, root).also {
+                rowsRef = rows
+                rootRef = root
+                files = it
+            }
+        }
+        return resolveFileMention(path, current)
+    }
+}
+
 private fun decode(value: String): String = runCatching { value.decodeURLPart() }.getOrDefault(value)
 
 /** The renderer passes CommonMark's optional destination delimiters through to link clicks. */

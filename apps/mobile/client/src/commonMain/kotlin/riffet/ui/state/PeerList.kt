@@ -74,9 +74,53 @@ internal class PeerList(
         teamMembers = members.map(LinkedTeamMember::forDisplay)
     }
 
-    fun hiddenProjectIds(): Set<String> = projects.asSequence()
-        .filter { project -> project.system != null && teamMembers.orEmpty().none { it.ownsAssistantProject(project) } }
-        .mapTo(HashSet()) { it.id }
+    private var cachedProjectsRef: List<Project>? = null
+    private var cachedSessionsRef: List<Session>? = null
+    private var cachedTeamRef: List<AgentMember>? = null
+    private var cachedHiddenIds: Set<String> = emptySet()
+    internal var cachedKeptProjects: List<Project> = emptyList()
+        private set
+    internal var cachedKeptSessions: List<Session> = emptyList()
+        private set
+    private var locatedProjectsRef: List<Project>? = null
+    private var locatedSessionsRef: List<Session>? = null
+    private var locatedWorkItemsRef: List<riffet.contracts.WorkItemSummary>? = null
+
+    fun hiddenProjectIds(): Set<String> {
+        if (cachedProjectsRef === projects && cachedTeamRef === teamMembers) return cachedHiddenIds
+        val hidden = projects.asSequence()
+            .filter { project -> project.system != null && teamMembers.orEmpty().none { it.ownsAssistantProject(project) } }
+            .mapTo(HashSet()) { it.id }
+        cachedProjectsRef = projects
+        cachedTeamRef = teamMembers
+        cachedHiddenIds = hidden
+        cachedKeptProjects = if (hidden.isEmpty()) projects else projects.filterNot { it.id in hidden }
+        cachedSessionsRef = null
+        return hidden
+    }
+
+    /** Updates cached kept projects/sessions and registers routes only when this peer's lists actually changed. */
+    fun syncProjection(locator: riffet.shared.ObjectServerLocator) {
+        val hidden = hiddenProjectIds()
+        if (cachedSessionsRef !== sessions) {
+            cachedKeptSessions = if (hidden.isEmpty()) sessions else sessions.filterNot { it.projectId in hidden }
+            cachedSessionsRef = sessions
+        }
+        if (locatedProjectsRef !== cachedKeptProjects) {
+            locator.locate(cachedKeptProjects.map { it.id }, serverId)
+            locatedProjectsRef = cachedKeptProjects
+        }
+        if (locatedSessionsRef !== cachedKeptSessions) {
+            locator.locate(cachedKeptSessions.map { it.id }, serverId)
+            locator.locate(cachedKeptSessions.mapNotNull { it.origin?.groupId }, serverId)
+            locatedSessionsRef = cachedKeptSessions
+        }
+        val items = workItems.items
+        if (locatedWorkItemsRef !== items) {
+            if (items != null) locator.locate(items.map { it.id }, serverId)
+            locatedWorkItemsRef = items
+        }
+    }
 
     suspend fun createMemberSession(
         memberId: String,

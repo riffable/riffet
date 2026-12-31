@@ -25,10 +25,30 @@ private const val ROUTER_TAG = "VoiceRouter"
  * (`docs/design/full-duplex-voice.md` §4).
  */
 internal class AndroidAudioRouter(private val context: Context) {
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val thread = HandlerThread("riffet-voice-router").apply { start() }
-    private val handler = Handler(thread.looper)
-    private val executor = Executor { handler.post(it) }
+    // Lazy so opening a session in TEXT mode performs zero Binder lookups and spawns zero threads.
+    private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    private val workerLock = Any()
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    private var released = false
+    private val executor = Executor { post(it) }
+
+    private fun post(task: Runnable) {
+        val h = synchronized(workerLock) {
+            if (released) return
+            workerHandler ?: HandlerThread("riffet-voice-router").also { t ->
+                t.start()
+                workerThread = t
+                workerHandler = Handler(t.looper)
+            }.let { workerHandler!! }
+        }
+        h.post(task)
+    }
+
+    private fun postIfStarted(task: Runnable) {
+        val h = synchronized(workerLock) { workerHandler } ?: return
+        h.post(task)
+    }
 
     private var activeMode: VoiceAudioMode = VoiceAudioMode.Idle
     private var previousAudioMode: Int? = null
@@ -45,7 +65,7 @@ internal class AndroidAudioRouter(private val context: Context) {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                handler.post {
+                postIfStarted {
                     if (activeMode != VoiceAudioMode.Idle) {
                         callbacks?.onAudioInterrupted(VoiceAudioInterruptReason.RouteNoisy)
                     }
@@ -67,9 +87,12 @@ internal class AndroidAudioRouter(private val context: Context) {
     }
 
     fun activate(mode: VoiceAudioMode, cb: VoiceAudioCallbacks) {
-        handler.post {
+        if (mode == VoiceAudioMode.Idle) {
+            deactivate()
+            return
+        }
+        post {
             deactivateLocked()
-            if (mode == VoiceAudioMode.Idle) return@post
             activeMode = mode
             callbacks = cb
             // MediaPlayback (voice output only) acquires AudioFocus lazily when speech starts
@@ -92,8 +115,8 @@ internal class AndroidAudioRouter(private val context: Context) {
 
     /** Acquire or release AudioFocus lazily for `MediaPlayback` sessions around active speech. */
     fun setMediaFocusNeeded(needed: Boolean) {
-        handler.post {
-            if (activeMode != VoiceAudioMode.MediaPlayback) return@post
+        postIfStarted {
+            if (activeMode != VoiceAudioMode.MediaPlayback) return@postIfStarted
             if (needed) {
                 if (focusRequest == null) requestFocusLocked(VoiceAudioMode.MediaPlayback)
             } else {
@@ -104,20 +127,29 @@ internal class AndroidAudioRouter(private val context: Context) {
 
     /** Call when TTS audio pauses/stops in FullDuplex so Android 11+ does not drop `MODE_IN_COMMUNICATION` after 6s. */
     fun setKeepaliveNeeded(needed: Boolean) {
-        handler.post {
-            if (activeMode != VoiceAudioMode.FullDuplex) return@post
+        postIfStarted {
+            if (activeMode != VoiceAudioMode.FullDuplex) return@postIfStarted
             if (needed) startKeepaliveLocked() else stopKeepaliveLocked()
         }
     }
 
     fun deactivate() {
-        handler.post { deactivateLocked() }
+        postIfStarted { deactivateLocked() }
     }
 
     fun release() {
-        handler.post {
+        val pair = synchronized(workerLock) {
+            released = true
+            val t = workerThread
+            val h = workerHandler
+            workerThread = null
+            workerHandler = null
+            if (t != null && h != null) t to h else null
+        } ?: return
+        val (t, h) = pair
+        h.post {
             deactivateLocked()
-            thread.quitSafely()
+            t.quitSafely()
         }
     }
 
@@ -162,7 +194,7 @@ internal class AndroidAudioRouter(private val context: Context) {
                 .build()
             val req = AudioFocusRequest.Builder(gain)
                 .setAudioAttributes(attrs)
-                .setOnAudioFocusChangeListener(focusListener, handler)
+                .setOnAudioFocusChangeListener(focusListener, synchronized(workerLock) { workerHandler } ?: Handler(android.os.Looper.getMainLooper()))
                 .build()
             focusRequest = req
             runCatching { audioManager.requestAudioFocus(req) }
@@ -290,7 +322,7 @@ internal class AndroidAudioRouter(private val context: Context) {
             }
         }
         recordingCallback = cb
-        runCatching { audioManager.registerAudioRecordingCallback(cb, handler) }
+        runCatching { audioManager.registerAudioRecordingCallback(cb, synchronized(workerLock) { workerHandler }) }
     }
 
     private fun unregisterRecordingSilenceLocked() {
