@@ -40,7 +40,15 @@ internal fun ReplyDictationEffect(active: Boolean) {
             if (active) speech.reader.stop()
         }
         if (active && fullDuplex != null && fullDuplex.state.value.active) {
-            fullDuplex.stopSession()
+            val state = fullDuplex.state.value
+            if (state.mode == VoiceMode.Call) {
+                // Keep TEXT_VOICE output subscription alive while composer dictation records:
+                // only silence active playback and yield live mic if it was open.
+                fullDuplex.stopPlayback("barge_in")
+                if (!state.listenOnly && !state.muted) fullDuplex.setMuted(true)
+            } else {
+                fullDuplex.stopSession()
+            }
         }
     }
 }
@@ -55,8 +63,8 @@ internal fun ReplySpeechMenuItem(item: TimelineItem.Assistant, dismiss: () -> Un
     val fullDuplexState = fullDuplex?.state?.collectAsStateWhileShown()?.value
     if (speech.dictating || !speech.reader.canRead(item.key, turn, item.text)) return
     val fullDuplexPlaying = fullDuplexState?.active == true &&
-        fullDuplexState.mode == VoiceMode.ReadAloud &&
-        fullDuplexState.playingRowKey == item.key
+        fullDuplexState.playingRowKey == item.key &&
+        (fullDuplexState.mode == VoiceMode.ReadAloud || (fullDuplexState.mode == VoiceMode.Call && fullDuplexState.playbackGen > 0))
     val playing = fullDuplexPlaying || speech.playing == item.key
     RiffetMenuItem(
         text = stringResource(if (playing) Res.string.session_speech_stop else Res.string.session_speech_read),
@@ -66,7 +74,8 @@ internal fun ReplySpeechMenuItem(item: TimelineItem.Assistant, dismiss: () -> Un
             if (fullDuplex != null) {
                 speech.reader.stop()
                 if (playing) {
-                    fullDuplex.stopSession()
+                    if (fullDuplex.state.value.mode == VoiceMode.Call) fullDuplex.stopPlayback("user")
+                    else fullDuplex.stopSession()
                 } else if (!speech.dictating) {
                     fullDuplex.readReply(
                         sessionId = item.event.sessionId,

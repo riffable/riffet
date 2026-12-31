@@ -98,10 +98,12 @@ export type VoiceClientMessage =
       sessionId?: string;
       language?: string;
       voice?: string;
+      listenOnly?: boolean;
     }
   | { type: 'input.start'; language?: string }
   | { type: 'input.finish'; submit?: boolean }
   | { type: 'input.cancel' }
+  | { type: 'input.mute'; muted: boolean }
   | {
       type: 'output.read';
       sessionId?: string;
@@ -112,15 +114,19 @@ export type VoiceClientMessage =
     }
   | { type: 'output.pause_candidate'; playbackGen: number; playedSeq?: number; playedMs: number }
   | { type: 'output.stop'; playbackGen: number; reason: VoiceStopReason; playedSeq?: number; playedMs: number }
-  | { type: 'output.ack'; playbackGen: number; playedSeq: number; playedMs: number; bufferedMs: number };
+  | { type: 'output.ack'; playbackGen: number; playedSeq: number; playedMs: number; bufferedMs: number }
+  | { type: 'output.drained'; playbackGen: number }
+  | { type: 'ping' };
 
 export type VoiceServerMessage =
   | {
       type: 'ready';
       version: number;
       streamingStt: boolean;
+      sttAvailable?: boolean;
       ttsEngine: 'server' | 'device';
       downlink: { codec: VoiceCodec; sampleRate: number };
+      features?: { drained?: boolean; mute?: boolean; ping?: boolean };
     }
   | { type: 'state'; phase: VoicePhase; playbackGen: number }
   | { type: 'input.partial'; segments: DictationSegment[] }

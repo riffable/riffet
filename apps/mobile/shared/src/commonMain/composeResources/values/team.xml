@@ -37,4 +37,26 @@
     <string name="team_empty">还没有成员</string>
     <string name="team_approve">批准</string>
     <string name="team_reject">拒绝</string>
+    <string name="team_voice_mode">对话模式</string>
+    <string name="team_voice_mode_text">文字</string>
+    <string name="team_voice_mode_hybrid">文字+语音</string>
+    <string name="team_voice_mode_voice">纯语音</string>
+    <string name="team_voice_phase_idle">就绪</string>
+    <string name="team_voice_phase_connecting">连接中</string>
+    <string name="team_voice_phase_listening">聆听中</string>
+    <string name="team_voice_phase_thinking">思考中</string>
+    <string name="team_voice_phase_speaking">回应中</string>
+    <string name="team_voice_phase_paused">已暂停</string>
+    <string name="team_voice_phase_muted">已静音</string>
+    <string name="team_voice_listen_only">仅语音播报</string>
+    <string name="team_voice_mic_denied">未开启麦克风权限，当前仅播报</string>
+    <string name="team_voice_stt_off">服务端未开启语音输入，当前仅播报</string>
+    <string name="team_voice_mute">静音</string>
+    <string name="team_voice_unmute">取消静音</string>
+    <string name="team_voice_interrupt">打断播报</string>
+    <string name="team_voice_finish_turn">发送当前语音</string>
+    <string name="team_voice_reconnect">重新连接</string>
+    <string name="team_voice_output_ready">语音回复</string>
+    <string name="team_voice_exit">关闭语音</string>
+    <string name="team_voice_needs_confirm">等待你的确认，轻点查看</string>
 </resources>

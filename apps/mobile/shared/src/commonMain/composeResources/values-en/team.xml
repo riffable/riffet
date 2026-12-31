@@ -37,4 +37,26 @@
     <string name="team_empty">No members yet</string>
     <string name="team_approve">Approve</string>
     <string name="team_reject">Reject</string>
+    <string name="team_voice_mode">Conversation mode</string>
+    <string name="team_voice_mode_text">Text</string>
+    <string name="team_voice_mode_hybrid">Text + Voice</string>
+    <string name="team_voice_mode_voice">Voice</string>
+    <string name="team_voice_phase_idle">Ready</string>
+    <string name="team_voice_phase_connecting">Connecting</string>
+    <string name="team_voice_phase_listening">Listening</string>
+    <string name="team_voice_phase_thinking">Thinking</string>
+    <string name="team_voice_phase_speaking">Speaking</string>
+    <string name="team_voice_phase_paused">Paused</string>
+    <string name="team_voice_phase_muted">Muted</string>
+    <string name="team_voice_listen_only">Voice output only</string>
+    <string name="team_voice_mic_denied">Microphone denied · output only</string>
+    <string name="team_voice_stt_off">Voice input is off · output only</string>
+    <string name="team_voice_mute">Mute</string>
+    <string name="team_voice_unmute">Unmute</string>
+    <string name="team_voice_interrupt">Stop speaking</string>
+    <string name="team_voice_finish_turn">Send spoken text</string>
+    <string name="team_voice_reconnect">Reconnect</string>
+    <string name="team_voice_output_ready">Voice reply</string>
+    <string name="team_voice_exit">Close voice</string>
+    <string name="team_voice_needs_confirm">Needs your confirmation</string>
 </resources>

@@ -186,6 +186,12 @@ object RiffetIcons {
     /** Voice input in the composer. */
     val Mic: ImageVector get() = LucideIcons.Mic
 
+    /** Muted microphone in voice mode. */
+    val MicOff: ImageVector get() = LucideIcons.MicOff
+
+    /** Acoustic voice mode toggle / waveform glyph. */
+    val AudioLines: ImageVector get() = LucideIcons.AudioLines
+
     /** Back to typing from the composer's voice mode. */
     val Keyboard: ImageVector get() = LucideIcons.Keyboard
 

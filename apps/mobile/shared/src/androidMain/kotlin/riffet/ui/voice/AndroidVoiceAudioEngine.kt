@@ -218,6 +218,7 @@ class AndroidVoiceAudioEngine(
         }
         synchronized(ttsLock) { runCatching { tts?.stop() } }
         bargeInSent.set(false)
+        router.setMediaFocusNeeded(false)
         router.setKeepaliveNeeded(true)
         return stats
     }
@@ -243,9 +244,11 @@ class AndroidVoiceAudioEngine(
         if (speaking && !prev) {
             speakingStartedAtMs.set(SystemClock.elapsedRealtime())
             bargeInSent.set(false)
+            router.setMediaFocusNeeded(true)
             router.setKeepaliveNeeded(false)
         } else if (!speaking) {
             bargeInSent.set(false)
+            router.setMediaFocusNeeded(false)
             router.setKeepaliveNeeded(true)
         }
     }

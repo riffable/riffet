@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
@@ -17,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import riffet.ui.theme.LocalPageActive
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
@@ -42,6 +44,12 @@ internal class TabChrome {
     var pushed by mutableStateOf(0)
         internal set
 
+    /** Full-screen modal stages inside a tab root (e.g. Member pure-voice stage) that hide the bottom tab bar. */
+    var hiddenByStage by mutableStateOf(0)
+        internal set
+
+    val barHidden: Boolean get() = pushed > 0 || hiddenByStage > 0
+
     /** Bumped when the current tab is tapped again: its root list scrolls back to the top. */
     var reselected by mutableStateOf(0)
         internal set
@@ -49,6 +57,18 @@ internal class TabChrome {
     /** How far the bar has opened over a docked composer: 0 folded beside it, 1 open. Read while drawing. */
     var dockOpen: State<Float>? = null
         internal set
+}
+
+/** Hides the phone bottom tab bar smoothly while the enclosing active stage is shown. */
+@Composable
+internal fun HideTabBarWhileShown() {
+    val chrome = LocalTabChrome.current ?: return
+    val active = LocalPageActive.current
+    DisposableEffect(chrome, active) {
+        if (!active) return@DisposableEffect onDispose {}
+        chrome.hiddenByStage += 1
+        onDispose { chrome.hiddenByStage = (chrome.hiddenByStage - 1).coerceAtLeast(0) }
+    }
 }
 
 internal val LocalTabChrome = staticCompositionLocalOf<TabChrome?> { null }

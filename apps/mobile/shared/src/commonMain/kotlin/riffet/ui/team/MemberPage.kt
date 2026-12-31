@@ -16,10 +16,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.stringResource
 import riffet.contracts.AgentMember
 import riffet.contracts.Project
 import riffet.contracts.Session
+import riffet.contracts.VoiceMode
+import riffet.contracts.VoicePhase
 import riffet.shared.RiffetApi
 import riffet.ui.design.LocalInterfaceStyle
 import riffet.ui.design.NewSessionMarkSize
@@ -33,12 +37,22 @@ import riffet.ui.home.NewSessionTitle
 import riffet.ui.home.memberSettings
 import riffet.ui.home.rememberMemberConfig
 import riffet.ui.home.rememberNewSessionFold
+import riffet.ui.page.LocalRiffetSnackbar
 import riffet.ui.page.LocalTabletPanes
 import riffet.ui.page.RiffetPageScaffold
 import riffet.ui.session.SessionHeader
 import riffet.ui.state.SessionStore
 import riffet.ui.theme.LocalRiffetColors
 import riffet.ui.theme.LocalRiffetTypography
+import riffet.ui.voice.MemberVoiceDock
+import riffet.ui.voice.MemberVoiceMode
+import riffet.ui.voice.MemberVoiceModeStore
+import riffet.ui.voice.MemberVoiceOutputButton
+import riffet.ui.voice.MemberVoiceStage
+import riffet.ui.voice.VoiceSessionState
+import riffet.ui.voice.fullDuplexVoiceSupported
+import riffet_mobile.shared.generated.resources.Res
+import riffet_mobile.shared.generated.resources.session_create_session_failed
 
 /**
  * A member's new-session page on the 团队 tab: shares [NewSessionStage] and [HomeStageScene] with
@@ -62,6 +76,50 @@ internal fun MemberPage(
     if (project != null) LaunchedEffect(config, project.id, settings, list.backendRevision) { config.sync(project.id, settings, list.backendRevision) }
     val fold = rememberNewSessionFold()
     val tablet = LocalTabletPanes.current != null
+    val ownerId = project?.let { list.objectServers[it.id] }
+    val voiceMode = if (fullDuplexVoiceSupported) {
+        MemberVoiceModeStore.modeFor(ownerId, member.id)
+    } else {
+        MemberVoiceMode.TEXT
+    }
+    val scrollAway = riffet.ui.page.LocalScrollAway.current
+    LaunchedEffect(scrollAway, member.id, voiceMode) { scrollAway?.show() }
+    val setVoiceMode: (MemberVoiceMode) -> Unit = { next ->
+        MemberVoiceModeStore.setMode(ownerId, member.id, next)
+    }
+    val memberHue = rememberMemberHue(member)
+    val snackbar = LocalRiffetSnackbar.current
+    val createFailed = stringResource(Res.string.session_create_session_failed)
+
+    // Entering VOICE_ONLY from "新话题" creates an idle member conversation immediately so the
+    // full-screen voice stage binds to a real session and begins listening right away.
+    LaunchedEffect(voiceMode, project?.id, member.id, api) {
+        if (voiceMode != MemberVoiceMode.VOICE_ONLY) return@LaunchedEffect
+        if (project == null || api == null) {
+            setVoiceMode(MemberVoiceMode.TEXT_VOICE)
+            return@LaunchedEffect
+        }
+        try {
+            val created = store.createIdleMemberSession(
+                projectId = project.id,
+                agentMemberId = member.id,
+                backendId = config.backendId,
+                backendProfileId = config.profileId,
+                model = config.model,
+                mode = config.mode,
+                approval = config.approval,
+                agentId = config.agent,
+            )
+            onStarted(config.agent, config.profileId, config.model)
+            onOpenSession(created)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Throwable) {
+            setVoiceMode(MemberVoiceMode.TEXT_VOICE)
+            snackbar?.show(failure.message?.takeIf { it.isNotBlank() } ?: createFailed)
+        }
+    }
+
     RiffetPageScaffold(
         modifier = Modifier.fillMaxSize().blurOnTap(),
         solidTopBar = true,
@@ -69,6 +127,27 @@ internal fun MemberPage(
         glow = header.glow,
         topBar = { header.content {} },
     ) { insets ->
+        if (voiceMode == MemberVoiceMode.VOICE_ONLY) {
+            MemberVoiceStage(
+                voice = VoiceSessionState(
+                    active = true,
+                    connected = false,
+                    mode = VoiceMode.Call,
+                    phase = VoicePhase.Idle,
+                ),
+                turnRunning = false,
+                memberHue = memberHue,
+                hasPendingInteraction = false,
+                contentPadding = insets,
+                onShowTextVoice = { setVoiceMode(MemberVoiceMode.TEXT_VOICE) },
+                onCloseVoice = { setVoiceMode(MemberVoiceMode.TEXT) },
+                onToggleMute = {},
+                onInterrupt = {},
+                onFinishTurn = {},
+                onReconnect = {},
+            )
+            return@RiffetPageScaffold
+        }
         val composer: @Composable () -> Unit = {
             if (project != null) MemberComposer(
                 store = store,
@@ -78,6 +157,30 @@ internal fun MemberPage(
                 parts = AssistantHomeParts(cards = {}, onStarted = onStarted, member = member),
                 onOpenSession = onOpenSession,
                 contentPadding = insets,
+                aboveComposer = if (voiceMode == MemberVoiceMode.TEXT_VOICE) ({
+                    MemberVoiceDock(
+                        voice = VoiceSessionState(
+                            active = true,
+                            connected = true,
+                            mode = VoiceMode.Call,
+                            phase = VoicePhase.Idle,
+                            listenOnly = true,
+                            muted = true,
+                        ),
+                        turnRunning = false,
+                        memberHue = memberHue,
+                        onExpandVoiceOnly = { setVoiceMode(MemberVoiceMode.VOICE_ONLY) },
+                        onCloseVoice = { setVoiceMode(MemberVoiceMode.TEXT) },
+                        onToggleMute = {},
+                        onInterrupt = {},
+                        onFinishTurn = {},
+                        onReconnect = {},
+                        horizontalPadding = 0.dp,
+                    )
+                }) else null,
+                trailingAccessory = if (fullDuplexVoiceSupported && voiceMode == MemberVoiceMode.TEXT) ({
+                    MemberVoiceOutputButton(onClick = { setVoiceMode(MemberVoiceMode.TEXT_VOICE) })
+                }) else null,
             )
         }
         val mark: @Composable () -> Unit = {

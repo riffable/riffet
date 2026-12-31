@@ -636,6 +636,10 @@ private fun HomeContent(
     serverUnavailableReason: String? = null,
     /** Uses the docked composer and its attachment panel. */
     newSession: Boolean = false,
+    /** Optional strip rendered directly above the composer card (e.g. member voice output dock). */
+    aboveComposer: (@Composable () -> Unit)? = null,
+    /** Optional bare trailing control placed at the composer's right edge when the draft is empty. */
+    trailingAccessory: (@Composable () -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val colors = LocalRiffetColors.current
@@ -908,6 +912,7 @@ private fun HomeContent(
                         slot()
                         Spacer(Modifier.height(metrics.controlInset / 2))
                     }
+                    aboveComposer?.invoke()
                     ComposerCard(
                         text = text,
                         onTextChange = { text = it },
@@ -966,6 +971,7 @@ private fun HomeContent(
                         },
                         onRemoveSessionReference = { reference -> references = references - reference },
                         focusRequester = composerFocus,
+                        trailingAccessory = trailingAccessory,
                     )
                 }
     }
@@ -1177,12 +1183,16 @@ internal fun MemberComposer(
     parts: AssistantHomeParts,
     onOpenSession: (Session) -> Unit,
     contentPadding: PaddingValues,
+    aboveComposer: (@Composable () -> Unit)? = null,
+    trailingAccessory: (@Composable () -> Unit)? = null,
 ) {
     HomeContent(
         store = store, listState = store.list.collectAsStateWhileShown(), api = api, target = project, config = config, slot = {},
         onOpenSession = onOpenSession, onImport = null,
         contentPadding = contentPadding, assistant = parts,
         newSession = true,
+        aboveComposer = aboveComposer,
+        trailingAccessory = trailingAccessory,
     )
 }
 

@@ -21,7 +21,14 @@ import riffet_mobile.shared.generated.resources.slash_question
 import riffet.ui.composer.fastSelection
 import riffet_mobile.shared.generated.resources.session_details
 import riffet.ui.voice.LocalFullDuplexVoice
+import riffet.ui.voice.MemberVoiceDock
+import riffet.ui.voice.MemberVoiceMode
+import riffet.ui.voice.MemberVoiceModeStore
+import riffet.ui.voice.MemberVoiceOutputButton
+import riffet.ui.voice.MemberVoiceStage
+import riffet.ui.voice.VoiceSessionState
 import riffet.ui.voice.rememberFullDuplexVoice
+import riffet.ui.team.rememberMemberHue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -893,7 +900,59 @@ fun SessionScreen(
     val remoteOffline by remember(store, current.id) {
         store.list.map { riffet.ui.home.serverBadgeFor(current.id, it)?.offline == true }.distinctUntilChanged()
     }.collectAsState(initial = riffet.ui.home.serverBadgeFor(current.id, store.list.value)?.offline == true)
-    val fullDuplexVoice = rememberFullDuplexVoice(store, current.id)
+    val fullDuplexVoice = rememberFullDuplexVoice(store, current.id, alwaysAvailable = member != null)
+    val hasStt by remember(store) {
+        store.list.map { !it.settings?.voiceInput?.recognizer.isNullOrBlank() }.distinctUntilChanged()
+    }.collectAsState(initial = !store.list.value.settings?.voiceInput?.recognizer.isNullOrBlank())
+    val voiceMode = if (member != null && fullDuplexVoice != null) {
+        MemberVoiceModeStore.modeFor(ownerId, member.id)
+    } else {
+        MemberVoiceMode.TEXT
+    }
+    ComposerStays(scrollAway, holding = voiceMode == MemberVoiceMode.VOICE_ONLY)
+    LaunchedEffect(scrollAway, voiceMode) { scrollAway.show() }
+    val setVoiceMode: (MemberVoiceMode) -> Unit = { next ->
+        if (member != null) MemberVoiceModeStore.setMode(ownerId, member.id, next)
+    }
+    val emptyVoiceState = remember { kotlinx.coroutines.flow.MutableStateFlow(VoiceSessionState()) }
+    val voiceSessionState by (fullDuplexVoice?.state ?: emptyVoiceState).collectAsState()
+    val memberHue = if (member != null) rememberMemberHue(member) else null
+    LaunchedEffect(voiceMode, fullDuplexVoice, current.id, hasStt) {
+        val controller = fullDuplexVoice ?: return@LaunchedEffect
+        val currentVoice = controller.state.value
+        val sameCall = (currentVoice.active || currentVoice.requestingPermission) &&
+            currentVoice.mode == riffet.contracts.VoiceMode.Call &&
+            currentVoice.sessionId == current.id
+        when (voiceMode) {
+            MemberVoiceMode.TEXT -> {
+                if ((currentVoice.active || currentVoice.requestingPermission) &&
+                    currentVoice.mode == riffet.contracts.VoiceMode.Call
+                ) {
+                    controller.stopSession()
+                }
+            }
+            MemberVoiceMode.TEXT_VOICE -> {
+                // Output is orthogonal to input: entering TEXT_VOICE starts pure voice output
+                // (MediaPlayback, no forced hot mic) so keyboard typing and composer dictation both work.
+                // Coming from VOICE_ONLY preserves the existing Call session without tearing down audio.
+                if (!sameCall) {
+                    controller.startCall(current.id, listenOnly = true, initialSttAvailable = hasStt)
+                }
+            }
+            MemberVoiceMode.VOICE_ONLY -> {
+                val canOpenLiveMic = hasStt &&
+                    currentVoice.sttAvailable &&
+                    currentVoice.errorCode != "MICROPHONE_DENIED"
+                if (!sameCall) {
+                    controller.startCall(current.id, listenOnly = !hasStt, initialSttAvailable = hasStt)
+                } else if (currentVoice.active && currentVoice.listenOnly && canOpenLiveMic) {
+                    controller.startCall(current.id, listenOnly = false, initialSttAvailable = true)
+                } else if (currentVoice.active && !currentVoice.listenOnly && currentVoice.muted && canOpenLiveMic) {
+                    controller.setMuted(false)
+                }
+            }
+        }
+    }
     CompositionLocalProvider(
         LocalFileAccess provides fileAccess,
         LocalSubagentOpen provides openSubagentPage,
@@ -985,7 +1044,7 @@ fun SessionScreen(
                 scrollAway = scrollAway,
                 bottomBarScrollsAway = true,
                 splitConversation = tabletop,
-                solidTopBar = !barCovers,
+                solidTopBar = !barCovers || voiceMode == MemberVoiceMode.VOICE_ONLY,
                 topBarTint = header?.tint,
                 glow = header?.glow,
                 // A solid bar closes on a hairline once the transcript runs under it.
@@ -1031,7 +1090,7 @@ fun SessionScreen(
                     // Only persistent cards and the input are measured in `chromePadding.bottom`.
                     // BlockageNotice and Composer errors float in `overlay`; InteractionCard lives at the transcript tail.
                     // A wide single pane (Pad, an unfolded phone) keeps the transcript's reading column.
-                    Column(
+                    if (voiceMode != MemberVoiceMode.VOICE_ONLY) Column(
                         Modifier
                             .fillMaxWidth()
                             .wrapContentWidth()
@@ -1039,6 +1098,25 @@ fun SessionScreen(
                             // Inside a tab the bar sits under the composer.
                             .padding(bottom = riffet.ui.page.LocalTabContentBottomPadding.current),
                     ) {
+                        if (voiceMode == MemberVoiceMode.TEXT_VOICE && fullDuplexVoice != null) {
+                            MemberVoiceDock(
+                                voice = voiceSessionState,
+                                turnRunning = running != null,
+                                memberHue = memberHue,
+                                onExpandVoiceOnly = { setVoiceMode(MemberVoiceMode.VOICE_ONLY) },
+                                onCloseVoice = { setVoiceMode(MemberVoiceMode.TEXT) },
+                                onToggleMute = fullDuplexVoice::toggleMute,
+                                onInterrupt = { fullDuplexVoice.stopPlayback("user") },
+                                onFinishTurn = { fullDuplexVoice.finishSpeaking(submit = true) },
+                                onReconnect = {
+                                    fullDuplexVoice.startCall(
+                                        current.id,
+                                        listenOnly = voiceSessionState.listenOnly || !hasStt,
+                                        initialSttAvailable = hasStt,
+                                    )
+                                },
+                            )
+                        }
                         // The composer is always mounted, even while the stream is down: a draft is still useful,
                         // and the send button reports the disconnected state instead of disappearing.
                         Composer(
@@ -1153,6 +1231,18 @@ fun SessionScreen(
                             restoreRun = restoreRun,
                             onRestoreHandled = { run -> if (restoreRun?.id == run.id) restoreRun = null },
                             background = presentation?.backgroundSubagents ?: 0,
+                            suppressDictation = voiceMode == MemberVoiceMode.TEXT_VOICE &&
+                                (voiceSessionState.active || voiceSessionState.requestingPermission) &&
+                                !voiceSessionState.listenOnly,
+                            onEditorFocus = if (
+                                voiceMode == MemberVoiceMode.TEXT_VOICE &&
+                                fullDuplexVoice != null &&
+                                !voiceSessionState.listenOnly &&
+                                !voiceSessionState.muted
+                            ) ({ fullDuplexVoice.setMuted(true) }) else null,
+                            trailingAccessory = if (member != null && fullDuplexVoice != null && voiceMode == MemberVoiceMode.TEXT) ({
+                                MemberVoiceOutputButton(onClick = { setVoiceMode(MemberVoiceMode.TEXT_VOICE) })
+                            }) else null,
                             // What the reader just sent is what they want to watch.
                             onSubmit = {
                                 activeFocus = null
@@ -1195,7 +1285,7 @@ fun SessionScreen(
 
                         // Turn navigator at TopEnd when transcript is visible, below any top floating notices.
                         AnimatedVisibility(
-                            visible = entered && visible.isNotEmpty(),
+                            visible = entered && visible.isNotEmpty() && voiceMode != MemberVoiceMode.VOICE_ONLY,
                             modifier = Modifier.align(Alignment.TopEnd).padding(top = topNoticeHeight + 4.dp, end = 8.dp),
                             enter = pageMotion.reveal(),
                             exit = pageMotion.conceal(),
@@ -1240,7 +1330,7 @@ fun SessionScreen(
                         // Bottom-end floating pills: offscreen confirmation recall pill + JumpToLatest.
                         // Offset upward by `floatingAboveHeight` so they never collide with BlockageNotice / errors.
                         AnimatedVisibility(
-                            visible = entered && visible.isNotEmpty(),
+                            visible = entered && visible.isNotEmpty() && voiceMode != MemberVoiceMode.VOICE_ONLY,
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(end = 8.dp, bottom = floatingAboveHeight + 4.dp)
@@ -1300,7 +1390,27 @@ fun SessionScreen(
                     lastRows.layout = layout
                     lastRows.tail = visible.lastOrNull()
                 }
-                AnimatedContent(
+                if (voiceMode == MemberVoiceMode.VOICE_ONLY && fullDuplexVoice != null) {
+                    MemberVoiceStage(
+                        voice = voiceSessionState,
+                        turnRunning = running != null,
+                        memberHue = memberHue,
+                        hasPendingInteraction = interactionCard != null,
+                        contentPadding = chromePadding,
+                        onShowTextVoice = { setVoiceMode(MemberVoiceMode.TEXT_VOICE) },
+                        onCloseVoice = { setVoiceMode(MemberVoiceMode.TEXT) },
+                        onToggleMute = fullDuplexVoice::toggleMute,
+                        onInterrupt = { fullDuplexVoice.stopPlayback("user") },
+                        onFinishTurn = { fullDuplexVoice.finishSpeaking(submit = true) },
+                        onReconnect = {
+                            fullDuplexVoice.startCall(
+                                current.id,
+                                listenOnly = !hasStt,
+                                initialSttAvailable = hasStt,
+                            )
+                        },
+                    )
+                } else AnimatedContent(
                     targetState = body,
                     modifier = Modifier.fillMaxSize(),
                     // Fixed-size slot: in-place state reveals (loading/empty/transcript) always fade, never slide horizontally.

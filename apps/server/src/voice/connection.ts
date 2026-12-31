@@ -86,6 +86,8 @@ export interface VoiceConnectionDeps {
   paceDownlink?: boolean;
   /** Override arbiter timings in tests. */
   arbiterConfig?: { aecWarmupMs: number; falseInterruptionTimeoutMs: number; eouMinSilenceMs: number; eouMaxSilenceMs: number };
+  /** Override client playback drain fallback timeout in tests (ms). */
+  drainFallbackMs?: number;
 }
 
 const MAX_STT_SAMPLES = (DICTATION_BUDGET.maxDurationMs / 1000) * VOICE_UPLINK_SAMPLE_RATE;
@@ -99,6 +101,9 @@ export class VoiceConnection {
   private language?: string;
   private voiceOverride?: string;
   private deviceTts = true;
+  private listenOnly = false;
+  private clientMuted = false;
+  private sttUnavailable = false;
 
   // Input (STT) state
   private sttState: 'idle' | 'opening' | 'open' | 'finishing' = 'idle';
@@ -116,6 +121,9 @@ export class VoiceConnection {
   // Output (TTS) state
   private nextGen = 0;
   private activeGen = 0;
+  private drainingGen = 0;
+  private drainTimer?: NodeJS.Timeout;
+  private activeEngine: 'server' | 'device' = 'device';
   private playbackController?: AbortController;
   private pacer?: VoicePacingOutput;
   private clientBufferedMs = 0;
@@ -142,7 +150,7 @@ export class VoiceConnection {
         if (gen !== this.activeGen || !this.pacer) return;
         this.pacer.pause();
         this.setPhase('paused');
-        if (this.sttState === 'idle') {
+        if (this.sttState === 'idle' && !this.listenOnly && !this.clientMuted && !this.sttUnavailable) {
           this.transientBargeInStt = true;
           void this.startInput();
         }
@@ -160,8 +168,8 @@ export class VoiceConnection {
       onConfirmInterrupt: (gen, playedMs) => {
         this.transientBargeInStt = false;
         this.stopOutput(gen, 'stopped', playedMs, true);
-        if (this.sttState === 'idle') void this.startInput();
-        else this.setPhase('listening');
+        if (this.sttState === 'idle' && !this.listenOnly && !this.clientMuted && !this.sttUnavailable) void this.startInput();
+        else if (this.sttState !== 'idle') this.setPhase('listening');
       },
       onAutoEndpoint: () => {
         if ((this.mode === 'call' || this.mode === 'turn') && (this.sttState === 'open' || this.sttState === 'opening')) {
@@ -200,6 +208,9 @@ export class VoiceConnection {
         this.handleBind(msg);
         return;
       case 'input.start':
+        this.listenOnly = false;
+        this.clientMuted = false;
+        this.sttUnavailable = false;
         void this.startInput(msg.language);
         return;
       case 'input.finish':
@@ -207,6 +218,14 @@ export class VoiceConnection {
         return;
       case 'input.cancel':
         this.cancelInput();
+        return;
+      case 'input.mute':
+        this.clientMuted = Boolean(msg.muted);
+        if (this.clientMuted) {
+          this.cancelInput();
+        } else if (this.canAutoListen() && this.phase !== 'thinking' && this.sttState === 'idle') {
+          void this.startInput();
+        }
         return;
       case 'output.read':
         void this.handleRead(msg);
@@ -220,13 +239,20 @@ export class VoiceConnection {
             // Rejected during AEC warmup: tell client to un-duck immediately.
             this.send({ type: 'output.resume', playbackGen: msg.playbackGen });
           }
+        } else if (this.drainingGen > 0 && msg.playbackGen === this.drainingGen) {
+          // Downlink stream already finished and client is draining tail audio; avoid leaving client ducked.
+          this.send({ type: 'output.resume', playbackGen: msg.playbackGen });
         }
         return;
       case 'output.stop':
         // Strict playbackGen check prevents a late abort from killing the next turn (xiaozhi #3437).
-        if (msg.playbackGen === this.activeGen) {
-          this.stopOutput(msg.playbackGen, 'stopped', safeMs(msg.playedMs), msg.reason === 'barge_in');
-          if (this.mode === 'call' && this.sttState === 'idle') void this.startInput();
+        if (msg.playbackGen === this.activeGen || (this.drainingGen > 0 && msg.playbackGen === this.drainingGen)) {
+          this.clearDrainWait();
+          if (msg.playbackGen === this.activeGen) {
+            this.stopOutput(msg.playbackGen, 'stopped', safeMs(msg.playedMs), msg.reason === 'barge_in');
+          }
+          if (this.canAutoListen() && this.sttState === 'idle') void this.startInput();
+          else if (!this.pacer) this.setPhase('idle');
         }
         return;
       case 'output.ack':
@@ -235,6 +261,13 @@ export class VoiceConnection {
           this.lastPlayedMs = Math.max(this.lastPlayedMs, safeMs(msg.playedMs));
           this.wakeLiveDrain();
         }
+        return;
+      case 'output.drained':
+        if (msg.playbackGen > 0 && msg.playbackGen === this.drainingGen) {
+          this.completePlaybackDrain(msg.playbackGen);
+        }
+        return;
+      case 'ping':
         return;
       default:
         this.sendError('VOICE_PROTOCOL', `Unexpected message ${(msg as { type?: string }).type}`, false);
@@ -245,6 +278,7 @@ export class VoiceConnection {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.idleTimer);
+    this.clearDrainWait();
     this.arbiter.dispose();
     this.detachTimeline();
     this.cancelInput();
@@ -253,11 +287,13 @@ export class VoiceConnection {
 
   private async handleHello(): Promise<void> {
     let streamingStt = false;
+    let sttAvailable = false;
     try {
       const stt = await this.deps.resolveStt();
       streamingStt = stt.streaming;
+      sttAvailable = true;
     } catch {
-      // STT may be off while TTS read-aloud is still used.
+      // STT may be off while TTS read-aloud or listen-only call is still used.
     }
     let ttsEngine: 'server' | 'device' = 'device';
     const probe = new AbortController();
@@ -273,8 +309,10 @@ export class VoiceConnection {
       type: 'ready',
       version: VOICE_PROTOCOL_VERSION,
       streamingStt,
+      sttAvailable,
       ttsEngine,
       downlink: { codec: 'pcm16', sampleRate: VOICE_DOWNLINK_SAMPLE_RATE },
+      features: { drained: true, mute: true, ping: true },
     });
   }
 
@@ -288,15 +326,20 @@ export class VoiceConnection {
       }
     }
     this.detachTimeline();
+    this.clearDrainWait();
+    this.cancelInput();
     this.mode = msg.mode;
     this.sessionId = msg.sessionId;
     this.language = msg.language;
     this.voiceOverride = msg.voice;
+    this.listenOnly = Boolean(msg.listenOnly);
+    this.clientMuted = false;
+    this.sttUnavailable = false;
     this.armedTurn = msg.mode === 'call';
     if (this.sessionId && (this.mode === 'call' || this.mode === 'turn')) {
       this.attachTimeline(this.sessionId);
     }
-    if (this.mode === 'call' && this.sttState === 'idle') {
+    if (this.canAutoListen() && this.sttState === 'idle') {
       void this.startInput();
     } else {
       this.setPhase('idle');
@@ -317,12 +360,13 @@ export class VoiceConnection {
     const vadSpeech = (header.flags & VOICE_FRAME_FLAGS.vadSpeech) !== 0;
     this.arbiter.observeUplinkVad(
       vadSpeech,
-      (this.mode === 'call' || this.mode === 'turn') && this.sttState === 'open' && !this.pacer,
+      (this.mode === 'call' || this.mode === 'turn') && this.sttState === 'open' && !this.pacer && !this.clientMuted,
       this.sttLatestText,
     );
 
     if (this.sttState !== 'opening' && this.sttState !== 'open') {
-      if (this.mode === 'call' && vadSpeech) void this.startInput();
+      // Never bypass BargeInArbiter or reopen STT while thinking, speaking, draining, or muted.
+      if (this.canAutoListen() && this.phase === 'idle' && vadSpeech) void this.startInput();
       return;
     }
     if (this.sttSamples >= MAX_STT_SAMPLES) return;
@@ -426,7 +470,7 @@ export class VoiceConnection {
       if (this.pacer && this.arbiter.isPaused) {
         const cls = this.arbiter.observeTranscript(text, this.pacer.recentTexts());
         if (cls !== 'interrupt') {
-          if (this.mode === 'call') void this.startInput();
+          if (this.canAutoListen()) void this.startInput();
           return;
         }
       }
@@ -434,6 +478,7 @@ export class VoiceConnection {
       const anchor = this.spokenAnchorForNextTurn;
       this.spokenAnchorForNextTurn = undefined;
       let submitted = false;
+      const willReopenCall = this.canAutoListen();
       if (submit && text && this.sessionId && (this.mode === 'turn' || this.mode === 'call')) {
         this.armedTurn = true;
         this.setPhase('thinking');
@@ -443,12 +488,13 @@ export class VoiceConnection {
           submitted = true;
         } catch (error) {
           this.sendError('TURN_SUBMIT_FAILED', error instanceof Error ? error.message : 'Failed to send message', true);
+          if (!willReopenCall && !this.pacer) this.setPhase('idle');
         }
-      } else if (!this.pacer) {
+      } else if (!this.pacer && !willReopenCall) {
         this.setPhase('idle');
       }
       this.send({ type: 'input.final', text, ...(submitted ? { submitted: true } : {}), ...(anchor ? { spokenAnchor: anchor } : {}) });
-      if (this.mode === 'call' && !submitted && !this.pacer) {
+      if (!submitted && willReopenCall) {
         void this.startInput();
       }
     } catch (error) {
@@ -473,6 +519,9 @@ export class VoiceConnection {
     const typed = error as { code?: unknown; retryable?: unknown } | undefined;
     const code = typeof typed?.code === 'string' ? typed.code : fallbackCode;
     const retryable = typeof typed?.retryable === 'boolean' ? typed.retryable : fallbackRetryable;
+    if (!retryable && (code === 'DICTATION_OFF' || code === 'RECOGNIZER_UNAVAILABLE' || code === 'RECOGNIZER_NOT_READY')) {
+      this.sttUnavailable = true;
+    }
     const message = error instanceof Error ? error.message : String(error);
     this.sendError(code, message.slice(0, 500), retryable);
     if (!this.pacer) this.setPhase('idle');
@@ -522,7 +571,12 @@ export class VoiceConnection {
     rawMarkdown: string,
     meta: { sessionId?: string; turnId?: string; rowKey?: string; voice?: string },
   ): Promise<void> {
+    this.clearDrainWait();
     this.stopOutput(this.activeGen, 'stopped', this.lastPlayedMs, false);
+    if (this.sttState !== 'idle' && !this.transientBargeInStt) {
+      this.arbiter.clearEou();
+      this.disposeInput();
+    }
     const gen = ++this.nextGen;
     this.activeGen = gen;
     const controller = new AbortController();
@@ -544,6 +598,7 @@ export class VoiceConnection {
 
     const pacer = new VoicePacingOutput(gen, this.socket, VOICE_DOWNLINK_SAMPLE_RATE, this.deps.paceDownlink !== false);
     this.pacer = pacer;
+    this.activeEngine = direct.engine;
     this.setPhase('speaking');
     this.send({
       type: 'output.start',
@@ -629,12 +684,19 @@ export class VoiceConnection {
         for (const row of change.upserts) this.onTimelineRow(row);
       } else if (change.type === 'outline') {
         const current = this.liveTurnId ? change.turns.find(t => t.turn === this.liveTurnId) : change.turns.at(-1);
-        if (current && current.status === 'completed' && this.liveSource) {
-          this.liveComplete = true;
-          this.liveSource.complete();
-          this.drainLiveSource();
-        } else if (current && (current.status === 'failed' || current.status === 'cancelled' || current.status === 'interrupted') && this.liveSource) {
-          this.resetLiveTurn();
+        if (current && current.status === 'completed') {
+          if (this.liveSource) {
+            this.liveComplete = true;
+            this.liveSource.complete();
+            this.drainLiveSource();
+          } else if (this.phase === 'thinking' && !this.pacer && this.drainingGen === 0) {
+            this.resumeIdleOrListening();
+          }
+        } else if (current && (current.status === 'failed' || current.status === 'cancelled' || current.status === 'interrupted')) {
+          if (this.liveSource) this.resetLiveTurn();
+          if (this.phase === 'thinking' && !this.pacer && this.drainingGen === 0) {
+            this.resumeIdleOrListening();
+          }
         }
       }
     });
@@ -688,6 +750,11 @@ export class VoiceConnection {
   private async pumpLiveSynthesis(): Promise<void> {
     if (this.liveFeeding || !this.livePacer) return;
     this.liveFeeding = true;
+    this.clearDrainWait();
+    if (this.sttState !== 'idle' && !this.transientBargeInStt) {
+      this.arbiter.clearEou();
+      this.disposeInput();
+    }
     const gen = ++this.nextGen;
     this.activeGen = gen;
     const controller = new AbortController();
@@ -711,6 +778,7 @@ export class VoiceConnection {
 
     const pacer = new VoicePacingOutput(gen, this.socket, VOICE_DOWNLINK_SAMPLE_RATE, this.deps.paceDownlink !== false);
     this.pacer = pacer;
+    this.activeEngine = direct.engine;
     this.setPhase('speaking');
     this.send({
       type: 'output.start',
@@ -791,6 +859,7 @@ export class VoiceConnection {
 
   private stopOutput(gen: number, reason: VoiceEndReason, playedMs: number, keepSpokenAnchor: boolean): void {
     if (gen <= 0 || gen !== this.activeGen) return;
+    this.clearDrainWait();
     const pacer = this.pacer;
     const resolved = pacer ? pacer.resolveSpoken(playedMs) : { spokenChars: 0, heardText: '' };
     if (keepSpokenAnchor && resolved.heardText) {
@@ -817,11 +886,65 @@ export class VoiceConnection {
     this.pacer.stop();
     this.pacer = undefined;
     this.send({ type: 'output.end', playbackGen: gen, reason });
-    if (this.mode === 'call' && !this.closed) {
+    if (reason === 'done' && this.mode === 'call' && !this.closed) {
+      // Wait for the client's AudioTrack / device TTS to actually finish emitting audio before reopening STT.
+      this.armDrainWait(gen);
+      return;
+    }
+    this.resumeIdleOrListening();
+  }
+
+  private canAutoListen(): boolean {
+    return (
+      !this.closed &&
+      this.mode === 'call' &&
+      !this.listenOnly &&
+      !this.clientMuted &&
+      !this.sttUnavailable &&
+      !this.pacer &&
+      this.drainingGen === 0
+    );
+  }
+
+  private resumeIdleOrListening(): void {
+    if (this.canAutoListen()) {
       this.setPhase('listening');
       if (this.sttState === 'idle') void this.startInput();
     } else {
       this.setPhase('idle');
+    }
+  }
+
+  private armDrainWait(gen: number): void {
+    this.clearDrainWait();
+    this.drainingGen = gen;
+    const fallbackMs = this.deps.drainFallbackMs ?? (
+      this.activeEngine === 'device'
+        ? 30_000
+        : Math.min(15_000, Math.max(2_000, this.clientBufferedMs + 1_500))
+    );
+    this.drainTimer = setTimeout(() => {
+      this.drainTimer = undefined;
+      if (this.drainingGen === gen) {
+        this.completePlaybackDrain(gen);
+      }
+    }, fallbackMs);
+    this.drainTimer.unref?.();
+  }
+
+  private clearDrainWait(): void {
+    this.drainingGen = 0;
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = undefined;
+    }
+  }
+
+  private completePlaybackDrain(gen: number): void {
+    if (this.closed || this.drainingGen !== gen) return;
+    this.clearDrainWait();
+    if (!this.pacer) {
+      this.resumeIdleOrListening();
     }
   }
 

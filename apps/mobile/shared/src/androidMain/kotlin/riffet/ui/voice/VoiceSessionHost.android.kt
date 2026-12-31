@@ -20,29 +20,45 @@ import riffet.ui.theme.LocalPageActive
 import riffet.ui.theme.LocalPageVisibility
 import riffet.ui.theme.collectAsStateWhileShown
 
+internal actual val fullDuplexVoiceSupported: Boolean = true
+
 @Composable
-internal actual fun rememberFullDuplexVoice(store: SessionStore, sessionId: String): VoiceSessionController? {
+internal actual fun rememberFullDuplexVoice(
+    store: SessionStore,
+    sessionId: String,
+    alwaysAvailable: Boolean,
+): VoiceSessionController? {
     val list by store.list.collectAsStateWhileShown()
     val directory = rememberPluginServer()?.plugins
     val inventory = directory?.state?.collectAsStateWhileShown()?.value
     val hasStt = !list.settings?.voiceInput?.recognizer.isNullOrBlank()
     val hasTts = inventory?.plugins?.any { it.replyOutput != null } == true
-    if (!hasStt && !hasTts) return null
+    if (!alwaysAvailable && !hasStt && !hasTts) return null
 
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { _ ->
-        // Permission answer hands control back cleanly; user taps again to begin capture.
-    }
-    val askPermission by androidx.compose.runtime.rememberUpdatedState {
-        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    val pendingMicResume = remember(store, sessionId) { mutableListOf<(Boolean) -> Unit>() }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val callbacks = pendingMicResume.toList()
+        pendingMicResume.clear()
+        callbacks.forEach { it(granted) }
     }
 
     val holder = remember(store, sessionId) {
-        val engine = AndroidVoiceAudioEngine(context, requestMicPermission = { askPermission() })
-        val controller = store.voice(scope, engine)
-        engine to controller
+        lateinit var controllerRef: VoiceSessionController
+        val engine = AndroidVoiceAudioEngine(
+            context = context,
+            requestMicPermission = {
+                val token = controllerRef.beginPermissionRequest(sessionId)
+                pendingMicResume.add { granted ->
+                    controllerRef.onMicPermissionResult(token, sessionId, granted)
+                }
+                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            },
+        )
+        controllerRef = store.voice(scope, engine)
+        engine to controllerRef
     }
     val (engine, controller) = holder
     val pageActive = LocalPageActive.current

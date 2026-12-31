@@ -407,7 +407,7 @@ internal fun HomeShell(
     val away = rememberScrollAway()
     val tabContent: @Composable () -> Unit = {
         CompositionLocalProvider(LocalTabChrome provides chrome,
-            LocalTabContentBottomPadding provides if (!rail && chrome.pushed == 0) barHeight else 0.dp,
+            LocalTabContentBottomPadding provides if (!rail && !chrome.barHidden) barHeight else 0.dp,
             LocalScrollAway provides away.takeIf { !rail && !tabletPanes },
             content = content)
     }
@@ -480,7 +480,7 @@ internal fun HomeShell(
     // The keyboard covers the bar the way a chat app's does: the bar never leaves the layout, and the
     // page above it only gives up what the keyboard rises past the bar. The page follows the inset
     // frame by frame and settles back on the bar, so nothing moves twice.
-    val barShown = chrome.pushed == 0
+    val barShown = !chrome.barHidden
     // A page pushed inside a tab takes the bar's room at once (it is laid out full height from its
     // first frame), while the bar itself slides down out of the way over it, and back up on return.
     val hidden = animateFloatAsState(if (barShown) 0f else 1f, motion.spatialFraction(), label = "bar")

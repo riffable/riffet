@@ -41,7 +41,7 @@ private fun lucide(name: String, pathData: String, strokeWidth: Float = 1.25f, f
         )
         .build()
 
-/** Created on first use: a screen touches a handful of these, not all 99. */
+/** Created on first use: a screen touches a handful of these, not all 101. */
 internal object LucideIcons {
     /** lucide `activity`. */
     val Activity: ImageVector by lazy {
@@ -96,6 +96,14 @@ internal object LucideIcons {
         lucide(
             "ArrowRightLeft",
             "M0 0m16 3 4 4-4 4M20 7H4M0 0m8 21-4-4 4-4M4 17h16",
+        )
+    }
+
+    /** lucide `audio-lines`. */
+    val AudioLines: ImageVector by lazy {
+        lucide(
+            "AudioLines",
+            "M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3",
         )
     }
 
@@ -498,6 +506,14 @@ internal object LucideIcons {
         lucide(
             "Mic",
             "M12 19v3M19 10v2a7 7 0 0 1-14 0v-2M12 2H12A3 3 0 0 1 15 5V12A3 3 0 0 1 12 15H12A3 3 0 0 1 9 12V5A3 3 0 0 1 12 2Z",
+        )
+    }
+
+    /** lucide `mic-off`. */
+    val MicOff: ImageVector by lazy {
+        lucide(
+            "MicOff",
+            "M2 2L22 22M18.89 13.23A7.12 7.12 0 0 0 19 12v-2M5 10v2a7 7 0 0 0 12 5M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12M12 19L12 22",
         )
     }
 

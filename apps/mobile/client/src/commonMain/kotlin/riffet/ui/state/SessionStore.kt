@@ -894,6 +894,19 @@ class SessionStore(
         extensionsOff: List<String>?,
     ): Session = lists.createSession(projectId, prompt, attachments, backendId, backendProfileId, model, mode, approval, context, agentId, toolGroups, extensionsOff, agentMemberId)
 
+    /** Creates an empty conversation for a team member so voice-only mode can bind immediately. */
+    @Throws(Exception::class)
+    suspend fun createIdleMemberSession(
+        projectId: String,
+        agentMemberId: String,
+        backendId: NativeBackendId? = null,
+        backendProfileId: String? = null,
+        model: String? = null,
+        mode: String? = null,
+        approval: String? = null,
+        agentId: String? = null,
+    ): Session = lists.createIdleMemberSession(projectId, agentMemberId, backendId, backendProfileId, model, mode, approval, agentId)
+
     /** Creates an empty conversation on the named peer with the member's own defaults. */
     @Throws(Exception::class)
     suspend fun createLinkedMemberSession(serverId: String, memberId: String, projectId: String, clientSessionId: String): Session =

@@ -45,6 +45,7 @@ import riffet.shared.NativeSessionCreateInput
 import riffet.shared.PromptContextReference
 import riffet.shared.RiffetApi
 import riffet.shared.convertSessionToWorkItem
+import riffet.shared.createIdleSession
 import riffet.shared.RiffetHttpException
 import riffet.shared.RiffetNetworkException
 import riffet.shared.RiffetUnauthenticatedException
@@ -1171,6 +1172,39 @@ internal class SessionLists(
         requireCurrent(current)
         foldCreated(result, target)
         return result.session
+    }
+
+    suspend fun createIdleMemberSession(
+        projectId: String,
+        memberId: String,
+        backendId: NativeBackendId? = null,
+        backendProfileId: String? = null,
+        model: String? = null,
+        mode: String? = null,
+        approval: String? = null,
+        agentId: String? = null,
+    ): Session {
+        val target = api.locator.serverOf(projectId)
+        val clientSessionId = newClientId()
+        if (target != null) {
+            return createLinkedMemberSession(target, memberId, projectId, clientSessionId)
+        }
+        val current = captureServer(null)
+        requireCurrent(current)
+        val session = api.forServer(null).createIdleSession(
+            projectId = projectId,
+            memberId = memberId,
+            clientSessionId = clientSessionId,
+            backendId = backendId?.takeIf { agentId == null } ?: agentId?.let(AgentIds::builtin),
+            agentId = agentId?.takeIf { AgentIds.builtin(it) == null },
+            backendProfileId = backendProfileId,
+            model = model,
+            mode = mode,
+            approval = approval,
+        )
+        requireCurrent(current)
+        applySession(session, null, localChange = true)
+        return session
     }
 
     suspend fun createLinkedMemberSession(serverId: String, memberId: String, projectId: String, clientSessionId: String): Session {

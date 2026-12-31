@@ -72,7 +72,11 @@ internal class AndroidAudioRouter(private val context: Context) {
             if (mode == VoiceAudioMode.Idle) return@post
             activeMode = mode
             callbacks = cb
-            requestFocusLocked(mode)
+            // MediaPlayback (voice output only) acquires AudioFocus lazily when speech starts
+            // so sitting idle in TEXT_VOICE never ducks background media or fights dictation.
+            if (mode != VoiceAudioMode.MediaPlayback) {
+                requestFocusLocked(mode)
+            }
             registerNoisyLocked()
             registerRecordingSilenceLocked()
             if (mode == VoiceAudioMode.FullDuplex) {
@@ -82,6 +86,18 @@ internal class AndroidAudioRouter(private val context: Context) {
                 selectBestCommunicationDeviceLocked()
                 registerRoutingWatchersLocked()
                 startKeepaliveLocked()
+            }
+        }
+    }
+
+    /** Acquire or release AudioFocus lazily for `MediaPlayback` sessions around active speech. */
+    fun setMediaFocusNeeded(needed: Boolean) {
+        handler.post {
+            if (activeMode != VoiceAudioMode.MediaPlayback) return@post
+            if (needed) {
+                if (focusRequest == null) requestFocusLocked(VoiceAudioMode.MediaPlayback)
+            } else {
+                abandonFocusLocked()
             }
         }
     }

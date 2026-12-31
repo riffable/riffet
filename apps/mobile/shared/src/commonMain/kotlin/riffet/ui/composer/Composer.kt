@@ -256,6 +256,12 @@ fun Composer(
     configSwitching: Boolean = false,
     /** Background subagents running while the main agent is idle ([riffet.ui.timeline.TimelinePresentation.backgroundSubagents]). */
     background: Int = 0,
+    /** Hide composer dictation mic / hold-to-talk while a live full-duplex call owns the microphone. */
+    suppressDictation: Boolean = false,
+    /** Notifies the host when the text editor gains focus (e.g. to pause an active live mic). */
+    onEditorFocus: (() -> Unit)? = null,
+    /** Optional bare trailing control (e.g. member voice output button) placed at the composer's right edge. */
+    trailingAccessory: (@Composable () -> Unit)? = null,
     /** A message is on its way: the transcript resumes following its tail. */
     onSubmit: () -> Unit = {},
     writeScope: CoroutineScope? = null,
@@ -396,7 +402,13 @@ fun Composer(
     var scheduledAt by remember(session.id) { mutableStateOf<Long?>(null) }
     var sendLaterBusy by remember(session.id) { mutableStateOf(false) }
 
-    val dictation = rememberComposerDictation(store)
+    val rawDictation = rememberComposerDictation(store)
+    val dictation = rawDictation.takeUnless { suppressDictation }
+    LaunchedEffect(suppressDictation, rawDictation) {
+        if (suppressDictation && rawDictation?.state?.value?.active == true) {
+            rawDictation.close()
+        }
+    }
     val dictating = dictationActive(dictation)
     riffet.ui.timeline.ReplyDictationEffect(dictating)
 
@@ -712,6 +724,8 @@ fun Composer(
             openMentionIndex = editingMentionIndex,
             onOpenMentionModel = if (api != null) ({ index -> editingMentionIndex = index }) else null,
             mentionServerId = serverId,
+            onEditorFocus = onEditorFocus,
+            trailingAccessory = trailingAccessory,
         )
 
         val targetIndex = editingMentionIndex
@@ -847,6 +861,8 @@ internal fun ComposerCard(
     sendLaterEnabled: Boolean = false,
     onPickSendLater: ((Long) -> Unit)? = null,
     onClearSendLater: (() -> Unit)? = null,
+    onEditorFocus: (() -> Unit)? = null,
+    trailingAccessory: (@Composable () -> Unit)? = null,
 ) {
     val metrics = LocalInterfaceStyle.current.metrics
     val motion = LocalRiffetMotion.current
@@ -1466,6 +1482,7 @@ internal fun ComposerCard(
                     // inside it is never the node this observer reports as `isFocused`.
                     .onFocusChanged {
                         focused = it.hasFocus
+                        if (it.hasFocus) onEditorFocus?.invoke()
                         if (it.hasFocus && ime.getBottom(imeDensity) > 0) wantsIme = true
                         if (it.hasFocus && voice && !dictating) setVoice(false)
                     }
@@ -1588,6 +1605,11 @@ internal fun ComposerCard(
                     )
                 }
             }
+            if (!singleLineDock && compact && trailingAccessory != null && !(stoppable && onStop != null)) {
+                Box(Modifier.padding(end = 4.dp)) {
+                    trailingAccessory()
+                }
+            }
         }
         }
 
@@ -1669,6 +1691,10 @@ internal fun ComposerCard(
                     ) else if (settings != null) SettingsChip(settings, onBeforeOpen = dismissOpenTrigger)
                 }
                 Spacer(Modifier.width(metrics.controlInset * 2 / 3))
+                if (trailingAccessory != null && text.isBlank() && !(stoppable && (stopping || sendBusy && stopEnabled) && onStop != null)) {
+                    trailingAccessory()
+                    Spacer(Modifier.width(metrics.controlInset / 3))
+                }
                 // Send and stop trade places with a quick scale and fade, not a cut.
                 AnimatedContent(
                     targetState = stoppable && (stopping || text.isBlank() || sendBusy && stopEnabled) && onStop != null,

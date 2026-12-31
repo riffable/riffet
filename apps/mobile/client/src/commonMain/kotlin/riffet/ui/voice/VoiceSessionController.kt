@@ -51,23 +51,44 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
 private const val TAG = "VoiceSession"
 private const val ACK_INTERVAL_MS = 200L
+private const val KEEPALIVE_INTERVAL_MS = 60_000L
 
 data class VoiceSessionState(
     val active: Boolean = false,
+    val connected: Boolean = false,
+    val requestingPermission: Boolean = false,
     val mode: VoiceMode = VoiceMode.Dictation,
     val phase: VoicePhase = VoicePhase.Idle,
     val sessionId: String? = null,
     val playingRowKey: String? = null,
     val playbackGen: Int = 0,
     val ttsEngine: String = "device",
+    val sttAvailable: Boolean = true,
+    val listenOnly: Boolean = false,
     val hwAec: Boolean = false,
     val muted: Boolean = false,
     val micSilenced: Boolean = false,
     val level: Float = 0f,
+    val outputLevel: Float = 0f,
     val partialText: String = "",
     val spokenSubtitle: String = "",
+    val errorCode: String? = null,
     val error: String? = null,
 )
+
+internal fun pcm16Rms(bytes: ByteArray): Float {
+    val samples = bytes.size / 2
+    if (samples <= 0) return 0f
+    var sumSq = 0.0
+    for (i in 0 until samples) {
+        val lo = bytes[i * 2].toInt() and 0xff
+        val hi = bytes[i * 2 + 1].toInt()
+        val sample = (hi shl 8) or lo
+        val norm = sample / 32768.0
+        sumSq += norm * norm
+    }
+    return kotlin.math.sqrt(sumSq / samples).toFloat().coerceIn(0f, 1f)
+}
 
 /**
  * Shared KMP full-duplex voice controller over `GET /api/voice/ws` (`docs/design/full-duplex-voice.md`).
@@ -93,6 +114,9 @@ class VoiceSessionController(
     @Volatile private var closed = false
     @Volatile private var outputEndReceived = false
     @Volatile private var receivedAudioForGen = false
+    @Volatile private var serverSupportsDrain = false
+    @Volatile private var serverSupportsMute = false
+    @Volatile private var serverSupportsPing = false
     private var socketJob: Job? = null
     private var ackJob: Job? = null
 
@@ -102,6 +126,7 @@ class VoiceSessionController(
 
     private var currentMode: VoiceMode = VoiceMode.Dictation
     private var currentSessionId: String? = null
+    private var currentListenOnly: Boolean = false
     private var pendingRead: PendingRead? = null
     private var readFallback: (() -> Unit)? = null
     private var pendingInputStart = false
@@ -155,12 +180,13 @@ class VoiceSessionController(
                 VoiceAudioInterruptReason.PermissionDenied, VoiceAudioInterruptReason.AudioError -> "user"
             }
             if (reason == VoiceAudioInterruptReason.PermissionDenied) {
-                _state.update { it.copy(error = "microphone_denied") }
+                _state.update { it.copy(errorCode = "MICROPHONE_DENIED", error = "microphone_denied") }
                 scope.launch(Dispatchers.Main) { stopSession() }
                 return
             }
             stopPlayback(stopReason)
-            if (currentMode != VoiceMode.ReadAloud) {
+            // Listen-only voice output (TEXT_VOICE) keeps its session alive across transient media focus changes.
+            if (currentMode != VoiceMode.ReadAloud && !(currentMode == VoiceMode.Call && currentListenOnly)) {
                 scope.launch(Dispatchers.Main) { stopSession() }
             }
         }
@@ -198,6 +224,22 @@ class VoiceSessionController(
         voice: String? = null,
         onUnsupportedFallback: (() -> Unit)? = null,
     ) {
+        if (_state.value.active && currentMode == VoiceMode.Call && currentSessionId == sessionId) {
+            if (_state.value.playingRowKey == rowKey && activeGen > 0) {
+                stopPlayback("user")
+                return
+            }
+            _state.update { it.copy(playingRowKey = rowKey) }
+            sendJson(buildJsonObject {
+                put("type", "output.read")
+                put("sessionId", sessionId)
+                if (!turnId.isNullOrEmpty()) put("turnId", turnId)
+                put("rowKey", rowKey)
+                if (!text.isNullOrEmpty()) put("text", text)
+                if (!voice.isNullOrEmpty()) put("voice", voice)
+            })
+            return
+        }
         if (_state.value.active && _state.value.playingRowKey == rowKey && currentMode == VoiceMode.ReadAloud) {
             stopSession()
             return
@@ -232,23 +274,93 @@ class VoiceSessionController(
         })
     }
 
-    /** Start explicit hands-free full-duplex call mode bound to [sessionId]. */
-    fun startCall(sessionId: String) {
+    /** Mark that an OS microphone permission prompt is in flight for [sessionId]; returns a cancellation token. */
+    fun beginPermissionRequest(sessionId: String): Int {
+        val token = sessionSeq.addAndFetch(1)
+        activeToken = token
+        currentMode = VoiceMode.Call
+        currentSessionId = sessionId
+        currentListenOnly = false
+        _state.value = VoiceSessionState(
+            active = false,
+            connected = false,
+            requestingPermission = true,
+            mode = VoiceMode.Call,
+            phase = VoicePhase.Idle,
+            sessionId = sessionId,
+        )
+        return token
+    }
+
+    /** Complete a pending microphone permission request if the session has not moved on since [token]. */
+    fun onMicPermissionResult(token: Int, sessionId: String, granted: Boolean) {
+        if (closed || activeToken != token) return
+        if (granted) {
+            startCall(sessionId, listenOnly = false)
+        } else {
+            startCall(
+                sessionId = sessionId,
+                listenOnly = true,
+                initialErrorCode = "MICROPHONE_DENIED",
+                initialError = "microphone_denied",
+            )
+        }
+    }
+
+    /** Start explicit hands-free full-duplex or listen-only call mode bound to [sessionId]. */
+    fun startCall(
+        sessionId: String,
+        listenOnly: Boolean = false,
+        initialSttAvailable: Boolean = true,
+        initialErrorCode: String? = null,
+        initialError: String? = null,
+    ) {
         startMode(
             mode = VoiceMode.Call,
             sessionId = sessionId,
-            audioMode = VoiceAudioMode.FullDuplex,
+            audioMode = if (listenOnly) VoiceAudioMode.MediaPlayback else VoiceAudioMode.FullDuplex,
             read = null,
-            startInput = true,
+            startInput = !listenOnly,
+            listenOnly = listenOnly,
+            initialSttAvailable = initialSttAvailable,
+            initialErrorCode = initialErrorCode,
+            initialError = initialError,
             fallback = null,
         )
     }
 
+    /** Explicitly mute or unmute microphone uplink while remaining in `Call` or `Turn` mode. */
+    fun setMuted(muted: Boolean) {
+        val current = _state.value
+        if (current.mode == VoiceMode.Call && current.listenOnly) {
+            if (!muted && current.sttAvailable && current.sessionId != null) {
+                startCall(current.sessionId, listenOnly = false)
+            }
+            return
+        }
+        if (current.muted == muted) return
+        engine.setMuted(muted)
+        if (serverSupportsMute) {
+            sendJson(buildJsonObject {
+                put("type", "input.mute")
+                put("muted", muted)
+            })
+        } else if (muted) {
+            sendJson(buildJsonObject { put("type", "input.cancel") })
+        }
+        _state.update {
+            it.copy(
+                muted = muted,
+                level = if (muted) 0f else it.level,
+                partialText = if (muted) "" else it.partialText,
+                phase = if (muted && it.phase == VoicePhase.Listening) VoicePhase.Idle else it.phase,
+            )
+        }
+    }
+
     /** Toggle microphone mute while remaining in `Call` or `Turn` mode. */
     fun toggleMute() {
-        val next = !_state.value.muted
-        engine.setMuted(next)
-        _state.update { it.copy(muted = next, level = if (next) 0f else it.level) }
+        setMuted(!_state.value.muted)
     }
 
     /** Immediately silence current playback (<30 ms local flush) without dropping the call session. */
@@ -274,8 +386,9 @@ class VoiceSessionController(
             it.copy(
                 playingRowKey = null,
                 playbackGen = 0,
+                outputLevel = 0f,
                 spokenSubtitle = "",
-                phase = if (it.mode == VoiceMode.Call && it.active) VoicePhase.Listening else VoicePhase.Idle,
+                phase = if (it.mode == VoiceMode.Call && it.active && !it.listenOnly && !it.muted && it.sttAvailable) VoicePhase.Listening else VoicePhase.Idle,
             )
         }
     }
@@ -287,9 +400,13 @@ class VoiceSessionController(
         outputEndReceived = false
         pendingDeviceSegments.store(0)
         receivedAudioForGen = false
+        serverSupportsDrain = false
+        serverSupportsMute = false
+        serverSupportsPing = false
         pendingRead = null
         readFallback = null
         pendingInputStart = false
+        currentListenOnly = false
         ackJob?.cancel()
         ackJob = null
         socketJob?.cancel()
@@ -314,12 +431,19 @@ class VoiceSessionController(
         receivedAudioForGen = false
         engine.setSpeaking(false)
         engine.setDucked(false)
+        if (serverSupportsDrain) {
+            sendJson(buildJsonObject {
+                put("type", "output.drained")
+                put("playbackGen", gen)
+            })
+        }
         _state.update {
             it.copy(
                 playbackGen = 0,
                 playingRowKey = null,
+                outputLevel = 0f,
                 spokenSubtitle = "",
-                phase = if (currentMode == VoiceMode.Call) VoicePhase.Listening else VoicePhase.Idle,
+                phase = if (currentMode == VoiceMode.Call && !currentListenOnly && !it.muted && it.sttAvailable) VoicePhase.Listening else VoicePhase.Idle,
             )
         }
         if (currentMode == VoiceMode.ReadAloud || currentMode == VoiceMode.Turn) {
@@ -336,6 +460,10 @@ class VoiceSessionController(
         audioMode: VoiceAudioMode,
         read: PendingRead?,
         startInput: Boolean,
+        listenOnly: Boolean = false,
+        initialSttAvailable: Boolean = true,
+        initialErrorCode: String? = null,
+        initialError: String? = null,
         fallback: (() -> Unit)?,
     ) {
         stopSession()
@@ -344,6 +472,7 @@ class VoiceSessionController(
         closed = false
         currentMode = mode
         currentSessionId = sessionId
+        currentListenOnly = listenOnly
         pendingRead = read
         readFallback = fallback
         pendingInputStart = startInput
@@ -352,36 +481,52 @@ class VoiceSessionController(
                 mode = audioMode,
                 sampleRateOut = VOICE_DOWNLINK_SAMPLE_RATE,
                 callbacks = audioCallbacks,
-                keepAliveInBackground = mode == VoiceMode.Call,
+                keepAliveInBackground = mode == VoiceMode.Call && !listenOnly,
             )
         }.onFailure {
             AppLog.log(TAG, "engine.start failed: ${it.message}")
         }.getOrDefault(false)
         if (!started) {
             readFallback = null
-            _state.value = VoiceSessionState(mode = mode, sessionId = sessionId)
+            // If `requestMicPermission` ran inside `engine.start`, `beginPermissionRequest` already bumped `activeToken`.
+            if (activeToken == token) {
+                _state.value = VoiceSessionState(mode = mode, sessionId = sessionId, listenOnly = listenOnly)
+            }
             return
         }
         val caps = engine.capabilities()
         _state.value = VoiceSessionState(
             active = true,
+            connected = false,
+            requestingPermission = false,
             mode = mode,
-            phase = if (startInput) VoicePhase.Listening else VoicePhase.Speaking,
+            phase = if (read != null) VoicePhase.Speaking else VoicePhase.Idle,
             sessionId = sessionId,
             playingRowKey = read?.rowKey,
+            sttAvailable = initialSttAvailable,
+            listenOnly = listenOnly,
+            muted = listenOnly,
             hwAec = caps.hwAec,
+            errorCode = initialErrorCode,
+            error = initialError,
         )
         socketJob = scope.launch(Dispatchers.Default) {
-            runSocket(token, mode, sessionId, caps)
+            runSocket(token, mode, sessionId, listenOnly, caps)
         }
     }
 
-    private suspend fun runSocket(token: Int, mode: VoiceMode, sessionId: String?, caps: VoiceAudioCapabilities) {
+    private suspend fun runSocket(
+        token: Int,
+        mode: VoiceMode,
+        sessionId: String?,
+        listenOnly: Boolean,
+        caps: VoiceAudioCapabilities,
+    ) {
         try {
             entryApi.voiceSocket {
                 if (activeToken != token) return@voiceSocket
                 sendHello(caps)
-                sendBind(mode, sessionId)
+                sendBind(mode, sessionId, listenOnly)
                 pendingRead?.let { read ->
                     sendRead(read)
                     pendingRead = null
@@ -422,6 +567,14 @@ class VoiceSessionController(
                         }
                     }
                 }
+                val keepaliveJob = if (mode == VoiceMode.Call) launch {
+                    while (isActive && activeToken == token) {
+                        delay(KEEPALIVE_INTERVAL_MS)
+                        if (serverSupportsPing) {
+                            sendJson(buildJsonObject { put("type", "ping") })
+                        }
+                    }
+                } else null
                 ackJob = myAckJob
 
                 try {
@@ -436,6 +589,7 @@ class VoiceSessionController(
                 } finally {
                     writer.cancel()
                     myAckJob.cancel()
+                    keepaliveJob?.cancel()
                     if (ackJob === myAckJob) ackJob = null
                 }
             }
@@ -461,7 +615,18 @@ class VoiceSessionController(
                 outputEndReceived = false
                 pendingDeviceSegments.store(0)
                 runCatching { engine.close() }
-                _state.update { it.copy(active = false, phase = VoicePhase.Idle, playingRowKey = null, playbackGen = 0, level = 0f) }
+                _state.update {
+                    it.copy(
+                        active = false,
+                        connected = false,
+                        requestingPermission = false,
+                        phase = VoicePhase.Idle,
+                        playingRowKey = null,
+                        playbackGen = 0,
+                        level = 0f,
+                        outputLevel = 0f,
+                    )
+                }
             }
         }
     }
@@ -472,6 +637,8 @@ class VoiceSessionController(
         // Hard generation gate at WS receive boundary: stale frames are dropped in O(1).
         if (frame.header.playbackGen != activeGen || activeGen <= 0) return
         receivedAudioForGen = true
+        val rms = pcm16Rms(frame.payload)
+        _state.update { it.copy(outputLevel = rms) }
         engine.enqueuePcm(frame.header.seqOrTsMs, frame.payload)
     }
 
@@ -480,11 +647,48 @@ class VoiceSessionController(
         when (obj["type"]?.jsonPrimitive?.contentOrNull) {
             "ready" -> {
                 val ttsEngine = obj["ttsEngine"]?.jsonPrimitive?.contentOrNull ?: "device"
-                _state.update { it.copy(ttsEngine = ttsEngine) }
+                val sttAvailable = obj["sttAvailable"]?.jsonPrimitive?.booleanOrNull ?: true
+                val features = obj["features"] as? JsonObject
+                serverSupportsDrain = features?.get("drained")?.jsonPrimitive?.booleanOrNull == true
+                serverSupportsMute = features?.get("mute")?.jsonPrimitive?.booleanOrNull == true
+                serverSupportsPing = features?.get("ping")?.jsonPrimitive?.booleanOrNull == true
+                if (!sttAvailable && currentMode == VoiceMode.Call && !currentListenOnly) {
+                    // Release mic hardware, MODE_IN_COMMUNICATION, and foreground service by downgrading to MediaPlayback.
+                    val sid = currentSessionId
+                    val token = activeToken
+                    if (sid != null) {
+                        scope.launch(Dispatchers.Main) {
+                            if (activeToken == token && !closed) {
+                                startCall(sid, listenOnly = true, initialSttAvailable = false)
+                            }
+                        }
+                        return
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        connected = true,
+                        requestingPermission = false,
+                        ttsEngine = ttsEngine,
+                        sttAvailable = sttAvailable,
+                        listenOnly = it.listenOnly || !sttAvailable,
+                        muted = if (!sttAvailable && it.mode == VoiceMode.Call) true else it.muted,
+                    )
+                }
             }
             "state" -> {
                 val phase = VoicePhase.fromWire(obj["phase"]?.jsonPrimitive?.contentOrNull)
-                _state.update { it.copy(phase = phase) }
+                // Keep local Speaking/Paused intact while AudioTrack or device TTS is still draining activeGen.
+                if (activeGen > 0 && phase != VoicePhase.Speaking && phase != VoicePhase.Paused) {
+                    return
+                }
+                _state.update {
+                    it.copy(
+                        connected = true,
+                        phase = if (it.muted && phase == VoicePhase.Listening) VoicePhase.Idle else phase,
+                        outputLevel = if (phase == VoicePhase.Speaking) it.outputLevel else 0f,
+                    )
+                }
             }
             "input.partial" -> {
                 val segments = obj["segments"]?.jsonArray?.mapNotNull { elem ->
@@ -521,6 +725,7 @@ class VoiceSessionController(
                         ttsEngine = engineKind,
                         phase = VoicePhase.Speaking,
                         spokenSubtitle = "",
+                        errorCode = null,
                         error = null,
                     )
                 }
@@ -562,8 +767,36 @@ class VoiceSessionController(
                 }
             }
             "error" -> {
+                val code = obj["code"]?.jsonPrimitive?.contentOrNull
                 val message = obj["message"]?.jsonPrimitive?.contentOrNull ?: "Voice error"
-                _state.update { it.copy(error = message) }
+                val sttOff = code == "DICTATION_OFF" || code == "RECOGNIZER_UNAVAILABLE" || code == "RECOGNIZER_NOT_READY"
+                if (sttOff && currentMode == VoiceMode.Call && !currentListenOnly) {
+                    val sid = currentSessionId
+                    val token = activeToken
+                    if (sid != null) {
+                        scope.launch(Dispatchers.Main) {
+                            if (activeToken == token && !closed) {
+                                startCall(
+                                    sessionId = sid,
+                                    listenOnly = true,
+                                    initialSttAvailable = false,
+                                    initialErrorCode = code,
+                                    initialError = message,
+                                )
+                            }
+                        }
+                        return
+                    }
+                }
+                _state.update {
+                    it.copy(
+                        sttAvailable = if (sttOff) false else it.sttAvailable,
+                        listenOnly = if (sttOff && it.mode == VoiceMode.Call) true else it.listenOnly,
+                        muted = if (sttOff && it.mode == VoiceMode.Call) true else it.muted,
+                        errorCode = code,
+                        error = message,
+                    )
+                }
             }
         }
     }
@@ -594,11 +827,12 @@ class VoiceSessionController(
         })
     }
 
-    private suspend fun DefaultClientWebSocketSession.sendBind(mode: VoiceMode, sessionId: String?) {
+    private suspend fun DefaultClientWebSocketSession.sendBind(mode: VoiceMode, sessionId: String?, listenOnly: Boolean) {
         sendJsonDirect(buildJsonObject {
             put("type", "session.bind")
             put("mode", mode.wire)
             if (!sessionId.isNullOrEmpty()) put("sessionId", sessionId)
+            if (listenOnly) put("listenOnly", true)
         })
     }
 

@@ -136,6 +136,7 @@ interface HarnessOptions {
   resolveTts?: VoiceConnectionDeps['resolveTts'];
   paceDownlink?: boolean;
   arbiterConfig?: Partial<NonNullable<VoiceConnectionDeps['arbiterConfig']>>;
+  drainFallbackMs?: number;
 }
 
 const connections: VoiceConnection[] = [];
@@ -175,6 +176,7 @@ function createHarness(options: HarnessOptions = {}) {
       eouMaxSilenceMs: 2_200,
       ...options.arbiterConfig,
     },
+    ...(options.drainFallbackMs !== undefined ? { drainFallbackMs: options.drainFallbackMs } : {}),
   };
 
   const connection = new VoiceConnection(socket, deps);
@@ -280,6 +282,7 @@ describe('voice hello and read_aloud', () => {
       streamingStt: true,
       ttsEngine: 'server',
       downlink: { codec: 'pcm16', sampleRate: VOICE_DOWNLINK_SAMPLE_RATE },
+      features: { drained: true, mute: true, ping: true },
     });
     expect(tts.close).toHaveBeenCalledTimes(1);
   });
@@ -585,5 +588,130 @@ describe('turn mode live answers', () => {
     expect(messagesOf(harness.socket, 'error')).toEqual([]);
     expect(harness.submitTurn).toHaveBeenCalledTimes(1);
     expect(harness.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it('call mode with listenOnly streams live replies without starting STT or emitting DICTATION_OFF', async () => {
+    const socket = new FakeVoiceSocket();
+    let timelineListener: ((change: TimelineChange) => void) | undefined;
+    const resolveStt = vi.fn(async () => {
+      throw Object.assign(new Error('Voice input is off'), { code: 'DICTATION_OFF', retryable: false });
+    });
+    const connection = new VoiceConnection(socket, {
+      resolveStt,
+      defaultLanguage: () => undefined,
+      resolveTts: async () => immediateTts([makePcm(80)], false),
+      readTurnAnswer: async () => undefined,
+      subscribeTimeline: (_id, listener) => {
+        timelineListener = listener;
+        return () => { timelineListener = undefined; };
+      },
+      submitTurn: async () => ({ runId: 'r1' }),
+      assertSessionAccess: () => {},
+      paceDownlink: false,
+    });
+
+    send(connection, { type: 'hello', version: VOICE_PROTOCOL_VERSION });
+    await waitFor(() => messagesOf(socket, 'ready').length > 0, 'ready');
+    expect(messagesOf(socket, 'ready')[0]).toMatchObject({ sttAvailable: false, ttsEngine: 'server' });
+
+    send(connection, { type: 'session.bind', mode: 'call', sessionId: 's1', listenOnly: true });
+    timelineListener?.({
+      type: 'rows',
+      generation: 'g1',
+      from: 1,
+      to: 1,
+      upserts: [assistantRow('这是仅播报模式下的回复。')],
+      deletes: [],
+    });
+    timelineListener?.(completedOutline());
+
+    await waitFor(() => messagesOf(socket, 'output.end').some(end => end.reason === 'done'), 'listenOnly output.end');
+    expect(messagesOf(socket, 'error')).toEqual([]);
+    expect(messagesOf(socket, 'output.segment').some(seg => seg.text.includes('仅播报'))).toBe(true);
+    connection.disconnect();
+  });
+
+  it('call mode waits for output.drained before reopening STT and closes prior STT when live reply starts', async () => {
+    const harness = createHarness({
+      resolveTts: async () => immediateTts([makePcm(40)], false),
+      drainFallbackMs: 60_000,
+    });
+
+    send(harness.connection, { type: 'session.bind', mode: 'call', sessionId: 's1' });
+    await waitFor(() => harness.opens.length === 1, 'initial STT open');
+
+    // Text-submitted turn produces a live reply while call STT was open.
+    harness.emitTimeline({
+      type: 'rows',
+      generation: 'g1',
+      from: 1,
+      to: 1,
+      upserts: [assistantRow('文字发送也可以语音播报。')],
+      deletes: [],
+    });
+    harness.emitTimeline(completedOutline());
+
+    await waitFor(
+      () => messagesOf(harness.socket, 'output.end').some(end => end.playbackGen === 1 && end.reason === 'done'),
+      'output.end done',
+    );
+    // STT must stay closed until the client confirms local playback actually drained.
+    expect(harness.opens.length).toBe(1);
+    sendMic(harness.connection, true);
+    await new Promise<void>(resolve => setTimeout(resolve, 15));
+    expect(harness.opens.length).toBe(1);
+
+    send(harness.connection, { type: 'output.drained', playbackGen: 1 });
+    await waitFor(() => harness.opens.length === 2, 'STT reopen after output.drained');
+    expect(messagesOf(harness.socket, 'state').at(-1)?.phase).toBe('listening');
+  });
+
+  it('input.mute cancels active STT, blocks VAD reopen while muted, and resumes on unmute', async () => {
+    const harness = createHarness();
+    send(harness.connection, { type: 'session.bind', mode: 'call', sessionId: 's1' });
+    await waitFor(() => harness.opens.length === 1, 'initial STT open');
+
+    send(harness.connection, { type: 'input.mute', muted: true });
+    await waitFor(() => messagesOf(harness.socket, 'state').at(-1)?.phase === 'idle', 'muted idle');
+
+    // Stray VAD frames while muted must not reopen STT.
+    sendMic(harness.connection, true);
+    await new Promise<void>(resolve => setTimeout(resolve, 15));
+    expect(harness.opens.length).toBe(1);
+
+    send(harness.connection, { type: 'input.mute', muted: false });
+    await waitFor(() => harness.opens.length === 2, 'STT reopen after unmute');
+    expect(messagesOf(harness.socket, 'state').at(-1)?.phase).toBe('listening');
+  });
+
+  it('recovers from thinking back to listening when a voice-submitted turn fails without output', async () => {
+    const harness = createHarness({ finalText: '帮我查一下日志' });
+    send(harness.connection, { type: 'session.bind', mode: 'call', sessionId: 's1' });
+    await waitFor(() => harness.opens.length === 1, 'initial STT open');
+
+    send(harness.connection, { type: 'input.finish', submit: true });
+    await waitFor(() => messagesOf(harness.socket, 'state').at(-1)?.phase === 'thinking', 'thinking state');
+
+    // VAD during thinking must not bypass state and open STT prematurely.
+    sendMic(harness.connection, true);
+    await new Promise<void>(resolve => setTimeout(resolve, 15));
+    expect(harness.opens.length).toBe(1);
+
+    harness.emitTimeline({
+      type: 'outline',
+      generation: 'g1',
+      turnCount: 1,
+      turns: [{
+        turn: 't1',
+        turnId: 't1',
+        startPos: 1,
+        status: 'failed',
+        at: new Date(0).toISOString(),
+        rows: 0,
+      }],
+    });
+
+    await waitFor(() => harness.opens.length === 2, 'STT reopen after failed turn');
+    expect(messagesOf(harness.socket, 'state').at(-1)?.phase).toBe('listening');
   });
 });
