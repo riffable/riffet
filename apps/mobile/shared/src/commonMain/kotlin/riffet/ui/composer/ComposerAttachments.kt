@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -223,15 +224,16 @@ private fun ComposerRemoteThumbnail(
     val tilePx = with(LocalDensity.current) { ComposerImageTileSize.roundToPx().coerceAtLeast(1) }
     var base by remember(scope) { mutableStateOf(RiffetImageAuth.knownBaseUrl()) }
     LaunchedEffect(scope) {
-        if (base.isNullOrBlank()) base = runCatching { RiffetImageAuth.baseUrl() }.getOrNull()
+        base = runCatching { RiffetImageAuth.baseUrl() }.getOrNull()
     }
     val url = remember(base, attachmentId) {
+        if (attachmentId.isBlank()) return@remember null
         val origin = base?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return@remember null
         val path = RiffetImageAuth.resolvePath("/api/attachments/${attachmentId.encodeURLPathPart()}")
-        imageUrlWithEdge("$origin$path", IMAGE_DISPLAY_EDGE_PX_PHONE)
+        runCatching { imageUrlWithEdge("$origin$path", IMAGE_DISPLAY_EDGE_PX_PHONE) }.getOrNull()
     }
     val painter = rememberRiffetPainter(url, tilePx, tilePx, crop = true, preview = true)
-    val state by painter.state.collectAsState()
+    val state by key(painter) { painter.state.collectAsState() }
     if (state.painter != null && state !is AsyncImagePainter.State.Error) {
         Image(
             painter = painter,
