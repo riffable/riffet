@@ -61,8 +61,7 @@ iPhone 原生客户端：SwiftUI 与 UIKit 界面、系统集成（通知、推�
 - 会话列表顶端被切断时，检查 `SessionHomeView.decoratedHome` 是否延伸到顶部安全区，由 UIKit 排首行。底栏下方可滚动，`contentInset.bottom` 补底栏和间距，竖栏时清零。
 - 会话列表或长转录卡顿，用 `pnpm perf:ios` 测量，断开 XCTest。诊断入口在 `Riffet/Platform/PerfProbe.swift`。真机先跑 `pnpm perf:ios trace 45 ConversationView.body.getter`，连接已运行的 App。
 - 工具组在 `ConversationToolPresentationMemo` 按条目身份复用。合并详情每项独占一行，`ExpandedToolReader` 只在行可见时持有当前通道的全文。
-- 首屏空白查 `ConversationTranscriptProse` 的排版回调。首次定位前先保留排好的行，显示后再按视口裁剪。滚动只暂停新图片和详情读取，已显示的内容保留。首次创建 `NSLayoutManager` 可能与 SwiftUI 更新锁死锁，必须在启动时于主线程预热 TextKit，不要等到后台 prose 排版。
-- 网络通道切换代理后，`IOSHost` 会重建 store；`AppModel` 必须通过 `onConnectionRebuilt` 替换 `Workbench` 并恢复原会话，不能让页面继续持有旧实例。
+- 首屏空白查 `ConversationTranscriptProse` 的排版回调。首次定位前先保留排好的行，显示后再按视口裁剪。滚动只暂停新图片和详情读取，已显示的内容保留。
 - 切服后出现旧数据，检查操作是否仍持有旧 `Workbench.api`。
 - 冷启动轻点切页，目标胶囊进窗口并布局后再滑动。拖动不重播。动画重复查 `Riffet/Features/Home/HomeView.swift` 的 `TabView`。选中值用 `@State`，`@SceneStorage` 仅做恢复，同次更新会读到旧值。真机用 `devicectl device process launch --console`、`OS_ACTIVITY_DT_MODE=1` 和 `-riffet.perf.stallMs 17` 查日志。
 - 头像、附件、图片在 iPhone 上都不显示，Android 正常，`devicectl --console` 里请求发往配对时的地址并超时：原生加载资源（`Riffet/App/ResourceClient.swift`）不经共享客户端的 `ServerRouting`，地址要用 `transportUrl` 换成服务器当前的路由（`ServerRoutes`），凭据仍按配对的源取。项目 HTML 站点（`siteURL`）载入 WebView 的地址还没走路由。
