@@ -7,7 +7,7 @@
 
 #![allow(clippy::missing_safety_doc)]
 
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -28,6 +28,40 @@ pub type UpCallback = extern "C" fn(handle: u64, userdata: *mut c_void);
 
 static UP_FN: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
 static UP_CTX: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+/// `void (*)(int severity, const char* text, void* userdata)`: one line of the engine's log.
+pub type LogCallback = extern "C" fn(severity: c_int, text: *const c_char, userdata: *mut c_void);
+
+static LOG_FN: AtomicPtr<()> = AtomicPtr::new(ptr::null_mut());
+static LOG_CTX: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
+
+/// Registers the process-wide log callback. Pass `None` to clear.
+///
+/// The engine's log otherwise goes to stderr, which a device has no way of showing. A host that
+/// keeps a record it can read back takes the log through this callback.
+#[no_mangle]
+pub unsafe extern "C" fn riffet_wg_set_log_callback(callback: Option<LogCallback>, userdata: *mut c_void) {
+    let fn_ptr = callback
+        .map(|cb| cb as *const () as *mut ())
+        .unwrap_or(ptr::null_mut());
+    LOG_FN.store(fn_ptr, Ordering::Release);
+    LOG_CTX.store(userdata, Ordering::Release);
+}
+
+/// Hands one line of the engine's log to the callback registered through
+/// [`riffet_wg_set_log_callback`]. Says whether a callback took it.
+pub fn notify_c_log(severity: c_int, text: &str) -> bool {
+    let fn_ptr = LOG_FN.load(Ordering::Acquire);
+    if fn_ptr.is_null() {
+        return false;
+    }
+    let callback: LogCallback = unsafe { std::mem::transmute::<*const (), LogCallback>(fn_ptr as *const ()) };
+    let ctx = LOG_CTX.load(Ordering::Acquire);
+    let text_c = CString::new(text).unwrap_or_else(|_| CString::new("(invalid utf8)").unwrap());
+    // `LogCallback` is a plain `extern "C" fn` pointer, so invoking it is safe.
+    callback(severity, text_c.as_ptr(), ctx);
+    true
+}
 
 /// Registers the process-wide first-handshake callback. Pass `None` to clear.
 ///

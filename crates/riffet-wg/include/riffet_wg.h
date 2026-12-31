@@ -43,6 +43,17 @@ typedef void (*riffet_wg_up_callback)(uint64_t handle, void *userdata);
 /* Registers the process-wide up callback. Pass NULL to clear. */
 void riffet_wg_set_up_callback(riffet_wg_up_callback callback, void *userdata);
 
+/* Invoked for each line the engine logs. `text` is UTF-8 and valid only for the
+ * duration of the call; `severity` is 0 for info, 1 for a warning, 2 for an error.
+ * The engine's log goes to stderr where there is one; a device has none that can be
+ * read, so a host that needs the log takes it through this callback. */
+typedef void (*riffet_wg_log_callback)(int severity,
+                                       const char *text,
+                                       void *userdata);
+
+/* Registers the process-wide log callback. Pass NULL to clear. */
+void riffet_wg_set_log_callback(riffet_wg_log_callback callback, void *userdata);
+
 #ifdef __cplusplus
 }
 #endif

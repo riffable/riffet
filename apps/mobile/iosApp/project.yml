@@ -74,6 +74,12 @@ targets:
       - path: ../../macos/Riffet/Resources/Licenses
         type: folder
         buildPhase: resources
+      # Optional in-app network channels, kept outside this repository. Set RIFFET_EXTENSIONS to a
+      # directory of Swift sources and RIFFET_EXTENSIONS_SWIFT_FLAGS=-DRIFFET_EXTENSIONS to compile
+      # and register them; unset, the directory is skipped and the app is unchanged.
+      - path: ${RIFFET_EXTENSIONS}
+        optional: true
+        createIntermediateGroups: true
     info:
       path: Riffet/Resources/Info.plist
       properties:
@@ -101,6 +107,12 @@ targets:
       - package: SwiftTerm
       - package: Markdown
       - target: RiffetWidgets
+      # A framework the optional network-channel sources import (see RIFFET_EXTENSIONS). Unset, it
+      # is skipped; when set it is embedded and signed with the app.
+      - framework: ${RIFFET_EXTENSIONS_FRAMEWORK}
+        optional: true
+        embed: true
+        codeSign: true
     preBuildScripts:
       - name: Build RiffetKit
         basedOnDependencyAnalysis: false
@@ -142,6 +154,9 @@ targets:
         # Optional neutral userspace WireGuard engine (node scripts/build-wg.mjs --xcframework).
         # RiffetWgBridge.swift compiles out unless RIFFET_WG_ENABLED is defined; pass both
         # RIFFET_WG_SWIFT_FLAGS=-DRIFFET_WG_ENABLED and RIFFET_WG_LDFLAGS="-lriffet_wg -framework Security".
+        "FRAMEWORK_SEARCH_PATHS[sdk=iphoneos*]":
+          - $(inherited)
+          - $(RIFFET_EXTENSIONS_FRAMEWORK_PATH)
         "SWIFT_INCLUDE_PATHS[sdk=iphoneos*]":
           - $(inherited)
           - $(SRCROOT)/../../../bin/wg/RiffetWg.xcframework/ios-arm64/Headers
@@ -161,6 +176,7 @@ targets:
           - $(RIFFET_PROSE_SWIFT_FLAGS)
           - $(RIFFET_WG_SWIFT_FLAGS)
           - $(RIFFET_BENCHMARK_SWIFT_FLAGS)
+          - $(RIFFET_EXTENSIONS_SWIFT_FLAGS)
         OTHER_LDFLAGS:
           - $(inherited)
           - -framework
@@ -168,6 +184,7 @@ targets:
           - -lsqlite3
           - $(RIFFET_PROSE_LDFLAGS)
           - $(RIFFET_WG_LDFLAGS)
+          - $(RIFFET_EXTENSIONS_LDFLAGS)
           # The main thread gets 8 MB, as on macOS and in the simulator, instead of iOS's 1 MB: SwiftUI
           # resolves a page's whole view type and builds its body on this thread, and iOS 27 overflows
           # 1 MB on long pages. ios.md §2.0 has the rules that keep pages within it regardless.
@@ -181,6 +198,14 @@ targets:
         RIFFET_WG_LDFLAGS: ""
         # Empty by default; pass RIFFET_BENCHMARK_SWIFT_FLAGS=-DRIFFET_BENCHMARK for Release-optimized perf builds.
         RIFFET_BENCHMARK_SWIFT_FLAGS: ""
+        # Empty by default; defines the flag the optional network-channel sources are gated on.
+        RIFFET_EXTENSIONS_SWIFT_FLAGS: ""
+        # Empty by default. A framework the extension sources import is given as the directory of
+        # its XCFramework's slice for the SDK, plus its link flags, e.g.
+        # RIFFET_EXTENSIONS_FRAMEWORK_PATH=/path/To/Framework.xcframework/ios-arm64
+        # RIFFET_EXTENSIONS_LDFLAGS="-framework To".
+        RIFFET_EXTENSIONS_FRAMEWORK_PATH: ""
+        RIFFET_EXTENSIONS_LDFLAGS: ""
         # -stack_size only links into a main executable; the debug dylib would carry the app's code instead.
         ENABLE_DEBUG_DYLIB: NO
       configs:

@@ -26,9 +26,23 @@ struct RiffetApp: App {
     @AppStorage(ThemeStore.modeKey) private var appearance = "system"
     init() {
         RiffetNotifications.shared.install()
-        #if RIFFET_FEILIAN
-        FeilianBootstrap.register()
+        // Keeps the installed server's clients on the current route when a channel changes it.
+        RiffetAppProxyBridge.observeChanges()
+        #if RIFFET_EXTENSIONS
+        RiffetExtensions.register()
         #endif
+        // TextKit initializes NSParagraphArbitrator on first NSLayoutManager use and posts an
+        // NSUserDefaults notification from +initialize. On a background prose-layout queue that
+        // notification reaches SwiftUI's update lock while the main thread waits for the ObjC
+        // initialization lock. Warm it up on the main thread before any prose operation.
+        do {
+            let storage = NSTextStorage(string: " ")
+            let manager = NSLayoutManager()
+            storage.addLayoutManager(manager)
+            let container = NSTextContainer(size: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+            manager.addTextContainer(container)
+            manager.ensureLayout(for: container)
+        }
     }
     var body: some Scene {
         WindowGroup {

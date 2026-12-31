@@ -1,5 +1,6 @@
 package riffet.shared
 
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -56,10 +57,32 @@ object AppLog {
 
     fun log(tag: String, message: String) = record(tag, message, detail = false)
 
+    /**
+     * Told every line that is logged, as it is logged, in addition to the file. Per-frame detail
+     * is not passed on: there are many lines of it and it says nothing about the connection.
+     *
+     * The app's log file stays on the device where few can read it. An in-app network channel
+     * keeps a record of its own that can be read back, and it passes a listener here so that the
+     * two accounts are read together.
+     */
+    @Volatile
+    private var lineListener: ((String) -> Unit)? = null
+
+    fun onLine(listener: (String) -> Unit) {
+        lineListener = listener
+    }
+
+    /** Offers one line to the listener, if a channel set one. Never fails the caller. */
+    private fun offer(line: String) {
+        lineListener?.let { runCatching { it(line) } }
+    }
+
     @PublishedApi
     internal fun record(tag: String, message: String, detail: Boolean) {
         val limit = CLIENT_WORK_BUDGET_LOG_LINE_BYTES.toInt()
-        queue.add("${timestamp(platformNowMillis())} [${tag.take(limit)}] ${message.take(limit)}\n", detail)
+        val line = "${timestamp(platformNowMillis())} [${tag.take(limit)}] ${message.take(limit)}\n"
+        if (!detail) offer(line)
+        queue.add(line, detail)
         pending.trySend(Unit)
         writer
     }

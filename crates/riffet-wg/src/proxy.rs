@@ -28,6 +28,57 @@ use crate::stack::UserspaceStack;
 use crate::wg::{self, HandshakeState, WgEngine};
 
 const MAX_POLL_TIMEOUT_MS: i32 = 200;
+
+/// How often the tunnel reports what it carried, so that a tunnel that passes nothing can be
+/// told from one that is never asked for anything.
+const STATS_INTERVAL: Duration = Duration::from_secs(5);
+
+/// What one running tunnel did, counted at each stage a request passes through.
+///
+/// The stages are counted separately because the numbers together say where a request stopped:
+/// asked for by the app but not taken up, taken up but not sent into the tunnel, sent but never
+/// answered, answered but not handed back.
+#[derive(Default)]
+pub struct Stats {
+    /// Connections the app opened to the local proxy.
+    pub accepted: u64,
+    /// Requests the app sent that could not be read or understood.
+    pub rejected: u64,
+    /// Connections to a destination the tunnel could not start.
+    pub connect_failed: u64,
+    /// Connections that ended without the destination ever answering.
+    pub connect_timed_out: u64,
+    /// Bytes the app sent, taken into the tunnel on their way to the destination.
+    pub app_bytes: u64,
+    /// Encrypted tunnel packets sent to the node: data, handshakes and keep-alives alike.
+    pub wg_sent: u64,
+    /// Tunnel packets received from the node.
+    pub wg_received: u64,
+    /// Of those, packets that carried data for the app. The others are handshake replies,
+    /// keep-alives and acknowledgements: needed by the tunnel, never shown to the app.
+    pub with_data: u64,
+    /// Bytes the destination sent back, taken out of the tunnel for the app.
+    pub to_app_bytes: u64,
+}
+
+impl Stats {
+    /// The numbers as one line, in the order a request passes through the stages.
+    fn line(&self, open: usize) -> String {
+        format!(
+            "open={} | connections: accepted={} refused={} connect_failed={} unanswered={} | bytes: app->tunnel={} tunnel->app={} | tunnel packets: sent={} received={} with_data={}",
+            open,
+            self.accepted,
+            self.rejected,
+            self.connect_failed,
+            self.connect_timed_out,
+            self.app_bytes,
+            self.to_app_bytes,
+            self.wg_sent,
+            self.wg_received,
+            self.with_data,
+        )
+    }
+}
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CLIENT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const DNS_TIMEOUT: Duration = Duration::from_secs(8);
@@ -343,6 +394,8 @@ struct ProxyRunner {
     transport: Transport,
     clients: HashMap<RawFd, ProxyClient>,
     frame_scratch: Vec<u8>,
+    /// What this tunnel has carried so far, reported every `STATS_INTERVAL`.
+    stats: Stats,
 }
 
 impl Drop for ProxyRunner {
@@ -425,6 +478,7 @@ pub fn spawn(handle: i64, cfg: ParsedConfig) -> Result<Arc<Session>> {
         transport: Transport::Connecting { fd: wg_fd, addr },
         clients: HashMap::new(),
         frame_scratch: Vec::with_capacity(4 + BUF_SIZE),
+        stats: Stats::default(),
     };
 
     crate::log::info(&format!(
@@ -475,6 +529,7 @@ impl ProxyRunner {
         let mut last_wg_timer = Instant::now();
         let mut last_handshake_check = Instant::now();
         let mut handshake = HandshakeMonitor::new(HANDSHAKE_TIMEOUT);
+        let mut last_stats = Instant::now();
         let mut pfds: Vec<libc::pollfd> = Vec::with_capacity(16);
         let mut client_fds: Vec<RawFd> = Vec::with_capacity(16);
 
@@ -510,6 +565,17 @@ impl ProxyRunner {
                 return Exit::Down(reason);
             }
 
+            // What the tunnel has carried so far. Two reports close together tell whether the
+            // numbers are moving; a tunnel that passes nothing shows where the count stops.
+            if last_stats.elapsed() >= STATS_INTERVAL {
+                last_stats = Instant::now();
+                crate::log::info(&format!(
+                    "tunnel stats handle={} {}",
+                    self.handle,
+                    self.stats.line(self.clients.len())
+                ));
+            }
+
             let made_progress = self.step_clients();
             if made_progress {
                 let _ = self.stack.poll();
@@ -528,6 +594,7 @@ impl ProxyRunner {
                     if let Err(reason) = self.send_wg_packet(pkt) {
                         return Exit::Down(reason);
                     }
+                    self.stats.wg_sent += 1;
                 }
             }
 
@@ -633,6 +700,7 @@ impl ProxyRunner {
             });
             for pkt in &wg_pkts {
                 self.send_wg_packet(pkt)?;
+                self.stats.wg_sent += 1;
             }
         }
         Ok(())
@@ -687,10 +755,16 @@ impl ProxyRunner {
                         break;
                     }
                     let slice = &buf[..n as usize];
+                    self.stats.wg_received += 1;
+                    let stats = &mut self.stats;
                     let stack = &mut self.stack;
                     self.engine.decapsulate_visit(
                         slice,
-                        &mut |ip| stack.push_inbound(ip),
+                        &mut |ip| {
+                            // A packet the node sent on, meant for the app.
+                            stats.with_data += 1;
+                            stack.push_inbound(ip);
+                        },
                         &mut |net| net_replies.push(net.to_vec()),
                     );
                 }
@@ -729,6 +803,7 @@ impl ProxyRunner {
 
         for reply in &net_replies {
             self.send_wg_packet(reply)?;
+            self.stats.wg_sent += 1;
         }
         Ok(())
     }
@@ -752,6 +827,7 @@ impl ProxyRunner {
                 continue;
             }
             set_tcp_nodelay(fd);
+            self.stats.accepted += 1;
             self.clients.insert(
                 fd,
                 ProxyClient {
@@ -802,6 +878,7 @@ impl ProxyRunner {
                                 }
                                 Ok(None) => {}
                                 Err(_) => {
+                                    self.stats.rejected += 1;
                                     client.state = ClientState::DrainingError {
                                         pending_to_client: VecDeque::from(
                                             HTTP_400_BAD_REQUEST.to_vec(),
@@ -898,6 +975,7 @@ impl ProxyRunner {
                 }
                 Err(e) => {
                     crate::log::warn(&format!("connect {ip}:{port} failed: {e}"));
+                    self.stats.connect_failed += 1;
                     self.fail_client_502(fd);
                 }
             }
@@ -918,6 +996,7 @@ impl ProxyRunner {
             }
             Err(e) => {
                 crate::log::warn(&format!("DNS start for {host} failed: {e}"));
+                self.stats.connect_failed += 1;
                 self.fail_client_502(fd);
             }
         }
@@ -1020,6 +1099,8 @@ impl ProxyRunner {
                         any_progress = true;
                     } else if state == tcp::State::Closed || now >= *deadline {
                         self.stack.close_tcp(handle);
+                        // The destination never answered through the tunnel.
+                        self.stats.connect_timed_out += 1;
                         client.state = ClientState::DrainingError {
                             pending_to_client: VecDeque::from(HTTP_502_BAD_GATEWAY.to_vec()),
                         };
@@ -1045,6 +1126,7 @@ impl ProxyRunner {
                         match sock.send_slice(a) {
                             Ok(n) if n > 0 => {
                                 pending_to_remote.drain(..n);
+                                self.stats.app_bytes += n as u64;
                                 any_progress = true;
                             }
                             _ => break,
@@ -1061,6 +1143,7 @@ impl ProxyRunner {
                         match sock.recv_slice(&mut tmp[..space]) {
                             Ok(n) if n > 0 => {
                                 pending_to_client.extend(&tmp[..n]);
+                                self.stats.to_app_bytes += n as u64;
                                 any_progress = true;
                             }
                             _ => break,

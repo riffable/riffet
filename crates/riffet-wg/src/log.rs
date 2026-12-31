@@ -33,14 +33,27 @@ mod imp {
 
 #[cfg(not(target_os = "android"))]
 mod imp {
+    /// Writes one line to the host's callback when it asked for the log, otherwise to stderr.
+    fn write(severity: i32, msg: &str) {
+        if crate::capi::notify_c_log(severity, msg) {
+            return;
+        }
+        let tag = match severity {
+            0 => "INFO",
+            1 => "WARN",
+            _ => "ERROR",
+        };
+        eprintln!("[riffet-wg] {tag} {msg}");
+    }
+
     pub fn info(msg: &str) {
-        eprintln!("[riffet-wg] INFO {msg}");
+        write(0, msg);
     }
     pub fn warn(msg: &str) {
-        eprintln!("[riffet-wg] WARN {msg}");
+        write(1, msg);
     }
     pub fn error(msg: &str) {
-        eprintln!("[riffet-wg] ERROR {msg}");
+        write(2, msg);
     }
 }
 

@@ -250,6 +250,34 @@ class IOSHost {
         return install(next, next.connect(url))
     }
 
+    /** Told when a proxy-change rebuild replaces the store, so the UI can bind the new one. */
+    @kotlin.concurrent.Volatile
+    var onConnectionRebuilt: ((SessionStore, String) -> Unit)? = null
+
+    /**
+     * Rebuilds the installed server's connection, so its HTTP clients pick up the current proxy.
+     *
+     * Called when an in-app network channel connects or disconnects: a client's proxy settings
+     * are fixed when it is created. Nothing happens while no server is installed, because the
+     * next connection is created with the current settings anyway.
+     */
+    fun rebuildConnectionForProxyChange() {
+        val baseUrl = connection?.baseUrl ?: return
+        val started = kotlin.time.Clock.System.now()
+        val outcome = runCatching { install(baseUrl) }
+        // The channel keeps its own record, which can be read off the device; the app's log cannot.
+        val elapsed = (kotlin.time.Clock.System.now() - started).inWholeMilliseconds
+        outcome
+            .onSuccess { store ->
+                runCatching { onConnectionRebuilt?.invoke(store, baseUrl) }
+                riffet.shared.AppleNetworkProxy.noteRoute("应用的网络客户端已按新的路径重建（$elapsed ms）")
+            }
+            .onFailure { error ->
+                AppLog.log("app", "proxy change rebuild failed ${error::class.simpleName}")
+                riffet.shared.AppleNetworkProxy.noteRoute("应用的网络客户端重建失败 ${error::class.simpleName}（$elapsed ms）")
+            }
+    }
+
     private fun install(next: RiffetConnection, api: RiffetApi, primedLists: ListCache? = null): SessionStore {
         api.terminalAppearance = terminalAppearance
         uninstall()
@@ -310,9 +338,16 @@ class IOSHost {
             // It retains the old cache and model, so switching servers cannot redirect its bytes.
             val finalizer = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + failures)
             val previousFinalizer = cacheFinalizer
-            cacheFinalizer = finalizer.launch {
+            val writeJob = finalizer.launch {
                 previousFinalizer?.join()
-                try { finalWrite?.invoke() } finally { previousTimelines?.close() }
+                finalWrite?.invoke()
+            }
+            // The next store waits for the final write, not for the old search index to finish
+            // closing. Closing that index can wait for a long indexing pass; holding the write
+            // gate open meanwhile stalls every conversation open in the new store.
+            cacheFinalizer = writeJob
+            finalizer.launch {
+                try { writeJob.join() } finally { previousTimelines?.close() }
             }.also { job -> job.invokeOnCompletion { finalizer.cancel() } }
         }
         connection?.close()

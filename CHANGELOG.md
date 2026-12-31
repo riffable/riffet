@@ -22,6 +22,7 @@ User-visible changes only. [简体中文](CHANGELOG.zh-CN.md)
 - Enable Speech output to read an answer aloud from its More menu. Use a device voice, install a separate model plugin, connect a compatible speech service, or choose a voice from an authorized linked server.
 - Removed cross-device reading bookmarks. The server clears old bookmarks on startup. Local scroll positions and saved messages are unchanged.
 - The side panel now keeps its open state, tabs, and active tab separately for each conversation on Web, Mac, and Windows instead of sharing them across conversations in the same project.
+- iPhone opens conversations that are not cached yet, and keeps the current conversation open after a network channel reconnects.
 
 ### Fixes
 

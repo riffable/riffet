@@ -73,6 +73,7 @@ verify:
 - `RunStandingParityTest` 的差异表按中文收录投递标签。英文环境出现未登记的标签差异时，先检查比对期间的 `L10n.locale` 和测试结束后的恢复。
 
 - 切换网络或服务器后停在旧连接：看 `RiffetConnection` 的重连与 `TransportPins` 的主机比对。
+- iOS 网络通道重建 store 后，`onConnectionRebuilt` 必须把新 `SessionStore` 交回 Swift；只有旧 store 的 `sync open`、没有 restore/dial，说明界面仍绑着已取消的 Workbench。旧 `TimelineCache.close()` 也不能占住 `cacheFinalizer` 的写入门，否则新 store 的会话打开会一直等 `previousWrites`。
 - `Failed to connect to <名字>.local/[IPv6]` 可能是 mDNS 只给 IPv6、服务端只监听 IPv4。仅能确认 `.local` 名时，`RiffetConnection.reach` 会比对本网络发现的地址，改用具体 IP。仍用 `.local` 时查 iOS 传入的候选是否为空。
 - 扫码后连不上 Mac 时，查 `[pair]` 的候选与选中地址。`RiffetConnection.probe` 必须直连，旧 `ServerRoutes` 可能替不可达地址应答，新凭据不带旧线路。
 - 换网后 `reach` 报 `no address answered` 但 `[reach] discovered` 有 Mac，查 `DiscoveredServer.hosts` 是否保留全部地址。mDNS 也通告 VPN、代理等虚拟网卡，首个地址可能不可达。

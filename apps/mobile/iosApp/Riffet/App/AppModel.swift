@@ -44,6 +44,18 @@ final class AppModel {
     func start() async {
         guard !started else { return }
         started = true
+        host.onConnectionRebuilt = { [weak self] store, baseUrl in
+            Task { @MainActor in
+                guard let self, let url = URL(string: baseUrl) else { return }
+                let selected = self.workbench?.selected?.id
+                self.install(store: store, url: url)
+                if let selected {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard self.workbench?.store === store else { return }
+                    await self.workbench?.open(sessionID: selected)
+                }
+            }
+        }
         host.configureAppearance(appVersion: RiffetPush.appVersion, installationId: RiffetPush.installationId) { [weak self] theme, mode in
             MainActor.assumeIsolated {
                 guard let self, UIApplication.shared.applicationState == .active,
