@@ -1,6 +1,7 @@
 import {
   AGENT_CALL_BUDGET, type AgentCall, type AgentCallMode, type AgentCallState, type Run, type Session, type TimelineRow, type TurnOutlineV3,
 } from '../../../../packages/contracts/src/index.js';
+import { describeToolRow, formatToolPresentationText } from '../../../../packages/timeline/src/toolPresentation.js';
 import type { Store } from '../store.js';
 import type { AgentCallDeps } from './service.js';
 import { completedRun, resultReady, turnState } from './state.js';
@@ -241,6 +242,9 @@ export class CallResults {
 
 function toolLine(row: Extract<TimelineRow, { kind: 'tool' }>): string {
   const data = row.event?.data as Record<string, unknown> | undefined;
-  for (const key of ['title', 'toolName', 'name']) if (data && typeof data[key] === 'string' && data[key]) return data[key] as string;
-  return '';
+  if (!data) return '';
+  // The raw title can be an entire shell command. Reuse the transcript's concise action and object
+  // instead of making the caller read the callee's command, output, or inline script all over again.
+  const title = typeof data.title === 'string' ? data.title : undefined;
+  return formatToolPresentationText(describeToolRow(data, title ?? ''));
 }

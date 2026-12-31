@@ -67,6 +67,7 @@ co-change:
 - 同一调用多次后台任务通知只有最近一条能读启动行输出：`TimelineTools.tsx#TaskNotificationRow` 按 `blobRef` 重置已加载全文，较早通知展开显示自己的内容。
 - 调用行仅页面可见且调用进行中/等数据时轮询；`agentCalls.tsx#AgentCallsProvider` 对当前会话存 ETag，304 复用，一条变化时其他行保留原对象。`agentToolName` 兼容无前缀裸名（如 Cursor `agent_call`/`agent_wait`），`parsedCallOutput` 同步解析 `data.content` 嵌套 ACP 输出；带回终态的 `agent_wait` 单独成行展示首行并可分屏打开被调用会话。
 - 过程组运行时，一条斜向亮带扫过固定的九点阵。条目和外层行的间距在 `transcriptRows.ts` 按相邻内容决定；调整时核对展开、折叠和同回合最终回答的位置。
+- Agent 调用展开时只留一个箭头，完整请求或回复置于浅底正文区。
 - 过程块默认回合结束收起（可由 `viewPrefs.ts#setProcessFoldTiming` 切为发送下一条时收起）；进行中标题只显示「处理中」，回合计时统一由末尾 `WorkingIndicator` 承担；界面规则见 `docs/design/system/surfaces.md` §1.4 与 `docs/design/DECISIONS.md`。
 - 同一回合某条 `final_answer` 后还有非 `activity`/`task_notification`/未收件 steer 的后续工作时，`transcriptRows.ts#transcriptTurns` 把回合 `held`/`shown` 页脚移交后续末尾，避免 `WorkingIndicator` 夹在回复与尾部过程块间。
 - 「等待本轮结束」「正在重试」取各会话自己的 `control.activeTurn.progress` 显示在前台转录末尾，都隐藏输出速度；重试诊断跟该行，主会话抑制重复浮动警告；断线清细进度，等新快照再显示。

@@ -19,6 +19,7 @@
 
 | 功能 | Web | Mac | iOS | Android | 参考位置 | 登记日期 |
 | --- | --- | --- | --- | --- | --- | --- |
+| Agent 调用行保留静态对方标志，独立展开请求/回复并以小工具摘要呈现进展 | done | todo | todo | todo | `docs/design/system/surfaces.md` | 2026-12-31 |
 | 在会话列表中标出通过机器人创建的会话 | done | done | todo | todo | `docs/design/channels.md` | 2026-12-29 |
 | 在侧栏切换服务器，查看对应的团队并发起成员会话 | done | done | todo | todo | `docs/SERVER-LINKS.zh-CN.md` | 2026-12-24 |
 | 成员记忆整理状态、来源、变更详情、更正与撤销 | done | web | todo | todo | `docs/TEAM.zh-CN.md` | 2026-12-24 |

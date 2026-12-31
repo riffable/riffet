@@ -1886,7 +1886,6 @@ msgstr "打开"
 msgid "打开交互预览：{name}"
 msgstr "打开交互预览：{name}"
 
-#: src/app/session/agentCalls.tsx
 #: src/app/session/EmbeddedConversation.tsx
 #: src/app/session/RoomParticipants.tsx
 #: src/app/session/RoomTurnView.tsx
@@ -2060,6 +2059,7 @@ msgstr "收藏图片"
 msgid "收藏的目录"
 msgstr "收藏的目录"
 
+#: src/app/session/agentCalls.tsx
 #: src/app/session/CollaborationRows.tsx
 #: src/app/session/MemberBackgroundRuns.tsx
 #: src/app/session/ProseRichBlocks.tsx
@@ -2540,6 +2540,10 @@ msgstr "查看协作"
 msgid "查看原始错误"
 msgstr "查看原始错误"
 
+#: src/app/session/agentCalls.tsx
+msgid "查看回复"
+msgstr "查看回复"
+
 #: src/app/session/TimelineTools.tsx
 msgid "查看子 Agent 对话"
 msgstr "查看子 Agent 对话"
@@ -2571,6 +2575,10 @@ msgstr "查看记录"
 #: src/app/session/Timeline.tsx
 msgid "查看详情"
 msgstr "查看详情"
+
+#: src/app/session/agentCalls.tsx
+msgid "查看请求"
+msgstr "查看请求"
 
 #: src/app/session/MemberBackgroundRuns.tsx
 msgid "标为已读"

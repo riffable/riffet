@@ -29,7 +29,7 @@ import { outputRateDescription, outputTokensPerSecond, formatTokensPerSecond } f
 import { useSessionViewShows } from './sessionViewPrefs';
 import { useTranscriptResources } from './transcriptResources';
 
-export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, current = false, touchCompact = false }: {
+export function Disclosure({ icon, title, detail, inline, status, open, onToggle, children, expandable = true, tone, failed = false, opensPage, showChevron = true, current = false, touchCompact = false }: {
   icon: ReactNode; title: ReactNode; detail?: ReactNode;
   /** Content that belongs with the title (a tool's diff counts): after the detail, ahead of the chevron. The row's state stays in `status`, at the right edge. */
   inline?: ReactNode;
@@ -38,6 +38,8 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
   failed?: boolean;
   /** The row leads to its own page (a subagent's transcript) instead of folding out. */
   opensPage?: boolean;
+  /** Set false when this row supplies its own disclosure arrow for a different secondary action. */
+  showChevron?: boolean;
   /** That page is open beside the conversation. */
   current?: boolean;
   touchCompact?: boolean;
@@ -61,7 +63,7 @@ export function Disclosure({ icon, title, detail, inline, status, open, onToggle
               : <span className="flex min-w-0 items-center gap-1.5 overflow-hidden font-mono text-xs text-fg-2">{detail}</span>)}
           </span>
           {inline}
-          <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] can-hover:group-hover/row:translate-x-0.5 can-hover:group-hover/row:opacity-100', current ? 'text-fg-3' : 'can-hover:opacity-0')} />
+          {showChevron && <IconChevronRight className={cn('size-3.5 shrink-0 text-fg-4 transition-[opacity,transform] duration-[var(--duration-base)] can-hover:group-hover/row:translate-x-0.5 can-hover:group-hover/row:opacity-100', current ? 'text-fg-3' : 'can-hover:opacity-0')} />}
         </span>
         {status && <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">{status}</span>}
       </button>

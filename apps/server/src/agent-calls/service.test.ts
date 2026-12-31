@@ -62,6 +62,14 @@ describe('AgentCallService', () => {
       expect(progress.statusCode).toBe(200);
       expect(progress.json().calls).toMatchObject([{ id: call, latest: 'Checking the diff' }]);
 
+      const command = `cd /tmp/work && rg "CallResults" apps/server/src/agent-calls`;
+      h.progress.set(call, [{
+        kind: 'tool', turn: run.id, key: 'command', pos: 2, seq: 2, rev: 1,
+        event: { type: 'tool_call', data: { toolName: 'Bash', title: command, input: { command } }, createdAt: run.createdAt, lastAt: run.createdAt, sourceIds: [] },
+      }]);
+      const concise = await read(progress.headers.etag);
+      expect(concise.json().calls).toMatchObject([{ id: call, latest: 'Search CallResults src/agent-calls' }]);
+
       seedRun(h.store, run.id, { state: 'completed' });
       const complete = await read(progress.headers.etag);
       expect(complete.statusCode).toBe(200);

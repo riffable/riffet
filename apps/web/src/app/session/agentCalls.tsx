@@ -2,17 +2,18 @@ import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRe
 import { useLingui } from '@lingui/react/macro';
 import { AGENT_CALL_BUDGET, catalogEntry, catalogParams, parseSelection, resolveCatalogSelection, type AgentCall, type AgentMember, type NativeBackendId, type Session } from '@contracts';
 import { AgentLogo } from '@/components/AgentLogo';
-import { IconArrowUpRight, IconSquare } from '@/components/icons';
+import { IconChevronRight, IconSquare } from '@/components/icons';
 import { Button } from '@/components/ui/button';
 import { Collapse } from '@/components/ui/collapse';
 import { Spinner, StatusDot } from '@/components/ui/controls';
+import { Tip } from '@/components/ui/tooltip';
 import { api } from '@/lib/api';
 import { backendLabel, sessionBackend } from '@/lib/backends';
 import { cachedCatalog } from '@/lib/catalog-cache';
 import { isActiveSession, isWaitingSession, sessionActivityAt } from '@/lib/session-order';
 import { useVisibleInterval } from '@/lib/use-visible-interval';
 import { toast } from '@/lib/toast';
-import { cleanLabel, errorMessage, isRecord, str } from '@/lib/utils';
+import { cn, cleanLabel, errorMessage, isRecord, str } from '@/lib/utils';
 import { RowOutcome } from './Activities';
 import { useLists, useOptionalStores } from '../state/stores';
 import { MemberAvatar } from '../team/MemberAvatar';
@@ -275,7 +276,7 @@ export const AgentCallRow = memo(function AgentCallRow({ item, stale }: { item: 
     rowActive={rowActive} current={Boolean(call && source?.activeCallId && call.id === source.activeCallId)} projectId={source?.projectId} open={source?.open} refresh={source?.refresh} />;
 });
 
-const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open, refresh }: {
+export const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, output, status, rowActive, current, projectId, open, refresh }: {
   itemKey: string;
   kind: 'call' | 'wait';
   call?: AgentCall;
@@ -313,8 +314,10 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, 
   const actorName = member?.name ?? call?.memberName ?? (backend ? backendLabel(backend) : undefined) ?? str(output?.agent) ?? 'Agent';
   const name = [actorName, runsOn].filter(Boolean).join(' · ');
   const latest = kind === 'call' && running && call?.latest ? call.latest : undefined;
-  const previewText = kind === 'wait' ? fullAnswer : (latest ?? fullPrompt);
-  const canExpand = Boolean(previewText || (call && (open || running || state === 'input-required')));
+  const previewText = kind === 'wait' ? fullAnswer : fullPrompt;
+  const callId = call?.id ?? str(output?.call) ?? str(input?.call);
+  const canOpen = Boolean(open && callId);
+  const canExpand = Boolean(previewText);
   const statusBadge = state === 'input-required'
     ? <span className="text-xs text-warning">{t`等你确认`}</span>
     : state === 'cancelled'
@@ -334,46 +337,55 @@ const AgentCallCard = memo(function AgentCallCard({ itemKey, kind, call, input, 
       setStopping(false);
     }
   };
+  // The identity stays put while the call runs. The conversation itself owns the detailed activity and controls.
   return (
-    <div data-agent-call={call && itemKey} className="flex min-w-0 flex-col">
-      <Disclosure
-        touchCompact
-        current={current}
-        expandable={canExpand}
-        icon={running ? <Spinner className="size-3.5" /> : member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <StatusDot tone={state === 'failed' ? 'danger' : 'idle'} />}
-        title={title}
-        detail={name}
-        inline={state === 'failed' ? <RowOutcome failed /> : undefined}
-        status={statusBadge}
-        open={expanded}
-        onToggle={() => setExpanded(value => !value)}
-      >
-        <div className="ml-6 mt-1 flex min-w-0 flex-col gap-2 rounded-container border border-line bg-subtle p-2.5 text-xs">
-          {fullPrompt && kind === 'call' && (
-            <p className="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-fg-2 select-text">{fullPrompt}</p>
-          )}
-          {latest && (
-            <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-fg-3 select-text">{latest}</p>
-          )}
-          {fullAnswer && (
-            <p className="max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-fg-2 select-text">{fullAnswer}</p>
-          )}
-          {call && (
-            <div className="flex flex-wrap items-center justify-end gap-1.5">
-              {(running || state === 'input-required') && (
-                <Button size="xs" variant="danger-ghost" busy={stopping} onClick={() => void stopCall()}>
-                  <IconSquare />{t`停止`}
-                </Button>
-              )}
-              {open && (
-                <Button size="xs" variant="secondary" onClick={() => open(call.id)}>
-                  <IconArrowUpRight />{t`打开会话`}
-                </Button>
-              )}
+    <div data-agent-call={callId && itemKey} className="flex min-w-0 flex-col">
+      <div className="flex min-w-0 items-center">
+        <Disclosure
+          touchCompact
+          opensPage={canOpen}
+          showChevron={!canExpand}
+          current={canOpen && current}
+          expandable={!canOpen && canExpand}
+          failed={state === 'failed'}
+          icon={member ? <MemberAvatar member={member} size={16} /> : backend ? <AgentLogo backend={backend} size={14} /> : <StatusDot tone={state === 'failed' ? 'danger' : 'idle'} />}
+          title={title}
+          detail={name}
+          inline={state === 'failed' ? <RowOutcome failed /> : undefined}
+          status={statusBadge}
+          open={expanded}
+          onToggle={() => {
+            if (open && callId) open(callId);
+            else if (canExpand) setExpanded(value => !value);
+          }}
+        />
+        {canOpen && canExpand && (
+          <Tip label={expanded ? t`收起` : kind === 'wait' ? t`查看回复` : t`查看请求`}>
+            <Button
+              size="icon-xs"
+              variant="quiet"
+              className="shrink-0 text-fg-4"
+              aria-label={expanded ? t`收起` : kind === 'wait' ? t`查看回复` : t`查看请求`}
+              aria-expanded={expanded}
+              onClick={() => setExpanded(value => !value)}
+            >
+              <IconChevronRight className={cn('transition-transform duration-[var(--duration-base)] ease-out-soft motion-reduce:transition-none', expanded && 'rotate-90')} />
+            </Button>
+          </Tip>
+        )}
+      </div>
+      {canExpand && <Collapse open={expanded}>
+        <div className="ml-6 mb-1.5 mt-1 flex min-w-0 flex-col gap-1.5 rounded-container bg-subtle/50 px-3 py-2.5">
+          <p className="max-h-48 min-w-0 overflow-y-auto whitespace-pre-wrap break-words pr-2 text-sm leading-6 text-fg-2 select-text">{previewText}</p>
+          {call && (running || state === 'input-required') && (
+            <div className="flex justify-end">
+              <Button size="xs" variant="danger-ghost" busy={stopping} onClick={() => void stopCall()}>
+                <IconSquare />{t`停止`}
+              </Button>
             </div>
           )}
         </div>
-      </Disclosure>
+      </Collapse>}
       {!expanded && latest && <p className="ml-6 min-w-0 truncate text-xs text-fg-3">{latest}</p>}
     </div>
   );

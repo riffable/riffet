@@ -124,7 +124,7 @@
 ## 7. 接口与数据
 
 - `NativeRunInput.agents?: AgentMention[]`（`{backendId, backendProfileId?, model?}`，每个 Agent 一条，最多 `AGENT_CALL_BUDGET.mentions` 个；`model` 是选择串）；时间线的用户行带同名字段。
-- `GET /api/sessions/:id/calls` 返回 `{ calls: AgentCall[] }`，按调用创建时间排列。进行中或等读者处理的调用带最新一行进展。会话可见性校验通过后，匹配 `If-None-Match` 的请求返回 304。链接策略沿用 `/api/sessions` 前缀的 `serve`。
+- `GET /api/sessions/:id/calls` 返回 `{ calls: AgentCall[] }`，按调用创建时间排列。进行中或等读者处理的调用带一行简短进展，工具摘要复用时间线呈现规则，不直接搬原始命令或输出。会话可见性校验通过后，匹配 `If-None-Match` 的请求返回 304。链接策略沿用 `/api/sessions` 前缀的 `serve`。
 - `NativeBackendCapabilities.consultPermission?: string`。
 - `ToolGroupId` 增加 `riffet.agents`。
 - 表 `agent_call_turns(run_id, active_run_id, call_id, caller_session_id, caller_run_id, prompt, mode, background, suppressed, abandoned_by_stop, delivered_revision, delivered_state, delivered_run_id, delivered_at, created_at)`，被调用会话删除时一并删除。
@@ -146,6 +146,6 @@ Mac：W 类，主侧栏按调用方过滤；其他原生入口见 §9。
 
 ## 9. 现状
 
-- Mac、iPhone、Android 把 `agent_call` 画成普通工具行，缺少「由〈调用方〉调用」提示；Mac、iPhone 的会话信息也缺少「调用」分组。Mac 的输入框没有 `@Agent`。iPhone、Android 的会话页输入框有 `@` 成员与 Agent（不能锁定提供商和模型），交还的结果在转录里画成带发送者的来信气泡，成员的会话在「团队」标签里（[移动端页面](design/system/mobile.md) §9.9）。
+- Web 的调用行已收敛为静态对方标志、单行摘要和独立的展开入口；Mac、iPhone、Android 仍用运行中转圈，完整请求与回复的渐进展示尚未同步（[多端功能待同步表](PARITY.md)）。Mac、iPhone 的会话信息也缺少「调用」分组。Mac 的输入框没有 `@Agent`。iPhone、Android 的会话页输入框有 `@` 成员与 Agent（不能锁定提供商和模型），交还的结果在转录里画成带发送者的来信气泡，成员的会话在「团队」标签里（[移动端页面](design/system/mobile.md) §9.9）。
 - 不会把调用方的对话作为引用自动带给被调用方：调用方要写清请求。需要时可以在请求里说明，或以后给 `agent_call` 加一个共享对话的选项。
 - 从会话里开模型协作（让两个 Agent 自由讨论）未做，目前在模型协作页里开。

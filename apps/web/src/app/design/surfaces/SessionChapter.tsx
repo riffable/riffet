@@ -2,7 +2,7 @@ import { WorkflowCanvas } from '../../automations/workflows/WorkflowCanvas';
 import { ensurePositions } from '../../automations/workflows/graphOps';
 import { useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useLingui } from '@lingui/react/macro';
-import type { OutputRate, Run, RunMetrics, RunStatus } from '@contracts';
+import type { AgentCall, OutputRate, Run, RunMetrics, RunStatus } from '@contracts';
 import { IconFilePenLine, IconFileText, IconGitBranch, IconSearch, IconSquareTerminal } from '@/components/icons';
 import { Kbd, Spinner } from '@/components/ui/controls';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,7 @@ import { MessageCommandBlock } from '@/app/session/messageCommands';
 import { joinQuotes } from '@/app/session/quotes';
 import { AssistantMessage, BackgroundWorkIndicator, CodeBlock, DiffView, Disclosure, FileDiffView, MessageFooter, StatusRow, ThoughtRow, ToolMetaSlot, ToolTargetSlot, ToolVerbLabel, UserMessage, WorkingIndicator } from '@/app/session/Timeline';
 import type { ToolRowPresentation } from '@/app/session/toolView';
+import { AgentCallCard } from '@/app/session/agentCalls';
 import { TurnProcess } from '@/app/session/TurnProcess';
 import { cn } from '@/lib/utils';
 import type { FileDiff } from '../../../../../../packages/timeline/src/lineDiff';
@@ -282,6 +283,34 @@ function Row({ open: initial = false, ...props }: Omit<Parameters<typeof Disclos
   return <Disclosure {...props} open={open} onToggle={() => setOpen(!open)} />;
 }
 
+// i18n-ignore: these strings are sample conversation content, not interface labels.
+const CALL_PROMPT = `核对 Agent 调用的状态与导航，并补齐检查。\n\n运行中和已回复时保留对方标志。完整请求与回复可以单独展开，点击调用行进入对应会话。`;
+const CALLEE: AgentCall = {
+  id: 'call-design', callerSessionId: 'design', backendId: 'codex', model: 'gpt-5.6[effort=high]', mode: 'consult',
+  title: CALL_PROMPT.split('\n')[0]!, state: 'working',
+  // i18n-ignore: sample conversation content.
+  latest: '正在核对调用行与展开区域',
+  turns: [{ runId: 'call-run-design', prompt: CALL_PROMPT, state: 'working', createdAt: ISO }], createdAt: ISO, updatedAt: ISO,
+};
+
+function AgentCalls() {
+  return (
+    <div className="flex flex-col gap-6">
+      <Specimen name="AgentCallRow" prop="working">
+        <div className="w-full"><AgentCallCard itemKey="call-design-working" kind="call" call={CALLEE} input={{ agent: 'codex', prompt: CALL_PROMPT }} status="in_progress" rowActive projectId="design" open={() => {}} /></div>
+      </Specimen>
+      <Specimen name="AgentCallRow" prop="input-required">
+        <div className="w-full"><AgentCallCard itemKey="call-design-waiting" kind="call" call={{ ...CALLEE, state: 'input-required', latest: undefined }} input={{ agent: 'codex', prompt: CALL_PROMPT }} status="in_progress" rowActive projectId="design" open={() => {}} /></div>
+      </Specimen>
+      <Specimen name="AgentCallRow" prop="replied">
+        <div className="w-full"><AgentCallCard itemKey="call-design-replied" kind="wait" call={CALLEE} output={{ call: CALLEE.id, agent: 'Codex', state: 'completed',
+          // i18n-ignore: sample conversation content.
+          answer: '状态与导航已对齐，请求和回复都可以单独展开。' }} status="completed" rowActive={false} projectId="design" open={() => {}} /></div>
+      </Specimen>
+    </div>
+  );
+}
+
 function Tools() {
   const { t } = useLingui();
   const [started] = useState(() => Date.now() - 12_000);
@@ -331,6 +360,7 @@ function Tools() {
           <div className="w-full"><TurnProcess running={false} issueCount={0} interrupted={false} choice={false} startedAt={Date.now() - 101_000} endedAt={Date.now()} footerTime={ISO} footerPinned>{inner}</TurnProcess></div>
         </Specimen>
       </div>
+      <AgentCalls />
     </div>
   );
 }
